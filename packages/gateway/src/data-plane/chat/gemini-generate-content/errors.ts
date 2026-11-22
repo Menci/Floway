@@ -1,71 +1,11 @@
-import { renderFailure, type Failure, type RenderedFailure } from '../../pipeline/facts.ts';
-import { inputErrorFields, type InputErrorDetails } from '../shared/errors.ts';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { appendFailedUpstreams } from '../../shared/failed-upstreams.ts';
+import { mergeForwardedUpstreamHeaders } from '../../shared/upstream-response.ts';
+import type { ChatAttemptOutcome } from '../pipeline/index.ts';
+import type { ChatServeFailure } from '../shared/errors.ts';
 import { geminiGenerateContentStatusForHttpStatus, type GeminiGenerateContentErrorResponse } from '@floway-dev/protocols/gemini-generate-content';
-import { internalDebugErrorFields, type InternalDebugError } from '@floway-dev/provider';
+import { decodeResponseBody, internalDebugErrorFields, type InternalDebugError } from '@floway-dev/provider';
 
-// Google RPC Status envelope, used by Gemini's `error` channel everywhere
-// (HTTP body, SSE-tunnelled error event).
-
-/** A synthesized Google RPC envelope uses 500 when the original HTTP code has no named
- *  counterpart. The source edge applies the same rule to translated envelopes. */
-export const mintGeminiGenerateContentFailure = (failure: {
-  readonly status: number;
-  readonly message: string;
-  readonly details?: readonly Record<string, unknown>[];
-}): {
-  readonly body: GeminiGenerateContentErrorResponse;
-  readonly status: number;
-} => {
-  const status = statusName(failure.status) === 'INTERNAL' ? 500 : failure.status;
-  return {
-    body: {
-      error: {
-        code: status,
-        message: failure.message,
-        status: statusName(status),
-        ...(failure.details === undefined ? {} : { details: [...failure.details] }),
-      },
-    },
-    status,
-  };
-};
-
-/** The same refusal as an HTTP response, for the edges that answer before a pipeline runs. */
-export const geminiGenerateContentErrorResponse = (status: number, message: string): Response => {
-  const failure = mintGeminiGenerateContentFailure({ status, message });
-  return Response.json(failure.body, { status: failure.status });
-};
-
-// ProtoJSON Any encodes the well-known Struct's arbitrary JSON under value.
-// https://protobuf.dev/programming-guides/json/#any
-// https://github.com/googleapis/googleapis/blob/e09e85d32ca349e1b205514a412817a7692595c6/google/rpc/error_details.proto#L97-L104
-const structDetail = (value: Record<string, unknown>) => ({ '@type': 'type.googleapis.com/google.protobuf.Struct', value });
-
-/** A gateway fault with its diagnostics: the stack as DebugInfo and the remaining fields as a
- *  Struct, which is where Google RPC carries detail a client may log. */
-export const mintGeminiGenerateContentInternalFailure = (status: number, error: InternalDebugError) => {
-  const { stack, ...fields } = internalDebugErrorFields(error);
-  return mintGeminiGenerateContentFailure({
-    status,
-    message: error.message,
-    details: [
-      ...(stack === undefined ? [] : [{ '@type': 'type.googleapis.com/google.rpc.DebugInfo', stackEntries: stack.split('\n') }]),
-      structDetail({ type: error.type, ...fields }),
-    ],
-  });
-};
-
-/** A request this protocol cannot carry to the selected target, with the field it names. */
-export const mintGeminiGenerateContentInputFailure = (error: InputErrorDetails) => {
-  const fields = inputErrorFields(error);
-  return mintGeminiGenerateContentFailure({ status: 400, message: error.message, ...(fields === undefined ? {} : { details: [structDetail(fields)] }) });
-};
-
-/** The Google-RPC name for an HTTP status. Private, because a caller holding only the name
- *  can write an envelope whose code contradicts it — which is the whole reason the two are
- *  minted together above. */
-const statusName = (status: number): string => {
+export const gatewayErrorStatus = (status: number): string => {
   switch (status) {
   case 400:
   case 401:
@@ -81,14 +21,117 @@ const statusName = (status: number): string => {
   }
 };
 
-export const renderGeminiGenerateContentFailure = (failure: Failure): RenderedFailure => {
-  const body = failure.body;
-  if (isJsonObject(body) && isJsonObject(body.error)
-    && typeof body.error.code === 'number' && typeof body.error.status === 'string' && typeof body.error.message === 'string') {
-    const code = body.error.code;
-    return { body, status: Number.isInteger(code) && code >= 400 && code <= 599 ? code : 500 };
+export const geminiGenerateContentInternalErrorPayload = (
+  status: number,
+  error: InternalDebugError,
+): GeminiGenerateContentErrorResponse => {
+  const { stack, ...fields } = internalDebugErrorFields(error);
+  return {
+    error: {
+      code: status,
+      message: error.message,
+      status: gatewayErrorStatus(status),
+      details: [
+        ...(stack === undefined ? [] : [{ '@type': 'type.googleapis.com/google.rpc.DebugInfo', stackEntries: stack.split('\n') }]),
+        { '@type': 'type.googleapis.com/google.protobuf.Struct', value: { type: error.type, ...fields } },
+      ],
+    },
+  };
+};
+
+export const googleRpcHttpStatusCode = (status: number): number =>
+  Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500;
+
+export const geminiGenerateContentRpcErrorPayload = (
+  status: number,
+  message: string,
+): GeminiGenerateContentErrorResponse => {
+  const code = googleRpcHttpStatusCode(status);
+  return { error: { code, message, status: gatewayErrorStatus(code) } };
+};
+
+export const isGeminiGenerateContentErrorResponse = (
+  value: unknown,
+): value is GeminiGenerateContentErrorResponse => {
+  if (!value || typeof value !== 'object' || !('error' in value)) return false;
+  const error = (value as { error?: unknown }).error;
+  if (!error || typeof error !== 'object') return false;
+  const payload = error as Partial<GeminiGenerateContentErrorResponse['error']>;
+  return typeof payload.code === 'number' && typeof payload.message === 'string' && typeof payload.status === 'string';
+};
+
+const parseJson = (value: string): unknown => {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return undefined;
   }
-  const rendered = renderFailure(failure, mintGeminiGenerateContentFailure);
-  if (statusName(rendered.status) !== 'INTERNAL' || rendered.status === 500) return rendered;
-  return mintGeminiGenerateContentFailure(failure);
+};
+
+const gatewayRpcStatus = (status: number): number =>
+  gatewayErrorStatus(status) === 'INTERNAL' ? 500 : status;
+
+export const normalizeGeminiChatFailure = <TEvent>(
+  outcome: ChatAttemptOutcome<TEvent>,
+): ChatAttemptOutcome<TEvent> => {
+  if (outcome.type !== 'api-error' || outcome.source === 'gateway') return outcome;
+  const status = gatewayRpcStatus(outcome.http.status);
+  const message = decodeResponseBody(outcome.body).trim();
+  const parsed = parseJson(message);
+  const code = isGeminiGenerateContentErrorResponse(parsed)
+    ? googleRpcHttpStatusCode(parsed.error.code)
+    : status;
+  return {
+    ...outcome,
+    http: {
+      ...outcome.http,
+      status: code,
+      headers: Object.freeze([...mergeForwardedUpstreamHeaders(
+        { 'content-type': 'application/json' },
+        new Headers(outcome.http.headers.map(([name, value]) => [name, typeof value === 'string' ? value : value.reveal()])),
+      ).entries()].map(([name, value]) => Object.freeze([name, value] as const))),
+    },
+    body: isGeminiGenerateContentErrorResponse(parsed)
+      ? outcome.body
+      : new TextEncoder().encode(JSON.stringify(geminiGenerateContentRpcErrorPayload(
+          code,
+          message || 'Upstream Gemini generateContent request failed.',
+        ))),
+  };
+};
+
+const geminiGenerateContentFailureOutcome = (
+  status: number,
+  message: string,
+): Extract<ChatAttemptOutcome<never>, { type: 'api-error' }> => ({
+  type: 'api-error',
+  source: 'gateway',
+  http: {
+    status,
+    headers: Object.freeze([Object.freeze(['content-type', 'application/json'] as const)]),
+  },
+  body: new TextEncoder().encode(JSON.stringify(geminiGenerateContentRpcErrorPayload(status, message))),
+});
+
+export const renderGeminiGenerateContentFailure = (
+  failure: ChatServeFailure,
+  endpoint: 'generate' | 'countTokens',
+): Extract<ChatAttemptOutcome<never>, { type: 'api-error' }> => {
+  switch (failure.kind) {
+  case 'routing-unavailable':
+    return geminiGenerateContentFailureOutcome(400, failure.message);
+  case 'model-missing':
+    return geminiGenerateContentFailureOutcome(
+      404,
+      appendFailedUpstreams(`Model ${failure.model} is not available on any configured upstream.`, failure.failedUpstreams),
+    );
+  case 'model-unsupported':
+    return geminiGenerateContentFailureOutcome(
+      400,
+      appendFailedUpstreams(
+        `Model ${failure.model} does not support ${endpoint === 'countTokens' ? 'countTokens' : 'the Gemini generateContent endpoint'}.`,
+        failure.failedUpstreams,
+      ),
+    );
+  }
 };

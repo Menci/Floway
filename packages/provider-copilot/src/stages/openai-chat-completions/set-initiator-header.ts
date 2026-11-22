@@ -1,6 +1,4 @@
-import type { ChatCompletionsFacts } from '../../chat-facts.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
-import { replaceHttpHeader } from '@floway-dev/provider';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 
 /**
  * Copilot's `x-initiator` header distinguishes user-triggered turns from
@@ -28,29 +26,14 @@ import { replaceHttpHeader } from '@floway-dev/provider';
  * case-insensitive on the wire, so the casing is cosmetic.
  *
  * References:
+ * - https://github.com/caozhiyuan/copilot-api/blob/master/src/services/copilot/create-chat-completions.ts
  * - https://github.com/caozhiyuan/copilot-api/blob/cd0d0182eb4b9bf68a3376dc79728afa7f42ce07/src/services/copilot/create-chat-completions.ts#L28-L49
  * - https://github.com/openai/openai-node/blob/61539248cbe04665de68a71e6fd878127ae4db87/src/resources/chat/completions/completions.ts#L1893-L1908
  * - https://github.com/microsoft/vscode-prompt-tsx/blob/86cc3a025fb54b72b0b5be9ddbc786ea16ef4073/src/base/output/openaiConvert.ts#L15-L81
  * - https://github.com/microsoft/vscode/blob/fb5e582d1c8edb9ad0a69e50fe6f508a8c095466/extensions/copilot/src/platform/endpoint/node/responsesApi.ts#L419-L468
  * - https://github.com/microsoft/vscode/blob/fb5e582d1c8edb9ad0a69e50fe6f508a8c095466/extensions/copilot/src/extension/prompt/node/chatMLFetcher.ts#L1453-L1474
  */
-
-export const copilotOpenAIChatCompletionsSetInitiatorHeader = defineStage<ChatCompletionsFacts, ChatCompletionsFacts, object, object>({
-  name: 'copilotOpenAIChatCompletionsSetInitiatorHeader',
-  through: {
-    request: { needs: ['request.provider.payload', 'request.http.headers'], consumes: ['request.http.headers'], provides: ['request.http.headers'] },
-    response: { needs: [], consumes: [], provides: [] },
-  },
-  execute: async (facts, next) => {
-    const payload = facts['request.provider.payload'];
-    let headers = facts['request.http.headers'];
-
-    const lastMessage = payload.messages.at(-1);
-    const agentInitiated = lastMessage?.role === 'assistant'
-    || lastMessage?.role === 'tool';
-    headers = replaceHttpHeader(headers, 'x-initiator', agentInitiated ? 'agent' : 'user');
-
-    return move({ ...await next(move({ ...facts, 'request.http.headers': headers })) });
-
-  },
-});
+export const copilotOpenAIChatCompletionsInitiator = (payload: OpenAIChatCompletionsPayloadEx): 'user' | 'agent' => {
+  const lastMessage = payload.messages.at(-1);
+  return lastMessage?.role === 'assistant' || lastMessage?.role === 'tool' ? 'agent' : 'user';
+};

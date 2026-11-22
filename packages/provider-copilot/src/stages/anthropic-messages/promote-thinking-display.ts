@@ -1,9 +1,6 @@
-import type { MessagesFacts } from '../../chat-facts.ts';
 import { copilotRawModelId } from '../../model-name.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx, AnthropicMessagesThinkingDisplay } from '@floway-dev/protocols/anthropic-messages';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import type { ProviderChatResponse, ProviderChatServices } from '@floway-dev/provider';
 
 const CLAUDE_VERSION_PATTERN = /(?:^|-)(\d+)\.(\d+)(?=-|$)/;
 
@@ -22,17 +19,17 @@ const isClaudeVersionAtLeast = (model: string, major: number, minor: number): bo
   return modelMajor > major || (modelMajor === major && modelMinor >= minor);
 };
 
-export const resolveAnthropicMessagesDownstreamThinkingDisplay = (ctx: { payload: AnthropicMessagesPayload }): AnthropicMessagesThinkingDisplay | undefined => {
-  const thinking = ctx.payload.thinking;
+export const resolveAnthropicMessagesDownstreamThinkingDisplay = (payload: AnthropicMessagesPayload): AnthropicMessagesThinkingDisplay | undefined => {
+  const thinking = payload.thinking;
   const display = thinking?.type === 'enabled' || thinking?.type === 'adaptive' ? thinking.display : undefined;
   if (display !== undefined) {
-    // Request JSON is not runtime-validated before boundary stages; leave
+    // Request JSON is not runtime-validated before this stage; leave
     // unknown display values untouched so upstream, not this workaround, owns
     // rejecting or accepting future values.
     return isAnthropicMessagesThinkingDisplay(display) ? display : undefined;
   }
 
-  return isClaudeVersionAtLeast(ctx.payload.model, 4, 7) ? 'omitted' : 'summarized';
+  return isClaudeVersionAtLeast(payload.model, 4, 7) ? 'omitted' : 'summarized';
 };
 
 const omitThinkingTextFromProtocolFrame = (frame: ProtocolFrame<AnthropicMessagesStreamEventEx>): ProtocolFrame<AnthropicMessagesStreamEventEx> | undefined => {
@@ -56,7 +53,7 @@ const omitThinkingTextFromProtocolFrame = (frame: ProtocolFrame<AnthropicMessage
   return frame;
 };
 
-const omitThinkingTextFromProtocolFrames = async function* (frames: AsyncIterable<ProtocolFrame<AnthropicMessagesStreamEventEx>>): AsyncGenerator<ProtocolFrame<AnthropicMessagesStreamEventEx>> {
+export const omitPromotedThinkingTextFromProtocolFrames = async function* (frames: AsyncIterable<ProtocolFrame<AnthropicMessagesStreamEventEx>>): AsyncGenerator<ProtocolFrame<AnthropicMessagesStreamEventEx>> {
   for await (const frame of frames) {
     const omitted = omitThinkingTextFromProtocolFrame(frame);
     if (omitted) yield omitted;
@@ -76,7 +73,7 @@ const omitThinkingTextFromProtocolFrames = async function* (frames: AsyncIterabl
  * the model is reasoning. Our Copilot probes found Claude 4.7 defaults to
  * omitted display, while 4.6/4.5 default to summarized; forcing summarized
  * upstream keeps data flowing during thinking and avoids the idle gap. To keep
- * downstream omitted semantics, this boundary stage removes only thinking
+ * downstream omitted semantics, this stage removes only thinking
  * text/deltas after the upstream attempt and preserves every `signature` byte;
  * the same probes showed blank thinking text is accepted, while any signature
  * tampering makes the next Anthropic Messages request fail with 400. Those probes justify
@@ -94,20 +91,27 @@ const omitThinkingTextFromProtocolFrames = async function* (frames: AsyncIterabl
  * - https://github.com/anthropics/claude-code/issues/46987
  * - https://github.com/anthropics/claude-code/issues/50477
  */
+export interface CopilotThinkingDisplayPromotion {
+  readonly payload: AnthropicMessagesPayload;
+  readonly omitThinkingText: boolean;
+}
 
-export const copilotAnthropicMessagesThinkingDisplay = defineStage<MessagesFacts, MessagesFacts, ProviderChatResponse<'anthropicMessages'>, ProviderChatResponse<'anthropicMessages'>, ProviderChatServices>({
-  name: 'copilotAnthropicMessagesThinkingDisplay',
-  through: { request: { needs: ['request.provider.payload'], consumes: ['request.provider.payload'], provides: ['request.provider.payload'] }, response: { needs: ['response.provider.output'], consumes: ['response.provider.output'], provides: ['response.provider.output'] } },
-  execute: async (facts, next, use) => {
-    let payload = facts['request.provider.payload'];
-    const display = resolveAnthropicMessagesDownstreamThinkingDisplay({ payload });
-    const thinking = payload.thinking;
-    const active = thinking?.type === 'enabled' || thinking?.type === 'adaptive';
-    const stamp = active && display === 'omitted';
-    if (active && display !== undefined && display !== 'full') payload = { ...payload, thinking: { ...thinking, display: 'summarized' } };
-    const back = await next(move({ ...facts, 'request.provider.payload': payload }));
-    const output = back['response.provider.output'];
-    if (!stamp || output === null || !('kind' in output) || output.kind !== 'stream') return move({ ...back });
-    return move({ ...back, 'response.provider.output': { ...output, frames: use.recordProtocolFrames(omitThinkingTextFromProtocolFrames(output.frames)) } });
-  },
-});
+export const promoteCopilotThinkingDisplay = (payload: AnthropicMessagesPayload): CopilotThinkingDisplayPromotion => {
+  const downstreamDisplay = resolveAnthropicMessagesDownstreamThinkingDisplay(payload);
+  const thinking = payload.thinking;
+  const hasActiveThinking = thinking?.type === 'enabled' || thinking?.type === 'adaptive';
+  const shouldExposeOmitted = hasActiveThinking && downstreamDisplay === 'omitted';
+  if (!hasActiveThinking || downstreamDisplay === undefined || downstreamDisplay === 'full') {
+    return { payload, omitThinkingText: shouldExposeOmitted };
+  }
+  return {
+    payload: {
+      ...payload,
+      thinking: {
+        ...thinking,
+        display: 'summarized',
+      },
+    },
+    omitThinkingText: shouldExposeOmitted,
+  };
+};

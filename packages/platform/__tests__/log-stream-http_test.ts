@@ -2,52 +2,57 @@ import { expect, test } from 'vitest';
 
 import { LogStreamTruncatedError, readLogStream, serveLogStream } from '../src/log-stream-http.ts';
 import type { LogStream } from '../src/log-stream.ts';
-import { assertEquals } from '@floway-dev/test-utils';
 
-// A stream whose read yields exactly what it was given, and optionally throws instead of
-// finishing. Only `read` is exercised here — the framing is about how a read's outcome
-// reaches a client, not about storage.
-const streamOf = (chunks: readonly Uint8Array[], failAfter?: number): LogStream => ({
-  append: () => Promise.reject(new Error('not used')),
-  end: () => Promise.reject(new Error('not used')),
-  read: () => ({
+const bytes = (...values: number[]): Uint8Array => new Uint8Array(values);
+
+const streamOf = (chunks: readonly Uint8Array[], failAt?: number): LogStream => ({
+  append: async () => {},
+  end: async () => {},
+  read: (_fromOffset, signal) => ({
     async *[Symbol.asyncIterator]() {
       for (const [index, chunk] of chunks.entries()) {
-        if (failAfter !== undefined && index === failAfter) throw new Error('interrupted');
+        signal.throwIfAborted();
+        if (index === failAt) throw new Error('read interrupted');
         yield chunk;
       }
-      if (failAfter !== undefined && failAfter >= chunks.length) throw new Error('interrupted');
+      if (failAt === chunks.length) throw new Error('read interrupted');
     },
   }),
 });
 
 const collect = async (response: Response): Promise<Uint8Array[]> => {
-  const out: Uint8Array[] = [];
-  for await (const chunk of readLogStream(response)) out.push(chunk);
-  return out;
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of readLogStream(response)) chunks.push(chunk);
+  return chunks;
 };
 
-const bytes = (...values: number[]): Uint8Array => new Uint8Array(values);
+const responseFromPieces = (pieces: readonly Uint8Array[]): Response => new Response(new ReadableStream({
+  start(controller) {
+    for (const piece of pieces) controller.enqueue(piece);
+    controller.close();
+  },
+}));
 
-test('a completed read round-trips its chunks', async () => {
-  const chunks = [bytes(1, 2, 3), bytes(), bytes(4)];
-  const response = serveLogStream(streamOf(chunks), 0, new AbortController().signal);
-
-  // The empty chunk carries nothing and is not framed: a zero length is the terminator.
-  assertEquals(await collect(response), [bytes(1, 2, 3), bytes(4)]);
+test('a completed read round-trips non-empty frames and ignores empty chunks', async () => {
+  const response = serveLogStream(streamOf([bytes(1, 2, 3), bytes(), bytes(4)]), 0, new AbortController().signal);
+  expect(await collect(response)).toEqual([bytes(1, 2, 3), bytes(4)]);
 });
 
-test('framing pulls only the chunk requested by the HTTP reader', async () => {
+test('serveLogStream pulls only when the HTTP reader requests more body', async () => {
   let pulled = 0;
-  const stream: LogStream = {
-    append: async () => {}, end: async () => {},
+  const response = serveLogStream({
+    append: async () => {},
+    end: async () => {},
     read: () => ({
       async *[Symbol.asyncIterator]() {
-        for (let index = 0; index < 100; index++) { pulled++; yield bytes(index); }
+        for (let index = 0; index < 100; index++) {
+          pulled++;
+          yield bytes(index);
+        }
       },
     }),
-  };
-  const response = serveLogStream(stream, 0, new AbortController().signal);
+  }, 0, new AbortController().signal);
+
   await Promise.resolve();
   expect(pulled).toBe(0);
   const reader = response.body!.getReader();
@@ -58,56 +63,104 @@ test('framing pulls only the chunk requested by the HTTP reader', async () => {
   await reader.cancel();
 });
 
-test('an interrupted read ends the body without its terminator, and the reader says so', async () => {
+test('aborting the request closes the source iterator after it observes cancellation', async () => {
+  let returned: unknown;
+  const controller = new AbortController();
+  const response = serveLogStream({
+    append: async () => {},
+    end: async () => {},
+    read: (_fromOffset, signal) => ({
+      async *[Symbol.asyncIterator]() {
+        try {
+          await new Promise((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            if (signal.aborted) reject(signal.reason);
+          });
+        } finally {
+          returned = 'returned';
+        }
+      },
+    }),
+  }, 0, controller.signal);
+
+  const reader = response.body!.getReader();
+  const pending = reader.read();
+  const reason = new Error('client disconnected');
+  controller.abort(reason);
+  await expect(pending).resolves.toEqual({ done: true, value: undefined });
+  expect(returned).toBe('returned');
+  await reader.cancel();
+});
+
+test('an interrupted read closes without the EOF frame and is reported as truncated', async () => {
   const response = serveLogStream(streamOf([bytes(1, 2, 3)], 1), 0, new AbortController().signal);
-
-  // This is the case the framing exists for. `controller.error()` reaches a client as a clean
-  // end, so the absence of the terminating frame is the only thing that can carry it.
-  await expect(collect(response)).rejects.toThrow(LogStreamTruncatedError);
+  await expect(collect(response)).rejects.toBeInstanceOf(LogStreamTruncatedError);
 });
 
-test('a body that stops part-way through a frame is caught too', async () => {
-  // Four bytes of header declaring three, then two. A terminal marker inside the content
-  // could not see this; a length prefix can.
-  const partial = bytes(0, 0, 0, 3, 9, 9);
-  const truncated = new Response(new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(partial);
-      controller.close();
-    },
-  }));
+test('a byte-at-a-time 64 KiB frame plus EOF is reassembled exactly', async () => {
+  const payload = new Uint8Array(64 * 1024);
+  for (let index = 0; index < payload.byteLength; index++) payload[index] = index % 251;
+  const framed = new Uint8Array(4 + payload.byteLength + 4);
+  new DataView(framed.buffer).setUint32(0, payload.byteLength, false);
+  framed.set(payload, 4);
 
-  await expect(collect(truncated)).rejects.toThrow(/ended 2 bytes into a 3-byte frame/);
+  const pieces: Uint8Array[] = [];
+  for (let offset = 0; offset < framed.byteLength; offset++) pieces.push(framed.subarray(offset, offset + 1));
+  const [received] = await collect(responseFromPieces(pieces));
+  expect(received).toEqual(payload);
 });
 
-test('frames are reassembled across arbitrary network boundaries', async () => {
-  // One frame of three bytes plus the terminator, delivered one byte at a time — every
-  // boundary lands inside a header or inside a frame.
-  const framed = [0, 0, 0, 3, 7, 8, 9, 0, 0, 0, 0];
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const byte of framed) controller.enqueue(bytes(byte));
-      controller.close();
-    },
-  });
+test('frame pieces may split both headers and payloads arbitrarily', async () => {
+  const encoder = new TextEncoder();
+  const first = encoder.encode('first');
+  const second = encoder.encode('second');
+  const framed = new Uint8Array(12 + first.byteLength + second.byteLength);
+  const view = new DataView(framed.buffer);
+  view.setUint32(0, first.byteLength, false);
+  framed.set(first, 4);
+  view.setUint32(4 + first.byteLength, second.byteLength, false);
+  framed.set(second, 8 + first.byteLength);
 
-  assertEquals(await collect(new Response(body)), [bytes(7, 8, 9)]);
+  const pieces = [framed.subarray(0, 2), framed.subarray(2, 7), framed.subarray(7, 14), framed.subarray(14)];
+  expect(await collect(responseFromPieces(pieces))).toEqual([first, second]);
 });
 
-test('a chunk boundary may split a UTF-8 sequence, and the reader keeps the halves apart', async () => {
-  // The reason `read()` yields bytes and never strings. `é` is two bytes; a writer that
-  // chunked between them must not have them silently repaired or merged.
-  const text = new TextEncoder().encode('café');
-  const response = serveLogStream(streamOf([text.subarray(0, 4), text.subarray(4)]), 0, new AbortController().signal);
-
-  const received = await collect(response);
-  assertEquals(received.map(chunk => chunk.byteLength), [4, 1]);
-
-  const decoder = new TextDecoder();
-  const decoded = received.map((chunk, index) => decoder.decode(chunk, { stream: index < received.length - 1 })).join('');
-  assertEquals(decoded, 'café');
+test('a body ending during a length header is truncated', async () => {
+  await expect(collect(responseFromPieces([bytes(0, 0), bytes(0)]))).rejects.toThrow(/3 bytes into a 4-byte frame header/);
 });
 
-test('a response with no body is a truncation rather than an empty stream', async () => {
-  await expect(collect(new Response(null))).rejects.toThrow(LogStreamTruncatedError);
+test('a body ending during a frame is truncated', async () => {
+  await expect(collect(responseFromPieces([bytes(0, 0, 0, 3, 9, 9)]))).rejects.toThrow(/2 bytes into a 3-byte frame/);
+});
+
+test('a response without a body is truncated', async () => {
+  await expect(collect(new Response(null))).rejects.toThrow(/carried no body/);
+});
+
+test('aborting serveLogStream closes the response and cancels the source read', async () => {
+  const controller = new AbortController();
+  let cancelled = false;
+  const response = serveLogStream({
+    append: async () => {},
+    end: async () => {},
+    read: (_fromOffset, signal) => ({
+      async *[Symbol.asyncIterator]() {
+        try {
+          await new Promise<void>((resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            if (signal.aborted) reject(signal.reason);
+          });
+        } finally {
+          cancelled = true;
+        }
+      },
+    }),
+  }, 0, controller.signal);
+
+  const reader = response.body!.getReader();
+  const pending = reader.read();
+  controller.abort(new Error('client disconnected'));
+  await expect(pending).resolves.toEqual({ done: true, value: undefined });
+  expect(cancelled).toBe(true);
+  await reader.cancel();
 });

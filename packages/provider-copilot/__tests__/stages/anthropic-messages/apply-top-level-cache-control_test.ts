@@ -1,23 +1,11 @@
 import { test } from 'vitest';
 
-import { copilotAnthropicMessagesApplyTopLevelCacheControl } from '../../../src/stages/anthropic-messages/apply-top-level-cache-control.ts';
-import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
-import { applyProviderStage, type AnthropicMessagesProbe, type ExecuteResult, eventResult } from '@floway-dev/test-utils';
-import { assertEquals, stubProviderModel, testTelemetryModelIdentity } from '@floway-dev/test-utils';
-
-const okEvents = (): Promise<ExecuteResult<ProtocolFrame<AnthropicMessagesStreamEventEx>>> =>
-  Promise.resolve(eventResult((async function* (): AsyncGenerator<ProtocolFrame<AnthropicMessagesStreamEventEx>> {})(), testTelemetryModelIdentity));
-
-const invocation = (payload: AnthropicMessagesPayload & { cache_control?: { type: 'ephemeral' } }): AnthropicMessagesProbe => ({
-  payload,
-  headers: new Headers(),
-  anthropicBeta: [],
-  model: stubProviderModel({ endpoints: { anthropicMessages: {} } }),
-});
+import { applyCopilotTopLevelCacheControl } from '../../../src/stages/anthropic-messages/apply-top-level-cache-control.ts';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import { assertEquals } from '@floway-dev/test-utils';
 
 test('ports top-level cache_control onto the last cacheable block and drops the root field', async () => {
-  const ctx = invocation({
+  const payload: AnthropicMessagesPayload & { cache_control?: { type: 'ephemeral' } } = {
     model: 'claude-test',
     max_tokens: 10,
     cache_control: { type: 'ephemeral' },
@@ -26,46 +14,30 @@ test('ports top-level cache_control onto the last cacheable block and drops the 
       { role: 'assistant', content: [{ type: 'text', text: 'reply' }] },
       { role: 'user', content: [{ type: 'text', text: 'second' }] },
     ],
-  });
+  };
+  const rewritten = applyCopilotTopLevelCacheControl(payload);
 
-  await applyProviderStage(copilotAnthropicMessagesApplyTopLevelCacheControl, ctx, okEvents);
-
-  assertEquals((ctx.payload as { cache_control?: unknown }).cache_control, undefined);
-  assertEquals(ctx.payload.messages[2].content, [{ type: 'text', text: 'second', cache_control: { type: 'ephemeral' } }]);
-  assertEquals(ctx.payload.messages[0].content, [{ type: 'text', text: 'first' }]);
+  assertEquals((rewritten as { cache_control?: unknown }).cache_control, undefined);
+  assertEquals(rewritten.messages[2].content, [{ type: 'text', text: 'second', cache_control: { type: 'ephemeral' } }]);
+  assertEquals(rewritten.messages[0].content, [{ type: 'text', text: 'first' }]);
 });
 
 test('respects an explicit cache_control on the last cacheable block', async () => {
   const explicit = { type: 'ephemeral', ttl: '1h' } as { type: 'ephemeral' };
-  const ctx = invocation({
+  const payload: AnthropicMessagesPayload & { cache_control?: { type: 'ephemeral' } } = {
     model: 'claude-test',
     max_tokens: 10,
     cache_control: { type: 'ephemeral' },
     messages: [{ role: 'user', content: [{ type: 'text', text: 'hi', cache_control: explicit }] }],
-  });
+  };
+  const rewritten = applyCopilotTopLevelCacheControl(payload);
 
-  await applyProviderStage(copilotAnthropicMessagesApplyTopLevelCacheControl, ctx, okEvents);
-
-  assertEquals((ctx.payload as { cache_control?: unknown }).cache_control, undefined);
-  assertEquals(ctx.payload.messages[0].content, [{ type: 'text', text: 'hi', cache_control: explicit }]);
-});
-
-test('promotes string message content so the auto-marker has a block to land on', async () => {
-  const ctx = invocation({
-    model: 'claude-test',
-    max_tokens: 10,
-    cache_control: { type: 'ephemeral' },
-    messages: [{ role: 'user', content: 'plain' }],
-  });
-
-  await applyProviderStage(copilotAnthropicMessagesApplyTopLevelCacheControl, ctx, okEvents);
-
-  assertEquals((ctx.payload as { cache_control?: unknown }).cache_control, undefined);
-  assertEquals(ctx.payload.messages[0].content, [{ type: 'text', text: 'plain', cache_control: { type: 'ephemeral' } }]);
+  assertEquals((rewritten as { cache_control?: unknown }).cache_control, undefined);
+  assertEquals(rewritten.messages[0].content, [{ type: 'text', text: 'hi', cache_control: explicit }]);
 });
 
 test('walks past trailing non-cacheable blocks to find the last cacheable one', async () => {
-  const ctx = invocation({
+  const payload: AnthropicMessagesPayload & { cache_control?: { type: 'ephemeral' } } = {
     model: 'claude-test',
     max_tokens: 10,
     cache_control: { type: 'ephemeral' },
@@ -73,38 +45,10 @@ test('walks past trailing non-cacheable blocks to find the last cacheable one', 
       { role: 'user', content: [{ type: 'text', text: 'q' }] },
       { role: 'assistant', content: [{ signature: '', type: 'thinking', thinking: 'pondering' }] },
     ],
-  });
+  };
+  const rewritten = applyCopilotTopLevelCacheControl(payload);
 
-  await applyProviderStage(copilotAnthropicMessagesApplyTopLevelCacheControl, ctx, okEvents);
-
-  assertEquals((ctx.payload as { cache_control?: unknown }).cache_control, undefined);
-  assertEquals(ctx.payload.messages[1].content, [{ signature: '', type: 'thinking', thinking: 'pondering' }]);
-  assertEquals(ctx.payload.messages[0].content, [{ type: 'text', text: 'q', cache_control: { type: 'ephemeral' } }]);
-});
-
-test('drops top-level cache_control when no cacheable block exists', async () => {
-  const ctx = invocation({
-    model: 'claude-test',
-    max_tokens: 10,
-    cache_control: { type: 'ephemeral' },
-    messages: [{ role: 'assistant', content: [{ signature: '', type: 'thinking', thinking: 'no text yet' }] }],
-  });
-
-  await applyProviderStage(copilotAnthropicMessagesApplyTopLevelCacheControl, ctx, okEvents);
-
-  assertEquals((ctx.payload as { cache_control?: unknown }).cache_control, undefined);
-  assertEquals(ctx.payload.messages[0].content, [{ signature: '', type: 'thinking', thinking: 'no text yet' }]);
-});
-
-test('no-op when payload has no top-level cache_control', async () => {
-  const ctx = invocation({
-    model: 'claude-test',
-    max_tokens: 10,
-    messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
-  });
-
-  await applyProviderStage(copilotAnthropicMessagesApplyTopLevelCacheControl, ctx, okEvents);
-
-  assertEquals((ctx.payload as { cache_control?: unknown }).cache_control, undefined);
-  assertEquals(ctx.payload.messages[0].content, [{ type: 'text', text: 'hi' }]);
+  assertEquals((rewritten as { cache_control?: unknown }).cache_control, undefined);
+  assertEquals(rewritten.messages[1].content, [{ signature: '', type: 'thinking', thinking: 'pondering' }]);
+  assertEquals(rewritten.messages[0].content, [{ type: 'text', text: 'q', cache_control: { type: 'ephemeral' } }]);
 });

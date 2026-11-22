@@ -189,14 +189,16 @@ const assertRawModel = (value: unknown): ChatGPTRawModel => {
   return raw;
 };
 
-export const chatgptCodexModelMetadata = (model: ProviderModel): ChatGPTCodexModelMetadata => {
+export const chatgptCodexModelMetadata = (model: Pick<ProviderModel, 'id' | 'limits' | 'providerData'>): ChatGPTCodexModelMetadata => {
   if (!isPlainRecord(model.providerData)) {
     throw new TypeError(`ChatGPT model ${model.id} providerData is not an object`);
   }
   return {
     ...readCodexModelSettings(model.providerData.codex, model.id),
     context_window: assertContextWindow(model.providerData.contextWindow, model.id, 'providerData.contextWindow'),
-    ...(model.limits.max_context_window_tokens === undefined ? {} : { max_context_window: model.limits.max_context_window_tokens }),
+    ...(model.limits.max_context_window_tokens === undefined
+      ? {}
+      : { max_context_window: model.limits.max_context_window_tokens }),
   };
 };
 
@@ -222,7 +224,7 @@ export const chatgptModelUsesResponsesLite = (model: Pick<ProviderModel, 'id' | 
 //
 // `enabledFlags` is the upstream-resolved flag set (provider defaults
 // merged with the row's `flagOverrides`); it propagates per-model so
-// downstream stages can read the effective set without re-resolving.
+// downstream pipeline stages can read the effective set without re-resolving.
 export const chatgptRawToProviderModel = (raw: ChatGPTRawModel, enabledFlags: ReadonlySet<FlagId>): ProviderModel => {
   const contextWindow = assertContextWindow(raw.context_window, raw.id, 'context_window');
   const maxContextWindow = raw.max_context_window === undefined

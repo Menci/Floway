@@ -2,6 +2,7 @@ import { ChevronDownRegular, ChevronRightRegular, DismissRegular, MoreHorizontal
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { List, useDynamicRowHeight, type ListImperativeAPI, type RowComponentProps } from 'react-window';
 
+import { renderStreamEvents, streamEventsCopyText, type CollectKind, type RenderedStreamEvent, type StreamFrameEntry } from './stream-render';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { CodeBlock } from '../ui/code-block';
@@ -14,13 +15,7 @@ import { copyOutcomeIcon, useCopyLabel, useCopyToClipboard } from '../ui/use-cop
 
 const { Button, Menu, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, Text, mergeClasses } = fluentComponents;
 
-export interface RenderedEvent {
-  event: string | null;
-  text: string;
-  parseError: string | null;
-  timestamp?: number;
-}
-type IndexedEvent = RenderedEvent & { index: number };
+type IndexedEvent = RenderedStreamEvent & { index: number };
 interface EventRowProps {
   events: IndexedEvent[];
   collapsed: Set<number>;
@@ -41,17 +36,18 @@ function EventRow({ index, style, ariaAttributes, events, collapsed, toggle, wra
       wrap={wrap}
       copyOutcome={outcomeFor()}
       onCopy={() => copy(event.text)}
-      language={event.parseError ? 'plain' : 'json'}
+      language={event.parseError || event.text === '[DONE]' ? 'plain' : 'json'}
       header={<div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
         <Button appearance="subtle" size="small" icon={closed ? <ChevronRightRegular /> : <ChevronDownRegular />} aria-expanded={!closed} onClick={() => toggle(event.index)}>{label}</Button>
-        {event.timestamp !== undefined && <Text size={100} className="font-mono text-fui-fg3">+{event.timestamp.toFixed(event.timestamp < 1 ? 3 : 0)}ms</Text>}
+        <Text size={100} className="font-mono text-fui-fg3">+{event.timestamp.toFixed(event.timestamp < 1 ? 3 : 0)}ms</Text>
+        {event.deltaMs !== undefined && event.index > 0 && <Text size={100} className="font-mono text-fui-fg3">Δ{event.deltaMs.toFixed(event.deltaMs < 1 ? 3 : 0)}ms</Text>}
         {event.parseError && <Text size={100}>{t('requests.eventParseError')}</Text>}
       </div>}
     />
   </div>;
 }
 
-export function RenderedEventList({ events, copyText, toolbarStart, emptyText }: { events: RenderedEvent[]; copyText: string; toolbarStart: ReactNode; emptyText?: string }) {
+export function EventList({ events, kind, toolbarStart }: { events: readonly StreamFrameEntry[]; kind: CollectKind | null; toolbarStart: ReactNode }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -62,7 +58,7 @@ export function RenderedEventList({ events, copyText, toolbarStart, emptyText }:
   const { hostProps } = useScrollAreaHost({ axes: 'vertical', noTabIndex: true, viewport: list?.element ?? null });
   const { copy, outcomeFor } = useCopyToClipboard();
   const copyLabel = useCopyLabel();
-  const rendered = useMemo(() => events.map((event, index) => ({ ...event, index })), [events]);
+  const rendered = useMemo(() => renderStreamEvents(kind, events).map((event, index) => ({ ...event, index })), [events, kind]);
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     return needle ? rendered.filter(event => `${event.index + 1} ${event.event ?? ''} ${event.text}`.toLocaleLowerCase().includes(needle)) : rendered;
@@ -84,7 +80,7 @@ export function RenderedEventList({ events, copyText, toolbarStart, emptyText }:
       <div className="min-w-0">{toolbarStart}</div>
       <div className="ml-auto flex items-center gap-2 shrink-0">
         <TooltipIconButton icon={<SearchRegular />} label={t('requests.findEvents')} onClick={() => { setSearchOpen(true); requestAnimationFrame(() => inputRef.current?.focus()); }} />
-        <TooltipIconButton icon={copyOutcomeIcon(outcomeFor())} label={copyLabel(outcomeFor(), t('common.copy.action'))} onClick={() => copy(copyText)} />
+        <TooltipIconButton icon={copyOutcomeIcon(outcomeFor())} label={copyLabel(outcomeFor(), t('common.copy.action'))} onClick={() => copy(streamEventsCopyText(kind, events))} />
         <Menu checkedValues={{ wrap: wrap ? ['on'] : [] }} onCheckedValueChange={(_, data) => setWrap(data.checkedItems.includes('on'))}>
           <MenuTrigger disableButtonEnhancement><Button appearance="subtle" size="small" icon={<MoreHorizontalRegular />} aria-label={t('requests.eventOptions')} /></MenuTrigger>
           <MenuPopover><MenuList>
@@ -100,7 +96,7 @@ export function RenderedEventList({ events, copyText, toolbarStart, emptyText }:
       <Text size={200} className="text-fui-fg3 tabular-nums">{filtered.length} / {events.length}</Text>
       <TooltipIconButton icon={<DismissRegular />} label={t('common.dismiss')} onClick={() => { setSearchOpen(false); changeQuery(''); }} />
     </div>}
-    {filtered.length === 0 ? <EmptyStateLine className="p-4">{query.trim() ? t('requests.noEventMatches') : emptyText ?? t('requests.noEventMatches')}</EmptyStateLine> : <div {...hostProps} className={mergeClasses(hostProps.className, 'flex-1 min-h-0')}>
+    {filtered.length === 0 ? <EmptyStateLine className="p-4">{t('requests.noEventMatches')}</EmptyStateLine> : <div {...hostProps} className={mergeClasses(hostProps.className, 'flex-1 min-h-0')}>
       <List
         aria-label={t('requests.events', { count: events.length })}
         listRef={setList}

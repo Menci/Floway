@@ -1,6 +1,10 @@
 import type { FileBody, FileStore } from '@floway-dev/platform';
 
-export interface R2UploadedPartLike { partNumber: number; etag: string }
+export interface R2UploadedPartLike {
+  partNumber: number;
+  etag: string;
+}
+
 export interface R2MultipartUploadLike {
   uploadPart(partNumber: number, value: Uint8Array): Promise<R2UploadedPartLike>;
   complete(parts: R2UploadedPartLike[]): Promise<unknown>;
@@ -19,54 +23,78 @@ export interface R2BucketLike {
 // https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#delete
 const R2_BATCH_LIMIT = 1000;
 
-// Generated streams have no known content length, so R2's single put cannot consume
-// them. Multipart parts must be at least 5 MiB except for the last part.
+// Every non-final multipart part must be at least 5 MiB, while the final part
+// may be smaller. Buffering to this exact boundary keeps input fragments
+// independent from multipart framing.
 // https://developers.cloudflare.com/r2/objects/upload-objects/#multipart-upload
-const R2_PART_BYTES = 5 * 1024 * 1024;
+export const R2_PART_BYTES = 5 * 1024 * 1024;
 
 export class R2FileStore implements FileStore {
   constructor(private readonly bucket: R2BucketLike) {}
 
   async put(key: string, body: FileBody): Promise<void> {
-    if (body instanceof Uint8Array) { await this.bucket.put(key, body); return; }
+    if (body instanceof Uint8Array) {
+      await this.bucket.put(key, body);
+      return;
+    }
+
     const reader = body.getReader();
     let upload: R2MultipartUploadLike | undefined;
     const parts: R2UploadedPartLike[] = [];
     let buffer = new Uint8Array(R2_PART_BYTES);
-    let length = 0;
-    const flush = async () => {
+    let buffered = 0;
+
+    const flushPart = async (): Promise<void> => {
       upload ??= await this.bucket.createMultipartUpload(key);
-      parts.push(await upload.uploadPart(parts.length + 1, length === buffer.byteLength ? buffer : buffer.subarray(0, length)));
+      const part = buffered === buffer.byteLength ? buffer : buffer.subarray(0, buffered);
+      const uploaded = await upload.uploadPart(parts.length + 1, part);
+      parts.push(uploaded);
       buffer = new Uint8Array(R2_PART_BYTES);
-      length = 0;
+      buffered = 0;
     };
+
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+
         let offset = 0;
         while (offset < value.byteLength) {
-          const count = Math.min(buffer.byteLength - length, value.byteLength - offset);
-          buffer.set(value.subarray(offset, offset + count), length);
-          length += count;
+          const count = Math.min(buffer.byteLength - buffered, value.byteLength - offset);
+          buffer.set(value.subarray(offset, offset + count), buffered);
+          buffered += count;
           offset += count;
-          if (length === buffer.byteLength) await flush();
+          if (buffered === buffer.byteLength) await flushPart();
         }
       }
-      if (upload === undefined) await this.bucket.put(key, buffer.subarray(0, length));
-      else {
-        if (length > 0) await flush();
+
+      if (upload === undefined) {
+        await this.bucket.put(key, buffer.subarray(0, buffered));
+      } else {
+        if (buffered > 0) await flushPart();
         await upload.complete(parts);
       }
     } catch (error) {
-      const errors: unknown[] = [error];
-      try { await reader.cancel(error); } catch (cleanupError) { if (cleanupError !== error) errors.push(cleanupError); }
-      if (upload !== undefined) {
-        try { await upload.abort(); } catch (cleanupError) { errors.push(cleanupError); }
+      const failures: unknown[] = [error];
+      try {
+        await reader.cancel(error);
+      } catch (cleanupError) {
+        if (cleanupError !== error) failures.push(cleanupError);
       }
-      if (errors.length > 1) throw new AggregateError(errors, 'R2 upload failed and cleanup also failed', { cause: error });
+      if (upload !== undefined) {
+        try {
+          await upload.abort();
+        } catch (cleanupError) {
+          failures.push(cleanupError);
+        }
+      }
+      if (failures.length > 1) {
+        throw new AggregateError(failures, 'R2 upload failed and cleanup also failed', { cause: error });
+      }
       throw error;
-    } finally { reader.releaseLock(); }
+    } finally {
+      reader.releaseLock();
+    }
   }
 
   async get(key: string): Promise<Uint8Array | null> {

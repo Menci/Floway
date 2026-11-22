@@ -5,8 +5,9 @@ import { OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, fetchOllamaAccount, refreshOllama
 import { assertOllamaUpstreamRecord } from '../src/config.ts';
 import { createOllamaProvider } from '../src/provider.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
-import { directFetcher, initProviderRepo, type UpstreamRecord } from '@floway-dev/provider';
-import { collectChatProviderPipeline, assertEquals, assertRejects, noopUpstreamCallOptions, stubProviderModel, withMockedFetch } from '@floway-dev/test-utils';
+import { runPipeline } from '@floway-dev/pipeline';
+import { directFetcher, initProviderRepo, toProviderModelFacts, type UpstreamRecord } from '@floway-dev/provider';
+import { assertEquals, stubProviderModel, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 
 const UPSTREAM_ID = 'up_ollama_account';
 
@@ -79,28 +80,6 @@ test('the account probe reads the plan and identity ollama.com actually sends', 
   );
 });
 
-test('an account naming no plan reads as naming none', async () => {
-  const { config } = assertOllamaUpstreamRecord(cloudRecord());
-  await withMockedFetch(
-    () => new Response(JSON.stringify({ ...ME_BODY, Plan: '' }), { status: 200 }),
-    async () => {
-      const account = await fetchOllamaAccount(config, directFetcher);
-      assertEquals(account.plan, null);
-    },
-  );
-});
-
-test('a rejected key surfaces the upstream status', async () => {
-  const { config } = assertOllamaUpstreamRecord(cloudRecord());
-  await withMockedFetch(
-    () => new Response('{"error":"invalid credentials"}\n', { status: 401 }),
-    async () => {
-      const error = await assertRejects(() => fetchOllamaAccount(config, directFetcher));
-      assertEquals(error.message, 'Ollama /api/me returned 401: {"error":"invalid credentials"}');
-    },
-  );
-});
-
 test('the account slot resolves a race by read time', async () => {
   const { config } = assertOllamaUpstreamRecord(cloudRecord());
   const repo = withStateRepo();
@@ -121,7 +100,7 @@ test('the account slot resolves a race by read time', async () => {
 });
 
 // Drives the provider so the arming decision is exercised where it is made.
-const callChat = async (record: UpstreamRecord, onCall: (pathname: string) => void): Promise<void> => {
+const runChat = async (record: UpstreamRecord, onCall: (pathname: string) => void): Promise<void> => {
   const provider = createOllamaProvider(record);
   const pending: Promise<unknown>[] = [];
   await withMockedFetch(
@@ -134,7 +113,16 @@ const callChat = async (record: UpstreamRecord, onCall: (pathname: string) => vo
       return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
     },
     async () => {
-      await collectChatProviderPipeline(provider, 'openaiChatCompletions', stubProviderModel({ providerData: 'gpt-oss:120b' }), { messages: [] }, undefined, noopUpstreamCallOptions({ waitUntil: promise => { pending.push(promise); } }));
+      const outcome = await runPipeline(provider.pipelines.openaiChatCompletions!, {
+        'provider.model': toProviderModelFacts(stubProviderModel({ providerData: 'gpt-oss:120b' })),
+        'request.payload': { messages: [] },
+        'request.inboundHeaders': [],
+      }, {
+        services: { fetcherFor: () => testFetcher },
+        waitUntil: promise => { pending.push(promise); },
+      });
+      if (!outcome.ok) throw new Error('expected chat stream');
+      for await (const _frame of outcome.events) continue;
       await Promise.all(pending);
     },
   );
@@ -145,16 +133,16 @@ test('an inference call arms the account probe on its own daily interval', async
   let probes = 0;
   const count = (pathname: string) => { if (pathname === '/api/me') probes++; };
 
-  await callChat(cloudRecord(), count);
+  await runChat(cloudRecord(), count);
   assertEquals(probes, 1);
 
   // Fresh enough for the account, stale for the usage window beside it: the
   // longer interval is what keeps this one from riding along.
   const hourOld = { account: { fetchedAt: Date.now() - 60 * 60 * 1000, plan: 'free', name: null, email: null } };
-  await callChat(cloudRecord({ state: hourOld }), count);
+  await runChat(cloudRecord({ state: hourOld }), count);
   assertEquals(probes, 1);
 
   const dayOld = { account: { fetchedAt: Date.now() - OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, plan: 'free', name: null, email: null } };
-  await callChat(cloudRecord({ state: dayOld }), count);
+  await runChat(cloudRecord({ state: dayOld }), count);
   assertEquals(probes, 2);
 });

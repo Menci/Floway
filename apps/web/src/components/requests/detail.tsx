@@ -1,91 +1,153 @@
-import { ArrowDownloadRegular, FlashRegular, TimerRegular } from '@fluentui/react-icons';
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { ArrowDownloadRegular, FlashRegular, TimerRegular, WarningRegular } from '@fluentui/react-icons';
+import { useState } from 'react';
 
-import { RenderedEventList } from './events';
-import { downloadRecords } from './export';
-import { errorLabel, requestSeverity } from './format';
-import { redactRunHeaders } from './run-redact';
-import { renderRunEvents } from './run-render';
-import { RunStages } from './run-stages';
-import type { CollectedStream } from './stream-render';
+import { downloadRecords, type ExportableDumpRecord } from './export';
+import { requestSeverity } from './format';
+import { PipelineView } from './pipeline-view';
+import { useDumpArtifact, type LoadedDumpArtifact } from './use-dump-artifact';
+import { WireView } from './wire-view';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { formatDuration } from '../../lib/format-duration';
 import { useLocale } from '../../lib/use-locale';
+import { ChoiceGroup } from '../ui/choice-group';
 import { EmptyStateLine } from '../ui/empty-state';
-import { Dropdown } from '../ui/fluent-form-controls';
 import { HttpStatusBadge } from '../ui/http-badge';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
 import { PANEL_BAND_CLASS } from '../ui/panel';
 import { TooltipIconButton } from '../ui/tooltip-icon-button';
-import type { DumpMetadata, DumpRecord } from '@floway-dev/dump/browser';
+import type { DumpMetadata } from '@floway-dev/gateway/browser';
 
-const BodyEditor = lazy(() => import('../ui/body-editor'));
-const { Option, Spinner, Text, Tooltip } = fluentComponents;
+const { Spinner, Text, Tooltip, mergeClasses } = fluentComponents;
 
-export function RequestDetailPanel({ collected, error, record, recordId, retainLastRecord }: {
-  collected: CollectedStream | null;
-  error: string | null;
-  record: DumpRecord | null;
+type Perspective = 'wire' | 'pipeline';
+
+export interface RequestDetailPanelProps {
+  keyId?: string | null;
   recordId: string | null;
+  meta?: DumpMetadata | null;
+  isLive?: boolean;
+  error: string | null;
   retainLastRecord: boolean;
-}) {
-  const [shown, setShown] = useState({ collected, error, record, recordId });
-  const incoming = retainLastRecord && recordId === null ? shown : { collected, error, record, recordId };
-  if (shown.record !== incoming.record || shown.error !== incoming.error || shown.recordId !== incoming.recordId) setShown(incoming);
-  const { t } = useTranslation();
-  if (!shown.recordId) return <EmptyStateLine className="p-4">{t('requests.selectPrompt')}</EmptyStateLine>;
-  if (shown.error) return <OutcomeMessageBar className="!m-4">{shown.error}</OutcomeMessageBar>;
-  if (!shown.record) return null;
-  return <RunRecordDetail key={shown.record.meta.id} record={shown.record} collected={shown.collected} />;
+  preloaded?: LoadedDumpArtifact | null;
 }
 
-function RecordTiming({ meta }: { meta: DumpMetadata }) {
+interface ShownRecord {
+  readonly keyId: string | null;
+  readonly recordId: string | null;
+  readonly meta: DumpMetadata | null;
+  readonly isLive: boolean;
+  readonly error: string | null;
+  readonly preloaded: LoadedDumpArtifact | null;
+}
+
+const shownRecord = (props: RequestDetailPanelProps): ShownRecord => ({
+  keyId: props.keyId ?? null,
+  recordId: props.recordId,
+  meta: props.meta ?? null,
+  isLive: props.isLive ?? false,
+  error: props.error,
+  preloaded: props.preloaded ?? null,
+});
+
+const sameShownRecord = (left: ShownRecord, right: ShownRecord): boolean =>
+  left.keyId === right.keyId
+  && left.recordId === right.recordId
+  && left.meta === right.meta
+  && left.isLive === right.isLive
+  && left.error === right.error
+  && left.preloaded === right.preloaded;
+
+export function RequestDetailPanel(props: RequestDetailPanelProps) {
+  const { t } = useTranslation();
+  const incoming = shownRecord(props);
+  const [shown, setShown] = useState(incoming);
+  // The URL drops `record` as the drawer begins closing. The exit animation
+  // keeps painting the last artifact until the drawer unmounts.
+  const retained = props.retainLastRecord && incoming.recordId === null ? shown : incoming;
+  if (!sameShownRecord(shown, retained)) setShown(retained);
+  const artifactState = useDumpArtifact({
+    keyId: shown.keyId,
+    recordId: shown.recordId,
+    initialMeta: shown.meta,
+    isLive: shown.isLive,
+    initialError: shown.error,
+    preloaded: shown.preloaded ?? undefined,
+  });
+
+  if (!shown.recordId) return <EmptyStateLine className="p-4">{t('requests.selectPrompt')}</EmptyStateLine>;
+  if (artifactState.error !== null) return <OutcomeMessageBar className="!m-4">{artifactState.error}</OutcomeMessageBar>;
+  if (artifactState.loading && artifactState.artifact === null)
+    return <div className="p-4 flex items-center gap-2"><Spinner size="tiny" /><Text size={200} className="text-fui-fg3">{t('requests.loadingArtifact')}</Text></div>;
+  if (artifactState.artifact === null) return null;
+
+  return <ArtifactDetail artifact={artifactState.artifact} isLiveStreaming={artifactState.isLiveStreaming} />;
+}
+
+function ArtifactDetail({ artifact, isLiveStreaming }: { artifact: LoadedDumpArtifact; isLiveStreaming: boolean }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  return <>
-    <Tooltip content={t('requests.duration', { value: formatDuration(meta.durationMs, locale) })} relationship="description">
-      <span className="inline-flex items-center gap-1 shrink-0 text-fui-fg3">
-        <TimerRegular aria-hidden="true" className="block flex-none" fontSize={16} /> <Text size={200} className="tabular-nums">{formatDuration(meta.durationMs, locale)}</Text>
-      </span>
-    </Tooltip>
-    {meta.ttftMs != null && (
-      <Tooltip content={t('requests.ttft', { value: formatDuration(meta.ttftMs, locale) })} relationship="description">
-        <span className="inline-flex items-center gap-1 shrink-0 text-fui-fg3">
-          <FlashRegular aria-hidden="true" className="block flex-none" fontSize={16} /> <Text size={200} className="tabular-nums">{formatDuration(meta.ttftMs, locale)}</Text>
-        </span>
-      </Tooltip>
-    )}
-  </>;
-}
+  const [perspective, setPerspective] = useState<Perspective>('wire');
+  const [selectedStageId, setSelectedStageId] = useState<number | null>(null);
+  const meta = artifact.meta;
+  const status = meta?.status ?? null;
+  const truncated = meta?.truncated === true
+    ? { droppedEvents: meta.droppedEvents ?? 0 }
+    : artifact.viewModel.run?.truncated;
+  const exportable: ExportableDumpRecord | null = meta === null ? null : { meta, events: artifact.events };
 
-function RunRecordDetail({ record, collected }: { record: DumpRecord; collected: CollectedStream | null }) {
-  const { t } = useTranslation();
-  const [view, setView] = useState('stages');
-  const redacted = useMemo(() => redactRunHeaders(record.events), [record.events]);
-  const count = useMemo(() => redacted.split('\n').filter(Boolean).length, [redacted]);
-  const events = useMemo(() => view === 'events' ? renderRunEvents(redacted).map(event => ({
-    event: `${event.type} ${event.subject ?? ''}`.trim(), text: event.text, parseError: event.parseError,
-  })) : [], [redacted, view]);
-  const failure = errorLabel(record.meta.error) ?? collected?.error;
-  const label = view === 'stages' ? t('requests.stages') : view === 'events' ? t('requests.events', { count }) : t('requests.collected');
-  return <div className="h-full min-h-0 flex flex-col">
-    <div className={`${PANEL_BAND_CLASS} flex items-center gap-2 min-w-0 shrink-0 border-b border-[var(--winui-divider-stroke-default)]`}>
-      <Dropdown clearable={false} size="small" className="flex-1" aria-label={t('requests.streamView')} selectedOptions={[view]} value={label} onOptionSelect={(_, data) => setView(data.optionValue!)}>
-        <Option value="stages">{t('requests.stages')}</Option>
-        <Option value="events">{t('requests.events', { count })}</Option>
-        {collected?.result != null && <Option value="collected">{t('requests.collected')}</Option>}
-      </Dropdown>
-      <HttpStatusBadge severity={requestSeverity(record.meta.status, record.meta.error)}>{record.meta.status ?? t('requests.noStatus')}</HttpStatusBadge>
-      <RecordTiming meta={record.meta} />
-      <TooltipIconButton icon={<ArrowDownloadRegular />} label={t('requests.exportRecord')} onClick={() => downloadRecords([record])} />
+  return <div className="flex h-full min-h-0 flex-col">
+    <div className={mergeClasses(PANEL_BAND_CLASS, 'flex flex-wrap items-center gap-2 min-w-0 shrink-0 border-b border-b-solid border-b-[var(--winui-divider-stroke-default)]')}>
+      <ChoiceGroup
+        ariaLabel={t('requests.perspective.label')}
+        items={[
+          { value: 'wire', label: t('requests.perspective.wire') },
+          { value: 'pipeline', label: t('requests.perspective.pipeline') },
+        ]}
+        onChange={value => setPerspective(value as Perspective)}
+        value={perspective}
+      />
+      <span className="mx-1 h-5 w-px shrink-0 bg-[var(--winui-divider-stroke-default)]" aria-hidden="true" />
+      {isLiveStreaming && status === null
+        ? <span className="inline-flex items-center gap-1.5 shrink-0"><Spinner size="extra-small" /><Text size={200}>{t('requests.status.live')}</Text></span>
+        : <HttpStatusBadge severity={requestSeverity(status, meta?.error ?? null)}>{status ?? t('requests.noStatus')}</HttpStatusBadge>}
+      {meta !== null && <Tooltip content={t('requests.duration', { value: formatDuration(meta.durationMs, locale) })} relationship="description">
+        <span className="inline-flex items-center gap-1 shrink-0 text-fui-fg3">
+          <TimerRegular aria-hidden="true" className="block flex-none" fontSize={16} />
+          <Text size={200} className="tabular-nums">{formatDuration(meta.durationMs, locale)}</Text>
+        </span>
+      </Tooltip>}
+      {meta?.ttftMs != null && <Tooltip content={t('requests.ttft', { value: formatDuration(meta.ttftMs, locale) })} relationship="description">
+        <span className="inline-flex items-center gap-1 shrink-0 text-fui-fg3">
+          <FlashRegular aria-hidden="true" className="block flex-none" fontSize={16} />
+          <Text size={200} className="tabular-nums">{formatDuration(meta.ttftMs, locale)}</Text>
+        </span>
+      </Tooltip>}
+      {truncated !== undefined && <Tooltip content={t('requests.truncatedTrace', { dropped: truncated.droppedEvents })} relationship="description">
+        <span className="winui-focus-rect inline-flex items-center gap-1 shrink-0 text-[var(--winui-system-fill-caution)]" tabIndex={0}>
+          <WarningRegular aria-hidden="true" />
+          <Text size={200}>{t('requests.truncatedTrace', { dropped: truncated.droppedEvents })}</Text>
+        </span>
+      </Tooltip>}
+      <TooltipIconButton
+        className="ml-auto"
+        disabled={exportable === null}
+        icon={<ArrowDownloadRegular />}
+        label={t('requests.exportRecord')}
+        onClick={() => { if (exportable !== null) downloadRecords([exportable]); }}
+      />
     </div>
-    {failure && <OutcomeMessageBar>{failure}</OutcomeMessageBar>}
-    {collected?.truncated && <OutcomeMessageBar intent="warning">{t('requests.incompleteRecording')}</OutcomeMessageBar>}
     <div className="flex-1 min-h-0">
-      {view === 'stages' ? <RunStages ndjson={redacted} /> : view === 'events'
-        ? <RenderedEventList events={events} copyText={redacted} toolbarStart={<Text>{t('requests.events', { count })}</Text>} emptyText={t('requests.noRunEvents')} />
-        : <Suspense fallback={<Spinner />}><BodyEditor text={JSON.stringify(collected!.result, null, 2)} json label={t('requests.collected')} /></Suspense>}
+      {perspective === 'wire'
+        ? <WireView
+            artifact={artifact}
+            isLiveStreaming={isLiveStreaming}
+            onInspectStage={stageId => {
+              setSelectedStageId(stageId);
+              setPerspective('pipeline');
+            }}
+          />
+        : <PipelineView artifact={artifact} selectedStageId={selectedStageId} onSelectStage={setSelectedStageId} />}
     </div>
   </div>;
 }

@@ -2,12 +2,12 @@ import { act, screen } from '@testing-library/react';
 import { StrictMode, useLayoutEffect, useSyncExternalStore } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { eventSourceClosed, record, stubEventSource } from './dump-stream-stub';
+import { eventSourceClosed, record, started, stubEventSource } from './dump-stream-stub';
 import { flowayTokenStorageKey } from '../../../src/auth/session';
 import { useDumpSubscription } from '../../../src/components/requests/use-dump-subscription';
 import { stubLocalStorage } from '../../local-storage-stub';
 import { renderInApp } from '../../render';
-import type { DumpMetadata } from '@floway-dev/dump/browser';
+import type { DumpMetadata } from '@floway-dev/gateway/browser';
 
 interface Commit { ids: string[]; keyId: string | null }
 interface Selection { keyId: string | null; seed: DumpMetadata[] }
@@ -102,12 +102,15 @@ describe('dump subscription key switch', () => {
     expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['/v1/key-a-2', '/v1/key-a-1']);
   });
 
-  it('preserves older completed records when run IDs were assigned in a different start order', () => {
-    const older = { ...record('z-started-later'), completedAt: 100 };
-    const removed = { ...record('a-started-earlier'), completedAt: 300 };
-    renderSubscription('key-a', [removed, older]);
-    const recent = { ...record('m-long-running'), completedAt: 200 };
-    stream.liveSource().emit('snapshot', JSON.stringify({ records: [recent] }));
-    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['/v1/m-long-running', '/v1/z-started-later']);
+  it('replaces a started live row in place when the completed record arrives', () => {
+    renderSubscription('key-a', [record('key-a-1')]);
+    const live = started('key-a-live', '/v1/live');
+    const completed = { ...record('key-a-live'), path: '/v1/completed', durationMs: 12, responseBytes: 7 };
+    stream.liveSource().emit('started', JSON.stringify(live));
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['/v1/live', '/v1/key-a-1']);
+    stream.liveSource().emit('appended', JSON.stringify(completed));
+    expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['/v1/completed', '/v1/key-a-1']);
+    stream.liveSource().emit('appended', JSON.stringify(completed));
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
   });
 });

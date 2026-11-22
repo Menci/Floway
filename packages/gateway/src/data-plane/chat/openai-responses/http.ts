@@ -1,109 +1,110 @@
-// POST /v1/responses and POST /v1/responses/compact, both served through their own pipeline.
-// Generation is one chain; compaction is a second operation over the same protocol and is a
-// chain of its own rather than another wire under the first.
-//
-// Each entry is a prologue and an epilogue around that chain: read what the client sent, hand
-// it over, and turn what the run answered with into a response. Everything between is stages,
-// the stored-items membrane included — which is why a continuation that does not resolve is
-// answered by the chain on both routes rather than caught as a throw on either.
-
-import { openaiResponsesCompactPipeline } from './compact.ts';
-import { inputErrorEnvelope } from './errors.ts';
 import { createOpenAIResponsesHttpStore } from './items/store.ts';
-import { openaiResponsesServePipeline } from './pipeline.ts';
+import {
+  internalOpenAIResponsesErrorPayload,
+  openaiResponsesCompactPipeline,
+  openaiResponsesGeneratePipeline,
+  type OpenAIResponsesPipelineInput,
+} from './serve.ts';
 import type { AuthedContext } from '../../../middleware/auth.ts';
-import { isFrames, openPrologue, readIngress, serveThrough, type Ingress } from '../../pipeline/serve.ts';
-import { finalizeGatewayResponse } from '../../shared/gateway-ctx.ts';
-import { openChatPrologue } from '../prologue.ts';
-import { move } from '@floway-dev/pipeline';
-import { canonicalizeOpenAIResponsesPayload, type CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { backgroundSchedulerFromContext } from '../../../runtime/background.ts';
+import { buildDownstreamWireUrl, inboundHeaderEntriesFromHono } from '../../pipeline/index.ts';
+import { createGatewayCtxFromHono, finalizeGatewayResponse } from '../../shared/gateway-ctx.ts';
+import { readRequestBody, takeRequestBody, type RequestBody } from '../../shared/request-body.ts';
+import { recordFailedRequest } from '../../shared/telemetry/performance.ts';
+import { providerModelsUnavailableResponse } from '../../shared/upstream-response.ts';
+import { createChatPipelineServices, runGatewayChatHttpPipeline } from '../pipeline/index.ts';
+import { createChatGatewayCtxFromHono, type ChatGatewayCtx } from '../shared/gateway-ctx.ts';
+import type { OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
+import { canonicalizeOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { toInternalDebugError } from '@floway-dev/provider';
 
-/** The read, as a value rather than a throw, because a pipelined entry decides what to do
- *  about a body it could not read before it opens a run rather than after one unwound.
- *
- *  What the reader rejected travels with the rejection. This protocol's envelope names the
- *  field at fault and the code for the condition, and those are statements only the reader
- *  can make: `input` and `input[0]` are different sentences, and a body with no `model` is
- *  refused in words OpenAI's own clients already parse. */
-const readRequest = (bytes: Uint8Array):
-  | { type: 'ok'; payload: CanonicalOpenAIResponsesPayload }
-  | { type: 'invalid'; message: string; param?: string; code?: string } => {
-  let body: unknown;
-  try {
-    body = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
-  } catch (error) {
-    return { type: 'invalid', message: error instanceof Error ? error.message : String(error) };
+const internalErrorResponse = (
+  c: AuthedContext,
+  error: unknown,
+  requestBody: RequestBody,
+  ctx?: ChatGatewayCtx,
+): Response => {
+  const verbatim = providerModelsUnavailableResponse(error);
+  if (verbatim !== null) {
+    if (ctx === undefined) return verbatim;
+    ctx.dump?.error('upstream');
+    return finalizeGatewayResponse(ctx, verbatim);
   }
-  const payload = canonicalizeOpenAIResponsesPayload(body);
-  return 'error' in payload ? { type: 'invalid', ...payload.error } : { type: 'ok', payload };
+  const effectiveCtx = ctx ?? createGatewayCtxFromHono(c, {
+    wantsStream: false,
+    requestBody: takeRequestBody(requestBody),
+    backgroundScheduler: backgroundSchedulerFromContext(c),
+  });
+  recordFailedRequest(effectiveCtx, effectiveCtx.attempt.telemetry);
+  effectiveCtx.dump?.failed(error);
+  return finalizeGatewayResponse(
+    effectiveCtx,
+    Response.json(internalOpenAIResponsesErrorPayload(toInternalDebugError(error)), { status: 502 }),
+  );
 };
 
-/** A request the gateway refused before it reached a pipeline: there is no model to resolve
- *  and no attempt to make, so there is nothing for a run to record beyond the refusal. */
-const refuse = (c: AuthedContext, ingress: Ingress, invalid: { message: string; param?: string; code?: string }): Response => {
-  const refused = openPrologue(c, ingress, { wantsStream: false });
-  refused.gateway.dump?.error('gateway');
-  return finalizeGatewayResponse(refused.gateway, Response.json(inputErrorEnvelope(invalid), { status: 400 }));
+const payloadFrom = (requestBody: RequestBody) => canonicalizeOpenAIResponsesPayload(
+  JSON.parse(new TextDecoder().decode(requestBody.bytes)) as OpenAIResponsesRequestPayloadEx,
+);
+
+const invalidPayloadResponse = (error: { readonly message: string; readonly param?: string; readonly code?: string }): Response =>
+  Response.json({
+    error: {
+      message: error.message,
+      type: 'invalid_request_error',
+      ...(error.param === undefined ? {} : { param: error.param }),
+      ...(error.code === undefined ? {} : { code: error.code }),
+    },
+  }, { status: 400 });
+
+const run = async (c: AuthedContext, action: 'generate' | 'compact'): Promise<Response> => {
+  const requestBody = await readRequestBody(c);
+  let ctx: ChatGatewayCtx | undefined;
+  try {
+    const payload = payloadFrom(requestBody);
+    if (!('input' in payload)) {
+      const errorCtx = createGatewayCtxFromHono(c, {
+        wantsStream: false,
+        requestBody: takeRequestBody(requestBody),
+        backgroundScheduler: backgroundSchedulerFromContext(c),
+      });
+      recordFailedRequest(errorCtx, undefined);
+      errorCtx.dump?.error('gateway');
+      return finalizeGatewayResponse(errorCtx, invalidPayloadResponse(payload.error));
+    }
+
+    const wantStream = action === 'generate' && payload.stream === true;
+    ctx = createChatGatewayCtxFromHono(c, {
+      wantsStream: wantStream,
+      requestBody: takeRequestBody(requestBody),
+      model: payload.model,
+      backgroundScheduler: backgroundSchedulerFromContext(c),
+    }, (apiKey, requestStartedAt) => createOpenAIResponsesHttpStore(apiKey, requestStartedAt, payload.store ?? undefined));
+    const inboundHeaders = inboundHeaderEntriesFromHono(c);
+    const input: OpenAIResponsesPipelineInput = {
+      'request.http': {
+        method: c.req.method,
+        url: buildDownstreamWireUrl(c.req.url),
+        headers: inboundHeaders,
+        body: { kind: 'json', value: payload },
+        protocol: action === 'compact' ? 'openai-responses-compact' : 'openai-responses',
+      },
+      'request.inboundHeaders': inboundHeaders,
+      'request.payload': payload,
+      'request.action': action,
+      'request.wantsStream': wantStream,
+      ...(c.req.header('user-agent') === undefined ? {} : { 'request.userAgent': c.req.header('user-agent')! }),
+    };
+    const pipe = action === 'compact' ? openaiResponsesCompactPipeline : openaiResponsesGeneratePipeline;
+    return await runGatewayChatHttpPipeline(c, ctx, pipe, input, {
+      services: createChatPipelineServices(ctx),
+    });
+  } catch (error) {
+    return internalErrorResponse(c, error, requestBody, ctx);
+  }
 };
 
 export const openaiResponsesHttp = {
-  generate: async (c: AuthedContext): Promise<Response> => {
-    const ingress = await readIngress(c);
-    const request = readRequest(ingress.body.bytes);
-    if (request.type === 'invalid') return refuse(c, ingress, request);
-
-    const { payload } = request;
-    const wantsStream = payload.stream === true;
-    const prologue = openChatPrologue(c, ingress, {
-      wantsStream,
-      model: payload.model,
-      storeFactory: (apiKey, requestStartedAt) => createOpenAIResponsesHttpStore(apiKey, requestStartedAt, payload.store ?? undefined),
-    });
-
-    return await serveThrough(
-      c,
-      prologue,
-      openaiResponsesServePipeline(),
-      move({
-        'ingress.http.headers': prologue.headers,
-        'ingress.chat.sourceProtocol': 'openaiResponses',
-        'ingress.chat.openaiResponses.wantsStream': wantsStream,
-        'request.chat.openaiResponses': payload,
-        'serve.model': payload.model,
-      }) as never,
-      facts => {
-        const rendered = facts['response.chat.openaiResponses.rendered'];
-        if (isFrames(rendered)) return { frames: rendered };
-        return { body: facts['response.http.jsonBody']!, contentType: 'application/json' };
-      },
-    );
-  },
-
-  compact: async (c: AuthedContext): Promise<Response> => {
-    const ingress = await readIngress(c);
-    const request = readRequest(ingress.body.bytes);
-    if (request.type === 'invalid') return refuse(c, ingress, request);
-
-    const { payload } = request;
-    const prologue = openChatPrologue(c, ingress, {
-      wantsStream: false,
-      model: payload.model,
-      storeFactory: (apiKey, requestStartedAt) => createOpenAIResponsesHttpStore(apiKey, requestStartedAt, payload.store ?? undefined),
-    });
-
-    return await serveThrough(
-      c,
-      prologue,
-      openaiResponsesCompactPipeline(),
-      move({
-        'ingress.http.headers': prologue.headers,
-        'ingress.chat.sourceProtocol': 'openaiResponses',
-        'request.chat.openaiResponses': payload,
-        'serve.model': payload.model,
-      }) as never,
-      // A compaction is one resource however the turn went, so there is never a stream to
-      // write: the frames it came as were read into that resource before the run answered.
-      facts => ({ body: facts['response.http.jsonBody']!, contentType: 'application/json' }),
-    );
-  },
+  generate: async (c: AuthedContext): Promise<Response> => await run(c, 'generate'),
+  compact: async (c: AuthedContext): Promise<Response> => await run(c, 'compact'),
 };

@@ -1,24 +1,18 @@
-import { callOpenAIEmbeddingsUpstream } from './call-upstream.ts';
-import { emitOpenAIEmbeddings } from './emit.ts';
-import type { Fields } from './facts.ts';
-import { narrowing } from './target.ts';
-import { failover } from '../pipeline/failover.ts';
-import { resolveCandidates } from '../pipeline/resolve-candidates.ts';
-import { serializeClientJson } from '../pipeline/serialize-client-json.ts';
-import { writeSettlement } from '../pipeline/settlement.ts';
-import { compose, type Pipeline } from '@floway-dev/pipeline';
+import { tokenUsageFromOpenAIEmbeddingsBody } from './usage.ts';
+import { createJsonPassthroughPipeline } from '../pipeline/index.ts';
 
-export const openaiEmbeddingsServePipeline: Pipeline<
-  Fields<'ingress.http.headers' | 'ingress.openaiEmbeddings.encodingFormat' | 'request.openaiEmbeddings.canonical' | 'serve.model'>,
-  Fields<'response.http.jsonBody' | 'response.openaiEmbeddings.rendered' | 'response.http.status' | 'response.http.headers' | 'response.usage.billable'>
-> = compose('openaiEmbeddingsServe', [
-  writeSettlement(handedUp => Number(handedUp['response.http.status']) >= 400),
-  serializeClientJson('response.openaiEmbeddings.rendered'),
-  emitOpenAIEmbeddings,
-  resolveCandidates(narrowing),
-  failover({
-    answer: handedUp => handedUp['response.openaiEmbeddings.canonical'],
-    owns: ['response.http.body'],
+export const openaiEmbeddingsPipeline = createJsonPassthroughPipeline<Record<string, unknown>, 'openaiEmbeddings'>({
+  name: 'gateway.openai-embeddings',
+  sourceApi: '/embeddings',
+  operation: 'embeddings',
+  kind: 'embedding',
+  endpointKey: 'openaiEmbeddings',
+  modelServesEndpoint: candidate => candidate.endpoints.openaiEmbeddings !== undefined,
+  buildProviderInput: (facts, filteredHeaders) => ({
+    'route.candidate': facts['route.candidate'],
+    'provider.model': facts['route.candidate'].providerModel,
+    'request.inboundHeaders': filteredHeaders,
+    'request.payload': facts['request.payload'],
   }),
-  callOpenAIEmbeddingsUpstream,
-]);
+  extractBilling: tokenUsageFromOpenAIEmbeddingsBody,
+});

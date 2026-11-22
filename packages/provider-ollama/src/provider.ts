@@ -127,7 +127,7 @@ export const createOllamaProvider = (record: UpstreamRecord): Provider => {
     disabledPublicModelIds: record.disabledPublicModelIds,
     modelPrefix: record.modelPrefix,
     modelsCache: record.modelsCache,
-    pipelines: createOllamaPipelines(record.id, config, state),
+    pipelines: createOllamaPipelines(record, config, state),
     instance,
   };
 };

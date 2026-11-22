@@ -9,9 +9,9 @@ import { createSharpImageProcessor } from './sharp-image-processor.ts';
 import { nodeSocketDial } from './socket-dial.ts';
 import { SqliteImageCacheStore } from './sqlite-image-cache-store.ts';
 import { timingSafeEqual } from './timing-safe-equal.ts';
-import { dumpCodec } from '@floway-dev/dump/codec';
-import type { DumpMetadata } from '@floway-dev/dump/types';
 import { FileDumpStore, initDumpBroker, initDumpStore } from '@floway-dev/gateway';
+import { dumpCodec } from '@floway-dev/gateway/dump-codec';
+import type { DumpBrokerMessage } from '@floway-dev/gateway/dump-types';
 import {
   getEnvOptional,
   IMAGE_CACHE_POLICY,
@@ -44,8 +44,8 @@ export const bootstrapNodePlatform = (): { db: SqlDatabase } => {
   const db = createNodeSqliteDatabase(dbPath);
   initImageCacheStore(new SqliteImageCacheStore(db, IMAGE_CACHE_POLICY));
   initImageProcessor(createSharpImageProcessor());
-  initDumpStore(new FileDumpStore(db, files));
-  initDumpBroker(new EventTargetChannelBroker<DumpMetadata>(dumpCodec));
   initLogStreamStore(new InProcessLogStreamStore());
+  initDumpStore(new FileDumpStore(db, files));
+  initDumpBroker(new EventTargetChannelBroker<DumpBrokerMessage>(dumpCodec));
   return { db };
 };

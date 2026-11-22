@@ -4,7 +4,6 @@ import type {
   ExpirationSweepCompletion,
   ExpirationSweepsRepo,
 } from './types.ts';
-import { decodeDumpBodyDescriptor } from '../dump/storage-codec.ts';
 import type { SqlDatabase } from '@floway-dev/platform';
 
 interface CleanupBackfillSourceState {
@@ -19,14 +18,12 @@ interface BackfillRow {
 
 interface DumpBackfillRow extends BackfillRow {
   id: string;
-  response_body_descriptor: string | null;
+  artifact_key: string;
 }
 
 interface DumpFileOwner {
   fileKey: string;
-  ownerKind: 'dump-response';
-  keyId: string;
-  recordId: string;
+  ownerKind: 'dump-artifact';
 }
 
 const CLEANUP_BACKFILL_SOURCES = {
@@ -59,12 +56,12 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
 
   private async backfillCleanupSource(source: CleanupBackfillSource, cursor: number, limit: number): Promise<number> {
     const config = CLEANUP_BACKFILL_SOURCES[source];
-    const descriptorColumns = source === 'dump_records'
-      ? ', id, response_body_descriptor'
+    const dumpColumns = source === 'dump_records'
+      ? ', id, artifact_key'
       : '';
     const { results } = await this.db
       .prepare(
-        `SELECT rowid, ${config.keyColumn} AS key_id${descriptorColumns}
+        `SELECT rowid, ${config.keyColumn} AS key_id${dumpColumns}
          FROM ${source} WHERE rowid > ? ORDER BY rowid LIMIT ?`,
       )
       .bind(cursor, limit)
@@ -100,14 +97,10 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
   }
 
   private async registerDumpFiles(rows: readonly DumpBackfillRow[]): Promise<void> {
-    const files: DumpFileOwner[] = rows.map(row => {
-      if (row.response_body_descriptor === null) throw new Error(`dump record ${row.key_id}/${row.id} has no run descriptor during expiration backfill`);
-      return {
-        fileKey: decodeDumpBodyDescriptor(row.response_body_descriptor,
-          `dump record ${row.key_id}/${row.id} response body descriptor during expiration backfill`).key,
-        ownerKind: 'dump-response', keyId: row.key_id, recordId: row.id,
-      };
-    });
+    const files: DumpFileOwner[] = rows.map(row => ({
+      fileKey: row.artifact_key,
+      ownerKind: 'dump-artifact',
+    }));
     if (files.length === 0) return;
     await this.db
       .prepare(
@@ -120,9 +113,8 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
            NULL
          FROM json_each(?) AS incoming
          JOIN dump_records AS records
-           ON records.key_id = json_extract(incoming.value, '$.keyId')
-          AND records.id = json_extract(incoming.value, '$.recordId')
-         WHERE json_extract(records.response_body_descriptor, '$.key') = json_extract(incoming.value, '$.fileKey')
+           ON records.artifact_key = json_extract(incoming.value, '$.fileKey')
+         WHERE json_extract(incoming.value, '$.ownerKind') = 'dump-artifact'
          ON CONFLICT (file_key) DO NOTHING`,
       )
       .bind(JSON.stringify(files))

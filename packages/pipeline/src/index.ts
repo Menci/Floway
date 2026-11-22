@@ -1,49 +1,107 @@
-// The pipeline core: one immutable record of facts, and a list of stages that each
-// declare which facts they touch.
-//
-// Nothing here knows what a model is. The gateway and the provider packages compose these
-// pieces; this package is what they compose.
-
-export { assertHandedOver, move } from './facts.ts';
-export type { Facts, Handed, Slice } from './facts.ts';
-
-export { defineStage, transform } from './stage.ts';
-export type {
-  Descend,
-  ErasedPass,
-  ErasedSide,
-  IntoNext,
-  Logger,
-  LogLevel,
-  Open,
-  PassDecl,
-  Pipeline,
-  ReturnDecl,
-  RunScope,
-  RunServices,
-  Stage,
-  ThroughNext,
-  Use,
-} from './stage.ts';
-
-export { compose } from './compose.ts';
-
-export { defer, getFailureFacts, isDeferred, isOwned, own, run, setRelease } from './run.ts';
-export type { Deferred, Owned, RunResult } from './run.ts';
+export {
+  ConcurrentStreamReadError,
+  DuplicateStreamCloseError,
+  InvalidFactValueError,
+  SecretLeakError,
+  StageScopeClosedError,
+  StreamLeakError,
+  StreamOwnershipError,
+} from './errors.ts';
 
 export {
-  createRunEncoder,
-  decodeKey,
-  encodeKey,
-  encodeRun,
-  isSecret,
-  isStreamFact,
-  secret,
-  storedSecret,
-  streamFact,
-  toNdjson,
-} from './dump.ts';
-export type { DumpEvent, Event, Ref, Secret, Stored, StoredSecret, StreamFact } from './dump.ts';
+  DISPATCH_BRAND,
+  ENDING_META,
+  PIPELINE_META,
+  SECRET_BRAND,
+  SECRET_RENDERED,
+  STAGE_META,
+  STREAM_BRAND,
+} from './types.ts';
 
-export { createRunReader } from './read.ts';
-export type { ReadEvent, RunReader } from './read.ts';
+export type {
+  AnyStage,
+  BoundDispatch,
+  CreateStreamOptions,
+  DeepReadonly,
+  EncodedDumpEvent,
+  Ending,
+  Facts,
+  HeaderEntry,
+  LogLevel,
+  ManagedStream,
+  NextFacts,
+  NextFn,
+  Pipeline,
+  RawRunEvent,
+  RequestStage,
+  RunTraceSink,
+  Secret,
+  Stage,
+  StageEdgeKind,
+  StageEnv,
+  StageLogEntry,
+  StageLogger,
+  StageMeta,
+  StoredRef,
+  StoredSecret,
+  StoredValue,
+  StreamEndHow,
+  StreamResourceState,
+  TapPoint,
+  TeeStreamOptions,
+  UnboundOutcome,
+  WireHttpUrl,
+  WireRequestSnapshot,
+  WireResponseSnapshot,
+  WrapStreamOptions,
+} from './types.ts';
+
+export { isSecret, onSecretCreated, secret, storedSecret } from './secret.ts';
+export { collectManagedStreams, freezeValue, isManagedStream, isRawJson } from './freeze.ts';
+export { defineRequestStage, defineStage, dispatch, handoff, terminal } from './stage.ts';
+export type { RequestStageDefinition, StageDefinition } from './stage.ts';
+export { compose, fragment, pipeline, PipelineBuilder } from './compose.ts';
+export { runPipeline } from './run.ts';
+export type { RunPipelineOptions } from './run.ts';
+export { streamFinalization } from './stream.ts';
+
+export { createDumpEncoder, decodeKey, encodeKey } from './dump-encoder.ts';
+export type { DumpEncoder, DumpEncoderOptions } from './dump-encoder.ts';
+export { createDumpPump } from './dump-pump.ts';
+export type { DumpCompletionSummary, DumpPump, DumpPumpOptions } from './dump-pump.ts';
+export {
+  computeStageDiffs,
+  createDumpDecoder,
+  decodeDumpView,
+  diffStoredValues,
+  getStreamLineage,
+  isDecodedRawJson,
+  isDecodedSecret,
+  isDecodedStreamRef,
+} from './dump-decoder.ts';
+export type {
+  DecodedErrorValue,
+  DecodedRunSummary,
+  DecodedSecret,
+  DecodedStageLog,
+  DecodedStageNode,
+  DecodedStreamEnd,
+  DecodedStreamFrame,
+  DecodedStreamNode,
+  DecodedStreamRef,
+  DiffPathSegment,
+  DumpDecoder,
+  DumpViewModel,
+  StageDiff,
+  StageDiffs,
+  StructuralDiffEntry,
+} from './dump-decoder.ts';
+export { formatCurlCommand, formatWireUrl, projectWireView } from './wire-projection.ts';
+export type {
+  ProjectedWireFrame,
+  ProjectedWireRequest,
+  ProjectedWireResponse,
+  UpstreamAttemptProjection,
+  UpstreamCandidateProjection,
+  WireProjection,
+} from './wire-projection.ts';

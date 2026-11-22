@@ -1,17 +1,22 @@
-import type { ResponsesFacts } from '../../chat-facts.ts';
-import { memoizedDataUrlCompressor } from '../../image-compression.ts';
-import { targetSizeForOpenAIResponsesChat } from '../../image-size.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
-import type { CanonicalOpenAIResponsesInputItem, CanonicalOpenAIResponsesPayload, OpenAIResponsesInputContent, OpenAIResponsesInputImage, OpenAIResponsesOutputRefusal, OpenAIResponsesToolOutputContent } from '@floway-dev/protocols/openai-responses';
-import { type ProviderModelFacts } from '@floway-dev/provider';
+import { memoizedDataUrlCompressor } from '../image-compression.ts';
+import { targetSizeForOpenAIResponsesChat } from '../image-size.ts';
+import type { CanonicalOpenAIResponsesPayload, CanonicalOpenAIResponsesInputItem, OpenAIResponsesInputContent, OpenAIResponsesInputImage, OpenAIResponsesOutputRefusal, OpenAIResponsesToolOutputContent } from '@floway-dev/protocols/openai-responses';
 import { isBase64ImageDataUrl } from '@floway-dev/provider';
 
-// Identity provenance prevents a repeated attempt from recompressing our own WebP output.
-// A weak side table leaves handed-over image facts immutable and releases their data with them.
-const compressedImageUrls = new WeakMap<object, string>();
-type CompressibleImagePart = OpenAIResponsesInputImage & { image_url: string };
+// A single client request can reach these stages more than once — a
+// fallback candidate attempt, or another turn of the OpenAI Responses server-tool
+// shim's loop — carrying the same nested image part. Remember the exact
+// generated URL on that request-owned object so the repeat neither
+// re-encodes a lossy WebP nor mistakes an unrelated client WebP for our
+// output. The non-enumerable property stays off the wire and does not
+// cross an object-spread/JSON ownership boundary.
+const compressedImageUrl = Symbol('compressedImageUrl');
+type CompressibleImagePart = OpenAIResponsesInputImage & { image_url: string; [compressedImageUrl]?: string };
 
-const compressInlineImages = async (payload: CanonicalOpenAIResponsesPayload, model: ProviderModelFacts): Promise<CanonicalOpenAIResponsesPayload> => {
+export const compressCopilotOpenAIResponsesImages = async (
+  payload: CanonicalOpenAIResponsesPayload,
+  model: { readonly id: string },
+): Promise<CanonicalOpenAIResponsesPayload> => {
   const targets: Array<{ part: CompressibleImagePart; imageUrl: string }> = [];
   for (const item of payload.input) {
     const parts = item.type === 'message'
@@ -21,7 +26,7 @@ const compressInlineImages = async (payload: CanonicalOpenAIResponsesPayload, mo
     for (const part of parts) {
       if (part.type !== 'input_image' || typeof part.image_url !== 'string') continue;
       const imagePart = part as CompressibleImagePart;
-      if (compressedImageUrls.get(imagePart) === imagePart.image_url || !isBase64ImageDataUrl(imagePart.image_url)) continue;
+      if (imagePart[compressedImageUrl] === imagePart.image_url || !isBase64ImageDataUrl(imagePart.image_url)) continue;
       targets.push({ part: imagePart, imageUrl: imagePart.image_url });
     }
   }
@@ -41,7 +46,11 @@ const compressInlineImages = async (payload: CanonicalOpenAIResponsesPayload, mo
     const imageUrl = compressedUrls.get(part);
     if (imageUrl === undefined) throw new Error('Missing compressed OpenAI Responses image URL');
     const rewritten: CompressibleImagePart = { ...part, image_url: imageUrl };
-    compressedImageUrls.set(rewritten, imageUrl);
+    Object.defineProperty(rewritten, compressedImageUrl, {
+      configurable: true,
+      value: imageUrl,
+      writable: true,
+    });
     return rewritten;
   };
   const rewriteParts = <TPart extends OpenAIResponsesInputContent | OpenAIResponsesOutputRefusal | OpenAIResponsesToolOutputContent>(parts: TPart[]): TPart[] =>
@@ -64,27 +73,3 @@ const compressInlineImages = async (payload: CanonicalOpenAIResponsesPayload, mo
     }),
   };
 };
-
-// Recompresses every inline base64 image in the outgoing OpenAI Responses payload to
-// WebP before the Copilot upstream call. Images appear both as `input_image`
-// parts inside message content and inside function/custom tool outputs
-// (multimodal tool results, e.g. a screenshot tool). Remote https and file-id
-// references are left untouched. Generic in the run-result type so the same
-// definition feeds both the streaming `/responses` chain and the non-streaming
-// compaction chain.
-
-export const copilotOpenAIResponsesCompressImages = defineStage<ResponsesFacts, ResponsesFacts, object, object>({
-  name: 'copilotOpenAIResponsesCompressImages',
-  through: {
-    request: { needs: ['request.provider.payload', 'request.provider.model'], consumes: ['request.provider.payload'], provides: ['request.provider.payload'] },
-    response: { needs: [], consumes: [], provides: [] },
-  },
-  execute: async (facts, next) => {
-    let payload = facts['request.provider.payload'];
-    const model = facts['request.provider.model'];
-
-    payload = await compressInlineImages(payload, model);
-
-    return move({ ...await next(move({ ...facts, 'request.provider.payload': payload })) });
-  },
-});

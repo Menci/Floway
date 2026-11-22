@@ -1,14 +1,14 @@
-import type { ChatCompletionsFacts } from '../../chat-facts.ts';
-import { memoizedDataUrlCompressor } from '../../image-compression.ts';
-import { targetSizeForOpenAIResponsesChat } from '../../image-size.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
+import { memoizedDataUrlCompressor } from '../image-compression.ts';
+import { targetSizeForOpenAIResponsesChat } from '../image-size.ts';
 import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsUserContentPart, OpenAIChatCompletionsMessage } from '@floway-dev/protocols/openai-chat-completions';
-import { type ProviderModelFacts } from '@floway-dev/provider';
 import { isBase64ImageDataUrl } from '@floway-dev/provider';
 
 type OpenAIChatCompletionsImagePart = Extract<OpenAIChatCompletionsUserContentPart, { type: 'image_url' }>;
 
-const compressInlineImages = async (payload: OpenAIChatCompletionsPayloadEx, model: ProviderModelFacts): Promise<OpenAIChatCompletionsPayloadEx> => {
+export const compressCopilotOpenAIChatCompletionsImages = async (
+  payload: OpenAIChatCompletionsPayloadEx,
+  model: { readonly id: string },
+): Promise<OpenAIChatCompletionsPayloadEx> => {
   const targets: OpenAIChatCompletionsImagePart[] = [];
   for (const message of payload.messages) {
     if (message.role !== 'user' || !Array.isArray(message.content)) continue;
@@ -44,23 +44,3 @@ const compressInlineImages = async (payload: OpenAIChatCompletionsPayloadEx, mod
     }),
   };
 };
-
-// Recompresses every inline base64 image (`data:image/*;base64,...` in an
-// `image_url` part) in the outgoing OpenAI Chat Completions payload to WebP before
-// the Copilot upstream call. Remote https image references are left untouched.
-
-export const copilotOpenAIChatCompletionsCompressImages = defineStage<ChatCompletionsFacts, ChatCompletionsFacts, object, object>({
-  name: 'copilotOpenAIChatCompletionsCompressImages',
-  through: {
-    request: { needs: ['request.provider.payload', 'request.provider.model'], consumes: ['request.provider.payload'], provides: ['request.provider.payload'] },
-    response: { needs: [], consumes: [], provides: [] },
-  },
-  execute: async (facts, next) => {
-    let payload = facts['request.provider.payload'];
-    const model = facts['request.provider.model'];
-
-    payload = await compressInlineImages(payload, model);
-
-    return move({ ...await next(move({ ...facts, 'request.provider.payload': payload })) });
-  },
-});

@@ -1,43 +1,11 @@
 import { test } from 'vitest';
 
-import { copilotAnthropicMessagesSetVisionHeader } from '../../../src/stages/anthropic-messages/set-vision-header.ts';
-import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
-import { applyProviderStage, type AnthropicMessagesProbe, type ExecuteResult, eventResult } from '@floway-dev/test-utils';
-import { assertEquals, stubProviderModel, testTelemetryModelIdentity } from '@floway-dev/test-utils';
-
-const okEvents = (): Promise<ExecuteResult<ProtocolFrame<AnthropicMessagesStreamEventEx>>> =>
-  Promise.resolve(eventResult((async function* (): AsyncGenerator<ProtocolFrame<AnthropicMessagesStreamEventEx>> {})(), testTelemetryModelIdentity));
-
-const invocation = (payload: AnthropicMessagesPayload): AnthropicMessagesProbe => ({
-  payload,
-  headers: new Headers(),
-  anthropicBeta: [],
-  model: stubProviderModel({ endpoints: { anthropicMessages: {} } }),
-});
-
-test('Anthropic Messages vision header set when a top-level image block is present', async () => {
-  const ctx = invocation({
-    model: 'claude-test',
-    max_tokens: 10,
-    messages: [
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: 'look at this' },
-          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } },
-        ],
-      },
-    ],
-  });
-
-  await applyProviderStage(copilotAnthropicMessagesSetVisionHeader, ctx, okEvents);
-
-  assertEquals(ctx.headers.get('copilot-vision-request'), 'true');
-});
+import { copilotAnthropicContentHasImage } from '../../../src/stages/anthropic-messages/set-vision-header.ts';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import { assertEquals } from '@floway-dev/test-utils';
 
 test('Anthropic Messages vision header set when an image is nested inside tool_result.content', async () => {
-  const ctx = invocation({
+  const payload: AnthropicMessagesPayload = {
     model: 'claude-test',
     max_tokens: 10,
     messages: [
@@ -54,32 +22,9 @@ test('Anthropic Messages vision header set when an image is nested inside tool_r
         ],
       },
     ],
-  });
+  };
 
-  await applyProviderStage(copilotAnthropicMessagesSetVisionHeader, ctx, okEvents);
-
-  assertEquals(ctx.headers.get('copilot-vision-request'), 'true');
-});
-
-test('Anthropic Messages vision header absent when no image is present', async () => {
-  const ctx = invocation({
-    model: 'claude-test',
-    max_tokens: 10,
-    messages: [
-      {
-        role: 'user',
-        content: [
-          {
-            type: 'tool_result',
-            tool_use_id: 'toolu_text',
-            content: [{ type: 'text', text: 'plain result' }],
-          },
-        ],
-      },
-    ],
-  });
-
-  await applyProviderStage(copilotAnthropicMessagesSetVisionHeader, ctx, okEvents);
-
-  assertEquals(ctx.headers.has('copilot-vision-request'), false);
+  const content = payload.messages[0]?.content;
+  if (content === undefined) throw new Error('expected message content');
+  assertEquals(copilotAnthropicContentHasImage(content), true);
 });

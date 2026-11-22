@@ -1,169 +1,123 @@
 import { expect, test, vi } from 'vitest';
 
 import { InProcessLogStreamStore } from '../src/in-process-log-stream.ts';
-import { LOG_STREAM_IDLE_MS, LogStreamEndedError, LogStreamExpiredError, LogStreamHoleError } from '@floway-dev/platform';
-import { assertEquals } from '@floway-dev/test-utils';
+import {
+  LOG_STREAM_IDLE_MS,
+  LogStreamEndedError,
+  LogStreamExpiredError,
+  LogStreamHoleError,
+} from '@floway-dev/platform';
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
-const drain = async (stream: AsyncIterable<Uint8Array>): Promise<string> => {
-  let out = '';
-  for await (const chunk of stream) out += decoder.decode(chunk, { stream: true });
-  return out + decoder.decode();
+const drain = async (stream: AsyncIterable<Uint8Array>): Promise<Uint8Array> => {
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+    byteLength += chunk.byteLength;
+  }
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
 };
 
-test('a reader attaching after end still gets everything', async () => {
+test('a reader attaching after end still gets everything from its requested offset', async () => {
   const store = new InProcessLogStreamStore();
-  const stream = await store.open('run-1');
+  const stream = await store.open('finished');
   await stream.append(0, encoder.encode('one\n'));
   await stream.append(4, encoder.encode('two\n'));
   await stream.end();
 
-  assertEquals(await drain(stream.read(0, new AbortController().signal)), 'one\ntwo\n');
+  await expect(drain(stream.read(0, new AbortController().signal))).resolves.toEqual(encoder.encode('one\ntwo\n'));
+  await expect(drain(stream.read(4, new AbortController().signal))).resolves.toEqual(encoder.encode('two\n'));
 });
 
-test('a reader follows the tail and completes when the stream ends', async () => {
+test('multiple readers follow a live tail and resume cleanly from their offsets', async () => {
   const store = new InProcessLogStreamStore();
-  const stream = await store.open('run-2');
-  const reading = drain(stream.read(0, new AbortController().signal));
+  const stream = await store.open('live');
+  const first = drain(stream.read(0, new AbortController().signal));
+  const second = drain(stream.read(2, new AbortController().signal));
 
-  await stream.append(0, encoder.encode('a\n'));
-  await stream.append(2, encoder.encode('b\n'));
-  await stream.end();
-
-  assertEquals(await reading, 'a\nb\n');
-});
-
-test('fromOffset resumes where an interrupted reader stopped', async () => {
-  const store = new InProcessLogStreamStore();
-  const stream = await store.open('run-3');
-  await stream.append(0, encoder.encode('first\n'));
-  await stream.append(6, encoder.encode('second\n'));
-  await stream.end();
-
-  // The offset lives in the caller, which is what keeps re-reading cheap without a
-  // server-side cursor and without a seam between backlog and live tail.
-  assertEquals(await drain(stream.read(6, new AbortController().signal)), 'second\n');
-});
-
-test('a retry at an offset already written contributes only what is new', async () => {
-  const store = new InProcessLogStreamStore();
-  const stream = await store.open('run-4');
-  await stream.append(0, encoder.encode('hello'));
-  // The writer could not tell whether the first append landed, so it retries — re-chunked,
-  // subsuming the earlier attempt. Resolving by position is what makes that the same bytes in
-  // the same places rather than a duplicated splice.
-  await stream.append(0, encoder.encode('hello world'));
-  await stream.end();
-
-  assertEquals(await drain(stream.read(0, new AbortController().signal)), 'hello world');
-});
-
-test('an append beyond the end is a hole and is refused', async () => {
-  const store = new InProcessLogStreamStore();
-  const stream = await store.open('run-5');
   await stream.append(0, encoder.encode('abc'));
+  await stream.append(3, encoder.encode('def'));
+  await stream.end();
 
-  let raised: unknown;
-  try {
-    await stream.append(10, encoder.encode('xyz'));
-  } catch (error) {
-    raised = error;
-  }
-  assertEquals(raised instanceof LogStreamHoleError, true);
+  await expect(first).resolves.toEqual(encoder.encode('abcdef'));
+  await expect(second).resolves.toEqual(encoder.encode('cdef'));
 });
 
-test('an aborted read throws rather than completing', async () => {
+test('overlapping retry appends contribute only new bytes and split at 64 KiB segments', async () => {
   const store = new InProcessLogStreamStore();
-  const stream = await store.open('run-6');
-  await stream.append(0, encoder.encode('partial\n'));
+  const stream = await store.open('retry');
+  const bytes = new Uint8Array(2 * 64 * 1024 + 17);
+  for (let index = 0; index < bytes.byteLength; index++) bytes[index] = index % 251;
+
+  await stream.append(0, bytes.subarray(0, 64 * 1024 + 9));
+  await stream.append(0, bytes);
+  await stream.end();
+
+  const received = stream.read(0, new AbortController().signal)[Symbol.asyncIterator]();
+  const lengths: number[] = [];
+  for (;;) {
+    const { done, value } = await received.next();
+    if (done) break;
+    lengths.push(value.byteLength);
+  }
+  expect(lengths).toEqual([64 * 1024, 64 * 1024, 17]);
+  await expect(drain(stream.read(0, new AbortController().signal))).resolves.toEqual(bytes);
+});
+
+test('an append above the current length is rejected as a hole', async () => {
+  const store = new InProcessLogStreamStore();
+  const stream = await store.open('hole');
+  await stream.append(0, encoder.encode('abc'));
+  await expect(stream.append(10, encoder.encode('xyz'))).rejects.toBeInstanceOf(LogStreamHoleError);
+});
+
+test('ending permits idempotent acknowledgement retries and rejects new bytes', async () => {
+  const store = new InProcessLogStreamStore();
+  const stream = await store.open('ended');
+  await stream.append(0, encoder.encode('done'));
+  await stream.end();
+  await stream.append(0, encoder.encode('done'));
+  await expect(stream.append(4, encoder.encode('more'))).rejects.toBeInstanceOf(LogStreamEndedError);
+});
+
+test('aborting a waiting reader interrupts it instead of claiming the stream ended', async () => {
+  const store = new InProcessLogStreamStore();
+  const stream = await store.open('abort');
   const controller = new AbortController();
   const reading = drain(stream.read(0, controller.signal));
-  controller.abort();
-
-  // Completing normally would say "the stream ended", which is the one thing an interrupted
-  // read must not claim.
-  let raised: unknown;
-  try {
-    await reading;
-  } catch (error) {
-    raised = error;
-  }
-  assertEquals(raised instanceof Error, true);
+  controller.abort(new Error('reader stopped'));
+  await expect(reading).rejects.toBe(controller.signal.reason);
 });
 
-test('concurrent writers open the same stream and absent readers create nothing', async () => {
+test('an absent stream is not created by get() and concurrent opens share one stream', async () => {
   const store = new InProcessLogStreamStore();
-  expect(await store.get('missing')).toBeNull();
+  await expect(store.get('missing')).resolves.toBeNull();
   const [first, second] = await Promise.all([store.open('same'), store.open('same')]);
   expect(first).toBe(second);
   await first.end();
 });
 
-test('an empty heartbeat keeps a quiet live writer through long first-token and mid-stream waits', async () => {
+test('idle expiration removes the stream and interrupts an attached reader', async () => {
   vi.useFakeTimers();
   try {
     const store = new InProcessLogStreamStore();
-    const stream = await store.open('long-model');
-    for (let elapsed = 0; elapsed < 120_000; elapsed += LOG_STREAM_IDLE_MS / 3) {
-      await vi.advanceTimersByTimeAsync(LOG_STREAM_IDLE_MS / 3);
-      await stream.append(0, new Uint8Array());
-      expect(await store.get('long-model')).toBe(stream);
-    }
-    await stream.append(0, encoder.encode('first'));
-    for (let elapsed = 0; elapsed < 120_000; elapsed += LOG_STREAM_IDLE_MS / 3) {
-      await vi.advanceTimersByTimeAsync(LOG_STREAM_IDLE_MS / 3);
-      await stream.append(5, new Uint8Array());
-    }
-    await stream.append(5, encoder.encode(' last'));
-    await stream.end();
-    expect(await drain(stream.read(0, new AbortController().signal))).toBe('first last');
-    await vi.advanceTimersByTimeAsync(LOG_STREAM_IDLE_MS);
-    expect(await store.get('long-model')).toBeNull();
-  } finally { vi.useRealTimers(); }
-});
-
-test('abandoned writers expire and interrupt attached readers', async () => {
-  vi.useFakeTimers();
-  try {
-    const store = new InProcessLogStreamStore();
-    const stream = await store.open('abandoned');
+    const stream = await store.open('expiring');
     const reading = drain(stream.read(0, new AbortController().signal));
     const rejected = expect(reading).rejects.toBeInstanceOf(LogStreamExpiredError);
+
     await vi.advanceTimersByTimeAsync(LOG_STREAM_IDLE_MS);
     await rejected;
-    expect(await store.get('abandoned')).toBeNull();
-    await expect(stream.append(0, encoder.encode('late'))).rejects.toBeInstanceOf(LogStreamExpiredError);
-  } finally { vi.useRealTimers(); }
-});
-
-test('read progress keeps a finished backlog available until reading completes', async () => {
-  vi.useFakeTimers();
-  try {
-    const store = new InProcessLogStreamStore();
-    const stream = await store.open('slow-reader');
-    const bytes = new Uint8Array(3 * 64 * 1024);
-    await stream.append(0, bytes);
-    await stream.end();
-    const reader = stream.read(0, new AbortController().signal)[Symbol.asyncIterator]();
-    for (let index = 0; index < 3; index++) {
-      await vi.advanceTimersByTimeAsync(LOG_STREAM_IDLE_MS / 2);
-      expect((await reader.next()).value?.byteLength).toBe(64 * 1024);
-      expect(await store.get('slow-reader')).toBe(stream);
-    }
-    expect((await reader.next()).done).toBe(true);
-    await vi.advanceTimersByTimeAsync(LOG_STREAM_IDLE_MS);
-    expect(await store.get('slow-reader')).toBeNull();
-  } finally { vi.useRealTimers(); }
-});
-
-test('ending seals new bytes while accepting a duplicate append acknowledgement retry', async () => {
-  const store = new InProcessLogStreamStore();
-  const stream = await store.open('sealed');
-  await stream.append(0, encoder.encode('done'));
-  await stream.end();
-  await stream.append(0, encoder.encode('done'));
-  await expect(stream.append(4, encoder.encode('new'))).rejects.toBeInstanceOf(LogStreamEndedError);
-  expect(await drain(stream.read(0, new AbortController().signal))).toBe('done');
+    await expect(store.get('expiring')).resolves.toBeNull();
+    await expect(stream.append(0, new Uint8Array([1]))).rejects.toBeInstanceOf(LogStreamExpiredError);
+  } finally {
+    vi.useRealTimers();
+  }
 });

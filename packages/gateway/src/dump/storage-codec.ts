@@ -1,12 +1,8 @@
-import { z } from 'zod';
+import type { z } from 'zod';
 
-import { dumpMetadataSchema } from '@floway-dev/dump/schemas';
-import type { DumpMetadata } from '@floway-dev/dump/types';
+import { persistedDumpMetadataSchema } from './schemas.ts';
+import type { DumpMetadata } from './types.ts';
 
-const persistedDumpMetadataSchema = dumpMetadataSchema.omit({ upstream: true });
-const dumpBodyDescriptorSchema = z.object({ key: z.string(), type: z.literal('run') }).strict();
-
-export type DumpBodyDescriptor = z.infer<typeof dumpBodyDescriptorSchema>;
 type PersistedDumpMetadata = z.infer<typeof persistedDumpMetadataSchema>;
 
 const parseJson = <T>(text: string, context: string, schema: z.ZodType<T>): T => {
@@ -34,9 +30,3 @@ export const encodePersistedDumpMetadata = (metadata: DumpMetadata, context: str
 
 export const decodePersistedDumpMetadata = (text: string, context: string): PersistedDumpMetadata =>
   parseJson(text, context, persistedDumpMetadataSchema);
-
-export const encodeDumpBodyDescriptor = (descriptor: DumpBodyDescriptor, context: string): string =>
-  encodeJson(descriptor, context, dumpBodyDescriptorSchema);
-
-export const decodeDumpBodyDescriptor = (text: string, context: string): DumpBodyDescriptor =>
-  parseJson(text, context, dumpBodyDescriptorSchema);

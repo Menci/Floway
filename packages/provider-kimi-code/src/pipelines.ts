@@ -1,131 +1,338 @@
 import type { KimiCodeUpstreamConfig } from './config.ts';
-import { kimiCodeUrl } from './fetch.ts';
 import { selectKimiCodeModel } from './model-selection.ts';
 import { scheduleKimiCodeProbes } from './probe.ts';
-import { kimiCodeChatSpeed, kimiCodeMessagesSpeed, kimiCodeMessagesWireBody, kimiCodeResponsesSpeed } from './speed.ts';
-import { http, takeHttpResponse, type HttpHeaders, type HttpRequestFacts } from '@floway-dev/http/pipeline';
-import { compose, defineStage, move, secret } from '@floway-dev/pipeline';
+import { kimiCodeChatSpeedParser, kimiCodeMessagesSpeedParser, kimiCodeMessagesWireBody, kimiCodeResponsesSpeedParser } from './speed.ts';
+import { defineStage, pipeline, secret } from '@floway-dev/pipeline';
+import type { HeaderEntry, Pipeline, StageEnv } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { FAST_SERVICE_TIER, isFastServiceTier, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { parseAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
+import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import { parseOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { decodeProviderResponse, observeProviderCall, observeProviderResponsesCall, selectProviderResponsesAction, type ProviderChatResponse, type ProviderChatServices, type ProviderOperationRequest, type ProviderPipelines, type UpstreamRecord } from '@floway-dev/provider';
+import { parseOpenAIResponsesStream } from '@floway-dev/protocols/openai-responses';
+import {
+  buildWireHttpUrl,
+  httpTerminal,
+  parseUpstreamSseOutcome,
+  syntheticJsonOutcome,
+  type HttpOutcome,
+  type ProviderModelFacts,
+  type ProviderPipelineAnthropicMessagesCountTokensInput,
+  type ProviderPipelineAnthropicMessagesInput,
+  type ProviderPipelineOpenAIChatCompletionsInput,
+  type ProviderPipelineOpenAIResponsesInput,
+  type ProviderPipelineResponsesOutcome,
+  type ProviderPipelineServices,
+  type ProviderPipelineStreamOutcome,
+  type ProviderPipelines,
+  type UpstreamHttpRequest,
+  type UpstreamRecord,
+} from '@floway-dev/provider';
 
-const PATH = {
-  openaiChatCompletions: '/chat/completions',
-  openaiResponses: '/responses',
-  anthropicMessages: '/messages',
-  anthropicMessagesCountTokens: '/messages/count_tokens',
+// Coding subscription keys use the regional coding service, independently of
+// Moonshot Open Platform keys and billing.
+// https://www.kimi.com/code/docs/en/kimi-code/models.html
+const BASE_URLS = {
+  china: 'https://api.kimi.com/coding/v1',
+  overseas: 'https://api.kimi.ai/coding/v1',
 } as const;
-type Operation = keyof typeof PATH;
-type Request<O extends Operation> = ProviderOperationRequest<O> & { 'request.provider.anthropicBeta'?: readonly string[] };
-type Prepared = HttpRequestFacts & { 'request.provider.modelKey': string };
-type Reply<O extends Operation> = ProviderChatResponse<O> & Record<string, unknown>;
-type Mark = 'priority' | 'default' | 'fast' | 'standard';
 
-const withSpeed = <O extends Operation>(
-  operation: O,
-  reply: Reply<O>,
-  mark: Mark,
-  record: ProviderChatServices['recordProtocolFrames'],
-): Reply<O> => {
-  const output = reply['response.provider.output'];
-  if (output === null || !('kind' in output) || output.kind !== 'stream') return reply;
-  const frames = operation === 'openaiChatCompletions' ? kimiCodeChatSpeed(output.frames as AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>, mark as 'priority' | 'default')
-    : operation === 'openaiResponses' ? kimiCodeResponsesSpeed(output.frames as AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>, mark as 'priority' | 'default')
-      : kimiCodeMessagesSpeed(output.frames as AsyncIterable<ProtocolFrame<AnthropicMessagesStreamEventEx>>, mark as 'fast' | 'standard');
-  return move({ ...reply, 'response.provider.output': { kind: 'stream', frames: record(frames as AsyncIterable<ProtocolFrame<unknown>>) } }) as Reply<O>;
+type PipelineEnv = StageEnv<ProviderPipelineServices>;
+
+type HttpFacts = {
+  readonly 'request.http': UpstreamHttpRequest;
+  readonly 'provider.modelKey': string;
 };
 
-const prepareKimiCode = <O extends Operation>(record: UpstreamRecord, config: KimiCodeUpstreamConfig, operation: O) => {
-  const messages = operation === 'anthropicMessages' || operation === 'anthropicMessagesCountTokens';
-  const streaming = operation !== 'anthropicMessagesCountTokens';
-  return defineStage<Request<O>, Prepared, Reply<O>, Reply<O>, Reply<O>, ProviderChatServices>({
-    name: `prepareKimiCode${operation[0].toUpperCase()}${operation.slice(1)}`,
-    through: {
-      request: {
-        needs: ['request.provider.model', 'request.provider.payload', 'request.http.callId', 'request.http.headers', ...(messages ? ['request.provider.anthropicBeta' as const] : [])],
-        consumes: ['request.provider.model', 'request.provider.payload', 'request.http.headers'],
-        provides: ['request.provider.modelKey', 'request.http.url', 'request.http.method', 'request.http.headers', 'request.http.body', 'request.http.encoding'],
-      },
-      response: { needs: ['response.http.exchange', 'response.provider.output'], consumes: [], provides: ['response.provider.output'] },
-    },
-    return: { provides: ['response.http.exchange', 'response.http.body', 'response.provider.output', 'response.provider.modelKey', 'response.provider.called', 'response.provider.previousCalls'] },
-    execute: async (facts, next, use) => {
-      const { 'request.provider.model': model, 'request.provider.payload': payload, ...entry } = facts;
-      const body = payload as Record<string, unknown>;
-      const fast = messages ? body.speed === 'fast' : typeof body.service_tier === 'string' && isFastServiceTier(body.service_tier);
-      const selection = selectKimiCodeModel(model, fast);
-      const unsupportedSpeed = messages && fast && selection?.lane !== 'fast';
-      if (selection === undefined || unsupportedSpeed) {
-        const field = messages ? 'speed' : 'service_tier';
-        const message = unsupportedSpeed
-          ? `'${model.id}' does not support fast mode; omit \`speed\` or set \`speed: "standard"\`.`
-          : `'${model.id}' is only available with fast mode selected; set \`${field}: "${messages ? 'fast' : FAST_SERVICE_TIER}"\`.`;
-        const exchange = takeHttpResponse(Response.json({
-          ...(messages ? { type: 'error' } : {}),
-          error: { type: 'invalid_request_error', message },
-        }, { status: 400 }));
-        return move({
-          ...facts,
-          'response.http.exchange': exchange,
-          'response.http.body': exchange.body,
-          'response.provider.output': null,
-          'response.provider.modelKey': model.upstreamModelId,
-          'response.provider.called': false,
-          'response.provider.previousCalls': [],
-        }) as Reply<O>;
-      }
+type SelectedModel = Pick<ProviderModelFacts, 'id' | 'upstreamModelId' | 'providerData'>;
 
-      const { modelId, lane } = selection;
-      const tier = lane === 'fast' ? FAST_SERVICE_TIER : 'default';
-      const mark = messages
-        ? body.speed === 'fast' || body.speed === 'standard' ? body.speed : null
-        : fast ? tier : null;
-      const wireBody = messages ? kimiCodeMessagesWireBody(body) : fast ? { ...body, service_tier: tier } : body;
-      const supplied = new Set(['authorization', 'content-type', ...(messages ? ['anthropic-beta'] : [])]);
-      const beta = facts['request.provider.anthropicBeta'];
-      const headers: HttpHeaders = [
-        ...facts['request.http.headers'].filter(([name]) => !supplied.has(name.toLowerCase())),
-        ['authorization', secret(`Bearer ${config.apiKey}`)],
-        ['content-type', 'application/json'],
-        ...(messages && beta?.length ? [['anthropic-beta', beta.join(',')] as const] : []),
-      ];
-      // Requests retain open vendor fields while the catalog-selected raw ID is
-      // applied only on the owning wire.
-      // https://www.kimi.com/code/docs/en/kimi-code/models.html
-      const reply = await next(move({
-        ...entry,
-        'request.provider.modelKey': modelId,
-        'request.http.url': kimiCodeUrl(config, PATH[operation]),
-        'request.http.method': 'POST',
-        'request.http.headers': headers,
-        'request.http.body': { ...wireBody, ...(streaming ? { stream: true } : {}), model: modelId },
-        'request.http.encoding': 'json' as const,
-      }));
-      const exchange = reply['response.http.exchange'];
-      if (streaming && exchange.type === 'response') {
-        // Quota and plan failures warrant refreshing observations immediately.
-        // https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
-        const { fetcher, waitUntil } = use.httpCall(facts['request.http.callId']);
-        scheduleKimiCodeProbes(record, config, fetcher, waitUntil, exchange.status === 429 || exchange.status === 403);
+type ChatOutcome = ProviderPipelineStreamOutcome<OpenAIChatCompletionsStreamEvent>;
+type ResponsesOutcome = ProviderPipelineResponsesOutcome;
+type MessagesOutcome = ProviderPipelineStreamOutcome<AnthropicMessagesStreamEventEx>;
+
+const overrideHeaders = (
+  base: readonly HeaderEntry[],
+  overrides: readonly HeaderEntry[],
+): readonly HeaderEntry[] => {
+  const names = new Set(overrides.map(([name]) => name.toLowerCase()));
+  return [...base.filter(([name]) => !names.has(name.toLowerCase())), ...overrides];
+};
+
+const fastServiceTierRequired = (
+  env: PipelineEnv,
+  model: SelectedModel,
+): HttpOutcome => syntheticJsonOutcome(env, {
+  status: 400,
+  body: {
+    error: {
+      type: 'invalid_request_error',
+      message: `'${model.id}' is only available with fast mode selected; set \`service_tier: "${FAST_SERVICE_TIER}"\`.`,
+    },
+  },
+  modelKey: model.upstreamModelId,
+});
+
+const messagesSelectionError = (
+  env: PipelineEnv,
+  model: SelectedModel,
+  error: 'unsupported-fast' | 'fast-required',
+): HttpOutcome => syntheticJsonOutcome(env, {
+  status: 400,
+  body: {
+    type: 'error',
+    error: {
+      type: 'invalid_request_error',
+      message: error === 'unsupported-fast'
+        ? `'${model.id}' does not support fast mode; omit \`speed\` or set \`speed: "standard"\`.`
+        : `'${model.id}' is only available with fast mode selected; set \`speed: "fast"\`.`,
+    },
+  },
+  modelKey: model.upstreamModelId,
+});
+
+const kimiCodeHeaders = (
+  inboundHeaders: readonly HeaderEntry[],
+  config: KimiCodeUpstreamConfig,
+): readonly HeaderEntry[] => overrideHeaders(inboundHeaders, [['authorization', secret(`Bearer ${config.apiKey}`)]]);
+
+const messagesHeaders = (
+  inboundHeaders: readonly HeaderEntry[],
+  anthropicBeta: readonly string[],
+  config: KimiCodeUpstreamConfig,
+): readonly HeaderEntry[] => {
+  const ordinary = inboundHeaders.filter(([name]) => name.toLowerCase() !== 'anthropic-beta');
+  const betas = anthropicBeta.length === 0 ? [] : [['anthropic-beta', anthropicBeta.join(',')] as const];
+  return kimiCodeHeaders([...ordinary, ...betas], config);
+};
+
+const withStream = (payload: Readonly<Record<string, unknown>>, modelId: string) => ({
+  ...payload,
+  model: modelId,
+  stream: true,
+});
+
+const scheduleProbes = (
+  record: UpstreamRecord,
+  config: KimiCodeUpstreamConfig,
+  http: Pick<HttpOutcome, 'status'>,
+  env: PipelineEnv,
+): void => {
+  // Quota exhaustion and plan restrictions warrant a current read.
+  // https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
+  scheduleKimiCodeProbes(
+    record,
+    config,
+    env.fetcherFor(record.id),
+    env.waitUntil,
+    http.status === 429 || http.status === 403,
+  );
+};
+
+const parseChat = (
+  http: HttpOutcome,
+  fast: boolean,
+  tier: 'priority' | 'default',
+  env: PipelineEnv,
+): Promise<ChatOutcome> => parseUpstreamSseOutcome(
+  http,
+  fast ? kimiCodeChatSpeedParser(tier) : parseOpenAIChatCompletionsStream,
+  env,
+);
+
+const parseResponses = (
+  http: HttpOutcome,
+  fast: boolean,
+  tier: 'priority' | 'default',
+  env: PipelineEnv,
+): Promise<ProviderPipelineStreamOutcome<OpenAIResponsesStreamEventEx>> => parseUpstreamSseOutcome(
+  http,
+  fast ? kimiCodeResponsesSpeedParser(tier) : parseOpenAIResponsesStream,
+  env,
+);
+
+const parseMessages = (
+  http: HttpOutcome,
+  speed: unknown,
+  env: PipelineEnv,
+): Promise<MessagesOutcome> => parseUpstreamSseOutcome(
+  http,
+  speed === 'fast' || speed === 'standard'
+    ? kimiCodeMessagesSpeedParser(speed)
+    : parseAnthropicMessagesStream,
+  env,
+);
+
+const selectedMessagesModel = (
+  model: SelectedModel,
+  speed: unknown,
+): { readonly modelId: string; readonly lane: 'fast' | 'standard' } | { readonly error: 'unsupported-fast' | 'fast-required' } => {
+  const selection = selectKimiCodeModel(model, speed === 'fast');
+  if (speed === 'fast' && selection?.lane !== 'fast') return { error: 'unsupported-fast' };
+  return selection ?? { error: 'fast-required' };
+};
+
+const createChatPipeline = (
+  record: UpstreamRecord,
+  config: KimiCodeUpstreamConfig,
+): Pipeline<ProviderPipelineOpenAIChatCompletionsInput, ChatOutcome, ProviderPipelineServices> => {
+  const stage = defineStage<
+    ProviderPipelineOpenAIChatCompletionsInput,
+    HttpFacts,
+    HttpOutcome,
+    ChatOutcome,
+    never,
+    ProviderPipelineServices
+  >({
+    name: 'kimi-code.openai-chat-completions',
+    provides: ['request.http', 'provider.modelKey'],
+    execute: async (facts, next, env) => {
+      const model = facts['provider.model'];
+      const fast = isFastServiceTier(facts['request.payload'].service_tier);
+      const selection = selectKimiCodeModel(model, fast);
+      if (selection === undefined) {
+        return { ok: false, modelKey: model.upstreamModelId, http: fastServiceTierRequired(env, model) };
       }
-      return mark === null ? reply : withSpeed(operation, reply, mark, use.recordProtocolFrames);
+      const tier = selection.lane === 'fast' ? FAST_SERVICE_TIER : 'default';
+      const payload = fast ? { ...facts['request.payload'], service_tier: tier } : facts['request.payload'];
+      const http = await next({
+        'request.http': {
+          method: 'POST',
+          url: buildWireHttpUrl(BASE_URLS[config.region], '/chat/completions'),
+          headers: kimiCodeHeaders(facts['request.inboundHeaders'], config),
+          body: { kind: 'json', value: withStream(payload, selection.modelId) },
+        },
+        'provider.modelKey': selection.modelId,
+      });
+      scheduleProbes(record, config, http, env);
+      return await parseChat(http, fast, tier, env);
     },
   });
+  return pipeline<ProviderPipelineOpenAIChatCompletionsInput>('kimi-code.openai-chat-completions')
+    .use(stage)
+    .end(httpTerminal(record.id));
 };
 
-export const createKimiCodePipelines = (record: UpstreamRecord, config: KimiCodeUpstreamConfig): ProviderPipelines => ({
-  openaiChatCompletions: compose('kimiCode.openaiChatCompletions', [
-    prepareKimiCode(record, config, 'openaiChatCompletions'), decodeProviderResponse('openaiChatCompletions'), observeProviderCall, http,
-  ]),
-  openaiResponses: compose('kimiCode.openaiResponses', [
-    selectProviderResponsesAction('generate'), prepareKimiCode(record, config, 'openaiResponses'), decodeProviderResponse('openaiResponses'), observeProviderResponsesCall, http,
-  ]),
-  anthropicMessages: compose('kimiCode.anthropicMessages', [
-    prepareKimiCode(record, config, 'anthropicMessages'), decodeProviderResponse('anthropicMessages'), observeProviderCall, http,
-  ]),
-  anthropicMessagesCountTokens: compose('kimiCode.anthropicMessagesCountTokens', [
-    prepareKimiCode(record, config, 'anthropicMessagesCountTokens'), decodeProviderResponse('anthropicMessagesCountTokens'), observeProviderCall, http,
-  ]),
+const createResponsesPipeline = (
+  record: UpstreamRecord,
+  config: KimiCodeUpstreamConfig,
+): Pipeline<ProviderPipelineOpenAIResponsesInput, ResponsesOutcome, ProviderPipelineServices> => {
+  const stage = defineStage<
+    ProviderPipelineOpenAIResponsesInput,
+    HttpFacts,
+    HttpOutcome,
+    ResponsesOutcome,
+    never,
+    ProviderPipelineServices
+  >({
+    name: 'kimi-code.openai-responses',
+    provides: ['request.http', 'provider.modelKey'],
+    execute: async (facts, next, env) => {
+      if (facts['request.action'] === 'compact') throw new Error('Kimi Code does not expose a native Responses compaction endpoint');
+      const model = facts['provider.model'];
+      const fast = isFastServiceTier(facts['request.payload'].service_tier);
+      const selection = selectKimiCodeModel(model, fast);
+      if (selection === undefined) {
+        return { action: 'generate', ok: false, modelKey: model.upstreamModelId, http: fastServiceTierRequired(env, model) };
+      }
+      const tier = selection.lane === 'fast' ? FAST_SERVICE_TIER : 'default';
+      const payload = fast ? { ...facts['request.payload'], service_tier: tier } : facts['request.payload'];
+      const http = await next({
+        'request.http': {
+          method: 'POST',
+          url: buildWireHttpUrl(BASE_URLS[config.region], '/responses'),
+          headers: kimiCodeHeaders(facts['request.inboundHeaders'], config),
+          body: { kind: 'json', value: withStream(payload, selection.modelId) },
+        },
+        'provider.modelKey': selection.modelId,
+      });
+      scheduleProbes(record, config, http, env);
+      return { action: 'generate', ...await parseResponses(http, fast, tier, env) };
+    },
+  });
+  return pipeline<ProviderPipelineOpenAIResponsesInput>('kimi-code.openai-responses')
+    .use(stage)
+    .end(httpTerminal(record.id));
+};
+
+const createMessagesPipeline = (
+  record: UpstreamRecord,
+  config: KimiCodeUpstreamConfig,
+): Pipeline<ProviderPipelineAnthropicMessagesInput, MessagesOutcome, ProviderPipelineServices> => {
+  const stage = defineStage<
+    ProviderPipelineAnthropicMessagesInput,
+    HttpFacts,
+    HttpOutcome,
+    MessagesOutcome,
+    never,
+    ProviderPipelineServices
+  >({
+    name: 'kimi-code.anthropic-messages',
+    provides: ['request.http', 'provider.modelKey'],
+    execute: async (facts, next, env) => {
+      const model = facts['provider.model'];
+      const selection = selectedMessagesModel(model, facts['request.payload'].speed);
+      if ('error' in selection) {
+        return { ok: false, modelKey: model.upstreamModelId, http: messagesSelectionError(env, model, selection.error) };
+      }
+      const http = await next({
+        'request.http': {
+          method: 'POST',
+          url: buildWireHttpUrl(BASE_URLS[config.region], '/messages'),
+          headers: messagesHeaders(facts['request.inboundHeaders'], facts['request.anthropicBeta'], config),
+          body: { kind: 'json', value: withStream(kimiCodeMessagesWireBody(facts['request.payload']), selection.modelId) },
+        },
+        'provider.modelKey': selection.modelId,
+      });
+      scheduleProbes(record, config, http, env);
+      return await parseMessages(http, facts['request.payload'].speed, env);
+    },
+  });
+  return pipeline<ProviderPipelineAnthropicMessagesInput>('kimi-code.anthropic-messages')
+    .use(stage)
+    .end(httpTerminal(record.id));
+};
+
+const createCountTokensPipeline = (
+  record: UpstreamRecord,
+  config: KimiCodeUpstreamConfig,
+): Pipeline<ProviderPipelineAnthropicMessagesCountTokensInput, HttpOutcome, ProviderPipelineServices> => {
+  const stage = defineStage<
+    ProviderPipelineAnthropicMessagesCountTokensInput,
+    HttpFacts,
+    HttpOutcome,
+    HttpOutcome,
+    never,
+    ProviderPipelineServices
+  >({
+    name: 'kimi-code.anthropic-messages-count-tokens',
+    provides: ['request.http', 'provider.modelKey'],
+    execute: async (facts, next, env) => {
+      const model = facts['provider.model'];
+      const selection = selectedMessagesModel(model, facts['request.payload'].speed);
+      if ('error' in selection) return messagesSelectionError(env, model, selection.error);
+      return await next({
+        'request.http': {
+          method: 'POST',
+          url: buildWireHttpUrl(BASE_URLS[config.region], '/messages/count_tokens'),
+          headers: messagesHeaders(facts['request.inboundHeaders'], facts['request.anthropicBeta'], config),
+          body: { kind: 'json', value: { ...kimiCodeMessagesWireBody(facts['request.payload']), model: selection.modelId } },
+        },
+        'provider.modelKey': selection.modelId,
+      });
+    },
+  });
+  return pipeline<ProviderPipelineAnthropicMessagesCountTokensInput>('kimi-code.anthropic-messages-count-tokens')
+    .use(stage)
+    .end(httpTerminal(record.id));
+};
+
+export const createKimiCodePipelines = (
+  record: UpstreamRecord,
+  config: KimiCodeUpstreamConfig,
+): ProviderPipelines => ({
+  openaiChatCompletions: createChatPipeline(record, config),
+  openaiResponses: createResponsesPipeline(record, config),
+  anthropicMessages: createMessagesPipeline(record, config),
+  anthropicMessagesCountTokens: createCountTokensPipeline(record, config),
 });

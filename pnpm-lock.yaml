@@ -95,9 +95,6 @@ importers:
 
   apps/platform-cloudflare:
     dependencies:
-      '@floway-dev/dump':
-        specifier: workspace:*
-        version: link:../../packages/dump
       '@floway-dev/gateway':
         specifier: workspace:*
         version: link:../../packages/gateway
@@ -117,9 +114,6 @@ importers:
 
   apps/platform-node:
     dependencies:
-      '@floway-dev/dump':
-        specifier: workspace:*
-        version: link:../../packages/dump
       '@floway-dev/gateway':
         specifier: workspace:*
         version: link:../../packages/gateway
@@ -166,12 +160,12 @@ importers:
       '@floway-dev/agent-setup':
         specifier: workspace:*
         version: link:../../packages/agent-setup
-      '@floway-dev/dump':
-        specifier: workspace:*
-        version: link:../../packages/dump
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../../packages/pipeline
+      '@floway-dev/platform':
+        specifier: workspace:*
+        version: link:../../packages/platform
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../../packages/protocols
@@ -379,32 +373,11 @@ importers:
         specifier: ^22
         version: 22.19.19
 
-  packages/dump:
-    dependencies:
-      '@floway-dev/pipeline':
-        specifier: workspace:*
-        version: link:../pipeline
-      '@floway-dev/platform':
-        specifier: workspace:*
-        version: link:../platform
-      '@floway-dev/protocols':
-        specifier: workspace:*
-        version: link:../protocols
-      '@floway-dev/provider':
-        specifier: workspace:*
-        version: link:../provider
-      zod:
-        specifier: ^4.4.3
-        version: 4.4.3
-
   packages/gateway:
     dependencies:
       '@floway-dev/agent-setup':
         specifier: workspace:*
         version: link:../agent-setup
-      '@floway-dev/dump':
-        specifier: workspace:*
-        version: link:../dump
       '@floway-dev/http':
         specifier: workspace:*
         version: link:../http
@@ -465,6 +438,9 @@ importers:
       jsonrepair:
         specifier: ^3.14.0
         version: 3.14.0
+      klona:
+        specifier: 2.0.6
+        version: 2.0.6(patch_hash=86c99277c7bbba3650a877ecb839518955a3fdb068579ba6ec957d107e310dd2)
       nanoid:
         specifier: ^5.1.16
         version: 5.1.16
@@ -490,12 +466,6 @@ importers:
 
   packages/http:
     dependencies:
-      '@discoveryjs/json-ext':
-        specifier: 1.1.0
-        version: 1.1.0(patch_hash=481fc61758af35cca4b19ff47a4f7515c1750ef5fef628a5e2e80fb602f3e4bd)
-      '@floway-dev/pipeline':
-        specifier: workspace:*
-        version: link:../pipeline
       '@noble/hashes':
         specifier: ^2.2.0
         version: 2.2.0
@@ -584,9 +554,6 @@ importers:
 
   packages/provider-azure:
     dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -603,9 +570,6 @@ importers:
 
   packages/provider-chatgpt:
     dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -625,9 +589,6 @@ importers:
 
   packages/provider-claude-code:
     dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -650,9 +611,6 @@ importers:
 
   packages/provider-copilot:
     dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -681,9 +639,6 @@ importers:
 
   packages/provider-custom:
     dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -700,9 +655,6 @@ importers:
 
   packages/provider-kimi-code:
     dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -719,9 +671,6 @@ importers:
 
   packages/provider-ollama:
     dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -759,15 +708,6 @@ importers:
 
   packages/test-utils:
     dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
-      '@floway-dev/pipeline':
-        specifier: workspace:*
-        version: link:../pipeline
-      '@floway-dev/protocols':
-        specifier: workspace:*
-        version: link:../protocols
       '@floway-dev/provider':
         specifier: workspace:*
         version: link:../provider
@@ -777,6 +717,9 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
+      klona:
+        specifier: 2.0.6
+        version: 2.0.6(patch_hash=86c99277c7bbba3650a877ecb839518955a3fdb068579ba6ec957d107e310dd2)
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
@@ -4243,7 +4186,6 @@ packages:
   image-size@2.0.2:
     resolution: {integrity: sha512-IRqXKlaXwgSMAMtpNzZa1ZAe8m+Sa1770Dhk8VkSsP9LS+iHD62Zd8FQKs8fbPiagBE7BzoFX23cxFnwshpV6w==}
     engines: {node: '>=16.x'}
-    deprecated: Use latest 2.x please
     hasBin: true
 
   imask@7.6.1:

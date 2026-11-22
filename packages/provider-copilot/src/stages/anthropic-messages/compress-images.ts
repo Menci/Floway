@@ -1,9 +1,6 @@
-import type { MessagesFacts } from '../../chat-facts.ts';
-import { memoizedBase64Compressor } from '../../image-compression.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
+import { memoizedBase64Compressor } from '../image-compression.ts';
 import { type ImageSizeCalculator, type SizeCaps, fitWithin } from '@floway-dev/platform';
-import type { AnthropicMessagesPayload, AnthropicMessagesImageBlock, AnthropicMessagesMessage, AnthropicMessagesToolResultBlock, AnthropicMessagesToolResultContentBlock, AnthropicMessagesUserContentBlock } from '@floway-dev/protocols/anthropic-messages';
-import { type ProviderModelFacts } from '@floway-dev/provider';
+import type { AnthropicMessagesImageBlock, AnthropicMessagesMessage, AnthropicMessagesPayload, AnthropicMessagesToolResultBlock, AnthropicMessagesToolResultContentBlock, AnthropicMessagesUserContentBlock } from '@floway-dev/protocols/anthropic-messages';
 
 // Per-model image caps for the Claude (Anthropic Messages) egress, measured from the real
 // /v1/messages generation path (count_tokens misreports the downscale here).
@@ -50,7 +47,10 @@ const collectImageBlocks = (messages: AnthropicMessagesMessage[]): AnthropicMess
   return blocks;
 };
 
-const compressInlineImages = async (payload: AnthropicMessagesPayload, model: ProviderModelFacts): Promise<AnthropicMessagesPayload> => {
+export const compressCopilotAnthropicMessagesImages = async (
+  payload: AnthropicMessagesPayload,
+  model: { readonly id: string },
+): Promise<AnthropicMessagesPayload> => {
   const blocks = collectImageBlocks(payload.messages);
   if (blocks.length === 0) return payload;
 
@@ -100,25 +100,3 @@ const compressInlineImages = async (payload: AnthropicMessagesPayload, model: Pr
         : message),
   };
 };
-
-// Recompresses every inline base64 image in the outgoing Anthropic Messages payload to
-// WebP before the Copilot upstream call. Generic in the run-result type so the
-// same definition serves both the streaming Anthropic Messages boundary chain and the
-// count_tokens boundary chain, so count_tokens sizes the same recompressed
-// payload the chat path sends.
-
-export const copilotAnthropicMessagesCompressImages = defineStage<MessagesFacts, MessagesFacts, object, object>({
-  name: 'copilotAnthropicMessagesCompressImages',
-  through: {
-    request: { needs: ['request.provider.payload', 'request.provider.model'], consumes: ['request.provider.payload'], provides: ['request.provider.payload'] },
-    response: { needs: [], consumes: [], provides: [] },
-  },
-  execute: async (facts, next) => {
-    let payload = facts['request.provider.payload'];
-    const model = facts['request.provider.model'];
-
-    payload = await compressInlineImages(payload, model);
-
-    return move({ ...await next(move({ ...facts, 'request.provider.payload': payload })) });
-  },
-});

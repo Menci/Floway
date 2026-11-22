@@ -1,28 +1,35 @@
-import { callOpenAIImagesUpstream } from './call-upstream.ts';
-import { emitOpenAIImages } from './emit.ts';
-import type { OpenAIImagesServeEntry, OpenAIImagesServeExit } from './facts.ts';
-import { narrowing } from './target.ts';
-import { failover } from '../pipeline/failover.ts';
-import { resolveCandidates } from '../pipeline/resolve-candidates.ts';
-import { serializeClientJson } from '../pipeline/serialize-client-json.ts';
-import { writeSettlement } from '../pipeline/settlement.ts';
-import { compose, type Pipeline, type Stage } from '@floway-dev/pipeline';
-import type { CanonicalOpenAIImagesRequest } from '@floway-dev/protocols/openai-images';
+import { createJsonPassthroughPipeline } from '../pipeline/index.ts';
+import { tokenUsageFromOpenAIImagesBody } from '../shared/telemetry/usage.ts';
+import type { ImageEditsPipelineRequest } from '@floway-dev/provider';
 
-export const openaiImagesServePipeline = (request: CanonicalOpenAIImagesRequest): Pipeline<OpenAIImagesServeEntry, OpenAIImagesServeExit> =>
-  compose('openaiImagesServe', [
-    writeSettlement(handedUp => Number(handedUp['response.http.status']) >= 400, 'response.openaiImages.streamedUsage'),
-    serializeClientJson('response.openaiImages.rendered'),
-    emitOpenAIImages,
-    ...openaiImagesModelStages(request),
-  ]);
-
-export const openaiImagesModelStages = (request: Pick<CanonicalOpenAIImagesRequest, 'operation'>, dispatchStages: readonly Stage[] = [callOpenAIImagesUpstream]): readonly Stage[] => [
-  resolveCandidates(narrowing(request)),
-  failover({
-    answer: handedUp => handedUp['response.openaiImages.canonical'],
-    owns: ['response.http.body'],
-    pendingUsage: 'response.openaiImages.streamedUsage',
+export const openaiImagesGenerationsPipeline = createJsonPassthroughPipeline<Record<string, unknown>, 'openaiImagesGenerations'>({
+  name: 'gateway.openai-images-generations',
+  sourceApi: '/images/generations',
+  operation: 'image_generation',
+  kind: 'image',
+  endpointKey: 'openaiImagesGenerations',
+  modelServesEndpoint: candidate => candidate.endpoints.openaiImagesGenerations !== undefined,
+  buildProviderInput: (facts, filteredHeaders) => ({
+    'route.candidate': facts['route.candidate'],
+    'provider.model': facts['route.candidate'].providerModel,
+    'request.inboundHeaders': filteredHeaders,
+    'request.payload': facts['request.payload'],
   }),
-  ...dispatchStages,
-];
+  extractBilling: tokenUsageFromOpenAIImagesBody,
+});
+
+export const openaiImagesEditsPipeline = createJsonPassthroughPipeline<ImageEditsPipelineRequest, 'openaiImagesEdits'>({
+  name: 'gateway.openai-images-edits',
+  sourceApi: '/images/edits',
+  operation: 'image_edit',
+  kind: 'image',
+  endpointKey: 'openaiImagesEdits',
+  modelServesEndpoint: candidate => candidate.endpoints.openaiImagesEdits !== undefined,
+  buildProviderInput: (facts, filteredHeaders) => ({
+    'route.candidate': facts['route.candidate'],
+    'provider.model': facts['route.candidate'].providerModel,
+    'request.inboundHeaders': filteredHeaders,
+    'request.payload': facts['request.payload'],
+  }),
+  extractBilling: tokenUsageFromOpenAIImagesBody,
+});

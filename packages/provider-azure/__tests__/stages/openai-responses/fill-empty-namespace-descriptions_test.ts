@@ -1,52 +1,31 @@
 import { test } from 'vitest';
 
-import { fillAzureNamespaceDescriptions } from '../../../src/stages/fill-namespace-descriptions.ts';
+import { fillEmptyNamespaceDescriptionsPayload } from '../../../src/stages/openai-responses/fill-empty-namespace-descriptions.ts';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { applyProviderStage, type OpenAIResponsesProbe } from '@floway-dev/test-utils';
-import { assertEquals, stubProviderModel } from '@floway-dev/test-utils';
+import { assertEquals } from '@floway-dev/test-utils';
 
-const invocation = (payload: CanonicalOpenAIResponsesPayload): OpenAIResponsesProbe => ({
-  payload,
-  headers: new Headers(),
-  model: stubProviderModel({ endpoints: { openaiResponses: {} } }),
-  action: 'generate',
-});
+type Payload = Omit<CanonicalOpenAIResponsesPayload, 'model'>;
 
-test('fills Codex OpenAI Responses Lite namespace descriptions before Azure dispatch', async () => {
-  const describedNamespace = {
-    type: 'namespace' as const,
-    name: 'collaboration',
-    description: 'Tools for spawning and managing sub-agents.',
-    tools: [{ type: 'function' as const, name: 'spawn_agent', description: 'Spawn an agent.' }],
-  };
-  const ctx = invocation({
-    model: 'gpt-5.6-sol',
+test('fills empty namespace descriptions without mutating the caller payload', () => {
+  const payload = {
     input: [{
       type: 'additional_tools',
       role: 'developer',
       tools: [
-        {
-          type: 'namespace',
-          name: 'functions',
-          description: '',
-          tools: [{ type: 'custom', name: 'exec', description: 'Execute code.' }],
-        },
-        describedNamespace,
+        { type: 'namespace', name: 'functions', description: '', tools: [] },
+        { type: 'namespace', name: 'billing', description: 'Already documented.', tools: [] },
       ],
     }],
-  });
+  } as unknown as Payload;
 
-  await applyProviderStage(fillAzureNamespaceDescriptions, ctx, async () => {});
-
-  const [item] = ctx.payload.input;
-  if (item?.type !== 'additional_tools') throw new Error('expected additional_tools input');
-  assertEquals(item.tools, [
-    {
-      type: 'namespace',
-      name: 'functions',
-      description: 'Tools in the functions namespace.',
-      tools: [{ type: 'custom', name: 'exec', description: 'Execute code.' }],
-    },
-    describedNamespace,
-  ]);
+  const result = fillEmptyNamespaceDescriptionsPayload(payload) as typeof payload;
+  assertEquals(
+    ((result.input[0] as Extract<Payload['input'][number], { type: 'additional_tools' }>).tools[0] as { description: string }).description,
+    'Tools in the functions namespace.',
+  );
+  assertEquals(
+    ((result.input[0] as Extract<Payload['input'][number], { type: 'additional_tools' }>).tools[1] as { description: string }).description,
+    'Already documented.',
+  );
+  assertEquals(payload.input[0] === result.input[0], false);
 });

@@ -1,22 +1,18 @@
-// POST /v1/messages and POST /v1/messages/count_tokens, both served through their own
-// pipeline. Generation is one chain; counting is a second operation over the same protocol
-// and is a chain of its own rather than another wire under the first.
-//
-// Each entry is a prologue and an epilogue around that chain: read what the client sent,
-// hand it over, and turn what the run answered with into a response. Everything between is
-// stages.
-
-import { anthropicMessagesCountTokensPipeline } from './count-tokens.ts';
-import { anthropicMessagesKeepAlive } from './emit.ts';
-import { renderAnthropicMessagesError } from './errors.ts';
-import { anthropicMessagesServePipeline } from './pipeline.ts';
+import { internalAnthropicMessagesErrorPayload } from './respond.ts';
+import { anthropicMessagesCountTokensPipeline, anthropicMessagesGeneratePipeline, anthropicMessagesServeFacts } from './serve-pipeline.ts';
 import type { AuthedContext } from '../../../middleware/auth.ts';
-import { isFrames, openPrologue, readIngress, serveThrough, type Ingress } from '../../pipeline/serve.ts';
-import { finalizeGatewayResponse } from '../../shared/gateway-ctx.ts';
+import { backgroundSchedulerFromContext } from '../../../runtime/background.ts';
+import { inboundHeaderEntriesFromHeaders } from '../../pipeline/headers.ts';
+import { headerEntryValue } from '../../pipeline/index.ts';
+import { createGatewayCtxFromHono, finalizeGatewayResponse } from '../../shared/gateway-ctx.ts';
+import { readRequestBody, takeRequestBody, type RequestBody } from '../../shared/request-body.ts';
+import { recordFailedRequest } from '../../shared/telemetry/performance.ts';
+import { providerModelsUnavailableResponse } from '../../shared/upstream-response.ts';
 import { createNonOpenAIResponsesSourceStore } from '../openai-responses/items/store.ts';
-import { openChatPrologue } from '../prologue.ts';
-import { move } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import { runGatewayChatHttpPipeline } from '../pipeline/index.ts';
+import { createChatGatewayCtxFromHono, type ChatGatewayCtx } from '../shared/gateway-ctx.ts';
+import { parseAnthropicBetaHeader, type AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import { toInternalDebugError } from '@floway-dev/provider';
 
 // Reject `anthropic_beta` / `betas` in the body; the Anthropic Messages protocol carries
 // them via the `anthropic-beta` HTTP header.
@@ -40,93 +36,74 @@ const rejectBodyBetaResponse = (payload: AnthropicMessagesPayload): Response | n
   );
 };
 
-/** A body the gateway could not read is reported in the words this protocol's own clients
- *  parse, rather than as a fault of the gateway's. */
-const readRequest = (bytes: Uint8Array): { type: 'ok'; payload: AnthropicMessagesPayload } | { type: 'invalid'; message: string } => {
-  try {
-    return { type: 'ok', payload: JSON.parse(new TextDecoder().decode(bytes)) as AnthropicMessagesPayload };
-  } catch (error) {
-    return { type: 'invalid', message: error instanceof Error ? error.message : String(error) };
-  }
-};
-
-/** A request the gateway refused before it reached a pipeline: there is no model to resolve
- *  and no attempt to make, so there is nothing for a run to record beyond the refusal. */
-const refuse = (c: AuthedContext, ingress: Ingress, response: Response): Response => {
-  const refused = openPrologue(c, ingress, { wantsStream: false });
-  refused.gateway.dump?.error('gateway');
-  return finalizeGatewayResponse(refused.gateway, response);
-};
+const parsePayload = (requestBody: RequestBody): AnthropicMessagesPayload =>
+  JSON.parse(new TextDecoder().decode(requestBody.bytes)) as AnthropicMessagesPayload;
 
 export const anthropicMessagesHttp = {
   generate: async (c: AuthedContext): Promise<Response> => {
-    const ingress = await readIngress(c);
-    const request = readRequest(ingress.body.bytes);
-    if (request.type === 'invalid') {
-      return refuse(c, ingress, Response.json(renderAnthropicMessagesError(400, request.message), { status: 400 }));
+    const requestBody = await readRequestBody(c);
+    let ctx: ChatGatewayCtx | undefined;
+    try {
+      const payload = parsePayload(requestBody);
+      const rejected = rejectBodyBetaResponse(payload);
+      if (rejected) return rejected;
+
+      const wantsStream = payload.stream === true;
+      ctx = createChatGatewayCtxFromHono(c, { wantsStream, requestBody: takeRequestBody(requestBody), model: payload.model, backgroundScheduler: backgroundSchedulerFromContext(c) }, apiKey => createNonOpenAIResponsesSourceStore(apiKey.id));
+      const headers = new Headers(c.req.raw.headers);
+      const headerEntries = inboundHeaderEntriesFromHeaders(headers);
+      const response = await runGatewayChatHttpPipeline(
+        c,
+        ctx,
+        anthropicMessagesGeneratePipeline,
+        anthropicMessagesServeFacts(c, payload, headerEntries, parseAnthropicBetaHeader(headerEntryValue(headerEntries, 'anthropic-beta'))),
+      );
+      return response;
+    } catch (error) {
+      return internalResponse(c, error, requestBody, ctx);
     }
-
-    const { payload } = request;
-    const rejected = rejectBodyBetaResponse(payload);
-    if (rejected !== null) return refuse(c, ingress, rejected);
-
-    const wantsStream = payload.stream === true;
-    const prologue = openChatPrologue(c, ingress, {
-      wantsStream,
-      model: payload.model,
-      storeFactory: apiKey => createNonOpenAIResponsesSourceStore(apiKey.id),
-    });
-
-    return await serveThrough(
-      c,
-      prologue,
-      anthropicMessagesServePipeline(),
-      move({
-        'ingress.http.headers': prologue.headers,
-        'ingress.chat.sourceProtocol': 'anthropicMessages',
-        'ingress.chat.anthropicMessages.wantsStream': wantsStream,
-        'request.chat.anthropicMessages': payload,
-        'serve.model': payload.model,
-      }) as never,
-      facts => {
-        const rendered = facts['response.chat.anthropicMessages.rendered'];
-        // Anthropic defines a `ping` event and its clients read one, so an idle connection is
-        // held open with that rather than with a comment no client sees.
-        if (isFrames(rendered)) return { frames: rendered, keepAlive: anthropicMessagesKeepAlive };
-        return { body: facts['response.http.jsonBody']!, contentType: 'application/json' };
-      },
-    );
   },
 
   countTokens: async (c: AuthedContext): Promise<Response> => {
-    const ingress = await readIngress(c);
-    const request = readRequest(ingress.body.bytes);
-    if (request.type === 'invalid') {
-      return refuse(c, ingress, Response.json(renderAnthropicMessagesError(400, request.message), { status: 400 }));
+    const requestBody = await readRequestBody(c);
+    let ctx: ChatGatewayCtx | undefined;
+    try {
+      const payload = parsePayload(requestBody);
+      const rejected = rejectBodyBetaResponse(payload);
+      if (rejected) return rejected;
+
+      ctx = createChatGatewayCtxFromHono(c, { wantsStream: false, requestBody: takeRequestBody(requestBody), model: payload.model, backgroundScheduler: backgroundSchedulerFromContext(c) }, apiKey => createNonOpenAIResponsesSourceStore(apiKey.id));
+      const headers = new Headers(c.req.raw.headers);
+      const headerEntries = inboundHeaderEntriesFromHeaders(headers);
+      const response = await runGatewayChatHttpPipeline(
+        c,
+        ctx,
+        anthropicMessagesCountTokensPipeline,
+        anthropicMessagesServeFacts(c, payload, headerEntries, parseAnthropicBetaHeader(headerEntryValue(headerEntries, 'anthropic-beta'))),
+      );
+      return response;
+    } catch (error) {
+      return internalResponse(c, error, requestBody, ctx);
     }
-
-    const { payload } = request;
-    const rejected = rejectBodyBetaResponse(payload);
-    if (rejected !== null) return refuse(c, ingress, rejected);
-
-    const prologue = openChatPrologue(c, ingress, {
-      wantsStream: false,
-      model: payload.model,
-      storeFactory: apiKey => createNonOpenAIResponsesSourceStore(apiKey.id),
-    });
-
-    return await serveThrough(
-      c,
-      prologue,
-      anthropicMessagesCountTokensPipeline(),
-      move({
-        'ingress.http.headers': prologue.headers,
-        'ingress.chat.sourceProtocol': 'anthropicMessages',
-        'request.chat.anthropicMessages': payload,
-        'serve.model': payload.model,
-      }) as never,
-      // A measurement is one body however the turn went, so there is never a stream to write.
-      facts => ({ body: facts['response.http.jsonBody']!, contentType: 'application/json' }),
-    );
   },
+};
+
+const internalResponse = (c: AuthedContext, error: unknown, requestBody: RequestBody, ctx?: ChatGatewayCtx): Response => {
+  const verbatim = providerModelsUnavailableResponse(error);
+  if (verbatim !== null) {
+    if (ctx === undefined) return verbatim;
+    ctx.dump?.error('upstream');
+    return finalizeGatewayResponse(ctx, verbatim);
+  }
+  const effective = ctx ?? createGatewayCtxFromHono(c, {
+    wantsStream: false,
+    requestBody: takeRequestBody(requestBody),
+    backgroundScheduler: backgroundSchedulerFromContext(c),
+  });
+  recordFailedRequest(effective, effective.attempt.telemetry);
+  effective.dump?.failed(error);
+  return finalizeGatewayResponse(
+    effective,
+    Response.json(internalAnthropicMessagesErrorPayload(toInternalDebugError(error)), { status: 502 }),
+  );
 };

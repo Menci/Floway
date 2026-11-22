@@ -1,11 +1,13 @@
 import type { AttemptTiming } from './attempt-timing.ts';
 import type { RequestBody } from './request-body.ts';
-import type { RunDump } from '../../dump/run-sink.ts';
+import { type DumpSession, openDumpSession } from '../../dump/session.ts';
 import { apiKeyFromContext, type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
 import type { User } from '../../repo/types.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import type { PerformanceTelemetryContext } from '@floway-dev/provider';
+
+const requestDumps = new WeakMap<Request, DumpSession>();
 
 // Per-attempt timing and performance attribution. `timing` keeps its identity
 // across candidate resets because the dump accumulator reads the same object.
@@ -34,23 +36,18 @@ export interface GatewayCtx {
   // Null when the api key has no dump retention configured, in which case
   // `finalizeGatewayResponse` short-circuits the dump tee and returns the
   // response untouched.
-  readonly dump: RunDump | null;
+  readonly dump: DumpSession | null;
 }
 
 export interface CreateGatewayCtxOptions {
   wantsStream: boolean;
-  attempt?: AttemptState;
-  // What this turn is recorded as, opened by whoever opened the run — every entry does, through
-  // the prologue. `null` is a key with no retention configured, which is what makes recording
-  // conditional: there is nothing to hand the runner rather than a sink that discards.
-  dump: RunDump | null;
   // WebSocket-style call sites own the AbortController (so the upgrade
   // handler can cancel mid-stream); HTTP call sites let the factory mint one
   // when wantsStream is true.
   downstreamAbortController?: AbortController;
   // Already-buffered inbound request body bytes. HTTP handlers read them
-  // once via `readRequestBody` and pass them in so the record holds the exact
-  // bytes the handler parsed. WebSocket
+  // once via `readRequestBody` and pass them in so the dump accumulator's
+  // snapshot reflects the exact bytes the handler parsed. WebSocket
   // upgrades carry no HTTP body — the WS OpenAI Responses path passes the
   // per-turn JSON message bytes here so the dump captures the turn's
   // input verbatim.
@@ -79,9 +76,18 @@ export const createGatewayCtxFromHono = (c: AuthedContext, opts: CreateGatewayCt
   const controller = opts.downstreamAbortController ?? (opts.wantsStream ? new AbortController() : undefined);
   const apiKey = apiKeyFromContext(c);
   const upstreamIds = effectiveUpstreamIdsFromContext(c);
-  const attempt: AttemptState = opts.attempt ?? { timing: { firstOutputTokenAt: null, upstreamCallStartedAt: null }, telemetry: undefined };
-  const dump = opts.dump;
-  if (opts.model !== undefined) dump?.requestedModel(opts.model);
+  const attempt: AttemptState = { timing: { firstOutputTokenAt: null, upstreamCallStartedAt: null }, telemetry: undefined };
+  const dump = openDumpSession(
+    c,
+    opts.method ?? c.req.method,
+    apiKey,
+    opts.requestBody,
+    opts.backgroundScheduler,
+    opts.wantsStream,
+    attempt.timing,
+    opts.model,
+  );
+  if (dump !== null) requestDumps.set(c.req.raw, dump);
   return {
     apiKeyId: apiKey.id,
     user: userFromContext(c),
@@ -98,8 +104,15 @@ export const createGatewayCtxFromHono = (c: AuthedContext, opts: CreateGatewayCt
   };
 };
 
-// Run the recording's finalize tee on the outgoing Response. Every inbound HTTP
-// wrapper returns its response through this seam so the dump applies uniformly
-// across successful and failed turns.
+// Run the dump-accumulator's finalize tee on the outgoing Response. Every
+// inbound HTTP wrapper returns its response through this seam so the dump
+// pipeline applies uniformly across happy-path, error, and passthrough paths.
 export const finalizeGatewayResponse = (ctx: GatewayCtx, response: Response): Response =>
   ctx.dump?.finalize(response) ?? response;
+
+export const finalizeUnhandledRequestDump = (request: Request, error: unknown, response: Response): Response => {
+  const dump = requestDumps.get(request);
+  if (dump === undefined || dump.isFinalized) return response;
+  dump.failed(error);
+  return dump.finalize(response);
+};

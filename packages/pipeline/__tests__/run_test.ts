@@ -1,666 +1,679 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import {
-  attemptPipeline, cache, callUpstream, failover, handoff, handoffUnlessEmpty,
-  makeProvider, rememberShape, servePipeline, splitWords,
-} from './fixtures.ts';
-import type { Core } from './fixtures.ts';
-import { compose, defineStage, isOwned, move, own, run, transform } from '../src/index.ts';
-import type { Descend, Event, Facts } from '../src/index.ts';
+import { pipeline } from '../src/compose.ts';
+import { createDumpDecoder } from '../src/dump-decoder.ts';
+import { createDumpEncoder } from '../src/dump-encoder.ts';
+import { StageScopeClosedError, StreamLeakError } from '../src/errors.ts';
+import { runPipeline } from '../src/run.ts';
+import { dispatch, handoff, terminal, defineStage } from '../src/stage.ts';
+import type { ManagedStream, RawRunEvent } from '../src/types.ts';
 
-/** No dump sink, so nothing records — which is the ordinary case. */
-const PLAIN = {};
+const error = (message: string): Error => new Error(message);
 
-/** With a sink, so the run's events are delivered as they happen. */
-const recorded = () => {
-  const seen: Event[] = [];
-  return { services: { dump: (event: Event) => { seen.push(event); } }, seen };
-};
-
-const edges = (events: readonly Event[]): string[] => {
-  const names = new Map<number, string>();
-  const out: string[] = [];
-  for (const event of events) {
-    if (event.type !== 'stage.entered') continue;
-    names.set(event.stageId, event.name);
-    const parent = event.parentStageId === null ? undefined : names.get(event.parentStageId);
-    if (parent !== undefined) out.push(`${parent} → ${event.name}`);
-  }
-  return out;
-};
-
-const body = (label: string, released: string[]) =>
-  move(own({ label }, async () => { released.push(label); }));
-
-describe('run', () => {
-  it('carries a request through every stage shape and answers', async () => {
-    const serve = servePipeline(attemptPipeline(makeProvider('tok', []), ['flaky', 'steady']));
-    const { facts } = await run(serve, move({ 'in.text': 'hello brave world' }), PLAIN);
-    expect(facts['out.result']).toEqual({ ok: 'tok:hello-brave-world (3w)' });
-  });
-
-  it('lets a stage answer without descending', async () => {
-    const { services, seen } = recorded();
-    const serve = servePipeline(attemptPipeline(makeProvider('tok', []), ['steady']), { 'known phrase': 'from cache' });
-    const { facts } = await run(serve, move({ 'in.text': 'known phrase' }), services);
-    expect(facts['out.result']).toEqual({ ok: 'from cache' });
-    expect(edges(seen)).toEqual([]);   // nothing below the cache was entered
-  });
-
-  // A fork is not one event repeating; it is several children naming the same parent.
-  it('records a fork as repeated children of one parent', async () => {
-    const { services, seen } = recorded();
-    const attempt = attemptPipeline(makeProvider('tok', []), ['flaky', 'steady']);
-    await run(attempt, move({ 'in.words': ['a'] }), services);
-    expect(edges(seen)).toEqual(['failover → callUpstream', 'failover → callUpstream']);
-    const entries = seen.filter(e => e.type === 'stage.entered');
-    expect(entries.filter(e => e.name === 'failover')).toHaveLength(1);
-    expect(new Set(entries.map(e => e.stageId)).size).toBe(entries.length);
-  });
-
-  it('delivers each event to the sink as it happens, not in one batch at the end', async () => {
-    const order: string[] = [];
-    const answer = defineStage<Record<string, never>, Record<string, never>>({
-      name: 'answer', return: { provides: [] },
-      execute: async facts => {
-        expect(order).toEqual(['stage.entered']);
-        return facts;
-      },
-    });
-    const result = await run(compose('liveEvents', [answer]), move({}), {
-      dump: (event: Event) => { order.push(event.type); },
-    });
-    expect(order).toEqual(['stage.entered', 'stage.leaved']);
-    expect(result).not.toHaveProperty('events');
-  });
-
-  it('records nothing at all when the prologue resolved no dump sink', async () => {
-    const attempt = attemptPipeline(makeProvider('tok', []), ['steady']);
-    const result = await run(attempt, move({ 'in.words': ['a'] }), PLAIN);
-    expect(result).not.toHaveProperty('events');
-  });
-});
-
-describe('what the run owns', () => {
-  it('releases the branch a fork did not adopt, and leaves the winner for the drain', async () => {
-    const released: string[] = [];
-    const attempt = attemptPipeline(makeProvider('tok', released), ['flaky', 'steady']);
-    const { drain } = await run(attempt, move({ 'in.words': ['a'] }), PLAIN);
-    expect(released).toEqual(['body@flaky']);          // the loser, at the fork
-    await drain();
-    expect(released).toEqual(['body@flaky', 'body@steady']);
-  });
-
-  // Awaiting the drain before answering would eat a streaming family's frames and block
-  // the handler for as long as the upstream keeps writing.
-  it('answers before draining, so a live stream can be handed back', async () => {
-    const released: string[] = [];
-    let drained = false;
-    const slow = move(own({}, async () => {
-      await new Promise(resolve => setTimeout(resolve, 30));
-      drained = true;
-      released.push('slow');
-    }));
-    const opens = defineStage<object, { 'out.body': unknown }>({
-      name: 'opens',
-      return: { provides: ['out.body'] },
-      execute: async facts => move({ ...facts, 'out.body': slow }),
-    });
-    const pipeline = compose<object, { 'out.body': unknown }>('opens', [opens]);
-    const { drain } = await run(pipeline, move({}), PLAIN);
-    expect(drained).toBe(false);       // the answer came back first
-    await drain();
-    expect(released).toEqual(['slow']);
-  });
-
-  // The case the guarantee exists for: a body opened below a throw must not be abandoned,
-  // because an aborted connection cannot be reused and leaves its billing unsettled.
-  it('releases a body opened below a stage that threw', async () => {
-    const released: string[] = [];
-    const thrower = defineStage<Core<'in.words'>, Core<'in.words'>, Core<'out.result'>, Core<'out.result'>>({
-      name: 'thrower',
-      through: {
-        request: { needs: ['in.words'], consumes: [], provides: [] },
-        response: { needs: ['out.result'], consumes: [], provides: [] },
-      },
-      execute: async (facts, next) => {
-        await next(facts);
-        throw new Error('a bug, rendered as a 500');
-      },
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('boom', [
-      thrower, callUpstream(makeProvider('tok', released)),
-    ]);
-    await expect(run(pipeline, move({ 'in.words': ['a'], 'route.candidate': 'steady' }), PLAIN))
-      .rejects.toThrow('a bug, rendered as a 500');
-    expect(released).toEqual(['body@steady']);
-  });
-
-  it('keeps the dump of a run that threw', async () => {
-    const { services, seen } = recorded();
-    const thrower = defineStage<Core<'in.words'>, Core<'out.result'>>({
-      name: 'thrower',
-      return: { provides: ['out.result'] },
-      execute: async () => { throw new Error('a bug'); },
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('lost', [thrower]);
-    await expect(run(pipeline, move({ 'in.words': ['a'] }), services)).rejects.toThrow('a bug');
-    expect(seen.map(e => e.type)).toEqual(['stage.entered', 'stage.failed']);
-  });
-
-  // A key the stage declared it consumes is one it took ownership of. Ownership is a
-  // declaration, not an arity, so descending once claims it as surely as forking does.
-  it('releases a consumed body even when the stage descended exactly once', async () => {
-    const released: string[] = [];
-    const swallows = defineStage<Core<'in.words'>, Core<'in.words'>, Core<'out.result' | 'out.body'>, Core<'out.result'>>({
-      name: 'swallows',
-      through: {
-        request: { needs: ['in.words'], consumes: [], provides: [] },
-        response: { needs: ['out.result'], consumes: ['out.body'], provides: [] },
-      },
-      execute: async (facts, next) => {
-        const { 'out.body': gone, ...rest } = await next(facts);
-        void gone;
-        return rest;
-      },
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('owned', [
-      swallows, callUpstream(makeProvider('tok', released)),
-    ]);
-    const { drain } = await run(pipeline, move({ 'in.words': ['a'], 'route.candidate': 'steady' }), PLAIN);
-    expect(released).toEqual(['body@steady']);
-    await drain();
-    expect(released).toEqual(['body@steady']);   // released once, not twice
-  });
-
-  // Identity, not the key: a stage that hands a body up under a different name must not
-  // have it drained out from under whoever is reading it.
-  it('does not release a body the stage handed up under another key', async () => {
-    const released: string[] = [];
-    const kept = body('kept', released);
-    const opens = defineStage<Core<'in.words'>, { 'out.body': unknown; 'out.result': unknown }>({
-      name: 'opens',
-      return: { provides: ['out.body', 'out.result'] },
-      execute: async facts => move({ ...facts, 'out.body': kept, 'out.result': { ok: 'x' } }),
-    });
-    const renames = defineStage<
-      Core<'in.words'>, Core<'in.words'>,
-      { 'out.body': unknown; 'out.result': unknown }, { 'out.kept': unknown; 'out.result': unknown }
-    >({
-      name: 'renames',
-      through: {
-        request: { needs: ['in.words'], consumes: [], provides: [] },
-        response: { needs: ['out.result'], consumes: ['out.body'], provides: ['out.kept'] },
-      },
-      execute: async (facts, next) => {
-        const { 'out.body': moved, ...rest } = await next(facts);
-        return { ...rest, 'out.kept': moved };
-      },
-    });
-    const pipeline = compose<Core<'in.words'>, { 'out.result': unknown }>('rename', [renames, opens]);
-    const { drain } = await run(pipeline, move({ 'in.words': ['a'] }), PLAIN);
-    expect(released).toEqual([]);      // still live: somebody above holds it
-    await drain();
-    expect(released).toEqual(['kept']);
-  });
-
-  // Ownership is claimed, never sniffed. `Symbol.asyncDispose` is the language's own release
-  // mechanism handed out on the language's own terms, and those terms are not stable across
-  // the hosts this runs on: an async generator carries it on Node 24 and not on Node 22, and
-  // a `ReadableStream` — which is what a body actually is — carries it on neither. So what is
-  // asserted here is the run's answer, which is the same on every host. Sniffing would adopt
-  // a transducer's own iterator as a run resource and release it the moment its stage handed
-  // up, while missing the upstream body the rule exists for.
-  it('does not adopt an async generator, whatever the host says about disposing one', async () => {
-    const frames = (async function* () { yield 1; yield 2; })();
-    expect(isOwned(frames)).toBe(false);
-
-    const opens = defineStage<object, { 'out.frames': unknown }>({
-      name: 'opens',
-      return: { provides: ['out.frames'] },
-      execute: async facts => move({ ...facts, 'out.frames': frames }),
-    });
-    const pipeline = compose<object, { 'out.frames': unknown }>('frames', [opens]);
-    const { facts, drain } = await run(pipeline, move({}), PLAIN);
-    await drain();
-    // Still readable: nothing released it out from under whoever holds it.
-    expect(await (facts['out.frames'] as AsyncGenerator<number>).next()).toEqual({ value: 1, done: false });
-  });
-
-  it('does adopt a ReadableStream, which no host marks at all', async () => {
-    const released: string[] = [];
-    const stream = new ReadableStream<number>();
-    const body = move(own(stream, async () => { released.push('drained'); }));
-    const opens = defineStage<object, { 'out.body': unknown }>({
-      name: 'opens',
-      return: { provides: ['out.body'] },
-      execute: async facts => move({ ...facts, 'out.body': body }),
-    });
-    const pipeline = compose<object, { 'out.body': unknown }>('body', [opens]);
-    const { drain } = await run(pipeline, move({}), PLAIN);
-    await drain();
-    expect(released).toEqual(['drained']);
-  });
-
-  it('passes an owned value nobody declared straight through to the run', async () => {
-    const released: string[] = [];
-    const undeclared = body('undeclared', released);
-    const opens = defineStage<object, { 'out.body': unknown }>({
-      name: 'opens',
-      return: { provides: ['out.body'] },
-      execute: async facts => move({ ...facts, 'out.body': undeclared }),
-    });
-    const pipeline = compose<object, { 'out.body': unknown }>('rides', [opens]);
-    const { drain } = await run(pipeline, move({}), PLAIN);
-    expect(released).toEqual([]);
-    await drain();
-    expect(released).toEqual(['undeclared']);
-  });
-});
-
-describe('what the runner checks', () => {
-  it('holds a stage to its `consumes` on the way down', async () => {
-    const forgetful = {
-      ...splitWords, name: 'forgetful',
-      execute: async (facts: Facts, next: Descend) => await next({ ...facts, 'in.words': move(['x']) }),
-    };
-    const pipeline = compose<Core<'in.text'>, Core<'out.result'>>('kept', [forgetful, callUpstream(makeProvider('tok', []))]);
-    await expect(run(pipeline, move({ 'in.text': 'a b', 'route.candidate': 'steady' }), PLAIN))
-      .rejects.toThrow('forgetful: declared consuming in.text but handed it down');
-  });
-
-  it('holds a stage to its `consumes` on the way back', async () => {
-    const absentminded = {
-      ...rememberShape, name: 'absentminded',
-      through: {
-        request: { needs: ['in.words'], consumes: [], provides: [] },
-        response: { needs: ['out.result'], consumes: ['out.result'], provides: [] },
-      },
-    };
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('kept-up', [
-      absentminded, callUpstream(makeProvider('tok', [])),
-    ]);
-    await expect(run(pipeline, move({ 'in.words': ['a'], 'route.candidate': 'steady' }), PLAIN))
-      .rejects.toThrow('absentminded: declared consuming out.result but handed it up');
-  });
-
-  it('holds a stage to its `provides` on the way down', async () => {
-    const promises = {
-      ...splitWords, name: 'promises',
-      execute: async (facts: Facts, next: Descend) => {
-        const { 'in.text': gone, ...rest } = facts;
-        void gone;
-        return await next(rest);
-      },
-    };
-    const pipeline = compose<Core<'in.text'>, Core<'out.result'>>('promised', [promises, callUpstream(makeProvider('tok', []))]);
-    await expect(run(pipeline, move({ 'in.text': 'a b', 'route.candidate': 'steady' }), PLAIN))
-      .rejects.toThrow('promises: declared providing in.words but did not');
-  });
-
-  it('holds a stage to its `provides` on the way back', async () => {
-    const forgets = defineStage<Core<'in.words'>, Core<'in.words'>, Core<'out.result'>, Core<'out.result'>>({
-      name: 'forgets',
-      through: {
-        request: { needs: ['in.words'], consumes: [], provides: [] },
-        response: { needs: ['out.result'], consumes: ['out.result'], provides: ['out.summary'] as never },
-      },
-      execute: async (facts, next) => {
-        const { 'out.result': gone, ...rest } = await next(facts);
-        void gone;
-        return rest as never;
-      },
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('forgot', [
-      forgets, callUpstream(makeProvider('tok', [])),
-    ]);
-    await expect(run(pipeline, move({ 'in.words': ['a'], 'route.candidate': 'steady' }), PLAIN))
-      .rejects.toThrow('forgets: declared providing out.summary but did not');
-  });
-
-  it('holds an answering stage to its `provides`', async () => {
-    const silent = defineStage<Core<'in.words'>, Core<'out.result'>>({
-      name: 'silent',
-      return: { provides: ['out.result'] },
-      execute: async facts => facts as never,
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('silent', [silent]);
-    await expect(run(pipeline, move({ 'in.words': ['a'] }), PLAIN))
-      .rejects.toThrow('silent: declared providing out.result but did not');
-  });
-
-  it('holds a fork to declaring the releasables it received', async () => {
-    const sloppy = {
-      ...failover(['flaky', 'steady']), name: 'sloppyFailover',
-      through: {
-        request: { needs: ['in.words'], consumes: [], provides: ['route.candidate'] },
-        response: { needs: ['out.result'], consumes: [], provides: [] },
-      },
-    };
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('sloppy', [
-      sloppy, callUpstream(makeProvider('tok', [])),
-    ]);
-    await expect(run(pipeline, move({ 'in.words': ['x'] }), PLAIN))
-      .rejects.toThrow('sloppyFailover: called next 2 times and received releasables it did not declare consuming: out.body');
-  });
-
-  it('rejects a value the prologue never handed over', async () => {
-    const serve = servePipeline(attemptPipeline(makeProvider('tok', []), ['steady']));
-    await expect(run(serve, { 'in.text': 'x', leaked: { mutable: true } } as never, PLAIN))
-      .rejects.toThrow('prologue leaked: value was not handed over — call move() at the assignment site');
-  });
-
-  it('rejects a value a stage never handed over, naming the stage and the key', async () => {
-    const leaks = {
-      ...splitWords, name: 'leaks',
-      execute: async (facts: Facts, next: Descend) => {
-        const { 'in.text': gone, ...rest } = facts;
-        void gone;
-        return await next({ ...rest, 'in.words': ['x'] });   // no move()
-      },
-    };
-    const pipeline = compose<Core<'in.text'>, Core<'out.result'>>('leaky', [leaks, callUpstream(makeProvider('tok', []))]);
-    await expect(run(pipeline, move({ 'in.text': 'a b', 'route.candidate': 'steady' }), PLAIN))
-      .rejects.toThrow('leaks handing down in.words: value was not handed over');
-  });
-
-  it('rejects a value a stage never handed over on the way back', async () => {
-    const leaksUp = defineStage<Core<'in.words'>, Core<'in.words'>, Core<'out.result'>, Core<'out.result'>>({
-      name: 'leaksUp',
-      through: {
-        request: { needs: ['in.words'], consumes: [], provides: [] },
-        response: { needs: ['out.result'], consumes: [], provides: ['out.result'] },
-      },
-      execute: async (facts, next) => ({ ...await next(facts), 'out.result': { ok: 'unmoved' } }),
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('leaky-up', [
-      leaksUp, callUpstream(makeProvider('tok', [])),
-    ]);
-    await expect(run(pipeline, move({ 'in.words': ['a'], 'route.candidate': 'steady' }), PLAIN))
-      .rejects.toThrow('leaksUp handing up out.result: value was not handed over');
-  });
-
-  // Ruling 23's accepted cost, made into a check rather than a hope.
-  it('names the entry key the caller did not bring', async () => {
-    const serve = servePipeline(attemptPipeline(makeProvider('tok', []), ['steady']));
-    await expect(run(serve, move({}) as never, PLAIN))
-      .rejects.toThrow('run(serve): serve needs in.text, which it was not given');
-  });
-
-  it('names both the caller and the target when a handoff falls short', async () => {
-    const target = compose<Core<'in.text'>, Core<'out.result'>>('needsText', [
-      cache({ x: 'y' }), splitWords, callUpstream(makeProvider('tok', [])),
-    ]);
-    const badHandoff = defineStage<Core<'in.words'>, Core<'in.text'>, Core<'out.result'>, Core<'out.result'>>({
-      name: 'badHandoff',
-      into: {
-        request: { needs: ['in.words'], consumes: [], provides: [] },
-        response: { needs: ['out.result'], consumes: [], provides: [] },
-      },
-      execute: async (facts, next) => await next(facts as never, target),
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('handoff-gap', [badHandoff]);
-    await expect(run(pipeline, move({ 'in.words': ['a'] }), PLAIN))
-      .rejects.toThrow('badHandoff handing off: needsText needs in.text, which it was not given');
-  });
-
-  // The record a stage builds with a spread is a fresh object that `move` never touched —
-  // so this is the freeze the runner itself applies, and it is what lets the dump treat
-  // "the same object" as "this side changed nothing".
-  it('freezes a record a stage built, so a recorded state cannot be rewritten', async () => {
-    const { services, seen } = recorded();
-    const serve = servePipeline(attemptPipeline(makeProvider('tok', []), ['steady']));
-    await run(serve, move({ 'in.text': 'a b' }), services);
-    const built = seen.filter(e => e.type === 'stage.entered')
-      .map(e => e.facts)
-      .find(facts => 'in.words' in facts)!;
-    expect(Object.isFrozen(built)).toBe(true);
-    expect(() => { (built as Record<string, unknown>)['in.words'] = ['rewritten']; }).toThrow(TypeError);
-  });
-
-  it('freezes the record the prologue built', async () => {
-    const initial = move({ 'in.words': ['a'] });
-    const attempt = attemptPipeline(makeProvider('tok', []), ['steady']);
-    await run(attempt, initial, PLAIN);
-    expect(Object.isFrozen(initial)).toBe(true);
-  });
-
-  it('hands the same record on by identity when a stage changed nothing', async () => {
-    const { services, seen } = recorded();
-    const unchanged = defineStage<Core<'in.words'>, Core<'in.words'>, Core<'out.result'>, Core<'out.result'>>({
-      name: 'unchanged',
-      through: {
-        request: { needs: ['in.words'], consumes: [], provides: [] },
-        response: { needs: ['out.result'], consumes: [], provides: [] },
-      },
-      execute: transform(() => ({})),
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('identity', [
-      unchanged, callUpstream(makeProvider('tok', [])),
-    ]);
-    await run(pipeline, move({ 'in.words': ['a'], 'route.candidate': 'steady' }), services);
-    const entries = seen.filter(e => e.type === 'stage.entered');
-    expect(entries[1]!.facts).toBe(entries[0]!.facts);
-  });
-});
-
-describe('what a stage is given', () => {
-  it('gives an answering stage its services where a continuation would be', async () => {
-    let second: unknown;
-    const answering = defineStage<Core<'in.words'>, Core<'out.result'>>({
-      name: 'answering',
-      return: { provides: ['out.result'] },
-      execute: async (facts, use) => {
-        second = use;
-        return move({ ...facts, 'out.result': { ok: 'answered' } });
-      },
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('answering', [answering]);
-    await run(pipeline, move({ 'in.words': ['a'] }), PLAIN);
-    expect(second).toHaveProperty('log');
-  });
-
-  it('gives each stage its own logger and records what it wrote', async () => {
-    const sink = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    const seen: Event[] = [];
-    const talkative = defineStage<Core<'in.words'>, Core<'out.result'>>({
-      name: 'talkative',
-      return: { provides: ['out.result'] },
-      execute: async (facts, use) => {
-        await use.log.info('answering', { words: 1 });
-        return move({ ...facts, 'out.result': { ok: 'said' } });
-      },
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('talk', [talkative]);
-    await run(pipeline, move({ 'in.words': ['a'] }), { log: sink, dump: (e: Event) => { seen.push(e); } });
-    expect(sink.info).toHaveBeenCalledWith('answering', { stage: 'talkative', words: 1 });
-    const logged = seen.filter(e => e.type === 'stage.log');
-    expect(logged).toHaveLength(1);
-    expect(logged[0]).toMatchObject({ level: 'info', message: 'answering', fields: { words: 1 } });
-  });
-
-  // The line names the stage that wrote it, so a reader holding only the log lines can tell
-  // them apart. `stageId` answers that too, but only for someone holding the rest of the run.
-  it('carries the stage name as the entry context', async () => {
-    const seen: Event[] = [];
-    const talkative = defineStage<Core<'in.words'>, Core<'out.result'>>({
-      name: 'talkative',
-      return: { provides: ['out.result'] },
-      execute: async (facts, use) => {
-        await use.log.info('answering');
-        return move({ ...facts, 'out.result': { ok: 'said' } });
-      },
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('talk', [talkative]);
-    await run(pipeline, move({ 'in.words': ['a'] }), { dump: (e: Event) => { seen.push(e); } });
-    expect(seen.find(e => e.type === 'stage.log')).toMatchObject({ context: 'talkative' });
-  });
-
-  // A line refers to a stage by id, so it can only be read once that id has been introduced.
-  // Entering a stage is what mints it, and the entry event goes out before the stage body
-  // runs — so a log line can never arrive before the event that explains which stage it is.
-  it('emits a log line only after the event that introduced its stage', async () => {
-    const seen: Event[] = [];
-    const talkative = defineStage<Core<'in.words'>, Core<'in.words'>, Core<'out.result'>, Core<'out.result'>>({
-      name: 'talkative',
-      through: {
-        request: { needs: ['in.words'], consumes: [], provides: [] },
-        response: { needs: ['out.result'], consumes: [], provides: [] },
-      },
-      execute: async (facts, next, use) => {
-        await use.log.info('on the way down');
-        const back = await next(facts);
-        await use.log.info('on the way back');
-        return back;
-      },
-    });
-    const answers = defineStage<Core<'in.words'>, Core<'out.result'>>({
-      name: 'answers',
-      return: { provides: ['out.result'] },
-      execute: async (facts, use) => {
-        await use.log.info('answering');
-        return move({ ...facts, 'out.result': { ok: 'said' } });
-      },
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('talk', [talkative, answers]);
-    await run(pipeline, move({ 'in.words': ['a'] }), { dump: (e: Event) => { seen.push(e); } });
-
-    const introduced = new Set<number>();
-    for (const event of seen) {
-      if (event.type === 'stage.entered') introduced.add(event.stageId);
-      if (event.type === 'stage.log') expect(introduced.has(event.stageId)).toBe(true);
-    }
-    // Both stages logged, and one of them on both sides of its descent.
-    expect(seen.filter(e => e.type === 'stage.log')).toHaveLength(3);
-  });
-
-  // A stored line has to be a state that existed, for the same reason the record is frozen.
-  it('snapshots a log line, so a later write by the caller cannot drift into it', async () => {
-    const seen: Event[] = [];
-    const fields: Record<string, unknown> = { attempt: 1 };
-    const talkative = defineStage<Core<'in.words'>, Core<'out.result'>>({
-      name: 'talkative',
-      return: { provides: ['out.result'] },
-      execute: async (facts, use) => {
-        await use.log.warn('slow', fields);
-        fields['attempt'] = 2;
-        return move({ ...facts, 'out.result': { ok: 'said' } });
-      },
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('talk', [talkative]);
-    await run(pipeline, move({ 'in.words': ['a'] }), { dump: (e: Event) => { seen.push(e); } });
-    expect(seen.find(e => e.type === 'stage.log')).toMatchObject({ fields: { attempt: 1 } });
-  });
-
-  it('passes the composition-owned services through to every stage', async () => {
+describe('runPipeline', () => {
+  it('runs stages as continuations and feeds each next call back through the remaining stages', async () => {
     const seen: string[] = [];
-    const reads = defineStage<Core<'in.words'>, Core<'out.result'>, { clock: () => number }>({
-      name: 'reads',
-      return: { provides: ['out.result'] },
-      execute: async (facts, use) => {
-        seen.push(String(use.clock()));
-        return move({ ...facts, 'out.result': { ok: 'read' } });
-      },
-    });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('svc', [reads]);
-    await run(pipeline, move({ 'in.words': ['a'] }), { clock: () => 42 });
-    expect(seen).toEqual(['42']);
-  });
-});
-
-describe('runs beside each other', () => {
-  // A module-level run context saved and restored around an `await` interleaves two
-  // concurrent runs. A gateway serves concurrent requests by definition.
-  it('keeps two concurrent runs apart', async () => {
-    const serve = () => servePipeline(attemptPipeline(makeProvider('tok', []), ['steady']));
-    const a = recorded();
-    const b = recorded();
-    await Promise.all([
-      run(serve(), move({ 'in.text': 'a a a' }), a.services),
-      run(serve(), move({ 'in.text': 'b b' }), b.services),
-    ]);
-    for (const { seen } of [a, b]) {
-      const entries = seen.filter(e => e.type === 'stage.entered');
-      expect(entries.length).toBeGreaterThan(0);
-      expect(new Set(entries.map(e => e.stageId)).size).toBe(entries.length);
-      expect(entries[0]!.parentStageId).toBeNull();
-    }
-    expect(a.seen).not.toBe(b.seen);
-  });
-
-  // Two moments, two owners: a sub-request is `run`, not `next`, and it needs no capability.
-  it('lets a stage start a sub-request, whose events belong to its own run', async () => {
-    const { services, seen } = recorded();
-    const inner = compose<Core<'in.words'>, Core<'out.result'>>('inner', [callUpstream(makeProvider('sub', []))]);
-    const launcher = defineStage<Core<'in.words'>, Core<'in.words'>, Core<'out.result'>, Core<'out.result'>>({
-      name: 'launcher',
-      through: {
-        request: { needs: ['in.words'], consumes: [], provides: [] },
-        response: { needs: ['out.result'], consumes: [], provides: ['out.result'] },
-      },
+    const first = defineStage<{ input: string }, { value: string }, string, string, never, Record<never, never>>({
+      name: 'first',
+      provides: ['value'],
       execute: async (facts, next) => {
-        const side = await run(inner, move({ 'in.words': ['side'], 'route.candidate': 'steady' }), {});
-        const back = await next(facts);
-        const ours = back['out.result'];
-        const theirs = side.facts['out.result'];
-        return { ...back, 'out.result': move({ ok: `${'ok' in ours ? ours.ok : ''}+${'ok' in theirs ? theirs.ok : ''}` }) };
+        seen.push(`first:${facts.input}`);
+        return await next({ value: 'one' });
       },
     });
-    const outer = compose<Core<'in.words'>, Core<'out.result'>>('outer', [
-      launcher, failover(['steady']), callUpstream(makeProvider('main', [])),
-    ]);
-    const { facts } = await run(outer, move({ 'in.words': ['a'] }), services);
-    expect(facts['out.result']).toEqual({ ok: 'main:a+sub:side' });
-    expect(seen.filter(e => e.type === 'stage.entered').map(e => e.name))
-      .toEqual(['launcher', 'failover', 'callUpstream']);
+    const second = defineStage<{ input: string; value: string }, Record<never, never>, string, string, never, Record<never, never>>({
+      name: 'second',
+      execute: async (facts, next) => {
+        seen.push(`second:${facts.value}`);
+        return await next();
+      },
+    });
+    const result = pipeline<{ input: string }>('continuation')
+      .use(first)
+      .use(second)
+      .end(terminal<{ input: string; value: string }, string, Record<never, never>>('end', async facts => facts.value));
+    await expect(runPipeline(result, { input: 'x' })).resolves.toBe('one');
+    expect(seen).toEqual(['first:x', 'second:one']);
   });
 
-  // What a stage provides when it short-circuits and what it provides when it descends are
-  // two statements, not one. A resolver that refuses a request it found no upstream for
-  // answers with a key its descend path never carries, and that has to be expressible.
-  it('lets a stage answer with a key its descend path never carries', async () => {
-    const refuses = defineStage<
-      Core<'in.words'>, Core<'in.words'>, Core<'out.result'>, Core<'out.result'>,
-      Core<'out.result'> & { 'out.refusal': string }
+  it('isolates retry branches from the stage entry facts and discards losing streams', async () => {
+    const discarded: number[] = [];
+    let attempts = 0;
+    const retry = defineStage<
+      { input: string },
+      { attempt: number },
+      number,
+      number,
+      never,
+      Record<never, never>
     >({
-      name: 'refuses',
-      through: {
-        request: { needs: ['in.words'], consumes: [], provides: [] },
-        response: { needs: ['out.result'], consumes: [], provides: [] },
+      name: 'retry',
+      provides: ['attempt'],
+      execute: async (facts, next, env) => {
+        attempts++;
+        const loser = env.createStream({ async *iterate() { yield 0; } });
+        await env.discard(loser);
+        discarded.push((facts as { attempt?: number }).attempt ?? -1);
+        return await next({ attempt: attempts });
       },
-      return: { provides: ['out.result', 'out.refusal'] },
-      execute: async (facts, next) => (facts['in.words'].length === 0
-        ? move({ ...facts, 'out.result': { failed: 'nothing to do' }, 'out.refusal': 'empty input' })
-        : await next(facts)),
     });
-    const pipeline = compose<Core<'in.words'>, Core<'out.result'>>('refusing', [
-      refuses, callUpstream(makeProvider('tok', [])),
+    const target = defineStage<{ input: string; attempt: number }, Record<never, never>, number, number, never, Record<never, never>>({
+      name: 'target',
+      execute: async (_facts, next) => await next(),
+    });
+    const result = pipeline<{ input: string }>('retry')
+      .use(retry)
+      .use(target)
+      .end(terminal<{ input: string; attempt: number }, number, Record<never, never>>('end', async facts => facts.attempt));
+    await expect(runPipeline(result, { input: 'x' })).resolves.toBe(1);
+    expect(discarded).toEqual([-1]);
+  });
+
+  it('builds every failover branch from the same immutable entry facts', async () => {
+    const seen: { attempt?: number }[] = [];
+    const failures = defineStage<
+      { input: string; attempt?: number },
+      { attempt: number },
+      number,
+      number,
+      never,
+      Record<never, never>
+    >({
+      name: 'failover',
+      provides: ['attempt'],
+      execute: async (facts, next) => {
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          seen.push({ attempt: facts.attempt });
+          try {
+            return await next({ attempt });
+          } catch (caught) {
+            if (attempt === 3) throw caught;
+          }
+        }
+        throw new Error('unreachable');
+      },
+    });
+    let downstreamCalls = 0;
+    const flaky = defineStage<{ input: string; attempt: number }, Record<never, never>, number, number, never, Record<never, never>>({
+      name: 'flaky',
+      execute: async (facts, next) => {
+        downstreamCalls++;
+        if (facts.attempt < 3) throw new Error(`attempt ${facts.attempt}`);
+        return await next();
+      },
+    });
+    const result = pipeline<{ input: string }>('failover')
+      .use(failures)
+      .use(flaky)
+      .end(terminal<{ input: string; attempt: number }, number, Record<never, never>>('end', async facts => facts.attempt));
+    await expect(runPipeline(result, { input: 'x' })).resolves.toBe(3);
+    expect(seen).toEqual([{ attempt: undefined }, { attempt: undefined }, { attempt: undefined }]);
+    expect(downstreamCalls).toBe(3);
+  });
+
+  it('rejects a stream hidden in a stage result that the continuation never consumes', async () => {
+    const leak = defineStage<{ input: string }, Record<never, never>, string, string, never, Record<never, never>>({
+      name: 'leak',
+      execute: async (_facts, _next, env) => {
+        env.createStream({ async *iterate() { yield 1; } });
+        return 'done';
+      },
+    });
+    const result = pipeline<{ input: string }>('leak')
+      .use(leak)
+      .end(terminal<{ input: string }, string, Record<never, never>>('end', async () => 'never'));
+    await expect(runPipeline(result, { input: 'x' })).rejects.toBeInstanceOf(StreamLeakError);
+  });
+
+  it('combines a stage failure with a leaked stream cleanup failure', async () => {
+    const failure = error('stage failure');
+    const leak = defineStage<{ input: string }, Record<never, never>, string, string, never, Record<never, never>>({
+      name: 'leak-and-throw',
+      execute: async (_facts, _next, env) => {
+        env.createStream({ async *iterate() { yield 1; } });
+        throw failure;
+      },
+    });
+    const result = pipeline<{ input: string }>('leak-and-throw')
+      .use(leak)
+      .end(terminal<{ input: string }, never, Record<never, never>>('end', async () => { throw new Error('unreachable'); }));
+    const caught = await runPipeline(result, { input: 'x' }).catch(value => value);
+    expect(caught).toBeInstanceOf(AggregateError);
+    expect((caught as AggregateError).errors).toContain(failure);
+    expect((caught as AggregateError).errors.some(value => value instanceof StreamLeakError)).toBe(true);
+  });
+
+  it('finalizes intended exported streams when stage exit will throw', async () => {
+    let exportedCloseMode: string | undefined;
+    const broken = defineStage<
+      { input: string },
+      Record<never, never>,
+      number,
+      { revoked: ManagedStream<number>; events: ManagedStream<number> },
+      never,
+      Record<never, never>
+    >({
+      name: 'broken-export',
+      execute: async (_facts, _next, env) => {
+        const revoked = env.createStream({ async *iterate() { yield 0; } });
+        env.wrapStream(revoked, { transform: source => source });
+        const events = env.createStream({
+          async *iterate() { yield 1; },
+          onClose: info => { exportedCloseMode = info.how; },
+        });
+        return { revoked, events };
+      },
+    });
+    const result = pipeline<{ input: string }>('broken-export')
+      .use(broken)
+      .end(terminal<{ input: string }, number, Record<never, never>>(
+        'unreachable',
+        async () => 0,
+      ));
+    const caught = await runPipeline(result, { input: 'x' }).catch(value => value);
+    expect(caught).toBeInstanceOf(AggregateError);
+    expect((caught as AggregateError).errors).toContainEqual(expect.objectContaining({
+      name: 'StreamOwnershipError',
+      streamId: expect.any(Number),
+    }));
+    expect(exportedCloseMode).toBe('closed');
+  });
+
+  it('settles an un-awaited continuation and reports its returned stream as a leak on the caller stage', async () => {
+    const leak = defineStage<{ input: string }, { value: string }, { body: ManagedStream<number> }, string, never, Record<never, never>>({
+      name: 'stray-next',
+      provides: ['value'],
+      execute: async (_facts, next) => {
+        void next({ value: 'stray' });
+        return 'orphaned';
+      },
+    });
+    const producer = defineStage<{ input: string; value: string }, Record<never, never>, string, { body: ManagedStream<number> }, never, Record<never, never>>({
+      name: 'produce',
+      execute: async (_facts, next, env) => {
+        await next();
+        return { body: env.createStream({ async *iterate() { yield 1; } }) };
+      },
+    });
+    const result = pipeline<{ input: string }>('stray')
+      .use(leak)
+      .use(producer)
+      .end(terminal<{ input: string; value: string }, string, Record<never, never>>('end', async () => 'done'));
+    await expect(runPipeline(result, { input: 'x' })).rejects.toMatchObject({
+      name: 'StreamLeakError',
+      stageName: 'stray-next',
+    });
+  });
+
+  it('supports lazy continuation streams that bind next after the stage returned', async () => {
+    const orchestrator = defineStage<{ input: string }, { turn: number }, number, ManagedStream<number>, never, Record<never, never>>({
+      name: 'orchestrator',
+      provides: ['turn'],
+      execute: async (_facts, next, env) => env.createStream({
+        async *iterate(_signal, streamEnv) {
+          const nextTurn = streamEnv.bind(next);
+          await nextTurn({ turn: 2 });
+          yield 2;
+        },
+      }),
+    });
+    const after = defineStage<{ input: string; turn: number }, { received: number }, number, number, never, Record<never, never>>({
+      name: 'after',
+      provides: ['received'],
+      execute: async (facts, next) => {
+        expect(facts.turn).toBe(2);
+        return await next({ received: 2 });
+      },
+    });
+    const result = pipeline<{ input: string }>('lazy')
+      .use(orchestrator)
+      .use(after)
+      .end(terminal<{ input: string; turn: number; received: number }, number, Record<never, never>>('end', async facts => facts.received));
+    const stream = await runPipeline(result, { input: 'x' }) as ManagedStream<number>;
+    const values: number[] = [];
+    for await (const value of stream) values.push(value);
+    expect(values).toEqual([2]);
+  });
+
+  it('lets a lazy continuation create and discard a stream after stage execution returned', async () => {
+    let discarded = false;
+    const orchestrator = defineStage<{ input: string }, { turn: number }, number, ManagedStream<number>, never, Record<never, never>>({
+      name: 'lazy-create',
+      provides: ['turn'],
+      execute: async (_facts, next, stageEnv) => stageEnv.createStream({
+        async *iterate(_signal, streamEnv) {
+          const nextTurn = streamEnv.bind(next);
+          await nextTurn({ turn: 1 });
+          const temporary = streamEnv.createStream({
+            async *iterate() {
+              yield 0;
+            },
+            onClose: () => {
+              discarded = true;
+            },
+          });
+          await streamEnv.discard(temporary);
+          yield 1;
+        },
+      }),
+    });
+    const after = defineStage<{ input: string; turn: number }, Record<never, never>, number, number, never, Record<never, never>>({
+      name: 'after-lazy-create',
+      execute: async (_facts, next) => await next(),
+    });
+    const result = pipeline<{ input: string }>('lazy-create')
+      .use(orchestrator)
+      .use(after)
+      .end(terminal<{ input: string; turn: number }, number, Record<never, never>>('end', async () => 1));
+    const stream = await runPipeline(result, { input: 'x' }) as unknown as ManagedStream<number>;
+    const values: number[] = [];
+    for await (const value of stream) values.push(value);
+    expect(values).toEqual([1]);
+    expect(discarded).toBe(true);
+  });
+
+  it('reports a leaked stream acquired inside a lazy continuation when the exported stream finalizes', async () => {
+    const orchestrator = defineStage<{ input: string }, { turn: number }, { events: ManagedStream<number> }, ManagedStream<number>, never, Record<never, never>>({
+      name: 'lazy-leak',
+      provides: ['turn'],
+      execute: async (_facts, next, env) => env.createStream({
+        async *iterate(_signal, streamEnv) {
+          // Acquire Turn 2 stream via next() after execute() returned, then forget to consume/close it!
+          await streamEnv.bind(next)({ turn: 2 });
+          yield 2;
+        },
+      }),
+    });
+    const turnTwo = defineStage<{ input: string; turn: number }, Record<never, never>, number, { events: ManagedStream<number> }, never, Record<never, never>>({
+      name: 'turn-two',
+      execute: async (_facts, next, env) => {
+        await next();
+        return { events: env.createStream({ async *iterate() { yield 99; } }) };
+      },
+    });
+    const result = pipeline<{ input: string }>('lazy-leak')
+      .use(orchestrator)
+      .use(turnTwo)
+      .end(terminal<{ input: string; turn: number }, number, Record<never, never>>('end', async () => 1));
+    const stream = await runPipeline(result, { input: 'x' }) as ManagedStream<number>;
+    const errorValue = await (async () => {
+      let last: unknown;
+      try {
+        for await (const _value of stream) void _value;
+      } catch (error) {
+        last = error;
+      }
+      return last;
+    })();
+    expect(errorValue).toBeInstanceOf(StreamLeakError);
+  });
+
+  it('keeps concurrent lazy stream custody isolated until each stream finishes', async () => {
+    let releaseA!: () => void;
+    const gateA = new Promise<void>(resolve => { releaseA = resolve; });
+    let streamA!: ManagedStream<number>;
+    let streamB!: ManagedStream<number>;
+    const lazyPair = defineStage<
+      { input: string },
+      { turn: number },
+      number,
+      { a: ManagedStream<number>; b: ManagedStream<number> },
+      never,
+      Record<never, never>
+    >({
+      name: 'lazy-pair',
+      provides: ['turn'],
+      execute: async (_facts, next, env) => {
+        streamA = env.createStream({
+          async *iterate(_signal, streamEnv) {
+            await gateA;
+            const temporary = streamEnv.createStream({ async *iterate() { yield 0; } });
+            await streamEnv.discard(temporary);
+            await streamEnv.bind(next)({ turn: 1 });
+            yield 1;
+          },
+        });
+        streamB = env.createStream({
+          async *iterate() {
+            yield 2;
+          },
+        });
+        return { a: streamA, b: streamB };
+      },
+    });
+    const after = defineStage<{ input: string; turn: number }, Record<never, never>, number, number, never, Record<never, never>>({
+      name: 'lazy-pair-after',
+      execute: async (_facts, next) => await next(),
+    });
+    const result = pipeline<{ input: string }>('lazy-pair')
+      .use(lazyPair)
+      .use(after)
+      .end(terminal<{ input: string; turn: number }, number, Record<never, never>>('end', async () => 0));
+    const exported = await runPipeline(result, { input: 'x' }) as { a: ManagedStream<number>; b: ManagedStream<number> };
+    expect(exported.a).toBe(streamA);
+    expect(exported.b).toBe(streamB);
+    const aIterator = streamA[Symbol.asyncIterator]();
+    const pendingA = aIterator.next();
+    for await (const value of streamB) expect(value).toBe(2);
+    releaseA();
+    await expect(pendingA).resolves.toEqual({ value: 1, done: false });
+    await expect(aIterator.next()).resolves.toEqual({ value: undefined, done: true });
+  });
+
+  it('rejects the unbound stage next after execution returned while a lazy stream remains open', async () => {
+    let unboundNext!: () => Promise<unknown>;
+    let stream!: ManagedStream<number>;
+    const stage = defineStage<{ input: string }, { turn: number }, number, ManagedStream<number>, never, Record<never, never>>({
+      name: 'unbound-next',
+      provides: ['turn'],
+      execute: async (_facts, next, env) => {
+        unboundNext = next as () => Promise<unknown>;
+        stream = env.createStream({ async *iterate() { yield 1; } });
+        return stream;
+      },
+    });
+    const result = pipeline<{ input: string }>('unbound-next')
+      .use(stage)
+      .end(terminal<{ input: string; turn: number }, number, Record<never, never>>(
+        'end',
+        async () => 0,
+      ));
+    await runPipeline(result, { input: 'x' });
+    await expect(unboundNext()).rejects.toBeInstanceOf(StageScopeClosedError);
+    await stream.close();
+  });
+
+  it('traces dispatch and sub-runs with the correct parent and edge kinds', async () => {
+    const events: RawRunEvent[] = [];
+    const sub = pipeline<{ value: number }>('sub')
+      .end(terminal<{ value: number }, number, Record<never, never>>('sub-end', async facts => facts.value));
+    const spawner = defineStage<{ input: string }, Record<never, never>, number, number, never, Record<never, never>>({
+      name: 'spawner',
+      execute: async (_facts, next, env) => {
+        const value = await env.spawnSubRun(sub, { value: 7 });
+        return await next(value as never) as number;
+      },
+    });
+    const target = pipeline<{ value: number }>('dispatch-target')
+      .end(terminal<{ value: number }, number, Record<never, never>>('target-end', async facts => facts.value));
+    const root = pipeline<{ input: string }>('root')
+      .use(spawner)
+      .end(dispatch<{ input: string }, number, Record<never, never>>('dispatch', () => handoff(target, { value: 9 })));
+    await runPipeline(root, { input: 'x' }, {
+      traceSink: { push: event => events.push(event) },
+      clock: () => 1,
+    });
+    const enters = events.filter((event): event is Extract<RawRunEvent, { k: 'enter' }> => event.k === 'enter');
+    const subrun = enters.find(event => event.edgeKind === 'subrun');
+    const dispatchEnter = enters.find(event => event.edgeKind === 'dispatch');
+    expect(subrun).toBeDefined();
+    expect(dispatchEnter).toBeDefined();
+    expect(subrun?.parentStageId).toBe(enters.find(event => event.name === 'spawner')?.stageId);
+    expect(dispatchEnter?.parentStageId).toBe(enters.find(event => event.name === 'dispatch')?.stageId);
+    expect(enters.every((event, index) => event.seq > (enters[index - 1]?.seq ?? 0))).toBe(true);
+    expect(events.every((event, index) => event.tMs >= (events[index - 1]?.tMs ?? 0))).toBe(true);
+  });
+
+  it('keeps the merged subrun signal alive until its exported stream finalizes', async () => {
+    const parent = new AbortController();
+    let sourceAborted = false;
+    const sub = pipeline<{ input: string }>('sub-stream')
+      .end(terminal<{ input: string }, ManagedStream<number>, Record<never, never>>(
+        'sub-stream-end',
+        async (_facts, env) => env.createStream({
+          async *iterate(signal) {
+            signal.addEventListener('abort', () => { sourceAborted = true; }, { once: true });
+            yield 1;
+            await new Promise<void>((_resolve, reject) => {
+              if (signal.aborted) reject(signal.reason);
+              else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            });
+          },
+        }),
+      ));
+    const spawner = defineStage<{ input: string }, Record<never, never>, ManagedStream<number>, ManagedStream<number>, never, Record<never, never>>({
+      name: 'spawn-stream',
+      execute: async (_facts, _next, env) => await env.spawnSubRun(sub, { input: 'sub' }) as ManagedStream<number>,
+    });
+    const root = pipeline<{ input: string }>('spawn-root')
+      .use(spawner)
+      .end(terminal<{ input: string }, ManagedStream<number>, Record<never, never>>('unreachable', async () => undefined as never));
+    const stream = await runPipeline(root, { input: 'x' }, { signal: parent.signal }) as ManagedStream<number>;
+    const iterator = stream[Symbol.asyncIterator]();
+    await expect(iterator.next()).resolves.toEqual({ value: 1, done: false });
+    const pending = iterator.next();
+    parent.abort('stop');
+    await expect(pending).resolves.toEqual({ value: undefined, done: true });
+    expect(sourceAborted).toBe(true);
+  });
+
+  it('does not mutate a frozen input or a reused base fact object', async () => {
+    const input = { input: 'x' };
+    const first = defineStage<typeof input, { left: number }, number, number, never, Record<never, never>>({
+      name: 'left',
+      execute: async (_facts, next) => await next({ left: 1 }),
+    });
+    const second = defineStage<typeof input & { left: number }, { right: number }, number, number, never, Record<never, never>>({
+      name: 'right',
+      execute: async (facts, next) => {
+        expect(Object.isFrozen(facts)).toBe(true);
+        return await next({ right: 2 });
+      },
+    });
+    const result = pipeline<typeof input>('frozen')
+      .use(first)
+      .use(second)
+      .end(terminal<typeof input & { left: number; right: number }, number, Record<never, never>>('end', async () => 3));
+    await expect(runPipeline(result, input)).resolves.toBe(3);
+    expect(input).toEqual({ input: 'x' });
+  });
+
+  it('holds the producer lease until a root-exported stream closes', async () => {
+    const events: RawRunEvent[] = [];
+    let released = false;
+    const emitted: string[] = [];
+    const result = pipeline<{ input: string }>('lease')
+      .end(terminal<{ input: string }, ManagedStream<number>, Record<never, never>>(
+        'end',
+        async (_facts, env) => env.createStream({ async *iterate() { yield 1; } }),
+      ));
+    const stream = await runPipeline(result, { input: 'x' }, {
+      traceSink: {
+        push: event => {
+          events.push(event);
+          if (event.k === 'done') emitted.push('done');
+        },
+        acquireProducerLease: () => () => {
+          released = true;
+          emitted.push('released');
+        },
+      },
+    }) as ManagedStream<number>;
+    expect(events.some(event => event.k === 'done')).toBe(false);
+    for await (const _value of stream) void _value;
+    await stream.close().catch(() => undefined);
+    await Promise.resolve();
+    expect(events.at(-1)?.k).toBe('done');
+    expect(released).toBe(true);
+    expect(emitted).toEqual(['done', 'released']);
+  });
+
+  it('releases the lease after a root stream fails during iteration cleanup', async () => {
+    const closeError = new Error('close failed');
+    let released = false;
+    const result = pipeline<{ input: string }>('lease-failure')
+      .end(terminal<{ input: string }, ManagedStream<number>, Record<never, never>>(
+        'end',
+        async (_facts, env) => env.createStream({
+          async *iterate() {
+            yield 1;
+          },
+          onClose: async () => {
+            throw closeError;
+          },
+        }),
+      ));
+    const stream = await runPipeline(result, { input: 'x' }, {
+      traceSink: {
+        push: () => undefined,
+        acquireProducerLease: () => () => {
+          released = true;
+        },
+      },
+    }) as ManagedStream<number>;
+    await expect((async () => {
+      for await (const _value of stream) void _value;
+    })()).rejects.toBe(closeError);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(released).toBe(true);
+  });
+
+  it('waits for every root stream and emits done with their terminal errors', async () => {
+    const events: RawRunEvent[] = [];
+    let releaseA!: () => void;
+    const gateA = new Promise<void>(resolve => { releaseA = resolve; });
+    let streamA!: ManagedStream<number>;
+    let streamB!: ManagedStream<number>;
+    const root = pipeline<{ input: string }>('root-errors')
+      .end(terminal<{ input: string }, { a: ManagedStream<number>; b: ManagedStream<number> }, Record<never, never>>(
+        'roots',
+        async (_facts, env) => {
+          streamA = env.createStream({ async *iterate() { await gateA; yield 1; } });
+          streamB = env.createStream({
+            async *iterate() { yield 2; },
+            onClose: () => { throw new Error('root-b close failed'); },
+          });
+          return { a: streamA, b: streamB };
+        },
+      ));
+    const result = await runPipeline(root, { input: 'x' }, {
+      traceSink: { push: event => events.push(event) },
+      clock: () => 1,
+    }) as { a: ManagedStream<number>; b: ManagedStream<number> };
+    const bIterator = result.b[Symbol.asyncIterator]();
+    await bIterator.next();
+    await expect(bIterator.return!()).rejects.toThrow('root-b close failed');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(events.some(event => event.k === 'done')).toBe(false);
+    releaseA();
+    for await (const _value of result.a) void _value;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const doneEvent = events.findLast((event): event is Extract<RawRunEvent, { k: 'done' }> => event.k === 'done');
+    expect(doneEvent).toMatchObject({ ok: false, error: expect.objectContaining({ message: 'root-b close failed' }) });
+  });
+
+  it('snapshots nested byte leaves in deferred enter, leave, log, and frame events', async () => {
+    const events: RawRunEvent[] = [];
+    const enterBytes = new Uint8Array([1]);
+    const outcomeBytes = new Uint8Array([2]);
+    const frameBytes = new Uint8Array([3]);
+    const stage = defineStage<
+      { payload: { data: Uint8Array }; other: { stable: number } },
+      Record<never, never>,
+      number,
+      { body: { data: Uint8Array }; stable: { value: number } },
+      never,
+      Record<never, never>
+    >({
+      name: 'snapshot-stage',
+      execute: async (facts, _next, env) => {
+        const stable = { value: 9 };
+        env.log.info('snapshot', { body: { data: outcomeBytes } });
+        const stream = env.createStream({ async *iterate() { yield { data: frameBytes }; } });
+        const frame = await stream[Symbol.asyncIterator]().next();
+        if (frame.done) throw new Error('expected frame');
+        await stream.close();
+        facts.payload.data[0] = 7;
+        (frame.value as { data: Uint8Array }).data[0] = 9;
+        return { body: { data: new Uint8Array([8]) }, stable };
+      },
+    });
+    const result = pipeline<{ payload: { data: Uint8Array }; other: { stable: number } }>('snapshots')
+      .use(stage)
+      .end(terminal<
+        { payload: { data: Uint8Array }; other: { stable: number } },
+        number,
+        Record<never, never>
+      >('end', async () => 0));
+    const outcome = await runPipeline(result, { payload: { data: enterBytes }, other: { stable: 1 } }, {
+      traceSink: { push: event => events.push(event) },
+      clock: () => 1,
+    });
+    outcome.body.data[0] = 10;
+    const enter = events.find((event): event is Extract<RawRunEvent, { k: 'enter' }> => event.k === 'enter' && event.name === 'snapshot-stage');
+    const leave = events.find((event): event is Extract<RawRunEvent, { k: 'leave' }> => event.k === 'leave' && event.stageId === enter?.stageId);
+    const log = events.find((event): event is Extract<RawRunEvent, { k: 'log' }> => event.k === 'log');
+    const frame = events.find((event): event is Extract<RawRunEvent, { k: 'frame' }> => event.k === 'frame');
+    expect((enter?.facts.payload as { data: Uint8Array }).data[0]).toBe(1);
+    expect((leave?.outcome as { body: { data: Uint8Array } }).body.data[0]).toBe(8);
+    expect((log?.fields?.body as { data: Uint8Array }).data[0]).toBe(2);
+    expect((frame?.value as { data: Uint8Array }).data[0]).toBe(3);
+    expect((leave?.outcome as { stable: object }).stable).toBe(outcome.stable);
+  });
+
+  it('snapshots mutable bytes separately for every trace event', async () => {
+    const bytes = new Uint8Array([1]);
+    const events: RawRunEvent[] = [];
+    const stage = defineStage<
+      { readonly input: string },
+      Record<never, never>,
+      number,
+      number,
+      never,
+      Record<never, never>
+    >({
+      name: 'mutable-bytes',
+      execute: async (_facts, _next, env) => {
+        const stream = env.createStream({
+          async *iterate() {
+            yield bytes;
+            bytes[0] = 2;
+            yield { bytes };
+          },
+        });
+        for await (const _value of stream) void _value;
+        return 0;
+      },
+    });
+    const result = pipeline<{ readonly input: string }>('fresh-snapshots')
+      .use(stage)
+      .end(terminal<{ readonly input: string }, number, Record<never, never>>('end', async () => 0));
+    await runPipeline(result, { input: 'x' }, { traceSink: { push: event => events.push(event) } });
+
+    const decoder = createDumpDecoder();
+    const encoder = createDumpEncoder();
+    const encoded = events.flatMap(event => encoder.encodeBatch([event]));
+    const values = decoder.pushEvents(encoded).streams.get(1)?.frames.map(frame => frame.value);
+    expect(values).toEqual([
+      new Uint8Array([1]),
+      { bytes: new Uint8Array([2]) },
     ]);
-    const refused = await run(pipeline, move({ 'in.words': [] }), PLAIN);
-    expect(refused.facts).toMatchObject({ 'out.refusal': 'empty input' });
-    const served = await run(pipeline, move({ 'in.words': ['a'], 'route.candidate': 'steady' }), PLAIN);
-    expect(served.facts['out.result']).toEqual({ ok: 'tok:a' });
-    expect('out.refusal' in served.facts).toBe(false);
   });
 
-  it('runs a stage carrying both traits, one way each time', async () => {
-    const attempt = attemptPipeline(makeProvider('tok', []), ['steady']);
-    const short = compose<Core<'in.words'>, Core<'out.result'>>('short', [handoffUnlessEmpty(attempt)]);
-    const long = compose<Core<'in.words'>, Core<'out.result'>>('long', [handoffUnlessEmpty(attempt)]);
-    expect((await run(short, move({ 'in.words': [] }), PLAIN)).facts['out.result']).toEqual({ ok: '' });
-    expect((await run(long, move({ 'in.words': ['a', 'b'] }), PLAIN)).facts['out.result']).toEqual({ ok: 'tok:a-b' });
-  });
+  it('traces a throwing terminal preparation and skips its execute', async () => {
+    const failure = error('prepare failed');
+    const events: RawRunEvent[] = [];
+    let executed = false;
+    const result = pipeline<{ readonly input: string }>('prepare-failure').end(
+      terminal<{ readonly input: string }, number, Record<never, never>>({
+        name: 'prepared-terminal',
+        prepare: () => { throw failure; },
+        execute: async () => {
+          executed = true;
+          return 0;
+        },
+      }),
+    );
 
-  it('reaches a provider through a sealed handle whose type mentions only the core space', async () => {
-    const inside = compose<Core<'in.text'>, Core<'out.result'>>('inside-package', [
-      splitWords, handoff(attemptPipeline(makeProvider('tok', []), ['steady'])),
-    ]);
-    expect((await run(inside, move({ 'in.text': 'a b' }), PLAIN)).facts['out.result']).toEqual({ ok: 'tok:a-b' });
-  });
-
-  it('treats a failure as a value the stage above reads, not as a throw', async () => {
-    const attempt = attemptPipeline(makeProvider('tok', []), ['flaky']);
-    const { facts } = await run(attempt, move({ 'in.words': ['a'] }), PLAIN);
-    expect(facts['out.result']).toEqual({ failed: 'flaky refused' });
+    await expect(runPipeline(result, { input: 'x' }, {
+      traceSink: { push: event => events.push(event) },
+    })).rejects.toBe(failure);
+    expect(executed).toBe(false);
+    const enter = events.find((event): event is Extract<RawRunEvent, { readonly k: 'enter' }> =>
+      event.k === 'enter' && event.name === 'prepared-terminal');
+    const fail = events.find((event): event is Extract<RawRunEvent, { readonly k: 'fail' }> =>
+      event.k === 'fail' && event.stageId === enter?.stageId);
+    expect(enter?.facts).toEqual({ input: 'x' });
+    expect(fail?.error).toBe(failure);
   });
 });

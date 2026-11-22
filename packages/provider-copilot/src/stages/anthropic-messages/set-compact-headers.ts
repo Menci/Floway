@@ -1,7 +1,4 @@
-import type { MessagesFacts } from '../../chat-facts.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
 import type { AnthropicMessagesMessage, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
-import { replaceHttpHeader } from '@floway-dev/provider';
 
 /**
  * Claude Code (and OpenCode) periodically asks the model to summarize the
@@ -92,14 +89,14 @@ const isCompactSystemPrompt = (system: string | AnthropicMessagesTextBlockParam[
   return false;
 };
 
-type CompactClass = 'compact-request' | 'auto-continue' | null;
+export type CopilotCompactClass = 'compact-request' | 'auto-continue' | null;
 
 // Match caozhiyuan's `getCompactType` priority exactly: last-message
 // compact-summary wins, then last-message auto-continue, then system-prompt
 // compact-summary. This ordering matters because a single payload could in
 // principle match more than one shape, and the COMPACT_REQUEST tagging is
 // strictly stronger than the auto-continue tagging.
-const classifyCompact = (payload: { messages: AnthropicMessagesMessage[]; system?: string | AnthropicMessagesTextBlockParam[] }): CompactClass => {
+export const classifyCopilotCompact = (payload: { messages: AnthropicMessagesMessage[]; system?: string | AnthropicMessagesTextBlockParam[] }): CopilotCompactClass => {
   const last = payload.messages.at(-1);
   if (isCompactLastMessage(last)) return 'compact-request';
   if (isAutoContinueLastMessage(last)) return 'auto-continue';
@@ -107,33 +104,20 @@ const classifyCompact = (payload: { messages: AnthropicMessagesMessage[]; system
   return null;
 };
 
-export const copilotAnthropicMessagesSetCompactHeaders = defineStage<MessagesFacts, MessagesFacts, object, object>({
-  name: 'copilotAnthropicMessagesSetCompactHeaders',
-  through: {
-    request: { needs: ['request.provider.payload', 'request.http.headers'], consumes: ['request.http.headers'], provides: ['request.http.headers'] },
-    response: { needs: [], consumes: [], provides: [] },
-  },
-  execute: async (facts, next) => {
-    const payload = facts['request.provider.payload'];
-    let headers = facts['request.http.headers'];
-
-    const kind = classifyCompact(payload);
-    if (kind === 'compact-request') {
-      headers = replaceHttpHeader(headers, 'x-initiator', 'agent');
-      headers = replaceHttpHeader(headers, 'x-interaction-type', 'conversation-compaction');
+export const applyCopilotCompactHeaders = (kind: CopilotCompactClass, headers: Headers): void => {
+  if (kind === 'compact-request') {
+    headers.set('x-initiator', 'agent');
+    headers.set('x-interaction-type', 'conversation-compaction');
     // openai-intent stays at `copilotAuthedFetch`'s `conversation-agent`
     // default from `packages/provider-copilot/src/auth.ts` — the same value
     // caozhiyuan/copilot-api re-pins inside prepareForCompact, so setting it
     // here would be a no-op.
-    } else if (kind === 'auto-continue') {
+  } else if (kind === 'auto-continue') {
     // Auto-continue gets only the agent-initiator tag; interaction-type stays
     // at `copilotAuthedFetch`'s `conversation-agent` default from
     // `packages/provider-copilot/src/auth.ts`.
     // This mirrors prepareForCompact when compactType === COMPACT_AUTO_CONTINUE:
     // it sets x-initiator: agent and leaves x-interaction-type untouched.
-      headers = replaceHttpHeader(headers, 'x-initiator', 'agent');
-    }
-    return move({ ...await next(move({ ...facts, 'request.http.headers': headers })) });
-
-  },
-});
+    headers.set('x-initiator', 'agent');
+  }
+};

@@ -1,8 +1,6 @@
+import { parseUserIdMetadata } from './detect-claude-code-metadata.ts';
 import { CLAUDE_AGENT_USER_AGENT } from '../../auth.ts';
-import type { MessagesFacts } from '../../chat-facts.ts';
-import { parseUserIdMetadata } from '../../claude-code-metadata.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
-import { replaceHttpHeader } from '@floway-dev/provider';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 
 /**
  * When Anthropic Messages traffic comes from the Claude Code SDK proxy, VSCode
@@ -44,28 +42,22 @@ import { replaceHttpHeader } from '@floway-dev/provider';
  */
 const UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY = new Set(['claude-opus-4-8']);
 
-export const copilotAnthropicMessagesSetClaudeAgentHeaders = defineStage<MessagesFacts, MessagesFacts, object, object>({
-  name: 'copilotAnthropicMessagesSetClaudeAgentHeaders',
-  through: {
-    request: { needs: ['request.provider.payload', 'request.http.headers', 'request.provider.model'], consumes: ['request.http.headers'], provides: ['request.http.headers'] },
-    response: { needs: [], consumes: [], provides: [] },
-  },
-  execute: async (facts, next) => {
-    const payload = facts['request.provider.payload'];
-    let headers = facts['request.http.headers'];
+export interface CopilotClaudeAgentHeaderOverrides {
+  readonly 'x-interaction-type': 'messages-proxy';
+  readonly 'openai-intent': 'messages-proxy';
+  readonly 'user-agent': string;
+  readonly 'copilot-integration-id': '';
+}
 
-    if (UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY.has(payload.model)) {
-      return move({ ...await next(move({ ...facts, 'request.http.headers': headers })) });
-    }
-
-    const { safetyIdentifier, sessionId } = parseUserIdMetadata(payload.metadata?.user_id ?? undefined);
-    if (safetyIdentifier && sessionId) {
-      headers = replaceHttpHeader(headers, 'x-interaction-type', 'messages-proxy');
-      headers = replaceHttpHeader(headers, 'openai-intent', 'messages-proxy');
-      headers = replaceHttpHeader(headers, 'user-agent', CLAUDE_AGENT_USER_AGENT);
-      headers = replaceHttpHeader(headers, 'copilot-integration-id', '');
-    }
-    return move({ ...await next(move({ ...facts, 'request.http.headers': headers })) });
-
-  },
-});
+export const copilotClaudeAgentHeaderOverrides = (payload: AnthropicMessagesPayload): CopilotClaudeAgentHeaderOverrides | null => {
+  if (UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY.has(payload.model)) return null;
+  const { safetyIdentifier, sessionId } = parseUserIdMetadata(payload.metadata?.user_id ?? undefined);
+  return safetyIdentifier && sessionId
+    ? {
+        'x-interaction-type': 'messages-proxy',
+        'openai-intent': 'messages-proxy',
+        'user-agent': CLAUDE_AGENT_USER_AGENT,
+        'copilot-integration-id': '',
+      }
+    : null;
+};

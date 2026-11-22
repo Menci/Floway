@@ -1,10 +1,51 @@
-// Use `export type *` for types: these exports are erased at runtime.
-// Export runtime functions, classes, and constants individually by name.
-// Never use `export *` here: new source exports would silently expand
-// the browser runtime API without an explicit review.
-
-export type * from './dump.ts';
-export type * from './read.ts';
-
-export { createRunReader } from './read.ts';
-export { encodeRun, streamFact, toNdjson } from './dump.ts';
+export { decodeKey, encodeKey } from './dump-encoder.ts';
+export {
+  computeStageDiffs,
+  createDumpDecoder,
+  decodeDumpView,
+  diffStoredValues,
+  getStreamLineage,
+  isDecodedRawJson,
+  isDecodedSecret,
+  isDecodedStreamRef,
+} from './dump-decoder.ts';
+export type {
+  DecodedErrorValue,
+  DecodedRunSummary,
+  DecodedSecret,
+  DecodedStageLog,
+  DecodedStageNode,
+  DecodedStreamEnd,
+  DecodedStreamFrame,
+  DecodedStreamNode,
+  DecodedStreamRef,
+  DiffPathSegment,
+  DumpDecoder,
+  DumpViewModel,
+  StageDiff,
+  StageDiffs,
+  StructuralDiffEntry,
+} from './dump-decoder.ts';
+export { formatCurlCommand, formatWireUrl, projectWireView } from './wire-projection.ts';
+export type {
+  ProjectedWireFrame,
+  ProjectedWireRequest,
+  ProjectedWireResponse,
+  UpstreamAttemptProjection,
+  UpstreamCandidateProjection,
+  WireProjection,
+} from './wire-projection.ts';
+export type {
+  EncodedDumpEvent,
+  HeaderEntry,
+  LogLevel,
+  StageEdgeKind,
+  StoredRef,
+  StoredSecret,
+  StoredValue,
+  StreamEndHow,
+  TapPoint,
+  WireHttpUrl,
+  WireRequestSnapshot,
+  WireResponseSnapshot,
+} from './types.ts';

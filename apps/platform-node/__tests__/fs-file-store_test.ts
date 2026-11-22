@@ -1,9 +1,6 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { expect, test } from 'vitest';
 
@@ -30,82 +27,92 @@ test('deleteKeys removes exact files and ignores missing keys', () => withTempRo
   assertEquals(await store.get('cleanup/ab.bin'), new Uint8Array([2]));
 }));
 
-test('a streamed replacement stays private until EOF and publishes complete binary bytes', () => withTempRoot(async root => {
+test('a streamed replacement is private until EOF and publishes complete bytes atomically', () => withTempRoot(async root => {
   const store = new FsFileStore(root);
   await store.put('file', new Uint8Array([9]));
-  let finish!: () => void;
-  const gate = new Promise<void>(resolve => { finish = resolve; });
-  let chunk = 0;
-  const writing = store.put('file', new ReadableStream({
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let pullCount = 0;
+  const writing = store.put('file', new ReadableStream<Uint8Array>({
     async pull(controller) {
-      if (chunk++ === 0) controller.enqueue(new Uint8Array([1, 2]));
-      else { await gate; controller.enqueue(new Uint8Array([3, 4])); controller.close(); }
+      if (pullCount++ === 0) {
+        controller.enqueue(new Uint8Array([1, 2]));
+      } else {
+        await gate;
+        controller.enqueue(new Uint8Array([3, 4]));
+        controller.close();
+      }
     },
   }, { highWaterMark: 0 }));
-  await expect.poll(() => chunk).toBe(2);
-  expect(await store.get('file')).toEqual(new Uint8Array([9]));
-  finish();
+
+  await expect.poll(() => pullCount).toBe(2);
+  await expect(store.get('file')).resolves.toEqual(new Uint8Array([9]));
+  release();
   await writing;
-  expect(await store.get('file')).toEqual(new Uint8Array([1, 2, 3, 4]));
+  await expect(store.get('file')).resolves.toEqual(new Uint8Array([1, 2, 3, 4]));
   expect(await readdir(root)).toEqual(['.floway-staging', 'file']);
-  const directories = await readdir(join(root, '.floway-staging'));
-  expect(directories).toHaveLength(1);
-  expect(await readdir(join(root, '.floway-staging', directories[0]!))).toEqual([]);
+  const stagingDirectories = await readdir(join(root, '.floway-staging'));
+  expect(stagingDirectories).toHaveLength(1);
+  expect(await readdir(join(root, '.floway-staging', stagingDirectories[0]!))).toEqual([]);
 }));
 
-test('source failure removes staging data without replacing the prior file', () => withTempRoot(async root => {
+test('a mid-stream error removes staging data and preserves the prior destination', () => withTempRoot(async root => {
   const store = new FsFileStore(root);
   await store.put('file', new Uint8Array([9]));
-  const error = new Error('source interrupted');
-  let chunk = 0;
-  await expect(store.put('file', new ReadableStream({
+  const failure = new Error('source interrupted');
+  let pullCount = 0;
+  const writing = store.put('file', new ReadableStream<Uint8Array>({
     pull(controller) {
-      if (chunk++ === 0) controller.enqueue(new Uint8Array([1, 2]));
-      else controller.error(error);
+      if (pullCount++ === 0) controller.enqueue(new Uint8Array([1, 2]));
+      else controller.error(failure);
     },
-  }, { highWaterMark: 0 }))).rejects.toBe(error);
-  expect(await store.get('file')).toEqual(new Uint8Array([9]));
+  }, { highWaterMark: 0 }));
+
+  await expect(writing).rejects.toBe(failure);
+  await expect(store.get('file')).resolves.toEqual(new Uint8Array([9]));
   expect(await readdir(root)).toEqual(['.floway-staging', 'file']);
-  const directories = await readdir(join(root, '.floway-staging'));
-  expect(directories).toHaveLength(1);
-  expect(await readdir(join(root, '.floway-staging', directories[0]!))).toEqual([]);
+  const stagingDirectories = await readdir(join(root, '.floway-staging'));
+  expect(stagingDirectories).toHaveLength(1);
+  expect(await readdir(join(root, '.floway-staging', stagingDirectories[0]!))).toEqual([]);
 }));
 
-test('deleteKeys collects an upload whose writer was killed without matching another key by name', () => withTempRoot(async root => {
+test.each([
+  '../escape',
+  'nested/../../escape',
+  '/absolute',
+])('FsFileStore rejects path escape %s', key => withTempRoot(async root => {
   const store = new FsFileStore(root);
-  const namedLikeStaging = 'file.00000000-0000-4000-8000-000000000000.tmp';
-  await store.put(namedLikeStaging, new Uint8Array([9]));
-  const child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('./fixtures/killed-file-writer.ts', import.meta.url)), root], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
-  const exited = once(child, 'exit');
-  try {
-    await Promise.race([once(child, 'message'), exited.then(([code]) => { throw new Error(`Writer exited before staging: ${String(code)}`); })]);
-    expect((await stat(join(root, '.floway-staging'))).dev).toBe((await stat(root)).dev);
-    child.kill('SIGKILL');
-    await exited;
-    await store.deleteKeys(['file']);
-    expect(await store.get('file')).toBeNull();
-    expect(await store.get(namedLikeStaging)).toEqual(new Uint8Array([9]));
-    expect(await readdir(root)).toEqual(['.floway-staging', namedLikeStaging]);
-    expect(await readdir(join(root, '.floway-staging'))).toHaveLength(1);
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exited; }
-  }
+  await expect(store.put(key, new Uint8Array([1]))).rejects.toThrow();
+  await expect(store.get(key)).rejects.toThrow();
+  await expect(store.deleteKeys([key])).rejects.toThrow();
 }));
 
-test.each(['.floway-staging', '.FLOWAY-STAGING', '.Floway-Staging'])('Node reserves private segment %s while retaining published key paths', segment => withTempRoot(async root => {
+test.each(['.floway-staging', '.FLOWAY-STAGING', '.Floway-Staging'])('FsFileStore reserves staging segment %s', segment => withTempRoot(async root => {
   const store = new FsFileStore(root);
-  await expect(store.put(`nested/${segment}/key`, new Uint8Array([1]))).rejects.toThrow('reserved staging segment');
-  await expect(store.get(`${segment}/key`)).rejects.toThrow('reserved staging segment');
-  await expect(store.deleteKeys([`${segment}/key`])).rejects.toThrow('reserved staging segment');
-  await store.put('nested/key', new Uint8Array([7]));
-  expect(await readdir(join(root, 'nested'))).toEqual(['.floway-staging', 'key']);
+  await expect(store.put(`nested/${segment}/file`, new Uint8Array([1]))).rejects.toThrow('reserved staging segment');
+  await expect(store.get(`${segment}/file`)).rejects.toThrow('reserved staging segment');
+  await expect(store.deleteKeys([`${segment}/file`])).rejects.toThrow('reserved staging segment');
 }));
 
-test('a finishing writer leaves the shared staging directory available to a writer opening its file', () => withTempRoot(async root => {
-  const child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('./fixtures/concurrent-file-writers.ts', import.meta.url)), root], { stdio: ['ignore', 'pipe', 'pipe'] });
-  let stderr = '';
-  child.stderr.on('data', chunk => { stderr += String(chunk); });
-  const [code] = await once(child, 'exit');
-  expect({ code, stderr }).toEqual({ code: 0, stderr: '' });
-  expect(await new FsFileStore(root).get('file')).toEqual(new Uint8Array([1]));
+test('deleteKeys removes the orphan staging directory for the exact target basename', () => withTempRoot(async root => {
+  const store = new FsFileStore(root);
+  await store.put('nested/target', new Uint8Array([1]));
+  await store.put('nested/other', new Uint8Array([2]));
+  await store.deleteKeys(['nested/target']);
+  await expect(store.get('nested/target')).resolves.toBeNull();
+  await expect(store.get('nested/other')).resolves.toEqual(new Uint8Array([2]));
+  expect(await readdir(join(root, 'nested', '.floway-staging'))).toHaveLength(1);
+}));
+
+test('concurrent writers publish complete values through distinct staging timestamps', () => withTempRoot(async root => {
+  const store = new FsFileStore(root);
+  await Promise.all([
+    store.put('same', new Uint8Array([1])),
+    store.put('same', new Uint8Array([2])),
+    store.put('same', new Uint8Array([3])),
+  ]);
+  const stored = await store.get('same');
+  expect([[1], [2], [3]]).toContainEqual([...stored!]);
+  const stagingDirectories = await readdir(join(root, '.floway-staging'));
+  expect(await readdir(join(root, '.floway-staging', stagingDirectories[0]!))).toEqual([]);
 }));

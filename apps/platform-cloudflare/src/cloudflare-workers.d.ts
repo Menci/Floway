@@ -23,8 +23,8 @@ declare module 'cloudflare:workers' {
   }
 }
 
-// Hibernatable WebSockets and log segments live in the actors; database-owning
-// operations execute through the loopback WorkerEntrypoint outside the DO.
+// The runtime surface used for hibernatable WebSockets and the loopback
+// WorkerEntrypoint that executes database-owning operations outside the DO.
 interface DurableObjectState {
   blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
   readonly exports: {
@@ -45,8 +45,8 @@ interface DurableObjectStorage {
   deleteAll(): Promise<void>;
 }
 
-// `exec` is synchronous, which is what lets an append read the current length, slice off what
-// is already stored and write the remainder inside one JavaScript turn.
+// `exec` is synchronous so an append can inspect the current length, slice
+// the retried bytes, and commit the remainder inside one JavaScript turn.
 interface SqlStorage {
   exec<T = Record<string, unknown>>(query: string, ...bindings: unknown[]): Iterable<T> & { one(): T };
 }

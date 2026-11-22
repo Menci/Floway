@@ -297,7 +297,7 @@ export type OpenAIResponsesOutputWebSearchCall = OpenAIResponsesWebSearchCallFie
   action?: OpenAIResponsesWebSearchAction;
 };
 
-export type OpenAIResponsesInputWebSearchCall = Omit<OpenAIResponsesOutputWebSearchCall, 'id' | 'status'> & {
+export type OpenAIResponsesInputWebSearchCall = Omit<OpenAIResponsesOutputWebSearchCall, 'id' | 'status' | 'results'> & {
   id?: string;
   status?: OpenAIResponsesOutputWebSearchCall['status'];
 };

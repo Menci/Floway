@@ -1,15 +1,14 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { writeRun } from './dump/write-run.ts';
-import { createSqliteTestDb } from './repo/test-sqlite.ts';
-import { setupAppTest } from './test-utils/app.ts';
 import { initDumpStore } from '../src/dump/registry.ts';
+import type { DumpMetadata } from '../src/dump/types.ts';
 import { FileDumpStore } from '../src/repo/dump-store.ts';
 import { initRepo } from '../src/repo/index.ts';
 import { SqlRepo } from '../src/repo/sql.ts';
 import type { ApiKey } from '../src/repo/types.ts';
 import { runScheduledMaintenance } from '../src/scheduled.ts';
-import type { StoredDumpRecord } from '@floway-dev/dump/types';
+import { createSqliteTestDb } from './repo/test-sqlite.ts';
+import { setupAppTest } from './test-utils/app.ts';
 import { initFileStore, initImageCacheStore, MemoryFileStore } from '@floway-dev/platform';
 
 afterEach(() => {
@@ -31,27 +30,33 @@ const apiKey = (id: string, now: number, secretDigit: number): ApiKey => ({
   openaiResponsesRetentionSeconds: 0,
 });
 
-const fileBackedDumpRecord = (id: string, completedAt: number): StoredDumpRecord => ({
-  meta: {
-    id,
-    startedAt: completedAt - 1,
-    completedAt,
-    method: 'POST',
-    path: '/v1/responses',
-    status: 200,
-    upstream: null,
-    model: 'gpt-test',
-    inputTokens: null,
-    outputTokens: null,
-    requestBytes: 1,
-    responseBytes: 1,
-    durationMs: 1,
-    error: null,
-  },
-  // One line is enough: what these exercise is the row, its file and the sweep that retires
-  // both, not what a run put in the stream.
-  events: new TextEncoder().encode('{"type":"stage.entered","stageId":1,"name":"serve","parentStageId":null}\n'),
+const fileBackedDumpRecord = (id: string, completedAt: number): DumpMetadata => ({
+  id,
+  startedAt: completedAt - 1,
+  completedAt,
+  method: 'POST',
+  path: '/v1/responses',
+  status: 200,
+  upstream: null,
+  model: 'gpt-test',
+  inputTokens: null,
+  outputTokens: null,
+  requestBytes: 1,
+  responseBytes: 1,
+  durationMs: 1,
+  error: null,
 });
+
+const putDump = async (store: FileDumpStore, keyId: string, meta: DumpMetadata): Promise<void> => {
+  const artifactKey = store.createArtifactKey(keyId, meta.startedAt, meta.id);
+  await store.stageAndPutArtifact(keyId, meta.id, artifactKey, new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1]));
+      controller.close();
+    },
+  }));
+  await store.commitRecord(keyId, { meta, artifactKey });
+};
 
 test('scheduled maintenance isolates the shared expiration driver from later collectors', async () => {
   const { repo } = await setupAppTest();
@@ -92,12 +97,11 @@ test('one maintenance tick collects every file retired by its four dump units', 
     const keyId = `key-${keyIndex}`;
     await repo.apiKeys.save(apiKey(keyId, now, keyIndex + 1));
     for (let rowIndex = 0; rowIndex < 50; rowIndex += 1) {
-      await writeRun(dumps, keyId, fileBackedDumpRecord(`dump-${keyIndex}-${rowIndex}`, now - 3600_001));
+      await putDump(dumps, keyId, fileBackedDumpRecord(`dump-${keyIndex}-${rowIndex}`, now - 3600_001));
     }
   }
   const { results: ownedFiles } = await db.prepare('SELECT file_key FROM spilled_files ORDER BY file_key')
     .all<{ file_key: string }>();
-  // One file per record — the run's own stream.
   expect(ownedFiles).toHaveLength(200);
 
   await runScheduledMaintenance('TEST', () => {});

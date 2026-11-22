@@ -1,15 +1,32 @@
-import type { InputErrorDetails } from '../shared/errors.ts';
-import type { OpenAIChatCompletionsErrorEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { internalDebugErrorFields, toInternalDebugError } from '@floway-dev/provider';
+import { appendFailedUpstreams } from '../../shared/failed-upstreams.ts';
+import { openAiErrorChatOutcome, type ChatAttemptOutcome } from '../pipeline/index.ts';
+import type { ChatServeFailure, InputErrorDetails } from '../shared/errors.ts';
+import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import type { PerformanceTelemetryContext } from '@floway-dev/provider';
 
-/** A gateway fault, with its diagnostics under the provider-extension field. A stream that
- *  fails carries the same object as its last event. */
-export const internalOpenAIChatCompletionsError = (error: unknown): OpenAIChatCompletionsErrorEvent => {
-  const debug = toInternalDebugError(error, 'openaiChatCompletions');
-  return { error: { type: debug.type, message: debug.message, provider_specific_fields: internalDebugErrorFields(debug) } };
+// Validation failures retain the telemetry of the candidate whose attempt
+// rejected the request.
+export const inputErrorChatOutcome = (
+  error: InputErrorDetails,
+  performance?: PerformanceTelemetryContext,
+): Extract<ChatAttemptOutcome<OpenAIChatCompletionsStreamEvent>, { type: 'api-error' }> =>
+  openAiErrorChatOutcome(400, error.message, { param: error.param ?? 'messages', code: null }, performance);
+
+export const renderOpenAIChatCompletionsFailure = (
+  failure: ChatServeFailure,
+): Extract<ChatAttemptOutcome<OpenAIChatCompletionsStreamEvent>, { type: 'api-error' }> => {
+  switch (failure.kind) {
+  case 'routing-unavailable':
+    return openAiErrorChatOutcome(400, failure.message, { param: 'input', code: 'responses_item_routing_unavailable' });
+  case 'model-missing':
+    return openAiErrorChatOutcome(404, appendFailedUpstreams(
+      `Model ${failure.model} is not available on any configured upstream.`,
+      failure.failedUpstreams,
+    ));
+  case 'model-unsupported':
+    return openAiErrorChatOutcome(400, appendFailedUpstreams(
+      `Model ${failure.model} does not support the /chat/completions endpoint.`,
+      failure.failedUpstreams,
+    ));
+  }
 };
-
-/** Caller input the selected target cannot carry, in this protocol's 400 envelope. */
-export const openaiChatCompletionsInputError = (error: InputErrorDetails): Record<string, unknown> => ({
-  error: { message: error.message, type: 'invalid_request_error', param: error.param ?? 'messages', code: error.code ?? null },
-});

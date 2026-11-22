@@ -1,7 +1,6 @@
 import { COPILOT_DEFAULT_FLAGS } from './defaults.ts';
 import { createCopilotProvider } from './provider.ts';
 import type { ProviderModule } from '@floway-dev/provider';
-export { createCopilotPipelines } from './pipelines.ts';
 
 export const copilotProviderModule: ProviderModule = {
   create: createCopilotProvider,
@@ -10,11 +9,16 @@ export const copilotProviderModule: ProviderModule = {
 
 export {
   clearInProcessCopilotTokenCache,
+  copilotBaseHeaderEntries,
+  copilotBaseHeaderLines,
+  ensureCopilotToken,
   exchangeCopilotToken,
+  isCopilotTokenFetchError,
 } from './auth.ts';
 export { fetchGitHubUser, pollGitHubDeviceFlow, startGitHubDeviceFlow } from './github-device-flow.ts';
 export { normalizeGitHubHost } from './github-host.ts';
 export { pricingForCopilotPublicModelId } from './pricing.ts';
+export { createCopilotPipelines } from './pipelines.ts';
 export {
   fetchCopilotUsage,
   projectCopilotSeat,

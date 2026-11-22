@@ -1,6 +1,4 @@
-import type { ChatCompletionsFacts } from '../../chat-facts.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
-import type { OpenAIChatCompletionsMessage } from '@floway-dev/protocols/openai-chat-completions';
+import type { OpenAIChatCompletionsMessage, OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 
 /**
  * Prime Copilot's content-addressed prompt cache by tagging a small set of
@@ -62,30 +60,13 @@ const selectCacheMarkerIndexes = (messages: readonly OpenAIChatCompletionsMessag
   return [...new Set([...systemIndexes, ...nonSystemIndexes])].sort((a, b) => a - b);
 };
 
-export const copilotOpenAIChatCompletionsAttachCacheControlMarkers = defineStage<ChatCompletionsFacts, ChatCompletionsFacts, object, object>({
-  name: 'copilotOpenAIChatCompletionsAttachCacheControlMarkers',
-  through: {
-    request: { needs: ['request.provider.payload'], consumes: ['request.provider.payload'], provides: ['request.provider.payload'] },
-    response: { needs: [], consumes: [], provides: [] },
-  },
-  execute: async (facts, next) => {
-    let payload = facts['request.provider.payload'];
-
-    const marked = new Set(selectCacheMarkerIndexes(payload.messages));
-    if (marked.size === 0) return move({ ...await next(move({ ...facts, 'request.provider.payload': payload })) });
-
-    payload = {
-      ...payload,
-      // A marker is its own object per message, so nothing downstream can carry a change from
-      // one to another. The messages that were not selected ride through by identity.
-      messages: payload.messages.map((message, index) => (
-        marked.has(index)
-          ? { ...message, copilot_cache_control: { ...COPILOT_CONTEXT_CACHE_CONTROL } } as CopilotCacheableMessage
-          : message
-      )),
-    };
-
-    return move({ ...await next(move({ ...facts, 'request.provider.payload': payload })) });
-
-  },
-});
+export const attachCopilotCacheControlMarkers = (payload: OpenAIChatCompletionsPayloadEx): OpenAIChatCompletionsPayloadEx => {
+  const messages = [...payload.messages];
+  for (const index of selectCacheMarkerIndexes(messages)) {
+    messages[index] = {
+      ...messages[index],
+      copilot_cache_control: { ...COPILOT_CONTEXT_CACHE_CONTROL },
+    } as CopilotCacheableMessage;
+  }
+  return { ...payload, messages };
+};

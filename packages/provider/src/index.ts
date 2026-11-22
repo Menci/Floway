@@ -1,18 +1,7 @@
-export type {
-  ChatTargetApi,
-  ModelCandidate,
-  OpenAIResponsesInvocation,
-} from './invocation.ts';
-export { providerModelOf } from './invocation.ts';
-export type { AnthropicMessagesCountTokensBody, ChatProviderOperation, NonChatProviderOperation, ProviderCallResponse, ProviderChatResponse, ProviderChatServices, ProviderModelFacts, ProviderOperation, ProviderOperationOutputs, ProviderOperationPayloads, ProviderOperationRequest, ProviderOperationResponse, ProviderPipeline, ProviderPipelines, ProviderProtocolFailure, ProviderRequest, ProviderResponse, ProviderRerankResponse, ProviderServices, ProviderStreamOutput, ProviderValueOutput } from './pipeline.ts';
-export { providerModelFacts } from './pipeline.ts';
-export { decodeProviderResponse } from './stages/decode-response.ts';
-export { selectProviderResponsesAction } from './stages/select-responses-action.ts';
-export { observeProviderCall, observeProviderResponsesCall } from './stages/observe-call.ts';
-export { mergeHttpHeaders, replaceHttpHeader, withHttpContentType } from './http-headers.ts';
-
 export type { InternalDebugError } from './error.ts';
 export { internalDebugErrorFields, toInternalDebugError } from './error.ts';
+
+export { decodeResponseBody, discardUpstreamResponse } from './result.ts';
 
 export type {
   InternalAliasedFrom,
@@ -31,18 +20,69 @@ export type { AddressableForm, ModelPrefixConfig } from './model-prefix.ts';
 export { MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, normalizeModelPrefix } from './model-prefix.ts';
 
 export type {
-  Provider,
   InboundHeaderMatcher,
+  Provider,
   ProviderInstance,
   ProviderModule,
-  AnthropicMessagesUpstreamCallOptions,
-  OpenAIResponsesAction,
-  UpstreamCallOptions,
 } from './provider.ts';
+export type {
+  AudioTranscriptionPipelineRequest,
+  ChatTargetApi,
+  HttpOutcome,
+  HttpRequestBody,
+  ImageEditPartSource,
+  ImageEditsPipelineRequest,
+  MultipartField,
+  OpenAIResponsesAction,
+  ProviderModelFacts,
+  ProviderPipelineAlphaSearchInput,
+  ProviderPipelineAnthropicMessagesCountTokensInput,
+  ProviderPipelineAnthropicMessagesInput,
+  ProviderPipelineCompactionOutcome,
+  ProviderPipelineDecisionInput,
+  ProviderPipelineDecisionOutcome,
+  ProviderPipelineGeminiGenerateContentCountTokensInput,
+  ProviderPipelineGeminiGenerateContentInput,
+  ProviderPipelineOpenAIAudioTranscriptionsInput,
+  ProviderPipelineOpenAIChatCompletionsInput,
+  ProviderPipelineOpenAICompletionsInput,
+  ProviderPipelineOpenAIEmbeddingsInput,
+  ProviderPipelineOpenAIImagesEditsInput,
+  ProviderPipelineOpenAIImagesGenerationsInput,
+  ProviderPipelineOpenAIResponsesInput,
+  ProviderPipelineRerankInput,
+  ProviderPipelineRerankOutcome,
+  ProviderPipelineResponsesOutcome,
+  ProviderPipelineServices,
+  ProviderPipelineStreamOutcome,
+  ProviderPipelines,
+  ProviderStreamParser,
+  RouteCandidate,
+  UpstreamHttpRequest,
+} from './pipeline.ts';
+export {
+  SENSITIVE_HTTP_HEADER_NAMES,
+  asyncIterableToReadableStream,
+  buildAudioTranscriptionMultipartBody,
+  buildImagesEditsHttpBody,
+  buildImagesEditsJsonPayload,
+  buildWireHttpUrl,
+  bytesToManagedStream,
+  encodeMultipartFormData,
+  hasEnabledFlag,
+  headersFromEntries,
+  httpTerminal,
+  isSensitiveHttpHeaderName,
+  materializeHeaderLines,
+  materializeWireUrl,
+  parseUpstreamSseOutcome,
+  prepareUpstreamHttpRequest,
+  readManagedBytes,
+  syntheticJsonOutcome,
+  toProviderModelFacts,
+  wrapSensitiveHeaderEntries,
+} from './pipeline.ts';
 export { headersForAnthropicMessagesCall } from './anthropic-messages.ts';
-export type { OpenAIImagesEditsRequest, OpenAIImagesEditsSource } from './images.ts';
-export { prepareOpenAIImagesEditsBody, serializeOpenAIImagesEditsJsonPayload } from './images.ts';
-export type { OpenAIAudioTranscriptionFormEntry, OpenAIAudioTranscriptionRequest } from './audio.ts';
 
 export { formatUpstreamMetricIdentity, groupUpstreamMetricSamples, quotaPercentDisplay, recordUpstreamMetric, recordUpstreamMetrics, resolveUpstreamMetricDisplaySeries, upstreamMetricAxisPriority } from './upstream-metrics.ts';
 export type { GroupedUpstreamMetricSamples, UpstreamMetrics, UpstreamMetricDisplay, UpstreamMetricDisplayOptions, UpstreamMetricDisplaySeries, UpstreamMetricLabelKey, UpstreamMetricObservation, UpstreamMetricSample, UpstreamMetricUnit } from './upstream-metrics.ts';
@@ -91,7 +131,7 @@ export { directFetcher, dispatchUpstreamFetch, identityWrapUpstreamCall, isRepla
 
 export { isAbortError } from './abort.ts';
 
-export { jsonRequestBody } from './json-request.ts';
+export { frozenJsonRequestBody, jsonRequestBody } from './json-request.ts';
 export { sha256Json, sha256JsonHex } from './json-hash.ts';
 
 export {

@@ -1,9 +1,6 @@
-import type { ResponsesFacts } from '../../chat-facts.ts';
-import { unwrapCopilotItemId, wrapCopilotItemId } from '../../opaque-item-id.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
+import { unwrapCopilotItemId, wrapCopilotItemId } from './item-id-carrier.ts';
 import { encodeHex, type ProtocolFrame } from '@floway-dev/protocols/common';
 import { isOpenAIResponsesCompactionItem, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesCompactionResultEx, type CanonicalOpenAIResponsesInputItem, type OpenAIResponsesOutputItemEx, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import type { ProviderChatResponse, ProviderChatServices } from '@floway-dev/provider';
 
 // OpenAI's published examples establish these item-specific prefixes. Keeping
 // the Copilot output inventory closed prevents a new upstream item kind from
@@ -93,7 +90,7 @@ const restoreInputItem = (item: CanonicalOpenAIResponsesInputItem): CanonicalOpe
   return { ...restored, id: [...upstreamItemIds][0] } as CanonicalOpenAIResponsesInputItem;
 };
 
-const restoreInputItemIds = (payload: CanonicalOpenAIResponsesPayload): CanonicalOpenAIResponsesPayload => ({
+export const restoreCopilotOpenAIResponsesInputItemIds = (payload: CanonicalOpenAIResponsesPayload): CanonicalOpenAIResponsesPayload => ({
   ...payload,
   input: payload.input.map(restoreInputItem),
 });
@@ -253,7 +250,7 @@ const normalizeStreamEvent = (event: OpenAIResponsesStreamEventEx, state: Stream
   return { ...carrier, item_id: trackedAt(state, carrier.output_index).publicId } as OpenAIResponsesStreamEventEx;
 };
 
-const normalizeFrames = async function* (
+export const normalizeCopilotOpenAIResponsesFrames = async function* (
   frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
 ): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
   const state: StreamItemState = { items: new Map() };
@@ -264,28 +261,10 @@ const normalizeFrames = async function* (
   }
 };
 
-const normalizeCompactionResult = (response: OpenAIResponsesCompactionResultEx): OpenAIResponsesCompactionResultEx => ({
+export const normalizeCopilotOpenAIResponsesCompactionResult = (response: OpenAIResponsesCompactionResultEx): OpenAIResponsesCompactionResultEx => ({
   ...response,
   output: response.output.map(item => {
     if (!isOpenAIResponsesCompactionItem(item)) return item;
     return normalizeObservedItem(item, createPublicItemId('compaction'));
   }),
-});
-
-export const copilotOpenAIResponsesItemIdMembrane = defineStage<ResponsesFacts, ResponsesFacts, ProviderChatResponse<'openaiResponses'>, ProviderChatResponse<'openaiResponses'>, ProviderChatServices>({
-  name: 'copilotOpenAIResponsesItemIdMembrane',
-  through: {
-    request: { needs: ['request.provider.payload'], consumes: ['request.provider.payload'], provides: ['request.provider.payload'] },
-    response: { needs: ['response.provider.output'], consumes: ['response.provider.output'], provides: ['response.provider.output'] },
-  },
-  execute: async (facts, next, use) => {
-    const back = await next(move({ ...facts, 'request.provider.payload': restoreInputItemIds(facts['request.provider.payload']) }));
-    const output = back['response.provider.output'];
-    if (output === null || !('kind' in output)) return move({ ...back });
-    return move({
-      ...back, 'response.provider.output': output.kind === 'stream'
-        ? { ...output, frames: use.recordProtocolFrames(normalizeFrames(output.frames)) }
-        : { ...output, body: normalizeCompactionResult(output.body) },
-    });
-  },
 });

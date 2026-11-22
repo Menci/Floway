@@ -2,7 +2,13 @@ import { assertAzureUpstreamRecord } from './config.ts';
 import { AZURE_DEFAULT_FLAGS } from './defaults.ts';
 import { createAzurePipelines } from './pipelines.ts';
 import { kindForEndpoints } from '@floway-dev/protocols/common';
-import { publicModelId, resolveEffectiveFlags, type ProviderInstance, type Provider, type UpstreamRecord } from '@floway-dev/provider';
+import {
+  publicModelId,
+  resolveEffectiveFlags,
+  type Provider,
+  type ProviderInstance,
+  type UpstreamRecord,
+} from '@floway-dev/provider';
 
 export const createAzureProvider = (record: UpstreamRecord): Provider => {
   const azure = assertAzureUpstreamRecord(record);
@@ -18,16 +24,15 @@ export const createAzureProvider = (record: UpstreamRecord): Provider => {
           id: publicModelId(model),
           upstreamModelId: model.upstreamModelId,
           limits: { ...(model.limits ?? {}) },
-          ...(model.display_name !== undefined ? { display_name: model.display_name } : {}),
-          ...(model.pricing ? { pricing: model.pricing } : {}),
-          ...(kind === 'chat' && model.chat ? { chat: model.chat } : {}),
+          ...(model.display_name === undefined ? {} : { display_name: model.display_name }),
+          ...(model.pricing === undefined ? {} : { pricing: model.pricing }),
+          ...(kind === 'chat' && model.chat !== undefined ? { chat: model.chat } : {}),
           kind,
           endpoints,
           providerData: { upstreamModelId: model.upstreamModelId },
           enabledFlags: effective,
           opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
-          // A Foundry decision deployment answers the System One contract; the
-          // dialect is not the operator's to choose.
+          // Foundry decision deployments always answer the System One contract.
           ...(kind === 'decision' ? { decisionTarget: { protocol: 'typesafe-systemone' as const } } : {}),
         };
       }));
@@ -42,7 +47,7 @@ export const createAzureProvider = (record: UpstreamRecord): Provider => {
     disabledPublicModelIds: azure.disabledPublicModelIds,
     modelPrefix: azure.modelPrefix,
     modelsCache: azure.modelsCache,
-    pipelines: createAzurePipelines(azure.config),
+    pipelines: createAzurePipelines(azure),
     instance,
   };
 };

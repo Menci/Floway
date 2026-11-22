@@ -1,5 +1,3 @@
-import type { MessagesFacts } from '../../chat-facts.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesAssistantInputContentBlock,
   AnthropicMessagesPayload,
@@ -8,7 +6,7 @@ import type {
 } from '@floway-dev/protocols/anthropic-messages';
 
 /**
- * Anthropic's Messages API defines a top-level `cache_control` field that
+ * Anthropic's Anthropic Messages API defines a top-level `cache_control` field that
  * "automatically applies a cache_control marker to the last cacheable block
  * in the request" (per `MessageCreateParamsBase` in the official SDK).
  * Copilot's `/v1/messages` deployment validates against an older schema for
@@ -21,8 +19,8 @@ import type {
  * documented semantics), then drop the top-level field. If the last cacheable
  * block already carries its own `cache_control`, leave it alone — an explicit
  * marker wins over the auto-apply. Sub-field extensions (`scope`, `ttl`)
- * carried in the ported value are cleaned up by
- * `copilotAnthropicMessagesStripCacheControlExtensions`, which runs immediately after.
+ * carried in the ported value are cleaned up by the following cache-control
+ * stage.
  *
  * References:
  * - https://github.com/anthropics/anthropic-sdk-typescript/blob/a53f60d59ca904f3e79296586642aac3ce68ae02/src/resources/messages/messages.ts#L2909-L2913
@@ -37,60 +35,39 @@ type CacheableBlock = Extract<
 const isCacheableBlock = (block: AnthropicMessagesUserContentBlock | AnthropicMessagesAssistantInputContentBlock): block is CacheableBlock =>
   block.type === 'text' || block.type === 'image' || block.type === 'tool_use' || block.type === 'tool_result';
 
-/** Where the marker lands: the last message that can carry one, and within it either the whole
- *  string content or the last cacheable block. Reading the position out first is what lets the
- *  rewrite below rebuild one path and leave every other message alone. */
-const markerSite = (messages: AnthropicMessagesPayload['messages']): { readonly message: number; readonly block: number | 'whole' } | undefined => {
-  for (let m = messages.length - 1; m >= 0; m--) {
-    const content = messages[m].content;
-    if (typeof content === 'string') return { message: m, block: 'whole' };
-    for (let b = content.length - 1; b >= 0; b--) {
-      if (isCacheableBlock(content[b])) return { message: m, block: b };
+export const applyCopilotTopLevelCacheControl = (payload: AnthropicMessagesPayload): AnthropicMessagesPayload => {
+  const payloadWithTopLevel = payload as typeof payload & { cache_control?: { type: 'ephemeral' } };
+  const topLevel = payloadWithTopLevel.cache_control;
+  if (topLevel === undefined) return payload;
+
+  const { cache_control: _cacheControl, ...withoutTopLevel } = payloadWithTopLevel;
+
+  for (let m = withoutTopLevel.messages.length - 1; m >= 0; m--) {
+    const message = withoutTopLevel.messages[m];
+
+    if (typeof message.content === 'string') {
+      const block: AnthropicMessagesTextBlockParam = { type: 'text', text: message.content, cache_control: topLevel };
+      return {
+        ...withoutTopLevel,
+        messages: withoutTopLevel.messages.map((candidate, index) => index === m ? { ...candidate, content: [block] } : candidate),
+      } as AnthropicMessagesPayload;
+    }
+
+    for (let b = message.content.length - 1; b >= 0; b--) {
+      const block = message.content[b];
+      if (!isCacheableBlock(block)) continue;
+      if (block.cache_control !== undefined && block.cache_control !== null) return { ...withoutTopLevel, messages: withoutTopLevel.messages };
+      return {
+        ...withoutTopLevel,
+        messages: withoutTopLevel.messages.map((candidate, messageIndex) => messageIndex !== m || !Array.isArray(candidate.content)
+          ? candidate
+          : {
+              ...candidate,
+              content: candidate.content.map((candidateBlock, blockIndex) => blockIndex === b ? { ...candidateBlock, cache_control: topLevel } : candidateBlock),
+            }),
+      } as AnthropicMessagesPayload;
     }
   }
-  return undefined;
+
+  return { ...withoutTopLevel, messages: withoutTopLevel.messages };
 };
-
-export const copilotAnthropicMessagesApplyTopLevelCacheControl = defineStage<MessagesFacts, MessagesFacts, object, object>({
-  name: 'copilotAnthropicMessagesApplyTopLevelCacheControl',
-  through: {
-    request: { needs: ['request.provider.payload'], consumes: ['request.provider.payload'], provides: ['request.provider.payload'] },
-    response: { needs: [], consumes: [], provides: [] },
-  },
-  execute: async (facts, next) => {
-    let payload = facts['request.provider.payload'] as typeof facts['request.provider.payload'] & { cache_control?: { type: 'ephemeral' } };
-
-    const topLevel = payload.cache_control;
-    if (topLevel === undefined) return move({ ...await next(move({ ...facts, 'request.provider.payload': payload })) });
-
-    const { cache_control: _ported, ...withoutTopLevel } = payload;
-    const site = markerSite(payload.messages);
-    if (site === undefined) {
-      payload = withoutTopLevel;
-      return move({ ...await next(move({ ...facts, 'request.provider.payload': payload })) });
-    }
-
-    payload = {
-      ...withoutTopLevel,
-      // Each rewrite keeps its message's own role and only re-homes that role's own blocks, so
-      // the array is handed back at its element type; spreading alone widens it to the union.
-      messages: payload.messages.map((message, m): AnthropicMessagesPayload['messages'][number] => {
-        if (m !== site.message) return message;
-        if (site.block === 'whole') {
-          const block: AnthropicMessagesTextBlockParam = { type: 'text', text: message.content as string, cache_control: topLevel };
-          return { ...message, content: [block] } as AnthropicMessagesPayload['messages'][number];
-        }
-        const content = message.content as readonly CacheableBlock[];
-        // `??=` semantics: a block that already states its own marker keeps it.
-        if (content[site.block].cache_control !== undefined) return message;
-        return {
-          ...message,
-          content: content.map((block, b) => (b === site.block ? { ...block, cache_control: topLevel } : block)),
-        } as AnthropicMessagesPayload['messages'][number];
-      }),
-    };
-
-    return move({ ...await next(move({ ...facts, 'request.provider.payload': payload })) });
-
-  },
-});

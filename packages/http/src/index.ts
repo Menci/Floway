@@ -39,5 +39,3 @@ export { HttpProtocolError } from './errors.ts';
 export type { HttpProtocolErrorCode } from './errors.ts';
 
 export { STATUS_LINE } from './grammar.ts';
-
-export { discardUpstreamResponse } from './response.ts';

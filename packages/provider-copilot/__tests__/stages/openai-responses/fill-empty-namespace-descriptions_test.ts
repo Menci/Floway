@@ -1,16 +1,8 @@
 import { test } from 'vitest';
 
-import { copilotOpenAIResponsesFillEmptyNamespaceDescriptions } from '../../../src/stages/openai-responses/fill-empty-namespace-descriptions.ts';
+import { fillCopilotEmptyNamespaceDescriptions } from '../../../src/stages/openai-responses/fill-empty-namespace-descriptions.ts';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { applyProviderStage, type OpenAIResponsesProbe } from '@floway-dev/test-utils';
-import { assertEquals, stubProviderModel } from '@floway-dev/test-utils';
-
-const invocation = (payload: CanonicalOpenAIResponsesPayload): OpenAIResponsesProbe => ({
-  payload,
-  headers: new Headers(),
-  model: stubProviderModel({ endpoints: { openaiResponses: {} } }),
-  action: 'generate',
-});
+import { assertEquals } from '@floway-dev/test-utils';
 
 test('fills Codex OpenAI Responses Lite namespace descriptions before Copilot dispatch', async () => {
   const describedNamespace = {
@@ -19,7 +11,7 @@ test('fills Codex OpenAI Responses Lite namespace descriptions before Copilot di
     description: 'Tools for spawning and managing sub-agents.',
     tools: [{ type: 'function' as const, name: 'spawn_agent', description: 'Spawn an agent.' }],
   };
-  const ctx = invocation({
+  const payload: CanonicalOpenAIResponsesPayload = {
     model: 'gpt-5.6-sol',
     input: [{
       type: 'additional_tools',
@@ -34,11 +26,10 @@ test('fills Codex OpenAI Responses Lite namespace descriptions before Copilot di
         describedNamespace,
       ],
     }],
-  });
+  };
+  const rewritten = fillCopilotEmptyNamespaceDescriptions(payload);
 
-  await applyProviderStage(copilotOpenAIResponsesFillEmptyNamespaceDescriptions, ctx, async () => {});
-
-  const [item] = ctx.payload.input;
+  const [item] = rewritten.input;
   if (item?.type !== 'additional_tools') throw new Error('expected additional_tools input');
   assertEquals(item.tools, [
     {

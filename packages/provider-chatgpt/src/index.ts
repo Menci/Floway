@@ -1,7 +1,6 @@
 import { CHATGPT_DEFAULT_FLAGS } from './defaults.ts';
 import { createChatGPTProvider } from './provider.ts';
 import type { ProviderModule } from '@floway-dev/provider';
-export { createChatGPTPipelines } from './pipelines.ts';
 
 export const chatgptProviderModule: ProviderModule = {
   create: createChatGPTProvider,
@@ -19,3 +18,7 @@ export * from './quota.ts';
 export * from './rate-limit-resets.ts';
 export { pricingForChatGPTModelKey } from './pricing.ts';
 export { chatgptCodexModelMetadata, type ChatGPTCodexModelMetadata } from './models.ts';
+export { createChatGPTPipelines } from './pipelines.ts';
+export { chatgptStateEffects, type ChatGPTStateEffects } from './effects.ts';
+export { defaultChatGPTInstructions } from './responses-instructions.ts';
+export { stripChatGPTUnsupportedFields } from './responses-fields.ts';

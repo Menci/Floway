@@ -1,9 +1,6 @@
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../shared/base64url-json.ts';
 import { isJsonObject } from '../../../shared/json-helpers.ts';
-import { loadWebSearchConfig } from '../../tools/web-search/config.ts';
-import { resolveConfiguredWebSearchProvider } from '../../tools/web-search/provider.ts';
-import { runWebSearchAndRecordUsage } from '../../tools/web-search/search.ts';
-import type { WebSearchProvider, WebSearchProviderName, WebSearchProviderRequest, WebSearchProviderResult } from '../../tools/web-search/types.ts';
+import type { WebSearchProviderRequest, WebSearchProviderResult } from '../../tools/web-search/types.ts';
 import type {
   AnthropicMessagesAssistantContentBlock,
   AnthropicMessagesAssistantInputContentBlock,
@@ -13,8 +10,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesSearchResultBlock,
   AnthropicMessagesStreamEventEx,
-  AnthropicMessagesTextCitation,
-  AnthropicMessagesTextCitationParam,
+  AnthropicMessagesTextCitation, AnthropicMessagesTextCitationParam,
   AnthropicMessagesTool,
   AnthropicMessagesToolResultBlock,
   AnthropicMessagesUsageDelta,
@@ -25,7 +21,8 @@ import type {
 } from '@floway-dev/protocols/anthropic-messages';
 import { ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES } from '@floway-dev/protocols/anthropic-messages';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import { providerModelOf, type ChatTargetApi, type ModelCandidate } from '@floway-dev/provider';
+import type { ChatTargetApi, RouteCandidate } from '@floway-dev/provider';
+import { hasEnabledFlag } from '@floway-dev/provider';
 
 const MAX_QUERY_LENGTH = 1000;
 const WEB_SEARCH_TOOL_NAME = 'web_search';
@@ -64,12 +61,6 @@ interface OwnedReplayToolResult {
 interface ReplayAwareAnthropicMessagesWebSearchShimState {
   priorSearchUseCount: number;
   requestSearchResultOwnership: SearchResultOwnership[];
-}
-
-interface ActiveAnthropicMessagesWebSearchProvider {
-  providerName: WebSearchProviderName;
-  impl: WebSearchProvider;
-  apiKeyId: string;
 }
 
 export type AnthropicMessagesWebSearchShimState =
@@ -190,7 +181,7 @@ const isWebSearchToolResultError = (value: unknown): value is AnthropicMessagesW
 
 const toUpstreamToolUseId = (toolUseId: string): string => (toolUseId.startsWith('srvtoolu_') ? `toolu_${toolUseId.slice('srvtoolu_'.length)}` : toolUseId);
 
-const toNativeHostedToolUseId = (toolUseId: string): string => (toolUseId.startsWith('toolu_') ? `srvtoolu_${toolUseId.slice('toolu_'.length)}` : toolUseId);
+const toNativeServerToolUseId = (toolUseId: string): string => (toolUseId.startsWith('toolu_') ? `srvtoolu_${toolUseId.slice('toolu_'.length)}` : toolUseId);
 
 const buildUpstreamSearchResultBlock = (result: Pick<AnthropicMessagesWebSearchResultBlock, 'url' | 'title' | 'encrypted_content'>, decoded: NonNullable<ReturnType<typeof decodeWebSearchResultPayload>>): AnthropicMessagesSearchResultBlock => ({
   type: 'search_result',
@@ -202,15 +193,15 @@ const buildUpstreamSearchResultBlock = (result: Pick<AnthropicMessagesWebSearchR
 
 const buildNativeWebSearchErrorResultBlock = (toolUseId: string, errorCode: AnthropicMessagesWebSearchErrorCode): Extract<AnthropicMessagesAssistantContentBlock, { type: 'web_search_tool_result' }> => ({
   type: 'web_search_tool_result',
-  tool_use_id: toNativeHostedToolUseId(toolUseId),
+  tool_use_id: toNativeServerToolUseId(toolUseId),
   content: { type: 'web_search_tool_result_error', error_code: errorCode },
   caller: { type: 'direct' },
 });
 
-const buildNativeWebSearchHostedToolUseBlock = (toolUseId: string, query: string): Extract<AnthropicMessagesAssistantContentBlock, { type: 'server_tool_use' }> => ({
+const buildNativeWebSearchServerToolUseBlock = (toolUseId: string, query: string): Extract<AnthropicMessagesAssistantContentBlock, { type: 'server_tool_use' }> => ({
   caller: { type: 'direct' },
   type: 'server_tool_use',
-  id: toNativeHostedToolUseId(toolUseId),
+  id: toNativeServerToolUseId(toolUseId),
   name: WEB_SEARCH_TOOL_NAME,
   input: { query },
 });
@@ -228,12 +219,12 @@ const buildNativeWebSearchResultBlock = (result: Extract<WebSearchProviderResult
 // Error-only replay blocks do not carry our encoded payload marker, so the
 // safest replay rule is structural: only decode results that are paired with
 // a same-message `server_tool_use` we can turn back into upstream tool history.
-const collectOwnedReplayResultsByHostedToolUseId = (content: AnthropicMessagesAssistantInputContentBlock[]): Map<string, OwnedReplayToolResult> => {
-  const pairedHostedToolUseIds = new Set(content.flatMap(block => (block.type === 'server_tool_use' && block.name === WEB_SEARCH_TOOL_NAME ? [block.id] : [])));
-  const ownedReplayResultsByHostedToolUseId = new Map<string, OwnedReplayToolResult>();
+const collectOwnedReplayResultsByServerToolUseId = (content: AnthropicMessagesAssistantInputContentBlock[]): Map<string, OwnedReplayToolResult> => {
+  const pairedServerToolUseIds = new Set(content.flatMap(block => (block.type === 'server_tool_use' && block.name === WEB_SEARCH_TOOL_NAME ? [block.id] : [])));
+  const ownedReplayResultsByServerToolUseId = new Map<string, OwnedReplayToolResult>();
 
   for (const block of content) {
-    if (block.type !== 'web_search_tool_result' || !pairedHostedToolUseIds.has(block.tool_use_id)) {
+    if (block.type !== 'web_search_tool_result' || !pairedServerToolUseIds.has(block.tool_use_id)) {
       continue;
     }
 
@@ -242,10 +233,10 @@ const collectOwnedReplayResultsByHostedToolUseId = (content: AnthropicMessagesAs
       continue;
     }
 
-    ownedReplayResultsByHostedToolUseId.set(block.tool_use_id, ownedReplayResult);
+    ownedReplayResultsByServerToolUseId.set(block.tool_use_id, ownedReplayResult);
   }
 
-  return ownedReplayResultsByHostedToolUseId;
+  return ownedReplayResultsByServerToolUseId;
 };
 
 const messageHasOwnedReplayMarkers = (message: AnthropicMessagesMessage): boolean => {
@@ -254,7 +245,7 @@ const messageHasOwnedReplayMarkers = (message: AnthropicMessagesMessage): boolea
   }
 
   return (
-    collectOwnedReplayResultsByHostedToolUseId(message.content).size > 0 ||
+    collectOwnedReplayResultsByServerToolUseId(message.content).size > 0 ||
     message.content.some(block => {
       if (block.type !== 'text' || !block.citations) {
         return false;
@@ -388,7 +379,7 @@ const prepareAnthropicMessagesWebSearchReplay = (messages: AnthropicMessagesMess
     // System messages with array content pass through unchanged: the
     // remaining rewrite path below assumes assistant-shape content
     // (server_tool_use, web_search_tool_result, citations) and finalizes
-    // with `role: 'assistant'`, which would silently corrupt an
+    // with `role: 'assistant'`, which would silently corrupt a
     // AnthropicMessagesSystemMessage carrying AnthropicMessagesTextBlock[] into an assistant
     // turn. System messages never own web-search replay markers.
     if (message.role === 'system') {
@@ -396,15 +387,15 @@ const prepareAnthropicMessagesWebSearchReplay = (messages: AnthropicMessagesMess
       continue;
     }
 
-    const ownedReplayResultsByHostedToolUseId = collectOwnedReplayResultsByHostedToolUseId(message.content);
+    const ownedReplayResultsByServerToolUseId = collectOwnedReplayResultsByServerToolUseId(message.content);
 
-    for (const ownedReplayResult of ownedReplayResultsByHostedToolUseId.values()) {
+    for (const ownedReplayResult of ownedReplayResultsByServerToolUseId.values()) {
       priorSearchUseCount += 1;
       pendingOwnedReplayToolResults.push(ownedReplayResult);
     }
 
     const rewrittenContent = message.content.flatMap((block): AnthropicMessagesAssistantInputContentBlock[] => {
-      if (block.type === 'server_tool_use' && ownedReplayResultsByHostedToolUseId.has(block.id)) {
+      if (block.type === 'server_tool_use' && ownedReplayResultsByServerToolUseId.has(block.id)) {
         return [
           {
             type: 'tool_use',
@@ -415,7 +406,7 @@ const prepareAnthropicMessagesWebSearchReplay = (messages: AnthropicMessagesMess
         ];
       }
 
-      if (block.type === 'web_search_tool_result' && ownedReplayResultsByHostedToolUseId.has(block.tool_use_id)) {
+      if (block.type === 'web_search_tool_result' && ownedReplayResultsByServerToolUseId.has(block.tool_use_id)) {
         return [];
       }
 
@@ -543,6 +534,34 @@ export const prepareAnthropicMessagesWebSearchShimRequest = (payload: AnthropicM
   };
 };
 
+type PreparedAnthropicMessagesWebSearchShimState = Exclude<AnthropicMessagesWebSearchShimState, { mode: 'inactive' }>;
+
+export type PrepareAnthropicMessagesWebSearchStageResult =
+  | { readonly type: 'inactive' }
+  | { readonly type: 'invalid-request'; readonly message: string }
+  | {
+    readonly type: 'prepared';
+    readonly payload: AnthropicMessagesPayload;
+    readonly state: PreparedAnthropicMessagesWebSearchShimState;
+  };
+
+// Non-native targets cannot carry Anthropic hosted tools. A native target owns
+// them unless the operator explicitly enables the shim for that model.
+export const prepareAnthropicMessagesWebSearchStage = (
+  payload: AnthropicMessagesPayload,
+  candidate: RouteCandidate,
+  targetApi: ChatTargetApi,
+): PrepareAnthropicMessagesWebSearchStageResult => {
+  if (targetApi === 'anthropicMessages'
+    && !hasEnabledFlag(candidate.providerModel, 'anthropic-messages-web-search-shim')) {
+    return { type: 'inactive' };
+  }
+  const prepared = prepareAnthropicMessagesWebSearchShimRequest(payload);
+  if (prepared.type === 'invalid-request') return prepared;
+  if (prepared.state.mode === 'inactive') return { type: 'inactive' };
+  return { type: 'prepared', payload: prepared.payload, state: prepared.state };
+};
+
 const rewriteResponseCitationToNative = (citation: AnthropicMessagesTextCitation, state: AnthropicMessagesWebSearchShimState): AnthropicMessagesTextCitation => {
   if (state.mode === 'inactive' || citation.type !== 'search_result_location') {
     return citation;
@@ -573,7 +592,7 @@ const buildNativeWebSearchResultBlockFromProviderResult = (result: WebSearchProv
 
   return {
     type: 'web_search_tool_result',
-    tool_use_id: toNativeHostedToolUseId(toolUseId),
+    tool_use_id: toNativeServerToolUseId(toolUseId),
     content: result.results.map(buildNativeWebSearchResultBlock),
     caller: { type: 'direct' },
   };
@@ -587,7 +606,7 @@ type ActiveBlock =
   | {
     kind: 'web-search-tool-use';
     upstreamToolUseId: string;
-    hostedToolUseIndex: number;
+    serverToolUseIndex: number;
     resultIndex: number;
     inputJson: string;
   };
@@ -631,13 +650,12 @@ const rewriteContentBlockDeltaCitations = (
 // Synthesised events use the canonical Anthropic Messages SSE shape for `server_tool_use`
 // and `web_search_tool_result` blocks (input baked into the start event, no
 // `input_json_delta`) so downstream clients see the same bytes Anthropic would
-// emit for native hosted tools.
+// emit for native server tools.
 const runWebSearchStopHandler = async function* (
   block: Extract<ActiveBlock, { kind: 'web-search-tool-use' }>,
   shimState: ShimStreamingState,
   state: Extract<AnthropicMessagesWebSearchShimState, { mode: 'active' }>,
-  provider: ActiveAnthropicMessagesWebSearchProvider,
-  reportFailure: (error: unknown) => Promise<void>,
+  search: (request: WebSearchProviderRequest) => Promise<WebSearchProviderResult>,
 ): AsyncGenerator<ProtocolFrame<AnthropicMessagesStreamEventEx>> {
   const parsedInput = (() => {
     if (block.inputJson === '') return null;
@@ -655,10 +673,10 @@ const runWebSearchStopHandler = async function* (
 
   yield eventFrame({
     type: 'content_block_start',
-    index: block.hostedToolUseIndex,
-    content_block: buildNativeWebSearchHostedToolUseBlock(block.upstreamToolUseId, query ?? ''),
+    index: block.serverToolUseIndex,
+    content_block: buildNativeWebSearchServerToolUseBlock(block.upstreamToolUseId, query ?? ''),
   });
-  yield eventFrame({ type: 'content_block_stop', index: block.hostedToolUseIndex });
+  yield eventFrame({ type: 'content_block_stop', index: block.serverToolUseIndex });
 
   const resultBlock = await (async () => {
     if (state.maxUses !== undefined && shimState.currentSearchUseCount >= state.maxUses) {
@@ -683,10 +701,10 @@ const runWebSearchStopHandler = async function* (
         blockedDomains: state.blockedDomains,
         userLocation: state.userLocation,
       };
-      const providerResult = await runWebSearchAndRecordUsage({ provider: provider.impl, providerName: provider.providerName, keyId: provider.apiKeyId, request });
+      const providerResult = await search(request);
       return buildNativeWebSearchResultBlockFromProviderResult(providerResult, block.upstreamToolUseId);
-    } catch (error) {
-      await reportFailure(error);
+    } catch {
+      // TODO: Add gateway-side recent web-search error-log storage so operators can inspect detailed provider/runtime failures even though the client-visible native error intentionally collapses them to `unavailable`.
       return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'unavailable');
     }
   })();
@@ -708,16 +726,15 @@ const runWebSearchStopHandler = async function* (
 export const rewriteAnthropicMessagesWebSearchEventsToNative = async function* (
   frames: AsyncIterable<ProtocolFrame<AnthropicMessagesStreamEventEx>>,
   state: AnthropicMessagesWebSearchShimState,
-  provider: ActiveAnthropicMessagesWebSearchProvider | undefined,
-  reportFailure: (error: unknown) => Promise<void>,
+  search?: (request: WebSearchProviderRequest) => Promise<WebSearchProviderResult>,
 ): AsyncGenerator<ProtocolFrame<AnthropicMessagesStreamEventEx>> {
   if (state.mode === 'inactive') {
     yield* frames;
     return;
   }
 
-  if (state.mode === 'active' && !provider) {
-    throw new Error('Active messages web-search rewrite requires a provider.');
+  if (state.mode === 'active' && search === undefined) {
+    throw new Error('Active messages web-search rewrite requires a search executor.');
   }
 
   const shimState: ShimStreamingState = {
@@ -765,7 +782,7 @@ export const rewriteAnthropicMessagesWebSearchEventsToNative = async function* (
         activeBlocks.set(event.index, {
           kind: 'web-search-tool-use',
           upstreamToolUseId: event.content_block.id,
-          hostedToolUseIndex: downstreamBase,
+          serverToolUseIndex: downstreamBase,
           resultIndex: downstreamBase + 1,
           inputJson: '',
         });
@@ -817,7 +834,7 @@ export const rewriteAnthropicMessagesWebSearchEventsToNative = async function* (
           throw new Error('web-search shim entered intercept path without active state.');
         }
 
-        yield* runWebSearchStopHandler(activeBlock, shimState, state, provider!, reportFailure);
+        yield* runWebSearchStopHandler(activeBlock, shimState, state, search!);
         activeBlocks.delete(event.index);
         activeWebSearchIndex = undefined;
         const resume = deferredFrames;
@@ -873,60 +890,10 @@ export const rewriteAnthropicMessagesWebSearchEventsToNative = async function* (
   }
 };
 
-/** The body Anthropic Messages states an unusable tool declaration with. A refusal the gateway
- *  writes is a refusal in this protocol's own words, which is what makes it readable by the
- *  client that sent the declaration. */
-export const anthropicMessagesWebSearchInvalidRequestBody = (message: string): Record<string, unknown> => ({
+export const anthropicMessagesWebSearchInvalidRequestBody = (message: string) => ({
   type: 'error',
   error: {
     type: 'invalid_request_error',
     message,
   },
 });
-
-/**
- * The backend a search that will actually run needs.
- *
- * An operator who configured none has made this turn unanswerable, and that is this gateway's
- * own fault rather than a refusal to fail over — so it raises, with the sentence naming which
- * of the two states the configuration is in.
- */
-export const resolveActiveAnthropicMessagesWebSearchProvider = async (apiKeyId: string): Promise<ActiveAnthropicMessagesWebSearchProvider> => {
-  const webSearchConfig = await loadWebSearchConfig();
-  const configuredProvider = resolveConfiguredWebSearchProvider(webSearchConfig);
-  if (configuredProvider.type === 'enabled') {
-    return { providerName: configuredProvider.provider, impl: configuredProvider.impl, apiKeyId };
-  }
-  throw new Error(
-    configuredProvider.type === 'disabled'
-      ? 'Native Anthropic Messages web search requires an enabled search provider.'
-      : `Native Anthropic Messages web search is missing the configured ${configuredProvider.provider} credential.`,
-  );
-};
-
-type PreparedAnthropicMessagesWebSearchShimState = Exclude<AnthropicMessagesWebSearchShimState, { mode: 'inactive' }>;
-
-type PrepareAnthropicMessagesWebSearchTurnResult =
-  | { type: 'inactive' }
-  | { type: 'invalid-request'; message: string }
-  | { type: 'prepared'; payload: AnthropicMessagesPayload; state: PreparedAnthropicMessagesWebSearchShimState };
-
-/**
- * A native Anthropic Messages target serves `web_search_*` itself unless its operator enables
- * `anthropic-messages-web-search-shim`; every other target cannot carry Anthropic hosted tools,
- * so the shim always engages there.
- */
-export const prepareAnthropicMessagesWebSearchTurn = (
-  payload: AnthropicMessagesPayload,
-  candidate: ModelCandidate,
-  targetApi: ChatTargetApi,
-): PrepareAnthropicMessagesWebSearchTurnResult => {
-  if (targetApi === 'anthropicMessages' && !providerModelOf(candidate).enabledFlags.has('anthropic-messages-web-search-shim')) {
-    return { type: 'inactive' };
-  }
-
-  const prepared = prepareAnthropicMessagesWebSearchShimRequest(payload);
-  if (prepared.type === 'invalid-request') return prepared;
-  if (prepared.state.mode === 'inactive') return { type: 'inactive' };
-  return { type: 'prepared', payload: prepared.payload, state: prepared.state };
-};

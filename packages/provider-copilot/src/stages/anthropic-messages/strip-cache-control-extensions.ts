@@ -1,6 +1,4 @@
-import type { MessagesFacts } from '../../chat-facts.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
-import { mapKeepingIdentity, withKeysChanged } from '@floway-dev/protocols/common';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 
 /**
  * Two `cache_control` sub-fields are beta extensions to the base
@@ -20,8 +18,8 @@ import { mapKeepingIdentity, withKeysChanged } from '@floway-dev/protocols/commo
  * caching still primes on slots that do honour the marker.
  *
  * The top-level `cache_control` field is handled by
- * `copilotAnthropicMessagesApplyTopLevelCacheControl`, which runs first and either ports it
- * onto the last cacheable block (where this stage cleans it) or
+ * The preceding top-level cache-control stage either ports it onto the last
+ * cacheable block (where this stage cleans it) or
  * deletes it when no cacheable block exists.
  *
  * Custom providers that speak Anthropic Messages directly may accept these
@@ -34,44 +32,28 @@ import { mapKeepingIdentity, withKeysChanged } from '@floway-dev/protocols/commo
  * - https://github.com/caozhiyuan/copilot-api/issues/269
  * - https://github.com/caozhiyuan/copilot-api/commit/ce8224c55933f811abe5bf9ba42f9336a7852997
  */
-/** The block with its cache-control extensions gone, or the same block when it carried none.
- *  Returning the original is what lets an untouched message ride through by identity. */
-const stripExtensions = <T extends object>(block: T): T => {
-  const cacheControl = (block as Record<string, unknown>).cache_control;
-  if (!cacheControl || typeof cacheControl !== 'object') return block;
+const stripExtensions = (block: Record<string, unknown>): void => {
+  const cacheControl = block.cache_control;
+  if (!cacheControl || typeof cacheControl !== 'object') return;
 
   const { scope: _scope, ttl: _ttl, ...rest } = cacheControl as Record<string, unknown>;
-  return withKeysChanged(block, { cache_control: Object.keys(rest).length > 0 ? rest : undefined });
+  if (Object.keys(rest).length > 0) block.cache_control = rest;
+  else delete block.cache_control;
 };
 
-export const copilotAnthropicMessagesStripCacheControlExtensions = defineStage<MessagesFacts, MessagesFacts, object, object>({
-  name: 'copilotAnthropicMessagesStripCacheControlExtensions',
-  through: {
-    request: { needs: ['request.provider.payload'], consumes: ['request.provider.payload'], provides: ['request.provider.payload'] },
-    response: { needs: [], consumes: [], provides: [] },
-  },
-  execute: async (facts, next) => {
-    let payload = facts['request.provider.payload'];
+const strippedBlock = <Block extends object>(block: Block): Block => {
+  const cacheControl = (block as Record<string, unknown>).cache_control;
+  if (!cacheControl || typeof cacheControl !== 'object') return block;
+  const copy = { ...block } as Record<string, unknown>;
+  stripExtensions(copy);
+  return copy as Block;
+};
 
-    const system = Array.isArray(payload.system)
-      ? mapKeepingIdentity(payload.system, stripExtensions)
-      : payload.system;
-    const tools = payload.tools === undefined ? payload.tools : mapKeepingIdentity(payload.tools, stripExtensions);
-    const messages = mapKeepingIdentity(payload.messages, message => (
-      Array.isArray(message.content)
-      // The content arrays are a union of per-role block types, so the walk is expressed over
-      // the shape they share — an object — and handed back at the array's own type.
-        ? withKeysChanged(message, { content: mapKeepingIdentity(message.content as readonly object[], stripExtensions) })
-        : message
-    ));
-
-    payload = withKeysChanged(payload, {
-      ...(system === payload.system ? {} : { system }),
-      ...(tools === payload.tools ? {} : { tools }),
-      ...(messages === payload.messages ? {} : { messages }),
-    });
-
-    return move({ ...await next(move({ ...facts, 'request.provider.payload': payload })) });
-
-  },
+export const stripCopilotCacheControlExtensions = (payload: AnthropicMessagesPayload): AnthropicMessagesPayload => ({
+  ...payload,
+  ...(Array.isArray(payload.system) ? { system: payload.system.map(block => strippedBlock(block)) } : {}),
+  ...(payload.tools === undefined ? {} : { tools: payload.tools.map(tool => strippedBlock(tool)) }),
+  messages: payload.messages.map(message => Array.isArray(message.content)
+    ? { ...message, content: message.content.map(block => strippedBlock(block)) }
+    : message),
 });

@@ -1,7 +1,4 @@
-import type { ResponsesFacts } from '../../chat-facts.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
-import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
-import { replaceHttpHeader } from '@floway-dev/provider';
+import type { CanonicalOpenAIResponsesInputItem, CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
 /**
  * Copilot's `x-initiator` header distinguishes user-triggered turns from
@@ -23,27 +20,13 @@ import { replaceHttpHeader } from '@floway-dev/provider';
  * References:
  * - https://github.com/caozhiyuan/copilot-api/blob/cd8207cb70ede07771bf37a04accfbf2af76d980/src/routes/responses/utils.ts#L75-L87
  *   (`hasAgentInitiator`)
+ * - https://github.com/openai/codex/issues/32191
+ * - https://learn.microsoft.com/en-sg/answers/questions/5921564/we-send-service-tier-priority-on-a-gpt-4-1-mini-gl
  */
-
-export const copilotOpenAIResponsesSetInitiatorHeader = defineStage<ResponsesFacts, ResponsesFacts, object, object>({
-  name: 'copilotOpenAIResponsesSetInitiatorHeader',
-  through: {
-    request: { needs: ['request.provider.payload', 'request.http.headers'], consumes: ['request.http.headers'], provides: ['request.http.headers'] },
-    response: { needs: [], consumes: [], provides: [] },
-  },
-  execute: async (facts, next) => {
-    const payload = facts['request.provider.payload'];
-    let headers = facts['request.http.headers'];
-
-    const lastItem: CanonicalOpenAIResponsesInputItem | undefined = payload.input.at(-1);
-    const role = lastItem === undefined ? undefined : (lastItem as { role?: unknown }).role;
-    const initiator: 'user' | 'agent' = lastItem !== undefined
-    && (role === undefined || role === null || role === '' || role === 'assistant')
-      ? 'agent'
-      : 'user';
-    headers = replaceHttpHeader(headers, 'x-initiator', initiator);
-
-    return move({ ...await next(move({ ...facts, 'request.http.headers': headers })) });
-
-  },
-});
+export const copilotOpenAIResponsesInitiator = (payload: CanonicalOpenAIResponsesPayload): 'user' | 'agent' => {
+  const lastItem: CanonicalOpenAIResponsesInputItem | undefined = payload.input.at(-1);
+  const role = lastItem === undefined ? undefined : (lastItem as { role?: unknown }).role;
+  return lastItem !== undefined && (role === undefined || role === null || role === '' || role === 'assistant')
+    ? 'agent'
+    : 'user';
+};

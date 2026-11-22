@@ -10,8 +10,6 @@ import type { ApiKey } from '../api/types';
 import { RequestDetailPanel } from '../components/requests/detail';
 import { refreshRequestKeys } from '../components/requests/key-refresh';
 import { RequestListPanel } from '../components/requests/list';
-import { clientStreamOf } from '../components/requests/run-stream';
-import { collectStream, detectCollectKind, type CollectedStream } from '../components/requests/stream-render';
 import { useDumpSubscription } from '../components/requests/use-dump-subscription';
 import { DashboardPageHeader } from '../components/ui/dashboard-page-header';
 import { EmptyState, EmptyStateLine } from '../components/ui/empty-state';
@@ -26,7 +24,7 @@ import { fluentComponents } from '../fluent';
 import { dashboardWorkspaceHandle } from '../lib/dashboard-route-handle';
 import { useEntryRewrite } from '../lib/page-navigation';
 import { useMediaQuery } from '../lib/use-media-query';
-import type { DumpMetadata, DumpRecord } from '@floway-dev/dump/browser';
+import type { DumpMetadata } from '@floway-dev/gateway/browser';
 
 export const handle = dashboardWorkspaceHandle;
 
@@ -36,10 +34,9 @@ const { Button, DrawerBody, DrawerHeader, DrawerHeaderTitle, OverlayDrawer } = f
 // no key with dump retention: an empty list sends the operator off to create a
 // key they may already have.
 interface LoaderData {
-  collected: CollectedStream | null;
   error: string | null;
   keys: ApiKey[] | null;
-  record: DumpRecord | null;
+  meta: DumpMetadata | null;
   recordError: string | null;
   records: DumpMetadata[];
   recordsError: string | null;
@@ -57,7 +54,7 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
     : keys.some(key => key.id === requestedKeyId) ? requestedKeyId : keys[0]?.id ?? null;
   const recordId = url.searchParams.get('record');
   if (!selectedKeyId) {
-    return { collected: null, error: keysResult.error?.message ?? null, keys, record: null, recordError: null, records: [], recordsError: null, selectedKeyId };
+    return { error: keysResult.error?.message ?? null, keys, meta: null, recordError: null, records: [], recordsError: null, selectedKeyId };
   }
   const [recordsResult, recordResult] = await Promise.all([
     callApi(() => api.api.dump.keys[':keyId'].records.$get({ param: { keyId: selectedKeyId }, query: { limit: '100', q: url.searchParams.get('q') ?? '', failures: url.searchParams.get('failures') === 'true' ? 'true' : 'false' } })),
@@ -65,15 +62,11 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
       ? callApi(() => api.api.dump.keys[':keyId'].records[':recordId'].$get({ param: { keyId: selectedKeyId, recordId } }))
       : Promise.resolve(null),
   ]);
-  const record = recordResult?.data ?? null;
-  const collectKind = record ? detectCollectKind(record.meta.path) : null;
-  const stream = record ? clientStreamOf(record.events) : null;
-  const collected = collectKind && stream ? await collectStream(collectKind, stream) : null;
+  const meta = recordResult?.data?.meta ?? null;
   return {
-    collected,
     error: keysResult.error?.message ?? null,
     keys,
-    record,
+    meta,
     recordError: recordResult?.error?.message ?? null,
     records: recordsResult.data?.records ?? [],
     recordsError: recordsResult.error?.message ?? null,
@@ -107,6 +100,15 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
   const q = searchParams.get('q') ?? '';
   const failures = searchParams.get('failures') === 'true';
   const subscription = useDumpSubscription(selectedKeyId, loaderData.records, q, failures);
+  const selectedEntry = subscription.records.find(record => record.id === selectedRecordId) ?? null;
+  const isLive = selectedEntry?.live === true;
+  const activeMeta = selectedEntry && selectedEntry.live !== true
+    ? selectedEntry
+    : loaderData.meta?.id === selectedRecordId ? loaderData.meta : null;
+  const detailError = isLive
+    ? null
+    : selectedRecordId && loaderData.meta?.id !== selectedRecordId && selectedEntry === null
+      ? loaderData.recordError : null;
   const changeFilter = (query: string, onlyFailures: boolean) => {
     if (!selectedKeyId) return;
     const next = selectionSearch(selectedKeyId);
@@ -206,14 +208,14 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
           </DrawerHeader>
           <DrawerBody className="!p-0 min-h-0">
             <div className="h-full min-h-0" inert={selectedRecordId === null}>
-              <RequestDetailPanel collected={loaderData.collected} error={loaderData.recordError} record={loaderData.record} recordId={selectedRecordId} retainLastRecord />
+              <RequestDetailPanel keyId={selectedKeyId} recordId={selectedRecordId} meta={activeMeta} isLive={isLive} error={detailError} retainLastRecord />
             </div>
           </DrawerBody>
         </OverlayDrawer>
       </> : (
         <div className={`h-full min-h-0 min-w-0 grid grid-cols-[minmax(0,1fr)_420px] ${PANE_GAP_CLASS}`}>
           <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
-            <RequestDetailPanel collected={loaderData.collected} error={loaderData.recordError} record={loaderData.record} recordId={selectedRecordId} retainLastRecord={false} />
+            <RequestDetailPanel keyId={selectedKeyId} recordId={selectedRecordId} meta={activeMeta} isLive={isLive} error={detailError} retainLastRecord={false} />
           </Panel>
           <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
             <RequestListPanel

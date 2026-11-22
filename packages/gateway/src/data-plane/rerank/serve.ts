@@ -1,67 +1,57 @@
-// POST /v1/rerank, /v2/rerank, /jina/v1/rerank and /voyage/v1/rerank, served through the
-// pipeline.
-//
-// One family behind four routes. Which protocol the client spoke is not in the body — the
-// route it arrived on is the whole of that statement — so the mount passes it in and the
-// handler carries it into the record as an ingress fact. Everything after the parse is
-// stages.
-
-import type { Context } from 'hono';
-
-import { rerankServePipeline } from './pipeline.ts';
-import { openPrologue, readIngress, serveThrough } from '../pipeline/serve.ts';
-import { finalizeGatewayResponse } from '../shared/gateway-ctx.ts';
-import { move } from '@floway-dev/pipeline';
+import { rerankPipeline, type RerankPipelineInput } from './pipeline.ts';
+import type { AuthedContext } from '../../middleware/auth.ts';
+import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
+import { buildDownstreamWireUrl, inboundHeaderEntriesFromHono, runGatewayHttpPipeline } from '../pipeline/index.ts';
+import { createGatewayCtxFromHono, finalizeGatewayResponse } from '../shared/gateway-ctx.ts';
+import { readRequestBody, takeRequestBody } from '../shared/request-body.ts';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
 import { parseRerankRequest, type ParsedRerankRequest } from '@floway-dev/protocols/rerank';
 
-// The contract reports a malformed request by throwing; what the client is owed is a 400
-// carrying the reason. `JSON.parse`'s own wording names a byte offset in a body the client
-// already has, so the reason for that one is written here instead.
-const readRequest = (
-  sourceProtocol: RerankSourceProtocol,
-  bytes: Uint8Array,
-): { type: 'ok'; parsed: ParsedRerankRequest } | { type: 'invalid'; message: string } => {
-  let body: unknown;
+const apiError = (c: AuthedContext, message: string): Response =>
+  c.json({ error: { message, type: 'api_error' } }, 400);
+
+const parseJson = (bytes: Uint8Array): unknown => {
   try {
-    body = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   } catch {
-    return { type: 'invalid', message: 'Rerank request body must be valid JSON' };
-  }
-  try {
-    return { type: 'ok', parsed: parseRerankRequest(sourceProtocol, body) };
-  } catch (error) {
-    return { type: 'invalid', message: error instanceof Error ? error.message : String(error) };
+    throw new Error('Rerank request body must be valid JSON');
   }
 };
 
-export const rerank = (sourceProtocol: RerankSourceProtocol) => async (c: Context): Promise<Response> => {
-  const ingress = await readIngress(c);
-  const result = readRequest(sourceProtocol, ingress.body.bytes);
-  if (result.type === 'invalid') {
-    // A request the gateway could not read never reaches a pipeline: there is no model to
-    // resolve and no attempt to make, so there is nothing for a run to record.
-    const refused = openPrologue(c, ingress, { wantsStream: false });
-    refused.gateway.dump?.error('gateway');
-    return finalizeGatewayResponse(
-      refused.gateway,
-      Response.json({ error: { message: result.message, type: 'api_error' } }, { status: 400 }),
-    );
+export const rerank = (sourceProtocol: RerankSourceProtocol) => async (c: AuthedContext): Promise<Response> => {
+  const requestBody = await readRequestBody(c);
+  let parsedRequest: ParsedRerankRequest;
+  try {
+    parsedRequest = parseRerankRequest(sourceProtocol, parseJson(requestBody.bytes));
+  } catch (error) {
+    const ctx = createGatewayCtxFromHono(c, {
+      wantsStream: false,
+      requestBody: takeRequestBody(requestBody),
+      backgroundScheduler: backgroundSchedulerFromContext(c),
+    });
+    ctx.dump?.error('gateway');
+    return finalizeGatewayResponse(ctx, apiError(c, error instanceof Error ? error.message : String(error)));
   }
 
-  const { model, request } = result.parsed;
-  const prologue = openPrologue(c, ingress, { wantsStream: false, model });
-
-  return await serveThrough(
-    c,
-    prologue,
-    rerankServePipeline(request),
-    move({
-      'ingress.http.headers': prologue.headers,
-      'ingress.rerank.sourceProtocol': sourceProtocol,
-      'request.rerank.canonical': request,
-      'serve.model': model,
-    }) as never,
-    facts => ({ body: facts['response.http.jsonBody']!, contentType: 'application/json' }),
-  );
+  const { model, request } = parsedRequest;
+  const ctx = createGatewayCtxFromHono(c, {
+    wantsStream: false,
+    model,
+    requestBody: takeRequestBody(requestBody),
+    backgroundScheduler: backgroundSchedulerFromContext(c),
+  });
+  const inboundHeaders = inboundHeaderEntriesFromHono(c);
+  const input: RerankPipelineInput = {
+    'request.http': {
+      method: c.req.method,
+      url: buildDownstreamWireUrl(c.req.url),
+      headers: inboundHeaders,
+      body: request.raw,
+      protocol: sourceProtocol,
+    },
+    'request.inboundHeaders': inboundHeaders,
+    'request.model': model,
+    'request.payload': request,
+  };
+  return await runGatewayHttpPipeline(c, ctx, rerankPipeline(sourceProtocol), input);
 };

@@ -1,85 +1,277 @@
-// Assembly checks what types cannot, per trait, along the array — O(n) per trait, not
-// O(2ⁿ) over which stages took which path. Envoy validates terminal-filter position at
-// config load for the same reason and it works for the same reason.
-//
-// The entry contract is derived rather than declared: a need nobody provided joins it, and
-// a need an earlier stage **consumed** is an assembly error. The second is the load-bearing
-// one — a key an earlier stage consumed cannot be needed below it, so a translated request
-// cannot re-enter its own chain, and assembly says so rather than a runtime guard.
+import { PIPELINE_META } from './types.ts';
+import type {
+  AnyStage,
+  Ending,
+  NextFacts,
+  Pipeline,
+  RequestStage,
+  Stage,
+  UnboundOutcome,
+  ENDING_META,
+} from './types.ts';
 
-import type { Facts } from './facts.ts';
-import { walk } from './run.ts';
-import type { Pipeline, Stage } from './stage.ts';
+type EmptyServices = Record<never, never>;
+type EmptyFacts = Record<never, never>;
 
-export const compose = <Entry extends object, Exit extends object>(
+type StageNameOf<S> = S extends { readonly name: infer Name extends string } ? Name : string;
+
+type IsRequestStageOf<S> = S extends { readonly kind: 'request-stage' } ? true : false;
+
+type StageNeedsOf<S> = S extends Stage<infer Needs, any, any, any, any, any>
+  ? Needs
+  : S extends RequestStage<infer Needs, any, any, any>
+    ? Needs
+    : never;
+
+type StageProvidedOf<S> = S extends Stage<any, infer Provided, any, any, any, any>
+  ? Provided
+  : S extends RequestStage<any, infer Provided, any, any>
+    ? Provided
+    : never;
+
+type StageConsumedOf<S> = S extends Stage<any, any, any, any, infer Consumed, any>
+  ? Consumed
+  : S extends RequestStage<any, any, infer Consumed, any>
+    ? Consumed
+    : never;
+
+type StageServicesOf<S> = S extends Stage<any, any, any, any, any, infer Services>
+  ? Services
+  : S extends RequestStage<any, any, any, infer Services>
+    ? Services
+    : never;
+
+type StageInnerOutOf<S> = S extends Stage<any, any, infer InnerOut, any, any, any>
+  ? InnerOut
+  : UnboundOutcome;
+
+type StageOutOf<S> = S extends Stage<any, any, any, infer Out, any, any>
+  ? Out
+  : UnboundOutcome;
+
+type EndingMetaOf<E> = E extends { readonly [ENDING_META]?: infer Meta } ? Required<NonNullable<Meta>> : never;
+type EndingNeedsOf<E> = EndingMetaOf<E> extends { readonly needs: infer Needs extends object } ? Needs : never;
+type EndingOutOf<E> = EndingMetaOf<E> extends { readonly out: infer Out } ? Out : never;
+type EndingServicesOf<E> = EndingMetaOf<E> extends { readonly services: infer Services extends object } ? Services : never;
+
+type MissingKeys<Current extends object, Required extends object> = Exclude<keyof Required, keyof Current>;
+
+type RequirementError<
+  Label extends string,
+  Missing extends PropertyKey,
+> = {
+  readonly __pipeline_constraint__: `Missing required facts for ${Label}: ${Extract<Missing, string>}`;
+};
+
+type StageRequirementError<S, Current extends object> = RequirementError<
+  `stage "${StageNameOf<S>}"`,
+  MissingKeys<Current, StageNeedsOf<S>>
+>;
+
+type EndingRequirementError<E, Current extends object> = RequirementError<
+  `ending "${StageNameOf<E>}"`,
+  MissingKeys<Current, EndingNeedsOf<E>>
+>;
+
+type OutputRequirementError<
+  Label extends string,
+  Actual,
+  Expected,
+> = {
+  readonly __pipeline_outcome_constraint__: `Outcome from ${Label} (${Actual extends never ? 'never' : string}) does not extend expected inner outcome (${Expected extends never ? 'never' : string})`;
+};
+
+type FactTransition<
+  Current extends object,
+  Consumed extends PropertyKey,
+  Provided extends object,
+> = NextFacts<Current, Consumed, Provided>;
+
+type AdvanceFacts<Current extends object, S> =
+  FactTransition<Current, StageConsumedOf<S>, StageProvidedOf<S>>;
+
+type NextExpected<Expected, S> = IsRequestStageOf<S> extends true
+  ? Expected
+  : [Expected] extends [UnboundOutcome]
+      ? StageInnerOutOf<S>
+      : StageInnerOutOf<S>;
+
+type NextRoot<Root, Expected, S> = IsRequestStageOf<S> extends true
+  ? Root
+  : [Expected] extends [UnboundOutcome]
+      ? StageOutOf<S>
+      : Root;
+
+type StageOutcomeGuard<Expected, S> = IsRequestStageOf<S> extends true
+  ? unknown
+  : [Expected] extends [UnboundOutcome]
+      ? unknown
+      : StageOutOf<S> extends Expected
+        ? unknown
+        : OutputRequirementError<`stage "${StageNameOf<S>}"`, StageOutOf<S>, Expected>;
+
+type EndingOutcomeGuard<Expected, E> = [Expected] extends [UnboundOutcome]
+  ? unknown
+  : EndingOutOf<E> extends Expected
+    ? unknown
+    : OutputRequirementError<`ending "${StageNameOf<E>}"`, EndingOutOf<E>, Expected>;
+
+type ResultOut<Root, Expected, EndingOut> = [Expected] extends [UnboundOutcome] ? EndingOut : Root;
+
+type FragmentInitial<F> = F extends PipelineBuilder<infer Initial, any, any, any, any> ? Initial : never;
+type FragmentCurrent<F> = F extends PipelineBuilder<any, infer Current, any, any, any> ? Current : never;
+type FragmentExpected<F> = F extends PipelineBuilder<any, any, infer Expected, any, any> ? Expected : never;
+type FragmentRoot<F> = F extends PipelineBuilder<any, any, any, infer Root, any> ? Root : never;
+type FragmentServices<F> = F extends PipelineBuilder<any, any, any, any, infer Services> ? Services : never;
+
+type FragmentRemoved<F> = Exclude<keyof FragmentInitial<F>, keyof FragmentCurrent<F>>;
+
+type MergeFragmentFacts<Current extends object, F> =
+  Omit<Current, FragmentRemoved<F> | keyof FragmentCurrent<F>> & FragmentCurrent<F>;
+
+type MergeFragmentExpected<Expected, F> = [Expected] extends [UnboundOutcome]
+  ? FragmentExpected<F>
+  : [FragmentExpected<F>] extends [UnboundOutcome]
+      ? Expected
+      : FragmentRoot<F> extends Expected
+        ? FragmentExpected<F>
+        : OutputRequirementError<'fragment', FragmentRoot<F>, Expected>;
+
+type MergeFragmentRoot<Root, Expected, F> = [Expected] extends [UnboundOutcome]
+  ? FragmentRoot<F>
+  : Root;
+
+type FragmentRequirementError<F, Current extends object> = RequirementError<
+  'pipeline fragment',
+  MissingKeys<Current, FragmentInitial<F>>
+>;
+
+type StageArgument<Current extends object, Expected, S> = S & (
+  Current extends StageNeedsOf<S>
+    ? StageOutcomeGuard<Expected, S>
+    : StageRequirementError<S, Current>
+);
+
+type EndingArgument<Current extends object, Expected, E> = E & (
+  Current extends EndingNeedsOf<E>
+    ? EndingOutcomeGuard<Expected, E>
+    : EndingRequirementError<E, Current>
+);
+
+type FragmentOutcomeGuard<Expected, F> = [Expected] extends [UnboundOutcome]
+  ? unknown
+  : [FragmentExpected<F>] extends [UnboundOutcome]
+      ? unknown
+      : FragmentRoot<F> extends Expected
+        ? unknown
+        : OutputRequirementError<'fragment', FragmentRoot<F>, Expected>;
+
+type FragmentArgument<Current extends object, Expected, F> = F & (
+  Current extends FragmentInitial<F>
+    ? FragmentOutcomeGuard<Expected, F>
+    : FragmentRequirementError<F, Current>
+);
+
+const builderStages = new WeakMap<PipelineBuilder<any, any, any, any, any>, readonly AnyStage[]>();
+const builderNames = new WeakMap<PipelineBuilder<any, any, any, any, any>, string>();
+
+const finishPipeline = <
+  InitialFacts extends object,
+  CurrentFacts extends object,
+  ExpectedInnerOut,
+  RootOut,
+  Services extends object,
+  NextEnding,
+>(
+  builder: PipelineBuilder<InitialFacts, CurrentFacts, ExpectedInnerOut, RootOut, Services>,
   name: string,
-  stages: readonly Stage[],
-): Pipeline<Entry, Exit> => {
-  const have = new Set<string>();               // a stage below can read it
-  const consumedBy = new Map<string, string>(); // gone, and who took it
-  const entry = new Set<string>();              // therefore the caller must bring it
-  const neededAbove = new Set<string>();        // response keys the stages above declared
+  ending: NextEnding,
+): Pipeline<
+  InitialFacts,
+  ResultOut<RootOut, ExpectedInnerOut, EndingOutOf<NextEnding>>,
+  Services & EndingServicesOf<NextEnding>
+> => Object.freeze({
+  name,
+  stages: builderStages.get(builder)!,
+  ending: ending as Ending<any, ResultOut<RootOut, ExpectedInnerOut, EndingOutOf<NextEnding>>, any>,
+  [PIPELINE_META]: undefined,
+});
 
-  stages.forEach((stage, index) => {
-    const pass = stage.through ?? stage.into;
-    const terminal = pass === undefined;
-
-    if (stage.into !== undefined && index !== stages.length - 1) {
-      throw new Error(`compose(${name}): ${stage.name} declares 'into' but is not last`);
-    }
-    if (terminal && stage.return === undefined) {
-      throw new Error(`compose(${name}): ${stage.name} declares neither a way down nor a way to answer`);
-    }
-    // A stage that can only answer is where the array ends, whatever is written after it.
-    if (terminal && index !== stages.length - 1) {
-      throw new Error(`compose(${name}): ${stage.name} can only answer, so the stages after it never run`);
-    }
-    // A stage that may answer must cover what the stages above it declared needing, or
-    // short-circuiting leaves them without a fact they said they need.
-    if (stage.return !== undefined) {
-      const uncovered = [...neededAbove].filter(key => !stage.return!.provides.includes(key));
-      if (uncovered.length > 0) {
-        throw new Error(
-          `compose(${name}): ${stage.name} may answer here, but its short-circuit does not provide `
-          + `${uncovered.join(', ')}, which stages above it need`,
-        );
-      }
-    }
-    if (pass === undefined) return;
-
-    // The response direction flows the other way: what this stage provides on the way up
-    // satisfies the stages above it, so it clears their outstanding needs before this
-    // stage adds its own.
-    for (const key of pass.response.provides) neededAbove.delete(key);
-    for (const key of pass.request.needs) {
-      if (have.has(key)) continue;
-      const taker = consumedBy.get(key);
-      if (taker !== undefined) {
-        throw new Error(`compose(${name}): ${stage.name} needs ${key}, which ${taker} consumed above it`);
-      }
-      entry.add(key);
-    }
-    for (const key of pass.request.consumes) { have.delete(key); consumedBy.set(key, stage.name); }
-    for (const key of pass.request.provides) { have.add(key); consumedBy.delete(key); }
-    // The mirror of the request-direction error. A stage that takes a response key and
-    // does not hand it on leaves a stage above it needing something that cannot arrive.
-    for (const key of pass.response.consumes) {
-      if (pass.response.provides.includes(key) || !neededAbove.has(key)) continue;
-      throw new Error(`compose(${name}): ${stage.name} consumes ${key} on the way up, which a stage above it needs`);
-    }
-    for (const key of pass.response.needs) neededAbove.add(key);
-  });
-
-  // A pipeline has to be able to end. A last stage that only declares `through` must go
-  // down, and there is nothing below it, so the array is unsatisfiable however it runs.
-  const last = stages[stages.length - 1];
-  if (last !== undefined && last.return === undefined && last.into === undefined) {
-    throw new Error(`compose(${name}): ${last.name} is last but can neither answer nor hand off`);
+export class PipelineBuilder<
+  InitialFacts extends object,
+  CurrentFacts extends object,
+  ExpectedInnerOut,
+  RootOut,
+  Services extends object,
+> {
+  constructor(name: string, stages: readonly unknown[]) {
+    builderNames.set(this, name);
+    builderStages.set(this, Object.freeze([...stages]) as readonly AnyStage[]);
   }
 
-  return {
-    name,
-    entryNeeds: [...entry] as unknown as readonly (keyof Entry)[],
-    enter: async (facts, services, scope) => (await walk(name, stages, 0, facts as Facts, services, scope)) as unknown as Exit,
-  };
-};
+  use<NextStage>(
+    stage: StageArgument<CurrentFacts, ExpectedInnerOut, NextStage>,
+  ): PipelineBuilder<
+    InitialFacts,
+    AdvanceFacts<CurrentFacts, NextStage>,
+    NextExpected<ExpectedInnerOut, NextStage>,
+    NextRoot<RootOut, ExpectedInnerOut, NextStage>,
+    Services & StageServicesOf<NextStage>
+  > {
+    return new PipelineBuilder(builderNames.get(this) ?? '', [
+      ...builderStages.get(this)!,
+      stage,
+    ]);
+  }
+
+  useFragment<Fragment extends PipelineBuilder<any, any, any, any, any>>(
+    fragment: FragmentArgument<CurrentFacts, ExpectedInnerOut, Fragment>,
+  ): PipelineBuilder<
+    InitialFacts,
+    MergeFragmentFacts<CurrentFacts, Fragment>,
+    MergeFragmentExpected<ExpectedInnerOut, Fragment>,
+    MergeFragmentRoot<RootOut, ExpectedInnerOut, Fragment>,
+    Services & FragmentServices<Fragment>
+  > {
+    return new PipelineBuilder(builderNames.get(this) ?? '', [
+      ...builderStages.get(this)!,
+      ...builderStages.get(fragment)!,
+    ]);
+  }
+
+  end<NextEnding>(
+    ending: EndingArgument<CurrentFacts, ExpectedInnerOut, NextEnding>,
+  ): Pipeline<
+    InitialFacts,
+    ResultOut<RootOut, ExpectedInnerOut, EndingOutOf<NextEnding>>,
+    Services & EndingServicesOf<NextEnding>
+  > {
+    return finishPipeline(this, builderNames.get(this) ?? '', ending);
+  }
+}
+
+export const pipeline = <InitialFacts extends object = EmptyFacts>(
+  name: string,
+): PipelineBuilder<InitialFacts, InitialFacts, UnboundOutcome, UnboundOutcome, EmptyServices> =>
+  new PipelineBuilder(name, []);
+
+export const fragment = <InitialFacts extends object = EmptyFacts>():
+PipelineBuilder<InitialFacts, InitialFacts, UnboundOutcome, UnboundOutcome, EmptyServices> =>
+  new PipelineBuilder('', []);
+
+export const compose = <
+  InitialFacts extends object,
+  CurrentFacts extends object,
+  ExpectedInnerOut,
+  RootOut,
+  Services extends object,
+  NextEnding,
+>(
+  name: string,
+  builderOrFragment: PipelineBuilder<InitialFacts, CurrentFacts, ExpectedInnerOut, RootOut, Services>,
+  ending: EndingArgument<CurrentFacts, ExpectedInnerOut, NextEnding>,
+): Pipeline<
+  InitialFacts,
+  ResultOut<RootOut, ExpectedInnerOut, EndingOutOf<NextEnding>>,
+  Services & EndingServicesOf<NextEnding>
+> => finishPipeline(builderOrFragment, name, ending);

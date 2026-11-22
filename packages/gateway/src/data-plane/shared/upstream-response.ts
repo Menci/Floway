@@ -1,9 +1,4 @@
-import type { Context } from 'hono';
-import type { StatusCode } from 'hono/utils/http-status';
-
 import { ProviderModelsUnavailableError } from '@floway-dev/provider';
-
-export type HttpHead = Pick<Response, 'status' | 'headers'>;
 
 // Upstream response headers are propagated through a blocklist so vendor
 // traces, quota state, and future end-to-end metadata remain visible. Only
@@ -27,21 +22,6 @@ const BLOCKED_UPSTREAM_HEADERS: ReadonlySet<string> = new Set([
 
 export const isForwardableUpstreamHeader = (name: string): boolean =>
   !BLOCKED_UPSTREAM_HEADERS.has(name.toLowerCase());
-
-// Stage headers on Hono before a later c.json()/streamSSE() constructs the
-// response. Content type remains owned by that response constructor.
-export const forwardUpstreamHeaders = (c: Context, headers: Headers | undefined): void => {
-  if (!headers) return;
-  for (const [name, value] of headers) {
-    if (isForwardableUpstreamHeader(name)) c.header(name, value);
-  }
-};
-
-export const prepareSseResponse = (c: Context, http: HttpHead | undefined): void => {
-  if (http === undefined) return;
-  c.status(http.status as StatusCode);
-  forwardUpstreamHeaders(c, http.headers);
-};
 
 export const mergeForwardedUpstreamHeaders = (base: HeadersInit | undefined, upstream: Headers | undefined): Headers => {
   const merged = new Headers(base);

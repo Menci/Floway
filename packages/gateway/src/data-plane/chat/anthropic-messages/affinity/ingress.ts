@@ -1,6 +1,10 @@
-import { type AffinityCodec, type AffinityRequestAnalysis, type DecodedAffinityBlob, defineAffinityRequest, projectOptionalAffinityBlob } from '../../shared/affinity/index.ts';
+import {
+  defineRouteAffinityRequest,
+  projectOptionalRouteAffinityBlob,
+  type RouteAffinityRequestAnalysis,
+} from '../../pipeline/index.ts';
+import type { AffinityCodec, DecodedAffinityBlob } from '../../shared/affinity/index.ts';
 import type { AnthropicMessagesAssistantContentBlock, AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { withIndexesChanged, withKeysChanged } from '@floway-dev/protocols/common';
 
 interface AnthropicMessagesBlobLocation {
   readonly messageIndex: number;
@@ -12,7 +16,7 @@ interface AnthropicMessagesBlobLocation {
 export const analyzeAnthropicMessagesAffinity = async (
   payload: AnthropicMessagesPayload,
   codec: AffinityCodec,
-): Promise<AffinityRequestAnalysis<AnthropicMessagesPayload>> => {
+): Promise<RouteAffinityRequestAnalysis<AnthropicMessagesPayload>> => {
   const locations: AnthropicMessagesBlobLocation[] = [];
   for (const [messageIndex, message] of payload.messages.entries()) {
     if (message.role !== 'assistant' || !Array.isArray(message.content)) continue;
@@ -25,18 +29,18 @@ export const analyzeAnthropicMessagesAffinity = async (
     }
   }
 
-  return defineAffinityRequest([], candidate => {
-    const projections = locations.map(location => ({ location, projection: projectOptionalAffinityBlob(location.decoded, candidate) }));
+  return defineRouteAffinityRequest([], candidate => {
+    const projections = locations.map(location => ({ location, projection: projectOptionalRouteAffinityBlob(location.decoded, candidate) }));
     return {
       kind: 'accepted',
       degrades: projections.some(item => item.projection.kind === 'remove' && item.projection.degrades),
       preferred: projections.every(item => item.projection.preferred),
       materialize: () => {
+        const candidatePayload = structuredClone(payload);
         const byMessage = Map.groupBy(projections, item => item.location.messageIndex);
         const emptiedByAffinity = new Set<number>();
-        const rewritten = new Map<number, AnthropicMessagesPayload['messages'][number]>();
         for (const [messageIndex, messageProjections] of byMessage) {
-          const message = payload.messages[messageIndex] as { role: 'assistant'; content: AnthropicMessagesAssistantContentBlock[] };
+          const message = candidatePayload.messages[messageIndex] as { role: 'assistant'; content: AnthropicMessagesAssistantContentBlock[] };
           const replacements = new Map<number, AnthropicMessagesAssistantContentBlock | null>();
           for (const { location, projection } of messageProjections) {
             const block = message.content[location.blockIndex];
@@ -66,14 +70,14 @@ export const analyzeAnthropicMessagesAffinity = async (
               );
             }
           }
-          const content = withIndexesChanged(message.content, replacements);
-          if (content.length === 0) emptiedByAffinity.add(messageIndex);
-          rewritten.set(messageIndex, withKeysChanged(message, { content }) as AnthropicMessagesPayload['messages'][number]);
+          message.content = message.content.flatMap((block, blockIndex) => {
+            const replacement = replacements.get(blockIndex);
+            return replacement === undefined ? [block] : replacement === null ? [] : [replacement];
+          });
+          if (message.content.length === 0) emptiedByAffinity.add(messageIndex);
         }
-        const messages = payload.messages
-          .map((message, messageIndex) => rewritten.get(messageIndex) ?? message)
-          .filter((_message, messageIndex) => !emptiedByAffinity.has(messageIndex));
-        return withKeysChanged(payload, { messages });
+        candidatePayload.messages = candidatePayload.messages.filter((_message, messageIndex) => !emptiedByAffinity.has(messageIndex));
+        return candidatePayload;
       },
     };
   });

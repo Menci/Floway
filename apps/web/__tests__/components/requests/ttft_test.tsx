@@ -4,10 +4,9 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ApiKey } from '../../../src/api/types';
-import { RequestDetailPanel } from '../../../src/components/requests/detail';
 import { RequestListPanel } from '../../../src/components/requests/list';
 import { renderInApp } from '../../render';
-import type { DumpMetadata, DumpRecord } from '@floway-dev/dump/browser';
+import type { DumpMetadata } from '@floway-dev/gateway/browser';
 
 vi.mock('../../../src/components/ui/body-editor', () => ({
   default: ({ text, toolbarStart }: { text: string; toolbarStart?: ReactNode }) => (
@@ -46,11 +45,6 @@ const makeRecordMeta = (id: string, ttftMs: number | null): DumpMetadata => ({
   upstream: null,
 });
 
-const makeFullRecord = (id: string, ttftMs: number | null): DumpRecord => ({
-  meta: makeRecordMeta(id, ttftMs),
-  events: '',
-});
-
 describe('requests TTFT UI presentation', () => {
   it('renders TTFT in the request list for streamed records and omits it when null', () => {
     const recordWithTtft = makeRecordMeta('rec-streamed', 350);
@@ -77,34 +71,29 @@ describe('requests TTFT UI presentation', () => {
     expect(screen.getByText('350ms')).toBeTruthy();
     expect(screen.queryByText('0ms')).toBeNull();
   });
+});
 
-  it('renders TTFT in the request detail toolbar when present and omits it when null', () => {
-    const streamedRecord = makeFullRecord('detail-streamed', 420);
-    const { unmount } = renderInApp(
-      <RequestDetailPanel
-        record={streamedRecord}
-        recordId="detail-streamed"
+it('renders a live row as in flight and disables export selection', () => {
+  const live = { id: 'rec-live', startedAt: Date.now() - 5000, method: 'POST', path: '/v1/chat/completions', model: 'gpt-live', requestBytes: 42 };
+  renderInApp(
+    <MemoryRouter>
+      <RequestListPanel
+        apiKeys={[testApiKey]}
+        selectedKeyId={testApiKey.id}
+        onKeyChange={vi.fn()}
+        records={[{ ...live, live: true }]}
+        selectedRecordId={null}
+        onRecordChange={vi.fn()}
+        hasOlder={false}
+        onLoadOlder={vi.fn()}
+        addressOfRecord={id => `/requests/${id}`}
         error={null}
-        collected={null}
-        retainLastRecord={false}
-      />,
-    );
-
-    expect(screen.getByText('420ms')).toBeTruthy();
-    unmount();
-
-    const nonStreamedRecord = makeFullRecord('detail-nonstreamed', null);
-    renderInApp(
-      <RequestDetailPanel
-        record={nonStreamedRecord}
-        recordId="detail-nonstreamed"
-        error={null}
-        collected={null}
-        retainLastRecord={false}
-      />,
-    );
-
-    expect(screen.queryByText('420ms')).toBeNull();
-    expect(screen.queryByText('0ms')).toBeNull();
-  });
+        onDismissError={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText('In-flight request')).toBeTruthy();
+  expect(screen.getByText('gpt-live')).toBeTruthy();
+  expect(screen.getAllByText('-').length).toBeGreaterThanOrEqual(2);
+  expect((screen.getByRole('checkbox', { name: 'Select for export' }) as HTMLInputElement).disabled).toBe(true);
 });

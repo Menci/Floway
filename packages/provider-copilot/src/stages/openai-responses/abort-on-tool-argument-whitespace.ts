@@ -1,8 +1,6 @@
-import { checkWhitespaceOverflow } from '../../tool-argument-whitespace.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
+import { checkWhitespaceOverflow } from '../shared/whitespace-overflow.ts';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import type { ProviderChatResponse, ProviderChatServices } from '@floway-dev/provider';
 
 /**
  * Copilot has been observed to emit only whitespace (`\r`, `\n`, `\t`) inside
@@ -15,7 +13,7 @@ import type { ProviderChatResponse, ProviderChatServices } from '@floway-dev/pro
  * OpenAI Responses `error` event followed by a done frame, then end the stream.
  * The OpenAI Responses source layer surfaces `error` events as a stream failure.
  *
- * Lives at the Copilot provider boundary so other OpenAI-Responses-capable providers
+ * Lives in the Copilot provider stages so other OpenAI-Responses-capable providers
  * are not slowed by per-delta whitespace inspection.
  *
  * References:
@@ -34,40 +32,29 @@ const errorEvent = (): OpenAIResponsesStreamEventEx =>
     code: 'api_error',
   }) as OpenAIResponsesStreamEventEx;
 
-export const copilotOpenAIResponsesAbortToolWhitespace = defineStage<object, object, ProviderChatResponse<'openaiResponses'>, ProviderChatResponse<'openaiResponses'>, ProviderChatServices>({
-  name: 'copilotOpenAIResponsesAbortToolWhitespace',
-  through: { request: { needs: [], consumes: [], provides: [] }, response: { needs: ['response.provider.output'], consumes: ['response.provider.output'], provides: ['response.provider.output'] } },
-  execute: async (facts, next, use) => {
-    const back = await next(move({ ...facts }));
-    const output = back['response.provider.output'];
-    if (output === null || !('kind' in output) || output.kind !== 'stream') return move({ ...back });
-    return move({
-      ...back, 'response.provider.output': {
-        ...output, frames: use.recordProtocolFrames((async function* (): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
-          const whitespaceByIndex = new Map<number, number>();
+export const abortCopilotOpenAIResponsesToolArgumentWhitespace = async function* (
+  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
+): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
+  const whitespaceByIndex = new Map<number, number>();
 
-          for await (const frame of output.frames) {
-            if (frame.type !== 'event' || !isArgumentsDelta(frame.event)) {
-              yield frame;
-              continue;
-            }
+  for await (const frame of frames) {
+    if (frame.type !== 'event' || !isArgumentsDelta(frame.event)) {
+      yield frame;
+      continue;
+    }
 
-            const event = frame.event;
-            const current = whitespaceByIndex.get(event.output_index) ?? 0;
-            const { count, exceeded } = checkWhitespaceOverflow(event.delta, current);
-            whitespaceByIndex.set(event.output_index, count);
+    const event = frame.event;
+    const current = whitespaceByIndex.get(event.output_index) ?? 0;
+    const { count, exceeded } = checkWhitespaceOverflow(event.delta, current);
+    whitespaceByIndex.set(event.output_index, count);
 
-            if (exceeded) {
-              await use.log.warn('Copilot: infinite whitespace detected in OpenAI Responses function call arguments, aborting stream');
-              yield eventFrame(errorEvent());
-              yield doneFrame();
-              return;
-            }
+    if (exceeded) {
+      console.warn('Copilot: infinite whitespace detected in OpenAI Responses function call arguments, aborting stream');
+      yield eventFrame(errorEvent());
+      yield doneFrame();
+      return;
+    }
 
-            yield frame;
-          }
-        })()),
-      },
-    });
-  },
-});
+    yield frame;
+  }
+};

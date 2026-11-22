@@ -1,5 +1,3 @@
-import type { ResponsesFacts } from '../../chat-facts.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
 import { collectOpenAIResponsesTools, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesTool, type OpenAIResponsesToolChoice } from '@floway-dev/protocols/openai-responses';
 
 /**
@@ -16,61 +14,60 @@ const isImageGenerationTool = (tool: OpenAIResponsesTool): boolean => tool.type 
 const isImageGenerationToolChoice = (choice: OpenAIResponsesToolChoice | null | undefined): boolean =>
   typeof choice === 'object' && choice !== null && choice.type === 'image_generation';
 
-const withoutToolChoice = (payload: CanonicalOpenAIResponsesPayload): CanonicalOpenAIResponsesPayload => {
-  const { tool_choice: _choice, ...rest } = payload;
-  return rest;
-};
-
-export const stripImageGenerationFromPayload = (payload: CanonicalOpenAIResponsesPayload): CanonicalOpenAIResponsesPayload => {
+export const stripImageGenerationFromPayload = (payload: CanonicalOpenAIResponsesPayload): void => {
   let removedTool = false;
-  const filter = (tools: OpenAIResponsesTool[]): OpenAIResponsesTool[] => {
-    const filtered = tools.filter(tool => {
+
+  if (Array.isArray(payload.tools)) {
+    const tools = payload.tools.filter(tool => {
       const drop = isImageGenerationTool(tool);
       removedTool ||= drop;
       return !drop;
     });
-    return filtered.length === tools.length ? tools : filtered;
-  };
-  let rewritten = payload;
-  if (Array.isArray(payload.tools)) {
-    const tools = filter(payload.tools);
+
     if (tools.length === 0) {
-      const { tools: _tools, ...rest } = rewritten;
-      rewritten = rest;
-    } else if (tools !== payload.tools) rewritten = { ...rewritten, tools };
+      delete payload.tools;
+    } else {
+      payload.tools = tools;
+    }
   }
-  const input = payload.input.map(item => {
+
+  payload.input = payload.input.map(item => {
     if (item.type !== 'additional_tools' && item.type !== 'tool_search_output') return item;
-    const tools = filter(item.tools);
-    return tools === item.tools ? item : { ...item, tools };
+    const tools = item.tools.filter(tool => {
+      const drop = isImageGenerationTool(tool);
+      removedTool ||= drop;
+      return !drop;
+    });
+    return tools.length === item.tools.length ? item : { ...item, tools };
   });
-  if (input.some((item, index) => item !== payload.input[index])) rewritten = { ...rewritten, input };
-  const choice = rewritten.tool_choice;
-  if (isImageGenerationToolChoice(choice)) {
-    return collectOpenAIResponsesTools(rewritten).length === 0
-      ? withoutToolChoice(rewritten) : { ...rewritten, tool_choice: 'none' };
+
+  if (isImageGenerationToolChoice(payload.tool_choice)) {
+    if (collectOpenAIResponsesTools(payload).length === 0) delete payload.tool_choice;
+    else payload.tool_choice = 'none';
+    return;
   }
-  if (typeof choice === 'object' && choice !== null && choice.type === 'allowed_tools') {
-    const allowed = choice.tools.filter(tool => tool.type !== 'image_generation');
-    if (allowed.length === choice.tools.length) return rewritten;
-    return { ...rewritten, tool_choice: allowed.length === 0 && choice.mode === 'auto' ? 'none' : { ...choice, tools: allowed } };
+
+  if (typeof payload.tool_choice === 'object' && payload.tool_choice !== null && payload.tool_choice.type === 'allowed_tools') {
+    const allowed = payload.tool_choice.tools.filter(tool => tool.type !== 'image_generation');
+    if (allowed.length === payload.tool_choice.tools.length) return;
+    if (allowed.length === 0 && payload.tool_choice.mode === 'auto') payload.tool_choice = 'none';
+    else payload.tool_choice = { ...payload.tool_choice, tools: allowed };
+    return;
   }
-  // Filtering a required choice must not expose tools outside its declared subset.
-  if (removedTool && choice === 'required' && collectOpenAIResponsesTools(rewritten).length === 0) return withoutToolChoice(rewritten);
-  return rewritten;
+
+  // A forced `required` choice with no surviving tools would tell Copilot to
+  // invoke a tool that no longer exists; drop the choice along with the tools.
+  if (removedTool && payload.tool_choice === 'required' && collectOpenAIResponsesTools(payload).length === 0) {
+    delete payload.tool_choice;
+  }
 };
 
-export const copilotOpenAIResponsesStripImageGeneration = defineStage<ResponsesFacts, ResponsesFacts, object, object>({
-  name: 'copilotOpenAIResponsesStripImageGeneration',
-  through: {
-    request: { needs: ['request.provider.payload'], consumes: ['request.provider.payload'], provides: ['request.provider.payload'] },
-    response: { needs: [], consumes: [], provides: [] },
-  },
-  execute: async (facts, next) => {
-    let payload = facts['request.provider.payload'];
-
-    payload = stripImageGenerationFromPayload(payload);
-    return move({ ...await next(move({ ...facts, 'request.provider.payload': payload })) });
-
-  },
-});
+export const stripCopilotImageGeneration = (payload: CanonicalOpenAIResponsesPayload): CanonicalOpenAIResponsesPayload => {
+  const copy = {
+    ...payload,
+    input: [...payload.input],
+    ...(payload.tools === undefined || payload.tools === null ? {} : { tools: [...payload.tools] }),
+  } as CanonicalOpenAIResponsesPayload;
+  stripImageGenerationFromPayload(copy);
+  return copy;
+};

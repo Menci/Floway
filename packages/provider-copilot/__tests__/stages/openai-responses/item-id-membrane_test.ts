@@ -1,31 +1,9 @@
 import { expect, test } from 'vitest';
 
-import { unwrapCopilotItemId, wrapCopilotItemId } from '../../../src/opaque-item-id.ts';
-import { copilotOpenAIResponsesItemIdMembrane } from '../../../src/stages/openai-responses/item-id-membrane.ts';
+import { unwrapCopilotItemId, wrapCopilotItemId } from '../../../src/stages/openai-responses/item-id-carrier.ts';
+import { normalizeCopilotOpenAIResponsesCompactionResult, normalizeCopilotOpenAIResponsesFrames, restoreCopilotOpenAIResponsesInputItemIds } from '../../../src/stages/openai-responses/item-id-membrane.ts';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import { isOpenAIResponsesCompactionItem, openaiResponsesResultToEvents, type CanonicalOpenAIResponsesInputItem, type OpenAIResponsesOutputItemEx, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { applyProviderStage, type OpenAIResponsesProbe, type ProviderOpenAIResponsesResult } from '@floway-dev/test-utils';
-import { stubProviderModel } from '@floway-dev/test-utils';
-
-const invocation = (input: CanonicalOpenAIResponsesInputItem[] = []): OpenAIResponsesProbe => ({
-  payload: {
-    model: 'test-model',
-    input,
-    instructions: null,
-    temperature: 1,
-    top_p: null,
-    max_output_tokens: 32,
-    tools: null,
-    tool_choice: 'auto',
-    metadata: null,
-    stream: true,
-    store: false,
-    parallel_tool_calls: true,
-  },
-  headers: new Headers(),
-  model: stubProviderModel({ endpoints: { openaiResponses: {} } }),
-  action: 'generate',
-});
+import { isOpenAIResponsesCompactionItem, openaiResponsesResultToEvents, type CanonicalOpenAIResponsesInputItem, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesOutputItemEx, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 const response = (output: OpenAIResponsesOutputItemEx[]): OpenAIResponsesResultEx => ({
   id: 'resp_test',
@@ -38,27 +16,19 @@ const response = (output: OpenAIResponsesOutputItemEx[]): OpenAIResponsesResultE
   usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
 });
 
-const collect = async (result: ProviderOpenAIResponsesResult): Promise<ProtocolFrame<OpenAIResponsesStreamEventEx>[]> => {
-  if (result.action !== 'generate' || !result.ok) throw new Error('expected generate/ok result');
+const collect = async (result: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>): Promise<ProtocolFrame<OpenAIResponsesStreamEventEx>[]> => {
   const frames: ProtocolFrame<OpenAIResponsesStreamEventEx>[] = [];
-  for await (const frame of result.events) frames.push(frame);
+  for await (const frame of result) frames.push(frame);
   return frames;
 };
 
 const runStream = async (
   frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>> | ProtocolFrame<OpenAIResponsesStreamEventEx>[],
-  ctx = invocation(),
-): Promise<{ result: ProviderOpenAIResponsesResult; ctx: OpenAIResponsesProbe }> => {
+): Promise<AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>> => {
   const iterable = Symbol.asyncIterator in frames
     ? frames as AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>
     : (async function* () { yield* frames as ProtocolFrame<OpenAIResponsesStreamEventEx>[]; })();
-  const result = await applyProviderStage(copilotOpenAIResponsesItemIdMembrane, ctx, () => Promise.resolve({
-    action: 'generate' as const,
-    ok: true as const,
-    events: iterable,
-    modelKey: 'test-model',
-  }));
-  return { result, ctx };
+  return normalizeCopilotOpenAIResponsesFrames(iterable);
 };
 
 const outputItemEvent = (
@@ -82,7 +52,7 @@ const eventAt = <TType extends OpenAIResponsesStreamEventEx['type']>(
 
 test('normalizes queued output and reuses its public id when the item is added', async () => {
   const item: OpenAIResponsesOutputItemEx = { type: 'reasoning', id: 'rs_queued', summary: [], encrypted_content: 'queued state' };
-  const { result } = await runStream([
+  const result = await runStream([
     eventFrame({ type: 'response.queued', response: { ...response([item]), status: 'queued' } }),
     eventFrame(outputItemEvent('added', 0, item)),
     eventFrame(outputItemEvent('done', 0, item)),
@@ -124,9 +94,8 @@ test('normalizes each reasoning lifecycle observation with its own upstream id a
     yield doneFrame();
   })();
 
-  const { result } = await runStream(upstream);
-  if (result.action !== 'generate' || !result.ok) throw new Error('expected generate/ok result');
-  const iterator = result.events[Symbol.asyncIterator]();
+  const result = await runStream(upstream);
+  const iterator = result[Symbol.asyncIterator]();
   const first = await iterator.next();
   expect(first.done).toBe(false);
   if (first.value?.type !== 'event' || first.value.event.type !== 'response.output_item.added') {
@@ -178,7 +147,7 @@ test.each([
   }],
   ['compaction', { type: 'compaction', id: 'cmp_raw', encrypted_content: 'compaction state' }],
 ] as const)('normalizes carrier state on generic fast-path %s added frames', async (_type, fixture) => {
-  const { result } = await runStream(openaiResponsesResultToEvents(response([fixture as OpenAIResponsesOutputItemEx])));
+  const result = await runStream(openaiResponsesResultToEvents(response([fixture as OpenAIResponsesOutputItemEx])));
   const frames = await collect(result);
   const added = eventAt(frames, 'response.output_item.added').item;
   const done = eventAt(frames, 'response.output_item.done').item;
@@ -221,7 +190,7 @@ test.each([
 
 test('randomizes an uncarried Copilot item without exposing its raw id', async () => {
   const item: OpenAIResponsesOutputItemEx = { type: 'function_call', id: 'raw', call_id: 'call', name: 'f', arguments: '{}', status: 'completed' };
-  const { result } = await runStream([
+  const result = await runStream([
     eventFrame(outputItemEvent('added', 0, item)),
     eventFrame(outputItemEvent('done', 0, item)),
     eventFrame({ type: 'response.completed', response: response([item]) }),
@@ -256,7 +225,7 @@ test('preserves shell command events that carry no item id', async () => {
     { type: 'response.shell_call_command.delta', output_index: 0, command_index: 0, delta: 'ls -a ~/Desktop', obfuscation: 'padding' },
     { type: 'response.shell_call_command.done', output_index: 0, command_index: 0, command: 'ls -a ~/Desktop' },
   ];
-  const { result } = await runStream([
+  const result = await runStream([
     eventFrame(outputItemEvent('added', 0, addedItem)),
     ...commandEvents.map(event => eventFrame(event)),
     eventFrame(outputItemEvent('done', 0, doneItem)),
@@ -289,17 +258,10 @@ test('restores owned blob ids for Copilot input and leaves foreign items unchang
     { type: 'reasoning', id: 'rs_foreign', summary: [], encrypted_content: 'foreign state' },
     { type: 'message', id: 'msg_foreign', role: 'user', content: 'hello' },
   ];
-  const ctx = invocation(input);
-  let wireInput: CanonicalOpenAIResponsesInputItem[] | undefined;
-  await applyProviderStage(copilotOpenAIResponsesItemIdMembrane, ctx, () => {
-    wireInput = structuredClone(ctx.payload.input);
-    return Promise.resolve({
-      action: 'generate',
-      ok: true,
-      events: (async function* () { yield doneFrame(); })(),
-      modelKey: 'test-model',
-    });
-  });
+  const wireInput = restoreCopilotOpenAIResponsesInputItemIds({
+    model: 'test-model', input, instructions: null, temperature: 1, top_p: null, max_output_tokens: 32,
+    tools: null, tool_choice: 'auto', metadata: null, stream: true, store: false, parallel_tool_calls: true,
+  }).input;
 
   expect(wireInput).toEqual([
     { type: 'reasoning', id: 'rs_raw', summary: [], encrypted_content: 'reasoning state' },
@@ -321,20 +283,18 @@ test('restores owned blob ids for Copilot input and leaves foreign items unchang
 });
 
 test('rejects conflicting ids carried by one input item', async () => {
-  const ctx = invocation([{
-    type: 'agent_message',
-    id: 'amsg_public',
-    author: 'a',
-    recipient: 'b',
-    content: [
-      { type: 'encrypted_content', encrypted_content: wrapCopilotItemId('one', 'amsg_one') },
-      { type: 'encrypted_content', encrypted_content: wrapCopilotItemId('two', 'amsg_two') },
-    ],
-  }]);
-
-  await expect(applyProviderStage(copilotOpenAIResponsesItemIdMembrane, ctx, () => {
-    throw new Error('must not reach upstream');
-  })).rejects.toThrow();
+  expect(() => restoreCopilotOpenAIResponsesInputItemIds({
+    model: 'test-model',
+    input: [{
+      type: 'agent_message', id: 'amsg_public', author: 'a', recipient: 'b',
+      content: [
+        { type: 'encrypted_content', encrypted_content: wrapCopilotItemId('one', 'amsg_one') },
+        { type: 'encrypted_content', encrypted_content: wrapCopilotItemId('two', 'amsg_two') },
+      ],
+    }],
+    instructions: null, temperature: 1, top_p: null, max_output_tokens: 32,
+    tools: null, tool_choice: 'auto', metadata: null, stream: true, store: false, parallel_tool_calls: true,
+  } as CanonicalOpenAIResponsesPayload)).toThrow();
 });
 
 test('normalizes a generated compaction without touching retained compact messages', async () => {
@@ -343,16 +303,10 @@ test('normalizes a generated compaction without touching retained compact messag
     { type: 'message', id: 'msg_retained', status: 'completed', role: 'assistant', content: [] },
     { type, id: 'cmp_raw', encrypted_content: 'compact state' },
   ]);
-  const result = await applyProviderStage(copilotOpenAIResponsesItemIdMembrane, invocation(), () => Promise.resolve({
-    action: 'compact',
-    ok: true,
-    result: compactResult,
-    modelKey: 'test-model', http: { status: 200, headers: new Headers() },
-  }));
-  if (result.action !== 'compact' || !result.ok) throw new Error('expected compact/ok result');
+  const result = normalizeCopilotOpenAIResponsesCompactionResult(compactResult);
 
-  expect('id' in result.result.output[0] ? result.result.output[0].id : undefined).toBe('msg_retained');
-  const compaction = result.result.output[1];
+  expect('id' in result.output[0] ? result.output[0].id : undefined).toBe('msg_retained');
+  const compaction = result.output[1];
   if (!isOpenAIResponsesCompactionItem(compaction) || typeof compaction.encrypted_content !== 'string') throw new Error('expected compaction ciphertext');
   expect(compaction.type).toBe(type);
   expect(compaction.id).toMatch(/^cmp_[0-9a-f]{32}$/);
@@ -365,7 +319,7 @@ test('normalizes a generated compaction without touching retained compact messag
 
 test('fails closed on unknown output types before yielding a raw id', async () => {
   const unknown = { type: 'future_call', id: 'raw_future' } as unknown as OpenAIResponsesOutputItemEx;
-  const { result } = await runStream([
+  const result = await runStream([
     eventFrame(outputItemEvent('added', 0, unknown)),
     doneFrame(),
   ]);
@@ -374,7 +328,7 @@ test('fails closed on unknown output types before yielding a raw id', async () =
 });
 
 test('rejects an output index whose observed item type changes', async () => {
-  const { result } = await runStream([
+  const result = await runStream([
     eventFrame(outputItemEvent('added', 0, { type: 'message', id: 'msg_raw', status: 'in_progress', role: 'assistant', content: [] })),
     eventFrame(outputItemEvent('done', 0, { type: 'reasoning', id: 'rs_raw', summary: [] })),
   ]);
@@ -384,7 +338,7 @@ test('rejects an output index whose observed item type changes', async () => {
 
 test('rejects replay state without the upstream id that authenticates it', async () => {
   const item = { type: 'reasoning', summary: [], encrypted_content: 'opaque state' } as unknown as OpenAIResponsesOutputItemEx;
-  const { result } = await runStream([eventFrame(outputItemEvent('added', 0, item))]);
+  const result = await runStream([eventFrame(outputItemEvent('added', 0, item))]);
 
   await expect(collect(result)).rejects.toThrow();
 });
@@ -394,7 +348,7 @@ test('fails closed on unknown event envelopes that could hide an item id', async
     type: 'response.future',
     item: { type: 'message', id: 'raw_future' },
   } as unknown as OpenAIResponsesStreamEventEx;
-  const { result } = await runStream([eventFrame(future)]);
+  const result = await runStream([eventFrame(future)]);
 
   await expect(collect(result)).rejects.toThrow();
 });
@@ -407,7 +361,7 @@ test('rewrites an item id extension on an unknown scalar event', async () => {
     output_index: 0,
     delta: 'future',
   } as unknown as OpenAIResponsesStreamEventEx;
-  const { result } = await runStream([
+  const result = await runStream([
     eventFrame(outputItemEvent('added', 0, item)),
     eventFrame(future),
   ]);
@@ -421,7 +375,7 @@ test('rewrites an item id extension on an unknown scalar event', async () => {
 
 test('normalizes a failed response with an open item instead of suppressing the failure', async () => {
   const partial: OpenAIResponsesOutputItemEx = { type: 'message', id: 'msg_failed', status: 'in_progress', role: 'assistant', content: [] };
-  const { result } = await runStream([
+  const result = await runStream([
     eventFrame(outputItemEvent('added', 0, partial)),
     eventFrame({ type: 'response.failed', response: { ...response([partial]), status: 'failed' } }),
   ]);
@@ -434,7 +388,7 @@ test('normalizes a failed response with an open item instead of suppressing the 
 });
 
 test('rejects an id-bearing child event before its output item opens', async () => {
-  const { result } = await runStream([
+  const result = await runStream([
     eventFrame({
       type: 'response.output_text.delta',
       item_id: 'raw_message',

@@ -167,7 +167,7 @@ export const createCustomProvider = (record: UpstreamRecord): Provider => {
     disabledPublicModelIds: record.disabledPublicModelIds,
     modelPrefix: record.modelPrefix,
     modelsCache: record.modelsCache,
-    pipelines: createCustomPipelines(config),
+    pipelines: createCustomPipelines(record.id, config),
     instance,
   };
 };

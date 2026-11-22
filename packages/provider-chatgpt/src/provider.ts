@@ -1,14 +1,21 @@
 import { ensureChatGPTAccessToken, mintChatGPTAccessToken } from './access-token.ts';
 import { ChatGPTOAuthSessionTerminatedError } from './auth/oauth.ts';
-import type { ChatGPTCallEffects } from './backend.ts';
-import { assertChatGPTUpstreamRecord, type ChatGPTUpstreamConfig } from './config.ts';
+import { assertChatGPTUpstreamRecord } from './config.ts';
 import { CHATGPT_DEFAULT_FLAGS } from './defaults.ts';
+import { chatgptStateEffects } from './effects.ts';
 import { chatgptImageProviderModel, chatgptPlanSupportsImages, chatgptRawToProviderModel, fetchChatGPTCatalog } from './models.ts';
 import { createChatGPTPipelines } from './pipelines.ts';
-import { assertChatGPTUpstreamState, findChatGPTAccountIndex, persistChatGPTRefreshTokenRotation, persistChatGPTTerminalState } from './state.ts';
+import { assertChatGPTUpstreamState } from './state.ts';
 import { runChatGPTScheduledTask } from './usage-probe.ts';
-import { getProviderRepo, resolveEffectiveFlags, type ProviderInstance, type Provider, type UpstreamRecord } from '@floway-dev/provider';
+import {
+  resolveEffectiveFlags,
+  type Provider,
+  type ProviderInstance,
+  type UpstreamRecord,
+} from '@floway-dev/provider';
 
+// These are the Codex client headers our ChatGPT boundary understands. The
+// identity headers are projected into Codex metadata before dispatch.
 // https://github.com/openai/codex/blob/c607da9f371bb66a41cc772c6ddf1989d28137d3/codex-rs/codex-api/src/requests/headers.rs#L5-L12
 // https://github.com/openai/codex/blob/c607da9f371bb66a41cc772c6ddf1989d28137d3/codex-rs/codex-api/src/endpoint/responses.rs#L87-L96
 // https://github.com/openai/codex/blob/c607da9f371bb66a41cc772c6ddf1989d28137d3/codex-rs/core/src/responses_metadata.rs#L255-L270
@@ -28,75 +35,34 @@ const INBOUND_HEADER_ALLOWLIST = [
 export const createChatGPTProvider = (record: UpstreamRecord): Provider => {
   assertChatGPTUpstreamRecord(record);
   assertChatGPTUpstreamState(record.state);
-  const config: ChatGPTUpstreamConfig = record.config;
-  // Always operates on the first account in the pool. The schema carries an
-  // array so a future fan-out can pick a different active account per call
-  // without a wire migration.
-  const accountIdentity = config.accounts[0];
-
-  // Computed once per provider instance: only the upstream layer applies
-  // (no per-model override layer). Threaded into every ProviderModel emitted
-  // by getProvidedModels so stages can read the effective flag set
-  // without re-resolving.
+  const account = record.config.accounts[0];
+  const effects = chatgptStateEffects(record.id, account.chatgptAccountId);
   const enabledFlags = resolveEffectiveFlags([CHATGPT_DEFAULT_FLAGS, record.flagOverrides]);
-
-  // Locate the pool's active credential inside a state document. Throw rather
-  // than guess when it is missing — a row that has lost its credential by id
-  // has been hand-edited, and silently using the wrong refresh_token would be
-  // worse than failing loudly.
-  const locateActiveAccount = (raw: unknown) => {
-    assertChatGPTUpstreamState(raw);
-    const accountIndex = findChatGPTAccountIndex(raw, accountIdentity.chatgptAccountId);
-    if (accountIndex < 0) {
-      throw new Error(`ChatGPT upstream ${record.id} state has no credential for account ${accountIdentity.chatgptAccountId}`);
-    }
-    return { state: raw, accountIndex, account: raw.accounts[accountIndex]! };
-  };
-
-  // Re-read upstream state on every request rather than capturing the record's
-  // state at construction. Refresh-token rotation, terminal-state transitions,
-  // and operator re-imports must all be visible to the next in-flight call.
-  const readActiveAccount = async () => {
-    const fresh = await getProviderRepo().upstreams.getById(record.id);
-    if (!fresh) throw new Error(`ChatGPT upstream ${record.id} disappeared mid-request`);
-    return locateActiveAccount(fresh.state);
-  };
-
-  const effects: ChatGPTCallEffects = {
-    persistRefreshTokenRotation: newRefreshToken =>
-      persistChatGPTRefreshTokenRotation(record.id, accountIdentity.chatgptAccountId, newRefreshToken, { onMissing: 'throw' }),
-    persistTerminalState: (newState, message) =>
-      persistChatGPTTerminalState(record.id, accountIdentity.chatgptAccountId, newState, message, { onMissing: 'throw' }),
-  };
 
   const instance: ProviderInstance = {
     runScheduledTask: options => runChatGPTScheduledTask(record, options),
     getProvidedModels: async fetcher => {
-      // A model-list refresh is the first thing a brand-new ChatGPT upstream
-      // does, and it is the only place outside the data plane that mints an
-      // access token. If the refresh_token has been revoked upstream, the
-      // mint throws ChatGPTOAuthSessionTerminatedError; flip the row to
-      // `refresh_failed` so the dashboard stops claiming the credential is
-      // active, then rethrow so the caller's models-cache records the
-      // failure and surfaces it to the operator.
       let access;
       try {
-        access = await ensureChatGPTAccessToken(record.id, accountIdentity.chatgptAccountId, refreshToken =>
+        access = await ensureChatGPTAccessToken(record.id, account.chatgptAccountId, refreshToken =>
           mintChatGPTAccessToken(refreshToken, fetcher, effects.persistRefreshTokenRotation));
-      } catch (err) {
-        if (err instanceof ChatGPTOAuthSessionTerminatedError) {
-          await effects.persistTerminalState('refresh_failed', err.upstreamMessage);
+      } catch (error) {
+        if (error instanceof ChatGPTOAuthSessionTerminatedError) {
+          await effects.persistTerminalState('refresh_failed', error.upstreamMessage);
         }
-        throw err;
+        throw error;
       }
-      const raw = await fetchChatGPTCatalog({ accessToken: access.token, accountId: accountIdentity.chatgptAccountId, fetcher });
-      // Surface every model the upstream returns, including ones whose
-      // ChatGPT-side `visibility` is `hide` (e.g. codex-auto-review). The
-      // operator's gateway is its own surface — they can dispatch to those
-      // models even though the ChatGPT UI hides them — and the dashboard
-      // toggles them per-upstream when needed.
-      const models = raw.map(r => chatgptRawToProviderModel(r, enabledFlags));
-      if (chatgptPlanSupportsImages(access.planType ?? accountIdentity.planType ?? undefined)) models.push(chatgptImageProviderModel(enabledFlags));
+      const raw = await fetchChatGPTCatalog({
+        accessToken: access.token,
+        accountId: account.chatgptAccountId,
+        fetcher,
+      });
+      // Hidden catalog entries remain dispatchable through the gateway, so we
+      // expose every upstream model and let per-upstream flags control access.
+      const models = raw.map(model => chatgptRawToProviderModel(model, enabledFlags));
+      if (chatgptPlanSupportsImages(access.planType ?? account.planType ?? undefined)) {
+        models.push(chatgptImageProviderModel(enabledFlags));
+      }
       return models;
     },
   };
@@ -109,7 +75,11 @@ export const createChatGPTProvider = (record: UpstreamRecord): Provider => {
     disabledPublicModelIds: record.disabledPublicModelIds,
     modelPrefix: record.modelPrefix,
     modelsCache: record.modelsCache,
-    pipelines: createChatGPTPipelines({ upstreamId: record.id, fallbackPlanType: accountIdentity.planType ?? undefined, readAccount: async () => (await readActiveAccount()).account, effects }),
+    pipelines: createChatGPTPipelines({
+      upstreamId: record.id,
+      accountId: account.chatgptAccountId,
+      fallbackPlanType: account.planType ?? undefined,
+    }),
     instance,
   };
 };

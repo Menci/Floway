@@ -1,8 +1,6 @@
-import { checkWhitespaceOverflow } from '../../tool-argument-whitespace.ts';
-import { defineStage, move } from '@floway-dev/pipeline';
+import { checkWhitespaceOverflow } from '../shared/whitespace-overflow.ts';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import type { ProviderChatResponse, ProviderChatServices } from '@floway-dev/provider';
 
 /**
  * Copilot has been observed to emit only whitespace (`\r`, `\n`, `\t`) inside
@@ -22,7 +20,7 @@ import type { ProviderChatResponse, ProviderChatServices } from '@floway-dev/pro
  * across every consumer; the source layer converts the thrown error into the
  * downstream protocol's native error event.
  *
- * Lives at the Copilot provider boundary so other OpenAI-compatible providers
+ * Lives in the Copilot provider stages so other OpenAI-compatible providers
  * are not slowed by per-delta whitespace inspection.
  *
  * References:
@@ -50,26 +48,15 @@ const isWhitespaceExceeded = (
   return false;
 };
 
-export const copilotOpenAIChatCompletionsAbortToolWhitespace = defineStage<object, object, ProviderChatResponse<'openaiChatCompletions'>, ProviderChatResponse<'openaiChatCompletions'>, ProviderChatServices>({
-  name: 'copilotOpenAIChatCompletionsAbortToolWhitespace',
-  through: { request: { needs: [], consumes: [], provides: [] }, response: { needs: ['response.provider.output'], consumes: ['response.provider.output'], provides: ['response.provider.output'] } },
-  execute: async (facts, next, use) => {
-    const back = await next(move({ ...facts }));
-    const output = back['response.provider.output'];
-    if (output === null || !('kind' in output) || output.kind !== 'stream') return move({ ...back });
-    return move({
-      ...back, 'response.provider.output': {
-        ...output, frames: use.recordProtocolFrames((async function* (): AsyncGenerator<ProtocolFrame<OpenAIChatCompletionsStreamEvent>> {
-          const whitespaceByIndex = new Map<number, number>();
+export const abortCopilotOpenAIChatCompletionsToolArgumentWhitespace = async function* (
+  frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>,
+): AsyncGenerator<ProtocolFrame<OpenAIChatCompletionsStreamEvent>> {
+  const whitespaceByIndex = new Map<number, number>();
 
-          for await (const frame of output.frames) {
-            if (frame.type === 'event' && isWhitespaceExceeded(frame.event, whitespaceByIndex)) {
-              throw new Error('Copilot tool call arguments contained excessive consecutive whitespace, indicating a degenerate response.');
-            }
-            yield frame;
-          }
-        })()),
-      },
-    });
-  },
-});
+  for await (const frame of frames) {
+    if (frame.type === 'event' && isWhitespaceExceeded(frame.event, whitespaceByIndex)) {
+      throw new Error('Copilot tool call arguments contained excessive consecutive whitespace, indicating a degenerate response.');
+    }
+    yield frame;
+  }
+};

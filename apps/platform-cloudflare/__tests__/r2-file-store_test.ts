@@ -1,6 +1,12 @@
 import { expect, test } from 'vitest';
 
-import { R2FileStore, type R2BucketLike, type R2MultipartUploadLike, type R2UploadedPartLike } from '../src/r2-file-store.ts';
+import {
+  R2FileStore,
+  R2_PART_BYTES,
+  type R2BucketLike,
+  type R2MultipartUploadLike,
+  type R2UploadedPartLike,
+} from '../src/r2-file-store.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 class FakeR2Bucket implements R2BucketLike {
@@ -18,7 +24,10 @@ class FakeR2Bucket implements R2BucketLike {
       complete: async (_parts: R2UploadedPartLike[]) => {
         const bytes = new Uint8Array(this.parts.reduce((size, part) => size + part.byteLength, 0));
         let offset = 0;
-        for (const part of this.parts) { bytes.set(part, offset); offset += part.byteLength; }
+        for (const part of this.parts) {
+          bytes.set(part, offset);
+          offset += part.byteLength;
+        }
         this.store.set(key, bytes);
       },
       abort: async () => { this.aborted = true; },
@@ -56,52 +65,73 @@ test('R2FileStore deletes exact keys in one R2 batch', async () => {
   assertEquals(bucket.deleteCalls, [['drop/a', 'missing']]);
 });
 
-test('unknown-length streaming writes keep parts bounded and publish exact bytes at EOF', async () => {
+test('a streamed body below 5 MiB is published with one exact put at EOF', async () => {
   const bucket = new FakeR2Bucket();
   const store = new R2FileStore(bucket);
-  const size = 5 * 1024 * 1024;
-  let finish!: () => void;
-  const gate = new Promise<void>(resolve => { finish = resolve; });
-  let chunk = 0;
-  const source = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      if (chunk++ === 0) controller.enqueue(new Uint8Array(size + 3).fill(7));
-      else { await gate; controller.close(); }
-    },
-  }, { highWaterMark: 0 });
-  const writing = store.put('stream', source);
-  await expect.poll(() => bucket.parts.length).toBe(1);
-  expect(bucket.parts[0]?.byteLength).toBe(size);
-  expect(await store.get('stream')).toBeNull();
-  finish();
+  const source = new TransformStream<Uint8Array, Uint8Array>();
+  const writing = store.put('short', source.readable);
+  const writer = source.writable.getWriter();
+  await writer.write(new Uint8Array([1, 2]));
+  await expect(store.get('short')).resolves.toBeNull();
+  await writer.close();
   await writing;
-  expect(bucket.parts.map(part => part.byteLength)).toEqual([size, 3]);
-  const stored = (await store.get('stream'))!;
-  expect(stored.byteLength).toBe(size + 3);
-  expect(stored.every(byte => byte === 7)).toBe(true);
-  expect(bucket.aborted).toBe(false);
-});
-
-test.each([0, 3])('a short stream of %i bytes uses a complete single put', async size => {
-  const bucket = new FakeR2Bucket();
-  const store = new R2FileStore(bucket);
-  await store.put('short', new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(size)); controller.close(); } }));
-  expect(await store.get('short')).toEqual(new Uint8Array(size));
+  await expect(store.get('short')).resolves.toEqual(new Uint8Array([1, 2]));
   expect(bucket.parts).toEqual([]);
 });
 
-test('a failed streamed upload leaves the previous object and preserves the original error', async () => {
+test('a streamed body crossing 5 MiB uses bounded multipart parts and publishes exact bytes', async () => {
   const bucket = new FakeR2Bucket();
   const store = new R2FileStore(bucket);
-  await store.put('failed', new Uint8Array([9]));
-  const error = new Error('source interrupted');
-  let chunk = 0;
-  await expect(store.put('failed', new ReadableStream({
-    pull(controller) {
-      if (chunk++ === 0) controller.enqueue(new Uint8Array(5 * 1024 * 1024));
-      else controller.error(error);
+  const size = R2_PART_BYTES + 3;
+  const source = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(size).fill(7));
+      controller.close();
     },
-  }, { highWaterMark: 0 }))).rejects.toBe(error);
+  });
+
+  await store.put('large', source);
+  expect(bucket.parts.map(part => part.byteLength)).toEqual([R2_PART_BYTES, 3]);
+  const stored = await store.get('large');
+  expect(stored?.byteLength).toBe(size);
+  expect(stored?.every(byte => byte === 7)).toBe(true);
+  expect(bucket.aborted).toBe(false);
+});
+
+test('a multipart boundary split across source fragments still uploads one full part', async () => {
+  const bucket = new FakeR2Bucket();
+  const store = new R2FileStore(bucket);
+  const source = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(R2_PART_BYTES - 1).fill(1));
+      controller.enqueue(new Uint8Array(2).fill(2));
+      controller.close();
+    },
+  });
+
+  await store.put('split', source);
+  expect(bucket.parts.map(part => part.byteLength)).toEqual([R2_PART_BYTES, 1]);
+  const stored = await store.get('split');
+  expect(stored?.[R2_PART_BYTES - 2]).toBe(1);
+  expect(stored?.[R2_PART_BYTES - 1]).toBe(2);
+  expect(stored?.[R2_PART_BYTES]).toBe(2);
+  expect(stored?.byteLength).toBe(R2_PART_BYTES + 1);
+});
+
+test('a streamed failure aborts multipart upload and preserves the prior object', async () => {
+  const bucket = new FakeR2Bucket();
+  const store = new R2FileStore(bucket);
+  await store.put('large', new Uint8Array([9]));
+  const failure = new Error('source interrupted');
+  let pullCount = 0;
+  const source = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (pullCount++ === 0) controller.enqueue(new Uint8Array(R2_PART_BYTES));
+      else controller.error(failure);
+    },
+  }, { highWaterMark: 0 });
+
+  await expect(store.put('large', source)).rejects.toBe(failure);
   expect(bucket.aborted).toBe(true);
-  expect(await store.get('failed')).toEqual(new Uint8Array([9]));
+  await expect(store.get('large')).resolves.toEqual(new Uint8Array([9]));
 });

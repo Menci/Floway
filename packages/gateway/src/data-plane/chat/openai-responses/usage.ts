@@ -1,5 +1,4 @@
-import type { ChatBillableUsage } from '../shared/usage.ts';
-import { billableServiceTier, splitInclusiveInputTokens } from '@floway-dev/protocols/common';
+import { billableServiceTier, splitInclusiveInputTokens, type BillableUsage } from '@floway-dev/protocols/common';
 import { openaiResponsesResultFromStreamEvent, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 // service_tier reports the tier actually served and therefore selects the
@@ -9,7 +8,7 @@ import { openaiResponsesResultFromStreamEvent, type OpenAIResponsesResultEx, typ
 // body can be priced through the same helper.
 export const billableUsageFromOpenAIResponsesResult = (
   response: { readonly usage?: OpenAIResponsesResultEx['usage']; readonly service_tier?: OpenAIResponsesResultEx['service_tier'] },
-): ChatBillableUsage | null => {
+): BillableUsage | null => {
   const usage = response.usage;
   if (!usage) return null;
   const cacheWrite = usage.input_tokens_details?.cache_write_tokens ?? 0;
@@ -20,17 +19,17 @@ export const billableUsageFromOpenAIResponsesResult = (
   );
   const tier = billableServiceTier(response.service_tier);
   return {
-    ...(usage.input_tokens === undefined ? {} : { input }),
+    input,
     cacheRead,
     cacheWrite,
     // OpenAI Responses has no cache-write TTL split; every write bills at one rate.
     cacheWrite1h: 0,
-    ...(usage.output_tokens === undefined ? {} : { output: usage.output_tokens }),
+    output: usage.output_tokens,
     ...(tier !== null ? { tier } : {}),
   };
 };
 
-export const billableUsageFromOpenAIResponsesEvent = (event: OpenAIResponsesStreamEventEx): ChatBillableUsage | null => {
+export const billableUsageFromOpenAIResponsesEvent = (event: OpenAIResponsesStreamEventEx): BillableUsage | null => {
   const response = openaiResponsesResultFromStreamEvent(event);
   return response === null ? null : billableUsageFromOpenAIResponsesResult(response);
 };
