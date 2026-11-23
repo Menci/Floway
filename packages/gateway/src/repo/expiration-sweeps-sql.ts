@@ -16,25 +16,10 @@ interface BackfillRow {
   key_id: string;
 }
 
-interface DumpBackfillRow extends BackfillRow {
-  id: string;
-  artifact_key: string;
-}
+type CleanupBackfillSource = 'responses_items' | 'responses_snapshots';
 
-interface DumpFileOwner {
-  fileKey: string;
-  ownerKind: 'dump-artifact';
-}
-
-const CLEANUP_BACKFILL_SOURCES = {
-  dump_records: { domain: 'dumps', keyColumn: 'key_id' },
-  responses_items: { domain: 'responses', keyColumn: 'api_key_id' },
-  responses_snapshots: { domain: 'responses', keyColumn: 'api_key_id' },
-} as const satisfies Record<string, { domain: ExpirationDomain; keyColumn: string }>;
-
-type CleanupBackfillSource = keyof typeof CLEANUP_BACKFILL_SOURCES;
-
-const isCleanupBackfillSource = (source: string): source is CleanupBackfillSource => source in CLEANUP_BACKFILL_SOURCES;
+const isCleanupBackfillSource = (source: string): source is CleanupBackfillSource =>
+  source === 'responses_items' || source === 'responses_snapshots';
 
 export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
   constructor(private readonly db: SqlDatabase) {}
@@ -55,23 +40,19 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
   }
 
   private async backfillCleanupSource(source: CleanupBackfillSource, cursor: number, limit: number): Promise<number> {
-    const config = CLEANUP_BACKFILL_SOURCES[source];
-    const dumpColumns = source === 'dump_records'
-      ? ', id, artifact_key'
-      : '';
     const { results } = await this.db
       .prepare(
-        `SELECT rowid, ${config.keyColumn} AS key_id${dumpColumns}
+        `SELECT rowid, api_key_id AS key_id
          FROM ${source} WHERE rowid > ? ORDER BY rowid LIMIT ?`,
       )
       .bind(cursor, limit)
-      .all<DumpBackfillRow>();
+      .all<BackfillRow>();
     if (results.length > 0) {
       const keyIds = [...new Set(results.map(row => row.key_id))];
       await this.db
         .prepare(
           `INSERT INTO expiration_sweeps (domain, key_id, due_at)
-           SELECT ?, value, 0 FROM json_each(?)
+           SELECT 'responses', value, 0 FROM json_each(?)
            WHERE true
            ON CONFLICT (domain, key_id) DO UPDATE SET
              due_at = 0,
@@ -79,9 +60,8 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
            WHERE expiration_sweeps.claim_token IS NOT NULL
               OR expiration_sweeps.due_at > 0`,
         )
-        .bind(config.domain, JSON.stringify(keyIds))
+        .bind(JSON.stringify(keyIds))
         .run();
-      if (source === 'dump_records') await this.registerDumpFiles(results);
     }
     const complete = results.length < limit;
     const nextRowId = results.at(-1)?.rowid ?? cursor;
@@ -94,31 +74,6 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
       .bind(nextRowId, complete ? 1 : 0, source)
       .run();
     return results.length;
-  }
-
-  private async registerDumpFiles(rows: readonly DumpBackfillRow[]): Promise<void> {
-    const files: DumpFileOwner[] = rows.map(row => ({
-      fileKey: row.artifact_key,
-      ownerKind: 'dump-artifact',
-    }));
-    if (files.length === 0) return;
-    await this.db
-      .prepare(
-        `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
-         SELECT
-           json_extract(value, '$.fileKey'),
-           json_extract(value, '$.ownerKind'),
-           json_array(records.key_id, records.id),
-           'owned',
-           NULL
-         FROM json_each(?) AS incoming
-         JOIN dump_records AS records
-           ON records.artifact_key = json_extract(incoming.value, '$.fileKey')
-         WHERE json_extract(incoming.value, '$.ownerKind') = 'dump-artifact'
-         ON CONFLICT (file_key) DO NOTHING`,
-      )
-      .bind(JSON.stringify(files))
-      .run();
   }
 
   async schedule(domain: ExpirationDomain, keyId: string, dueAt: number): Promise<void> {

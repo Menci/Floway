@@ -1,71 +1,71 @@
-export class StreamOwnershipError extends Error {
-  readonly streamId: number;
+export class InvalidFactValueError extends TypeError {
+  constructor(readonly path: string, detail: string) {
+    super(`Invalid pipeline data at ${path}: ${detail}`);
+    this.name = 'InvalidFactValueError';
+  }
+}
 
-  constructor(streamId: number, operation: string) {
-    super(`Stream #${streamId} handle ownership was already transferred; cannot call ${operation}`);
+export type DeclarationDirection = 'entry' | 'down' | 'up';
+
+export class DeclarationViolationError extends Error {
+  constructor(readonly stage: string, readonly direction: DeclarationDirection, readonly detail: string) {
+    super(`Stage "${stage}" ${direction}: ${detail}`);
+    this.name = 'DeclarationViolationError';
+  }
+}
+
+export class StreamOwnershipError extends Error {
+  constructor(readonly label: string, operation: string) {
+    super(`Stream "${label}" is not owned by the caller of ${operation}`);
     this.name = 'StreamOwnershipError';
-    this.streamId = streamId;
+  }
+}
+
+export class DeferredOwnershipError extends Error {
+  constructor(readonly deferredName: string, readonly path: string) {
+    super(`Deferred "${deferredName}" at ${path} belongs to another run`);
+    this.name = 'DeferredOwnershipError';
   }
 }
 
 export class DuplicateStreamCloseError extends Error {
-  readonly streamId: number;
-
-  constructor(streamId: number, state: string) {
-    super(`Stream #${streamId} cannot be closed explicitly while already ${state}`);
+  constructor(readonly label: string) {
+    super(`Stream "${label}" has already ended or is ending`);
     this.name = 'DuplicateStreamCloseError';
-    this.streamId = streamId;
   }
 }
 
 export class ConcurrentStreamReadError extends Error {
-  readonly streamId: number;
-
-  constructor(streamId: number) {
-    super(`Stream #${streamId} does not permit concurrent iterator.next() reads`);
+  constructor(readonly label: string) {
+    super(`Stream "${label}" does not permit concurrent iterator.next() reads`);
     this.name = 'ConcurrentStreamReadError';
-    this.streamId = streamId;
   }
 }
 
 export class StreamLeakError extends Error {
-  readonly stageName: string;
-  readonly leakedStreamIds: readonly number[];
-
-  constructor(stageName: string, leakedStreamIds: readonly number[]) {
-    super(`Stage "${stageName}" exited without closing or exporting stream(s): ${leakedStreamIds.map(id => `#${id}`).join(', ')}`);
+  constructor(readonly stageName: string, readonly labels: readonly string[]) {
+    super(`Stage "${stageName}" exited without closing or exporting stream(s): ${labels.join(', ')}`);
     this.name = 'StreamLeakError';
-    this.stageName = stageName;
-    this.leakedStreamIds = leakedStreamIds;
   }
 }
 
 export class StageScopeClosedError extends Error {
-  readonly stageName: string;
-
-  constructor(stageName: string, operation: string) {
-    super(`Stage "${stageName}" scope is already closed; cannot call ${operation}`);
+  constructor(readonly stageName: string, operation: string) {
+    super(`Stage "${stageName}" scope does not admit ${operation}`);
     this.name = 'StageScopeClosedError';
-    this.stageName = stageName;
   }
 }
 
-export class InvalidFactValueError extends TypeError {
-  readonly path: string;
-
-  constructor(path: string, detail: string) {
-    super(`Invalid pipeline data at ${path}: ${detail}`);
-    this.name = 'InvalidFactValueError';
-    this.path = path;
+export class UnsettledDeferredError extends Error {
+  constructor(readonly deferredName: string) {
+    super(`Deferred "${deferredName}" was pending when its owner ended`);
+    this.name = 'UnsettledDeferredError';
   }
 }
 
-export class SecretLeakError extends Error {
-  readonly path: string;
-
-  constructor(path: string) {
-    super(`Raw secret plaintext leaked into unredacted dump value at ${path}`);
-    this.name = 'SecretLeakError';
-    this.path = path;
+export class FinalizationTimeoutError extends Error {
+  constructor(readonly timeoutMs: number) {
+    super(`Pipeline finalization exceeded ${timeoutMs} ms`);
+    this.name = 'FinalizationTimeoutError';
   }
 }

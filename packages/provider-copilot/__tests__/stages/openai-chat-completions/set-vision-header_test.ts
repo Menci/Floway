@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { copilotOpenAIChatCompletionsHasImage } from '../../../src/stages/openai-chat-completions/set-vision-header.ts';
+import { openAIChatCompletionsStages } from '../../../src/stages/openai-chat-completions/index.ts';
+import { inspectRequestStage } from '../../pipeline-fixture.ts';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -18,5 +19,5 @@ test('OpenAI Chat Completions vision header set when an image_url content part i
     ],
   };
 
-  assertEquals(copilotOpenAIChatCompletionsHasImage(payload), true);
+  assertEquals((await inspectRequestStage(openAIChatCompletionsStages, 'set-vision-header', payload)).headers.get('copilot-vision-request'), 'true');
 });

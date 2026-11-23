@@ -1,39 +1,55 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
-import { stubResponsesProviderPipeline } from './provider-pipeline.ts';
-import { openaiResponsesGeneratePipeline } from '../../../../src/data-plane/chat/openai-responses/serve.ts';
-import { initRepo } from '../../../../src/repo/index.ts';
-import { InMemoryRepo } from '../../../repo/memory.ts';
-import { mockChatPipelineServices, stubRouteCandidate } from '../../../test-utils/chat-pipeline.ts';
-import { runPipeline } from '@floway-dev/pipeline';
-import { doneFrame, eventFrame } from '@floway-dev/protocols/common';
+import { http, providerResponses, responsesFixture, upstream } from './fixture.ts';
+import { syntheticEventsFromResult } from '../../../../src/data-plane/chat/openai-responses/items/output.ts';
+import { readHttpBytes } from '../../../../src/data-plane/pipeline/non-chat.ts';
+import type { StageEnv } from '@floway-dev/pipeline';
+import type { ProviderResponsesInput } from '@floway-dev/provider';
 
-const result: import('@floway-dev/protocols/openai-responses').OpenAIResponsesResultEx = { id: 'r', object: 'response', model: 'wire', status: 'completed', output: [], error: null, incomplete_details: null, usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } };
-
-test('serve selects a Responses-capable candidate and renders a non-streaming response', async () => {
-  initRepo(new InMemoryRepo());
-  let calls = 0;
-  const provider = stubResponsesProviderPipeline('provider.responses', async (_facts, env) => {
-    calls += 1;
-    return { action: 'generate', ok: true, modelKey: 'wire', events: env.createStream({ async *iterate() { yield eventFrame({ type: 'response.completed', sequence_number: 0, response: result }); yield doneFrame(); } }), http: { status: 200, statusText: 'OK', headers: [], timing: { startedAtMs: 1, headersAtMs: 2 } } };
+test('generate filters out candidates whose endpoints do not satisfy the Responses preference', async () => {
+  const respond = vi.fn(() => { throw new Error('Unexpected provider call'); });
+  const source = upstream('unsupported', { openaiResponses: providerResponses(respond) });
+  const fixture = responsesFixture([{ ...source, candidate: { ...source.candidate, endpoints: { openaiCompletions: {} } } }]);
+  const handle = fixture.request({ model: 'wrong-endpoint-model', input: 'hello' });
+  const { 'response.http': response } = await handle.result;
+  expect(response.status).toBe(400);
+  expect(JSON.parse((await readHttpBytes(response.body)).utf8())).toMatchObject({
+    error: { type: 'invalid_request_error', message: 'Model wrong-endpoint-model does not support the /responses endpoint.' },
   });
-  const capable = stubRouteCandidate({ modelId: 'public', upstreamModelId: 'wire', endpoints: { openaiResponses: {} } });
-  const { services } = mockChatPipelineServices({ ctxOverrides: { wantsStream: false }, entries: [{ candidate: capable, pipelines: { openaiResponses: provider } }] });
-  const outcome = await runPipeline(openaiResponsesGeneratePipeline, {
-    'request.http': { method: 'POST', url: 'https://gateway.test/v1/responses', headers: [], body: { kind: 'json', value: {} } },
-    'request.inboundHeaders': [], 'request.payload': { model: 'public', input: [] }, 'request.action': 'generate', 'request.wantsStream': false,
-  }, { services });
-  expect(outcome.status).toBe(200);
-  expect(calls).toBe(1);
+  expect(respond).toHaveBeenCalledTimes(0);
+  expect(await handle.done).toEqual({ ok: true });
 });
 
-test('serve renders an unknown model as an OpenAI 404 without calling a provider', async () => {
-  initRepo(new InMemoryRepo());
-  const { services } = mockChatPipelineServices({ sawModel: false, entries: [] });
-  const outcome = await runPipeline(openaiResponsesGeneratePipeline, {
-    'request.http': { method: 'POST', url: 'https://gateway.test/v1/responses', headers: [], body: { kind: 'json', value: {} } },
-    'request.inboundHeaders': [], 'request.payload': { model: 'missing', input: [] }, 'request.action': 'generate', 'request.wantsStream': false,
-  }, { services });
-  expect(outcome.status).toBe(404);
-  expect(JSON.parse(new TextDecoder().decode(outcome.body as Uint8Array))).toMatchObject({ error: { type: 'invalid_request_error' } });
+test('alias resolution passes the target model and overlays rules onto the native Responses payload', async () => {
+  const respond = vi.fn((_facts: ProviderResponsesInput, env: StageEnv) => ({
+    ...http(),
+    'response.modelKey': 'gpt-5.4',
+    'response.result': undefined,
+    'response.events': env.createStream({
+      label: 'alias output',
+      iterate: () => syntheticEventsFromResult({
+        id: 'response', object: 'response', model: 'gpt-5.4', output: [], status: 'completed', error: null, incomplete_details: null,
+      }),
+    }),
+  }));
+  const source = upstream('responses', { openaiResponses: providerResponses(respond) });
+  const fixture = responsesFixture([{
+    ...source,
+    candidate: {
+      ...source.candidate, modelId: 'gpt-5.4', upstreamModelId: 'gpt-5.4',
+      providerModel: { ...source.candidate.providerModel, id: 'gpt-5.4', upstreamModelId: 'gpt-5.4' },
+      rules: { reasoning: { effort: 'high', summary: 'detailed' }, verbosity: 'medium', serviceTier: 'priority' },
+    },
+  }]);
+  const handle = fixture.request({ model: 'gpt-fast', input: 'hello' });
+  const response = (await handle.result)['response.http'];
+  expect(response.status).toBe(200);
+  expect(fixture.requestedModels).toEqual(['gpt-fast']);
+  const request = respond.mock.calls[0]?.[0];
+  expect(request?.['provider.model'].id).toBe('gpt-5.4');
+  expect(request?.['request.payload']).toMatchObject({
+    reasoning: { effort: 'high', summary: 'detailed' }, text: { verbosity: 'medium' }, service_tier: 'priority',
+  });
+  expect(request?.['request.payload']).not.toHaveProperty('model');
+  expect(await handle.done).toEqual({ ok: true });
 });

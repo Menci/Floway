@@ -1,18 +1,24 @@
 import { isEqual } from 'es-toolkit';
 
+import { isUpstreamTransportError } from '../../../../../dial/transport-error.ts';
 import { sleep } from '../../../../../shared/sleep.ts';
-import { imageEditSubPipeline, imageGenerationSubPipeline } from '../../../../openai-images/subrun.ts';
-import { routeCandidateModelIdentity, routeCandidatePerformanceContext } from '../../../../pipeline/failover.ts';
+import type { AnswerFacts } from '../../../../pipeline/answer.ts';
+import { jsonHttpResponse, type HttpDelivery, type HttpDeliveryFacts } from '../../../../pipeline/edge-http.ts';
+import type { GatewayHttpFacts } from '../../../../pipeline/host.ts';
+import { httpSucceeded, measured, readHttpBytes } from '../../../../pipeline/non-chat.ts';
+import { billableCall, emptyUsageFacts, mergeBillableCalls, observeIdentity, scalarUsageFacts, type UsageFacts, usageResponseKeys } from '../../../../pipeline/observe-usage.ts';
+import { failedRender, renderedNow, type RenderFacts, type RenderOutcome } from '../../../../pipeline/render.ts';
+import type { GatewayServices, RouteCandidate } from '../../../../pipeline/services.ts';
+import { priceUsage, writeSettlement } from '../../../../pipeline/settlement.ts';
 import { appendFailedUpstreams } from '../../../../shared/failed-upstreams.ts';
-import type { AttemptState } from '../../../../shared/gateway-ctx.ts';
-import { recordPerformance } from '../../../../shared/telemetry/performance.ts';
-import { recordTokenUsage, tokenUsageFromOpenAIImagesBody } from '../../../../shared/telemetry/usage.ts';
-import type { ChatPipelineServices } from '../../../pipeline/index.ts';
+import { tokenUsageFromOpenAIImagesBody, tokenUsageMeasurement } from '../../../../shared/telemetry/usage.ts';
 import { createExternalImageFetcher, type ExternalImageFetchResult } from '../../../shared/external-image-fetcher.ts';
 import type { ServerToolHistoryExpansion, ServerToolLifecycleEvent, ServerToolOutputItem, ServerToolRegistration, ServerToolSlotResult } from '../server-tool-shim.ts';
-import type { StageEnv } from '@floway-dev/pipeline';
+import type { HttpResponseFacts } from '@floway-dev/http';
+import { Bytes, compose, type Deferred, defineEnding, defineStage, type DynamicTarget, link, type ManagedStream, snapshotError, type StageEnv } from '@floway-dev/pipeline';
 import { dimensionsFromBytes, getImageProcessor } from '@floway-dev/platform';
 import { decodeForgivingBase64, encodeHex, isImageMediaType, isJsonObject, mediaTypeEssence, parseSSEStream } from '@floway-dev/protocols/common';
+import type { OpenAIImagesGenerationsPayload } from '@floway-dev/protocols/openai-images';
 import {
   collectOpenAIResponsesToolEntries,
   createRandomOpenAIResponsesItemId,
@@ -24,8 +30,7 @@ import {
   type OpenAIResponsesOutputImageGenerationCall,
   type OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
-import { asyncIterableToReadableStream, headersFromEntries, hasEnabledFlag, readManagedBytes } from '@floway-dev/provider';
-import type { HttpOutcome, ImageEditPartSource, ImageEditsPipelineRequest, RouteCandidate } from '@floway-dev/provider';
+import type { OpenAIImagesEditsRequest, ProviderHttpOutput, ProviderInput, TelemetryModelIdentity } from '@floway-dev/provider';
 
 export const SHIM_TOOL_NAME = 'image_generation';
 
@@ -101,10 +106,8 @@ export const isHostedImageGenerationTool = (tool: OpenAIResponsesTool): tool is 
 export const recognizeImageGenerationTool = (raw: OpenAIResponsesTool): OpenAIResponsesImageGenerationTool | undefined =>
   isHostedImageGenerationTool(raw) ? raw : undefined;
 
-// A base64-data-URL or bare-base64 image source bound for an edit call.
-// Bytes are held in a concrete ArrayBuffer so they can be wrapped in a Blob.
 interface ImageSource {
-  bytes: ArrayBuffer;
+  bytes: Bytes;
   mimeType: string;
 }
 
@@ -132,7 +135,7 @@ const prepareEditSources = async (sources: readonly ImageSource[]): Promise<read
 
     let keyPromise = keyBySource.get(source);
     if (keyPromise === undefined) {
-      keyPromise = crypto.subtle.digest('SHA-256', source.bytes).then(buffer => {
+      keyPromise = crypto.subtle.digest('SHA-256', source.bytes.toUint8Array() as Uint8Array<ArrayBuffer>).then(buffer => {
         const digest = encodeHex(new Uint8Array(buffer));
         return `${source.mimeType}\u0000${digest}`;
       });
@@ -146,20 +149,15 @@ const prepareEditSources = async (sources: readonly ImageSource[]): Promise<read
       // preprocessing, while the standalone edits endpoint accepts only
       // PNG/JPEG/WebP. Re-encode locally to preserve the hosted-tool behavior.
       // https://github.com/openai/openai-node/blob/ec2f57fd0d66e94782656b986d7b3eb03225369c/src/resources/images.ts#L560-L572
-      prepared = getImageProcessor().compressToWebp(new Uint8Array(source.bytes), null).then(encoded => {
-        const bytes = encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength) as ArrayBuffer;
-        return { bytes, mimeType: 'image/webp' } satisfies PreparedImageSource;
-      });
+      prepared = getImageProcessor().compressToWebp(source.bytes.toUint8Array(), null)
+        .then(encoded => ({ bytes: Bytes.adopt(encoded), mimeType: 'image/webp' } satisfies PreparedImageSource));
       preparedByContent.set(key, prepared);
     }
     return await prepared;
   }));
 };
 
-const base64ToArrayBuffer = (b64: string): ArrayBuffer => {
-  const bytes = decodeForgivingBase64(b64);
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-};
+const base64ToImageBytes = (b64: string): Bytes => Bytes.adopt(decodeForgivingBase64(b64));
 
 // Parse a `data:<mime>;base64,<payload>` URL or a bare base64 string (as
 // emitted in `image_generation_call.result`) into raw bytes. Remote URLs are
@@ -190,7 +188,7 @@ const decodeInlineImage = (
 
   let decoded: ImageSource | null;
   try {
-    decoded = { bytes: base64ToArrayBuffer(payload), mimeType };
+    decoded = { bytes: base64ToImageBytes(payload), mimeType };
   } catch {
     decoded = null;
   }
@@ -233,7 +231,7 @@ const decodeInputImageDataUrl = (
   }
 
   try {
-    const source = { bytes: base64ToArrayBuffer(payload), mimeType };
+    const source = { bytes: base64ToImageBytes(payload), mimeType };
     decodedSources.set(cacheKey, source);
     return { ok: true, source };
   } catch {
@@ -633,12 +631,7 @@ const createRemoteImageMaterializer = (requestSignal: AbortSignal | undefined) =
     }
 
     materializedBytes += fetched.data.byteLength;
-    const bytes = fetched.data.byteOffset === 0
-      && fetched.data.buffer instanceof ArrayBuffer
-      && fetched.data.byteLength === fetched.data.buffer.byteLength
-      ? fetched.data.buffer
-      : Uint8Array.from(fetched.data).buffer;
-    const result = { bytes, mimeType };
+    const result = { bytes: Bytes.copy(fetched.data), mimeType };
     materializedByData.set(fetched.data, result);
     return { ok: true, source: result };
   };
@@ -895,41 +888,16 @@ const errorFromBody = (body: string, status: number): { type?: string; code: str
   return { message: `Image backend returned HTTP ${status}`, code: `upstream_${status}` };
 };
 
-// Per-request inputs the dispatcher's backend call needs. Registration captures
-// the operator configuration and request resources; edit sources are collected
-// from the current turn's input at dispatch time so an image generated earlier
-// in the loop can be edited on a later turn. `imageDispatchCount` bounds how
-// many real backend image calls one response may issue.
-interface ShimState {
-  config: MaterializedImageGenerationConfig;
-  imageDispatchCount: number;
-}
-
-const recordImageUsage = (
-  env: StageEnv<ChatPipelineServices>,
-  candidate: RouteCandidate,
-  modelKey: string,
-  responseBody: unknown,
-): void => {
-  const usage = tokenUsageFromOpenAIImagesBody(responseBody);
-  if (usage === null) return;
-  env.waitUntil(recordTokenUsage(
-    env.apiKeyId,
-    routeCandidateModelIdentity(candidate, modelKey),
-    usage,
-  ).catch((error: unknown) => {
-    console.error('Failed to record image generation usage:', error);
-  }));
-};
-
-const buildGenerationsBody = (prompt: string, config: ImageGenerationConfig, stream: boolean): Record<string, unknown> => ({
+type GenerationPayload = Omit<OpenAIImagesGenerationsPayload, 'model'>;
+const buildGenerationsBody = (prompt: string, config: ImageGenerationConfig, stream: boolean): GenerationPayload => ({
   prompt,
   // Public OpenAI Responses tool config forbids `n`, but the private standalone
   // backend call always requests a single image, mirroring Azure's
   // single-image OpenAI Responses behavior.
   n: 1,
   // `response_format` is intentionally not sent: gpt-image-* always returns
-  // base64 (`data[0].b64_json`) and rejects `response_format`.
+  // base64 (`data[0].b64_json`) and rejects `response_format`, so the inline
+  // extraction below reads `b64_json` directly.
   ...(config.size !== undefined ? { size: config.size } : {}),
   ...(config.quality !== undefined ? { quality: config.quality } : {}),
   ...(config.output_format !== undefined ? { output_format: config.output_format } : {}),
@@ -939,27 +907,14 @@ const buildGenerationsBody = (prompt: string, config: ImageGenerationConfig, str
   ...(stream ? { stream: true, partial_images: config.partial_images } : {}),
 });
 
-const uploadPart = (
-  source: PreparedImageSource,
-  name: 'image' | 'mask',
-  index: number,
-): ImageEditPartSource => ({
-  type: 'upload',
-  bytes: new Uint8Array(source.bytes),
-  filename: name === 'image' ? `image_${index}.${editFileExt(source.mimeType)}` : `mask.${editFileExt(source.mimeType)}`,
-  contentType: source.mimeType,
-});
-
 const buildEditsRequest = (
   prompt: string,
   config: ImageGenerationConfig,
   sources: readonly PreparedImageSource[],
   mask: PreparedImageSource | undefined,
   stream: boolean,
-): ImageEditsPipelineRequest => ({
-  images: sources.map((source, index) => uploadPart(source, 'image', index)),
-  ...(mask === undefined ? {} : { mask: uploadPart(mask, 'mask', sources.length) }),
-  parameters: {
+): OpenAIImagesEditsRequest => {
+  const parameters: Record<string, string | number | boolean> = {
     prompt,
     n: 1,
     ...(config.size === undefined ? {} : { size: config.size }),
@@ -970,8 +925,20 @@ const buildEditsRequest = (
     ...(config.output_compression === undefined ? {} : { output_compression: config.output_compression }),
     ...(config.input_fidelity === undefined ? {} : { input_fidelity: config.input_fidelity }),
     ...(stream ? { stream: true, partial_images: config.partial_images } : {}),
-  },
-});
+  };
+  const images = sources.map((source, index) => ({
+    type: 'upload' as const,
+    bytes: source.bytes, filename: `image_${index}.${editFileExt(source.mimeType)}`, contentType: source.mimeType,
+  }));
+  const maskFile = mask === undefined ? undefined : {
+    type: 'upload' as const, bytes: mask.bytes, filename: `mask.${editFileExt(mask.mimeType)}`, contentType: mask.mimeType,
+  };
+  return {
+    images,
+    ...(maskFile === undefined ? {} : { mask: maskFile }),
+    parameters,
+  };
+};
 
 const serverError = (e: unknown): ImageError => ({
   type: 'image_generation_error',
@@ -980,52 +947,16 @@ const serverError = (e: unknown): ImageError => ({
   retryable: true,
 });
 
-const resolveImageCandidate = async (
-  env: StageEnv<ChatPipelineServices>,
-  isEdit: boolean,
-  modelId: string,
-): Promise<{ ok: true; candidate: RouteCandidate } | { ok: false; error: ImageError }> => {
-  const endpointKey = isEdit ? 'openaiImagesEdits' : 'openaiImagesGenerations';
-  const endpointPath = isEdit ? '/images/edits' : '/images/generations';
-  let resolution;
-  try {
-    resolution = await env.directory.enumerateCandidates(modelId, 'image');
-  } catch (e) {
-    return { ok: false, error: serverError(e) };
-  }
-  const match = resolution.candidates.find(candidate => candidate.endpoints[endpointKey] !== undefined);
-  if (match !== undefined) return { ok: true, candidate: match };
-  if (!resolution.sawModel) {
-    return {
-      ok: false,
-      error: {
-        type: 'image_generation_error',
-        message: appendFailedUpstreams(`No upstream provides model '${modelId}'.`, resolution.failedUpstreams),
-        code: 'model_not_found',
-        retryable: false,
-      },
-    };
-  }
-  const message = resolution.candidates.length === 0
-    ? `Model '${modelId}' is not an image model.`
-    : `No upstream supporting the ${endpointPath} endpoint provides model '${modelId}'.`;
-  return {
-    ok: false,
-    error: {
-      type: 'image_generation_error',
-      message: appendFailedUpstreams(message, resolution.failedUpstreams),
-      code: 'model_not_supported',
-      retryable: false,
-    },
-  };
-};
-
 // 60s cap matches the per-minute refill window of Azure TPM/RPM and
-// openai.com tier image quotas; openai-python applies the same clamp.
-// https://github.com/openai/openai-python/blob/d76d8c11c1da9f97aa8a0aaee8ccd44d2bc8f5e7/src/openai/_base_client.py#L789
+// openai.com tier image quotas — same clamp openai-python applies in
+// [`_calculate_retry_timeout`](https://github.com/openai/openai-python/blob/d76d8c11c1da9f97aa8a0aaee8ccd44d2bc8f5e7/src/openai/_base_client.py#L789).
 const RETRY_CAP_MS = 60_000;
 const MAX_RATE_LIMIT_RETRIES = 2;
 
+// Header priority matches openai-python's `_parse_retry_after_header` with
+// Azure's `x-ms-retry-after-ms` alias added. Treats <= 0 as "no hint" so the
+// gpt-image-1 `retry-after: 0.0` quirk falls back to backoff instead of
+// pretending the quota is free.
 export const parseRetryAfterMs = (headers: Headers): number | null => {
   for (const name of ['retry-after-ms', 'x-ms-retry-after-ms']) {
     const raw = headers.get(name);
@@ -1034,74 +965,16 @@ export const parseRetryAfterMs = (headers: Headers): number | null => {
     if (Number.isFinite(ms) && ms > 0) return ms;
   }
   const ra = headers.get('retry-after');
-  if (ra === null) return null;
-  const seconds = Number(ra);
-  if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
-  const httpDateMs = Date.parse(ra);
-  if (Number.isNaN(httpDateMs)) return null;
-  const delta = httpDateMs - Date.now();
-  return delta > 0 ? delta : null;
-};
-
-const issueImageCall = async (
-  env: StageEnv<ChatPipelineServices>,
-  candidate: RouteCandidate,
-  prompt: string,
-  editRequest: ImageEditsPipelineRequest | null,
-  config: ImageGenerationConfig,
-  stream: boolean,
-): Promise<HttpOutcome> => {
-  for (let retry = 0; ; retry++) {
-    const http = editRequest === null
-      ? await env.spawnSubRun(imageGenerationSubPipeline, {
-          'route.candidate': candidate,
-          'request.payload': buildGenerationsBody(prompt, config, stream),
-        })
-      : await env.spawnSubRun(imageEditSubPipeline, {
-          'route.candidate': candidate,
-          'request.payload': editRequest,
-        });
-    if (http.status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) return http;
-
-    // 25% jitter desynchronizes parallel callers so a burst of orchestrator
-    // turns does not re-issue at the same instant.
-    const base = 1000 * 2 ** retry;
-    const backoffMs = base + Math.random() * base * 0.25;
-    const delayMs = Math.min(parseRetryAfterMs(headersFromEntries(http.headers)) ?? backoffMs, RETRY_CAP_MS);
-    if (http.body !== null) await env.discard(http.body, 'retryable image response');
-    await sleep(delayMs, env.signal);
+  if (ra !== null) {
+    const seconds = Number(ra);
+    if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
+    const httpDateMs = Date.parse(ra);
+    if (!Number.isNaN(httpDateMs)) {
+      const delta = httpDateMs - Date.now();
+      if (delta > 0) return delta;
+    }
   }
-};
-
-const consumeImageResponse = async (
-  env: StageEnv<ChatPipelineServices>,
-  candidate: RouteCandidate,
-  modelKey: string,
-  http: HttpOutcome,
-): Promise<ImageOutcome> => {
-  const text = new TextDecoder().decode(await readManagedBytes(http.body));
-  if (http.status < 200 || http.status >= 300) {
-    const { type, code, message } = errorFromBody(text, http.status);
-    return { ok: false, error: { type: type ?? 'image_generation_error', code, message, retryable: isRetryableImageError(code, type) } };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text) as unknown;
-  } catch {
-    return { ok: false, error: { type: 'image_generation_error', message: 'Image backend returned a non-JSON success body.', code: 'server_error', retryable: true } };
-  }
-  const b64 = (() => {
-    if (parsed === null || typeof parsed !== 'object') return null;
-    const data = (parsed as { data?: unknown }).data;
-    if (!Array.isArray(data) || data.length === 0) return null;
-    const first = data[0] as { b64_json?: unknown };
-    return typeof first.b64_json === 'string' ? first.b64_json : null;
-  })();
-  if (b64 === null) {
-    return { ok: false, error: { type: 'image_generation_error', message: 'Image backend response did not contain image bytes.', code: 'server_error', retryable: true } };
-  }
-  recordImageUsage(env, candidate, modelKey, parsed);
-  return { ok: true, b64, echo: extractEcho(parsed) };
+  return null;
 };
 
 const imageReplayInputs = (item: Pick<OpenAIResponsesInputImageGenerationCall, 'action' | 'revised_prompt' | 'size' | 'quality' | 'output_format' | 'background'>) => ({
@@ -1191,82 +1064,320 @@ export const parseImageStreamEvent = (data: string): ImageStreamSignal => {
   return null;
 };
 
-// Drive the backend and produce the deferred slot lifecycle: relay each
-// progressively-rendered preview as a native `partial_image` frame, then
-// return the terminal `image_generation_call` item. partial_images = 0 (or
-// absent) takes a single non-streaming round-trip and yields no preview frames.
-//
-// Every sub-call records its OWN perf row under operation='image_generation'
-// or 'image_edit' via a local AttemptState distinct from ctx.attempt (which
-// belongs to the outer OpenAI Responses turn). firstOutputTokenAt stays null — image
-// backends are single-body from the perf model's point of view, so the row
-// lands in the neutral bucket with an honest requests + errors count and no
-// synthesized TTFT. Resolution failures record no row: no upstream was ever
-// dispatched.
-const streamImageGeneration = (
-  env: StageEnv<ChatPipelineServices>,
-  prompt: string,
-  action: 'generate' | 'edit',
-  isEdit: boolean,
-  sources: readonly ImageSource[],
-  state: ShimState,
-) => async function* (): AsyncGenerator<ServerToolLifecycleEvent, ServerToolSlotResult> {
-  const resolved = await resolveImageCandidate(env, isEdit, state.config.model);
-  if (!resolved.ok) return imageTerminal(prompt, action, { ok: false, error: resolved.error });
-  const candidate = resolved.candidate;
-  const wantsPartials = (state.config.partial_images ?? 0) > 0;
-  const attempt: AttemptState = { timing: { upstreamCallStartedAt: null, firstOutputTokenAt: null }, telemetry: undefined };
-  const perfContext = routeCandidatePerformanceContext(env, candidate, isEdit ? 'image_edit' : 'image_generation');
-  const finish = (outcome: ImageOutcome): ServerToolSlotResult => {
-    recordPerformance({ attempt, backgroundScheduler: env.backgroundScheduler }, perfContext, !outcome.ok, 0, performance.now());
-    return imageTerminal(prompt, action, outcome);
+type ImageDispatchRequest =
+  | { readonly action: 'generate'; readonly payload: GenerationPayload }
+  | { readonly action: 'edit'; readonly payload: OpenAIImagesEditsRequest };
+
+type ImageInput = GatewayHttpFacts & {
+  readonly 'request.image': {
+    readonly prompt: string;
+    readonly action: 'generate' | 'edit';
+    readonly sources: readonly ImageSource[];
+    readonly config: MaterializedImageGenerationConfig;
   };
+  readonly 'request.model': string;
+  readonly 'request.image.partials': boolean;
+};
+type ImageAttempt = ImageInput & { readonly 'route.candidate': RouteCandidate };
+type ImageDispatch = Omit<ImageAttempt, 'request.image'> & { readonly 'request.image': ImageDispatchRequest };
+type ImageBack = Pick<ProviderHttpOutput, 'response.http'> & UsageFacts & RenderFacts & HttpDeliveryFacts & AnswerFacts & {
+  readonly 'response.image.outcome': Deferred<ImageOutcome>;
+  readonly 'response.image.partials': ManagedStream<ServerToolLifecycleEvent> | undefined;
+  readonly 'response.route.candidate'?: RouteCandidate;
+  readonly 'response.usage.selected'?: UsageFacts['response.usage.billable'];
+};
 
-  let http: HttpOutcome;
-  try {
-    let editRequest: ImageEditsPipelineRequest | null = null;
-    if (isEdit) {
-      const prepared = await prepareEditRequest(sources, state.config);
-      editRequest = buildEditsRequest(prompt, state.config, prepared.sources, prepared.mask, wantsPartials);
+const responseKeys = ['response.http', 'response.source', 'response.render', 'response.delivery', 'response.image.outcome', 'response.image.partials', ...usageResponseKeys];
+type OutcomeEnv = Pick<StageEnv, 'defer' | 'clock'>;
+const scalarImage = (env: OutcomeEnv, http: HttpResponseFacts, outcome: ImageOutcome, usage: UsageFacts, source: AnswerFacts['response.source']): ImageBack => ({
+  ...usage,
+  'response.http': http,
+  'response.source': source,
+  ...renderedNow(env, outcome.ok ? { kind: 'completed' } : failedRender('protocol-error', outcome.error)),
+  'response.delivery': env.defer<HttpDelivery>('image delivery', Promise.resolve({ kind: 'completed', endedAt: env.clock() })),
+  'response.image.outcome': env.defer('image outcome', Promise.resolve(outcome)),
+  'response.image.partials': undefined,
+});
+
+const imageFailure = (message: string): ImageOutcome => ({
+  ok: false, error: { type: 'image_generation_error', message, code: 'server_error', retryable: true },
+});
+
+const imageApiFailure = (text: string, status: number): ImageOutcome => {
+  const { type, code, message } = errorFromBody(text, status);
+  return { ok: false, error: { type: type ?? 'image_generation_error', code, message, retryable: isRetryableImageError(code, type) } };
+};
+
+const toolFailure = (env: OutcomeEnv, error: unknown): ImageBack => {
+  const outcome: ImageOutcome = { ok: false, error: serverError(error) };
+  return scalarImage(env, jsonHttpResponse(502, outcome, env.clock()), outcome, emptyUsageFacts(env), 'gateway');
+};
+
+const resolveImageCandidate = defineStage<ImageInput, ImageAttempt, ImageBack, ImageBack, Pick<GatewayServices, 'providers'>>({
+  name: 'resolveImageCandidate',
+  through: {
+    request: {
+      needs: ['request.image', 'request.model', 'request.auth.user', 'request.route.upstreamIds', 'request.route.randomizeUpstreams', 'request.route.runtimeLocation'],
+      consumes: [], provides: ['route.candidate'],
+    },
+    response: { needs: responseKeys, consumes: [], provides: ['response.route.candidate', 'response.usage.selected'] },
+  },
+  return: { provides: responseKeys },
+  execute: async (facts, next, env) => {
+    const model = facts['request.model'];
+    const isEdit = facts['request.image'].action === 'edit';
+    const endpoint = isEdit ? 'openaiImagesEdits' : 'openaiImagesGenerations';
+    const path = isEdit ? '/images/edits' : '/images/generations';
+    const resolution = await env.services.providers.enumerate(facts, model, 'image');
+    const candidate = resolution.candidates.find(candidate => candidate.endpoints[endpoint] !== undefined);
+    if (candidate !== undefined) {
+      const response = await next({ ...facts, 'route.candidate': candidate });
+      return { ...response, 'response.route.candidate': candidate, 'response.usage.selected': response['response.usage.billable'] };
     }
-    http = await issueImageCall(env, candidate, prompt, editRequest, state.config, wantsPartials);
-  } catch (error) {
-    return finish({ ok: false, error: serverError(error) });
-  }
-  const modelKey = http.modelKey ?? candidate.upstreamModelId;
+    const message = !resolution.sawModel ? `No upstream provides model '${model}'.` : resolution.candidates.length === 0
+      ? `Model '${model}' is not an image model.`
+      : `No upstream supporting the ${path} endpoint provides model '${model}'.`;
+    const outcome: ImageOutcome = {
+      ok: false,
+      error: {
+        type: 'image_generation_error', message: appendFailedUpstreams(message, resolution.failedUpstreams),
+        code: resolution.sawModel ? 'model_not_supported' : 'model_not_found', retryable: false,
+      },
+    };
+    return scalarImage(env, jsonHttpResponse(resolution.sawModel ? 400 : 404, outcome, env.clock()), outcome, emptyUsageFacts(env), 'gateway');
+  },
+});
 
-  if (!wantsPartials) return finish(await consumeImageResponse(env, candidate, modelKey, http));
+const prepareImageRequest = defineStage<ImageAttempt, ImageDispatch, ImageBack, ImageBack>({
+  name: 'prepareImageRequest',
+  through: {
+    request: { needs: ['request.image', 'request.image.partials'], consumes: [], provides: ['request.image'] },
+    response: { needs: responseKeys, consumes: [], provides: [] },
+  },
+  return: { provides: responseKeys },
+  execute: async (facts, next, env) => {
+    const { action, prompt, config, sources } = facts['request.image'];
+    const stream = facts['request.image.partials'];
+    if (action === 'generate') {
+      return await next({ ...facts, 'request.image': { action, payload: buildGenerationsBody(prompt, config, stream) } });
+    }
 
-  if (http.status < 200 || http.status >= 300) {
-    const text = new TextDecoder().decode(await readManagedBytes(http.body));
-    const { type, code, message } = errorFromBody(text, http.status);
-    return finish({ ok: false, error: { type: type ?? 'image_generation_error', code, message, retryable: isRetryableImageError(code, type) } });
-  }
+    let prepared: Awaited<ReturnType<typeof prepareEditRequest>>;
+    try {
+      prepared = await prepareEditRequest(sources, config);
+    } catch (error) {
+      if (env.signal.aborted) throw error;
+      return toolFailure(env, error);
+    }
+    return await next({
+      ...facts,
+      'request.image': { action, payload: buildEditsRequest(prompt, config, prepared.sources, prepared.mask, stream) },
+    });
+  },
+});
+
+const responseAsReadable = (source: AsyncIterable<Bytes>): ReadableStream<Uint8Array> => {
+  const iterator = source[Symbol.asyncIterator]();
+  return new ReadableStream({
+    async pull(controller) {
+      const reading = await iterator.next();
+      if (reading.done) controller.close();
+      else controller.enqueue(reading.value.toUint8Array());
+    },
+    async cancel() { await iterator.return?.(); },
+  }, { highWaterMark: 0 });
+};
+
+const observeImageStream = (
+  http: HttpResponseFacts, identity: TelemetryModelIdentity, env: StageEnv,
+): ImageBack => {
   if (http.body === null) {
-    return finish({ ok: false, error: { type: 'image_generation_error', message: 'Image backend returned a streaming response with no body.', code: 'server_error', retryable: true } });
+    const outcome = imageFailure('Image backend returned a streaming response with no body.');
+    const usage = scalarUsageFacts(env, billableCall(env, identity, 'stream-error', measured(tokenUsageMeasurement(null))));
+    return scalarImage(env, http, outcome, usage, 'upstream');
   }
-
-  let finalB64: string | undefined;
-  let finalEcho: EchoFields = {};
+  const bytes = http.body;
+  const source = bytes instanceof Bytes
+    ? env.createStream({ label: 'buffered image SSE body', async *iterate() { yield bytes; } })
+    : bytes;
+  let outcome: ImageOutcome | undefined;
   let usage: unknown;
-  for await (const frame of parseSSEStream(asyncIterableToReadableStream(http.body), { signal: env.signal })) {
-    const signal = parseImageStreamEvent(frame.data);
-    if (signal === null) continue;
-    if (signal.kind === 'partial') {
-      yield { type: 'response.image_generation_call.partial_image', partial_image_index: signal.index, partial_image_b64: signal.b64, ...signal.echo };
-    } else if (signal.kind === 'completed') {
-      finalB64 = signal.b64;
-      finalEcho = signal.echo;
-      usage = signal.usage;
-    } else {
-      return finish({ ok: false, error: signal.error });
+  const frames = env.wrapStream(source, {
+    label: 'image previews',
+    async *transform(input, signal): AsyncGenerator<ServerToolLifecycleEvent> {
+      for await (const frame of parseSSEStream(responseAsReadable(input), { signal })) {
+        const image = parseImageStreamEvent(frame.data);
+        if (image === null) continue;
+        if (image.kind === 'partial') {
+          yield { type: 'response.image_generation_call.partial_image', partial_image_index: image.index, partial_image_b64: image.b64, ...image.echo };
+        } else if (image.kind === 'completed') {
+          usage = image.usage;
+          if (image.b64 !== undefined) outcome = { ok: true, b64: image.b64, echo: image.echo };
+        } else {
+          outcome = { ok: false, error: image.error };
+          return;
+        }
+      }
+    },
+    onClose(end) {
+      const observed = outcome ?? imageFailure('Image backend stream ended without a completed image.');
+      const disposition = end.how === 'cancelled' ? 'cancelled'
+        : end.how === 'released' ? 'released'
+          : end.how !== 'exhausted' || !observed.ok ? 'stream-error' : 'completed';
+      const measurement = measured(tokenUsageMeasurement(tokenUsageFromOpenAIImagesBody({ usage })));
+      billing.resolve([billableCall(env, identity, disposition, measurement)]);
+      streamEnd.resolve(env.clock());
+      terminal.resolve(observed);
+      render.resolve(observed.ok ? { kind: 'completed' } : failedRender('protocol-error', observed.error));
+      delivery.resolve(end.how === 'errored' || end.how === 'leaked'
+        ? { kind: 'write-failed', endedAt: env.clock(), error: snapshotError(end.how === 'errored' ? end.error : new Error('Image previews leaked')) }
+        : { kind: end.how === 'exhausted' ? 'completed' : 'client-cancelled', endedAt: env.clock() });
+    },
+  });
+  const billing = env.deferred<Awaited<UsageFacts['response.usage.billable']['promise']>>('image call', frames);
+  const streamEnd = env.deferred<number | null>('image stream end', frames);
+  const terminal = env.deferred<ImageOutcome>('image outcome', frames);
+  const render = env.deferred<RenderOutcome>('image render', frames);
+  const delivery = env.deferred<HttpDelivery>('image delivery', frames);
+  return {
+    'response.http': { ...http, body: null },
+    'response.source': 'upstream',
+    'response.usage.billable': billing.deferred,
+    'response.timing.firstOutputAt': env.defer('first image output', Promise.resolve(null)),
+    'response.timing.streamEndedAt': streamEnd.deferred,
+    'response.image.partials': frames,
+    'response.image.outcome': terminal.deferred,
+    'response.render': render.deferred,
+    'response.delivery': delivery.deferred,
+  };
+};
+
+type ImageTargets = {
+  generation: DynamicTarget<string, ProviderInput<GenerationPayload>, ProviderHttpOutput, GatewayServices>;
+  edit: DynamicTarget<string, ProviderInput<OpenAIImagesEditsRequest>, ProviderHttpOutput, GatewayServices>;
+};
+const providerEntry = ['provider.model', 'request.headers', 'request.payload'];
+const providerExit = ['response.http', 'response.modelKey'];
+const providerSlot = {
+  request: { needs: [], consumes: ['request.image'], provides: providerEntry },
+  response: { needs: providerExit, consumes: [], provides: responseKeys },
+};
+
+const executeImageCall = defineEnding<ImageDispatch, ImageBack, ImageTargets>({
+  name: 'executeImageCall',
+  request: { needs: ['route.candidate', 'request.image', 'request.image.partials'] },
+  into: { generation: providerSlot, edit: providerSlot },
+  return: { provides: responseKeys },
+  execute: async ({ 'request.image': request, ...facts }, into, env) => {
+    const candidate = facts['route.candidate'];
+    const forwarded = { ...facts, 'provider.model': candidate.providerModel, 'request.headers': [] };
+    let response: ProviderHttpOutput;
+    try {
+      response = await (request.action === 'generate'
+        ? into.generation(candidate.upstreamId, { ...forwarded, 'request.payload': request.payload })
+        : into.edit(candidate.upstreamId, { ...forwarded, 'request.payload': request.payload }));
+    } catch (error) {
+      if (env.signal.aborted || !isUpstreamTransportError(error)) throw error;
+      return toolFailure(env, error);
     }
-  }
-  if (finalB64 === undefined) {
-    return finish({ ok: false, error: { type: 'image_generation_error', message: 'Image backend stream ended without a completed image.', code: 'server_error', retryable: true } });
-  }
-  recordImageUsage(env, candidate, modelKey, { usage });
-  return finish({ ok: true, b64: finalB64, echo: finalEcho });
+    const http = response['response.http'];
+    const identity = observeIdentity(candidate, response['response.modelKey']);
+    if (httpSucceeded(http) && facts['request.image.partials']) return { ...response, ...observeImageStream(http, identity, env) };
+
+    const text = (await readHttpBytes(http.body)).utf8();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    const data = isJsonObject(parsed) && Array.isArray(parsed.data) ? parsed.data[0] : undefined;
+    const b64 = isJsonObject(data) && typeof data.b64_json === 'string' ? data.b64_json : undefined;
+    const outcome: ImageOutcome = !httpSucceeded(http) ? imageApiFailure(text, http.status)
+      : parsed === undefined ? imageFailure('Image backend returned a non-JSON success body.')
+        : b64 === undefined ? imageFailure('Image backend response did not contain image bytes.')
+          : { ok: true, b64, echo: extractEcho(parsed) };
+    const usage = measured(tokenUsageMeasurement(tokenUsageFromOpenAIImagesBody(parsed)));
+    const billing = scalarUsageFacts(env, billableCall(env, identity,
+      httpSucceeded(http) ? outcome.ok ? 'completed' : 'stream-error' : 'api-error', usage));
+    return { ...response, ...scalarImage(env, { ...http, body: null }, outcome, billing, 'upstream') };
+  },
+});
+
+const retryImageCall = defineStage<ImageDispatch, ImageDispatch, ImageBack, ImageBack>({
+  name: 'retryImageCall',
+  through: {
+    request: { needs: [], consumes: [], provides: [] },
+    response: { needs: responseKeys, consumes: [], provides: ['response.usage.billable'] },
+  },
+  execute: async (facts, next, env) => {
+    const calls: UsageFacts['response.usage.billable'][] = [];
+    for (let retry = 0; ; retry++) {
+      const response = await next(facts);
+      calls.push(response['response.usage.billable']);
+      const http = response['response.http'];
+      if (http.status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) {
+        return { ...response, 'response.usage.billable': env.defer('image attempts', mergeBillableCalls(calls)) };
+      }
+      const headers = new Headers();
+      for (const [name, value] of http.headers) headers.append(name, typeof value === 'string' ? value : value.reveal());
+      const base = 1000 * 2 ** retry;
+      const backoffMs = base + Math.random() * base * 0.25;
+      await sleep(Math.min(parseRetryAfterMs(headers) ?? backoffMs, RETRY_CAP_MS), env.signal);
+    }
+  },
+});
+
+const imageTargets: ImageTargets = {
+  generation: {
+    entry: providerEntry, exit: providerExit,
+    resolve(upstreamId, { providers }) {
+      const pipeline = providers.resolve(upstreamId).pipelines.openaiImagesGenerations;
+      if (pipeline === undefined) throw new Error(`Upstream ${upstreamId} has no image generations pipeline`);
+      return pipeline;
+    },
+  },
+  edit: {
+    entry: providerEntry, exit: providerExit,
+    resolve(upstreamId, { providers }) {
+      const pipeline = providers.resolve(upstreamId).pipelines.openaiImagesEdits;
+      if (pipeline === undefined) throw new Error(`Upstream ${upstreamId} has no image edits pipeline`);
+      return pipeline;
+    },
+  },
+};
+
+const imageSubRun = (operation: 'image_generation' | 'image_edit') =>
+  compose<ImageInput, ImageBack, GatewayServices, ImageTargets>(`openai-responses.tool.${operation}`, {
+    stages: [writeSettlement(operation), priceUsage, resolveImageCandidate, prepareImageRequest, retryImageCall],
+    targets: imageTargets,
+    ending: executeImageCall,
+  });
+
+const imageGeneration = imageSubRun('image_generation');
+const imageEdit = imageSubRun('image_edit');
+link([imageGeneration, imageEdit]);
+
+const streamImageGeneration = async function* (
+  prompt: string, action: 'generate' | 'edit', sources: readonly ImageSource[],
+  config: MaterializedImageGenerationConfig, facts: GatewayHttpFacts, env: StageEnv<GatewayServices>,
+): AsyncGenerator<ServerToolLifecycleEvent, ServerToolSlotResult> {
+  const partials = (config.partial_images ?? 0) > 0;
+  const result = await env.run(action === 'edit' ? imageEdit : imageGeneration, {
+    ...facts,
+    'request.http': {
+      method: 'POST',
+      url: { origin: facts['request.http'].url.origin, pathname: action === 'edit' ? '/images/edits' : '/images/generations' },
+      headers: [],
+      body: null,
+    },
+    'request.model': config.model,
+    'request.image': { action, prompt, config, sources },
+    'request.image.partials': partials,
+  }).result;
+  const frames = result['response.image.partials'];
+  if (frames !== undefined) yield* frames;
+  return imageTerminal(prompt, action, await result['response.image.outcome'].promise);
 };
 
 export const expandImageGenerationCall = (
@@ -1315,8 +1426,8 @@ export const expandImageGenerationCall = (
   };
 };
 
-export const imageGenerationServerTool: ServerToolRegistration = async (invocation, services) => {
-  if (invocation.targetApi === 'openaiResponses' && !hasEnabledFlag(invocation.candidate.providerModel, 'openai-responses-image-generation-shim')) {
+export const imageGenerationServerTool: ServerToolRegistration = async (invocation, facts, env) => {
+  if (invocation.targetApi === 'openaiResponses' && !invocation.candidate.providerModel.enabledFlags.includes('openai-responses-image-generation-shim')) {
     return { type: 'inactive' };
   }
 
@@ -1357,7 +1468,7 @@ export const imageGenerationServerTool: ServerToolRegistration = async (invocati
     };
   }
 
-  const materializer = createRemoteImageMaterializer(services.ctx.abortSignal);
+  const materializer = createRemoteImageMaterializer(env.signal);
   const remoteInputs = initialInspection.sources.filter(isRemoteImageSource);
   const materializedInputs = await materializer.inputs(remoteInputs);
   if (!materializedInputs.ok) {
@@ -1402,10 +1513,7 @@ export const imageGenerationServerTool: ServerToolRegistration = async (invocati
     ...(mask === undefined ? {} : { mask }),
   };
 
-  const state: ShimState = {
-    config: materializedConfig,
-    imageDispatchCount: 0,
-  };
+  let imageDispatchCount = 0;
 
   return {
     type: 'active',
@@ -1415,7 +1523,7 @@ export const imageGenerationServerTool: ServerToolRegistration = async (invocati
       hostedTypes: ['image_generation'],
       recognizeHostedTool: recognizeImageGenerationTool,
       buildFunctionTool: buildImageGenerationFunctionTool,
-      dispatcher: ({ intercepted, env, currentInput }) => {
+      dispatcher: ({ intercepted }) => {
         const promptArg = intercepted.parsedArguments !== null && typeof intercepted.parsedArguments.prompt === 'string'
           ? intercepted.parsedArguments.prompt
           : '';
@@ -1425,7 +1533,7 @@ export const imageGenerationServerTool: ServerToolRegistration = async (invocati
         // to editing without bypassing the same source policy used at ingress.
         // The per-request inspector cache reuses bytes already decoded during
         // registration and earlier turns.
-        const operation = resolveImageOperation(materializedConfig, inspectSources(currentInput));
+        const operation = resolveImageOperation(materializedConfig, inspectSources(invocation.payload.input));
         if (!operation.ok) {
           throw new Error(`image_generation live source invariant violated after request validation: ${operation.error.message}`);
         }
@@ -1439,8 +1547,8 @@ export const imageGenerationServerTool: ServerToolRegistration = async (invocati
         // backend and replay an exhausted tool output so the model steers toward
         // a terminal answer. The exhausted item is a failure, so its `action`
         // field is unused.
-        const budgetExhausted = state.imageDispatchCount >= IMAGE_ITERATION_CAP;
-        if (!budgetExhausted) state.imageDispatchCount += 1;
+        const budgetExhausted = imageDispatchCount >= IMAGE_ITERATION_CAP;
+        if (!budgetExhausted) imageDispatchCount += 1;
 
         return [{
           id,
@@ -1455,7 +1563,7 @@ export const imageGenerationServerTool: ServerToolRegistration = async (invocati
                   ok: false,
                   error: { type: 'image_generation_error', code: 'tool_call_budget_exhausted', message: `Image generation budget (${IMAGE_ITERATION_CAP} attempts) reached for this response. Summarize and finish without another image.`, retryable: false },
                 })
-              : yield* streamImageGeneration(env, promptArg, operation.action, operation.action === 'edit', sources, state)();
+              : yield* streamImageGeneration(promptArg, operation.action, sources, materializedConfig, facts, env);
           },
         }];
       },

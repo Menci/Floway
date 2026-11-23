@@ -19,7 +19,7 @@ it('keeps export actions in a menu and preserves selections outside the loaded f
 });
 
 it('loads metadata and NDJSON artifacts together before downloading', async () => {
-  const events = '{"k":"run","seq":1,"tMs":0,"runId":"r","pipelineName":"p","startedAt":0}\n';
+  const events = '{"k":"run","seq":1,"tMs":0,"runId":"r","pipeline":"p","startedAt":0}\n{"k":"done","seq":2,"tMs":1,"ok":true}\n';
   const fetched: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);

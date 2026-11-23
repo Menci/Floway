@@ -1,12 +1,12 @@
 import { describe, test } from 'vitest';
 
+import { enumerateModelCandidates } from './request-directory.ts';
 import { toPublicModel } from '../../../src/data-plane/models/load.ts';
-import { GatewayRequestDirectory } from '../../../src/data-plane/pipeline/services.ts';
 import { compareModelIds, getModelsFromProviders } from '../../../src/data-plane/providers/catalog.ts';
 import { listModelProviders } from '../../../src/data-plane/providers/registry.ts';
 import { createModelsRefreshScheduler } from '../../../src/execution/models-refresh.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
-import { buildCustomUpstreamRecord, copilotModels, setupAppTest, testAdminUser, warmModelsForTest } from '../../test-utils/app.ts';
+import { buildCustomUpstreamRecord, copilotModels, setupAppTest, warmModelsForTest } from '../../test-utils/app.ts';
 import type { InternalModel, ProviderModel } from '@floway-dev/provider';
 import { assertEquals, jsonResponse, withMockedFetch as withMockedFetchRaw } from '@floway-dev/test-utils';
 
@@ -28,20 +28,6 @@ const sortedIds = (ids: readonly string[]): string[] => [...ids].sort(compareMod
 const testScheduler = (promise: Promise<unknown>): void => {
   promise.catch(err => console.error('[background]', err));
 };
-const enumerateModelCandidates = (input: {
-  readonly upstreamIds: readonly string[] | null;
-  readonly randomizeUpstreams: boolean;
-  readonly model: string;
-  readonly kind: 'chat';
-  readonly scheduler: (promise: Promise<unknown>) => void;
-  readonly runtimeLocation: string;
-}) => new GatewayRequestDirectory({
-  user: testAdminUser,
-  upstreamIds: input.upstreamIds,
-  randomizeUpstreams: input.randomizeUpstreams,
-  runtimeLocation: input.runtimeLocation,
-  backgroundScheduler: input.scheduler,
-}).enumerateCandidates(input.model, input.kind);
 const scheduleRefresh = createModelsRefreshScheduler('TEST', testScheduler);
 
 test('compareModelIds orders isolated single digits descending element by element', () => {

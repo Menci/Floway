@@ -1,445 +1,181 @@
-import type { CustomAuthStyle, CustomUpstreamConfig } from './config.ts';
-import { appendPathSegment, customPathFor } from './paths.ts';
-import { defineRequestStage, defineStage, pipeline, secret } from '@floway-dev/pipeline';
-import type { HeaderEntry, Pipeline, Secret, StageEnv } from '@floway-dev/pipeline';
-import { parseAnthropicMessagesStream, type AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
-import { parseGeminiGenerateContentStream, type GeminiCountTokensPayload, type GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
-import { parseOpenAIChatCompletionsStream, type OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { parseOpenAIResponsesStream, toCompactPayloadShape, type OpenAIResponsesCompactionResultEx } from '@floway-dev/protocols/openai-responses';
-import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protocols/rerank';
+import type { CustomAuthStyle, CustomPathOverrideKey, CustomUpstreamConfig } from './config.ts';
+import { customAuthHeaders } from './fetch.ts';
+import { compose, defineStage, secret, type Stage } from '@floway-dev/pipeline';
+import { parseAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
+import { DEFAULT_DECISION_PATHS, serializeDecisionRequest, type CanonicalDecisionRequest } from '@floway-dev/protocols/decision';
+import { parseGeminiGenerateContentStream, type GeminiCountTokensPayload, type GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import { parseOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
+import { parseOpenAIResponsesStream, toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
+import { DEFAULT_RERANK_PATHS, serializeRerankRequest, type CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
 import {
-  buildAudioTranscriptionMultipartBody,
-  buildImagesEditsHttpBody,
-  buildWireHttpUrl,
+  buildHttpRequestStage,
+  encodeHttpRequest,
+  headersForAnthropicMessagesCall,
   httpTerminal,
-  parseUpstreamSseOutcome,
-  readManagedBytes,
-  type HttpOutcome,
-  type HttpRequestBody,
-  type ProviderModelFacts,
-  type ProviderPipelineAlphaSearchInput,
-  type ProviderPipelineAnthropicMessagesCountTokensInput,
-  type ProviderPipelineAnthropicMessagesInput,
-  type ProviderPipelineCompactionOutcome,
-  type ProviderPipelineDecisionInput,
-  type ProviderPipelineDecisionOutcome,
-  type ProviderPipelineGeminiGenerateContentCountTokensInput,
-  type ProviderPipelineGeminiGenerateContentInput,
-  type ProviderPipelineOpenAIAudioTranscriptionsInput,
-  type ProviderPipelineOpenAIChatCompletionsInput,
-  type ProviderPipelineOpenAICompletionsInput,
-  type ProviderPipelineOpenAIEmbeddingsInput,
-  type ProviderPipelineOpenAIImagesEditsInput,
-  type ProviderPipelineOpenAIImagesGenerationsInput,
-  type ProviderPipelineOpenAIResponsesInput,
-  type ProviderPipelineRerankInput,
-  type ProviderPipelineRerankOutcome,
-  type ProviderPipelineResponsesOutcome,
-  type ProviderPipelineServices,
-  type ProviderPipelineStreamOutcome,
+  httpUrl,
+  joinBaseAndPath,
+  parseCompactionStage,
+  parseSseStage,
+  serializeModelFieldOpenAIAudioTranscriptionRequest,
+  serializeOpenAIImagesEditsRequest,
+  type HeaderEntry,
+  type HttpRequestFacts,
+  type HttpResponseFacts,
+  type OpenAIAudioTranscriptionRequest,
+  type OpenAIImagesEditsRequest,
+  type ProviderAnthropicInput,
+  type ProviderHttpRequest,
+  type ProviderInput,
   type ProviderPipelines,
-  type ProviderStreamParser,
-  type UpstreamHttpRequest,
+  type ProviderRequestBody,
+  type ProviderResponsesInput,
+  type ProviderServices,
+  type ProviderTargetOutput,
 } from '@floway-dev/provider';
 
-// https://docs.anthropic.com/en/api/versioning
-const ANTHROPIC_VERSION = '2023-06-01';
+const requestKeys: readonly (keyof ProviderInput<unknown>)[] = ['provider.model', 'request.headers', 'request.payload'];
+const anthropicKeys: readonly (keyof ProviderAnthropicInput)[] = [...requestKeys, 'request.anthropicBeta'];
+const responseKeys: readonly (keyof ProviderResponsesInput)[] = [...requestKeys, 'request.action'];
 
-interface UpstreamFacts {
-  readonly 'request.inboundHeaders': readonly HeaderEntry[];
-  readonly 'provider.model': ProviderModelFacts;
-}
-
-interface RequestFacts {
-  readonly 'request.http': UpstreamHttpRequest;
-  readonly 'provider.modelKey'?: string;
-}
-
-const rawModelIdOf = (facts: Readonly<UpstreamFacts>): string => facts['provider.model'].upstreamModelId;
-
-const authHeaders = (config: CustomUpstreamConfig, auth: CustomAuthStyle): readonly HeaderEntry[] => {
-  if (config.apiKey === '') return [];
-  if (auth === 'bearer') {
-    return [Object.freeze(['authorization', secret(`Bearer ${config.apiKey}`)] as const)];
-  }
-  if (auth === 'x-api-key') {
-    return [
-      Object.freeze(['x-api-key', secret(config.apiKey)] as const),
-      Object.freeze(['anthropic-version', ANTHROPIC_VERSION] as const),
-    ];
-  }
-  return [Object.freeze(['x-goog-api-key', secret(config.apiKey)] as const)];
-};
-
-const ingressHeaders = (config: CustomUpstreamConfig, inbound: readonly HeaderEntry[]): readonly HeaderEntry[] => {
-  const valuesByKey = new Map<string, Array<string | null>>();
-  for (const rule of config.ingressHeadersRules) {
-    const values = valuesByKey.get(rule.key);
-    if (values === undefined) valuesByKey.set(rule.key, [rule.value]);
-    else values.push(rule.value);
+const resolveRules = (rules: CustomUpstreamConfig['ingressHeadersRules']) => {
+  const valuesByKey = new Map<string, (string | null)[]>();
+  for (const { key, value } of rules) {
+    const values = valuesByKey.get(key);
+    if (values) values.push(value);
+    else valuesByKey.set(key, [value]);
   }
 
-  const admitted = new Map<string, { readonly values: string[]; readonly hadSecret: boolean }>();
-  for (const [name, value] of inbound) {
-    const key = name.toLowerCase();
-    if (!valuesByKey.has(key)) continue;
-    const entry = admitted.get(key) ?? { values: [], hadSecret: false };
-    entry.values.push(typeof value === 'string' ? value : value.reveal());
-    admitted.set(key, { values: entry.values, hadSecret: entry.hadSecret || typeof value !== 'string' });
-  }
-
-  const resolved: HeaderEntry[] = inbound
-    .filter(([name]) => !valuesByKey.has(name.toLowerCase()))
-    .map(([name, value]) => Object.freeze([name, value] as const));
-  for (const [key, values] of valuesByKey) {
-    const inboundValue = admitted.get(key);
-    const joined = inboundValue?.values.join(', ');
-    for (const value of values) {
-      if (value !== null) {
-        // Any configured value can be a vendor credential regardless of its
-        // arbitrary header name, so it must never enter a dump as plaintext.
-        resolved.push(Object.freeze([key, secret(value)] as const));
-      } else if (joined !== undefined) {
-        resolved.push(Object.freeze([key, inboundValue?.hadSecret ? secret(joined) : joined] as const));
+  return (admitted: readonly HeaderEntry[]): readonly HeaderEntry[] => {
+    const resolved = admitted.filter(([name]) => !valuesByKey.has(name.toLowerCase()));
+    for (const [key, values] of valuesByKey) {
+      const incoming = admitted.filter(([name]) => name.toLowerCase() === key);
+      for (const value of values) {
+        if (value === null) resolved.push(...incoming);
+        else resolved.push([key, value]);
       }
     }
-  }
-  return Object.freeze(resolved);
+    return resolved;
+  };
 };
-
-// Caller field lines replace the transport's own values for a name while
-// retaining the caller's line order and repetitions.
-const replaceHeaderNames = (base: readonly HeaderEntry[], caller: readonly HeaderEntry[]): readonly HeaderEntry[] => {
-  const replaced = new Set(caller.map(([name]) => name.toLowerCase()));
-  return Object.freeze([
-    ...base.filter(([name]) => !replaced.has(name.toLowerCase())),
-    ...caller,
-  ]);
-};
-
-const anthropicTypedHeaders = (ordinary: readonly HeaderEntry[], beta: readonly string[]): readonly HeaderEntry[] =>
-  replaceHeaderNames(ordinary, beta.length === 0 ? [] : [Object.freeze(['anthropic-beta', beta.join(',')] as const)]);
-
-const requestBuilder = <Input extends UpstreamFacts>(options: {
-  readonly config: CustomUpstreamConfig;
-  readonly auth: CustomAuthStyle;
-  readonly path: string;
-  readonly extraQuery?: ReadonlyArray<readonly [string, string | Secret<string>]>;
-  readonly body?: HttpRequestBody;
-  readonly modelKey?: string;
-  readonly headers?: (facts: Readonly<Input>, resolved: readonly HeaderEntry[]) => readonly HeaderEntry[];
-}): (facts: Readonly<Input>) => RequestFacts => facts => {
-  const callerHeaders = ingressHeaders(options.config, facts['request.inboundHeaders']);
-  const mixed = replaceHeaderNames(authHeaders(options.config, options.auth), callerHeaders);
-  const headers = options.headers === undefined ? mixed : options.headers(facts, mixed);
-  return Object.freeze({
-    'request.http': Object.freeze({
-      method: 'POST',
-      url: buildWireHttpUrl(options.config.baseUrl, options.path, options.extraQuery),
-      headers,
-      ...(options.body === undefined ? {} : { body: options.body }),
-    }),
-    ...(options.modelKey === undefined ? {} : { 'provider.modelKey': options.modelKey }),
-  });
-};
-
-const requestStage = <Input extends UpstreamFacts>(name: string, build: (facts: Readonly<Input>) => RequestFacts) =>
-  defineRequestStage<Input, RequestFacts, never, ProviderPipelineServices>({
-    name,
-    provides: ['request.http', 'provider.modelKey'],
-    execute: async (facts, next) => await next(build(facts)),
-  });
-
-const httpPipeline = <Input extends UpstreamFacts>(
-  upstreamId: string,
-  name: string,
-  build: (facts: Readonly<Input>) => RequestFacts,
-): Pipeline<Input, HttpOutcome, ProviderPipelineServices> => {
-  const stage = requestStage(`${name}.request`, build);
-  return pipeline<Input>(name)
-    .use<typeof stage>(stage as never)
-    .end(httpTerminal(upstreamId));
-};
-
-const exchangePipeline = <Input extends UpstreamFacts, Out>(
-  upstreamId: string,
-  name: string,
-  build: (facts: Readonly<Input>) => RequestFacts,
-  exchange: (
-    http: HttpOutcome,
-    facts: Readonly<Input>,
-    env: StageEnv<ProviderPipelineServices>,
-  ) => Promise<Out>,
-): Pipeline<Input, Out, ProviderPipelineServices> => {
-  const stage = defineStage<Input, RequestFacts, HttpOutcome, Out, never, ProviderPipelineServices>({
-    name: `${name}.exchange`,
-    provides: ['request.http', 'provider.modelKey'],
-    execute: async (facts, next, env) => {
-      const http = await next(build(facts));
-      return await exchange(http, facts, env);
-    },
-  });
-  return pipeline<Input>(name)
-    .use<typeof stage>(stage as never)
-    .end(httpTerminal(upstreamId));
-};
-
-const ssePipeline = <Input extends UpstreamFacts, Event>(
-  upstreamId: string,
-  name: string,
-  build: (facts: Readonly<Input>) => RequestFacts,
-  parser: ProviderStreamParser<Event>,
-): Pipeline<Input, ProviderPipelineStreamOutcome<Event>, ProviderPipelineServices> => {
-  return exchangePipeline(upstreamId, name, build, async (http, _facts, env) =>
-    await parseUpstreamSseOutcome(http, parser, env));
-};
-
-const jsonBody = (payload: object, model: string): Record<string, unknown> => ({ ...payload, model });
 
 export const createCustomPipelines = (upstreamId: string, config: CustomUpstreamConfig): ProviderPipelines => {
+  const resolveHeaders = resolveRules(config.ingressHeadersRules);
+  // Gemini uses the model collection root directly.
+  // https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent
+  const path = (key: CustomPathOverrideKey): string =>
+    config.pathOverrides?.[key] ?? (key === '/v1beta/models' ? key : `/v1${key}`);
+  const request = (
+    auth: CustomAuthStyle, endpoint: string, body: ProviderRequestBody, extra: readonly HeaderEntry[],
+  ): ProviderHttpRequest => {
+    const supplied = new Set(extra.map(([name]) => name.toLowerCase()));
+    const defaults: HeaderEntry[] = [...customAuthHeaders(config.apiKey, auth)];
+    if (body && 'kind' in body && body.kind === 'json') defaults.push(['Content-Type', 'application/json']);
+    const headers: HeaderEntry[] = [...defaults.filter(([name]) => !supplied.has(name.toLowerCase())), ...extra];
+    return {
+      method: 'POST',
+      url: httpUrl(joinBaseAndPath(config.baseUrl, endpoint)),
+      headers: headers.map(([name, value]): HeaderEntry =>
+        name.toLowerCase() === 'x-goog-api-key' && typeof value === 'string' ? [name, secret(value)] : [name, value]),
+      body,
+    };
+  };
+
+  const ending = httpTerminal(upstreamId);
+  const assemble = <In, Out>(operation: string, ...stages: Stage<ProviderServices>[]) =>
+    compose<In, Out, ProviderServices>(`${upstreamId}.${operation}`, { stages, ending });
+  const json = (endpoint: CustomPathOverrideKey, stream = false) =>
+    buildHttpRequestStage<ProviderInput<object>>('buildRequest', requestKeys, facts => {
+      const modelKey = facts['provider.model'].upstreamModelId;
+      const value = { ...facts['request.payload'], ...(stream ? { stream: true } : {}), model: modelKey };
+      return { modelKey, request: request('bearer', path(endpoint), { kind: 'json', value }, resolveHeaders(facts['request.headers'])) };
+    });
+  const multipart = <Payload>(endpoint: CustomPathOverrideKey, serialize: (payload: Payload, modelKey: string) => ProviderRequestBody) =>
+    buildHttpRequestStage<ProviderInput<Payload>>('buildRequest', requestKeys, facts => {
+      const modelKey = facts['provider.model'].upstreamModelId;
+      return { modelKey, request: request('bearer', path(endpoint), serialize(facts['request.payload'], modelKey), resolveHeaders(facts['request.headers'])) };
+    });
+  const anthropic = (stream: boolean) => buildHttpRequestStage<ProviderAnthropicInput>('buildRequest', anthropicKeys, facts => {
+    const modelKey = facts['provider.model'].upstreamModelId;
+    const value = { ...facts['request.payload'], ...(stream ? { stream: true } : {}), model: modelKey };
+    const endpoint = stream ? path('/messages') : `${path('/messages')}/count_tokens`;
+    const headers = headersForAnthropicMessagesCall(resolveHeaders(facts['request.headers']), facts['request.anthropicBeta']);
+    return { modelKey, request: request('x-api-key', endpoint, { kind: 'json', value }, headers) };
+  });
+  const gemini = (stream: boolean) => buildHttpRequestStage<ProviderInput<GeminiGenerateContentPayload>>('buildRequest', requestKeys, facts => {
+    const modelKey = facts['provider.model'].upstreamModelId.replace(/^models\//, '');
+    const modelPath = `${path('/v1beta/models')}/${encodeURIComponent(modelKey)}`;
+    const payload = facts['request.payload'];
+    // Count generation fields through the envelope, which requires the full model name.
+    // https://ai.google.dev/api/tokens#method:-models.counttokens
+    const count: GeminiCountTokensPayload = { generateContentRequest: { ...payload, model: `models/${modelKey}` } };
+    const endpoint = stream ? `${modelPath}:streamGenerateContent?alt=sse` : `${modelPath}:countTokens`;
+    return {
+      modelKey,
+      request: request('x-goog-api-key', endpoint, { kind: 'json', value: stream ? payload : count }, resolveHeaders(facts['request.headers'])),
+    };
+  });
+
+  const targeted = <Payload, Protocol extends string, Target extends { protocol: Protocol; path?: string }>(
+    kind: string,
+    targetOf: (model: ProviderInput<Payload>['provider.model']) => Target | undefined,
+    paths: Readonly<Record<Protocol, string>>,
+    serialize: (protocol: Protocol, modelKey: string, payload: Payload) => object,
+  ) => defineStage<
+    ProviderInput<Payload>,
+    { 'request.http': HttpRequestFacts },
+    { 'response.http': HttpResponseFacts },
+    ProviderTargetOutput<Target>,
+    ProviderServices
+  >({
+    name: 'buildRequest',
+    through: {
+      request: { needs: requestKeys, consumes: [], provides: ['request.http'] },
+      response: { needs: ['response.http'], consumes: [], provides: ['response.modelKey', 'response.target'] },
+    },
+    async execute(facts, next) {
+      const model = facts['provider.model'];
+      const target = targetOf(model);
+      if (target === undefined) throw new Error(`${kind} model ${model.id} has no outbound target`);
+      const modelKey = model.upstreamModelId;
+      const endpoint = target.path ?? paths[target.protocol];
+      const body: ProviderRequestBody = { kind: 'json', value: serialize(target.protocol, modelKey, facts['request.payload']) };
+      const outgoing = request('bearer', endpoint, body, resolveHeaders(facts['request.headers']));
+      const back = await next({ ...facts, 'request.http': encodeHttpRequest(outgoing) });
+      return { ...back, 'response.modelKey': modelKey, 'response.target': target };
+    },
+  });
+
   return {
-    alphaSearch: httpPipeline<ProviderPipelineAlphaSearchInput>(
-      upstreamId,
-      `${upstreamId}.alphaSearch`,
-      facts => requestBuilder<ProviderPipelineAlphaSearchInput>({
-        config,
-        auth: 'bearer',
-        path: customPathFor(config, '/alpha/search'),
-        body: { kind: 'json', value: jsonBody(facts['request.payload'], rawModelIdOf(facts)) },
-        modelKey: rawModelIdOf(facts),
-      })(facts),
+    alphaSearch: assemble('alphaSearch', json('/alpha/search')),
+    openaiCompletions: assemble('openaiCompletions', json('/completions')),
+    openaiChatCompletions: assemble('openaiChatCompletions', parseSseStage('parseSse', parseOpenAIChatCompletionsStream), json('/chat/completions', true)),
+    openaiResponses: assemble(
+      'openaiResponses',
+      parseSseStage('parseSse', parseOpenAIResponsesStream, {
+        needs: ['request.action'],
+        when: (facts: ProviderResponsesInput) => facts['request.action'] === 'generate',
+      }),
+      parseCompactionStage(),
+      buildHttpRequestStage<ProviderResponsesInput>('buildRequest', responseKeys, facts => {
+        const payload = facts['request.payload'];
+        const modelKey = facts['provider.model'].upstreamModelId;
+        const compact = facts['request.action'] === 'compact';
+        const endpoint = compact ? `${path('/responses')}/compact` : path('/responses');
+        const value = compact ? { ...toCompactPayloadShape(payload), model: modelKey } : { ...payload, stream: true, model: modelKey };
+        return { modelKey, request: request('bearer', endpoint, { kind: 'json', value }, resolveHeaders(facts['request.headers'])) };
+      }),
     ),
-    openaiCompletions: httpPipeline<ProviderPipelineOpenAICompletionsInput>(
-      upstreamId,
-      `${upstreamId}.openaiCompletions`,
-      facts => requestBuilder<ProviderPipelineOpenAICompletionsInput>({
-        config,
-        auth: 'bearer',
-        path: customPathFor(config, '/completions'),
-        body: { kind: 'json', value: jsonBody(facts['request.payload'], rawModelIdOf(facts)) },
-        modelKey: rawModelIdOf(facts),
-      })(facts),
-    ),
-    openaiChatCompletions: ssePipeline<ProviderPipelineOpenAIChatCompletionsInput, OpenAIChatCompletionsStreamEvent>(
-      upstreamId,
-      `${upstreamId}.openaiChatCompletions`,
-      facts => requestBuilder({
-        config,
-        auth: 'bearer',
-        path: customPathFor(config, '/chat/completions'),
-        body: { kind: 'json', value: { ...jsonBody(facts['request.payload'], rawModelIdOf(facts)), stream: true } },
-        modelKey: rawModelIdOf(facts),
-      })(facts),
-      parseOpenAIChatCompletionsStream,
-    ),
-    openaiResponses: (() => {
-      const name = `${upstreamId}.openaiResponses`;
-      const build = (facts: Readonly<ProviderPipelineOpenAIResponsesInput>): RequestFacts => {
-        const modelKey = rawModelIdOf(facts);
-        return facts['request.action'] === 'generate'
-          ? requestBuilder({
-              config,
-              auth: 'bearer',
-              path: customPathFor(config, '/responses'),
-              body: { kind: 'json', value: { ...jsonBody(facts['request.payload'], modelKey), stream: true } },
-              modelKey,
-            })(facts)
-          : requestBuilder({
-              config,
-              auth: 'bearer',
-              path: appendPathSegment(customPathFor(config, '/responses'), '/compact'),
-              body: { kind: 'json', value: { ...toCompactPayloadShape(facts['request.payload']), model: modelKey } },
-              modelKey,
-            })(facts);
-      };
-      return exchangePipeline<ProviderPipelineOpenAIResponsesInput, ProviderPipelineResponsesOutcome>(
-        upstreamId,
-        name,
-        build,
-        async (http, facts, env) => {
-          if (facts['request.action'] === 'generate') {
-            return {
-              action: 'generate',
-              ...await parseUpstreamSseOutcome(http, parseOpenAIResponsesStream, env),
-            };
-          }
-          const modelKey = rawModelIdOf(facts);
-          if (http.status < 200 || http.status >= 300) {
-            return { action: 'compact', ok: false, modelKey, http } satisfies { readonly action: 'compact' } & ProviderPipelineCompactionOutcome;
-          }
-          const bytes = await readManagedBytes(http.body);
-          const result = JSON.parse(new TextDecoder().decode(bytes)) as OpenAIResponsesCompactionResultEx;
-          return {
-            action: 'compact',
-            ok: true,
-            result,
-            modelKey,
-            http: {
-              status: http.status,
-              statusText: http.statusText,
-              headers: http.headers,
-              timing: http.timing,
-            },
-          } satisfies { readonly action: 'compact' } & ProviderPipelineCompactionOutcome;
-        },
-      );
-    })(),
-    anthropicMessages: ssePipeline<ProviderPipelineAnthropicMessagesInput, AnthropicMessagesStreamEventEx>(
-      upstreamId,
-      `${upstreamId}.anthropicMessages`,
-      facts => requestBuilder<ProviderPipelineAnthropicMessagesInput>({
-        config,
-        auth: 'x-api-key',
-        path: customPathFor(config, '/messages'),
-        body: { kind: 'json', value: { ...jsonBody(facts['request.payload'], rawModelIdOf(facts)), stream: true } },
-        modelKey: rawModelIdOf(facts),
-        headers: (current, resolved) => anthropicTypedHeaders(resolved, current['request.anthropicBeta']),
-      })(facts),
-      parseAnthropicMessagesStream,
-    ),
-    anthropicMessagesCountTokens: httpPipeline<ProviderPipelineAnthropicMessagesCountTokensInput>(
-      upstreamId,
-      `${upstreamId}.anthropicMessagesCountTokens`,
-      facts => requestBuilder<ProviderPipelineAnthropicMessagesCountTokensInput>({
-        config,
-        auth: 'x-api-key',
-        path: appendPathSegment(customPathFor(config, '/messages'), '/count_tokens'),
-        body: { kind: 'json', value: jsonBody(facts['request.payload'], rawModelIdOf(facts)) },
-        modelKey: rawModelIdOf(facts),
-        headers: (current, resolved) => anthropicTypedHeaders(resolved, current['request.anthropicBeta']),
-      })(facts),
-    ),
-    geminiGenerateContent: ssePipeline<ProviderPipelineGeminiGenerateContentInput, GeminiGenerateContentStreamEvent>(
-      upstreamId,
-      `${upstreamId}.geminiGenerateContent`,
-      facts => {
-        const modelId = rawModelIdOf(facts).replace(/^models\//, '');
-        return requestBuilder({
-          config,
-          auth: 'x-goog-api-key',
-          path: appendPathSegment(
-            customPathFor(config, '/v1beta/models'),
-            `/${encodeURIComponent(modelId)}:streamGenerateContent`,
-          ),
-          extraQuery: [['alt', 'sse']],
-          body: { kind: 'json', value: facts['request.payload'] },
-          modelKey: modelId,
-        })(facts);
-      },
-      parseGeminiGenerateContentStream,
-    ),
-    geminiGenerateContentCountTokens: httpPipeline<ProviderPipelineGeminiGenerateContentCountTokensInput>(
-      upstreamId,
-      `${upstreamId}.geminiGenerateContentCountTokens`,
-      facts => {
-        const modelId = rawModelIdOf(facts).replace(/^models\//, '');
-        const request: GeminiCountTokensPayload = { generateContentRequest: { ...facts['request.payload'], model: `models/${modelId}` } };
-        return requestBuilder({
-          config,
-          auth: 'x-goog-api-key',
-          path: appendPathSegment(
-            customPathFor(config, '/v1beta/models'),
-            `/${encodeURIComponent(modelId)}:countTokens`,
-          ),
-          body: { kind: 'json', value: request },
-          modelKey: modelId,
-        })(facts);
-      },
-    ),
-    openaiEmbeddings: httpPipeline<ProviderPipelineOpenAIEmbeddingsInput>(
-      upstreamId,
-      `${upstreamId}.openaiEmbeddings`,
-      facts => requestBuilder({
-        config,
-        auth: 'bearer',
-        path: customPathFor(config, '/embeddings'),
-        body: { kind: 'json', value: jsonBody(facts['request.payload'], rawModelIdOf(facts)) },
-        modelKey: rawModelIdOf(facts),
-      })(facts),
-    ),
-    openaiImagesGenerations: httpPipeline<ProviderPipelineOpenAIImagesGenerationsInput>(
-      upstreamId,
-      `${upstreamId}.openaiImagesGenerations`,
-      facts => requestBuilder({
-        config,
-        auth: 'bearer',
-        path: customPathFor(config, '/images/generations'),
-        body: { kind: 'json', value: jsonBody(facts['request.payload'], rawModelIdOf(facts)) },
-        modelKey: rawModelIdOf(facts),
-      })(facts),
-    ),
-    openaiImagesEdits: httpPipeline<ProviderPipelineOpenAIImagesEditsInput>(
-      upstreamId,
-      `${upstreamId}.openaiImagesEdits`,
-      facts => requestBuilder({
-        config,
-        auth: 'bearer',
-        path: customPathFor(config, '/images/edits'),
-        body: buildImagesEditsHttpBody(facts['request.payload'], rawModelIdOf(facts)),
-        modelKey: rawModelIdOf(facts),
-      })(facts),
-    ),
-    openaiAudioTranscriptions: httpPipeline<ProviderPipelineOpenAIAudioTranscriptionsInput>(
-      upstreamId,
-      `${upstreamId}.openaiAudioTranscriptions`,
-      facts => requestBuilder({
-        config,
-        auth: 'bearer',
-        path: customPathFor(config, '/audio/transcriptions'),
-        body: buildAudioTranscriptionMultipartBody(facts['request.payload'], { type: 'replace', value: rawModelIdOf(facts) }),
-        modelKey: rawModelIdOf(facts),
-      })(facts),
-    ),
-    rerank: (() => {
-      const name = `${upstreamId}.rerank`;
-      const build = (facts: Readonly<ProviderPipelineRerankInput>): RequestFacts => {
-        const target = facts['provider.model'].rerankTarget;
-        if (target === undefined) throw new Error(`Rerank model ${facts['provider.model'].id} has no outbound target`);
-        const modelKey = rawModelIdOf(facts);
-        return requestBuilder({
-          config,
-          auth: 'bearer',
-          path: target.path ?? DEFAULT_RERANK_PATHS[target.protocol],
-          body: { kind: 'json', value: serializeRerankRequest(target.protocol, modelKey, facts['request.payload']) },
-          modelKey,
-        })(facts);
-      };
-      return exchangePipeline<ProviderPipelineRerankInput, ProviderPipelineRerankOutcome>(
-        upstreamId,
-        name,
-        build,
-        async (http, facts) => {
-          const target = facts['provider.model'].rerankTarget;
-          if (target === undefined) throw new Error(`Rerank model ${facts['provider.model'].id} has no outbound target`);
-          return { target, modelKey: rawModelIdOf(facts), http };
-        },
-      );
-    })(),
-    decision: (() => {
-      const name = `${upstreamId}.decision`;
-      const build = (facts: Readonly<ProviderPipelineDecisionInput>): RequestFacts => {
-        const target = facts['provider.model'].decisionTarget;
-        if (target === undefined) throw new Error(`Decision model ${facts['provider.model'].id} has no outbound target`);
-        const modelKey = rawModelIdOf(facts);
-        return requestBuilder({
-          config,
-          auth: 'bearer',
-          path: target.path ?? DEFAULT_DECISION_PATHS[target.protocol],
-          body: { kind: 'json', value: serializeDecisionRequest(target.protocol, modelKey, facts['request.payload']) },
-          modelKey,
-        })(facts);
-      };
-      return exchangePipeline<ProviderPipelineDecisionInput, ProviderPipelineDecisionOutcome>(
-        upstreamId,
-        name,
-        build,
-        async (http, facts) => {
-          const target = facts['provider.model'].decisionTarget;
-          if (target === undefined) throw new Error(`Decision model ${facts['provider.model'].id} has no outbound target`);
-          return { target, modelKey: rawModelIdOf(facts), http };
-        },
-      );
-    })(),
+    anthropicMessages: assemble('anthropicMessages', parseSseStage('parseSse', parseAnthropicMessagesStream), anthropic(true)),
+    anthropicMessagesCountTokens: assemble('anthropicMessagesCountTokens', anthropic(false)),
+    geminiGenerateContent: assemble('geminiGenerateContent', parseSseStage('parseSse', parseGeminiGenerateContentStream), gemini(true)),
+    geminiGenerateContentCountTokens: assemble('geminiGenerateContentCountTokens', gemini(false)),
+    openaiEmbeddings: assemble('openaiEmbeddings', json('/embeddings')),
+    openaiImagesGenerations: assemble('openaiImagesGenerations', json('/images/generations')),
+    openaiImagesEdits: assemble('openaiImagesEdits', multipart<OpenAIImagesEditsRequest>('/images/edits', serializeOpenAIImagesEditsRequest)),
+    openaiAudioTranscriptions: assemble('openaiAudioTranscriptions', multipart<OpenAIAudioTranscriptionRequest>('/audio/transcriptions', serializeModelFieldOpenAIAudioTranscriptionRequest)),
+    rerank: assemble('rerank', targeted('Rerank', model => model.rerankTarget, DEFAULT_RERANK_PATHS,
+      (protocol, modelKey, payload: CanonicalRerankRequest) => serializeRerankRequest(protocol, modelKey, payload))),
+    decision: assemble('decision', targeted('Decision', model => model.decisionTarget, DEFAULT_DECISION_PATHS,
+      (protocol, modelKey, payload: CanonicalDecisionRequest) => serializeDecisionRequest(protocol, modelKey, payload))),
   };
 };

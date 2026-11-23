@@ -160,6 +160,9 @@ importers:
       '@floway-dev/agent-setup':
         specifier: workspace:*
         version: link:../../packages/agent-setup
+      '@floway-dev/dump':
+        specifier: workspace:*
+        version: link:../../packages/dump
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../../packages/pipeline
@@ -373,11 +376,23 @@ importers:
         specifier: ^22
         version: 22.19.19
 
+  packages/dump:
+    dependencies:
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
+      '@scure/base':
+        specifier: ^2.2.0
+        version: 2.2.0
+
   packages/gateway:
     dependencies:
       '@floway-dev/agent-setup':
         specifier: workspace:*
         version: link:../agent-setup
+      '@floway-dev/dump':
+        specifier: workspace:*
+        version: link:../dump
       '@floway-dev/http':
         specifier: workspace:*
         version: link:../http
@@ -466,6 +481,9 @@ importers:
 
   packages/http:
     dependencies:
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@noble/hashes':
         specifier: ^2.2.0
         version: 2.2.0
@@ -483,9 +501,6 @@ importers:
   packages/pipeline:
     dependencies:
       '@noble/hashes':
-        specifier: ^2.2.0
-        version: 2.2.0
-      '@scure/base':
         specifier: ^2.2.0
         version: 2.2.0
 

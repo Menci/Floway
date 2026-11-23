@@ -1,41 +1,26 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { PipelineView } from '../../../src/components/requests/pipeline-view';
 import type { LoadedDumpArtifact } from '../../../src/components/requests/use-dump-artifact';
 import { renderInApp } from '../../render';
-import type { DumpMetadata } from '@floway-dev/gateway/browser';
-import { createDumpDecoder, type EncodedDumpEvent } from '@floway-dev/pipeline/browser';
+import { createDumpDecoder, projectWireExchanges, type EncodedDumpEvent } from '@floway-dev/dump/browser';
 
-const meta: DumpMetadata = {
-  id: 'pipeline',
-  method: 'POST',
-  path: '/v1/chat/completions',
-  startedAt: 0,
-  completedAt: 500,
-  status: 200,
-  upstream: null,
-  model: 'model',
-  inputTokens: null,
-  outputTokens: null,
-  requestBytes: 0,
-  responseBytes: 0,
-  durationMs: 500,
-  error: null,
-};
+const run = { k: 'run', seq: 1, tMs: 0, runId: 'run', pipeline: 'serve', startedAt: 0 } as const;
+const root = {
+  k: 'enter', seq: 2, tMs: 10, stageId: 1, parentStageId: null, edge: 'root', name: 'client', pipeline: 'serve',
+  facts: { model: 'before' },
+} as const;
 
 const events: EncodedDumpEvent[] = [
-  { k: 'run', seq: 1, tMs: 0, runId: 'run', pipelineName: 'serve', startedAt: 0 },
+  run,
+  root,
   {
-    k: 'enter', seq: 2, tMs: 10, stageId: 1, parentStageId: null, edgeKind: 'root', name: 'client', tap: 'downstream',
-    facts: { model: 'before' },
-  },
-  {
-    k: 'enter', seq: 3, tMs: 20, stageId: 2, parentStageId: 1, edgeKind: 'child', name: 'upstream', tap: 'upstream',
+    k: 'enter', seq: 3, tMs: 20, stageId: 2, parentStageId: 1, edge: 'next', name: 'upstream', pipeline: 'serve',
     facts: { model: 'after' },
   },
-  { k: 'stream', seq: 4, tMs: 22, streamId: 7, createdByStageId: 2, label: 'raw.bytes' },
-  { k: 'stream', seq: 5, tMs: 23, streamId: 8, createdByStageId: 2, wraps: 7, label: 'protocol.events' },
+  { k: 'stream', seq: 4, tMs: 22, streamId: 7, stageId: 2, label: 'raw.bytes' },
+  { k: 'stream', seq: 5, tMs: 23, streamId: 8, stageId: 2, wraps: [7], label: 'protocol.events' },
   {
     k: 'frames',
     streamId: 8,
@@ -46,18 +31,18 @@ const events: EncodedDumpEvent[] = [
   },
   { k: 'end', seq: 8, tMs: 40, streamId: 8, how: 'exhausted' },
   { k: 'log', seq: 9, tMs: 41, stageId: 2, level: 'info', message: 'selected upstream', fields: { upstream: 'primary' } },
-  { k: 'leave', seq: 10, tMs: 45, stageId: 2, outcome: { status: 200, body: { $stream: 7 } } },
-  { k: 'leave', seq: 11, tMs: 50, stageId: 1, outcome: { status: 200 } },
+  { k: 'leave', seq: 10, tMs: 45, stageId: 2, facts: { status: 200, body: { $stream: 7 } } },
+  { k: 'leave', seq: 11, tMs: 50, stageId: 1, baseChildId: 2, facts: { status: 200 } },
 ];
 
-const artifact = (): LoadedDumpArtifact => {
+const artifact = (encoded = events): LoadedDumpArtifact => {
   const decoder = createDumpDecoder();
-  const viewModel = decoder.pushEvents(events);
-  return { meta, decoder, events, viewModel, wire: { downstreamRequest: null, upstreamAttempts: [], downstreamResponse: null } };
+  const viewModel = decoder.pushEvents(encoded);
+  return { meta: null, decoder, events: encoded, viewModel, wire: projectWireExchanges(viewModel) };
 };
 
 describe('pipeline perspective', () => {
-  it('walks structural diffs, managed streams, and logs for the selected stage', async () => {
+  it('walks structural diffs, managed streams, and logs for the selected stage', () => {
     const onSelectStage = vi.fn();
     const { rerender } = renderInApp(<PipelineView artifact={artifact()} selectedStageId={1} onSelectStage={onSelectStage} />);
 
@@ -77,5 +62,67 @@ describe('pipeline perspective', () => {
     expect(screen.getAllByText('#8 protocol.events').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('radio', { name: 'Logs' }));
     expect(screen.getByText('selected upstream')).toBeTruthy();
+  });
+
+  it('shows both inputs converging on a merged stream', () => {
+    const encoded: EncodedDumpEvent[] = [
+      run, root,
+      { k: 'stream', seq: 3, tMs: 20, streamId: 7, stageId: 1, label: 'generation' },
+      { k: 'stream', seq: 4, tMs: 21, streamId: 8, stageId: 1, label: 'controls' },
+      { k: 'stream', seq: 5, tMs: 22, streamId: 9, stageId: 1, label: 'merged', wraps: [7, 8] },
+    ];
+    renderInApp(<PipelineView artifact={artifact(encoded)} selectedStageId={1} onSelectStage={vi.fn()} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Streams' }));
+    const merged = screen.getAllByText('#9 merged');
+    expect(merged.some(label => label.parentElement?.textContent === '#7 generation+#8 controls→#9 merged')).toBe(true);
+  });
+
+  it('keeps elapsed time running after leave and nests a later turn under the answered parent', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(250);
+      const liveEvents: EncodedDumpEvent[] = [
+        run,
+        { ...root, tMs: 0 },
+        { k: 'leave', seq: 3, tMs: 100, stageId: 1, facts: {} },
+        { k: 'enter', seq: 4, tMs: 150, stageId: 2, parentStageId: 1, edge: 'into', name: 'turn two', pipeline: 'serve', facts: {} },
+      ];
+      const view = (encoded: EncodedDumpEvent[]) => <PipelineView artifact={artifact(encoded)} isLiveStreaming selectedStageId={1} onSelectStage={vi.fn()} />;
+      const { rerender } = renderInApp(view(liveEvents));
+      const client = () => within(screen.getByRole('button', { name: /client/ }));
+      expect(client().getByLabelText('Draining')).toBeTruthy();
+      expect(client().queryByLabelText('Succeeded')).toBeNull();
+      expect(client().getByText('250ms')).toBeTruthy();
+      const turnTwo = screen.getByRole('button', { name: /turn two/ });
+      expect(turnTwo.querySelector('span')?.style.paddingLeft).toBe('14px');
+      await act(async () => { vi.advanceTimersByTime(250); });
+      expect(client().getByText('500ms')).toBeTruthy();
+      rerender(view([
+        ...liveEvents,
+        { k: 'closed', seq: 5, tMs: 510, stageId: 2, ok: true },
+        { k: 'closed', seq: 6, tMs: 520, stageId: 1, ok: true },
+      ]));
+      expect(client().getByLabelText('Succeeded')).toBeTruthy();
+      await act(async () => { vi.advanceTimersByTime(500); });
+      expect(client().getByText('520ms')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows both execution and closure errors as failed stages', () => {
+    const encoded: EncodedDumpEvent[] = [
+      run, root,
+      { k: 'enter', seq: 3, tMs: 20, stageId: 2, parentStageId: 1, edge: 'next', name: 'child', pipeline: 'serve', facts: {} },
+      { k: 'fail', seq: 4, tMs: 24, stageId: 2, error: { message: 'execution failed' }, facts: {} },
+      { k: 'leave', seq: 5, tMs: 30, stageId: 1, facts: {} },
+      { k: 'closed', seq: 6, tMs: 45, stageId: 2, ok: false },
+      { k: 'closed', seq: 7, tMs: 55, stageId: 1, ok: false, error: { message: 'closure failed' } },
+      { k: 'done', seq: 8, tMs: 55, ok: false },
+    ];
+    const { rerender } = renderInApp(<PipelineView artifact={artifact(encoded.slice(0, 4))} selectedStageId={2} onSelectStage={vi.fn()} />);
+    expect(within(screen.getByRole('button', { name: /child/ })).getByLabelText('Failed')).toBeTruthy();
+    rerender(<PipelineView artifact={artifact(encoded)} selectedStageId={1} onSelectStage={vi.fn()} />);
+    expect(within(screen.getByRole('button', { name: /client/ })).getByLabelText('Failed')).toBeTruthy();
   });
 });

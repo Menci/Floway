@@ -1,294 +1,168 @@
 import type { AzureUpstreamConfig } from './config.ts';
 import { azureAnthropicBaseUrl, azureOpenAiV1BaseUrl, azureResourceRootUrl } from './endpoint.ts';
-import { fillEmptyNamespaceDescriptionsPayload } from './stages/openai-responses/fill-empty-namespace-descriptions.ts';
-import { defineRequestStage, defineStage, pipeline, secret } from '@floway-dev/pipeline';
-import type { HeaderEntry, StageEnv, WireHttpUrl } from '@floway-dev/pipeline';
-import { parseAnthropicMessagesStream, type AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
-import { parseOpenAIChatCompletionsStream, type OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { parseOpenAIResponsesStream, toCompactPayloadShape, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesCompactionResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import type {
-  HttpOutcome,
-  ProviderPipelineAnthropicMessagesCountTokensInput,
-  ProviderPipelineAnthropicMessagesInput,
-  ProviderPipelineDecisionInput,
-  ProviderPipelineDecisionOutcome,
-  ProviderPipelineOpenAIAudioTranscriptionsInput,
-  ProviderPipelineOpenAIChatCompletionsInput,
-  ProviderPipelineOpenAICompletionsInput,
-  ProviderPipelineOpenAIEmbeddingsInput,
-  ProviderPipelineOpenAIImagesEditsInput,
-  ProviderPipelineOpenAIImagesGenerationsInput,
-  ProviderPipelineOpenAIResponsesInput,
-  ProviderPipelineResponsesOutcome,
-  ProviderPipelineServices,
-  ProviderPipelineStreamOutcome,
-  ProviderPipelines,
-  UpstreamHttpRequest,
-} from '@floway-dev/provider';
+import { compose, defineStage, secret, transform, type Stage } from '@floway-dev/pipeline';
+import { parseAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
+import type { DecisionTarget } from '@floway-dev/protocols/common';
+import { DEFAULT_DECISION_PATHS, serializeDecisionRequest, type CanonicalDecisionRequest } from '@floway-dev/protocols/decision';
+import { parseOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
+import { mapOpenAIResponsesTools, parseOpenAIResponsesStream, toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
-  buildAudioTranscriptionMultipartBody,
-  buildImagesEditsHttpBody,
-  buildWireHttpUrl,
+  buildHttpRequestStage,
+  encodeHttpRequest,
   headersForAnthropicMessagesCall,
   httpTerminal,
-  parseUpstreamSseOutcome,
-  readManagedBytes,
-  wrapSensitiveHeaderEntries,
+  httpUrl,
+  joinBaseAndPath,
+  parseCompactionStage,
+  parseSseStage,
+  serializeModelPathOpenAIAudioTranscriptionRequest,
+  serializeOpenAIImagesEditsRequest,
+  type HeaderEntry,
+  type HttpRequestFacts,
+  type HttpResponseFacts,
+  type OpenAIAudioTranscriptionRequest,
+  type OpenAIImagesEditsRequest,
+  type ProviderAnthropicInput,
+  type ProviderHttpRequest,
+  type ProviderInput,
+  type ProviderPipelines,
+  type ProviderRequestBody,
+  type ProviderResponsesInput,
+  type ProviderServices,
+  type ProviderTargetOutput,
 } from '@floway-dev/provider';
 
-interface Azure {
-  readonly id: string;
-  readonly config: AzureUpstreamConfig;
-}
+const requestKeys: readonly (keyof ProviderInput<unknown>)[] = ['provider.model', 'request.headers', 'request.payload'];
+const anthropicKeys: readonly (keyof ProviderAnthropicInput)[] = [...requestKeys, 'request.anthropicBeta'];
+const responseKeys: readonly (keyof ProviderResponsesInput)[] = [...requestKeys, 'request.action'];
 
-type PipelineModelFacts = ProviderPipelineAnthropicMessagesInput['provider.model'];
-type PipelineEnv = StageEnv<ProviderPipelineServices>;
-type HttpFacts = {
-  readonly 'request.http': UpstreamHttpRequest;
-  readonly 'provider.modelKey': string;
-};
-type HeaderFacts = { readonly 'request.inboundHeaders': readonly HeaderEntry[] };
-type InboundInput = HeaderFacts & {
-  readonly 'provider.model': PipelineModelFacts;
-  readonly 'request.payload': object;
-};
-
-const mergeHeaders = (base: readonly HeaderEntry[], overrides: readonly HeaderEntry[]): readonly HeaderEntry[] => {
-  const names = new Set(overrides.map(([name]) => name.toLowerCase()));
-  return [...base.filter(([name]) => !names.has(name.toLowerCase())), ...overrides];
-};
-
-const openAiHeaders = (azure: Azure, inbound: readonly HeaderEntry[]): readonly HeaderEntry[] =>
-  wrapSensitiveHeaderEntries(mergeHeaders([['api-key', secret(azure.config.apiKey)]], inbound));
-
-const anthropicHeaders = (azure: Azure, inbound: readonly HeaderEntry[], beta: readonly string[]): readonly HeaderEntry[] => {
-  const ordinary = wrapSensitiveHeaderEntries(mergeHeaders([
-    ['x-api-key', secret(azure.config.apiKey)],
-    ['anthropic-version', '2023-06-01'],
-  ], inbound).filter(([name]) => name.toLowerCase() !== 'anthropic-beta'));
-  const nonEmptyBeta = beta.filter(value => value.length > 0);
-  if (nonEmptyBeta.length === 0) return ordinary;
-  const betaHeader = headersForAnthropicMessagesCall([], nonEmptyBeta)[0]!;
-  return wrapSensitiveHeaderEntries([...ordinary, betaHeader]);
-};
-
-const openAiRequest = (azure: Azure, url: WireHttpUrl, inbound: readonly HeaderEntry[], body: object): UpstreamHttpRequest => ({
-  method: 'POST',
-  url,
-  headers: openAiHeaders(azure, inbound),
-  body: { kind: 'json', value: body },
+// Azure OpenAI still enforces the former namespace-description minLength even
+// though current OpenAI Responses permits an empty required string.
+// https://github.com/openai/openai-openapi/commit/466c74a42f51c02f1927bc666815251dc53845dc
+// https://github.com/openai/codex/issues/37380
+const fillEmptyNamespaceDescriptions = defineStage<ProviderResponsesInput, ProviderResponsesInput, {}, {}>({
+  name: 'fillEmptyNamespaceDescriptions',
+  through: {
+    request: { needs: ['request.payload', 'provider.model'], consumes: ['request.payload'], provides: ['request.payload'] },
+    response: { needs: [], consumes: [], provides: [] },
+  },
+  execute: transform(() => ({
+    request: facts => {
+      const { model: _model, ...payload } = mapOpenAIResponsesTools(
+        { ...facts['request.payload'], model: facts['provider.model'].id },
+        tool => tool.type === 'namespace' && tool.description === ''
+          ? { ...tool, description: `Tools in the ${tool.name} namespace.` }
+          : tool,
+      );
+      return { ...facts, 'request.payload': payload };
+    },
+  })),
 });
 
-const anthropicRequest = (
-  azure: Azure,
-  url: WireHttpUrl,
-  inbound: readonly HeaderEntry[],
-  beta: readonly string[],
-  body: object,
-): UpstreamHttpRequest => ({
-  method: 'POST',
-  url,
-  headers: anthropicHeaders(azure, inbound, beta),
-  body: { kind: 'json', value: body },
-});
-
-const openAiBase = (azure: Azure): string => azureOpenAiV1BaseUrl(azure.config.endpoint);
-const anthropicBase = (azure: Azure): string => azureAnthropicBaseUrl(azure.config.endpoint);
-
-const httpStage = <Input extends InboundInput, Out>(
-  name: string,
-  buildRequest: (facts: Readonly<Input>, modelKey: string) => UpstreamHttpRequest,
-  finish: (http: HttpOutcome, facts: Readonly<Input>, modelKey: string, env: PipelineEnv) => Promise<Out> | Out,
-) => defineStage<Input, HttpFacts, HttpOutcome, Out, never, ProviderPipelineServices>({
-  name,
-  provides: ['request.http', 'provider.modelKey'],
-  execute: async (facts, next, env) => {
+export const createAzurePipelines = (upstreamId: string, config: AzureUpstreamConfig): ProviderPipelines => {
+  const ending = httpTerminal(upstreamId);
+  const assemble = <In, Out>(operation: string, ...stages: Stage<ProviderServices>[]) =>
+    compose<In, Out, ProviderServices>(`${upstreamId}.${operation}`, { stages, ending });
+  const openAiBase = azureOpenAiV1BaseUrl(config.endpoint);
+  const anthropicBase = azureAnthropicBaseUrl(config.endpoint);
+  const resourceRoot = azureResourceRootUrl(config.endpoint);
+  const apiKey = secret(config.apiKey);
+  const request = (
+    endpoint: string, body: ProviderRequestBody, extra: readonly HeaderEntry[], surface: 'openai' | 'anthropic' = 'openai',
+  ): ProviderHttpRequest => {
+    // https://docs.anthropic.com/en/api/versioning
+    const defaults: readonly HeaderEntry[] = surface === 'anthropic'
+      ? [['x-api-key', apiKey], ['anthropic-version', '2023-06-01']]
+      : [['api-key', apiKey]];
+    const headers = new Map<string, HeaderEntry[1]>(defaults);
+    for (const [name, value] of extra) headers.set(name.toLowerCase(), value);
+    return { method: 'POST', url: httpUrl(endpoint), headers: [...headers], body };
+  };
+  const openaiJson = (path: string, stream = false) => buildHttpRequestStage<ProviderInput<object>>('buildRequest', requestKeys, facts => {
     const modelKey = facts['provider.model'].upstreamModelId;
-    const http = await next({
-      'request.http': buildRequest(facts, modelKey),
-      'provider.modelKey': modelKey,
-    });
-    return await finish(http, facts, modelKey, env);
-  },
-});
+    const value = { ...facts['request.payload'], ...(stream ? { stream: true } : {}), model: modelKey };
+    return {
+      modelKey,
+      request: request(joinBaseAndPath(openAiBase, path), { kind: 'json', value }, facts['request.headers']),
+    };
+  });
+  const anthropic = (stream: boolean) => buildHttpRequestStage<ProviderAnthropicInput>('buildRequest', anthropicKeys, facts => {
+    const modelKey = facts['provider.model'].upstreamModelId;
+    const value = { ...facts['request.payload'], ...(stream ? { stream: true } : {}), model: modelKey };
+    const path = stream ? '/v1/messages' : '/v1/messages/count_tokens';
+    const headers = headersForAnthropicMessagesCall(facts['request.headers'], facts['request.anthropicBeta']);
+    return { modelKey, request: request(joinBaseAndPath(anthropicBase, path), { kind: 'json', value }, headers, 'anthropic') };
+  });
 
-const hasEmptyNamespaceDescription = (payload: Omit<CanonicalOpenAIResponsesPayload, 'model'>): boolean => {
-  if (payload.tools?.some(tool => tool.type === 'namespace' && tool.description === '')) return true;
-  return payload.input.some(item => (item.type === 'additional_tools' || item.type === 'tool_search_output')
-    && item.tools.some(tool => tool.type === 'namespace' && tool.description === ''));
-};
-
-export const fillEmptyNamespaceDescriptions = defineRequestStage<
-  ProviderPipelineOpenAIResponsesInput,
-  { readonly 'request.payload': ProviderPipelineOpenAIResponsesInput['request.payload'] },
-  'request.payload',
-  ProviderPipelineServices
->({
-  name: 'azure.openai-responses.fill-empty-namespace-descriptions',
-  consumes: ['request.payload'],
-  provides: ['request.payload'],
-  execute: async (facts, next) => {
-    const payload = facts['request.payload'];
-    if (!hasEmptyNamespaceDescription(payload)) return await next({ 'request.payload': payload });
-    const updated = fillEmptyNamespaceDescriptionsPayload(payload);
-    return await next({ 'request.payload': updated });
-  },
-});
-
-const readCompactResult = async (http: HttpOutcome): Promise<OpenAIResponsesCompactionResultEx> => {
-  const bytes = await readManagedBytes(http.body);
-  return JSON.parse(new TextDecoder().decode(bytes)) as OpenAIResponsesCompactionResultEx;
-};
-
-export const createAzurePipelines = (azure: Azure): ProviderPipelines => {
-  const completions = pipeline<ProviderPipelineOpenAICompletionsInput>('azure.openai-completions')
-    .use(httpStage(
-      'azure.openai-completions.request',
-      (facts, modelKey) => openAiRequest(azure, buildWireHttpUrl(openAiBase(azure), '/completions'), facts['request.inboundHeaders'], { ...facts['request.payload'], model: modelKey }),
-      http => http,
-    ))
-    .end(httpTerminal(azure.id));
-
-  const chatCompletions = pipeline<ProviderPipelineOpenAIChatCompletionsInput>('azure.openai-chat-completions')
-    .use(httpStage<ProviderPipelineOpenAIChatCompletionsInput, ProviderPipelineStreamOutcome<OpenAIChatCompletionsStreamEvent>>(
-      'azure.openai-chat-completions.request',
-      (facts, modelKey) => openAiRequest(azure, buildWireHttpUrl(openAiBase(azure), '/chat/completions'), facts['request.inboundHeaders'], { ...facts['request.payload'], stream: true, model: modelKey }),
-      async (http, _facts, _modelKey, env) => await parseUpstreamSseOutcome(http, parseOpenAIChatCompletionsStream, env),
-    ))
-    .end(httpTerminal(azure.id));
-
-  const responses = pipeline<ProviderPipelineOpenAIResponsesInput>('azure.openai-responses')
-    .use(fillEmptyNamespaceDescriptions)
-    .use(httpStage<ProviderPipelineOpenAIResponsesInput, ProviderPipelineResponsesOutcome>(
-      'azure.openai-responses.request',
-      (facts, modelKey) => facts['request.action'] === 'generate'
-        ? openAiRequest(azure, buildWireHttpUrl(openAiBase(azure), '/responses'), facts['request.inboundHeaders'], { ...facts['request.payload'], stream: true, model: modelKey })
-        : openAiRequest(azure, buildWireHttpUrl(openAiBase(azure), '/responses/compact'), facts['request.inboundHeaders'], { ...toCompactPayloadShape(facts['request.payload']), model: modelKey }),
-      async (http, facts, modelKey, env) => {
-        if (facts['request.action'] === 'generate') {
-          return {
-            action: 'generate',
-            ...await parseUpstreamSseOutcome<OpenAIResponsesStreamEventEx>(http, parseOpenAIResponsesStream, env),
-          };
-        }
-        if (http.status < 200 || http.status >= 300) return { action: 'compact', ok: false, modelKey, http };
-        return {
-          action: 'compact',
-          ok: true,
-          result: await readCompactResult(http),
-          modelKey,
-          http: {
-            status: http.status,
-            statusText: http.statusText,
-            headers: http.headers,
-            timing: http.timing,
-          },
-        };
-      },
-    ))
-    .end(httpTerminal(azure.id));
-
-  const anthropicBaseUrl = anthropicBase(azure);
-  const messages = pipeline<ProviderPipelineAnthropicMessagesInput>('azure.anthropic-messages')
-    .use(httpStage<ProviderPipelineAnthropicMessagesInput, ProviderPipelineStreamOutcome<AnthropicMessagesStreamEventEx>>(
-      'azure.anthropic-messages.request',
-      (facts, modelKey) => anthropicRequest(azure, buildWireHttpUrl(anthropicBaseUrl, '/v1/messages'), facts['request.inboundHeaders'], facts['request.anthropicBeta'], { ...facts['request.payload'], stream: true, model: modelKey }),
-      async (http, _facts, _modelKey, env) => await parseUpstreamSseOutcome(http, parseAnthropicMessagesStream, env),
-    ))
-    .end(httpTerminal(azure.id));
-
-  const messagesCountTokens = pipeline<ProviderPipelineAnthropicMessagesCountTokensInput>('azure.anthropic-messages.count-tokens')
-    .use(httpStage<ProviderPipelineAnthropicMessagesCountTokensInput, HttpOutcome>(
-      'azure.anthropic-messages.count-tokens.request',
-      (facts, modelKey) => anthropicRequest(azure, buildWireHttpUrl(anthropicBaseUrl, '/v1/messages/count_tokens'), facts['request.inboundHeaders'], facts['request.anthropicBeta'], { ...facts['request.payload'], model: modelKey }),
-      http => http,
-    ))
-    .end(httpTerminal(azure.id));
-
-  const embeddings = pipeline<ProviderPipelineOpenAIEmbeddingsInput>('azure.openai-embeddings')
-    .use(httpStage(
-      'azure.openai-embeddings.request',
-      (facts, modelKey) => openAiRequest(azure, buildWireHttpUrl(openAiBase(azure), '/embeddings'), facts['request.inboundHeaders'], { ...facts['request.payload'], model: modelKey }),
-      http => http,
-    ))
-    .end(httpTerminal(azure.id));
-
-  const imagesGenerations = pipeline<ProviderPipelineOpenAIImagesGenerationsInput>('azure.openai-images-generations')
-    .use(httpStage(
-      'azure.openai-images-generations.request',
-      (facts, modelKey) => openAiRequest(azure, buildWireHttpUrl(openAiBase(azure), '/images/generations', [['api-version', 'preview']]), facts['request.inboundHeaders'], { ...facts['request.payload'], model: modelKey }),
-      http => http,
-    ))
-    .end(httpTerminal(azure.id));
-
-  const imagesEdits = pipeline<ProviderPipelineOpenAIImagesEditsInput>('azure.openai-images-edits')
-    .use(httpStage<ProviderPipelineOpenAIImagesEditsInput, HttpOutcome>(
-      'azure.openai-images-edits.request',
-      (facts, modelKey) => ({
-        method: 'POST',
-        url: buildWireHttpUrl(openAiBase(azure), '/images/edits', [['api-version', 'preview']]),
-        headers: openAiHeaders(azure, facts['request.inboundHeaders']),
-        body: buildImagesEditsHttpBody(facts['request.payload'], modelKey),
-      }),
-      http => http,
-    ))
-    .end(httpTerminal(azure.id));
-
-  const audioTranscriptions = pipeline<ProviderPipelineOpenAIAudioTranscriptionsInput>('azure.openai-audio-transcriptions')
-    .use(httpStage<ProviderPipelineOpenAIAudioTranscriptionsInput, HttpOutcome>(
-      'azure.openai-audio-transcriptions.request',
-      (facts, modelKey) => ({
-        method: 'POST',
-        // Azure selects the deployment in the operation path. The 2025-04
-        // preview route covers both Whisper and GPT transcription deployments,
-        // and every admitted endpoint shape reduces to the resource host.
-        // https://github.com/Azure/azure-rest-api-specs/blob/b0a48bcbffead733affe03944ef09f5e8d12f8c8/specification/cognitiveservices/OpenAI.Inference/models/audio/audio_transcription.tsp#L119-L126
-        // https://github.com/Azure/azure-rest-api-specs/blob/928047803788f7377fa003a26ba2bdc2e0fcccc0/specification/cognitiveservices/OpenAI.Inference/routes/audio_transcription.tsp#L19-L49
-        url: buildWireHttpUrl(
-          azureResourceRootUrl(azure.config.endpoint),
-          `/openai/deployments/${encodeURIComponent(modelKey)}/audio/transcriptions`,
-          [['api-version', '2025-04-01-preview']],
-        ),
-        headers: openAiHeaders(azure, facts['request.inboundHeaders']),
-        body: buildAudioTranscriptionMultipartBody(facts['request.payload'], { type: 'omit' }),
-      }),
-      http => http,
-    ))
-    .end(httpTerminal(azure.id));
-
-  const decision = pipeline<ProviderPipelineDecisionInput>('azure.decision')
-    .use(defineStage<ProviderPipelineDecisionInput, HttpFacts, HttpOutcome, ProviderPipelineDecisionOutcome, never, ProviderPipelineServices>({
-      name: 'azure.decision.request',
-      provides: ['request.http', 'provider.modelKey'],
-      execute: async (facts, next) => {
-        const target = facts['provider.model'].decisionTarget;
-        if (target === undefined) throw new Error(`Decision model ${facts['provider.model'].id} has no outbound target`);
-        const modelKey = facts['provider.model'].upstreamModelId;
-        const http = await next({
-          'request.http': openAiRequest(
-            azure,
-            buildWireHttpUrl(azureResourceRootUrl(azure.config.endpoint), target.path ?? DEFAULT_DECISION_PATHS[target.protocol]),
-            facts['request.inboundHeaders'],
-            serializeDecisionRequest(target.protocol, modelKey, facts['request.payload']),
-          ),
-          'provider.modelKey': modelKey,
-        });
-        return { target, modelKey, http };
-      },
-    }))
-    .end(httpTerminal(azure.id));
+  // https://learn.microsoft.com/en-us/azure/foundry/openai/reference-preview-latest
+  const imagePreview = '?api-version=preview';
 
   return {
-    openaiCompletions: completions,
-    openaiChatCompletions: chatCompletions,
-    openaiResponses: responses,
-    anthropicMessages: messages,
-    anthropicMessagesCountTokens: messagesCountTokens,
-    openaiEmbeddings: embeddings,
-    openaiImagesGenerations: imagesGenerations,
-    openaiImagesEdits: imagesEdits,
-    openaiAudioTranscriptions: audioTranscriptions,
-    decision,
+    openaiCompletions: assemble('openaiCompletions', openaiJson('/completions')),
+    openaiChatCompletions: assemble('openaiChatCompletions', parseSseStage('parseSse', parseOpenAIChatCompletionsStream), openaiJson('/chat/completions', true)),
+    openaiResponses: assemble(
+      'openaiResponses',
+      fillEmptyNamespaceDescriptions,
+      parseSseStage('parseSse', parseOpenAIResponsesStream, {
+        needs: ['request.action'],
+        when: (facts: ProviderResponsesInput) => facts['request.action'] === 'generate',
+      }),
+      parseCompactionStage(),
+      buildHttpRequestStage<ProviderResponsesInput>('buildRequest', responseKeys, facts => {
+        const payload = facts['request.payload'];
+        const modelKey = facts['provider.model'].upstreamModelId;
+        const compact = facts['request.action'] === 'compact';
+        const path = compact ? '/responses/compact' : '/responses';
+        const value = compact ? { ...toCompactPayloadShape(payload), model: modelKey } : { ...payload, stream: true, model: modelKey };
+        return {
+          modelKey,
+          request: request(joinBaseAndPath(openAiBase, path), { kind: 'json', value }, facts['request.headers']),
+        };
+      }),
+    ),
+    anthropicMessages: assemble('anthropicMessages', parseSseStage('parseSse', parseAnthropicMessagesStream), anthropic(true)),
+    anthropicMessagesCountTokens: assemble('anthropicMessagesCountTokens', anthropic(false)),
+    openaiEmbeddings: assemble('openaiEmbeddings', openaiJson('/embeddings')),
+    openaiImagesGenerations: assemble('openaiImagesGenerations', openaiJson(`/images/generations${imagePreview}`)),
+    openaiImagesEdits: assemble('openaiImagesEdits', buildHttpRequestStage<ProviderInput<OpenAIImagesEditsRequest>>('buildRequest', requestKeys, facts => {
+      const modelKey = facts['provider.model'].upstreamModelId;
+      const body = serializeOpenAIImagesEditsRequest(facts['request.payload'], modelKey);
+      return {
+        modelKey,
+        request: request(joinBaseAndPath(openAiBase, `/images/edits${imagePreview}`), body, facts['request.headers']),
+      };
+    })),
+    openaiAudioTranscriptions: assemble('openaiAudioTranscriptions', buildHttpRequestStage<ProviderInput<OpenAIAudioTranscriptionRequest>>('buildRequest', requestKeys, facts => {
+      const modelKey = facts['provider.model'].upstreamModelId;
+      const body = serializeModelPathOpenAIAudioTranscriptionRequest(facts['request.payload']);
+      // The operation selects the deployment in its resource-scoped path.
+      // https://github.com/Azure/azure-rest-api-specs/blob/928047803788f7377fa003a26ba2bdc2e0fcccc0/specification/cognitiveservices/OpenAI.Inference/routes/audio_transcription.tsp#L19-L49
+      const endpoint = `/openai/deployments/${encodeURIComponent(modelKey)}/audio/transcriptions?api-version=2025-04-01-preview`;
+      return { modelKey, request: request(joinBaseAndPath(resourceRoot, endpoint), body, facts['request.headers']) };
+    })),
+    decision: assemble('decision', defineStage<
+      ProviderInput<CanonicalDecisionRequest>,
+      { 'request.http': HttpRequestFacts },
+      { 'response.http': HttpResponseFacts },
+      ProviderTargetOutput<DecisionTarget>,
+      ProviderServices
+    >({
+      name: 'buildRequest',
+      through: {
+        request: { needs: requestKeys, consumes: [], provides: ['request.http'] },
+        response: { needs: ['response.http'], consumes: [], provides: ['response.modelKey', 'response.target'] },
+      },
+      async execute(facts, next) {
+        const model = facts['provider.model'];
+        const target = model.decisionTarget;
+        if (target === undefined) throw new Error(`Decision model ${model.id} has no outbound target`);
+        const modelKey = model.upstreamModelId;
+        const endpoint = joinBaseAndPath(resourceRoot, target.path ?? DEFAULT_DECISION_PATHS[target.protocol]);
+        const body: ProviderRequestBody = { kind: 'json', value: serializeDecisionRequest(target.protocol, modelKey, facts['request.payload']) };
+        const outgoing = request(endpoint, body, facts['request.headers']);
+        const back = await next({ ...facts, 'request.http': encodeHttpRequest(outgoing) });
+        return { ...back, 'response.modelKey': modelKey, 'response.target': target };
+      },
+    })),
   };
 };

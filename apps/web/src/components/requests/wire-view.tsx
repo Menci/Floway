@@ -18,7 +18,6 @@ import {
 import type { LoadedDumpArtifact } from './use-dump-artifact';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
-import { encodeBase64BinaryString } from '../../lib/base-encoding';
 import { errorMessage } from '../../lib/error-message';
 import { CodeBlock } from '../ui/code-block';
 import { DialogShell } from '../ui/dialog-shell';
@@ -33,11 +32,11 @@ import {
   formatCurlCommand,
   formatWireUrl,
   isDecodedSecret,
-  projectWireView,
   type ProjectedWireRequest,
   type ProjectedWireResponse,
-  type UpstreamAttemptProjection,
-} from '@floway-dev/pipeline/browser';
+  type UpstreamExchange,
+} from '@floway-dev/dump/browser';
+import { encodeBase64 } from '@floway-dev/protocols/browser';
 
 const BodyEditor = lazy(() => import('../ui/body-editor'));
 const { Button, DialogActions, DialogTitle, Option, Spinner, Text, Tooltip } = fluentComponents;
@@ -58,13 +57,12 @@ export interface WireViewProps {
   onInspectStage: (stageId: number) => void;
 }
 
-function attemptLabel(attempt: UpstreamAttemptProjection, attempts: readonly UpstreamAttemptProjection[], t: ReturnType<typeof useTranslation>['t']): string {
-  const candidate = [attempt.candidate?.upstreamId, attempt.candidate?.modelId].filter(Boolean).join(' / ');
+function exchangeLabel(exchange: UpstreamExchange, index: number, count: number, t: ReturnType<typeof useTranslation>['t']): string {
   const call = t('requests.callNumber', {
-    number: String(attempt.attemptIndex + 1),
-    count: String(attempts.length),
+    number: String(index + 1),
+    count: String(count),
   });
-  return [call, attempt.request?.method, candidate, attempt.response?.status].filter(value => value !== undefined && value !== '').join(' ');
+  return `${call} ${exchange.request.method} ${exchange.request.url.pathname} ${exchange.response.status}`;
 }
 
 function safeHeaderPairs(headers: ReadonlyArray<readonly [string, unknown]>): string {
@@ -128,90 +126,73 @@ function CopyUrlButton({ url }: { url: string }) {
   />;
 }
 
-function encodeBytes(bytes: Uint8Array): string {
-  let binary = '';
-  for (let offset = 0; offset < bytes.length; offset += 0x8000)
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  return encodeBase64BinaryString(binary);
-}
-
 function rawResponse(bytes: Uint8Array | null): { text: string; decodeError: string | null; base64: boolean } | null {
   if (bytes === null) return null;
   try {
     return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), decodeError: null, base64: false };
   } catch (error) {
-    return { text: encodeBytes(bytes), decodeError: errorMessage(error), base64: true };
+    return { text: encodeBase64(bytes), decodeError: errorMessage(error), base64: true };
   }
 }
 
-function requestForSource(source: Source, downstream: ProjectedWireRequest | null, attempt: UpstreamAttemptProjection | null): ProjectedWireRequest | null {
+function requestForSource(source: Source, downstream: ProjectedWireRequest | null, exchange: UpstreamExchange | undefined): ProjectedWireRequest | null {
   if (source === 'request') return downstream;
-  if (source === 'upstreamRequest') return attempt?.request ?? null;
+  if (source === 'upstreamRequest') return exchange?.request ?? null;
   return null;
 }
 
-function responseForSource(source: Source, downstream: ProjectedWireResponse | null, attempt: UpstreamAttemptProjection | null): ProjectedWireResponse | null {
+function responseForSource(source: Source, downstream: ProjectedWireResponse | null, exchange: UpstreamExchange | undefined): ProjectedWireResponse | null {
   if (source === 'response') return downstream;
-  if (source === 'upstreamResponse') return attempt?.response ?? null;
+  if (source === 'upstreamResponse') return exchange?.response ?? null;
   return null;
-}
-
-function owningStageId(source: Source, artifact: LoadedDumpArtifact, attempt: UpstreamAttemptProjection | null): number | null {
-  if (source === 'upstreamRequest' || source === 'upstreamResponse') return attempt?.stageId ?? null;
-  if (source === 'request') return [...artifact.viewModel.stages.values()].find(stage => stage.tap === 'downstream')?.stageId ?? null;
-  return [...artifact.viewModel.stages.values()]
-    .filter(stage => stage.tap === 'downstream' && (stage.outcome !== undefined || stage.error !== undefined))
-    .at(-1)?.stageId ?? artifact.viewModel.rootStageIds[0] ?? null;
 }
 
 export function WireView({ artifact, isLiveStreaming, onInspectStage }: WireViewProps) {
   const { t } = useTranslation();
-  const wire = useMemo(() => projectWireView(artifact.viewModel), [artifact.viewModel]);
-  const attempts = wire.upstreamAttempts;
-  const defaultSource: Source = wire.downstreamResponse !== null || !isLiveStreaming ? 'response' : 'request';
+  const { wire } = artifact;
+  const exchanges = wire.upstreamExchanges;
+  const defaultSource: Source = wire.downstreamResponse !== null || wire.downstreamRequest === null ? 'response' : 'request';
   const [chosenSource, setChosenSource] = useState<Source | null>(null);
   const source = chosenSource ?? defaultSource;
   const upstream = source === 'upstreamRequest' || source === 'upstreamResponse';
-  const defaultAttempt = attempts.findLast(attempt => attempt.winning) ?? attempts.at(-1) ?? null;
-  const [chosenAttemptIndex, setChosenAttemptIndex] = useState<number | null>(null);
-  const activeAttempt = attempts.find(attempt => attempt.attemptIndex === chosenAttemptIndex) ?? defaultAttempt;
-  const request = requestForSource(source, wire.downstreamRequest, activeAttempt);
-  const response = responseForSource(source, wire.downstreamResponse, activeAttempt);
-  const direction = source === 'upstreamResponse' ? 'upstream' : 'downstream';
+  const [chosenExchangeId, setChosenExchangeId] = useState<number | null>(null);
+  const { exchange, request, response, streamFrames, raw, renderedBody } = useMemo(() => {
+    const projection = artifact.wire;
+    const calls = projection.upstreamExchanges;
+    const picked = calls.find(item => item.stageId === chosenExchangeId) ?? calls.at(-1);
+    const req = requestForSource(source, projection.downstreamRequest, picked);
+    const res = responseForSource(source, projection.downstreamResponse, picked);
+    const message = req ?? res;
+    return {
+      exchange: picked, request: req, response: res,
+      streamFrames: extractWireStreamFrames(res),
+      raw: rawResponse(extractRawWireBytes(res)),
+      renderedBody: message === null ? EMPTY_BODY : renderWireBody(message.body, message.headers),
+    };
+  }, [artifact, chosenExchangeId, source]);
   const kind = source === 'upstreamResponse'
-    ? collectKindFromTargetApi(artifact.meta?.targetApi) ?? detectCollectKind(artifact.meta?.path ?? '')
-    : detectCollectKind(artifact.meta?.path ?? '');
-  const streamFrames = response === null ? [] : extractWireStreamFrames(response, direction);
-  const streamFrameCount = streamFrames.length;
-  const raw = rawResponse(response === null ? null : extractRawWireBytes(response));
-  const renderedBody = request !== null
-    ? renderWireBody(request.body, request.headers)
-    : response === null ? EMPTY_BODY : renderWireBody(response.body, response.headers);
-  const responseStream = response === null ? undefined : artifact.viewModel.streams.get(response.protocolStreamId ?? response.rawStreamId ?? -1);
-  const partialCapture = responseStream !== undefined && responseStream.frames.length > 0
-    && (responseStream.end === undefined || responseStream.end.how === 'errored' || responseStream.end.how === 'closed');
+    ? detectCollectKind(exchange?.request.url.pathname ?? '') ?? collectKindFromTargetApi(artifact.meta?.targetApi)
+    : detectCollectKind(wire.downstreamRequest?.url.pathname ?? artifact.meta?.path ?? '');
+  const responseStream = response?.stream;
+  const ended = responseStream?.end?.how === 'exhausted';
+  const partialCapture = !isLiveStreaming && responseStream !== undefined && !ended;
   const [chosenView, setChosenView] = useState<ResponseView | null>(null);
-  const availableView = chosenView === 'events' && streamFrames.length === 0
-    ? 'collected'
-    : chosenView === 'raw' && raw === null ? 'collected' : chosenView ?? 'collected';
-  const collectionKey = [source, activeAttempt?.attemptIndex, kind, streamFrames.length, streamFrames.at(-1)?.ts].join(':');
-  const [collection, setCollection] = useState<{ key: string; result: CollectedStream } | null>(null);
-  const collected = collection?.key === collectionKey ? collection.result : null;
-  const collecting = availableView === 'collected' && streamFrames.length > 0 && kind !== null && collected === null;
+  const canCollect = streamFrames.length > 0 && kind !== null;
+  const formattedView = canCollect || raw === null || responseStream === undefined ? 'collected' : 'raw';
+  const availableView = chosenView === 'events' && streamFrames.length > 0 ? 'events'
+    : chosenView === 'raw' && raw !== null ? 'raw' : formattedView;
+  const [collection, setCollection] = useState<{ frames: typeof streamFrames; ended: boolean; result: CollectedStream } | null>(null);
+  const collected = collection?.frames === streamFrames && collection.ended === ended ? collection.result : null;
+  const collecting = availableView === 'collected' && canCollect && collected === null;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const { copy, outcomeFor } = useCopyToClipboard();
   const copyLabel = useCopyLabel();
-  const truncatedTrace = artifact.viewModel.run?.truncated;
-  const truncatedTraceMessage = truncatedTrace === undefined
-    ? null
-    : t('requests.truncatedTrace', { dropped: truncatedTrace.droppedEvents });
   const decodeError = source === 'upstreamResponse' || source === 'response'
     ? renderedBody.decodeError ?? (availableView === 'raw' ? raw?.decodeError ?? null : null)
     : null;
   const diagnostics = [...new Set([
     errorLabel(artifact.meta?.error ?? null),
-    activeAttempt?.error === undefined ? null : formatErrorValue(activeAttempt.error),
-    truncatedTraceMessage,
+    responseStream?.end?.error === undefined ? null : formatErrorValue(responseStream.end.error),
     partialCapture ? t('requests.partialCapture') : null,
     collected?.truncated === true ? t('requests.truncatedStream') : null,
     collected?.error ?? null,
@@ -219,19 +200,17 @@ export function WireView({ artifact, isLiveStreaming, onInspectStage }: WireView
   ].filter((value): value is string => value !== null))];
   const sourceLabel = t(SOURCE_LABEL_KEYS[source]);
   const bodyLabel = request !== null ? t('requests.requestBody') : t('requests.responseBody');
-  const selectedAttemptLabel = activeAttempt === null ? '' : attemptLabel(activeAttempt, attempts, t);
-  const owningStage = owningStageId(source, artifact, activeAttempt);
+  const owningStage = upstream ? exchange?.stageId : wire.downstreamRequest?.stageId ?? artifact.viewModel.rootStageIds[0];
   const url = request === null ? null : formatWireUrl(request.url, { maskSecrets: true });
 
   useEffect(() => {
-    if (availableView !== 'collected' || streamFrameCount === 0 || kind === null) return;
-    const frames = response === null ? [] : extractWireStreamFrames(response, direction);
+    if (availableView !== 'collected' || streamFrames.length === 0 || kind === null) return;
     let active = true;
-    void collectStream(kind, frames).then(result => {
-      if (active) setCollection({ key: collectionKey, result });
+    void collectStream(kind, streamFrames, ended).then(result => {
+      if (active) setCollection({ frames: streamFrames, ended, result });
     });
     return () => { active = false; };
-  }, [availableView, collectionKey, direction, kind, response, streamFrameCount]);
+  }, [availableView, ended, kind, streamFrames]);
 
   const viewLabel = availableView === 'events'
     ? t('requests.events', { count: streamFrames.length })
@@ -253,21 +232,15 @@ export function WireView({ artifact, isLiveStreaming, onInspectStage }: WireView
         if (data.optionValue !== undefined) setChosenSource(data.optionValue as Source);
       }}
     >{sourceOptions}</Dropdown>
-    {upstream && attempts.length > 0 && activeAttempt !== null && <Dropdown
+    {upstream && exchange !== undefined && <Dropdown
       aria-label={t('requests.upstreamCall')}
       className="min-w-[220px] max-w-[360px]"
-      selectedOptions={[String(activeAttempt.attemptIndex)]}
-      value={selectedAttemptLabel}
+      selectedOptions={[String(exchange.stageId)]}
+      value={exchangeLabel(exchange, exchanges.indexOf(exchange), exchanges.length, t)}
       onOptionSelect={(_, data) => {
-        if (data.optionValue !== undefined) setChosenAttemptIndex(Number(data.optionValue));
+        if (data.optionValue !== undefined) setChosenExchangeId(Number(data.optionValue));
       }}
-    >{attempts.map(attempt => <Option key={attempt.attemptIndex} value={String(attempt.attemptIndex)} text={attemptLabel(attempt, attempts, t)}>
-        <span className="inline-flex flex-wrap items-center gap-1">
-          <span>{attemptLabel(attempt, attempts, t)}</span>
-          {attempt.isSubRun && <span>[{t('requests.subrunBadge')}]</span>}
-          {!attempt.winning && !attempt.isSubRun && attempts.some(candidate => candidate.winning) && <span className="opacity-60">[{t('requests.failoverBadge')}]</span>}
-        </span>
-      </Option>)}</Dropdown>}
+    >{exchanges.map((item, index) => <Option key={item.stageId} value={String(item.stageId)}>{exchangeLabel(item, index, exchanges.length, t)}</Option>)}</Dropdown>}
     {response !== null && <Dropdown
       aria-label={t('requests.streamView')}
       className="min-w-[160px] max-w-[240px]"
@@ -277,9 +250,9 @@ export function WireView({ artifact, isLiveStreaming, onInspectStage }: WireView
         if (data.optionValue !== undefined) setChosenView(data.optionValue as ResponseView);
       }}
     >
-      <Option key="collected" value="collected" text={streamFrames.length > 0 ? t('requests.collected') : t('requests.formattedBody')}>
-        {streamFrames.length > 0 ? t('requests.collected') : t('requests.formattedBody')}
-      </Option>
+      {(canCollect || formattedView === 'collected') && <Option key="collected" value="collected" text={canCollect ? t('requests.collected') : t('requests.formattedBody')}>
+        {canCollect ? t('requests.collected') : t('requests.formattedBody')}
+      </Option>}
       {streamFrames.length > 0 && <Option key="events" value="events" text={t('requests.events', { count: streamFrames.length })}>
         {t('requests.events', { count: streamFrames.length })}
       </Option>}
@@ -293,7 +266,7 @@ export function WireView({ artifact, isLiveStreaming, onInspectStage }: WireView
         label={copyLabel(outcomeFor('curl'), t('requests.copyCurl'))}
         onClick={() => copy(formatCurlCommand(request), 'curl')}
       />}
-      {owningStage !== null && <Button appearance="subtle" size="small" onClick={() => onInspectStage(owningStage)}>
+      {owningStage !== undefined && <Button appearance="subtle" size="small" onClick={() => onInspectStage(owningStage)}>
         {t('requests.inspectStage')}
       </Button>}
       <Button
@@ -316,7 +289,7 @@ export function WireView({ artifact, isLiveStreaming, onInspectStage }: WireView
     <div className={`${PANEL_BAND_CLASS} flex flex-wrap items-center gap-2 min-w-0 shrink-0 border-b border-b-solid border-b-[var(--winui-divider-stroke-default)]`}>{toolbar}</div>
     <div className="flex-1 min-h-0">
       {availableView === 'events'
-        ? <EventList events={streamFrames} kind={kind} toolbarStart={null} />
+        ? <EventList events={streamFrames} toolbarStart={warnings} />
         : availableView === 'raw' && raw !== null
           ? <div className="h-full min-h-0 flex flex-col">
               {warnings && <div className="p-3">{warnings}</div>}
@@ -334,10 +307,11 @@ export function WireView({ artifact, isLiveStreaming, onInspectStage }: WireView
                 <div className="flex-1 grid place-items-center"><Spinner size="tiny" /></div>
               </div>
             : <Suspense fallback={<Spinner />}><BodyEditor
-                text={streamFrames.length > 0 ? formatDecodedJson(collected?.result ?? null) : renderedBody.text}
-                json={streamFrames.length > 0 || renderedBody.isJson}
+                text={canCollect ? formatDecodedJson(collected?.result ?? null) : renderedBody.text}
+                copyText={canCollect ? undefined : renderedBody.copyText}
+                json={canCollect || renderedBody.isJson}
                 label={bodyLabel}
-                emptyText={upstream && activeAttempt === null ? t('requests.noUpstreamCapture') : t('requests.emptyBody')}
+                emptyText={upstream && exchange === undefined ? t('requests.noUpstreamCapture') : t('requests.emptyBody')}
                 toolbarStart={warnings}
               /></Suspense>}
     </div>
@@ -354,7 +328,7 @@ export function WireView({ artifact, isLiveStreaming, onInspectStage }: WireView
         <CopyUrlButton url={url} />
       </div>}
       {diagnostics.map(message => <OutcomeMessageBar key={message} intent="warning">{message}</OutcomeMessageBar>)}
-      {upstream && attempts.length === 0 && <EmptyStateLine>{t('requests.noUpstreamCapture')}</EmptyStateLine>}
+      {upstream && exchanges.length === 0 && <EmptyStateLine>{t('requests.noUpstreamCapture')}</EmptyStateLine>}
       {response !== null && <div className="flex items-center justify-between gap-2">
         <Text weight="semibold">{t('requests.headers', { count: String(response.headers.length) })}</Text>
         <TooltipIconButton
@@ -363,7 +337,7 @@ export function WireView({ artifact, isLiveStreaming, onInspectStage }: WireView
           onClick={() => copy(safeHeaderPairs(response.headers), 'headers')}
         />
       </div>}
-      {response !== null && <HeaderTable key={`${source}-${activeAttempt?.attemptIndex ?? ''}`} headers={response.headers} />}
+      {response !== null && <HeaderTable key={`${source}-${exchange?.stageId ?? ''}`} headers={response.headers} />}
       {request !== null && <div className="flex items-center justify-between gap-2">
         <Text weight="semibold">{t('requests.headers', { count: String(request.headers.length) })}</Text>
         <TooltipIconButton
@@ -372,7 +346,7 @@ export function WireView({ artifact, isLiveStreaming, onInspectStage }: WireView
           onClick={() => copy(safeHeaderPairs(request.headers), 'request-headers')}
         />
       </div>}
-      {request !== null && <HeaderTable key={`${source}-${activeAttempt?.attemptIndex ?? ''}-request`} headers={request.headers} />}
+      {request !== null && <HeaderTable key={`${source}-${exchange?.stageId ?? ''}-request`} headers={request.headers} />}
     </DialogShell>
   </div>;
 }

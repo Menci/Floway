@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { fillCopilotEmptyNamespaceDescriptions } from '../../../src/stages/openai-responses/fill-empty-namespace-descriptions.ts';
+import { openAIResponsesStages } from '../../../src/stages/openai-responses/index.ts';
+import { inspectRequestStage } from '../../pipeline-fixture.ts';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -27,7 +28,7 @@ test('fills Codex OpenAI Responses Lite namespace descriptions before Copilot di
       ],
     }],
   };
-  const rewritten = fillCopilotEmptyNamespaceDescriptions(payload);
+  const rewritten = (await inspectRequestStage(openAIResponsesStages, 'fill-empty-namespace-descriptions', payload)).payload;
 
   const [item] = rewritten.input;
   if (item?.type !== 'additional_tools') throw new Error('expected additional_tools input');

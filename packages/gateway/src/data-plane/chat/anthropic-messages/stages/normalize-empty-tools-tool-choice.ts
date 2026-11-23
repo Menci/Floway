@@ -1,22 +1,17 @@
-import type { AnthropicMessagesRequestFacts } from './types.ts';
-import type { ChatPipelineServices } from '../../pipeline/index.ts';
-import { defineRequestStage } from '@floway-dev/pipeline';
-import { hasEnabledFlag } from '@floway-dev/provider';
+import type { AnthropicMessagesCandidateRequest } from './facts.ts';
+import { defineStage, transform } from '@floway-dev/pipeline';
 
-export const normalizeEmptyToolsToolChoice = defineRequestStage<
-  AnthropicMessagesRequestFacts,
-  Pick<AnthropicMessagesRequestFacts, 'request.payload'>,
-  never,
-  ChatPipelineServices
->({
+export const normalizeEmptyToolsToolChoice = defineStage<AnthropicMessagesCandidateRequest, AnthropicMessagesCandidateRequest, object, object>({
   name: 'normalizeEmptyToolsToolChoice',
-  provides: ['request.payload'],
-  execute: async (facts, next) => {
-    const payload = facts['request.payload'];
-    if (!hasEnabledFlag(facts['route.candidate'].providerModel, 'empty-tools-tool-choice-none')
-      || !Array.isArray(payload.tools)
-      || payload.tools.length !== 0
-      || payload.tool_choice?.type === 'none') return await next({ 'request.payload': payload });
-    return await next({ 'request.payload': { ...payload, tool_choice: { type: 'none' } } });
+  through: {
+    request: { needs: ['request.anthropicMessages', 'route.candidate'], consumes: [], provides: ['request.anthropicMessages'] },
+    response: { needs: [], consumes: [], provides: [] },
   },
+  execute: transform(() => ({
+    request: facts => {
+      const payload = facts['request.anthropicMessages'];
+      if (!Array.isArray(payload.tools) || payload.tools.length !== 0 || !facts['route.candidate'].providerModel.enabledFlags.includes('empty-tools-tool-choice-none')) return facts;
+      return { ...facts, 'request.anthropicMessages': { ...payload, tool_choice: { type: 'none' } } };
+    },
+  })),
 });

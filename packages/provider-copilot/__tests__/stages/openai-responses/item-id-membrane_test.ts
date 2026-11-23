@@ -1,9 +1,13 @@
 import { expect, test } from 'vitest';
 
+import { openAIResponsesStages } from '../../../src/stages/openai-responses/index.ts';
 import { unwrapCopilotItemId, wrapCopilotItemId } from '../../../src/stages/openai-responses/item-id-carrier.ts';
-import { normalizeCopilotOpenAIResponsesCompactionResult, normalizeCopilotOpenAIResponsesFrames, restoreCopilotOpenAIResponsesInputItemIds } from '../../../src/stages/openai-responses/item-id-membrane.ts';
+import { fakeCopilotWire, invokeResponses, modelInput, protocolSse, runCopilotPipeline } from '../../pipeline-fixture.ts';
+import { compose } from '@floway-dev/pipeline';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import { isOpenAIResponsesCompactionItem, openaiResponsesResultToEvents, type CanonicalOpenAIResponsesInputItem, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesOutputItemEx, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
+import { isOpenAIResponsesCompactionItem, openaiResponsesResultToEvents, parseOpenAIResponsesStream, type CanonicalOpenAIResponsesInputItem, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesOutputItemEx, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
+import { buildHttpRequestStage, httpTerminal, httpUrl, parseCompactionStage, parseSseStage, type ProviderResponsesInput, type ProviderResponsesOutput, type ProviderServices } from '@floway-dev/provider';
+import { jsonResponse, sseResponse, stubProviderModel } from '@floway-dev/test-utils';
 
 const response = (output: OpenAIResponsesOutputItemEx[]): OpenAIResponsesResultEx => ({
   id: 'resp_test',
@@ -25,10 +29,21 @@ const collect = async (result: AsyncIterable<ProtocolFrame<OpenAIResponsesStream
 const runStream = async (
   frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>> | ProtocolFrame<OpenAIResponsesStreamEventEx>[],
 ): Promise<AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>> => {
-  const iterable = Symbol.asyncIterator in frames
-    ? frames as AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>
-    : (async function* () { yield* frames as ProtocolFrame<OpenAIResponsesStreamEventEx>[]; })();
-  return normalizeCopilotOpenAIResponsesFrames(iterable);
+  const { provider, model, fetcher } = await fakeCopilotWire('/responses', 'test-model', () => protocolSse(frames));
+  const handle = runCopilotPipeline(provider.pipelines.openaiResponses, {
+    ...modelInput(model, { input: [] }),
+    'request.action': 'generate',
+  }, fetcher);
+  const output = await handle.result;
+  const events = output['response.events'];
+  if (events === undefined) throw new Error('Expected Copilot Responses events');
+  return (async function* () {
+    try {
+      yield* events;
+    } finally {
+      await handle.done;
+    }
+  })();
 };
 
 const outputItemEvent = (
@@ -221,9 +236,9 @@ test('preserves shell command events that carry no item id', async () => {
     status: 'completed',
   };
   const commandEvents: OpenAIResponsesStreamEventEx[] = [
-    { type: 'response.shell_call_command.added', output_index: 0, command_index: 0, command: '' },
-    { type: 'response.shell_call_command.delta', output_index: 0, command_index: 0, delta: 'ls -a ~/Desktop', obfuscation: 'padding' },
-    { type: 'response.shell_call_command.done', output_index: 0, command_index: 0, command: 'ls -a ~/Desktop' },
+    { type: 'response.shell_call_command.added', sequence_number: 1, output_index: 0, command_index: 0, command: '' },
+    { type: 'response.shell_call_command.delta', sequence_number: 2, output_index: 0, command_index: 0, delta: 'ls -a ~/Desktop', obfuscation: 'padding' },
+    { type: 'response.shell_call_command.done', sequence_number: 3, output_index: 0, command_index: 0, command: 'ls -a ~/Desktop' },
   ];
   const result = await runStream([
     eventFrame(outputItemEvent('added', 0, addedItem)),
@@ -258,10 +273,13 @@ test('restores owned blob ids for Copilot input and leaves foreign items unchang
     { type: 'reasoning', id: 'rs_foreign', summary: [], encrypted_content: 'foreign state' },
     { type: 'message', id: 'msg_foreign', role: 'user', content: 'hello' },
   ];
-  const wireInput = restoreCopilotOpenAIResponsesInputItemIds({
-    model: 'test-model', input, instructions: null, temperature: 1, top_p: null, max_output_tokens: 32,
-    tools: null, tool_choice: 'auto', metadata: null, stream: true, store: false, parallel_tool_calls: true,
-  }).input;
+  let wireInput: CanonicalOpenAIResponsesInputItem[] | undefined;
+  const { provider, model, fetcher } = await fakeCopilotWire('/responses', 'test-model', async request => {
+    const body = await request.json() as CanonicalOpenAIResponsesPayload;
+    wireInput = body.input;
+    return sseResponse('data: [DONE]\n\n');
+  });
+  await invokeResponses(provider.pipelines.openaiResponses, model, { input }, 'generate', fetcher);
 
   expect(wireInput).toEqual([
     { type: 'reasoning', id: 'rs_raw', summary: [], encrypted_content: 'reasoning state' },
@@ -283,8 +301,10 @@ test('restores owned blob ids for Copilot input and leaves foreign items unchang
 });
 
 test('rejects conflicting ids carried by one input item', async () => {
-  expect(() => restoreCopilotOpenAIResponsesInputItemIds({
-    model: 'test-model',
+  const { provider, model, fetcher } = await fakeCopilotWire('/responses', 'test-model', () => {
+    throw new Error('Unexpected HTTP dispatch');
+  });
+  const response = invokeResponses(provider.pipelines.openaiResponses, model, {
     input: [{
       type: 'agent_message', id: 'amsg_public', author: 'a', recipient: 'b',
       content: [
@@ -292,9 +312,8 @@ test('rejects conflicting ids carried by one input item', async () => {
         { type: 'encrypted_content', encrypted_content: wrapCopilotItemId('two', 'amsg_two') },
       ],
     }],
-    instructions: null, temperature: 1, top_p: null, max_output_tokens: 32,
-    tools: null, tool_choice: 'auto', metadata: null, stream: true, store: false, parallel_tool_calls: true,
-  } as CanonicalOpenAIResponsesPayload)).toThrow();
+  }, 'generate', fetcher);
+  await expect(response).rejects.toThrow(/conflicting/i);
 });
 
 test('normalizes a generated compaction without touching retained compact messages', async () => {
@@ -303,7 +322,26 @@ test('normalizes a generated compaction without touching retained compact messag
     { type: 'message', id: 'msg_retained', status: 'completed', role: 'assistant', content: [] },
     { type, id: 'cmp_raw', encrypted_content: 'compact state' },
   ]);
-  const result = normalizeCopilotOpenAIResponsesCompactionResult(compactResult);
+  const membrane = openAIResponsesStages.find(stage => stage.name === 'item-id-membrane');
+  if (membrane === undefined) throw new Error('Expected the Copilot item ID stage');
+  const pipeline = compose<ProviderResponsesInput, ProviderResponsesOutput, ProviderServices>('item-id-compact-test', {
+    stages: [
+      membrane,
+      parseCompactionStage(),
+      parseSseStage<OpenAIResponsesStreamEventEx, ProviderResponsesInput>('parse-sse', parseOpenAIResponsesStream, {
+        needs: ['request.action'],
+        when: facts => facts['request.action'] === 'generate',
+      }),
+      buildHttpRequestStage<ProviderResponsesInput>('request', [], () => ({
+        request: { url: httpUrl('https://copilot.test'), method: 'POST', headers: [], body: null },
+        modelKey: 'test-model',
+      })),
+    ],
+    ending: httpTerminal('copilot-test'),
+  });
+  const { output } = await invokeResponses(pipeline, stubProviderModel(), { input: [] }, 'compact', async () => jsonResponse(compactResult));
+  const result = output['response.result'];
+  if (result === undefined) throw new Error('Expected Copilot compaction');
 
   expect('id' in result.output[0] ? result.output[0].id : undefined).toBe('msg_retained');
   const compaction = result.output[1];

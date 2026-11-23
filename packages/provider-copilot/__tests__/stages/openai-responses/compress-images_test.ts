@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { compressCopilotOpenAIResponsesImages } from '../../../src/stages/openai-responses/compress-images.ts';
+import { openAIResponsesStages } from '../../../src/stages/openai-responses/index.ts';
+import { inspectRequestStage } from '../../pipeline-fixture.ts';
 import { type ImageProcessor, initImageProcessor } from '@floway-dev/platform';
 import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesInputContent, OpenAIResponsesAssistantInputContent, OpenAIResponsesInputImage, CanonicalOpenAIResponsesInputItem, OpenAIResponsesToolOutputContent } from '@floway-dev/protocols/openai-responses';
 import { assert, assertEquals } from '@floway-dev/test-utils';
@@ -36,7 +37,7 @@ test.each(Object.entries(contentContainers))('compresses inline images in %s', a
     model: 'gpt-test',
     input: [sourceItem, untouchedItem],
   };
-  const rewritten = await compressCopilotOpenAIResponsesImages(payload, { id: 'gpt-test' });
+  const { payload: rewritten } = await inspectRequestStage(openAIResponsesStages, 'compress-images', payload);
 
   assertEquals(imageUrlOf(rewritten.input[0]), 'data:image/webp;base64,AQID');
   assertEquals(imageUrlOf(sourceItem), 'data:image/png;base64,AAAA');
@@ -90,7 +91,7 @@ test('compresses each unique inline image only once when the same data URL appea
     ],
   };
 
-  await compressCopilotOpenAIResponsesImages(payload, { id: 'gpt-test' });
+  await inspectRequestStage(openAIResponsesStages, 'compress-images', payload);
 
   // Two unique data URLs across five targets → exactly two compress calls.
   assertEquals(calls, 2);
@@ -114,16 +115,16 @@ test('reuses its compressed image when the same attempt payload is retried', asy
     }],
   };
 
-  payload = await compressCopilotOpenAIResponsesImages(payload, { id: 'gpt-test' });
-  payload = await compressCopilotOpenAIResponsesImages(payload, { id: 'gpt-test' });
+  ({ payload } = await inspectRequestStage(openAIResponsesStages, 'compress-images', payload));
+  ({ payload } = await inspectRequestStage(openAIResponsesStages, 'compress-images', payload));
 
   assertEquals(calls, 1);
   assertEquals(imageUrlOf(payload.input[0]), 'data:image/webp;base64,AQID');
 
   const item = payload.input[0];
   if (item.type !== 'message' || !Array.isArray(item.content) || item.content[0]?.type !== 'input_image') throw new Error('expected image content');
-  item.content[0].image_url = 'data:image/png;base64,BBBB';
-  await compressCopilotOpenAIResponsesImages(payload, { id: 'gpt-test' });
+  const fresh = { ...payload, input: [{ ...item, content: [{ ...item.content[0], image_url: 'data:image/png;base64,BBBB' }] }] };
+  await inspectRequestStage(openAIResponsesStages, 'compress-images', fresh);
 
   assertEquals(calls, 2);
 });

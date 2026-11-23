@@ -1,11 +1,10 @@
-import type { AlphaSearchDispatcher } from './upstream.ts';
-import type { GatewayPipelineServices } from '../../../pipeline/services.ts';
+import { alphaSearchIngress } from '../../../alpha-search/pipeline.ts';
+import type { GatewayHttpFacts } from '../../../pipeline/host.ts';
+import { httpSucceeded, readHttpBytes } from '../../../pipeline/non-chat.ts';
+import type { GatewayServices } from '../../../pipeline/services.ts';
 import { type WebSearchCallIR, UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME, unsupportedLocalWebSearchFeatureIr } from '../operations.ts';
-import { alphaSearchPassthroughSubPipeline } from '../pipeline.ts';
-import type { StageEnv } from '@floway-dev/pipeline';
+import { Bytes, type StageEnv } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesInputItem, OpenAIResponsesWebSearchAction } from '@floway-dev/protocols/openai-responses';
-import { readManagedBytes } from '@floway-dev/provider';
-import type { RouteCandidate } from '@floway-dev/provider';
 
 interface UpstreamErrorDetails {
   message: string;
@@ -30,31 +29,32 @@ const upstreamErrorDetails = (raw: string): UpstreamErrorDetails | undefined => 
   };
 };
 
-export const executeAlphaSearch = async ({
-  dispatcher,
-  sessionId,
-  commands,
-  settings,
-  input,
-  action,
-  signal,
-}: {
-  dispatcher: AlphaSearchDispatcher;
-  sessionId: string;
-  commands: Record<string, unknown>;
-  settings: Record<string, unknown>;
-  input: CanonicalOpenAIResponsesInputItem[];
-  action: OpenAIResponsesWebSearchAction;
-  signal: AbortSignal | undefined;
-}): Promise<WebSearchCallIR> => {
-  const response = await dispatcher({
-    id: sessionId,
-    input,
-    commands,
-    settings,
-  }, signal, new Headers());
-  const raw = await response.text();
-  if (!response.ok) {
+export const executeAlphaSearchSubRun = async (
+  env: StageEnv<GatewayServices>, facts: GatewayHttpFacts, args: {
+    sessionId: string;
+    commands: Record<string, unknown>;
+    settings: Record<string, unknown>;
+    input: CanonicalOpenAIResponsesInputItem[];
+    action: OpenAIResponsesWebSearchAction;
+  },
+): Promise<WebSearchCallIR> => {
+  const { sessionId, commands, settings, input, action } = args;
+  const run = env.run(alphaSearchIngress, {
+    'request.auth.apiKeyId': facts['request.auth.apiKeyId'],
+    'request.auth.user': facts['request.auth.user'],
+    'request.route.upstreamIds': facts['request.route.upstreamIds'],
+    'request.route.randomizeUpstreams': facts['request.route.randomizeUpstreams'],
+    'request.route.runtimeLocation': facts['request.route.runtimeLocation'],
+    'request.http': {
+      method: 'POST',
+      url: { origin: facts['request.http'].url.origin, pathname: '/alpha/search' },
+      headers: [['content-type', 'application/json']],
+      body: Bytes.fromUtf8(JSON.stringify({ id: sessionId, input, commands, settings })),
+    },
+  });
+  const { 'response.http': response } = await run.result;
+  const raw = (await readHttpBytes(response.body)).utf8();
+  if (!httpSucceeded(response)) {
     const upstreamError = upstreamErrorDetails(raw);
     if (upstreamError?.name === UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME) {
       return unsupportedLocalWebSearchFeatureIr(action, upstreamError.message);
@@ -79,62 +79,6 @@ export const executeAlphaSearch = async ({
     // `snippet` field. The model-facing output is the only lossless bridge;
     // this explicitly synthetic entry serves OpenAI Responses clients that request
     // `web_search_call.results` without pretending alpha DTOs were preserved.
-    results: body.output === ''
-      ? []
-      : [{ type: 'text_result', url: '', title: 'OpenAI search output', snippet: body.output }],
-    outputText: body.output,
-  };
-};
-
-export const executeAlphaSearchSubRun = async (
-  env: StageEnv<GatewayPipelineServices>,
-  {
-    candidate,
-    sessionId,
-    commands,
-    settings,
-    input,
-    action,
-  }: {
-    candidate: RouteCandidate;
-    sessionId: string;
-    commands: Record<string, unknown>;
-    settings: Record<string, unknown>;
-    input: CanonicalOpenAIResponsesInputItem[];
-    action: OpenAIResponsesWebSearchAction;
-  },
-): Promise<WebSearchCallIR> => {
-  const http = await env.spawnSubRun(alphaSearchPassthroughSubPipeline, {
-    'route.candidate': candidate,
-    'request.payload': {
-      id: sessionId,
-      input,
-      commands,
-      settings,
-    },
-    'request.inboundHeaders': [],
-  });
-  const raw = new TextDecoder().decode(await readManagedBytes(http.body));
-  if (http.status < 200 || http.status >= 300) {
-    const upstreamError = upstreamErrorDetails(raw);
-    if (upstreamError?.name === UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME) {
-      return unsupportedLocalWebSearchFeatureIr(action, upstreamError.message);
-    }
-    throw new Error(upstreamError?.message ?? `OpenAI search upstream returned HTTP ${http.status}: ${raw}`);
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw) as unknown;
-  } catch {
-    throw new Error('OpenAI search upstream returned a non-JSON success body');
-  }
-  if (parsed === null || typeof parsed !== 'object' || typeof (parsed as { output?: unknown }).output !== 'string') {
-    throw new Error('OpenAI search upstream response must include an output string');
-  }
-  const body = parsed as { output: string };
-  return {
-    action,
     results: body.output === ''
       ? []
       : [{ type: 'text_result', url: '', title: 'OpenAI search output', snippet: body.output }],

@@ -1,64 +1,50 @@
-import { withoutSystem } from './request.ts';
-import type { AnthropicMessagesRequestFacts } from './types.ts';
-import type { ChatPipelineServices } from '../../pipeline/index.ts';
-import { defineRequestStage } from '@floway-dev/pipeline';
+import type { AnthropicMessagesCandidateRequest } from './facts.ts';
+import { defineStage, transform } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { hasEnabledFlag } from '@floway-dev/provider';
 
-// Claude Code seeds each turn with an `x-anthropic-billing-header` carrying a
-// per-turn `cch=` value. Non-Claude-Code upstreams treat the block as ordinary
-// prompt text and lose prefix-cache reuse when the value changes.
+// The per-turn cch hash defeats prompt-cache reuse on API upstreams. The
+// subscription endpoint uses it for plan billing and leaves this flag disabled.
 // https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers#what-the-credits-cover
-const BILLING_HEADER_LINE = /x-anthropic-billing-header[^\n]*/g;
-const BILLING_CACHE_HASH = /cch=[0-9a-f]{5,};?/gi;
+const BILLING_HEADER_LINE_RE = /x-anthropic-billing-header[^\n]*/g;
+const CCH_HASH_RE = /cch=[0-9a-f]{5,};?/gi;
+// https://github.com/decolua/9router/issues/4739
 const CLAUDE_CODE_BETA = 'claude-code-20250219';
 
-const scrubText = (text: string): string =>
-  text.replace(BILLING_HEADER_LINE, '').replace(BILLING_CACHE_HASH, '').trim();
+const stripText = (text: string): string => text.replace(BILLING_HEADER_LINE_RE, '').replace(CCH_HASH_RE, '').trim();
 
-const scrubbedSystem = (system: AnthropicMessagesPayload['system']): AnthropicMessagesPayload['system'] => {
-  if (system === undefined) return undefined;
-  if (typeof system === 'string') {
-    const text = scrubText(system);
-    return text.length === 0 ? undefined : text;
+const stripSystem = (payload: AnthropicMessagesPayload): AnthropicMessagesPayload => {
+  const { system: original, ...rest } = payload;
+  if (typeof original === 'string') {
+    const system = stripText(original);
+    return system.length > 0 ? { ...rest, system } : rest;
   }
-  const blocks = system.flatMap(block => {
-    const text = scrubText(block.text);
-    return text.length === 0 ? [] : [{ ...block, text }];
-  });
-  return blocks.length === 0 ? undefined : blocks;
+  if (Array.isArray(original)) {
+    const system = original.map(block => ({ ...block, text: stripText(block.text) })).filter(block => block.text.length > 0);
+    return system.length > 0 ? { ...rest, system } : rest;
+  }
+  return payload;
 };
 
-export const stripBillingAttribution = defineRequestStage<
-  AnthropicMessagesRequestFacts,
-  Pick<AnthropicMessagesRequestFacts, 'request.payload' | 'request.anthropicBeta'>,
-  never,
-  ChatPipelineServices
->({
-  name: 'stripBillingAttribution',
-  provides: ['request.payload', 'request.anthropicBeta'],
-  execute: async (facts, next) => {
-    const candidate = facts['route.candidate'];
-    if (!hasEnabledFlag(candidate.providerModel, 'strip-billing-attribution')) {
-      return await next({
-        'request.payload': facts['request.payload'],
-        'request.anthropicBeta': facts['request.anthropicBeta'],
-      });
-    }
+type Request = AnthropicMessagesCandidateRequest & { readonly 'request.anthropicBeta': readonly string[] };
 
-    const payload = facts['request.payload'];
-    const system = scrubbedSystem(payload.system);
-    const nextPayload = system === payload.system
-      ? payload
-      : system === undefined
-        ? withoutSystem(payload)
-        : { ...payload, system };
-    const anthropicBeta = facts['request.anthropicBeta'].filter(beta => beta !== CLAUDE_CODE_BETA);
-    return await next({
-      'request.payload': nextPayload,
-      'request.anthropicBeta': anthropicBeta.length === facts['request.anthropicBeta'].length
-        ? facts['request.anthropicBeta']
-        : anthropicBeta,
-    });
+export const stripBillingAttribution = defineStage<Request, Request, object, object>({
+  name: 'stripBillingAttribution',
+  through: {
+    request: {
+      needs: ['request.anthropicMessages', 'request.anthropicBeta', 'route.candidate'],
+      consumes: [],
+      provides: ['request.anthropicMessages', 'request.anthropicBeta'],
+    },
+    response: { needs: [], consumes: [], provides: [] },
   },
+  execute: transform(() => ({
+    request: facts => {
+      if (!facts['route.candidate'].providerModel.enabledFlags.includes('strip-billing-attribution')) return facts;
+      return {
+        ...facts,
+        'request.anthropicMessages': stripSystem(facts['request.anthropicMessages']),
+        'request.anthropicBeta': facts['request.anthropicBeta'].filter(beta => beta !== CLAUDE_CODE_BETA),
+      };
+    },
+  })),
 });

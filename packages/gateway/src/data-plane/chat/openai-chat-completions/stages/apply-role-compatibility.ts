@@ -1,49 +1,25 @@
-import type { ChatAttemptOutcome, ChatPipelineServices, OpenAIChatCompletionsAttemptInput } from '../../pipeline/index.ts';
-import { defineStage } from '@floway-dev/pipeline';
-import type { OpenAIChatCompletionsMessage, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { hasEnabledFlag, type ChatTargetApi } from '@floway-dev/provider';
+import { rewriteChatRequest } from '../../shared/rewrite-stage.ts';
+import type { OpenAIChatCompletionsMessage, OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 
-interface Facts extends OpenAIChatCompletionsAttemptInput {
-  readonly 'route.targetApi': ChatTargetApi;
-}
+export const applyRoleCompatibility = rewriteChatRequest(
+  'applyRoleCompatibility', 'request.payload', (payload: OpenAIChatCompletionsPayloadEx, { providerModel }) => {
+    const flags = providerModel.enabledFlags;
+    const systemToDeveloper = flags.includes('rewrite-system-to-developer');
+    const developerToSystem = flags.includes('rewrite-developer-to-system');
+    const midConversationSystemToUser = flags.includes('rewrite-mid-conv-system-to-user');
+    if (!systemToDeveloper && !developerToSystem && !midConversationSystemToUser) return payload;
 
-// Role flags apply to the final native wire only. A translated target's own
-// protocol chain owns compatibility after pairwise translation.
-export const applyRoleCompatibility = defineStage<
-  Facts,
-  Pick<Facts, 'request.payload'>,
-  ChatAttemptOutcome<OpenAIChatCompletionsStreamEvent>,
-  ChatAttemptOutcome<OpenAIChatCompletionsStreamEvent>,
-  never,
-  ChatPipelineServices
->({
-  name: 'applyRoleCompatibility',
-  provides: ['request.payload'],
-  execute: async (facts, next) => {
-    if (facts['route.targetApi'] !== 'openaiChatCompletions') {
-      return await next({ 'request.payload': facts['request.payload'] });
-    }
-
-    const model = facts['route.candidate'].providerModel;
-    const rewriteSystemToDeveloper = hasEnabledFlag(model, 'rewrite-system-to-developer');
-    const rewriteDeveloperToSystem = hasEnabledFlag(model, 'rewrite-developer-to-system');
-    const rewriteMidConvSystemToUser = hasEnabledFlag(model, 'rewrite-mid-conv-system-to-user');
-    if (!rewriteSystemToDeveloper && !rewriteDeveloperToSystem && !rewriteMidConvSystemToUser) {
-      return await next({ 'request.payload': facts['request.payload'] });
-    }
-
-    const payload = facts['request.payload'];
     let crossedLeadingSystemRun = false;
-    const messages = payload.messages.map(message => {
-      let mapped: OpenAIChatCompletionsMessage = message;
-      if (rewriteSystemToDeveloper && mapped.role === 'system') mapped = { ...mapped, role: 'developer' };
-      if (rewriteDeveloperToSystem && mapped.role === 'developer') mapped = { ...mapped, role: 'system' };
-      if (!crossedLeadingSystemRun && mapped.role !== 'system') crossedLeadingSystemRun = true;
-      if (rewriteMidConvSystemToUser && crossedLeadingSystemRun && mapped.role === 'system') {
-        mapped = { ...mapped, role: 'user' };
-      }
-      return mapped;
-    });
-    return await next({ 'request.payload': { ...payload, messages } });
+    return {
+      ...payload,
+      messages: payload.messages.map(message => {
+        let mapped: OpenAIChatCompletionsMessage = message;
+        if (systemToDeveloper && mapped.role === 'system') mapped = { ...mapped, role: 'developer' };
+        if (developerToSystem && mapped.role === 'developer') mapped = { ...mapped, role: 'system' };
+        if (mapped.role !== 'system') crossedLeadingSystemRun = true;
+        if (midConversationSystemToUser && crossedLeadingSystemRun && mapped.role === 'system') mapped = { ...mapped, role: 'user' };
+        return mapped;
+      }),
+    };
   },
-});
+);

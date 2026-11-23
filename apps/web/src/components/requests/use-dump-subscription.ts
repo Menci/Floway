@@ -26,8 +26,6 @@ export const useDumpSubscription = (keyId: string | null, initialRecords: Reques
   const [records, setRecords] = useState(initialRecords);
   const [hasOlder, setHasOlder] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const completedIdsRef = useRef(new Set<string>());
-  const liveIdsRef = useRef(new Set<string>());
   // Switching keys re-renders this hook rather than unmounting it, so an
   // older-page request outlives the key it was issued for; its whole outcome
   // -- rows, `setError` and `setHasOlder` alike -- is dropped when the
@@ -37,14 +35,6 @@ export const useDumpSubscription = (keyId: string | null, initialRecords: Reques
   // key cannot hold the new key's pagination shut.
   const loadingOlderRef = useRef<number | null>(null);
   const olderRequestRef = useRef<AbortController | null>(null);
-
-  // The loader hands back a fresh `initialRecords` array on every run and
-  // selecting a record re-runs the loader, so the seed reaches the effect
-  // through a ref; listing it as a dependency would close the stream and pay
-  // for another server snapshot on every selection.
-  const initialRecordsRef = useRef(initialRecords);
-  // eslint-disable-next-line react-hooks/refs -- Carrying the newest render's seed to an effect that must not list it as a dependency.
-  initialRecordsRef.current = initialRecords;
 
   // react-i18next hands back a new `t` on every language change, and
   // LanguageSync announces one at boot whether or not the language it
@@ -63,17 +53,11 @@ export const useDumpSubscription = (keyId: string | null, initialRecords: Reques
     setRecords(initialRecords);
     setError(null);
     setHasOlder(true);
-    // eslint-disable-next-line react-hooks/refs -- The new key starts with no known live or completed ids, before its stream can replay them.
-    completedIdsRef.current = new Set();
-    // eslint-disable-next-line react-hooks/refs -- The new key starts with no known live or completed ids, before its stream can replay them.
-    liveIdsRef.current = new Set();
     // eslint-disable-next-line react-hooks/refs -- The generation is part of the same discard: it is what tells a page still in flight that the list it was meant for is gone.
     generationRef.current += 1;
   }
 
   useEffect(() => {
-    completedIdsRef.current = new Set(initialRecordsRef.current.filter(record => record.live !== true).map(record => record.id));
-    liveIdsRef.current = new Set(initialRecordsRef.current.filter(record => record.live === true).map(record => record.id));
     if (!keyId) return;
 
     const token = getSessionToken();
@@ -87,28 +71,22 @@ export const useDumpSubscription = (keyId: string | null, initialRecords: Reques
         const oldest = snapshot.at(-1)?.id;
         const inFlight = current.filter((record): record is Extract<RequestListItem, { live: true }> => record.live === true && !ids.has(record.id));
         const tail = oldest ? current.filter((record): record is DumpMetadata => record.live !== true && !ids.has(record.id) && record.id < oldest) : [];
-        const next = [...inFlight, ...snapshot, ...tail];
-        completedIdsRef.current = new Set(snapshot.map(record => record.id));
-        for (const record of tail) completedIdsRef.current.add(record.id);
-        liveIdsRef.current = new Set(inFlight.map(record => record.id));
-        return next;
+        return [...inFlight, ...snapshot, ...tail];
       });
       setError(null);
     });
     source.addEventListener('started', raw => {
       const summary = JSON.parse((raw as MessageEvent).data) as DumpLiveSummary;
-      if (completedIdsRef.current.has(summary.id) || liveIdsRef.current.has(summary.id)) return;
-      liveIdsRef.current.add(summary.id);
-      setRecords(current => [{ ...summary, live: true }, ...current]);
+      setRecords(current => current.some(item => item.id === summary.id) ? current : [{ ...summary, live: true }, ...current]);
     });
     source.addEventListener('appended', raw => {
       const record = JSON.parse((raw as MessageEvent).data) as DumpMetadata;
-      if (completedIdsRef.current.has(record.id)) return;
-      completedIdsRef.current.add(record.id);
-      liveIdsRef.current.delete(record.id);
-      setRecords(current => current.some(item => item.id === record.id)
-        ? current.map(item => item.id === record.id ? record : item)
-        : [record, ...current]);
+      setRecords(current => {
+        const existing = current.find(item => item.id === record.id);
+        if (existing === undefined) return [record, ...current];
+        if (existing.live !== true) return current;
+        return current.map(item => item.id === record.id ? record : item);
+      });
     });
     source.addEventListener('error', raw => {
       const data = (raw as MessageEvent).data as unknown;
@@ -134,7 +112,7 @@ export const useDumpSubscription = (keyId: string | null, initialRecords: Reques
   }, [keyId, q, failures]);
 
   const loadOlder = useCallback(async () => {
-    const oldest = [...records].reverse().find((record): record is DumpMetadata => record.live !== true);
+    const oldest = records.findLast((record): record is DumpMetadata => record.live !== true);
     const generation = generationRef.current;
     if (!keyId || !oldest || loadingOlderRef.current === generation || !hasOlder) return;
     loadingOlderRef.current = generation;
@@ -151,10 +129,16 @@ export const useDumpSubscription = (keyId: string | null, initialRecords: Reques
         return;
       }
       const page = result.data.records;
-      const fresh = page.filter(record => !completedIdsRef.current.has(record.id));
-      fresh.forEach(record => completedIdsRef.current.add(record.id));
       if (page.length < PAGE_LIMIT) setHasOlder(false);
-      if (fresh.length) setRecords(current => [...current, ...fresh]);
+      if (page.length) setRecords(current => {
+        const pageById = new Map(page.map(record => [record.id, record]));
+        const withCompleted = current.map(record => {
+          const completed = pageById.get(record.id);
+          pageById.delete(record.id);
+          return record.live === true && completed !== undefined ? completed : record;
+        });
+        return [...withCompleted, ...pageById.values()];
+      });
     } catch (error) {
       if (generation !== generationRef.current) return;
       setError(errorMessage(error));

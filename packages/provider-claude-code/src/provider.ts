@@ -8,12 +8,11 @@ import { assertClaudeCodeUpstreamState } from './state.ts';
 import {
   getProviderRepo,
   resolveEffectiveFlags,
-  type Provider,
   type ProviderInstance,
+  type Provider,
   type UpstreamRecord,
 } from '@floway-dev/provider';
 
-// sub2api's gateway forwards this Claude Code fingerprint set.
 // https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go#L421-L444
 const INBOUND_HEADER_ALLOWLIST = [
   'accept',
@@ -33,18 +32,24 @@ const INBOUND_HEADER_ALLOWLIST = [
 export const createClaudeCodeProvider = (record: UpstreamRecord): Provider => {
   assertClaudeCodeUpstreamRecord(record);
   assertClaudeCodeUpstreamState(record.state);
+
   const enabledFlags = resolveEffectiveFlags([CLAUDE_CODE_DEFAULT_FLAGS, record.flagOverrides]);
 
   const instance: ProviderInstance = {
     runScheduledTask: options => runClaudeCodeScheduledTask(record, options),
+    // Catalog refresh mints an access token and hits /v1/models on every
+    // dispatcher poll. `ensureClaudeCodeAccessToken` flips the row to
+    // `refresh_failed` and throws `ClaudeCodeOAuthSessionTerminatedError`
+    // when the refresh_token has died; the throw propagates so the catalog
+    // cache records the failure and surfaces it on the dashboard.
     getProvidedModels: async fetcher => {
       const access = await ensureClaudeCodeAccessToken({
         upstreamId: record.id,
         repo: getProviderRepo().upstreams,
         fetcher,
       });
-      const models = await fetchClaudeCodeModelsList(access.entry.token, fetcher);
-      return buildClaudeCodeCatalog(models, enabledFlags);
+      const apiModels = await fetchClaudeCodeModelsList(access.entry.token, fetcher);
+      return buildClaudeCodeCatalog(apiModels, enabledFlags);
     },
   };
 
@@ -56,7 +61,7 @@ export const createClaudeCodeProvider = (record: UpstreamRecord): Provider => {
     disabledPublicModelIds: record.disabledPublicModelIds,
     modelPrefix: record.modelPrefix,
     modelsCache: record.modelsCache,
-    pipelines: createClaudeCodePipelines(record),
+    pipelines: createClaudeCodePipelines(record.id),
     instance,
   };
 };

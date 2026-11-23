@@ -1,19 +1,25 @@
 import { test } from 'vitest';
 
+import { driveResponsesStage } from './drive.ts';
 import { vendorQwenNormalize } from '../../../../../src/data-plane/chat/openai-responses/stages/vendor-qwen-normalize.ts';
-import { createManagedProtocolFrames, runChatStage, stubRouteCandidate } from '../../../../test-utils/chat-pipeline.ts';
-import { assertEquals, testTelemetryModelIdentity } from '@floway-dev/test-utils';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { assert, assertEquals } from '@floway-dev/test-utils';
 
-test('translates the canonical no-reasoning sentinel for Qwen', async () => {
-  let payload: Record<string, unknown> | undefined;
-  await runChatStage({
-    stage: vendorQwenNormalize,
-    facts: { 'route.candidate': stubRouteCandidate({ enabledFlags: ['vendor-qwen'] }), 'request.payload': { model: 'm', input: [], reasoning: { effort: 'none' } }, 'request.action': 'generate', 'route.targetApi': 'openaiResponses' },
-    next: (provided, env) => {
-      payload = provided['request.payload'] as unknown as Record<string, unknown>;
-      return { type: 'events' as const, events: createManagedProtocolFrames(env, []), modelIdentity: testTelemetryModelIdentity };
-    },
+const rewrite = async (input: CanonicalOpenAIResponsesPayload) => {
+  const { seen, done } = await driveResponsesStage(vendorQwenNormalize, input, { enabledFlags: new Set(['vendor-qwen']) });
+  assert(seen !== undefined);
+  assertEquals(await done, { ok: true });
+  return { payload: seen };
+};
+
+test("vendor-qwen translates canonical reasoning.effort: 'none' into top-level enable_thinking:false", async () => {
+  const input = await rewrite({
+    model: 'qwen-max',
+    input: [{ type: 'message', role: 'user', content: 'hi' }],
+    reasoning: { effort: 'none' },
   });
-  assertEquals(payload?.reasoning, undefined);
-  assertEquals(payload?.enable_thinking, false);
+
+  const out = input.payload as CanonicalOpenAIResponsesPayload & Record<string, unknown>;
+  assertEquals(out.reasoning, undefined);
+  assertEquals(out.enable_thinking, false);
 });

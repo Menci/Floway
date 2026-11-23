@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { stripCopilotCacheControlExtensions } from '../../../src/stages/anthropic-messages/strip-cache-control-extensions.ts';
+import { anthropicMessagesStages } from '../../../src/stages/anthropic-messages/index.ts';
+import { inspectRequestStage } from '../../pipeline-fixture.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -35,7 +36,7 @@ test('strips scope and ttl from system, tools, and message content blocks while 
       },
     ],
   };
-  const rewritten = stripCopilotCacheControlExtensions(payload);
+  const rewritten = (await inspectRequestStage(anthropicMessagesStages, 'strip-cache-control-extensions', payload)).payload;
 
   assertEquals(rewritten.system, [{ type: 'text', text: 'sys', cache_control: { type: 'ephemeral' } }]);
   assertEquals(rewritten.tools, [{ name: 't', input_schema: { type: 'object' }, cache_control: { type: 'ephemeral' } }]);

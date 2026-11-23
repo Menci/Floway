@@ -76,24 +76,24 @@ export function RequestDetailPanel(props: RequestDetailPanelProps) {
   });
 
   if (!shown.recordId) return <EmptyStateLine className="p-4">{t('requests.selectPrompt')}</EmptyStateLine>;
-  if (artifactState.error !== null) return <OutcomeMessageBar className="!m-4">{artifactState.error}</OutcomeMessageBar>;
+  if (artifactState.error !== null) return <OutcomeMessageBar className="!m-4">{t('requests.artifactReadError', { error: artifactState.error })}</OutcomeMessageBar>;
   if (artifactState.loading && artifactState.artifact === null)
     return <div className="p-4 flex items-center gap-2"><Spinner size="tiny" /><Text size={200} className="text-fui-fg3">{t('requests.loadingArtifact')}</Text></div>;
   if (artifactState.artifact === null) return null;
 
-  return <ArtifactDetail artifact={artifactState.artifact} isLiveStreaming={artifactState.isLiveStreaming} />;
+  return <ArtifactDetail key={`${shown.keyId}/${shown.recordId}`} artifact={artifactState.artifact} isLiveStreaming={artifactState.isLiveStreaming} resyncing={artifactState.resyncing} />;
 }
 
-function ArtifactDetail({ artifact, isLiveStreaming }: { artifact: LoadedDumpArtifact; isLiveStreaming: boolean }) {
+function ArtifactDetail({ artifact, isLiveStreaming, resyncing }: { artifact: LoadedDumpArtifact; isLiveStreaming: boolean; resyncing: boolean }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const [perspective, setPerspective] = useState<Perspective>('wire');
   const [selectedStageId, setSelectedStageId] = useState<number | null>(null);
   const meta = artifact.meta;
   const status = meta?.status ?? null;
-  const truncated = meta?.truncated === true
-    ? { droppedEvents: meta.droppedEvents ?? 0 }
-    : artifact.viewModel.run?.truncated;
+  const truncated = meta?.truncated === true || artifact.viewModel.run?.truncated !== undefined;
+  const truncationLabel = meta?.droppedEvents === undefined
+    ? t('requests.traceSizeLimit') : t('requests.truncatedTrace', { dropped: meta.droppedEvents });
   const exportable: ExportableDumpRecord | null = meta === null ? null : { meta, events: artifact.events };
 
   return <div className="flex h-full min-h-0 flex-col">
@@ -108,8 +108,8 @@ function ArtifactDetail({ artifact, isLiveStreaming }: { artifact: LoadedDumpArt
         value={perspective}
       />
       <span className="mx-1 h-5 w-px shrink-0 bg-[var(--winui-divider-stroke-default)]" aria-hidden="true" />
-      {isLiveStreaming && status === null
-        ? <span className="inline-flex items-center gap-1.5 shrink-0"><Spinner size="extra-small" /><Text size={200}>{t('requests.status.live')}</Text></span>
+      {(isLiveStreaming || resyncing) && meta === null
+        ? <span role="status" className="inline-flex items-center gap-1.5 shrink-0"><Spinner size="extra-small" /><Text size={200}>{t(resyncing ? 'requests.resyncingArtifact' : 'requests.status.live')}</Text></span>
         : <HttpStatusBadge severity={requestSeverity(status, meta?.error ?? null)}>{status ?? t('requests.noStatus')}</HttpStatusBadge>}
       {meta !== null && <Tooltip content={t('requests.duration', { value: formatDuration(meta.durationMs, locale) })} relationship="description">
         <span className="inline-flex items-center gap-1 shrink-0 text-fui-fg3">
@@ -123,12 +123,12 @@ function ArtifactDetail({ artifact, isLiveStreaming }: { artifact: LoadedDumpArt
           <Text size={200} className="tabular-nums">{formatDuration(meta.ttftMs, locale)}</Text>
         </span>
       </Tooltip>}
-      {truncated !== undefined && <Tooltip content={t('requests.truncatedTrace', { dropped: truncated.droppedEvents })} relationship="description">
-        <span className="winui-focus-rect inline-flex items-center gap-1 shrink-0 text-[var(--winui-system-fill-caution)]" tabIndex={0}>
+      {truncated && (
+        <span className="inline-flex items-center gap-1 shrink-0 text-[var(--winui-system-fill-caution)]">
           <WarningRegular aria-hidden="true" />
-          <Text size={200}>{t('requests.truncatedTrace', { dropped: truncated.droppedEvents })}</Text>
+          <Text size={200}>{truncationLabel}</Text>
         </span>
-      </Tooltip>}
+      )}
       <TooltipIconButton
         className="ml-auto"
         disabled={exportable === null}
@@ -147,7 +147,7 @@ function ArtifactDetail({ artifact, isLiveStreaming }: { artifact: LoadedDumpArt
               setPerspective('pipeline');
             }}
           />
-        : <PipelineView artifact={artifact} selectedStageId={selectedStageId} onSelectStage={setSelectedStageId} />}
+        : <PipelineView artifact={artifact} isLiveStreaming={isLiveStreaming} selectedStageId={selectedStageId} onSelectStage={setSelectedStageId} />}
     </div>
   </div>;
 }

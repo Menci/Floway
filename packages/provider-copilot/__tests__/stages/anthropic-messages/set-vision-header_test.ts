@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { copilotAnthropicContentHasImage } from '../../../src/stages/anthropic-messages/set-vision-header.ts';
+import { anthropicMessagesStages } from '../../../src/stages/anthropic-messages/index.ts';
+import { inspectRequestStage } from '../../pipeline-fixture.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -24,7 +25,6 @@ test('Anthropic Messages vision header set when an image is nested inside tool_r
     ],
   };
 
-  const content = payload.messages[0]?.content;
-  if (content === undefined) throw new Error('expected message content');
-  assertEquals(copilotAnthropicContentHasImage(content), true);
+  const { headers } = await inspectRequestStage(anthropicMessagesStages, 'set-vision-header', payload);
+  assertEquals(headers.get('copilot-vision-request'), 'true');
 });

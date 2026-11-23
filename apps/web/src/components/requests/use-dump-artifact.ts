@@ -1,15 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { authFetch } from '../../api/client';
-import { isAbortError, errorMessage } from '../../lib/error-message';
+import { errorMessage, isAbortError } from '../../lib/error-message';
+import { createDumpDecoder, projectWireExchanges } from '@floway-dev/dump/browser';
+import type { DumpDecoder, DumpViewModel, EncodedDumpEvent, WireProjection } from '@floway-dev/dump/browser';
 import type { DumpMetadata } from '@floway-dev/gateway/browser';
-import { createDumpDecoder, projectWireView } from '@floway-dev/pipeline/browser';
-import type {
-  DumpDecoder,
-  DumpViewModel,
-  EncodedDumpEvent,
-  WireProjection,
-} from '@floway-dev/pipeline/browser';
 import { LogStreamTruncatedError, readLogStream } from '@floway-dev/platform/browser';
 
 export interface LoadedDumpArtifact {
@@ -20,14 +15,15 @@ export interface LoadedDumpArtifact {
   readonly wire: WireProjection;
 }
 
-export interface DumpArtifactState {
+interface DumpArtifactState {
   readonly artifact: LoadedDumpArtifact | null;
   readonly loading: boolean;
   readonly isLiveStreaming: boolean;
+  readonly resyncing: boolean;
   readonly error: string | null;
 }
 
-export interface UseDumpArtifactOptions {
+interface UseDumpArtifactOptions {
   readonly keyId: string | null;
   readonly recordId: string | null;
   readonly isLive: boolean;
@@ -36,211 +32,166 @@ export interface UseDumpArtifactOptions {
   readonly preloaded?: LoadedDumpArtifact;
 }
 
-const IDLE: DumpArtifactState = { artifact: null, loading: false, isLiveStreaming: false, error: null };
+const IDLE: DumpArtifactState = { artifact: null, loading: false, isLiveStreaming: false, resyncing: false, error: null };
 
-export const parseNdjsonDumpEvents = (text: string): EncodedDumpEvent[] =>
-  text.split(/\r?\n/).flatMap(line => {
-    const trimmed = line.trim();
-    return trimmed ? [JSON.parse(trimmed) as EncodedDumpEvent] : [];
-  });
+export const dumpRecordUrl = (keyId: string, recordId: string): string =>
+  `/api/dump/keys/${encodeURIComponent(keyId)}/records/${encodeURIComponent(recordId)}`;
 
-const artifactFrom = (
-  decoder: DumpDecoder,
-  events: readonly EncodedDumpEvent[],
-  meta: DumpMetadata | null,
-): LoadedDumpArtifact => {
-  const view = decoder.view();
-  return { meta, events, decoder, viewModel: view, wire: projectWireView(view) };
+const createArtifactReader = () => {
+  const decoder = createDumpDecoder();
+  const utf8 = new TextDecoder('utf-8', { fatal: true });
+  const events: EncodedDumpEvent[] = [];
+  let pending = '';
+  const parse = (text: string): void => {
+    if (!text.trim()) return;
+    const event = JSON.parse(text) as EncodedDumpEvent;
+    decoder.pushEvents([event]);
+    events.push(event);
+  };
+  const append = (text: string): void => {
+    let start = 0;
+    for (let end = text.indexOf('\n'); end !== -1; end = text.indexOf('\n', start)) {
+      parse(pending + text.slice(start, end));
+      pending = '';
+      start = end + 1;
+    }
+    pending += text.slice(start);
+  };
+  return {
+    events,
+    push: (chunk: Uint8Array) => append(utf8.decode(chunk, { stream: true })),
+    finish: () => {
+      append(utf8.decode());
+      parse(pending);
+      pending = '';
+      return decoder.model.run?.done !== undefined;
+    },
+    artifact: (meta: DumpMetadata | null): LoadedDumpArtifact => ({
+      meta, events, decoder, viewModel: decoder.model, wire: projectWireExchanges(decoder.model),
+    }),
+  };
 };
 
-const readMetadata = async (keyId: string, recordId: string, signal: AbortSignal): Promise<DumpMetadata> => {
-  const response = await authFetch(`/api/dump/keys/${encodeURIComponent(keyId)}/records/${encodeURIComponent(recordId)}`, { signal });
-  if (!response.ok) throw new Error(`Could not load request metadata: HTTP ${response.status}`);
+const readArtifact = async (url: string, signal?: AbortSignal): Promise<ReturnType<typeof createArtifactReader>> => {
+  const response = await authFetch(`${url}/artifact`, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (response.body === null) throw new Error('Empty artifact response');
+  const reader = createArtifactReader();
+  const body = response.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await body.read();
+      if (done) break;
+      reader.push(value);
+    }
+  } catch (error) {
+    await Promise.allSettled([body.cancel(error)]);
+    throw error;
+  } finally {
+    body.releaseLock();
+  }
+  if (!reader.finish()) throw new Error('Incomplete dump artifact');
+  return reader;
+};
+
+export const readDumpArtifact = async (url: string): Promise<readonly EncodedDumpEvent[]> =>
+  (await readArtifact(url)).events;
+
+const readMetadata = async (url: string, signal: AbortSignal): Promise<DumpMetadata | null> => {
+  const response = await authFetch(url, { signal });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return (await response.json() as { readonly meta: DumpMetadata }).meta;
 };
 
-interface NdjsonCollector {
-  readonly append: (chunk: Uint8Array) => void;
-  readonly finish: () => void;
-}
-
-const createNdjsonCollector = (
-  events: EncodedDumpEvent[],
-  onLine: (line: string) => void,
-  onChunk?: (chunk: Uint8Array) => void,
-): NdjsonCollector => {
-  const decoder = new TextDecoder();
-  let lineBuffer = '';
-  const appendText = (text: string): void => {
-    lineBuffer += text;
-    const lines = lineBuffer.split('\n');
-    lineBuffer = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      onLine(line);
-      events.push(JSON.parse(line) as EncodedDumpEvent);
-    }
-  };
-  return {
-    append: chunk => {
-      onChunk?.(chunk);
-      appendText(decoder.decode(chunk, { stream: true }));
-    },
-    finish: () => {
-      appendText(decoder.decode());
-      if (lineBuffer.trim()) {
-        onLine(lineBuffer);
-        events.push(JSON.parse(lineBuffer) as EncodedDumpEvent);
-      }
-      lineBuffer = '';
-    },
-  };
-};
-
-const readArtifact = async (
-  keyId: string,
-  recordId: string,
-  decoder: DumpDecoder,
-  events: EncodedDumpEvent[],
-  signal: AbortSignal,
-  onUpdate: () => void,
-): Promise<void> => {
-  const response = await authFetch(`/api/dump/keys/${encodeURIComponent(keyId)}/records/${encodeURIComponent(recordId)}/artifact`, { signal });
-  if (!response.ok) throw new Error(`Could not load request artifact: HTTP ${response.status}`);
-  if (response.body === null) throw new Error('Request artifact response carried no body');
-  const reader = response.body.getReader();
-  const collector = createNdjsonCollector(events, () => {}, chunk => { decoder.pushNdjsonChunk(chunk); });
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      collector.append(value);
-      onUpdate();
-    }
-    collector.finish();
-    decoder.pushNdjsonChunk(new Uint8Array(), { final: true });
-  } finally {
-    reader.releaseLock();
+const waitForMetadata = async (url: string, signal: AbortSignal): Promise<DumpMetadata> => {
+  for (;;) {
+    signal.throwIfAborted();
+    const meta = await readMetadata(url, signal);
+    if (meta !== null) return meta;
+    // The live producer can end before the artifact and its index are committed.
+    await new Promise<void>(resolve => setTimeout(resolve, 1000));
   }
 };
 
-export const useDumpArtifact = (options: UseDumpArtifactOptions): DumpArtifactState => {
-  const { keyId, recordId, isLive, initialMeta, initialError, preloaded } = options;
-  const scope = JSON.stringify([keyId, recordId, isLive]);
-  const [state, setState] = useState<DumpArtifactState>(() => preloaded !== undefined
-    ? { artifact: preloaded, loading: false, isLiveStreaming: false, error: initialError ?? null }
-    : IDLE);
-  const [scopeState, setScopeState] = useState(scope);
-  const completedLiveRef = useRef<{ key: string; artifact: LoadedDumpArtifact } | null>(null);
-  if (scopeState !== scope) {
-    setScopeState(scope);
-    setState(preloaded !== undefined
-      ? { artifact: preloaded, loading: false, isLiveStreaming: false, error: initialError ?? null }
-      : IDLE);
-  }
+export const useDumpArtifact = ({ keyId, recordId, isLive, initialMeta, initialError, preloaded }: UseDumpArtifactOptions): DumpArtifactState => {
+  const url = keyId && recordId ? dumpRecordUrl(keyId, recordId) : null;
+  const [view, setView] = useState<{ url: string; state: DumpArtifactState } | null>(null);
+  const completed = useRef<{ url: string; artifact: LoadedDumpArtifact } | null>(null);
 
   useEffect(() => {
-    if (preloaded !== undefined || !keyId || !recordId) return;
-    const controller = new AbortController();
-    let frame: number | null = null;
-    let currentMeta = initialMeta;
-    const completedKey = `${keyId}\0${recordId}`;
-    const completed = completedLiveRef.current?.key === completedKey ? completedLiveRef.current.artifact : undefined;
-    if (!isLive && completed !== undefined) {
-      const artifact = { ...completed, meta: initialMeta ?? completed.meta };
-      completedLiveRef.current = { key: completedKey, artifact };
-      setState({ artifact, loading: false, isLiveStreaming: false, error: null });
+    if (url === null || preloaded !== undefined) return;
+    if (completed.current?.url === url) {
+      const artifact = { ...completed.current.artifact, meta: initialMeta ?? completed.current.artifact.meta };
+      setView({ url, state: { ...IDLE, artifact } });
       return;
     }
-    let decoder = completed?.decoder ?? createDumpDecoder();
-    let events = completed === undefined ? [] : [...completed.events];
-    let collector = createNdjsonCollector(events, () => {}, chunk => { decoder.pushNdjsonChunk(chunk); });
-    const publish = (streaming: boolean, error: string | null = null): void => {
-      setState({
-        artifact: artifactFrom(decoder, events, currentMeta),
-        loading: false,
-        isLiveStreaming: streaming,
-        error,
-      });
+    const controller = new AbortController();
+    const { signal } = controller;
+    const reader = createArtifactReader();
+    let frame: number | null = null;
+    const show = (state: DumpArtifactState): void => {
+      if (!signal.aborted) setView({ url, state });
     };
-    const schedulePublish = (): void => {
-      if (frame !== null) return;
-      frame = requestAnimationFrame(() => {
-        frame = null;
-        if (!controller.signal.aborted) publish(true);
-      });
+    const complete = (artifact: LoadedDumpArtifact): void => {
+      if (signal.aborted) return;
+      completed.current = { url, artifact };
+      show({ ...IDLE, artifact });
     };
-    const cancelScheduledPublish = (): void => {
-      if (frame === null) return;
-      cancelAnimationFrame(frame);
+    const cancelPublish = (): void => {
+      if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
     };
-
-    const loadCold = async (reset: boolean): Promise<void> => {
-      if (reset) {
-        decoder = createDumpDecoder();
-        events = [];
-        collector = createNdjsonCollector(events, () => {}, chunk => { decoder.pushNdjsonChunk(chunk); });
-      }
-      setState(current => ({ ...current, loading: true, isLiveStreaming: false, error: null }));
-      currentMeta ??= await readMetadata(keyId, recordId, controller.signal);
-      await readArtifact(keyId, recordId, decoder, events, controller.signal, () => {});
-      if (!controller.signal.aborted) publish(false);
-    };
-
-    const run = async (): Promise<void> => {
+    const load = async (): Promise<void> => {
       if (!isLive) {
-        await loadCold(false);
+        show({ ...IDLE, loading: true });
+        const [meta, artifact] = await Promise.all([initialMeta ?? readMetadata(url, signal), readArtifact(url, signal)]);
+        if (meta === null) throw new Error('HTTP 404');
+        complete(artifact.artifact(meta));
         return;
       }
-      setState({ artifact: artifactFrom(decoder, events, currentMeta), loading: true, isLiveStreaming: true, error: null });
-      try {
-        const response = await authFetch(
-          `/api/dump/keys/${encodeURIComponent(keyId)}/records/${encodeURIComponent(recordId)}/live?offset=0`,
-          { signal: controller.signal },
-        );
-        if (response.status === 404) {
-          await loadCold(false);
-          return;
+
+      show({ ...IDLE, loading: true, isLiveStreaming: true });
+      const response = await authFetch(`${url}/live?offset=0`, { signal });
+      let clean = false;
+      if (response.status !== 404) {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        try {
+          for await (const chunk of readLogStream(response)) {
+            reader.push(chunk);
+            frame ??= requestAnimationFrame(() => {
+              frame = null;
+              show({ ...IDLE, artifact: reader.artifact(null), isLiveStreaming: true });
+            });
+          }
+          clean = reader.finish();
+        } catch (error) {
+          if (!(error instanceof LogStreamTruncatedError)) throw error;
+        } finally {
+          cancelPublish();
         }
-        if (!response.ok) throw new Error(`Could not load live request trace: HTTP ${response.status}`);
-        for await (const chunk of readLogStream(response)) {
-          collector.append(chunk);
-          schedulePublish();
-        }
-        collector.finish();
-        decoder.pushNdjsonChunk(new Uint8Array(), { final: true });
-        currentMeta ??= await readMetadata(keyId, recordId, controller.signal);
-        cancelScheduledPublish();
-        if (!controller.signal.aborted) {
-          const artifact = artifactFrom(decoder, events, currentMeta);
-          completedLiveRef.current = { key: completedKey, artifact };
-          setState({ artifact, loading: false, isLiveStreaming: false, error: null });
-        }
-      } catch (error) {
-        if (controller.signal.aborted || isAbortError(error)) return;
-        if (error instanceof LogStreamTruncatedError) {
-          cancelScheduledPublish();
-          await loadCold(true);
-          return;
-        }
-        cancelScheduledPublish();
-        setState({ artifact: artifactFrom(decoder, events, currentMeta), loading: false, isLiveStreaming: false, error: errorMessage(error) });
+      }
+      show({ ...IDLE, artifact: reader.artifact(null), isLiveStreaming: clean, resyncing: !clean });
+      const meta = initialMeta ?? await waitForMetadata(url, signal);
+      if (clean) {
+        complete(reader.artifact(meta));
+      } else {
+        const artifact = await readArtifact(url, signal);
+        complete(artifact.artifact(meta));
       }
     };
-    void run().catch(error => {
-      if (controller.signal.aborted || isAbortError(error)) return;
-      cancelScheduledPublish();
-      setState({ artifact: artifactFrom(decoder, events, currentMeta), loading: false, isLiveStreaming: false, error: errorMessage(error) });
+    void load().catch(error => {
+      if (signal.aborted || isAbortError(error)) return;
+      show({ ...IDLE, error: errorMessage(error) });
     });
     return () => {
       controller.abort();
-      if (frame !== null) cancelAnimationFrame(frame);
+      cancelPublish();
     };
-  }, [initialMeta, isLive, keyId, preloaded, recordId]);
+  }, [initialMeta, isLive, preloaded, url]);
 
-  if (preloaded !== undefined) {
-    return { artifact: preloaded, loading: false, isLiveStreaming: false, error: initialError ?? null };
-  }
-  return state;
+  if (preloaded !== undefined) return { ...IDLE, artifact: preloaded, error: initialError ?? null };
+  if (url === null) return IDLE;
+  if (initialError && !isLive) return { ...IDLE, error: initialError };
+  return view?.url === url ? view.state : { ...IDLE, loading: true };
 };

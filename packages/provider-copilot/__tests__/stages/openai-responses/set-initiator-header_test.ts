@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { copilotOpenAIResponsesInitiator } from '../../../src/stages/openai-responses/set-initiator-header.ts';
+import { openAIResponsesStages } from '../../../src/stages/openai-responses/index.ts';
+import { inspectRequestStage } from '../../pipeline-fixture.ts';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -16,7 +17,7 @@ test('OpenAI Responses initiator is user for a final developer message', async (
     ],
   };
 
-  assertEquals(copilotOpenAIResponsesInitiator(payload), 'user');
+  assertEquals((await inspectRequestStage(openAIResponsesStages, 'set-initiator-header', payload)).headers.get('x-initiator'), 'user');
 });
 
 test('OpenAI Responses initiator is agent when the last input item is a function_call_output', async () => {
@@ -43,7 +44,7 @@ test('OpenAI Responses initiator is agent when the last input item is a function
     ],
   };
 
-  assertEquals(copilotOpenAIResponsesInitiator(payload), 'agent');
+  assertEquals((await inspectRequestStage(openAIResponsesStages, 'set-initiator-header', payload)).headers.get('x-initiator'), 'agent');
 });
 
 test('OpenAI Responses initiator is agent when the last input item is an assistant message replay', async () => {
@@ -63,5 +64,5 @@ test('OpenAI Responses initiator is agent when the last input item is an assista
     ],
   };
 
-  assertEquals(copilotOpenAIResponsesInitiator(payload), 'agent');
+  assertEquals((await inspectRequestStage(openAIResponsesStages, 'set-initiator-header', payload)).headers.get('x-initiator'), 'agent');
 });

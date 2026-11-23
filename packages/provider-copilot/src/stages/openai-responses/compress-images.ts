@@ -8,10 +8,9 @@ import { isBase64ImageDataUrl } from '@floway-dev/provider';
 // shim's loop — carrying the same nested image part. Remember the exact
 // generated URL on that request-owned object so the repeat neither
 // re-encodes a lossy WebP nor mistakes an unrelated client WebP for our
-// output. The non-enumerable property stays off the wire and does not
-// cross an object-spread/JSON ownership boundary.
-const compressedImageUrl = Symbol('compressedImageUrl');
-type CompressibleImagePart = OpenAIResponsesInputImage & { image_url: string; [compressedImageUrl]?: string };
+// output. Keep this identity-based memo outside the frozen payload.
+const compressedImageUrls = new WeakMap<OpenAIResponsesInputImage, string>();
+type CompressibleImagePart = OpenAIResponsesInputImage & { image_url: string };
 
 export const compressCopilotOpenAIResponsesImages = async (
   payload: CanonicalOpenAIResponsesPayload,
@@ -26,7 +25,7 @@ export const compressCopilotOpenAIResponsesImages = async (
     for (const part of parts) {
       if (part.type !== 'input_image' || typeof part.image_url !== 'string') continue;
       const imagePart = part as CompressibleImagePart;
-      if (imagePart[compressedImageUrl] === imagePart.image_url || !isBase64ImageDataUrl(imagePart.image_url)) continue;
+      if (compressedImageUrls.get(imagePart) === imagePart.image_url || !isBase64ImageDataUrl(imagePart.image_url)) continue;
       targets.push({ part: imagePart, imageUrl: imagePart.image_url });
     }
   }
@@ -46,11 +45,7 @@ export const compressCopilotOpenAIResponsesImages = async (
     const imageUrl = compressedUrls.get(part);
     if (imageUrl === undefined) throw new Error('Missing compressed OpenAI Responses image URL');
     const rewritten: CompressibleImagePart = { ...part, image_url: imageUrl };
-    Object.defineProperty(rewritten, compressedImageUrl, {
-      configurable: true,
-      value: imageUrl,
-      writable: true,
-    });
+    compressedImageUrls.set(rewritten, imageUrl);
     return rewritten;
   };
   const rewriteParts = <TPart extends OpenAIResponsesInputContent | OpenAIResponsesOutputRefusal | OpenAIResponsesToolOutputContent>(parts: TPart[]): TPart[] =>

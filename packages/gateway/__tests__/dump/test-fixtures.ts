@@ -146,7 +146,7 @@ export const installDumpStubs = (
         if (closed) return;
         if (frame === null) {
           closed = true;
-          resolveNext?.({ value: undefined as never, done: true });
+          resolveNext?.({ value: undefined, done: true });
           resolveNext = null;
           return;
         }
@@ -170,7 +170,7 @@ export const installDumpStubs = (
             if (queue.length > 0) return { value: queue.shift()!, done: false };
             if (closed) {
               detach();
-              return { value: undefined as never, done: true };
+              return { value: undefined, done: true };
             }
             const value = await new Promise<IteratorResult<DumpBrokerMessage>>(resolve => { resolveNext = resolve; });
             if (value.done) detach();
@@ -179,7 +179,7 @@ export const installDumpStubs = (
           async return() {
             closed = true;
             detach();
-            return { value: undefined as never, done: true };
+            return { value: undefined, done: true };
           },
         }),
       };

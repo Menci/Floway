@@ -3,12 +3,11 @@ import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { RequestDetailPanel } from '../../../src/components/requests/detail';
-import { extractRawWireBytes } from '../../../src/components/requests/stream-render';
 import type { LoadedDumpArtifact } from '../../../src/components/requests/use-dump-artifact';
 import { i18n } from '../../../src/i18n';
 import { renderInApp } from '../../render';
+import { createDumpDecoder, projectWireExchanges, type EncodedDumpEvent, type StoredValue } from '@floway-dev/dump/browser';
 import type { DumpMetadata } from '@floway-dev/gateway/browser';
-import { createDumpDecoder, projectWireView, type EncodedDumpEvent } from '@floway-dev/pipeline/browser';
 
 vi.mock('../../../src/components/ui/body-editor', () => ({
   default: ({ text, toolbarStart, emptyText }: { text: string; toolbarStart?: ReactNode; emptyText?: string }) =>
@@ -32,56 +31,41 @@ const meta: DumpMetadata = {
   error: null,
 };
 
+const request = (origin: string, pathname: string, model: string) => ({
+  method: 'POST', url: { origin, pathname }, headers: [], body: { $bytes: btoa(JSON.stringify({ model })) },
+});
+const response = (status: number, body: StoredValue, type = 'application/json') => ({
+  'response.http': { status, statusText: '', headers: [['content-type', type]], body, timing: { startedAt: 1, headersAt: 5 } },
+});
+const run = { k: 'run', seq: 1, tMs: 0, runId: 'run', pipeline: 'serve', startedAt: 0 } as const;
+const root = {
+  k: 'enter', seq: 2, tMs: 10, stageId: 1, parentStageId: null, edge: 'root', name: 'client', pipeline: 'serve',
+  facts: { 'request.http': request('https://gateway.test', '/v1/chat/completions', 'client-model') },
+} as const;
 const events: EncodedDumpEvent[] = [
-  { k: 'run', seq: 1, tMs: 0, runId: 'run', pipelineName: 'serve', startedAt: 0 },
+  run,
+  root,
   {
-    k: 'enter', seq: 2, tMs: 10, stageId: 1, parentStageId: null, edgeKind: 'root', name: 'client', tap: 'downstream',
-    facts: {
-      'request.http': {
-        method: 'POST', url: 'https://gateway.test/v1/chat/completions', headers: [['authorization', 'client-secret-token-123456']],
-        body: { model: 'client-model' },
-      },
-      model: 'client-model',
-    },
+    k: 'enter', seq: 3, tMs: 20, stageId: 2, parentStageId: 1, edge: 'next', name: 'primary upstream', pipeline: 'serve',
+    facts: { 'request.http': request('https://upstream.test', '/v1/chat/completions', 'upstream-model') },
   },
+  { k: 'leave', seq: 4, tMs: 30, stageId: 2, facts: response(503, null) },
+  { k: 'closed', seq: 5, tMs: 35, stageId: 2, ok: true },
   {
-    k: 'enter', seq: 3, tMs: 20, stageId: 2, parentStageId: 1, edgeKind: 'child', name: 'upstream', tap: 'upstream',
-    facts: {
-      'request.http': {
-        method: 'POST', url: 'https://upstream.test/v1/chat/completions?api_key=secret', headers: [['authorization', { $secret: { length: 20, hash: 'abcdef1234567890', redacted: '********' } }]],
-        body: { model: 'upstream-model' },
-      },
-      'route.candidate': { upstreamId: 'primary', modelId: 'public-model' },
-    },
+    k: 'enter', seq: 6, tMs: 40, stageId: 3, parentStageId: 1, edge: 'subrun', name: 'fallback upstream', pipeline: 'fallback',
+    facts: { 'request.http': request('https://other.test', '/v1/messages', 'fallback-model') },
   },
-  { k: 'stream', seq: 4, tMs: 25, streamId: 10, createdByStageId: 2, label: 'raw.bytes' },
-  { k: 'stream', seq: 5, tMs: 26, streamId: 11, createdByStageId: 2, wraps: 10, label: 'protocol.events' },
-  {
-    k: 'frames',
-    streamId: 11,
-    frames: [
-      { seq: 6, tMs: 30, v: { type: 'event', event: { id: 'chunk', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content: 'hello' }, finish_reason: null }] } } },
-      { seq: 7, tMs: 40, v: { type: 'done' } },
-    ],
-  },
-  { k: 'end', seq: 8, tMs: 45, streamId: 11, how: 'exhausted' },
-  { k: 'leave', seq: 9, tMs: 50, stageId: 2, outcome: { status: 200, headers: [['content-type', 'text/event-stream']], body: { $stream: 10 } } },
-  {
-    k: 'enter', seq: 10, tMs: 51, stageId: 3, parentStageId: 1, edgeKind: 'child', name: 'response', tap: 'downstream',
-    facts: { 'request.http': { method: 'POST', url: 'https://gateway.test/v1/chat/completions', headers: [], body: { model: 'client-model' } } },
-  },
-  { k: 'stream', seq: 11, tMs: 52, streamId: 12, createdByStageId: 3, label: 'client.bytes' },
-  { k: 'frames', streamId: 12, frames: [{ seq: 12, tMs: 53, v: { $bytes: btoa('data: client\n') } }] },
-  { k: 'end', seq: 13, tMs: 54, streamId: 12, how: 'exhausted' },
-  { k: 'leave', seq: 14, tMs: 55, stageId: 3, outcome: { status: 200, headers: [['content-type', 'text/event-stream']], body: { $stream: 12 } } },
-  { k: 'leave', seq: 15, tMs: 60, stageId: 1, outcome: { status: 200, headers: [['content-type', 'application/json']], body: { ok: true } } },
-  { k: 'done', seq: 16, tMs: 500, ok: true },
+  { k: 'leave', seq: 7, tMs: 55, stageId: 3, facts: response(200, { $bytes: btoa('{"upstream":true}') }) },
+  { k: 'closed', seq: 8, tMs: 57, stageId: 3, ok: true },
+  { k: 'leave', seq: 9, tMs: 60, stageId: 1, baseChildId: 3, facts: response(200, { $bytes: btoa('{"client":true}') }) },
+  { k: 'closed', seq: 10, tMs: 400, stageId: 1, ok: true },
+  { k: 'done', seq: 11, tMs: 500, ok: true },
 ];
 
-const artifact = (): LoadedDumpArtifact => {
+const artifact = (encoded = events): LoadedDumpArtifact => {
   const decoder = createDumpDecoder();
-  const viewModel = decoder.pushEvents(events);
-  return { meta, decoder, events, viewModel, wire: projectWireView(viewModel) };
+  const viewModel = decoder.pushEvents(encoded);
+  return { meta, decoder, events: encoded, viewModel, wire: projectWireExchanges(viewModel) };
 };
 
 describe('request detail', () => {
@@ -89,38 +73,31 @@ describe('request detail', () => {
     renderInApp(<RequestDetailPanel recordId="detail" meta={meta} error={null} retainLastRecord={false} preloaded={artifact()} />);
 
     expect(await screen.findByRole('radio', { name: 'Wire' })).toBeTruthy();
-    expect(screen.getByRole('radiogroup', { name: 'Inspection view' })).toBeTruthy();
+    expect((await screen.findByTestId('body-content')).textContent).toContain('"client": true');
     fireEvent.click(await screen.findByRole('combobox', { name: 'Request details' }));
     fireEvent.click(screen.getByRole('option', { name: 'Upstream request' }));
+    expect((await screen.findByTestId('body-content')).textContent).toContain('fallback-model');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Upstream calls' }));
+    fireEvent.click(screen.getByRole('option', { name: /POST \/v1\/chat\/completions 503/ }));
     expect((await screen.findByTestId('body-content')).textContent).toContain('upstream-model');
     fireEvent.click(screen.getByRole('button', { name: 'Inspect stage' }));
     expect(screen.getByRole('radio', { name: 'Pipeline' }).closest('label')?.hasAttribute('data-checked')).toBe(true);
-    expect(screen.getByRole('button', { name: /upstream/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: /primary upstream/ }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('keeps malformed raw response bytes available and reports capture warnings', async () => {
-    const malformed: EncodedDumpEvent[] = events.map(event => {
-      if (event.k === 'leave' && event.stageId === 3) {
-        return { ...event, outcome: { status: 200, headers: [['content-type', 'text/event-stream']], body: { $stream: 12 } } };
-      }
-      if (event.k === 'end' && event.streamId === 12) return null;
-      if (event.k !== 'frames' || event.streamId !== 12) return event;
-      return {
-        ...event,
-        frames: [{ seq: 12, tMs: 53, v: { $bytes: btoa('data: {broken\n') } }],
-      };
-    }).filter((event): event is EncodedDumpEvent => event !== null);
-    const decoder = createDumpDecoder();
-    const viewModel = decoder.pushEvents(malformed);
-    const response = projectWireView(viewModel).downstreamResponse;
-    expect(response?.rawFrames).toHaveLength(1);
-    expect(extractRawWireBytes(response)).toBeInstanceOf(Uint8Array);
-    const loaded = { meta, decoder, events: malformed, viewModel, wire: projectWireView(viewModel) };
+    const loaded = artifact([
+      run, root,
+      { k: 'stream', seq: 3, tMs: 52, streamId: 12, stageId: 1, label: 'client.bytes' },
+      { k: 'leave', seq: 4, tMs: 53, stageId: 1, facts: response(200, { $stream: 12 }, 'text/event-stream') },
+      { k: 'frames', streamId: 12, frames: [{ seq: 5, tMs: 54, v: { $bytes: btoa('data: {broken\n') } }] },
+      { k: 'truncated', seq: 6, tMs: 54, reason: 'size-limit' },
+      { k: 'done', seq: 7, tMs: 500, ok: true },
+    ]);
     renderInApp(<RequestDetailPanel recordId="detail" meta={meta} error={null} retainLastRecord={false} preloaded={loaded} />);
 
-    fireEvent.click(await screen.findByRole('combobox', { name: 'Response body view' }));
-    fireEvent.click(await screen.findByRole('option', { name: 'Raw bytes' }));
     expect((await screen.findByText('data: {broken', { exact: false })).textContent).toContain('data: {broken');
     expect(screen.getByText(i18n.t('requests.partialCapture'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('requests.traceSizeLimit'))).toBeTruthy();
   });
 });

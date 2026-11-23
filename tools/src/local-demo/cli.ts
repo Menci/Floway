@@ -75,7 +75,10 @@ export const workerdConfig = (root: string): unknown => ({
       { name: 'LOG_STREAM_DO', class_name: 'LogStreamDO' },
     ],
   },
-  migrations: [{ tag: 'v1', new_sqlite_classes: ['ExecutionDO', 'LogStreamDO'] }],
+  migrations: [
+    { tag: 'v1', new_sqlite_classes: ['ExecutionDO'] },
+    { tag: 'v2', new_sqlite_classes: ['LogStreamDO'] },
+  ],
 });
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));

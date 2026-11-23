@@ -1,20 +1,37 @@
 import { expect, test } from 'vitest';
 
-import { runShim as drive, type ShimInvocation } from './drive.ts';
+import { driveResponsesStages, type Frame } from './drive.ts';
 import { collaborationShim } from '../../../../../src/data-plane/chat/openai-responses/stages/collaboration-shim.ts';
-import { stubRouteCandidate } from '../../../../test-utils/chat-pipeline.ts';
+import { createServerToolShim } from '../../../../../src/data-plane/chat/openai-responses/stages/server-tool-shim.ts';
+import type { GatewayServices } from '../../../../../src/data-plane/pipeline/services.ts';
+import type { Stage } from '@floway-dev/pipeline';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import type { OpenAIResponsesOutputFunctionCallEx, OpenAIResponsesOutputItemEx, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx, OpenAIResponsesTool } from '@floway-dev/protocols/openai-responses';
-import { assertEquals, testTelemetryModelIdentity } from '@floway-dev/test-utils';
+import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesOutputFunctionCallEx, OpenAIResponsesOutputItemEx, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx, OpenAIResponsesTool } from '@floway-dev/protocols/openai-responses';
+import type { ChatTargetApi } from '@floway-dev/provider';
+import { assertEquals } from '@floway-dev/test-utils';
 
-const eventResult = (
-  events: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
-  identity = testTelemetryModelIdentity,
-) => ({
-  type: 'events' as const,
-  events,
-  modelIdentity: identity,
-});
+interface Invocation {
+  payload: CanonicalOpenAIResponsesPayload;
+  targetApi: ChatTargetApi;
+}
+
+const runCollaboration = async (
+  request: Invocation, reply: () => Promise<AsyncIterable<Frame>>, stages: readonly Stage<GatewayServices>[] = [collaborationShim],
+) => {
+  const { result, done } = await driveResponsesStages(stages, request.payload, {
+    enabledFlags: new Set(['openai-responses-collaboration-shim']), targetApi: request.targetApi,
+    upstream: payload => {
+      request.payload = payload;
+      return reply();
+    },
+  });
+  const events = result['response.openaiResponses'];
+  if (events === undefined) throw new Error('Expected collaboration events');
+  return (async function* () {
+    yield* events;
+    expect(await done).toEqual({ ok: true });
+  })();
+};
 
 const MESSAGE_SCHEMA = {
   type: 'object',
@@ -37,7 +54,7 @@ const collaborationTool = (): OpenAIResponsesTool => ({
   ],
 } as OpenAIResponsesTool);
 
-const invocation = (targetApi: ShimInvocation['targetApi'] = 'openaiResponses'): ShimInvocation => ({
+const invocation = (targetApi: ChatTargetApi = 'openaiResponses'): Invocation => ({
   payload: {
     model: 'model',
     input: [{
@@ -62,10 +79,7 @@ const invocation = (targetApi: ShimInvocation['targetApi'] = 'openaiResponses'):
       ],
     },
   },
-  candidate: stubRouteCandidate({ enabledFlags: ['openai-responses-collaboration-shim'] }),
   targetApi,
-  headers: new Headers(),
-  action: 'generate',
 });
 
 const response = (output: OpenAIResponsesOutputItemEx[], tools: OpenAIResponsesTool[], namespace: string): OpenAIResponsesResultEx => ({
@@ -91,8 +105,8 @@ const response = (output: OpenAIResponsesOutputItemEx[], tools: OpenAIResponsesT
 
 test('projects reserved collaboration onto a plaintext upstream namespace and restores every response surface', async () => {
   const ctx = invocation();
-  let upstreamPayload: ShimInvocation['payload'] | undefined;
-  const result = await drive(collaborationShim, ctx, async () => {
+  let upstreamPayload: CanonicalOpenAIResponsesPayload | undefined;
+  const result = await runCollaboration(ctx, async () => {
     upstreamPayload = structuredClone(ctx.payload);
     const namespace = (ctx.payload.tools?.[0] as { name: string }).name;
     const spawn: OpenAIResponsesOutputFunctionCallEx = {
@@ -113,20 +127,20 @@ test('projects reserved collaboration onto a plaintext upstream namespace and re
       arguments: '{}',
       status: 'completed',
     };
-    return eventResult((async function* (): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
+    return (async function* (): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
       yield eventFrame({ type: 'response.output_item.added', output_index: 0, item: { ...spawn, arguments: '', status: 'in_progress' } });
       yield eventFrame({ type: 'response.function_call_arguments.delta', item_id: 'fc_spawn', output_index: 0, delta: spawn.arguments });
       yield eventFrame({ type: 'response.function_call_arguments.done', item_id: 'fc_spawn', output_index: 0, arguments: spawn.arguments });
       yield eventFrame({ type: 'response.output_item.done', output_index: 0, item: spawn });
       yield eventFrame({ type: 'response.output_item.done', output_index: 1, item: list });
       yield eventFrame({ type: 'response.completed', response: response([spawn, list], ctx.payload.tools ?? [], namespace) });
-    })(), testTelemetryModelIdentity);
+    })();
   });
 
   if (upstreamPayload === undefined) throw new Error('Expected upstream payload');
   const upstreamNamespace = (upstreamPayload.tools?.[0] as { name: string }).name;
   expect(upstreamNamespace).toBe('collaboration-optimize');
-  const upstreamNamespaceTool = upstreamPayload.tools?.[0] as unknown as { tools: Array<{ name: string; parameters?: Record<string, unknown> }> };
+  const upstreamNamespaceTool = upstreamPayload.tools?.[0] as { tools: Array<{ name: string; parameters?: Record<string, unknown> }> };
   for (const tool of upstreamNamespaceTool.tools.filter(tool => ['spawn_agent', 'send_message', 'followup_task'].includes(tool.name))) {
     expect((tool.parameters?.properties as Record<string, Record<string, unknown>>).message).not.toHaveProperty('encrypted');
   }
@@ -144,9 +158,8 @@ test('projects reserved collaboration onto a plaintext upstream namespace and re
     ],
   });
 
-  if (result.type !== 'events') throw new Error('Expected events');
   const events: OpenAIResponsesStreamEventEx[] = [];
-  for await (const frame of result.events) {
+  for await (const frame of result) {
     if (frame.type === 'event') events.push(frame.event);
   }
   const deltas = events.filter(event => event.type === 'response.function_call_arguments.delta');
@@ -166,7 +179,7 @@ test('projects reserved collaboration onto a plaintext upstream namespace and re
   const terminal = events.at(-1);
   if (terminal?.type !== 'response.completed') throw new Error('Expected terminal response');
   expect(terminal.response.output[0]).toMatchObject({ namespace: 'collaboration', encrypted_function_args: [] });
-  const restoredNamespace = terminal.response.tools?.[0] as unknown as { name: string; tools: Array<{ name: string; parameters?: Record<string, unknown> }> };
+  const restoredNamespace = terminal.response.tools?.[0] as { name: string; tools: Array<{ name: string; parameters?: Record<string, unknown> }> };
   expect(restoredNamespace.name).toBe('collaboration');
   expect((restoredNamespace.tools[0].parameters?.properties as Record<string, Record<string, unknown>>).message).not.toHaveProperty('encrypted');
   expect(terminal.response.tool_choice).toMatchObject({
@@ -189,20 +202,19 @@ test('projects duplicate collaboration containers together and preserves their s
     { ...tool, tools: tool.tools.slice(2) },
   ];
   const original = structuredClone(ctx.payload.tools);
-  const result = await drive(collaborationShim, ctx, async () => {
-    expect(ctx.payload.tools?.map((tool: OpenAIResponsesTool) => tool.type === 'namespace' ? tool.name : undefined)).toEqual(['collaboration-optimize', 'collaboration-optimize']);
-    return eventResult((async function* (): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
+  const result = await runCollaboration(ctx, async () => {
+    expect(ctx.payload.tools?.map(tool => tool.type === 'namespace' ? tool.name : undefined)).toEqual(['collaboration-optimize', 'collaboration-optimize']);
+    return (async function* (): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
       yield eventFrame({ type: 'response.completed', response: response([], ctx.payload.tools ?? [], 'collaboration-optimize') });
-    })(), testTelemetryModelIdentity);
+    })();
   });
-  if (result.type !== 'events') throw new Error('Expected events');
-  for await (const frame of result.events) {
+  for await (const frame of result) {
     if (frame.type !== 'event' || frame.event.type !== 'response.completed') continue;
     const tools = frame.event.response.tools;
     expect(tools).toHaveLength(2);
-    expect(tools?.map((tool: OpenAIResponsesTool) => tool.type === 'namespace' ? tool.name : undefined)).toEqual(['collaboration', 'collaboration']);
-    expect(tools?.map((tool: OpenAIResponsesTool) => tool.type === 'namespace' ? tool.tools.map(child => child.name) : [])).toEqual(
-      original?.map((tool: OpenAIResponsesTool) => tool.type === 'namespace' ? tool.tools.map(child => child.name) : []),
+    expect(tools?.map(tool => tool.type === 'namespace' ? tool.name : undefined)).toEqual(['collaboration', 'collaboration']);
+    expect(tools?.map(tool => tool.type === 'namespace' ? tool.tools.map(child => child.name) : [])).toEqual(
+      original.map(tool => tool.type === 'namespace' ? tool.tools.map(child => child.name) : []),
     );
   }
 });
@@ -215,8 +227,8 @@ test.each([null, ['message']] as const)('rejects explicitly encrypted history ma
     ...ctx.payload,
     input: [{ ...item, encrypted_function_args: marker === null ? null : [...marker] }],
   };
-  await expect(drive(collaborationShim, ctx, async () =>
-    eventResult((async function* () {})(), testTelemetryModelIdentity))).rejects.toThrow();
+  await expect(runCollaboration(ctx, async () =>
+    (async function* () {})())).rejects.toThrow();
 });
 
 test('rejects an upstream encrypted marker before labeling the call plaintext', async () => {
@@ -231,13 +243,12 @@ test('rejects an upstream encrypted marker before labeling the call plaintext', 
     encrypted_function_args: ['message'],
     status: 'completed',
   };
-  const result = await drive(collaborationShim, ctx, async () =>
-    eventResult((async function* () {
+  const result = await runCollaboration(ctx, async () =>
+    (async function* () {
       yield eventFrame({ type: 'response.output_item.done', output_index: 0, item: output });
-    })(), testTelemetryModelIdentity));
-  if (result.type !== 'events') throw new Error('Expected events');
+    })());
   await expect(async () => {
-    for await (const _frame of result.events) { /* consume */ }
+    for await (const _frame of result) { /* consume */ }
   }).rejects.toThrow();
 });
 
@@ -249,9 +260,9 @@ test('allocates against deferred inventories, qualified selectors and replay ref
     { type: 'tool_search_output', id: 'search', tools: [{ type: 'namespace', name: 'collaboration-optimize-3', description: '', tools: [] }] },
   );
   ctx.payload.tool_choice = { type: 'function', name: 'collaboration-optimize-4.audit' };
-  await drive(collaborationShim, ctx, async () => {
+  await runCollaboration(ctx, async () => {
     expect(ctx.payload.tools?.[0]).toMatchObject({ name: 'collaboration-optimize-5' });
-    return eventResult((async function* () {})(), testTelemetryModelIdentity);
+    return (async function* () {})();
   });
 });
 
@@ -261,7 +272,7 @@ test('exhausts bounded alias allocation atomically', async () => {
     type: 'namespace', name: i === 0 ? 'collaboration-optimize' : `collaboration-optimize-${i + 1}`, description: '', tools: [],
   })));
   const before = ctx.payload;
-  await expect(drive(collaborationShim, ctx, async () => {
+  await expect(runCollaboration(ctx, async () => {
     throw new Error('Must not reach upstream');
   })).rejects.toThrow('within 1000 attempts');
   expect(ctx.payload).toBe(before);
@@ -273,12 +284,11 @@ test('restores qualified upstream calls without touching opaque values', async (
   const output: OpenAIResponsesOutputFunctionCallEx = {
     type: 'function_call', call_id: 'qualified', name: 'collaboration-optimize__spawn_agent', arguments: opaque, status: 'completed',
   };
-  const result = await drive(collaborationShim, ctx, async () =>
-    eventResult((async function* () {
+  const result = await runCollaboration(ctx, async () =>
+    (async function* () {
       yield eventFrame({ type: 'response.output_item.done', output_index: 0, item: output });
-    })(), testTelemetryModelIdentity));
-  if (result.type !== 'events') throw new Error('Expected events');
-  for await (const frame of result.events) {
+    })());
+  for await (const frame of result) {
     if (frame.type === 'event' && frame.event.type === 'response.output_item.done') {
       expect(frame.event.item).toMatchObject({ namespace: 'collaboration', name: 'spawn_agent', arguments: opaque, encrypted_function_args: [] });
     }
@@ -287,8 +297,8 @@ test('restores qualified upstream calls without touching opaque values', async (
 
 test('rejects conflicting identities across call coordinates', async () => {
   const ctx = invocation();
-  const result = await drive(collaborationShim, ctx, async () =>
-    eventResult((async function* () {
+  const result = await runCollaboration(ctx, async () =>
+    (async function* () {
       yield eventFrame({
         type: 'response.output_item.added', output_index: 0, item: {
           type: 'function_call', id: 'fc_identity', call_id: 'identity', namespace: 'collaboration-optimize', name: 'spawn_agent', arguments: '', status: 'in_progress',
@@ -299,24 +309,71 @@ test('rejects conflicting identities across call coordinates', async () => {
           type: 'function_call', call_id: 'identity', namespace: 'foreign', name: 'spawn_agent', arguments: '{}', status: 'completed',
         },
       });
-    })(), testTelemetryModelIdentity));
-  if (result.type !== 'events') throw new Error('Expected events');
-  await expect(async () => { for await (const frame of result.events) void frame; }).rejects.toThrow();
+    })());
+  await expect(async () => { for await (const frame of result) void frame; }).rejects.toThrow();
+});
+
+test('keeps the namespace across an actual hosted-tool loop and restores only the client stream', async () => {
+  const ctx = invocation();
+  ctx.payload.tools?.push({ type: 'web_search' });
+  ctx.payload.tool_choice = 'auto';
+  let upstreamCalls = 0;
+  const serverShim = createServerToolShim([() => ({
+    type: 'active', baseToolName: 'search', hosted: {
+      hostedTypes: ['web_search'],
+      recognizeHostedTool: tool => tool.type === 'web_search' ? tool : undefined,
+      buildFunctionTool: (_tool, name) => ({ type: 'function', name, parameters: { type: 'object' } }),
+      dispatcher: () => [{
+        id: 'msg_search',
+        startItem: { type: 'message', id: 'msg_search', role: 'assistant', status: 'in_progress', content: [] },
+        startEvents: [],
+        async *run() {
+          return { item: { type: 'message', id: 'msg_search', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'search result', annotations: [] }] }, endEvents: [] };
+        },
+      }],
+    },
+  })]);
+  const result = await runCollaboration(ctx, async () => {
+    upstreamCalls++;
+    expect(ctx.payload.tools?.[0]).toMatchObject({ name: 'collaboration-optimize' });
+    expect(ctx.payload.input[0]).toMatchObject({ namespace: 'collaboration-optimize' });
+    if (upstreamCalls === 2) expect(ctx.payload.input).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'msg_search' })]));
+    const call: OpenAIResponsesOutputFunctionCallEx = {
+      type: 'function_call', id: `fc_${upstreamCalls}`, call_id: `call_${upstreamCalls}`, arguments: '{}', status: 'completed',
+      ...(upstreamCalls === 1 ? { name: 'search' } : { namespace: 'collaboration-optimize', name: 'spawn_agent' }),
+    };
+    return (async function* (): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
+      yield eventFrame({ type: 'response.created', response: { ...response([], ctx.payload.tools ?? [], 'collaboration-optimize'), status: 'in_progress' } });
+      yield eventFrame({ type: 'response.output_item.added', output_index: 0, item: { ...call, status: 'in_progress' } });
+      yield eventFrame({ type: 'response.output_item.done', output_index: 0, item: call });
+      yield eventFrame({ type: 'response.completed', response: response([call], ctx.payload.tools ?? [], 'collaboration-optimize') });
+    })();
+  }, [collaborationShim, serverShim]);
+  const events: OpenAIResponsesStreamEventEx[] = [];
+  for await (const frame of result) if (frame.type === 'event') events.push(frame.event);
+  expect(upstreamCalls).toBe(2);
+  expect(events.at(-1)).toMatchObject({
+    type: 'response.completed', response: {
+      output: expect.arrayContaining([
+        expect.objectContaining({ namespace: 'collaboration', name: 'spawn_agent', encrypted_function_args: [] }),
+      ]),
+    },
+  });
+  expect(JSON.stringify(events)).not.toContain('collaboration-optimize');
 });
 
 test('remembers encrypted evidence arriving before a sparse call identity', async () => {
   const ctx = invocation();
-  const result = await drive(collaborationShim, ctx, async () =>
-    eventResult((async function* (): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
+  const result = await runCollaboration(ctx, async () =>
+    (async function* (): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
       yield eventFrame({ type: 'response.function_call_arguments.delta', item_id: 'fc_late', output_index: 0, delta: '{}', encrypted_function_args: ['message'] } as OpenAIResponsesStreamEventEx);
       yield eventFrame({
         type: 'response.output_item.done', output_index: 0, item: {
           type: 'function_call', id: 'fc_late', call_id: 'late', namespace: 'collaboration-optimize', name: 'spawn_agent', arguments: '{}', status: 'completed',
         },
       });
-    })(), testTelemetryModelIdentity));
-  if (result.type !== 'events') throw new Error('Expected events');
-  await expect(async () => { for await (const frame of result.events) void frame; }).rejects.toThrow();
+    })());
+  await expect(async () => { for await (const frame of result) void frame; }).rejects.toThrow();
 });
 
 test('preserves upstream schema echoes with a differing client inventory marker', async () => {
@@ -326,7 +383,7 @@ test('preserves upstream schema echoes with a differing client inventory marker'
   deferred.tools[0].parameters = { type: 'object', properties: { message: { type: 'string', encrypted: false } } };
   ctx.payload.input.push({ type: 'additional_tools', role: 'developer', tools: [deferred] });
   let upstreamTools: OpenAIResponsesTool[] = [];
-  const result = await drive(collaborationShim, ctx, async () => {
+  const result = await runCollaboration(ctx, async () => {
     const input = ctx.payload.input[1];
     if (input.type !== 'additional_tools' || input.tools[0].type !== 'namespace') throw new Error('Expected deferred namespace');
     const child = input.tools[0].tools[0];
@@ -336,14 +393,13 @@ test('preserves upstream schema echoes with a differing client inventory marker'
     const tool = upstreamTools[0];
     if (tool.type !== 'namespace' || tool.tools[0].type !== 'function') throw new Error('Expected namespace function');
     tool.tools[0].parameters = { type: 'object', properties: { message: { type: 'string', encrypted: false, description: 'Upstream schema' } } };
-    return eventResult((async function* (): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
+    return (async function* (): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
       yield eventFrame({ type: 'response.output_item.done', output_index: 0, item: { type: 'tool_search_output', id: 'tso_echo', tools: upstreamTools } });
       yield eventFrame({ type: 'response.completed', response: response([], upstreamTools, 'collaboration-optimize') });
-    })(), testTelemetryModelIdentity);
+    })();
   });
-  if (result.type !== 'events') throw new Error('Expected events');
   const expected = upstreamTools.map(tool => ({ ...tool, name: 'collaboration' }));
-  for await (const frame of result.events) {
+  for await (const frame of result) {
     if (frame.type !== 'event') continue;
     if (frame.event.type === 'response.completed') expect(frame.event.response.tools).toEqual(expected);
     if (frame.event.type === 'response.output_item.done') expect(frame.event.item).toMatchObject({ tools: expected });
@@ -363,27 +419,27 @@ test.each(['delta', 'done'] as const)('does not manufacture a conflict from a fl
   const argumentFrame = argumentEvent === 'delta'
     ? { type: 'response.function_call_arguments.delta' as const, delta: '{}' }
     : { type: 'response.function_call_arguments.done' as const, arguments: '{}' };
-  const result = await drive(collaborationShim, ctx, async () =>
-    eventResult((async function* () {
+  const result = await runCollaboration(ctx, async () =>
+    (async function* () {
       yield eventFrame({
         type: 'response.output_item.added', output_index: 0, item: {
           type: 'function_call', id: 'fc_flat', call_id: 'flat',
           namespace: 'mcp__cua_repl', name: 'js', arguments: '', status: 'in_progress',
         },
       });
-      yield eventFrame({
+      const echoed = {
         ...argumentFrame, item_id: 'fc_flat', output_index: 0,
         name: 'mcp__cua_repl__js', call_id: 'flat',
-      } as unknown as OpenAIResponsesStreamEventEx);
+      };
+      yield eventFrame(echoed);
       yield eventFrame({
         type: 'response.output_item.done', output_index: 0, item: {
           type: 'function_call', id: 'fc_flat', call_id: 'flat',
           namespace: 'mcp__cua_repl', name: 'js', arguments: '{}', status: 'completed',
         },
       });
-    })(), testTelemetryModelIdentity));
-  if (result.type !== 'events') throw new Error('Expected events');
-  for await (const frame of result.events) {
+    })());
+  for await (const frame of result) {
     if (frame.type === 'event' && frame.event.type === 'response.output_item.done') {
       expect(frame.event.item).toMatchObject({ namespace: 'mcp__cua_repl', name: 'js' });
     }

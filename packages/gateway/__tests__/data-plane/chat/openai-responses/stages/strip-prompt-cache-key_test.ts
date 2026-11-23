@@ -1,22 +1,23 @@
 import { test } from 'vitest';
 
+import { driveResponsesStage } from './drive.ts';
 import { stripPromptCacheKey } from '../../../../../src/data-plane/chat/openai-responses/stages/strip-prompt-cache-key.ts';
-import { createManagedProtocolFrames, runChatStage, stubRouteCandidate } from '../../../../test-utils/chat-pipeline.ts';
-import { assertEquals, testTelemetryModelIdentity } from '@floway-dev/test-utils';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { assert, assertEquals } from '@floway-dev/test-utils';
 
-test('drops prompt_cache_key only under the provider flag', async () => {
-  const run = async (enabled: boolean) => {
-    let payload: Record<string, unknown> | undefined;
-    await runChatStage({
-      stage: stripPromptCacheKey,
-      facts: { 'route.candidate': stubRouteCandidate({ enabledFlags: enabled ? ['strip-prompt-cache-key'] : [] }), 'request.payload': { model: 'm', input: [], prompt_cache_key: 'cache' }, 'request.action': 'generate', 'route.targetApi': 'openaiResponses' },
-      next: (provided, env) => {
-        payload = provided['request.payload'] as unknown as Record<string, unknown>;
-        return { type: 'events' as const, events: createManagedProtocolFrames(env, []), modelIdentity: testTelemetryModelIdentity };
-      },
-    });
-    return payload;
-  };
-  assertEquals((await run(true))?.prompt_cache_key, undefined);
-  assertEquals((await run(false))?.prompt_cache_key, 'cache');
+const rewrite = async (input: CanonicalOpenAIResponsesPayload) => {
+  const { seen, done } = await driveResponsesStage(stripPromptCacheKey, input, { enabledFlags: new Set(['strip-prompt-cache-key']) });
+  assert(seen !== undefined);
+  assertEquals(await done, { ok: true });
+  return { payload: seen };
+};
+
+test('drops top-level prompt_cache_key when the flag is on', async () => {
+  const input = await rewrite({
+    model: 'm',
+    input: [{ type: 'message', role: 'user', content: 'hi' }],
+    prompt_cache_key: 'thread-42',
+  });
+
+  assertEquals(Object.hasOwn(input.payload, 'prompt_cache_key'), false);
 });

@@ -11,13 +11,9 @@ type SseEnd = SseFinished | { type: 'premature-eof'; error: Error };
 
 export interface SseProtocol<T> {
   encode: (input: T) => { wire: string | null; end?: SseEnd };
-  eof: () => SseEnd;
+  eof: (contentComplete?: boolean) => SseEnd;
   failure: (error: unknown) => readonly [string, ...string[]];
 }
-
-export type SseOutcome =
-  | { type: 'completed' | 'protocol-error' | 'cancelled' }
-  | { type: 'source-error' | 'premature-eof' | 'egress-error'; error: unknown };
 
 export const serializeSseFrame = (frame: SseWritableFrame): string => {
   if (frame.type === 'sse-raw') return frame.data;

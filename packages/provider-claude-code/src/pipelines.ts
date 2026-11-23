@@ -2,387 +2,212 @@ import { ensureClaudeCodeAccessToken, invalidateClaudeCodeAccessToken, type Ensu
 import { ClaudeCodeOAuthSessionTerminatedError } from './auth/oauth.ts';
 import { isClaudeCodeShapedRequest } from './detection.ts';
 import { pickClaudeCodeHeaders } from './headers.ts';
-import { logWarn } from './log.ts';
-import type { ClaudeCodeProviderData } from './models.ts';
-import { claudeCodeRateLimitedUntil, parseClaudeCodeQuotaHeaders } from './quota.ts';
-import { backfillRequiredFieldsPayload } from './stages/anthropic-messages/backfill-required-fields.ts';
-import { hoistUserSystemToMessagesPayload } from './stages/anthropic-messages/hoist-user-system-to-messages.ts';
-import { injectBillingBlockPayload } from './stages/anthropic-messages/inject-billing-block.ts';
-import { injectDefaultTemplatePayload } from './stages/anthropic-messages/inject-default-template.ts';
-import { injectIdentityBlockPayload } from './stages/anthropic-messages/inject-identity-block.ts';
-import { synthesizeMetadataUserIdPayload } from './stages/anthropic-messages/synthesize-metadata-user-id.ts';
+import { parseMessagesStage } from './parse-messages.ts';
+import { claudeCodeRateLimitedUntil } from './quota.ts';
+import { backfillRequiredFields } from './stages/anthropic-messages/backfill-required-fields.ts';
+import { hoistUserSystemToMessages } from './stages/anthropic-messages/hoist-user-system-to-messages.ts';
+import { injectBillingBlock } from './stages/anthropic-messages/inject-billing-block.ts';
+import { injectDefaultTemplate } from './stages/anthropic-messages/inject-default-template.ts';
+import { injectIdentityBlock } from './stages/anthropic-messages/inject-identity-block.ts';
+import { synthesizeMetadataUserId } from './stages/anthropic-messages/synthesize-metadata-user-id.ts';
+import type { MessagePayload } from './stages/anthropic-messages/types.ts';
 import { readClaudeCodeUpstreamState } from './state.ts';
+import { observeTerminalSentinel, type TerminalSentinelResult } from './terminal-account.ts';
+import { observeQuota, type PersistenceResult } from './usage-persistence.ts';
+import { Bytes, compose, defineStage, isManagedStream, secret, transform, type Deferred, type StageEnv } from '@floway-dev/pipeline';
+import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import {
-  observedClaudeCodeMessagesStream,
-  STREAM_DIAGNOSTIC_FRAME_DATA_CHARS,
-  STREAM_DIAGNOSTIC_FRAME_LIMIT,
-  type StreamDiagnosticFrame,
-} from './stream-observation.ts';
-import { detectTerminalSentinel, persistTerminalAccountState } from './terminal-account.ts';
-import { persistQuotaSnapshot } from './usage-persistence.ts';
-import { defineRequestStage, defineStage, pipeline, secret } from '@floway-dev/pipeline';
-import type { HeaderEntry, Secret, StageEnv } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { parseAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
-import type { SseFrame } from '@floway-dev/protocols/common';
-import {
-  getProviderRepo,
-  headersForAnthropicMessagesCall,
-  headersFromEntries,
-  httpTerminal,
-  parseUpstreamSseOutcome,
-  syntheticJsonOutcome,
-  wrapSensitiveHeaderEntries,
-} from '@floway-dev/provider';
-import type {
-  HttpOutcome,
-  ProviderPipelineAnthropicMessagesInput,
-  ProviderPipelineServices,
-  ProviderPipelineStreamOutcome,
-  ProviderPipelines,
-  UpstreamRecord,
-  UpstreamHttpRequest,
+  encodeHttpRequest, getProviderRepo, headersForAnthropicMessagesCall, httpTerminal, httpUrl, isRecord,
+  type HeaderEntry, type HttpRequestFacts, type HttpResponseFacts, type ProviderAnthropicInput,
+  type ProviderHttpOutput, type ProviderPipelines, type ProviderServices, type ProviderStreamOutput,
 } from '@floway-dev/provider';
 
-type PipelineEnv = StageEnv<ProviderPipelineServices>;
-type MessagePayload = Omit<AnthropicMessagesPayload, 'model'>;
-type MessagesInput = ProviderPipelineAnthropicMessagesInput;
-type ShapedFacts = MessagesInput & {
-  readonly 'claudeCode.shaped': boolean;
+// https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go
+const ANTHROPIC_MESSAGES_URL = httpUrl('https://api.anthropic.com/v1/messages?beta=true');
+
+type HttpInput = { readonly 'request.http': HttpRequestFacts };
+type HttpOutput = { readonly 'response.http': HttpResponseFacts };
+type RoutedFacts = ProviderAnthropicInput & {
+  readonly 'request.claudeCode.shaped': boolean;
+  readonly 'request.claudeCode.modelKey': string;
 };
-type AccessFacts = ShapedFacts & { readonly 'claudeCode.accessToken': Secret<string> };
-type MessagesOutcome = ProviderPipelineStreamOutcome<AnthropicMessagesStreamEventEx>;
+type ObservationFacts = {
+  readonly 'response.claudeCode.quota': Deferred<PersistenceResult> | undefined;
+  readonly 'response.claudeCode.terminalSentinel': Deferred<TerminalSentinelResult> | undefined;
+};
+type MessagesOutput = ProviderStreamOutput<AnthropicMessagesStreamEventEx> & ObservationFacts;
 
-const ANTHROPIC_MESSAGES_ORIGIN = 'https://api.anthropic.com';
-const ANTHROPIC_MESSAGES_PATH = '/v1/messages';
+const plainHeaders = (entries: readonly HeaderEntry[]): Headers =>
+  new Headers(entries.map(([name, value]): [string, string] => [name, typeof value === 'string' ? value : value.reveal()]));
 
-const upstreamModelIdOf = (facts: Pick<ShapedFacts, 'provider.model'>): string =>
-  (facts['provider.model'].providerData as ClaudeCodeProviderData).upstreamModelId;
+const clientHeaders = (facts: ProviderAnthropicInput): readonly HeaderEntry[] =>
+  headersForAnthropicMessagesCall(facts['request.headers'], facts['request.anthropicBeta']);
 
-const revealHeaderEntries = (entries: readonly HeaderEntry[]): [string, string][] =>
-  entries.map(([name, value]) => [name, typeof value === 'string' ? value : value.reveal()]);
-
-const detectClaudeCodeShape = defineStage<
-  MessagesInput,
-  { readonly 'claudeCode.shaped': boolean },
-  MessagesOutcome,
-  MessagesOutcome,
-  never,
-  ProviderPipelineServices
->({
-  name: 'detectClaudeCodeShape',
-  provides: ['claudeCode.shaped'],
-  execute: async (facts, next) => {
-    const headers = new Headers(headersForAnthropicMessagesCall(
-      revealHeaderEntries(facts['request.inboundHeaders']),
-      facts['request.anthropicBeta'],
-    ).map(([name, value]) => [name, value]));
-    const shaped = isClaudeCodeShapedRequest({
-      headers,
-      body: { ...facts['request.payload'], model: facts['provider.model'].id },
-    });
-    return await next({ 'claudeCode.shaped': shaped });
+const identifyRequest = defineStage<ProviderAnthropicInput, RoutedFacts, {}, {}, ProviderServices>({
+  name: 'claude-code.identify-request',
+  through: {
+    request: {
+      needs: ['provider.model', 'request.payload', 'request.headers', 'request.anthropicBeta'],
+      consumes: [],
+      provides: ['request.claudeCode.shaped', 'request.claudeCode.modelKey'],
+    },
+    response: { needs: [], consumes: [], provides: [] },
   },
-});
-
-const shapingStage = (
-  name: string,
-  transform: (facts: ShapedFacts) => MessagePayload,
-) => defineStage<
-  ShapedFacts,
-  { readonly 'request.payload': MessagePayload },
-  MessagesOutcome,
-  MessagesOutcome,
-  never,
-  ProviderPipelineServices
->({
-  name,
-  execute: async (facts, next) => {
-    if (facts['claudeCode.shaped']) return await next({ 'request.payload': facts['request.payload'] });
-    return await next({ 'request.payload': { ...transform(facts) } });
-  },
-});
-
-const backfillRequiredFields = shapingStage('backfillRequiredFields', facts =>
-  backfillRequiredFieldsPayload(facts['request.payload'], facts['provider.model']));
-
-const synthesizeMetadataUserId = (record: UpstreamRecord) => shapingStage('synthesizeMetadataUserId', facts =>
-  synthesizeMetadataUserIdPayload(facts['request.payload'], record.id));
-
-const hoistUserSystemToMessages = shapingStage('hoistUserSystemToMessages', facts =>
-  hoistUserSystemToMessagesPayload(facts['request.payload']));
-
-const injectBillingBlock = shapingStage('injectBillingBlock', facts =>
-  injectBillingBlockPayload(facts['request.payload']));
-
-const injectIdentityBlock = shapingStage('injectIdentityBlock', facts =>
-  injectIdentityBlockPayload(facts['request.payload']));
-
-const injectDefaultTemplate = shapingStage('injectDefaultTemplate', facts =>
-  injectDefaultTemplatePayload(facts['request.payload']));
-
-const accessTokenFor = (ensured: EnsuredAccessToken): Secret<string> => secret(`Bearer ${ensured.entry.token}`);
-
-const ensureAccessToken = async (
-  record: UpstreamRecord,
-  upstreamModelId: string,
-  env: PipelineEnv,
-): Promise<{ readonly ok: true; readonly ensured: EnsuredAccessToken } | { readonly ok: false; readonly http: HttpOutcome }> => {
-  try {
-    return {
-      ok: true,
-      ensured: await ensureClaudeCodeAccessToken({
-        upstreamId: record.id,
-        repo: getProviderRepo().upstreams,
-        fetcher: env.fetcherFor(record.id),
-      }),
-    };
-  } catch (error) {
-    if (!(error instanceof ClaudeCodeOAuthSessionTerminatedError)) throw error;
-    return {
-      ok: false,
-      http: syntheticJsonOutcome(env, {
-        status: 503,
-        body: {
-          error: {
-            type: 'claude_code_upstream_unavailable',
-            message: `Claude Code refresh failed: ${error.upstreamMessage}`,
-          },
-        },
-        modelKey: upstreamModelId,
-      }),
-    };
-  }
-};
-
-const observeQuota = (http: HttpOutcome, record: UpstreamRecord, upstreamModelId: string, env: PipelineEnv): void => {
-  if ((http.status < 200 || http.status >= 300) && http.status !== 429) return;
-  const snapshot = parseClaudeCodeQuotaHeaders(headersFromEntries(http.headers));
-  if (Object.keys(snapshot.raw).length === 0) return;
-  env.waitUntil(persistQuotaSnapshot(record.id, upstreamModelId, snapshot).catch(error => {
-    logWarn('claude_code_quota_persist_failed', {
-      upstream_id: record.id,
-      error: String(error),
-    });
-  }));
-};
-
-const observeTerminalSentinel = (
-  http: HttpOutcome,
-  record: UpstreamRecord,
-  env: PipelineEnv,
-): HttpOutcome => {
-  if ((http.status !== 400 && http.status !== 403) || http.body === null) return http;
-  const [forward, probe] = env.teeStream(http.body, {
-    labels: ['claude-code.sentinel.forward', 'claude-code.sentinel.probe'],
-  });
-  env.consumeInBackground(probe, async source => {
-    const decoder = new TextDecoder();
-    const chunks: string[] = [];
-    try {
-      for await (const chunk of source) chunks.push(decoder.decode(chunk, { stream: true }));
-      chunks.push(decoder.decode());
-    } catch (error) {
-      logWarn('claude_code_terminal_sentinel_body_read_failed', {
-        upstream_id: record.id,
-        upstream_status: http.status,
-        error: String(error),
-      });
-      return;
-    }
-    const text = chunks.join('');
-    const terminalMessage = detectTerminalSentinel(http.status, text);
-    if (terminalMessage === null) return;
-    const reason = http.status === 400 ? 'org_disabled_400_sentinel' : 'org_banned_403_sentinel';
-    logWarn('claude_code_terminal_sentinel_detected', {
-      upstream_id: record.id,
-      upstream_status: http.status,
-      reason,
-    });
-    await persistTerminalAccountState(
-      record.id,
-      terminalMessage,
-      reason,
-      http.status,
-    ).catch(error => logWarn('claude_code_terminal_sentinel_persist_failed', {
-      upstream_id: record.id,
-      error: String(error),
-    }));
-  });
-  return { ...http, body: forward };
-};
-
-const parseObservedStream = async (
-  http: HttpOutcome,
-  record: UpstreamRecord,
-  env: PipelineEnv,
-): Promise<MessagesOutcome> => {
-  let rawSseFrameCount = 0;
-  const rawSseFrames: StreamDiagnosticFrame[] = [];
-  const observeRawSseFrame = (frame: SseFrame): void => {
-    rawSseFrameCount++;
-    rawSseFrames.push({
-      event: frame.event ?? null,
-      data: frame.data.length > STREAM_DIAGNOSTIC_FRAME_DATA_CHARS
-        ? `${frame.data.slice(0, STREAM_DIAGNOSTIC_FRAME_DATA_CHARS - 3)}...`
-        : frame.data,
-    });
-    if (rawSseFrames.length > STREAM_DIAGNOSTIC_FRAME_LIMIT) rawSseFrames.shift();
-  };
-  const parsed = await parseUpstreamSseOutcome(
-    http,
-    (body, options) => parseAnthropicMessagesStream(body, { ...options, onSseFrame: observeRawSseFrame }),
-    env,
-  );
-  if (!parsed.ok) return parsed;
-  return {
-    ...parsed,
-    events: env.wrapStream(parsed.events, {
-      label: 'claude-code.messages.observed',
-      transform: (source, signal) => observedClaudeCodeMessagesStream(source, {
-        upstreamId: record.id,
-        model: parsed.modelKey,
-        headers: headersFromEntries(http.headers),
-        signal,
-        frames: rawSseFrames,
-        rawFrameCount: () => rawSseFrameCount,
-        warn: async (message, fields) => env.log.warn(message, fields),
-      }),
-    }),
-  };
-};
-
-const authenticateClaudeCode = (record: UpstreamRecord) => defineStage<
-  ShapedFacts,
-  { readonly 'claudeCode.accessToken': Secret<string> },
-  HttpOutcome,
-  MessagesOutcome,
-  never,
-  ProviderPipelineServices
->({
-  name: 'authenticateClaudeCode',
-  provides: ['claudeCode.accessToken'],
-  execute: async (facts, next, env) => {
-    const upstreamModelId = upstreamModelIdOf(facts);
-    const current = await getProviderRepo().upstreams.getById(record.id);
-    if (current === null) throw new Error(`Claude Code upstream ${record.id} disappeared mid-request`);
-    const account = readClaudeCodeUpstreamState(current.state).accounts[0];
-    if (account.state !== 'active') {
-      return {
-        ok: false,
-        modelKey: upstreamModelId,
-        http: syntheticJsonOutcome(env, {
-          status: 503,
-          body: {
-            error: {
-              type: 'claude_code_upstream_unavailable',
-              message: `Claude Code account is ${account.state}: ${account.stateMessage}`,
-            },
-          },
-          modelKey: upstreamModelId,
-        }),
-      };
-    }
-    const now = Date.now();
-    const retryAt = claudeCodeRateLimitedUntil(account.quotaSnapshot, now, upstreamModelId);
-    if (retryAt !== null) {
-      const retryAfter = Math.max(0, Math.ceil((Date.parse(retryAt) - now) / 1000));
-      return {
-        ok: false,
-        modelKey: upstreamModelId,
-        http: syntheticJsonOutcome(env, {
-          status: 429,
-          headers: [['retry-after', String(retryAfter)]],
-          body: {
-            error: {
-              type: 'claude_code_rate_limited',
-              message: `Claude Code upstream rate-limited until ${retryAt}`,
-              retry_at: retryAt,
-            },
-          },
-          modelKey: upstreamModelId,
-        }),
-      };
-    }
-
-    let ensured = await ensureAccessToken(record, upstreamModelId, env);
-    if (!ensured.ok) return { ok: false, modelKey: upstreamModelId, http: ensured.http };
-    let alreadyRetried = false;
-    for (;;) {
-      let http = await next({ 'claudeCode.accessToken': accessTokenFor(ensured.ensured) });
-      if (http.status === 401 && !ensured.ensured.freshlyMinted && !alreadyRetried) {
-        if (http.body !== null) await env.discard(http.body);
-        alreadyRetried = true;
-        await invalidateClaudeCodeAccessToken({ upstreamId: record.id, repo: getProviderRepo().upstreams });
-        ensured = await ensureAccessToken(record, upstreamModelId, env);
-        if (!ensured.ok) return { ok: false, modelKey: upstreamModelId, http: ensured.http };
-        continue;
+  execute: transform(() => ({
+    request: facts => {
+      const { id, providerData } = facts['provider.model'];
+      if (!isRecord(providerData) || typeof providerData.upstreamModelId !== 'string') {
+        throw new TypeError(`Claude Code model ${id} is missing providerData.upstreamModelId`);
       }
-      observeQuota(http, record, upstreamModelId, env);
-      http = observeTerminalSentinel(http, record, env);
-      return await parseObservedStream(http, record, env);
-    }
-  },
+      const shaped = isClaudeCodeShapedRequest({
+        headers: plainHeaders(clientHeaders(facts)),
+        body: { ...facts['request.payload'], model: id },
+      });
+      return {
+        ...facts,
+        'request.claudeCode.shaped': shaped,
+        'request.claudeCode.modelKey': providerData.upstreamModelId,
+      };
+    },
+  })),
 });
 
-export const wireClaudeCodeRequest = defineRequestStage<
-  AccessFacts,
-  { readonly 'request.http': UpstreamHttpRequest; readonly 'provider.modelKey': string },
-  never,
-  ProviderPipelineServices
->({
-  name: 'wireClaudeCodeRequest',
-  provides: ['request.http', 'provider.modelKey'],
-  execute: async (facts, next) => {
-    const upstreamModelId = upstreamModelIdOf(facts);
-    const inbound = facts['request.inboundHeaders'];
-    const shapedHeaders = (() => {
-      const withoutBeta = inbound.filter(([name]) => name.toLowerCase() !== 'anthropic-beta');
-      const beta = facts['request.anthropicBeta'].filter(value => value.length > 0).join(',');
-      const withContentType: readonly HeaderEntry[] = withoutBeta.some(([name]) => name.toLowerCase() === 'content-type')
-        ? withoutBeta
-        : [...withoutBeta, ['content-type', 'application/json']];
-      return wrapSensitiveHeaderEntries([
-        ...withContentType,
-        ...(beta === '' ? [] : [['anthropic-beta', beta] as const]),
-        ['authorization', facts['claudeCode.accessToken']],
-      ]);
-    })();
-    const headers: readonly HeaderEntry[] = facts['claudeCode.shaped']
-      ? shapedHeaders
-      : [
-          ...Object.entries(pickClaudeCodeHeaders(upstreamModelId)),
-          ['authorization', facts['claudeCode.accessToken']],
-        ];
-    return await next({
-      'request.http': {
-        method: 'POST',
-        url: {
-          origin: ANTHROPIC_MESSAGES_ORIGIN,
-          pathname: ANTHROPIC_MESSAGES_PATH,
-          query: [['beta', 'true']],
-        },
-        headers,
-        body: {
-          kind: 'json',
-          value: { ...facts['request.payload'], model: upstreamModelId, stream: true },
-        },
-      },
-      'provider.modelKey': upstreamModelId,
+const shapePayload = (name: string, shape: (payload: MessagePayload, model: ProviderAnthropicInput['provider.model']) => MessagePayload) =>
+  defineStage<RoutedFacts, RoutedFacts, {}, {}, ProviderServices>({
+    name,
+    through: {
+      request: { needs: ['request.claudeCode.shaped', 'provider.model', 'request.payload'], consumes: [], provides: ['request.payload'] },
+      response: { needs: [], consumes: [], provides: [] },
+    },
+    execute: transform(() => ({
+      request: facts => facts['request.claudeCode.shaped']
+        ? facts
+        : { ...facts, 'request.payload': shape(facts['request.payload'], facts['provider.model']) },
+    })),
+  });
+
+const syntheticResponse = (status: number, body: object, headers: readonly HeaderEntry[], env: StageEnv<ProviderServices>): HttpResponseFacts => {
+  const now = env.clock();
+  return {
+    status,
+    statusText: '',
+    headers: [['content-type', 'application/json'], ...headers],
+    body: Bytes.fromUtf8(JSON.stringify(body)),
+    timing: { startedAt: now, headersAt: now },
+  };
+};
+const unavailable = (message: string, env: StageEnv<ProviderServices>): HttpResponseFacts =>
+  syntheticResponse(503, { error: { type: 'claude_code_upstream_unavailable', message } }, [], env);
+
+const authenticateAndDispatch = (upstreamId: string) => defineStage<RoutedFacts, HttpInput, HttpOutput, ProviderHttpOutput, ProviderServices>({
+  name: 'claude-code.authenticate-and-dispatch',
+  through: {
+    request: {
+      needs: ['request.claudeCode.shaped', 'request.claudeCode.modelKey', 'request.headers', 'request.anthropicBeta', 'request.payload'],
+      consumes: [],
+      provides: ['request.http'],
+    },
+    response: { needs: ['response.http'], consumes: [], provides: ['response.http', 'response.modelKey'] },
+  },
+  return: { provides: ['response.http', 'response.modelKey'] },
+  async execute(facts, next, env) {
+    const modelKey = facts['request.claudeCode.modelKey'];
+    const result = (response: HttpResponseFacts, child?: HttpOutput): ProviderHttpOutput => ({
+      ...child,
+      'response.http': response,
+      'response.modelKey': modelKey,
     });
+    const repo = getProviderRepo().upstreams;
+    const fresh = await repo.getById(upstreamId);
+    if (!fresh) throw new Error(`Claude Code upstream ${upstreamId} disappeared mid-request`);
+    const account = readClaudeCodeUpstreamState(fresh.state).accounts[0];
+    if (account.state !== 'active') return result(unavailable(`Claude Code account is ${account.state}: ${account.stateMessage}`, env));
+
+    const now = Date.now();
+    const reset = claudeCodeRateLimitedUntil(account.quotaSnapshot, now, modelKey);
+    if (reset !== null) {
+      const seconds = Math.max(0, Math.ceil((Date.parse(reset) - now) / 1000));
+      const error = { type: 'claude_code_rate_limited', message: `Claude Code upstream rate-limited until ${reset}`, retry_at: reset };
+      return result(syntheticResponse(429, { error }, [['retry-after', String(seconds)]], env));
+    }
+
+    const ensure = async (): Promise<EnsuredAccessToken | HttpResponseFacts> => {
+      try {
+        return await ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: env.services.fetcher(upstreamId) });
+      } catch (error) {
+        if (!(error instanceof ClaudeCodeOAuthSessionTerminatedError)) throw error;
+        return unavailable(`Claude Code refresh failed: ${error.upstreamMessage}`, env);
+      }
+    };
+    const access = await ensure();
+    if (!('entry' in access)) return result(access);
+
+    const headers = facts['request.claudeCode.shaped']
+      ? clientHeaders(facts).filter(([name]) => name.toLowerCase() !== 'authorization')
+      : Object.entries(pickClaudeCodeHeaders(modelKey));
+    const request = encodeHttpRequest({
+      method: 'POST',
+      url: ANTHROPIC_MESSAGES_URL,
+      headers,
+      body: { kind: 'json', value: { ...facts['request.payload'], model: modelKey, stream: true } },
+    });
+    const dispatch = (token: EnsuredAccessToken) => next({
+      ...facts,
+      'request.http': { ...request, headers: [...request.headers, ['authorization', secret(`Bearer ${token.entry.token}`)]] },
+    });
+    const first = await dispatch(access);
+    const response = first['response.http'];
+    if (response.status !== 401 || access.freshlyMinted) return result(response, first);
+    if (isManagedStream(response.body)) await response.body.close();
+    await invalidateClaudeCodeAccessToken({ upstreamId, repo });
+    const refreshed = await ensure();
+    if (!('entry' in refreshed)) return result(refreshed, first);
+    const retried = await dispatch(refreshed);
+    return result(retried['response.http'], retried);
   },
 });
 
-export const createClaudeCodePipelines = (record: UpstreamRecord): ProviderPipelines => ({
-  anthropicMessages: pipeline<MessagesInput>('claude-code.anthropic-messages')
-    .use(detectClaudeCodeShape)
-    .use(backfillRequiredFields)
-    .use(synthesizeMetadataUserId(record))
-    .use(hoistUserSystemToMessages)
-    .use(injectBillingBlock)
-    .use(injectIdentityBlock)
-    .use(injectDefaultTemplate)
-    .use(authenticateClaudeCode(record))
-    .use(wireClaudeCodeRequest)
-    .end(httpTerminal(record.id)),
+const observeResponse = (upstreamId: string) => defineStage<
+  {}, {}, ProviderHttpOutput, ProviderHttpOutput & ObservationFacts, ProviderServices
+>({
+  name: 'claude-code.observe-response',
+  through: {
+    request: { needs: [], consumes: [], provides: [] },
+    response: {
+      needs: ['response.http', 'response.modelKey'],
+      consumes: [],
+      provides: ['response.http', 'response.claudeCode.quota', 'response.claudeCode.terminalSentinel'],
+    },
+  },
+  async execute(facts, next, env) {
+    const back = await next(facts);
+    const http = back['response.http'];
+    const quota = observeQuota(upstreamId, back['response.modelKey'], http.status, plainHeaders(http.headers), env);
+    const terminal = observeTerminalSentinel(upstreamId, http, env);
+    return {
+      ...back,
+      'response.http': terminal.response,
+      'response.claudeCode.quota': quota,
+      'response.claudeCode.terminalSentinel': terminal.observation,
+    };
+  },
 });
+
+export const createClaudeCodePipelines = (upstreamId: string) => ({
+  anthropicMessages: compose<ProviderAnthropicInput, MessagesOutput, ProviderServices>('claude-code.messages', {
+    stages: [
+      identifyRequest,
+      shapePayload('claude-code.backfill-required-fields', backfillRequiredFields),
+      // Derive session identity from the original first user turn before hoisting system text.
+      shapePayload('claude-code.synthesize-metadata-user-id', payload => synthesizeMetadataUserId(payload, upstreamId)),
+      shapePayload('claude-code.hoist-user-system', hoistUserSystemToMessages),
+      shapePayload('claude-code.inject-billing-block', injectBillingBlock),
+      shapePayload('claude-code.inject-identity-block', injectIdentityBlock),
+      shapePayload('claude-code.inject-default-template', injectDefaultTemplate),
+      parseMessagesStage(upstreamId),
+      observeResponse(upstreamId),
+      authenticateAndDispatch(upstreamId),
+    ],
+    ending: httpTerminal(upstreamId),
+  }),
+}) satisfies ProviderPipelines;

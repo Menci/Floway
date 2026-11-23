@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { copilotOpenAIChatCompletionsInitiator } from '../../../src/stages/openai-chat-completions/set-initiator-header.ts';
+import { openAIChatCompletionsStages } from '../../../src/stages/openai-chat-completions/index.ts';
+import { inspectRequestStage } from '../../pipeline-fixture.ts';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -18,7 +19,7 @@ test('OpenAI Chat Completions initiator is agent when the last message is a tool
     ],
   };
 
-  assertEquals(copilotOpenAIChatCompletionsInitiator(payload), 'agent');
+  assertEquals((await inspectRequestStage(openAIChatCompletionsStages, 'set-initiator-header', payload)).headers.get('x-initiator'), 'agent');
 });
 
 test('OpenAI Chat Completions initiator follows the final user role for a lifted-image-shaped message', async () => {
@@ -36,5 +37,5 @@ test('OpenAI Chat Completions initiator follows the final user role for a lifted
     ],
   };
 
-  assertEquals(copilotOpenAIChatCompletionsInitiator(payload), 'user');
+  assertEquals((await inspectRequestStage(openAIChatCompletionsStages, 'set-initiator-header', payload)).headers.get('x-initiator'), 'user');
 });

@@ -1,32 +1,26 @@
-import type { OpenAIResponsesStageFacts, OpenAIResponsesStageOutcome } from './facts.ts';
-import type { ChatPipelineServices } from '../../pipeline/index.ts';
+import type { RouteCandidate } from '../../../pipeline/services.ts';
 import { defineStage } from '@floway-dev/pipeline';
-import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
-import { hasEnabledFlag } from '@floway-dev/provider';
+import type { CanonicalOpenAIResponsesInputItem, CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
-// Role flags apply to the final native wire only, in the fixed order
-// system-to-developer, developer-to-system, then mid-conversation system-to-user.
-export const applyRoleCompatibility = defineStage<
-  OpenAIResponsesStageFacts,
-  Pick<OpenAIResponsesStageFacts, 'request.payload'>,
-  OpenAIResponsesStageOutcome,
-  OpenAIResponsesStageOutcome,
-  never,
-  ChatPipelineServices
->({
+interface Request {
+  readonly 'request.payload': CanonicalOpenAIResponsesPayload;
+  readonly 'route.candidate': RouteCandidate;
+}
+
+export const applyRoleCompatibility = defineStage<Request, Request, object, object>({
   name: 'applyRoleCompatibility',
-  provides: ['request.payload'],
+  through: {
+    request: { needs: ['request.payload', 'route.candidate'], consumes: [], provides: ['request.payload'] },
+    response: { needs: [], consumes: [], provides: [] },
+  },
   execute: async (facts, next) => {
-    if (facts['route.targetApi'] !== 'openaiResponses') return await next({ 'request.payload': facts['request.payload'] });
-    const model = facts['route.candidate'].providerModel;
-    const rewriteSystemToDeveloper = hasEnabledFlag(model, 'rewrite-system-to-developer');
-    const rewriteDeveloperToSystem = hasEnabledFlag(model, 'rewrite-developer-to-system');
-    const rewriteMidConvSystemToUser = hasEnabledFlag(model, 'rewrite-mid-conv-system-to-user');
-    if (!rewriteSystemToDeveloper && !rewriteDeveloperToSystem && !rewriteMidConvSystemToUser) {
-      return await next({ 'request.payload': facts['request.payload'] });
-    }
-
     const payload = facts['request.payload'];
+    const flags = facts['route.candidate'].providerModel.enabledFlags;
+    const rewriteSystemToDeveloper = flags.includes('rewrite-system-to-developer');
+    const rewriteDeveloperToSystem = flags.includes('rewrite-developer-to-system');
+    const rewriteMidConvSystemToUser = flags.includes('rewrite-mid-conv-system-to-user');
+    if (!rewriteSystemToDeveloper && !rewriteDeveloperToSystem && !rewriteMidConvSystemToUser) return await next(facts);
+
     let crossedLeadingSystemRun = false;
     const input = payload.input.map(item => {
       let mapped: CanonicalOpenAIResponsesInputItem = item;
@@ -43,6 +37,6 @@ export const applyRoleCompatibility = defineStage<
       }
       return mapped;
     });
-    return await next({ 'request.payload': { ...payload, input } });
+    return await next({ ...facts, 'request.payload': { ...payload, input } });
   },
 });

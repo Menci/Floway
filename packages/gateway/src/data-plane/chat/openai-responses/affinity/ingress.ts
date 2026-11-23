@@ -1,15 +1,15 @@
+import type { RouteCandidate } from '../../../pipeline/services.ts';
+import { type AffinityCodec, type AffinityIdentity, affinityIdentityOf, type DecodedAffinityBlob } from '../../shared/affinity/carrier.ts';
 import {
-  defineRouteAffinityRequest,
-  projectOptionalRouteAffinityBlob,
-  projectRequiredRouteAffinityBlob,
-  routeCandidateSatisfiesAffinityIdentity,
+  candidateSatisfiesAffinityIdentity,
+  isIncompatibleAffinityProjection,
   type OptionalAffinityBlobProjection,
-  type RouteAffinityRequestAnalysis,
-} from '../../pipeline/index.ts';
-import type { AffinityCodec, AffinityIdentity, DecodedAffinityBlob } from '../../shared/affinity/index.ts';
-import { isOpenAIResponsesCompactShimItem } from '../stages/compact-shim.ts';
+  projectOptionalAffinityBlob,
+  projectRequiredAffinityBlob,
+  uniqueRequiredAffinityTargets,
+} from '../../shared/affinity/selection.ts';
+import { isOpenAIResponsesCompactShimItem } from '../compact-payload.ts';
 import type { CanonicalOpenAIResponsesPayload, CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
-import type { RouteCandidate } from '@floway-dev/provider';
 
 interface OpenAIResponsesBlobLocation {
   readonly itemIndex: number;
@@ -24,12 +24,13 @@ interface OpenAIResponsesBlobAnalysis extends OpenAIResponsesBlobLocation {
 
 interface OpenAIResponsesItemAnalysis {
   readonly itemIndex: number;
+  readonly type: CanonicalOpenAIResponsesInputItem['type'];
   readonly synthetic: boolean;
   readonly blobs: readonly OpenAIResponsesBlobAnalysis[];
   readonly inheritedRequiredTarget?: AffinityIdentity;
 }
 
-interface OpenAIResponsesRequestAnalysis {
+export interface OpenAIResponsesRequestAnalysis {
   readonly requiredTargets: readonly AffinityIdentity[];
   readonly items: readonly OpenAIResponsesItemAnalysis[];
 }
@@ -56,7 +57,7 @@ const blobRequiresOriginalTarget = (item: CanonicalOpenAIResponsesInputItem, dec
 
 const opaqueBlobLocations = async (
   items: readonly CanonicalOpenAIResponsesInputItem[],
-  codec: AffinityCodec,
+  codec: Pick<AffinityCodec, 'unwrap'>,
 ): Promise<OpenAIResponsesBlobLocation[]> => {
   const locations: OpenAIResponsesBlobLocation[] = [];
   for (const [itemIndex, item] of items.entries()) {
@@ -106,10 +107,7 @@ const analyzeOpenAIResponsesRequest = (
     const blobs = itemLocations.map(location => {
       const required = blobRequiresOriginalTarget(item, location.decoded);
       if (location.decoded.kind === 'owned') {
-        latestOwnedTarget = {
-          ...location.decoded.affinity,
-          opaqueBlobCompatibilityIdentity: location.decoded.opaqueBlobCompatibilityIdentity,
-        };
+        latestOwnedTarget = affinityIdentityOf(location.decoded);
         if (required) requiredTargets.push(latestOwnedTarget);
       }
       return { ...location, required };
@@ -123,13 +121,14 @@ const analyzeOpenAIResponsesRequest = (
 
     itemAnalyses.push({
       itemIndex,
+      type: item.type,
       synthetic: blobs.some(blob => blob.decoded.kind === 'owned' && blob.decoded.syntheticItem === true),
       blobs,
       ...(inheritedRequiredTarget !== undefined ? { inheritedRequiredTarget } : {}),
     });
   }
 
-  return { requiredTargets, items: itemAnalyses };
+  return { requiredTargets: uniqueRequiredAffinityTargets(requiredTargets), items: itemAnalyses };
 };
 
 const materializeOpenAIResponsesPayload = (
@@ -169,26 +168,26 @@ const materializeOpenAIResponsesPayload = (
   return { ...payload, input };
 };
 
-const evaluateOpenAIResponsesCandidate = (
-  payload: CanonicalOpenAIResponsesPayload,
+const planOpenAIResponsesCandidate = (
   analysis: OpenAIResponsesRequestAnalysis,
   candidate: RouteCandidate,
 ) => {
   const unsatisfiedTargets: AffinityIdentity[] = [];
   const projectionsByItem = new Map<number, readonly OpenAIResponsesBlobCandidateProjection[] | null>();
   let degrades = false;
+  const { upstreamId, modelId } = candidate;
 
   for (const item of analysis.items) {
     if (
       item.inheritedRequiredTarget !== undefined
-      && !routeCandidateSatisfiesAffinityIdentity(candidate, item.inheritedRequiredTarget)
+      && !candidateSatisfiesAffinityIdentity(candidate, item.inheritedRequiredTarget)
     ) unsatisfiedTargets.push(item.inheritedRequiredTarget);
 
     const projections: OpenAIResponsesBlobCandidateProjection[] = [];
     for (const blob of item.blobs) {
       const projection = blob.required
-        ? projectRequiredRouteAffinityBlob(blob.decoded, candidate)
-        : projectOptionalRouteAffinityBlob(blob.decoded, candidate);
+        ? projectRequiredAffinityBlob(blob.decoded, candidate)
+        : projectOptionalAffinityBlob(blob.decoded, candidate);
       if (projection.kind === 'reject') {
         unsatisfiedTargets.push(projection.requiredTarget);
         continue;
@@ -196,7 +195,9 @@ const evaluateOpenAIResponsesCandidate = (
       if (!item.synthetic && projection.kind === 'remove') degrades ||= projection.degrades;
       projections.push({ location: blob, projection });
     }
-    if (item.synthetic) {
+    const dropsReasoning = item.type === 'reasoning' && projections.some(({ projection }) => isIncompatibleAffinityProjection(projection));
+    if (item.synthetic || dropsReasoning) {
+      degrades ||= !item.synthetic;
       projectionsByItem.set(item.itemIndex, null);
       continue;
     }
@@ -211,24 +212,34 @@ const evaluateOpenAIResponsesCandidate = (
       if (item.inheritedRequiredTarget !== undefined) {
         const target = item.inheritedRequiredTarget;
         if (
-          candidate.upstreamId !== target.upstreamId
-          || candidate.modelId !== target.modelId
+          upstreamId !== target.upstreamId
+          || modelId !== target.modelId
         ) return false;
       }
       return (projectionsByItem.get(item.itemIndex) ?? []).every(projection => projection.projection.preferred);
     }),
-    materialize: () => materializeOpenAIResponsesPayload(payload, projectionsByItem),
+    projectionsByItem,
   };
+};
+
+export const scoreOpenAIResponsesCandidate = (analysis: OpenAIResponsesRequestAnalysis, candidate: RouteCandidate) => {
+  const plan = planOpenAIResponsesCandidate(analysis, candidate);
+  return plan.kind === 'rejected' ? plan : { kind: plan.kind, degrades: plan.degrades, preferred: plan.preferred };
+};
+
+export const evaluateOpenAIResponsesCandidate = (
+  analysis: OpenAIResponsesRequestAnalysis,
+  candidate: RouteCandidate,
+  payload: CanonicalOpenAIResponsesPayload,
+) => {
+  const plan = planOpenAIResponsesCandidate(analysis, candidate);
+  if (plan.kind === 'rejected') return plan;
+  const { projectionsByItem, ...score } = plan;
+  return { ...score, payload: materializeOpenAIResponsesPayload(payload, projectionsByItem) };
 };
 
 export const analyzeOpenAIResponsesAffinity = async (
   payload: CanonicalOpenAIResponsesPayload,
-  codec: AffinityCodec,
-): Promise<RouteAffinityRequestAnalysis<CanonicalOpenAIResponsesPayload>> => {
-  const locations = await opaqueBlobLocations(payload.input, codec);
-  const analysis = analyzeOpenAIResponsesRequest(payload.input, locations);
-  return defineRouteAffinityRequest(
-    analysis.requiredTargets,
-    candidate => evaluateOpenAIResponsesCandidate(payload, analysis, candidate),
-  );
-};
+  codec: Pick<AffinityCodec, 'unwrap'>,
+): Promise<OpenAIResponsesRequestAnalysis> =>
+  analyzeOpenAIResponsesRequest(payload.input, await opaqueBlobLocations(payload.input, codec));

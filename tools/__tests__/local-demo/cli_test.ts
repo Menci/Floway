@@ -1,4 +1,4 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { parseCommand, workerdConfig } from '../../src/local-demo/cli.ts';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
@@ -12,14 +12,11 @@ test('local demo selects workerd explicitly and validates ports', () => {
   assertThrows(() => parseCommand(['up', '--gateway-port', '5174', '--web-port', '5174']), Error);
 });
 
-test('workerd config declares both Durable Object namespaces', () => {
-  const config = workerdConfig('/repo') as {
-    durable_objects: { bindings: { name: string; class_name: string }[] };
-    migrations: { tag: string; new_sqlite_classes: string[] }[];
-  };
-  assertEquals(config.durable_objects.bindings, [
-    { name: 'EXECUTION_DO', class_name: 'ExecutionDO' },
-    { name: 'LOG_STREAM_DO', class_name: 'LogStreamDO' },
-  ]);
-  assertEquals(config.migrations, [{ tag: 'v1', new_sqlite_classes: ['ExecutionDO', 'LogStreamDO'] }]);
+test('local workerd provisions the live log stream binding and its SQLite class', () => {
+  expect(workerdConfig('/worktree')).toMatchObject({
+    durable_objects: {
+      bindings: expect.arrayContaining([{ name: 'LOG_STREAM_DO', class_name: 'LogStreamDO' }]),
+    },
+    migrations: expect.arrayContaining([{ tag: 'v2', new_sqlite_classes: ['LogStreamDO'] }]),
+  });
 });

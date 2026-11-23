@@ -17,10 +17,8 @@ import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-m
  * and strip both sub-fields, keeping `{ type: 'ephemeral' }` so prompt
  * caching still primes on slots that do honour the marker.
  *
- * The top-level `cache_control` field is handled by
- * The preceding top-level cache-control stage either ports it onto the last
- * cacheable block (where this stage cleans it) or
- * deletes it when no cacheable block exists.
+ * The preceding stage ports top-level `cache_control` onto the last cacheable
+ * block so this stage can clean it alongside the other markers.
  *
  * Custom providers that speak Anthropic Messages directly may accept these
  * betas natively; this stage is Copilot-only.

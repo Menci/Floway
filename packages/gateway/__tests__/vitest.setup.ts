@@ -35,7 +35,7 @@ initExecutionCellNamespace(new InProcessExecutionCellNamespace(handleExecutionRe
 // implementations.
 const noopStore: DumpStore = {
   createArtifactKey(keyId, startedAt, recordId) { return `dumps/v2/${keyId}/${startedAt}/${recordId}.ndjson.gz`; },
-  async stageAndPutArtifact(): Promise<void> { /* noop */ },
+  async stageAndPutArtifact(_keyId, _recordId, _artifactKey, stream) { await stream.pipeTo(new WritableStream()); },
   async commitRecord(): Promise<void> { /* noop */ },
   async list(): Promise<DumpMetadata[]> { return []; },
   async getMeta(_keyId: string, _id: DumpRecordId): Promise<DumpMetadata | null> { return null; },

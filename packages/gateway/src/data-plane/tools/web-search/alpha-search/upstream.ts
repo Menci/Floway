@@ -1,24 +1,20 @@
-import type { GatewayRequestDirectory } from '../../../pipeline/services.ts';
+import type { GatewayProviders, GatewayRouteFacts } from '../../../pipeline/services.ts';
 import type { WebSearchConfig } from '../types.ts';
-import type { RouteCandidate } from '@floway-dev/provider';
-
-export type AlphaSearchDispatcher = (body: Record<string, unknown>, signal: AbortSignal | undefined, headers: Headers) => Promise<Response>;
-
-export class AlphaSearchModelNotFoundError extends Error {
-  constructor() {
-    super('Search model not found.');
-    this.name = 'AlphaSearchModelNotFoundError';
-  }
-}
 
 export const resolveAlphaSearchRouteCandidate = async (
-  directory: GatewayRequestDirectory,
+  providers: GatewayProviders,
+  facts: GatewayRouteFacts,
   config: Pick<WebSearchConfig['passthroughOpenAiSearch'], 'upstreamId' | 'model'>,
-): Promise<RouteCandidate> => {
-  const { candidates } = await directory.enumerateCandidates(config.model, 'chat');
+) => {
+  const upstreamIds = facts['request.route.upstreamIds'];
+  if (upstreamIds !== null && !upstreamIds.includes(config.upstreamId)) return undefined;
+  const { candidates } = await providers.enumerate({
+    ...facts,
+    'request.route.upstreamIds': [config.upstreamId],
+    'request.route.randomizeUpstreams': false,
+  }, config.model, 'chat');
   const candidate = candidates.find(value => value.upstreamId === config.upstreamId);
-  if (candidate === undefined) throw new AlphaSearchModelNotFoundError();
-  if (candidate.kind !== 'chatgpt' && candidate.kind !== 'custom') {
+  if (candidate !== undefined && providers.resolve(candidate.upstreamId).pipelines.alphaSearch === undefined) {
     throw new Error('Selected upstream does not support OpenAI search passthrough');
   }
   return candidate;

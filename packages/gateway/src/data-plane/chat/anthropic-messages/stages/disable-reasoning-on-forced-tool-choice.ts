@@ -1,32 +1,29 @@
-import type { AnthropicMessagesRequestFacts } from './types.ts';
-import type { ChatPipelineServices } from '../../pipeline/index.ts';
-import { defineRequestStage } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { hasEnabledFlag } from '@floway-dev/provider';
+import type { AnthropicMessagesCandidateRequest } from './facts.ts';
+import { defineStage, transform } from '@floway-dev/pipeline';
 
-const disableReasoning = (payload: AnthropicMessagesPayload): AnthropicMessagesPayload => {
-  const { output_config, ...rest } = payload;
-  const next: AnthropicMessagesPayload = { ...rest, thinking: { type: 'disabled' } };
-  if (output_config !== undefined) {
-    const { effort: _effort, ...remaining } = output_config;
-    if (Object.keys(remaining).length > 0) next.output_config = remaining;
-  }
-  return next;
-};
-
-export const disableReasoningOnForcedToolChoice = defineRequestStage<
-  AnthropicMessagesRequestFacts,
-  Pick<AnthropicMessagesRequestFacts, 'request.payload'>,
-  never,
-  ChatPipelineServices
->({
+export const disableReasoningOnForcedToolChoice = defineStage<AnthropicMessagesCandidateRequest, AnthropicMessagesCandidateRequest, object, object>({
   name: 'disableReasoningOnForcedToolChoice',
-  provides: ['request.payload'],
-  execute: async (facts, next) => {
-    const payload = facts['request.payload'];
-    const choice = payload.tool_choice?.type;
-    if (!hasEnabledFlag(facts['route.candidate'].providerModel, 'disable-reasoning-on-forced-tool-choice')
-      || (choice !== 'tool' && choice !== 'any')) return await next({ 'request.payload': payload });
-    return await next({ 'request.payload': disableReasoning(payload) });
+  through: {
+    request: { needs: ['request.anthropicMessages', 'route.candidate'], consumes: [], provides: ['request.anthropicMessages'] },
+    response: { needs: [], consumes: [], provides: [] },
   },
+  execute: transform(() => ({
+    request: facts => {
+      const payload = facts['request.anthropicMessages'];
+      const choice = payload.tool_choice?.type;
+      if ((choice !== 'tool' && choice !== 'any') || !facts['route.candidate'].providerModel.enabledFlags.includes('disable-reasoning-on-forced-tool-choice')) return facts;
+      const { output_config: outputConfig, ...rest } = payload;
+      // Forced tools can still use structured output. Only thinking and effort conflict.
+      // https://platform.claude.com/docs/en/agents-and-tools/tool-use/implement-tool-use
+      const { effort: _effort, ...remaining } = outputConfig ?? {};
+      return {
+        ...facts,
+        'request.anthropicMessages': {
+          ...rest,
+          thinking: { type: 'disabled' },
+          ...(Object.keys(remaining).length > 0 ? { output_config: remaining } : {}),
+        },
+      };
+    },
+  })),
 });

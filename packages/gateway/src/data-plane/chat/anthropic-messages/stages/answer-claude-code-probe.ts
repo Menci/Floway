@@ -1,44 +1,37 @@
-import type { AnthropicMessagesPreparedFacts, AnthropicMessagesGenerateOutcome } from './types.ts';
-import { routeCandidateModelIdentity } from '../../../pipeline/failover.ts';
-import type { ChatPipelineServices } from '../../pipeline/index.ts';
+import type { AnthropicMessagesFrame, AnthropicMessagesRequest } from './facts.ts';
+import { answerKeys, gatewayAnswer } from '../../../pipeline/answer.ts';
+import type { HttpInput } from '../../../pipeline/edge-http.ts';
+import { header } from '../../../pipeline/non-chat.ts';
+import type { ChatBodyOutput } from '../../shared/route-body.ts';
 import { defineStage } from '@floway-dev/pipeline';
-import {
-  createAnthropicMessagesUsage,
-  generateAnthropicId,
-  toAnthropicMessagesUsageDelta,
-  type AnthropicMessagesPayload,
-  type AnthropicMessagesStreamEventEx,
-} from '@floway-dev/protocols/anthropic-messages';
-import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { createAnthropicMessagesUsage, generateAnthropicId, toAnthropicMessagesUsageDelta } from '@floway-dev/protocols/anthropic-messages';
+import { doneFrame, eventFrame } from '@floway-dev/protocols/common';
 
+// Claude Code 2.1.226 model validation uses "Hi", and credential verification
+// uses "test". The quota preflight reads live rate-limit headers. Probe spellings
+// vary by build: https://github.com/BerriAI/litellm/issues/35061
 const CLAUDE_CODE_USER_AGENT = /^claude-cli\/\d+\.\d+\.\d+/i;
 const PROBE_PROMPTS: ReadonlySet<string> = new Set(['Hi', 'test']);
 
-const soleUserPrompt = (payload: AnthropicMessagesPayload): string | null => {
-  if (payload.messages.length !== 1) return null;
-  const message = payload.messages[0]!;
-  if (message.role !== 'user') return null;
-  if (typeof message.content === 'string') return message.content;
-  if (message.content.length !== 1) return null;
-  const block = message.content[0]!;
-  return block.type === 'text' ? block.text : null;
+type Request = AnthropicMessagesRequest & HttpInput;
+type Answer = ChatBodyOutput<'anthropicMessages'>;
+
+const isClaudeCodeProbe = (facts: Request): boolean => {
+  const { max_tokens, tools, messages } = facts['request.anthropicMessages'];
+  if (max_tokens !== 1 || tools !== undefined || messages.length !== 1) return false;
+  const userAgent = header(facts['request.http'].headers, 'user-agent');
+  if (userAgent == null || !CLAUDE_CODE_USER_AGENT.test(userAgent)) return false;
+  const [message] = messages;
+  if (message.role !== 'user') return false;
+  const { content } = message;
+  if (typeof content === 'string') return PROBE_PROMPTS.has(content);
+  const [block] = content;
+  return content.length === 1 && block.type === 'text' && PROBE_PROMPTS.has(block.text);
 };
 
-const userAgentOf = (facts: Pick<AnthropicMessagesPreparedFacts, 'request.inboundHeaders'>): string | undefined => {
-  const entry = facts['request.inboundHeaders'].find(([name]) => name.toLowerCase() === 'user-agent');
-  return entry?.[1] as string | undefined;
-};
-
-export const isClaudeCodeProbe = (facts: Pick<AnthropicMessagesPreparedFacts, 'request.payload' | 'request.inboundHeaders'>): boolean => {
-  const payload = facts['request.payload'];
-  if (payload.max_tokens !== 1 || payload.tools !== undefined) return false;
-  const userAgent = userAgentOf(facts);
-  if (userAgent === undefined || !CLAUDE_CODE_USER_AGENT.test(userAgent)) return false;
-  const prompt = soleUserPrompt(payload);
-  return prompt !== null && PROBE_PROMPTS.has(prompt);
-};
-
-const probeFrames = async function* (model: string): AsyncGenerator<ProtocolFrame<AnthropicMessagesStreamEventEx>> {
+// Claude Code's validation path reads the usage counters unconditionally.
+const probeFrames = async function* (model: string): AsyncGenerator<AnthropicMessagesFrame> {
+  const usage = createAnthropicMessagesUsage(0, 0);
   yield eventFrame({
     type: 'message_start',
     message: {
@@ -52,48 +45,31 @@ const probeFrames = async function* (model: string): AsyncGenerator<ProtocolFram
       container: null,
       diagnostics: null,
       stop_sequence: null,
-      usage: createAnthropicMessagesUsage(0, 0),
+      usage,
     },
   });
-  yield eventFrame({
-    type: 'message_delta',
-    delta: { container: null, stop_reason: 'max_tokens', stop_details: null, stop_sequence: null },
-    usage: toAnthropicMessagesUsageDelta(createAnthropicMessagesUsage(0, 0)),
-  });
+  yield eventFrame({ type: 'message_delta', delta: { container: null, stop_reason: 'max_tokens', stop_details: null, stop_sequence: null }, usage: toAnthropicMessagesUsageDelta(usage) });
   yield eventFrame({ type: 'message_stop' });
   yield doneFrame();
 };
 
-export const answerClaudeCodeProbe = defineStage<
-  AnthropicMessagesPreparedFacts,
-  Pick<AnthropicMessagesPreparedFacts, 'web-search.state'>,
-  AnthropicMessagesGenerateOutcome,
-  AnthropicMessagesGenerateOutcome,
-  never,
-  ChatPipelineServices
->({
+export const answerClaudeCodeProbe = defineStage<Request, Request, Answer, Answer>({
   name: 'answerClaudeCodeProbe',
+  through: {
+    request: { needs: ['request.anthropicMessages', 'request.http'], consumes: [], provides: [] },
+    response: { needs: [], consumes: [], provides: [] },
+  },
+  return: { provides: [...answerKeys, 'response.anthropicMessages'] },
   execute: async (facts, next, env) => {
-    if (!isClaudeCodeProbe(facts)) return await next({ 'web-search.state': facts['web-search.state'] });
-    const candidate = facts['route.candidate'];
-    const modelIdentity = routeCandidateModelIdentity(candidate, candidate.providerModel.id);
-    const usageId = env.usageLedger.register({ modelIdentity });
-    env.usageLedger.updateBillableUsage(usageId, {
-      input: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      cacheWrite1h: 0,
-      output: 0,
-    });
-    env.affinity.select(candidate);
+    if (!isClaudeCodeProbe(facts)) return await next(facts);
+    const now = env.clock();
+    const http = { status: 200, statusText: '', headers: [], body: null, timing: { startedAt: now, headersAt: now } };
     return {
-      type: 'events',
-      events: env.createStream({
-        label: 'anthropic-messages.probe.events',
-        iterate: () => probeFrames(facts['request.payload'].model),
+      ...gatewayAnswer(env, http),
+      'response.anthropicMessages': env.createStream({
+        label: 'Claude Code probe',
+        iterate: () => probeFrames(facts['request.anthropicMessages'].model),
       }),
-      modelIdentity,
-      usageId,
     };
   },
 });

@@ -1,20 +1,25 @@
 import { expect, test } from 'vitest';
 
-import { analyzeGeminiGenerateContentAffinity } from '../../../../../src/data-plane/chat/gemini-generate-content/affinity/ingress.ts';
+import { decodeGeminiGenerateContentAffinity, evaluateGeminiGenerateContentAffinity } from '../../../../../src/data-plane/chat/gemini-generate-content/affinity/analysis.ts';
 import { AffinityCodec, type AffinityIdentity } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
-import { stubRouteCandidate } from '../../../../test-utils/chat-pipeline.ts';
-import { acceptedAffinityEvaluation } from '../../shared/affinity/helpers.ts';
-import type { RouteCandidate } from '@floway-dev/provider';
+import type { ModelCandidate } from '@floway-dev/provider';
+import { stubModelCandidate } from '@floway-dev/test-utils';
 
 const codec = new AffinityCodec('22'.repeat(32));
 
-const candidate = (upstream: string): RouteCandidate => stubRouteCandidate({ upstreamId: upstream, modelId: 'model' });
+const candidate = (upstream: string): ModelCandidate => {
+  const base = stubModelCandidate();
+  return stubModelCandidate({
+    provider: { ...base.provider, upstreamId: upstream },
+    model: { id: 'model' },
+  });
+};
 
-const targetFor = (value: RouteCandidate): AffinityIdentity => ({
-  upstreamId: value.upstreamId,
-  modelId: value.modelId,
+const targetFor = (value: ModelCandidate): AffinityIdentity => ({
+  upstreamId: value.provider.upstreamId,
+  modelId: value.model.id,
   ...(value.rules !== undefined ? { rules: value.rules } : {}),
-  opaqueBlobCompatibilityIdentity: { upstreamId: value.upstreamId, key: value.modelId },
+  opaqueBlobCompatibilityIdentity: { upstreamId: value.provider.upstreamId, key: value.model.id },
 });
 
 const candidateA = candidate('upstream-a');
@@ -22,7 +27,8 @@ const candidateB = candidate('upstream-b');
 
 test('removes originless affinity by protocol shape and preserves visible content and foreign signatures', async () => {
   const synthetic = await codec.wrap(undefined, targetFor(candidateA), 'gemini-generate-content.part.thoughtSignature');
-  const prepared = await analyzeGeminiGenerateContentAffinity({
+  const payload = {
+    model: 'model',
     contents: [{
       role: 'model',
       parts: [
@@ -32,9 +38,10 @@ test('removes originless affinity by protocol shape and preserves visible conten
         { text: 'foreign', thoughtSignature: 'not-floway' },
       ],
     }],
-  }, codec);
+  };
+  const prepared = await decodeGeminiGenerateContentAffinity(payload, codec);
 
-  expect(acceptedAffinityEvaluation(prepared, candidateA).materialize().contents?.[0].parts).toEqual([
+  expect(evaluateGeminiGenerateContentAffinity(prepared, candidateA, payload).payload.contents?.[0].parts).toEqual([
     { text: 'answer' },
     { text: 'synthetic on content' },
     { text: 'foreign', thoughtSignature: 'not-floway' },
@@ -46,9 +53,46 @@ test.each([
   { thought: true },
 ])('removes metadata-only remnants after stripping an incompatible owned signature', async metadata => {
   const owned = await codec.wrap('natural', targetFor(candidateA), 'gemini-generate-content.part.thoughtSignature');
-  const prepared = await analyzeGeminiGenerateContentAffinity({
+  const payload = {
+    model: 'model',
     contents: [{ role: 'model', parts: [{ ...metadata, thoughtSignature: owned }] }],
-  }, codec);
+  };
+  const prepared = await decodeGeminiGenerateContentAffinity(payload, codec);
 
-  expect(acceptedAffinityEvaluation(prepared, candidateB).materialize().contents).toEqual([]);
+  expect(evaluateGeminiGenerateContentAffinity(prepared, candidateB, payload).payload.contents).toEqual([]);
+});
+
+test('drops incompatible thought parts and preserves ordinary text and tool calls', async () => {
+  const marker = await codec.wrap(undefined, targetFor(candidateA), 'gemini-generate-content.part.thoughtSignature');
+  const native = await codec.wrap('native', targetFor(candidateA), 'gemini-generate-content.part.thoughtSignature');
+  const answer = { text: 'answer' };
+  const tool = { functionCall: { name: 'lookup', args: {} } };
+  const foreign = { text: 'foreign thought', thought: true, thoughtSignature: 'not-floway' };
+  const payload = {
+    model: 'model',
+    contents: [{
+      role: 'model',
+      parts: [
+        { ...answer, thoughtSignature: marker },
+        { text: 'reasoning with no separate signature', thought: true },
+        { text: 'reasoning with a signature', thought: true, thoughtSignature: native },
+        foreign,
+        { ...tool, thoughtSignature: native },
+      ],
+    }],
+  };
+  const prepared = await decodeGeminiGenerateContentAffinity(payload, codec);
+
+  const compatible = evaluateGeminiGenerateContentAffinity(prepared, candidateA, payload);
+  const incompatible = evaluateGeminiGenerateContentAffinity(prepared, candidateB, payload);
+  expect(compatible.degrades).toBe(false);
+  expect(compatible.payload.contents?.[0].parts).toEqual([
+    answer,
+    { text: 'reasoning with no separate signature', thought: true },
+    { text: 'reasoning with a signature', thought: true, thoughtSignature: 'native' },
+    foreign,
+    { ...tool, thoughtSignature: 'native' },
+  ]);
+  expect(incompatible.degrades).toBe(true);
+  expect(incompatible.payload.contents?.[0].parts).toEqual([answer, foreign, tool]);
 });

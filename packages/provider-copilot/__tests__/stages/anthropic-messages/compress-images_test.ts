@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { compressCopilotAnthropicMessagesImages } from '../../../src/stages/anthropic-messages/compress-images.ts';
+import { anthropicMessagesStages } from '../../../src/stages/anthropic-messages/index.ts';
+import { inspectRequestStage } from '../../pipeline-fixture.ts';
 import { type ImageDimensions, type ImageProcessor, initImageProcessor } from '@floway-dev/platform';
 import type { AnthropicMessagesImageBlock, AnthropicMessagesPayload, AnthropicMessagesToolResultBlock } from '@floway-dev/protocols/anthropic-messages';
 import { assert, assertEquals } from '@floway-dev/test-utils';
@@ -47,7 +48,7 @@ test('compresses an image nested inside tool_result content', async () => {
       untouchedMessage,
     ],
   };
-  const rewrittenPayload = await compressCopilotAnthropicMessagesImages(payload, { id: 'claude-test' });
+  const rewrittenPayload = (await inspectRequestStage(anthropicMessagesStages, 'compress-images', payload)).payload;
 
   const rewrittenContent = rewrittenPayload.messages[0].content;
   if (!Array.isArray(rewrittenContent)) throw new Error('expected rewritten user content');
@@ -96,7 +97,7 @@ const capTargetFor = async (upstreamModelId: string, source: ImageDimensions): P
       },
     ],
   };
-  await compressCopilotAnthropicMessagesImages(payload, { id: upstreamModelId });
+  await inspectRequestStage(anthropicMessagesStages, 'compress-images', payload, { model: upstreamModelId });
   return targets[0];
 };
 

@@ -4,9 +4,7 @@ import { fetchCustomModels, type CustomModelsResponse, type CustomRawModel } fro
 import { inferEndpointsFromModelId } from './infer-endpoints.ts';
 import { createCustomPipelines } from './pipelines.ts';
 import { type ModelEndpoints, kindForEndpoints } from '@floway-dev/protocols/common';
-import { publicModelId, resolveEffectiveFlags, type FlagId, type ProviderInstance, type Provider, type ProviderModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/provider';
-
-const rawModelIdOf = (model: ProviderModel): string => model.providerData as string;
+import { publicModelId, resolveEffectiveFlags, type FlagId, type Provider, type ProviderModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/provider';
 
 const customRawToProviderModel = (model: CustomRawModel): Omit<ProviderModel, 'kind' | 'endpoints' | 'providerData' | 'enabledFlags'> => {
   const partial: Omit<ProviderModel, 'kind' | 'endpoints' | 'providerData' | 'enabledFlags'> = {
@@ -135,7 +133,7 @@ export const projectCustomModels = (
   );
   const effectiveManualModels = manualModels.map(model => {
     if (model.pricing !== undefined) return model;
-    const pricing = fetchedPricing.get(rawModelIdOf(model));
+    const pricing = fetchedPricing.get(model.upstreamModelId);
     return pricing === undefined ? model : { ...model, pricing };
   });
   // Drop any auto-fetched model whose id is pinned by a manual override so
@@ -146,28 +144,22 @@ export const projectCustomModels = (
 
 export const createCustomProvider = (record: UpstreamRecord): Provider => {
   const { config } = assertCustomUpstreamRecord(record);
-
-  const instance: ProviderInstance = {
-    runScheduledTask: async () => {},
-    getProvidedModels: async fetcher => {
-      if (!config.modelsFetch.enabled) return projectCustomModels(record);
-      const response = await fetchCustomModels(config, fetcher);
-      return projectCustomModels(record, response);
-    },
-  };
-
   return {
     upstreamId: record.id,
     kind: 'custom',
     name: record.name,
-    // Admission only has to carry the headers whose value comes from the
-    // client. A rule with a configured value supplies its own value inside
-    // this provider, so the client's copy is neither needed nor forwarded.
     inboundHeaderAllowlist: config.ingressHeadersRules.flatMap(rule => rule.value === null ? [rule.key] : []),
     disabledPublicModelIds: record.disabledPublicModelIds,
     modelPrefix: record.modelPrefix,
     modelsCache: record.modelsCache,
     pipelines: createCustomPipelines(record.id, config),
-    instance,
+    instance: {
+      runScheduledTask: async () => {},
+      getProvidedModels: async fetcher => {
+        if (!config.modelsFetch.enabled) return projectCustomModels(record);
+        const response = await fetchCustomModels(config, fetcher);
+        return projectCustomModels(record, response);
+      },
+    },
   };
 };

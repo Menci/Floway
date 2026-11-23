@@ -1,5 +1,5 @@
-import type { OpenAIResponsesStageFacts, OpenAIResponsesStageOutcome } from './facts.ts';
-import type { ChatPipelineServices } from '../../pipeline/index.ts';
+import type { ResponsesBodyBack, ResponsesBodyFacts } from './facts.ts';
+import { responsesBodyRequest } from './facts.ts';
 import { defineStage } from '@floway-dev/pipeline';
 import { eventFrame } from '@floway-dev/protocols/common';
 import {
@@ -11,7 +11,6 @@ import {
   type OpenAIResponsesTool,
   type OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
-import { hasEnabledFlag } from '@floway-dev/provider';
 
 const CLIENT_NAMESPACE = 'collaboration';
 // Shared ordinary namespace spelling used by deployed Codex gateways.
@@ -288,12 +287,12 @@ const createClientEventRestorer = (upstreamNamespace: string, names: ReadonlySet
   return (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => {
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
       const item = event.item.type === 'function_call'
-        ? bind(event.item as unknown as Record<string, unknown>, event.output_index) as unknown as OpenAIResponsesOutputItemEx
+        ? bind(event.item as Record<string, unknown>, event.output_index) as OpenAIResponsesOutputItemEx
         : event.item;
       return { ...event, item: clientItem(item, upstreamNamespace, names) };
     }
     if (event.type === 'response.function_call_arguments.delta' || event.type === 'response.function_call_arguments.done') {
-      const record = event as unknown as Record<string, unknown>;
+      const record = event as Record<string, unknown>;
       const bound = bind(record, event.output_index);
       const identity = bindings.get(`id:${event.item_id}`) ?? bindings.get(`index:${event.output_index}`);
       if (identity?.namespace !== upstreamNamespace) return event;
@@ -302,14 +301,14 @@ const createClientEventRestorer = (upstreamNamespace: string, names: ReadonlySet
         ...(bound.namespace !== undefined ? { namespace: CLIENT_NAMESPACE } : {}),
         ...(event.type === 'response.function_call_arguments.done' && identity.name !== undefined && MESSAGE_ACTIONS.has(identity.name)
           ? { encrypted_function_args: [] } : {}),
-      } as unknown as OpenAIResponsesStreamEventEx;
+      } as OpenAIResponsesStreamEventEx;
     }
     if (event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress'
       || event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed') {
       const response = {
         ...event.response,
         output: event.response.output.map((item, index) => item.type === 'function_call'
-          ? bind(item as unknown as Record<string, unknown>, index) as unknown as OpenAIResponsesOutputItemEx : item),
+          ? bind(item as Record<string, unknown>, index) as OpenAIResponsesOutputItemEx : item),
       };
       return { ...event, response: clientResponse(response, upstreamNamespace, names) };
     }
@@ -324,26 +323,17 @@ const createClientEventRestorer = (upstreamNamespace: string, names: ReadonlySet
 // reserved identity and the plaintext marker before Codex dispatches it.
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/tests/suite/subagent_notifications.rs#L1514-L1563
-// TODO: Stateful Responses must hydrate before alias allocation and persist
-// client-facing snapshots with the same full-history mapping on continuation.
-export const collaborationShim = defineStage<
-  OpenAIResponsesStageFacts,
-  Pick<OpenAIResponsesStageFacts, 'request.payload'>,
-  OpenAIResponsesStageOutcome,
-  OpenAIResponsesStageOutcome,
-  never,
-  ChatPipelineServices
->({
+export const collaborationShim = defineStage<ResponsesBodyFacts, ResponsesBodyFacts, ResponsesBodyBack, ResponsesBodyBack>({
   name: 'collaborationShim',
-  provides: ['request.payload'],
+  through: {
+    request: responsesBodyRequest,
+    response: { needs: ['response.openaiResponses'], consumes: [], provides: ['response.openaiResponses'] },
+  },
   execute: async (facts, next, env) => {
-    const payload = facts['request.payload'];
-    if (!hasEnabledFlag(facts['route.candidate'].providerModel, 'openai-responses-collaboration-shim')) {
-      return await next({ 'request.payload': payload });
-    }
+    const payload = facts['request.openaiResponses'];
+    if (!facts['route.candidate'].providerModel.enabledFlags.includes('openai-responses-collaboration-shim')
+      || !hasCollaborationNamespace(payload)) return await next(facts);
     const toolLists = toolInventories(payload);
-    if (!hasCollaborationNamespace(payload)) return await next({ 'request.payload': payload });
-
     const names = new Set<string>();
     const flatNames = new Set<string>();
     for (const tools of toolLists) for (const tool of tools ?? []) {
@@ -361,25 +351,23 @@ export const collaborationShim = defineStage<
       tool_choice: rewriteToolChoice(payload.tool_choice, CLIENT_NAMESPACE, targetNamespace, names, flatNames),
       input: payload.input.map(item => requestItem(item, targetNamespace, names, flatNames)),
     };
-
     const restoreEvent = createClientEventRestorer(targetNamespace, names);
-    const result = await next({ 'request.payload': rewritten });
-    if (result.type !== 'events') return result;
-    return {
-      ...result,
-      events: env.wrapStream(result.events, {
-        label: 'openai-responses.collaboration.events',
-        async *transform(source) {
-          for await (const frame of source) {
-            if (frame.type !== 'event') {
-              yield frame;
-              continue;
-            }
-            const event = restoreEvent(frame.event);
-            yield event === frame.event ? frame : eventFrame(event);
+    const response = await next({ ...facts, 'request.openaiResponses': rewritten });
+    const stream = response['response.openaiResponses'];
+    if (stream === undefined) return response;
+    const wrapped = env.wrapStream(stream, {
+      label: 'collaboration events',
+      async *transform(source) {
+        for await (const frame of source) {
+          if (frame.type !== 'event') {
+            yield frame;
+            continue;
           }
-        },
-      }),
-    };
+          const event = restoreEvent(frame.event);
+          yield event === frame.event ? frame : eventFrame(event);
+        }
+      },
+    });
+    return { ...response, 'response.openaiResponses': wrapped };
   },
 });

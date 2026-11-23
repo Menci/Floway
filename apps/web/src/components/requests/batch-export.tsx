@@ -1,8 +1,8 @@
 import { useState } from 'react';
 
 import { downloadRecords, type ExportableDumpRecord } from './export';
-import { parseNdjsonDumpEvents } from './use-dump-artifact';
-import { api, authFetch, callApi } from '../../api/client';
+import { dumpRecordUrl, readDumpArtifact } from './use-dump-artifact';
+import { api, callApi } from '../../api/client';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { Checkbox } from '../ui/fluent-form-controls';
@@ -20,11 +20,12 @@ export function BatchExport({ keyId, selected, loadedIds, onChange }: { keyId: s
     try {
       const records: ExportableDumpRecord[] = [];
       for (const recordId of selected) {
-        const result = await callApi(() => api.api.dump.keys[':keyId'].records[':recordId'].$get({ param: { keyId, recordId } }));
+        const [result, events] = await Promise.all([
+          callApi(() => api.api.dump.keys[':keyId'].records[':recordId'].$get({ param: { keyId, recordId } })),
+          readDumpArtifact(dumpRecordUrl(keyId, recordId)),
+        ]);
         if (result.error) throw result.error;
-        const artifactResponse = await authFetch(`/api/dump/keys/${encodeURIComponent(keyId)}/records/${encodeURIComponent(recordId)}/artifact`);
-        if (!artifactResponse.ok) throw new Error(`HTTP ${artifactResponse.status}`);
-        records.push({ meta: result.data.meta, events: parseNdjsonDumpEvents(await artifactResponse.text()) });
+        records.push({ meta: result.data.meta, events });
       }
       downloadRecords(records, separate);
     } catch {

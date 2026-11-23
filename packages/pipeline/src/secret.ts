@@ -1,8 +1,22 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
-import { SECRET_BRAND, SECRET_RENDERED } from './types.ts';
-import type { Secret, StoredSecret } from './types.ts';
+const SECRET_BRAND: unique symbol = Symbol.for('floway.pipeline.secret');
+const SECRET_RENDERED: unique symbol = Symbol.for('floway.pipeline.secret.rendered');
+
+export interface Secret<out T = string> {
+  readonly [SECRET_BRAND]: true;
+  readonly [SECRET_RENDERED]: string;
+  readonly length: number;
+  readonly hash: string;
+  readonly reveal: () => T;
+}
+
+export interface StoredSecret {
+  readonly length: number;
+  readonly hash: string;
+  readonly redacted: string;
+}
 
 let secretCreatedListener: ((rendered: string) => void) | null = null;
 

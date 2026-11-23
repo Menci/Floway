@@ -1,437 +1,215 @@
-import type { Context } from 'hono';
-
 import { getDumpBroker, getDumpStore } from './registry.ts';
-import type {
-  DumpErrorMeta,
-  DumpLiveSummary,
-  DumpMetadata,
-  DumpUpstreamRef,
-} from './types.ts';
-import { dumpLiveStreamId } from './types.ts';
-import { buildDownstreamWireUrl, inboundHeaderEntriesFromHeaders } from '../data-plane/pipeline/index.ts';
-import { attemptTtftMs, type AttemptTiming } from '../data-plane/shared/attempt-timing.ts';
-import type { RequestBody } from '../data-plane/shared/request-body.ts';
+import { dumpMetadataSchema } from './schemas.ts';
+import { type DumpErrorMeta, type DumpLiveSummary, type DumpMetadata, dumpLiveStreamId } from './types.ts';
+import type { AnswerSource } from '../data-plane/pipeline/answer.ts';
+import type { HttpDelivery } from '../data-plane/pipeline/edge-http.ts';
+import type { RenderOutcome } from '../data-plane/pipeline/render.ts';
+import type { Settlement } from '../data-plane/pipeline/settlement.ts';
 import { getRepo } from '../repo/index.ts';
 import type { ApiKey, TokenUsage } from '../repo/types.ts';
 import { ulid } from '../shared/ulid.ts';
-import { createDumpPump } from '@floway-dev/pipeline';
-import type { DumpCompletionSummary, DumpPump, RawRunEvent, RunTraceSink } from '@floway-dev/pipeline';
-import type { BackgroundScheduler, LogStream } from '@floway-dev/platform';
+import { createDumpPump, type DumpCompletionSummary } from '@floway-dev/dump';
+import type { HttpRequestFacts } from '@floway-dev/http';
+import { Bytes, type ErrorSnapshot, type FactValue, isDeferred, isManagedStream, type RunEventSink, streamIdOf } from '@floway-dev/pipeline';
 import { getLogStreamStore } from '@floway-dev/platform';
-import type { ChatTargetApi, TelemetryModelIdentity } from '@floway-dev/provider';
 
-interface RequestSnapshot {
-  readonly method: string;
-  readonly path: string;
-  readonly headers: ReadonlyArray<readonly [string, string]>;
-  readonly body: Uint8Array;
-  readonly streamError: string | null;
-  readonly rawUrl: string;
-}
-
-const tokenUsageInput = (usage: TokenUsage | null): number | null => {
-  if (!usage) return null;
-  const { input, input_cache_read, input_cache_write } = usage;
-  if (input === undefined && input_cache_read === undefined && input_cache_write === undefined) return null;
-  return (input ?? 0) + (input_cache_read ?? 0) + (input_cache_write ?? 0);
-};
-
-const oneLineError = (error: unknown): string => {
+const oneLine = (error: unknown): string => {
   const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim();
   return message.length > 500 ? `${message.slice(0, 497)}...` : message;
 };
 
-const resolveUpstreamRef = async (
-  repo: ReturnType<typeof getRepo>,
-  id: string | null,
-): Promise<DumpUpstreamRef | null> => {
-  if (id === null) return null;
-  const upstream = await repo.upstreams.getById(id);
-  return upstream === null ? null : {
-    id: upstream.id,
-    name: upstream.name,
-    kind: upstream.kind,
-    hue: upstream.hue,
-  };
+const inputTokens = (usage: TokenUsage | null | undefined): number | null => {
+  if (usage === undefined || usage === null) return null;
+  const values = [usage.input, usage.input_cache_read, usage.input_cache_write];
+  return values.some(value => value !== undefined) ? values.reduce<number>((total, value) => total + (value ?? 0), 0) : null;
 };
 
-const syntheticRun = (
-  runId: string,
-  startedAt: number,
-  now: number,
-): RawRunEvent => ({
-  k: 'run',
-  seq: 1,
-  tMs: Math.max(0, now - startedAt),
-  runId,
-  pipelineName: 'gateway.pre-pipeline',
-  startedAt,
-});
+const settledValue = async <T>(value: FactValue): Promise<T | undefined> => {
+  if (!isDeferred(value)) return undefined;
+  const [result] = await Promise.allSettled([value.promise]);
+  return result.status === 'fulfilled' ? result.value as T : undefined;
+};
 
-const syntheticEnter = (
-  startedAt: number,
-  now: number,
-  request: RequestSnapshot,
-): RawRunEvent => ({
-  k: 'enter',
-  seq: 2,
-  tMs: Math.max(0, now - startedAt),
-  stageId: 1,
-  parentStageId: null,
-  edgeKind: 'root',
-  name: 'gateway.edge',
-  tap: 'downstream',
-  facts: {
-    'request.http': {
-      method: request.method,
-      url: buildDownstreamWireUrl(request.rawUrl),
-      headers: inboundHeaderEntriesFromHeaders(new Headers(request.headers.map(([name, value]) => [name, value]))),
-      body: { kind: 'raw', bytes: request.body },
-    },
-  },
-});
+interface FailedCandidate { readonly modelId: string; readonly upstreamId: string }
 
-const syntheticLeave = (
-  startedAt: number,
-  now: number,
-  status: number,
-  statusText: string,
-  headers: Headers,
-  responseBytes: Uint8Array,
-): RawRunEvent => ({
-  k: 'leave',
-  seq: 3,
-  tMs: Math.max(0, now - startedAt),
-  stageId: 1,
-  outcome: {
-    status,
-    statusText,
-    headers: inboundHeaderEntriesFromHeaders(headers),
-    body: responseBytes,
-  },
-});
-
-const syntheticDone = (startedAt: number, now: number, status: number): RawRunEvent => ({
-  k: 'done',
-  seq: 4,
-  tMs: Math.max(0, now - startedAt),
-  ok: status < 400,
-});
-
-export class DumpSession {
-  readonly traceSink: RunTraceSink;
-  private readonly pump: DumpPump;
-  private readonly releaseResponseLease: () => void;
-  private readonly request: RequestSnapshot;
-  private sawRunEvent = false;
-  private model: string | null;
-  private upstreamId: string | null = null;
-  private inputTokens: number | null = null;
-  private outputTokens: number | null = null;
-  private errorMeta: DumpErrorMeta | null = null;
-  private targetApi: ChatTargetApi | null = null;
-  private responseStatus: number | null = null;
-  private responseBytes = 0;
-  private responseStreamError: string | null = null;
-  private finalized = false;
-
-  constructor(
-    private readonly apiKey: ApiKey,
-    method: string,
-    request: RequestBody,
-    requestHeaders: Headers,
-    rawUrl: string,
-    initialModel: string | undefined,
-    private readonly startedAt: number,
-    readonly recordId: string,
-    readonly artifactKey: string,
-    private readonly backgroundScheduler: BackgroundScheduler,
-    private readonly wantsStream: boolean,
-    private readonly timing?: AttemptTiming,
-  ) {
-    const model = initialModel ?? null;
-    const requestSnapshot: RequestSnapshot = {
-      method,
-      path: new URL(rawUrl).pathname,
-      headers: [...requestHeaders.entries()],
-      body: request.bytes,
-      streamError: request.streamError,
-      rawUrl,
-    };
-    this.model = model;
-    this.request = requestSnapshot;
-    const store = getDumpStore();
-    const broker = getDumpBroker();
-    const repo = getRepo();
-    const live = this.openLiveStream();
-    let finalMetadata: DumpMetadata | null = null;
-    this.pump = createDumpPump({
-      encoderOptions: { detectRawSecretLeaks: false },
-      onLiveChunk: async (offset, bytes) => {
-        const stream = await live;
-        await stream?.append(offset, bytes);
-      },
-      onLiveEnd: async () => {
-        const stream = await live;
-        await stream?.end();
-      },
-      writeArtifact: stream => store.stageAndPutArtifact(
-        this.apiKey.id,
-        this.recordId,
-        this.artifactKey,
-        stream,
-      ),
-      commitMetadata: async summary => {
-        finalMetadata = await this.buildMetadata(repo, summary);
-        await store.commitRecord(this.apiKey.id, {
-          meta: finalMetadata,
-          artifactKey: this.artifactKey,
-        });
-      },
-      onReady: async () => {
-        if (finalMetadata === null) throw new Error('Dump completed without metadata');
-        try {
-          await broker.publish(this.apiKey.id, { event: 'appended', data: finalMetadata });
-        } catch (error) {
-          console.error(`[dump] broker publish failed for key=${this.apiKey.id} record=${this.recordId}`, oneLineError(error));
-        }
-      },
-      waitUntil: promise => {
-        backgroundScheduler(promise.catch(error => {
-          console.error(`[dump] pipeline failed for key=${this.apiKey.id} record=${this.recordId}`, oneLineError(error));
-        }));
-      },
-    });
-    this.traceSink = {
-      push: event => {
-        if (event.k === 'run') this.sawRunEvent = true;
-        this.pump.push(event);
-      },
-      registerSecretPlaintext: plaintext => this.pump.registerSecretPlaintext(plaintext),
-      acquireProducerLease: () => this.pump.acquireProducerLease(),
-    };
-    this.releaseResponseLease = this.pump.acquireProducerLease();
-    backgroundScheduler((async () => {
-      const started: DumpLiveSummary = {
-        id: this.recordId,
-        startedAt: this.startedAt,
-        method: requestSnapshot.method,
-        path: requestSnapshot.path,
-        model,
-        requestBytes: requestSnapshot.body.byteLength,
-      };
-      try {
-        await broker.publish(this.apiKey.id, { event: 'started', data: started });
-      } catch (error) {
-        console.error(`[dump] broker start publish failed for key=${this.apiKey.id} record=${this.recordId}`, oneLineError(error));
-      }
-    })());
-  }
-
-  requestedModel(model: string): void {
-    this.model = model;
-  }
-
-  setUpstreamTargetApi(targetApi: ChatTargetApi): void {
-    this.targetApi = targetApi;
-  }
-
-  error(kind: 'upstream' | 'gateway', upstreamId?: string): void {
-    this.errorMeta = { kind };
-    if (upstreamId !== undefined) this.upstreamId = upstreamId;
-  }
-
-  failed(reason: unknown): void {
-    this.errorMeta = { kind: 'failed', reason: oneLineError(reason) };
-  }
-
-  success(identity: TelemetryModelIdentity, usage: TokenUsage | null): void {
-    this.model = identity.model;
-    this.upstreamId = identity.upstream;
-    this.inputTokens = tokenUsageInput(usage);
-    this.outputTokens = usage?.output ?? null;
-  }
-
-  recordSentPayloadBytes(byteLength: number): void {
-    this.responseBytes += byteLength;
-  }
-
-  get isFinalized(): boolean {
-    return this.finalized;
-  }
-
-  finalize(status: number, headers: ReadonlyArray<readonly [string, string]>): void;
-  finalize(response: Response): Response;
-  finalize(...args: [number, ReadonlyArray<readonly [string, string]>] | [Response]): void | Response {
-    if (this.finalized) {
-      if (args.length === 1) return args[0];
-      return;
-    }
-    if (args.length === 2) {
-      this.finalized = true;
-      const [status] = args;
-      this.responseStatus = status;
-      if (!this.sawRunEvent) {
-        const responseHeaders = new Headers();
-        for (const [name, value] of args[1]) responseHeaders.append(name, value);
-        this.pushSyntheticRun(status, '', new Uint8Array(), responseHeaders);
-      }
-      this.releaseResponseLease();
-      return;
-    }
-
-    const response = args[0];
-    this.finalized = true;
-    this.responseStatus = response.status;
-    if (!this.sawRunEvent) {
-      const [forClient, forCapture] = response.body === null ? [null, null] : response.body.tee();
-      this.backgroundScheduler(this.captureSyntheticResponse(forCapture, response));
-      return new Response(forClient, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: response.headers,
-      });
-    }
-    if (response.body === null) {
-      this.releaseResponseLease();
-      return response;
-    }
-
-    let released = false;
-    const release = (): void => {
-      if (released) return;
-      released = true;
-      this.releaseResponseLease();
-    };
-    const reader = response.body.getReader();
-    let stopped = false;
-    const stop = async (reason?: unknown): Promise<void> => {
-      if (stopped) return;
-      stopped = true;
-      try {
-        await reader.cancel(reason);
-      } finally {
-        release();
-      }
-    };
-    const counted = new ReadableStream<Uint8Array>({
-      pull: async controller => {
-        try {
-          const { done, value } = await reader.read();
-          if (done) {
-            release();
-            controller.close();
-            return;
-          }
-          this.responseBytes += value.byteLength;
-          controller.enqueue(value);
-        } catch (error) {
-          this.responseStreamError = oneLineError(error);
-          await stop(error);
-          controller.error(error);
-        }
-      },
-      cancel: async reason => {
-        await stop(reason);
-      },
-    }, { highWaterMark: 0 });
-    return new Response(counted, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-    });
-  }
-
-  private async captureSyntheticResponse(body: ReadableStream<Uint8Array> | null, response: Response): Promise<void> {
-    let bytes = new Uint8Array();
-    try {
-      bytes = body === null ? bytes : new Uint8Array(await new Response(body).arrayBuffer());
-    } catch (error) {
-      this.responseStreamError = oneLineError(error);
-    }
-    this.pushSyntheticRun(response.status, response.statusText, bytes, response.headers);
-    this.releaseResponseLease();
-  }
-
-  private pushSyntheticRun(status: number, statusText: string, responseBytes: Uint8Array, headers: Headers): void {
-    this.responseBytes = responseBytes.byteLength;
-    const now = Date.now();
-    this.pump.push(syntheticRun(this.recordId, this.startedAt, now));
-    this.pump.push(syntheticEnter(this.startedAt, now, this.request));
-    this.pump.push(syntheticLeave(this.startedAt, now, status, statusText, headers, responseBytes));
-    this.pump.push(syntheticDone(this.startedAt, now, status));
-  }
-
-  private async buildMetadata(repo: ReturnType<typeof getRepo>, summary: DumpCompletionSummary): Promise<DumpMetadata> {
-    const completedAt = Date.now();
-    const status = this.responseStatus ?? (summary.ok ? 200 : 500);
-    return {
-      id: this.recordId,
-      startedAt: this.startedAt,
-      completedAt,
-      method: this.request.method,
-      path: this.request.path,
-      status,
-      upstream: await resolveUpstreamRef(repo, this.upstreamId),
-      model: this.model,
-      inputTokens: this.inputTokens,
-      outputTokens: this.outputTokens,
-      requestBytes: this.request.body.byteLength,
-      responseBytes: this.responseBytes,
-      durationMs: completedAt - this.startedAt,
-      ttftMs: this.wantsStream ? attemptTtftMs(this.timing) : null,
-      error: this.errorMeta ?? (this.request.streamError === null ? null : { kind: 'failed', reason: this.request.streamError })
-        ?? (this.responseStreamError === null ? null : { kind: 'failed', reason: this.responseStreamError }),
-      targetApi: this.targetApi,
-      truncated: summary.truncated,
-      droppedEvents: summary.droppedEvents,
-    };
-  }
-
-  private async openLiveStream(): Promise<LogStream | null> {
-    try {
-      return await getLogStreamStore().open(dumpLiveStreamId(this.apiKey.id, this.recordId));
-    } catch (error) {
-      console.error(`[dump] live stream open failed for key=${this.apiKey.id} record=${this.recordId}`, oneLineError(error));
-      return null;
-    }
-  }
-
-  async waitUntil(): Promise<void> {
-    try {
-      await this.pump.completion;
-    } catch (error) {
-      console.error(`[dump] pipeline failed for key=${this.apiKey.id} record=${this.recordId}`, oneLineError(error));
-    }
-  }
+interface HostFailure {
+  readonly status: number;
+  readonly error: DumpErrorMeta;
+  readonly candidate?: FailedCandidate;
 }
 
-export const openDumpSession = (
-  c: Context,
-  method: string,
-  apiKey: ApiKey,
-  requestBody: RequestBody,
-  backgroundScheduler: BackgroundScheduler,
-  wantsStream: boolean,
-  timing?: AttemptTiming,
-  initialModel?: string,
-): DumpSession | null => {
+interface LiveMetadata {
+  readonly model: string | null;
+  readonly status: number | undefined;
+  readonly source: AnswerSource | undefined;
+  readonly responseBytes: number;
+  readonly uploadError: ErrorSnapshot | undefined;
+  readonly hostFailure: HostFailure | undefined;
+  readonly settlement: Settlement | undefined;
+  readonly render: RenderOutcome | undefined;
+  readonly delivery: HttpDelivery | undefined;
+}
+
+const renderFailureMessages = {
+  'protocol-error': 'Upstream SSE reported an error',
+  'premature-eof': 'Upstream SSE ended before its terminal frame',
+  'source-error': 'Upstream response rendering failed',
+  'collect-error': 'Upstream response collection failed',
+} satisfies Record<Extract<RenderOutcome, { kind: 'failed' }>['reason'], string>;
+
+const dumpError = ({ status, source, settlement, uploadError, hostFailure, render, delivery }: LiveMetadata, summary: DumpCompletionSummary): DumpErrorMeta | null => {
+  if (hostFailure !== undefined) return hostFailure.error;
+  if (uploadError !== undefined) return { kind: 'failed', reason: oneLine(uploadError.message) };
+  if (render?.kind === 'failed') return { kind: 'failed', reason: oneLine(render.error?.message ?? renderFailureMessages[render.reason]) };
+  if (delivery?.kind === 'write-failed') return { kind: 'failed', reason: oneLine(delivery.error.message) };
+  if (render?.kind === 'cancelled') return { kind: 'failed', reason: 'Downstream cancelled the SSE response' };
+  if (source !== undefined && status !== undefined && (status < 200 || status >= 300)) return { kind: source };
+  if (!summary.ok || settlement?.outcome === 'failed') {
+    return { kind: 'failed', reason: summary.doneError?.message ?? 'Downstream response did not complete' };
+  }
+  return null;
+};
+
+const buildMetadata = async (started: DumpLiveSummary, values: LiveMetadata, summary: DumpCompletionSummary): Promise<DumpMetadata> => {
+  const { settlement, hostFailure } = values;
+  const completedAt = Date.now();
+  const upstreamId = settlement?.upstreamId ?? hostFailure?.candidate?.upstreamId;
+  const record = upstreamId === undefined ? null : await getRepo().upstreams.getById(upstreamId);
+  const outcome = settlement?.outcome;
+  // WebSocket streaming turns have a request outcome in place of an HTTP
+  // response status. Error envelopes carry their own status.
+  const status = started.method === 'WS' && (outcome === 'success' || outcome === 'failed')
+    ? outcome === 'success' ? 200 : 500
+    : values.status ?? settlement?.status ?? (summary.ok ? 200 : 500);
+  return dumpMetadataSchema.parse({
+    ...started,
+    completedAt,
+    status: hostFailure?.status ?? status,
+    upstream: record === null ? null : { id: record.id, name: record.name, kind: record.kind, hue: record.hue },
+    model: settlement?.identity?.model ?? hostFailure?.candidate?.modelId ?? values.model ?? started.model,
+    inputTokens: inputTokens(settlement?.tokenUsage),
+    outputTokens: settlement?.tokenUsage?.output ?? null,
+    responseBytes: values.responseBytes,
+    durationMs: completedAt - started.startedAt,
+    ttftMs: settlement?.firstOutputAt == null || settlement.upstreamStartedAt === null ? null : Math.round(settlement.firstOutputAt - settlement.upstreamStartedAt),
+    error: dumpError(values, summary),
+    targetApi: settlement?.targetApi ?? null,
+    truncated: summary.truncated,
+    droppedEvents: summary.droppedEvents,
+  });
+};
+
+interface DumpSession {
+  readonly recordId: string;
+  readonly sink: RunEventSink;
+  readonly completed: Promise<void>;
+  readonly hostFailure: (error: unknown, status: number, upstream: boolean, candidate?: FailedCandidate) => void;
+}
+
+export const openDumpSession = (apiKey: ApiKey, request: HttpRequestFacts, requestedModel?: string): DumpSession | null => {
   if (apiKey.dumpRetentionSeconds === null) return null;
+  const { id: keyId } = apiKey;
   const startedAt = Date.now();
   const recordId = ulid(startedAt);
-  const artifactKey = getDumpStore().createArtifactKey(apiKey.id, startedAt, recordId);
-  return new DumpSession(
-    apiKey,
-    method,
-    requestBody,
-    c.req.raw.headers,
-    c.req.url,
-    initialModel,
+  let started: DumpLiveSummary = {
+    id: recordId,
     startedAt,
+    method: request.method,
+    path: request.url.pathname,
+    model: requestedModel ?? null,
+    requestBytes: request.body instanceof Bytes ? request.body.byteLength : 0,
+  };
+  const store = getDumpStore();
+  const broker = getDumpBroker();
+  const artifactKey = store.createArtifactKey(keyId, startedAt, recordId);
+  const reportFailure = (action: string, error: unknown) => console.error(`[dump] ${action} failed for key=${keyId} record=${recordId}`, oneLine(error));
+  const live = getLogStreamStore().open(dumpLiveStreamId(keyId, recordId)).catch(error => {
+    reportFailure('live stream open', error);
+    return null;
+  });
+  let announced: Promise<void> | undefined;
+  const announce = () => announced ??= live.then(() => broker.publish(keyId, { event: 'started', data: started }))
+    .catch(error => reportFailure('broker start publish', error));
+
+  const pump = createDumpPump({
+    onLiveChunk: async (offset, bytes) => { await (await live)?.append(offset, bytes); },
+    onLiveEnd: async () => { await (await live)?.end(); },
+  });
+  const written = store.stageAndPutArtifact(keyId, recordId, artifactKey, pump.artifact);
+  void written.catch(error => pump.artifact.cancel(error).catch(() => undefined));
+
+  let rootStageId: number | undefined;
+  let responseStreamId: number | undefined;
+  let responseBytes = 0;
+  let status: number | undefined;
+  let source: AnswerSource | undefined;
+  let model: string | null = null;
+  let uploadError: ErrorSnapshot | undefined;
+  let hostFailure: HostFailure | undefined;
+  let settlement: Promise<Settlement | undefined> | undefined;
+  let render: Promise<RenderOutcome | undefined> | undefined;
+  let delivery: Promise<HttpDelivery | undefined> | undefined;
+  const sink: RunEventSink = event => {
+    switch (event.k) {
+    case 'enter': {
+      const requested = event.facts['request.model'];
+      if (model === null && typeof requested === 'string') model = requested;
+      if (event.edge !== 'root') break;
+      rootStageId = event.stageId;
+      const http = event.facts['request.http'];
+      if (http !== null && typeof http === 'object' && 'body' in http && http.body instanceof Bytes) {
+        started = { ...started, requestBytes: http.body.byteLength };
+      }
+      const error = event.facts['request.uploadError'];
+      if (error !== undefined) uploadError = error as ErrorSnapshot;
+      if (model !== null && started.model === null) started = { ...started, model };
+      void announce();
+      break;
+    }
+    case 'leave': {
+      if (event.stageId !== rootStageId) break;
+      const http = event.facts['response.http'];
+      if (http !== null && typeof http === 'object') {
+        if ('status' in http && typeof http.status === 'number') status = http.status;
+        if ('body' in http && http.body instanceof Bytes) responseBytes = http.body.byteLength;
+        if ('body' in http && isManagedStream(http.body)) responseStreamId = streamIdOf(http.body);
+      }
+      const answerSource = event.facts['response.source'];
+      if (answerSource === 'upstream' || answerSource === 'gateway') source = answerSource;
+      settlement = settledValue<Settlement>(event.facts['response.settlement']);
+      render = settledValue<RenderOutcome>(event.facts['response.render']);
+      delivery = settledValue<HttpDelivery>(event.facts['response.delivery']);
+      break;
+    }
+    case 'frame': {
+      if (event.streamId === responseStreamId && event.value instanceof Bytes) responseBytes += event.value.byteLength;
+      break;
+    }
+    }
+    pump.sink(event);
+  };
+
+  const completed = Promise.all([pump.completed, written]).then(async ([summary]) => {
+    const [settled, rendered, delivered] = await Promise.all([settlement, render, delivery]);
+    const meta = await buildMetadata(started, {
+      status, source, model, responseBytes, uploadError, hostFailure,
+      settlement: settled, render: rendered, delivery: delivered,
+    }, summary);
+    await store.commitRecord(keyId, { meta, artifactKey });
+    await announce();
+    try {
+      await broker.publish(keyId, { event: 'appended', data: meta });
+    } catch (error) {
+      reportFailure('broker publish', error);
+    }
+  }).catch(error => reportFailure('pipeline', error));
+
+  return {
     recordId,
-    artifactKey,
-    backgroundScheduler,
-    wantsStream,
-    timing,
-  );
+    sink,
+    completed,
+    hostFailure: (error, status, upstream, candidate) => {
+      hostFailure = { status, candidate, error: upstream ? { kind: 'upstream' } : { kind: 'failed', reason: oneLine(error) } };
+    },
+  };
 };

@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { compressCopilotOpenAIChatCompletionsImages } from '../../../src/stages/openai-chat-completions/compress-images.ts';
+import { openAIChatCompletionsStages } from '../../../src/stages/openai-chat-completions/index.ts';
+import { inspectRequestStage } from '../../pipeline-fixture.ts';
 import { type ImageProcessor, initImageProcessor } from '@floway-dev/platform';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { assert, assertEquals } from '@floway-dev/test-utils';
@@ -30,7 +31,7 @@ test('rewrites a base64 image_url data URL to a WebP data URL', async () => {
       untouchedMessage,
     ],
   };
-  const rewrittenPayload = await compressCopilotOpenAIChatCompletionsImages(payload, { id: 'gpt-test' });
+  const rewrittenPayload = (await inspectRequestStage(openAIChatCompletionsStages, 'compress-images', payload)).payload;
 
   assertEquals(imageUrl(rewrittenPayload), 'data:image/webp;base64,AQID');
   assertEquals(imageUrl(payload), 'data:image/png;base64,AAAA');

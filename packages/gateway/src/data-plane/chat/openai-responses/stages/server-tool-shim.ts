@@ -1,10 +1,16 @@
 import { jsonrepair } from 'jsonrepair';
 
-import type { OpenAIResponsesStageFacts } from './facts.ts';
-import type { ChatAttemptOutcome, ChatPipelineServices } from '../../pipeline/index.ts';
+import type { ResponsesBodyBack, ResponsesBodyFacts } from './facts.ts';
+import { imageGenerationServerTool } from './server-tools/image-generation.ts';
+import { webSearchServerTool } from './server-tools/web-search.ts';
+import { answerKeys, gatewayAnswer } from '../../../pipeline/answer.ts';
+import { jsonHttpResponse } from '../../../pipeline/edge-http.ts';
+import type { GatewayHttpFacts } from '../../../pipeline/host.ts';
+import { readHttpBytes } from '../../../pipeline/non-chat.ts';
+import { mergeBillableCalls, type UsageFacts } from '../../../pipeline/observe-usage.ts';
+import type { GatewayServices, RouteCandidate } from '../../../pipeline/services.ts';
 import { SidecarDomain } from '../../shared/sidecar-codec.ts';
-import { defineStage } from '@floway-dev/pipeline';
-import type { StageEnv } from '@floway-dev/pipeline';
+import { defineStage, type StageEnv } from '@floway-dev/pipeline';
 import { eventFrame, isJsonObject, parseJSONWithRawNumbers, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
@@ -24,7 +30,7 @@ import {
   type OpenAIResponsesTool,
   type OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
-import { decodeResponseBody, internalDebugErrorFields, toInternalDebugError, type ChatTargetApi, type RouteCandidate } from '@floway-dev/provider';
+import { type ChatTargetApi, internalDebugErrorFields, toInternalDebugError } from '@floway-dev/provider';
 import type { SidecarCodec } from '@floway-dev/translate';
 
 export interface MergeUsage {
@@ -62,10 +68,12 @@ export interface ServerToolSlotResult {
   replayData?: unknown;
 }
 
+type ReplayFunctionCall = Extract<CanonicalOpenAIResponsesInputItem, { type: 'function_call' }>;
+
 interface OpenAIResponsesHostedToolCallPayload {
   v: 1;
   type: string;
-  functionCall: OpenAIResponsesOutputFunctionCallEx;
+  functionCall: ReplayFunctionCall;
   data?: unknown;
 }
 
@@ -109,18 +117,9 @@ export interface DispatchedServerToolSlot {
   carrierId: string;
 }
 
-export interface ServerToolInvocation {
-  readonly payload: CanonicalOpenAIResponsesPayload;
-  readonly action: 'generate' | 'compact';
-  readonly candidate: RouteCandidate;
-  readonly targetApi: ChatTargetApi;
-}
-
 export type ServerToolDispatcher = (args: {
   intercepted: InterceptedFunctionCall;
   loopState: ServerToolLoopState;
-  env: StageEnv<ChatPipelineServices>;
-  currentInput: readonly CanonicalOpenAIResponsesInputItem[];
 }) => ServerToolResultSlot[];
 
 // Keep hosted matching, function injection, and dispatch atomic so a
@@ -152,9 +151,14 @@ export type ServerToolPrepareResult =
     hosted?: ServerToolHostedDispatch;
   };
 
+export interface ServerToolInvocation {
+  readonly candidate: RouteCandidate;
+  readonly targetApi: ChatTargetApi;
+  readonly payload: CanonicalOpenAIResponsesPayload;
+}
+
 export type ServerToolRegistration = (
-  invocation: ServerToolInvocation,
-  services: ChatPipelineServices,
+  invocation: ServerToolInvocation, facts: GatewayHttpFacts, env: StageEnv<GatewayServices>,
 ) => ServerToolPrepareResult | Promise<ServerToolPrepareResult>;
 
 type ActiveServerTool = Extract<ServerToolPrepareResult, { type: 'active' }> & {
@@ -608,12 +612,18 @@ const expandServerToolHistory = async (
     for (const item of turn) {
       const value = item.type === 'reasoning' && typeof item.encrypted_content === 'string' ? decoded[decodedIndex++] : undefined;
       if (value === undefined) { content.push(item); continue; }
-      if (!isJsonObject(value) || value.v !== SERVER_TOOL_REPLAY_VERSION || typeof value.type !== 'string' || !isJsonObject(value.functionCall)
-        || value.functionCall.type !== 'function_call' || typeof value.functionCall.call_id !== 'string'
-        || typeof value.functionCall.name !== 'string' || typeof value.functionCall.arguments !== 'string') {
+      if (!isJsonObject(value) || value.v !== SERVER_TOOL_REPLAY_VERSION || typeof value.type !== 'string' || !isJsonObject(value.functionCall)) {
         throw new TypeError('Invalid hosted-tool replay data');
       }
-      replays.push(value as unknown as OpenAIResponsesHostedToolCallPayload);
+      const { functionCall } = value;
+      const { type, call_id, name, arguments: args } = functionCall;
+      if (type !== 'function_call' || typeof call_id !== 'string' || typeof name !== 'string' || typeof args !== 'string') {
+        throw new TypeError('Invalid hosted-tool replay data');
+      }
+      replays.push({
+        v: SERVER_TOOL_REPLAY_VERSION, type: value.type, data: value.data,
+        functionCall: { ...functionCall, type, call_id, name, arguments: args },
+      });
     }
 
     const feedback: CanonicalOpenAIResponsesInputItem[] = [];
@@ -633,7 +643,7 @@ const expandServerToolHistory = async (
       }
       if (ownedExpansion !== undefined) {
         const { toolName, expansion } = ownedExpansion;
-        let functionCall: OpenAIResponsesOutputFunctionCallEx;
+        let functionCall: ReplayFunctionCall;
         if (expansion.callSource === 'replay') {
           if (replay === undefined) throw new TypeError('Hosted-tool history expansion matched an absent replay');
           functionCall = replay.functionCall;
@@ -701,8 +711,6 @@ export const consumeTurnStreaming = async function* (
   dispatchers: ReadonlyMap<string, ServerToolDispatcher>,
   loopState: ServerToolLoopState,
   active: readonly ActiveServerTool[],
-  env: StageEnv<ChatPipelineServices>,
-  currentInput: () => readonly CanonicalOpenAIResponsesInputItem[],
 ): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>, TurnSummary> {
   const dispatchedSlots: DispatchedServerToolSlot[] = [];
   let sawServerToolCall = false;
@@ -733,10 +741,7 @@ export const consumeTurnStreaming = async function* (
     } as OpenAIResponsesStreamEventEx);
 
   for await (const frame of deferHostedCallBatch(frames, dispatchers)) {
-    if (frame.type !== 'event') {
-      yield frame;
-      continue;
-    }
+    if (frame.type === 'done') continue;
     const event = frame.event;
 
     if (event.type === 'response.queued' || event.type === 'response.created') {
@@ -844,7 +849,7 @@ export const consumeTurnStreaming = async function* (
           continue;
         }
         const call: InterceptedFunctionCall = { functionCall: event.item, parsedArguments: parseServerToolArguments(event.item.arguments) };
-        const slots = finalDispatcher({ intercepted: call, loopState, env, currentInput: currentInput() });
+        const slots = finalDispatcher({ intercepted: call, loopState });
         sawServerToolCall = true;
         interceptedByUpstreamIndex.delete(upstreamIndex);
         if (loopState.remainingToolCalls !== undefined) loopState.remainingToolCalls -= 1;
@@ -970,49 +975,12 @@ export const consumeTurnStreaming = async function* (
   return { dispatchedSlots, sawServerToolCall, sawClientToolCall, turnUsage, terminalStatus };
 };
 
-const errorEventFromResult = (
-  result: Exclude<ChatAttemptOutcome<unknown>, { type: 'events' }>,
-): Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> => {
-  if (result.type === 'internal-error') return {
-    type: 'error', code: 'server_error', message: result.error.message, param: null,
-    provider_specific_fields: internalDebugErrorFields(result.error),
-  };
-  if (result.type === 'plain') {
-    const body = parseJSONWithRawNumbers(decodeResponseBody(result.body)) as Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>;
-    return { ...body, type: 'error' };
-  }
-  const body = parseJSONWithRawNumbers(decodeResponseBody(result.body)) as Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>;
-  return { ...body, type: 'error' };
-};
-
 const responseErrorFromEvent = (
   event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>,
 ): OpenAIResponsesErrorEx | null => {
   const { type: _type, sequence_number: _sequenceNumber, ...fields } = event;
   const payload = ('error' in fields && isJsonObject(fields.error) ? fields.error : fields) as OpenAIResponsesErrorPayload;
   return typeof payload.code === 'string' ? { ...payload, code: payload.code, message: payload.message } : null;
-};
-
-const invalidRequestEnvelope = (
-  message: string,
-  param: string | null,
-  code: string | null | undefined,
-  errorType = 'invalid_request_error',
-): Extract<ChatAttemptOutcome<OpenAIResponsesStreamEventEx>, { type: 'api-error' }> => {
-  const body = JSON.stringify({
-    error: {
-      message,
-      type: errorType,
-      param,
-      code: code === undefined ? 'invalid_request_error' : code,
-    },
-  });
-  return {
-    type: 'api-error',
-    source: 'gateway',
-    http: { status: 400, headers: Object.freeze([Object.freeze(['content-type', 'application/json'] as const)]) },
-    body: new TextEncoder().encode(body),
-  };
 };
 
 // The terminal the shim emits downstream. Unlike `UpstreamTerminal`
@@ -1073,11 +1041,16 @@ async function* materializeServerToolItems(
   codec: SidecarCodec,
 ): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>, void> {
   for (const { intercepted, slot, outputIndex, carrierIndex, carrierId } of dispatchedSlots) {
-    const lifecycle = slot.run();
-    let step = await lifecycle.next();
-    while (!step.done) {
-      yield stampServerToolEvent(merge, outputIndex, slot.id, step.value);
+    const lifecycle: AsyncIterator<ServerToolLifecycleEvent, ServerToolSlotResult> = slot.run();
+    let step;
+    try {
       step = await lifecycle.next();
+      while (!step.done) {
+        yield stampServerToolEvent(merge, outputIndex, slot.id, step.value);
+        step = await lifecycle.next();
+      }
+    } finally {
+      if (step !== undefined && !step.done) await lifecycle.return?.();
     }
     const replayItem: OpenAIResponsesOutputItemEx = {
       type: 'reasoning', id: carrierId, summary: [],
@@ -1094,52 +1067,26 @@ async function* materializeServerToolItems(
   }
 }
 
-async function* consumeBilledTurn(
-  events: AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>, TurnSummary>,
-  result: Extract<ChatAttemptOutcome<OpenAIResponsesStreamEventEx>, { type: 'events' }>,
-  shimUsageId: string,
-  env: StageEnv<ChatPipelineServices>,
-): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>, TurnSummary> {
-  try {
-    return yield* events;
-  } finally {
-    if (result.events.owned && result.events.state === 'open') {
-      await env.discard(result.events);
-    }
-    const usage = env.usageLedger.read(result.usageId, result).billableUsage;
-    env.usageLedger.accumulateBillableUsage(shimUsageId, usage);
-  }
-}
+type Billing = UsageFacts['response.usage.billable'];
 
 async function* runMultiTurnLoop(args: {
-  invocation: ServerToolInvocation;
-  next: import('@floway-dev/pipeline').NextFn<
-    Pick<OpenAIResponsesStageFacts, 'request.payload' | 'request.action'>,
-    ChatAttemptOutcome<OpenAIResponsesStreamEventEx>
-  >;
+  turnPayload: { current: CanonicalOpenAIResponsesPayload };
+  nextTurn: () => Promise<ResponsesBodyBack>;
   merge: MergeState;
   loopState: ServerToolLoopState;
   demoteForcedServerToolChoiceAfterFirstTurn: boolean;
-  firstFrames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>;
-  firstResult: Extract<ChatAttemptOutcome<OpenAIResponsesStreamEventEx>, { type: 'events' }>;
+  first: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>;
   dispatchers: ReadonlyMap<string, ServerToolDispatcher>;
   replayCodec: SidecarCodec;
   canonicalInput: CanonicalOpenAIResponsesInputItem[];
   active: readonly ActiveServerTool[];
-  shimUsageId: string;
-  env: StageEnv<ChatPipelineServices>;
+  signal: AbortSignal;
+  calls: Billing[];
 }): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
-  const { invocation, next, merge, loopState, demoteForcedServerToolChoiceAfterFirstTurn, firstFrames, dispatchers, replayCodec, active, shimUsageId, env } = args;
+  const { turnPayload, nextTurn, merge, loopState, demoteForcedServerToolChoiceAfterFirstTurn, first, dispatchers, replayCodec, active, signal, calls } = args;
   const baseInput = args.canonicalInput;
-  let midStreamError: unknown = undefined;
-  let payload = invocation.payload;
   try {
-    let currentTurn: TurnSummary = yield* consumeBilledTurn(
-      consumeTurnStreaming(firstFrames, merge, true, dispatchers, loopState, active, env, () => payload.input),
-      args.firstResult,
-      shimUsageId,
-      env,
-    );
+    let currentTurn: TurnSummary = yield* consumeTurnStreaming(first, merge, true, dispatchers, loopState, active);
     merge.accumulatedUsage = sumUsage(merge.accumulatedUsage, currentTurn.turnUsage);
     while (true) {
       const turn = currentTurn;
@@ -1186,13 +1133,13 @@ async function* runMultiTurnLoop(args: {
         ...baseInput,
         ...materializeAccumulatedOutput(merge).map(item => item as CanonicalOpenAIResponsesInputItem),
       ];
-      const nextPayload: CanonicalOpenAIResponsesPayload = { ...payload, input: await expandServerToolHistory(nextCanonicalInput, active, replayCodec) };
+      const nextPayload: CanonicalOpenAIResponsesPayload = { ...turnPayload.current, input: await expandServerToolHistory(nextCanonicalInput, active, replayCodec) };
       if (loopState.remainingToolCalls !== undefined) {
         nextPayload.max_tool_calls = Math.max(0, loopState.remainingToolCalls);
       } else {
         delete nextPayload.max_tool_calls;
       }
-      payload = nextPayload;
+      turnPayload.current = nextPayload;
 
       // OpenAI's allowed_tools mode "required" requires at least one listed tool;
       // "auto" also permits a message.
@@ -1200,46 +1147,31 @@ async function* runMultiTurnLoop(args: {
       // After a server tool runs, Floway relaxes the forced choice for this internal
       // continuation so the model can answer, keeping any allowed_tools subset.
       if (demoteForcedServerToolChoiceAfterFirstTurn) {
-        const choice = payload.tool_choice;
-        payload = {
-          ...payload,
+        const choice = turnPayload.current.tool_choice;
+        turnPayload.current = {
+          ...turnPayload.current,
           tool_choice: typeof choice === 'object' && choice?.type === 'allowed_tools' ? { ...choice, mode: 'auto' } : 'auto',
         };
       }
       loopState.iterationCount += 1;
 
-      const nextResult = await next({ 'request.payload': payload, 'request.action': 'generate' });
-      if (nextResult.type !== 'events') {
-        const event = { ...errorEventFromResult(nextResult), sequence_number: merge.sequenceNumber++ };
+      const nextResult = await nextTurn();
+      calls.push(nextResult['response.usage.billable']);
+      const events = nextResult['response.openaiResponses'];
+      if (events === undefined) {
+        const payload = (await readHttpBytes(nextResult['response.http'].body)).utf8();
+        const body = parseJSONWithRawNumbers(payload) as Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>;
+        const event = { ...body, type: 'error' as const, sequence_number: merge.sequenceNumber++ };
         yield eventFrame(event);
-        yield synthesizeTerminalEnvelope(merge, {
-          kind: 'failed',
-          error: responseErrorFromEvent(event),
-        }, active);
+        yield synthesizeTerminalEnvelope(merge, { kind: 'failed', error: responseErrorFromEvent(event) }, active);
         return;
       }
-      currentTurn = yield* consumeBilledTurn(
-        consumeTurnStreaming(
-          nextResult.events,
-          merge,
-          false,
-          dispatchers,
-          loopState,
-          active,
-          env,
-          () => materializeAccumulatedOutput(merge).map(item => item as CanonicalOpenAIResponsesInputItem),
-        ),
-        nextResult,
-        shimUsageId,
-        env,
-      );
+      currentTurn = yield* consumeTurnStreaming(events, merge, false, dispatchers, loopState, active);
       merge.accumulatedUsage = sumUsage(merge.accumulatedUsage, currentTurn.turnUsage);
     }
   } catch (error) {
-    if (merge.lastSeenModel === null) {
-      midStreamError = error;
-      throw error;
-    }
+    if (signal.aborted) return;
+    if (merge.lastSeenModel === null) throw error;
     const failure = {
       type: 'error' as const,
       code: 'server_error',
@@ -1249,147 +1181,155 @@ async function* runMultiTurnLoop(args: {
       sequence_number: merge.sequenceNumber++,
     };
     yield eventFrame(failure);
-    yield synthesizeTerminalEnvelope(merge, {
-      kind: 'failed',
-      error: responseErrorFromEvent(failure),
-    }, active);
-  } finally {
-    if (midStreamError !== undefined) throw midStreamError;
+    yield synthesizeTerminalEnvelope(merge, { kind: 'failed', error: responseErrorFromEvent(failure) }, active);
   }
 }
 
-export const withOpenAIResponsesServerToolShim = (
-  registrations: readonly ServerToolRegistration[],
-) => defineStage<
-  OpenAIResponsesStageFacts,
-  Pick<OpenAIResponsesStageFacts, 'request.payload' | 'request.action'>,
-  ChatAttemptOutcome<OpenAIResponsesStreamEventEx>,
-  ChatAttemptOutcome<OpenAIResponsesStreamEventEx>,
-  never,
-  ChatPipelineServices
->({
-  name: 'serverToolShim',
-  provides: ['request.payload', 'request.action'],
-  execute: async (facts, next, env) => {
-    const active: ActiveServerTool[] = [];
-    const preparedTools: Array<Extract<ServerToolPrepareResult, { type: 'active' }>> = [];
-    const candidate = facts['route.candidate'];
-    const invocation: ServerToolInvocation = {
-      payload: facts['request.payload'],
-      action: facts['request.action'],
-      candidate,
-      targetApi: facts['route.targetApi'],
-    };
+type Request = ResponsesBodyFacts & GatewayHttpFacts;
 
-    // Validate the original request before any hosted rewrite changes the
-    // tool-array indexes used in error paths.
-    for (const prepareServerTool of registrations) {
-      const prepared = await prepareServerTool(invocation, env);
-      if (prepared.type === 'inactive') continue;
-      if (prepared.type === 'invalid-request') {
-        return invalidRequestEnvelope(prepared.message, prepared.param, prepared.code, prepared.errorType);
-      }
-      preparedTools.push(prepared);
-    }
-
-    let payload = invocation.payload;
-    for (const prepared of preparedTools) {
-      const currentTools = Array.isArray(payload.tools) ? payload.tools : [];
-      const toolName = resolveServerToolName(prepared.baseToolName, currentTools, payload.input, payload.tool_choice);
-      const { hosted } = prepared;
-      const choice = payload.tool_choice;
-      let helperFunctionChoice: Exclude<OpenAIResponsesToolChoice, string> | undefined;
-      let rewrittenHelperChoice = choice;
-      if (hosted !== undefined && toolName !== prepared.baseToolName
-        && typeof choice === 'object' && choice !== null) {
-        // Forced and allowed-tools selectors share the same ownership rule. A
-        // bare helper spelling may be rebased only when no client owns it.
-        const clientOwnsName = currentTools.some(tool =>
-          (tool.type === 'function' || tool.type === 'custom') && tool.name === prepared.baseToolName
-          && (!('namespace' in tool) || tool.namespace === undefined))
-          || historicalClientCallableUsesName(prepared.baseToolName, payload.input);
-        if (!clientOwnsName) {
-          const rebaseSelector = <T>(selector: T): T => {
-            if (typeof selector !== 'object' || selector === null || !('type' in selector) || selector.type !== 'function'
-              || !('name' in selector) || selector.name !== prepared.baseToolName
-              || ('namespace' in selector && selector.namespace !== undefined)) return selector;
-            return { ...selector, name: toolName };
-          };
-          if (choice.type === 'allowed_tools' && Array.isArray(choice.tools)) {
-            const tools = choice.tools.map(rebaseSelector);
-            if (tools.some((tool, index) => tool !== choice.tools[index])) rewrittenHelperChoice = { ...choice, tools };
-          } else rewrittenHelperChoice = rebaseSelector(choice);
-          if (rewrittenHelperChoice !== choice) helperFunctionChoice = choice;
-        }
-      }
-      let canonicalHostedTool: OpenAIResponsesHostedTool | undefined = undefined;
-      if (hosted !== undefined) {
-        const rewrite = rewriteHostedDeclarations(payload, hosted, toolName);
-        canonicalHostedTool = rewrite.canonicalTopLevelHostedTool;
-        payload = rewrite.payload;
-      }
-      const originalToolChoice = helperFunctionChoice ?? hostedToolChoiceToRestore(choice, hosted, toolName);
-      if (helperFunctionChoice !== undefined) {
-        payload = { ...payload, tool_choice: rewrittenHelperChoice };
-      }
-      active.push({ ...prepared, toolName, canonicalHostedTool, originalToolChoice });
-    }
-
-    const rewrittenToolChoice = rewriteHostedToolChoice(payload.tool_choice, active);
-    if (rewrittenToolChoice !== payload.tool_choice) {
-      payload = { ...payload, tool_choice: rewrittenToolChoice };
-    }
-
-    const canonicalInput = payload.input;
-    const replayCodec = env.sidecarCodecFactory.codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
-    const nextInput = await expandServerToolHistory(canonicalInput, active, replayCodec);
-    payload = { ...payload, input: nextInput };
-
-    const hostedActive = active.filter(
-      (entry): entry is ActiveServerTool & { hosted: ServerToolHostedDispatch } =>
-        entry.hosted !== undefined,
-    );
-    if (hostedActive.length === 0) return await next({ 'request.payload': payload, 'request.action': facts['request.action'] });
-
-    const dispatchers = new Map<string, ServerToolDispatcher>();
-    for (const entry of hostedActive) dispatchers.set(entry.toolName, entry.hosted.dispatcher);
-    const loopState: ServerToolLoopState = {
-      iterationCount: 1,
-      remainingToolCalls: typeof payload.max_tool_calls === 'number' ? payload.max_tool_calls : undefined,
-    };
-    const demoteForcedServerToolChoiceAfterFirstTurn = isForcedServerToolChoice(payload.tool_choice, dispatchers);
-
-    const firstResult = await next({ 'request.payload': payload, 'request.action': facts['request.action'] });
-    if (firstResult.type !== 'events') return firstResult;
-    const shimUsageId = env.usageLedger.register({
-      modelIdentity: firstResult.modelIdentity,
-      ...(firstResult.performance === undefined ? {} : { performance: firstResult.performance }),
-    });
-    const merged = env.wrapStream<ProtocolFrame<OpenAIResponsesStreamEventEx>, ProtocolFrame<OpenAIResponsesStreamEventEx>>(firstResult.events, {
-      label: 'openai-responses.server-tool.events',
-      transform: (source, _signal, streamEnv) => {
-        const merge = createMergeState();
-        return runMultiTurnLoop({
-          invocation: { ...invocation, payload },
-          next: streamEnv.bind(next),
-          merge,
-          loopState,
-          demoteForcedServerToolChoiceAfterFirstTurn,
-          firstFrames: source,
-          firstResult,
-          dispatchers,
-          replayCodec,
-          canonicalInput,
-          active,
-          shimUsageId,
-          env: streamEnv,
-        });
+export const createServerToolShim = (registrations: readonly ServerToolRegistration[]) =>
+  defineStage<Request, Request, ResponsesBodyBack, ResponsesBodyBack, GatewayServices>({
+    name: 'serverToolShim',
+    through: {
+      request: {
+        needs: [
+          'request.openaiResponses', 'request.http', 'route.candidate', 'route.targetApi',
+          'request.auth.apiKeyId', 'request.auth.user', 'request.route.upstreamIds',
+          'request.route.randomizeUpstreams', 'request.route.runtimeLocation',
+        ],
+        consumes: [],
+        provides: ['request.openaiResponses'],
       },
-    });
-    return {
-      ...firstResult,
-      usageId: shimUsageId,
-      events: merged,
-    };
-  },
-});
+      response: {
+        needs: ['response.openaiResponses', 'response.usage.billable'],
+        consumes: [],
+        provides: ['response.openaiResponses', 'response.usage.billable', 'response.timing.streamEndedAt'],
+      },
+    },
+    return: { provides: [...answerKeys, 'response.openaiResponses'] },
+    execute: async (facts, next, env) => {
+      const turnPayload = { current: facts['request.openaiResponses'] };
+      const invocation: ServerToolInvocation = {
+        candidate: facts['route.candidate'],
+        targetApi: facts['route.targetApi'],
+        get payload() { return turnPayload.current; },
+      };
+      const requestForTurn = (): Request => ({ ...facts, 'request.openaiResponses': turnPayload.current });
+      const active: ActiveServerTool[] = [];
+      const preparedTools: Array<Extract<ServerToolPrepareResult, { type: 'active' }>> = [];
+      // Validate before rewriting so tool-array indexes refer to the caller's payload.
+      for (const register of registrations) {
+        const prepared = await register(invocation, facts, env);
+        if (prepared.type === 'inactive') continue;
+        if (prepared.type === 'invalid-request') {
+          return {
+            ...gatewayAnswer(env, jsonHttpResponse(400, {
+              error: {
+                message: prepared.message, type: prepared.errorType ?? 'invalid_request_error',
+                param: prepared.param, code: prepared.code === undefined ? 'invalid_request_error' : prepared.code,
+              },
+            }, env.clock())),
+            'response.openaiResponses': undefined,
+          };
+        }
+        preparedTools.push(prepared);
+      }
+      if (preparedTools.length === 0) return await next(facts);
+
+      for (const prepared of preparedTools) {
+        const currentTools = Array.isArray(turnPayload.current.tools) ? turnPayload.current.tools : [];
+        const toolName = resolveServerToolName(prepared.baseToolName, currentTools, turnPayload.current.input, turnPayload.current.tool_choice);
+        const { hosted } = prepared;
+        const choice = turnPayload.current.tool_choice;
+        let helperFunctionChoice: Exclude<OpenAIResponsesToolChoice, string> | undefined;
+        let rewrittenHelperChoice = choice;
+        if (hosted !== undefined && toolName !== prepared.baseToolName
+          && typeof choice === 'object' && choice !== null) {
+          // Forced and allowed-tools selectors share the same ownership rule. A
+          // bare helper spelling may be rebased only when no client owns it.
+          const clientOwnsName = currentTools.some(tool =>
+            (tool.type === 'function' || tool.type === 'custom') && tool.name === prepared.baseToolName
+            && (!('namespace' in tool) || tool.namespace === undefined))
+            || historicalClientCallableUsesName(prepared.baseToolName, turnPayload.current.input);
+          if (!clientOwnsName) {
+            const rebaseSelector = <T>(selector: T): T => {
+              if (typeof selector !== 'object' || selector === null || !('type' in selector) || selector.type !== 'function'
+                || !('name' in selector) || selector.name !== prepared.baseToolName
+                || ('namespace' in selector && selector.namespace !== undefined)) return selector;
+              return { ...selector, name: toolName };
+            };
+            if (choice.type === 'allowed_tools' && Array.isArray(choice.tools)) {
+              const tools = choice.tools.map(rebaseSelector);
+              if (tools.some((tool, index) => tool !== choice.tools[index])) rewrittenHelperChoice = { ...choice, tools };
+            } else rewrittenHelperChoice = rebaseSelector(choice);
+            if (rewrittenHelperChoice !== choice) helperFunctionChoice = choice;
+          }
+        }
+        let canonicalHostedTool: OpenAIResponsesHostedTool | undefined = undefined;
+        if (hosted !== undefined) {
+          const rewrite = rewriteHostedDeclarations(turnPayload.current, hosted, toolName);
+          canonicalHostedTool = rewrite.canonicalTopLevelHostedTool;
+          turnPayload.current = rewrite.payload;
+        }
+        const originalToolChoice = helperFunctionChoice ?? hostedToolChoiceToRestore(choice, hosted, toolName);
+        if (helperFunctionChoice !== undefined) {
+          turnPayload.current = { ...turnPayload.current, tool_choice: rewrittenHelperChoice };
+        }
+        active.push({ ...prepared, toolName, canonicalHostedTool, originalToolChoice });
+      }
+
+      const rewrittenToolChoice = rewriteHostedToolChoice(turnPayload.current.tool_choice, active);
+      if (rewrittenToolChoice !== turnPayload.current.tool_choice) {
+        turnPayload.current = { ...turnPayload.current, tool_choice: rewrittenToolChoice };
+      }
+
+      const canonicalInput = turnPayload.current.input;
+      const replayCodec = env.services.sidecarCodecs.codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
+      const nextInput = await expandServerToolHistory(canonicalInput, active, replayCodec);
+      turnPayload.current = { ...turnPayload.current, input: nextInput };
+
+      const hostedActive = active.filter(
+        (entry): entry is ActiveServerTool & { hosted: ServerToolHostedDispatch } =>
+          entry.hosted !== undefined,
+      );
+      if (hostedActive.length === 0) return await next(requestForTurn());
+
+      const dispatchers = new Map<string, ServerToolDispatcher>();
+      for (const entry of hostedActive) dispatchers.set(entry.toolName, entry.hosted.dispatcher);
+      const loopState: ServerToolLoopState = {
+        iterationCount: 1,
+        remainingToolCalls: typeof turnPayload.current.max_tool_calls === 'number' ? turnPayload.current.max_tool_calls : undefined,
+      };
+      const demoteForcedServerToolChoiceAfterFirstTurn = isForcedServerToolChoice(turnPayload.current.tool_choice, dispatchers);
+
+      const first = await next(requestForTurn());
+      const stream = first['response.openaiResponses'];
+      if (stream === undefined) return first;
+
+      const calls = [first['response.usage.billable']];
+      const merge = createMergeState();
+      const sealedCalls = Promise.withResolvers<readonly Billing[]>();
+      const events = env.wrapStream(stream, {
+        label: 'OpenAI Responses server-tool rounds',
+        transform: (source, signal) => runMultiTurnLoop({
+          turnPayload, nextTurn: () => next(requestForTurn()), merge, loopState, demoteForcedServerToolChoiceAfterFirstTurn,
+          first: source, dispatchers, replayCodec, canonicalInput, active, signal, calls,
+        }),
+        // A release closes the inner stream after this hook. Seal the list
+        // synchronously and let finalization wait for its individual calls.
+        onClose: () => {
+          sealedCalls.resolve(calls);
+          streamEnd.resolve(env.clock());
+        },
+      });
+      const streamEnd = env.deferred<number | null>('server-tool stream end', events);
+      return {
+        ...first,
+        'response.openaiResponses': events,
+        'response.usage.billable': env.defer('server-tool rounds', sealedCalls.promise.then(mergeBillableCalls)),
+        'response.timing.streamEndedAt': streamEnd.deferred,
+      };
+    },
+  });
+
+export const serverToolShim = createServerToolShim([webSearchServerTool, imageGenerationServerTool]);

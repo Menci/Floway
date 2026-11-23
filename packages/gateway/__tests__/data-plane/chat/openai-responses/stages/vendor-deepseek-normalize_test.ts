@@ -1,19 +1,25 @@
 import { test } from 'vitest';
 
+import { driveResponsesStage } from './drive.ts';
 import { vendorDeepSeekNormalize } from '../../../../../src/data-plane/chat/openai-responses/stages/vendor-deepseek-normalize.ts';
-import { createManagedProtocolFrames, runChatStage, stubRouteCandidate } from '../../../../test-utils/chat-pipeline.ts';
-import { assertEquals, testTelemetryModelIdentity } from '@floway-dev/test-utils';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { assert, assertEquals } from '@floway-dev/test-utils';
 
-test('translates the canonical no-reasoning sentinel for DeepSeek', async () => {
-  let payload: Record<string, unknown> | undefined;
-  await runChatStage({
-    stage: vendorDeepSeekNormalize,
-    facts: { 'route.candidate': stubRouteCandidate({ enabledFlags: ['vendor-deepseek'] }), 'request.payload': { model: 'm', input: [], reasoning: { effort: 'none' } }, 'request.action': 'generate', 'route.targetApi': 'openaiResponses' },
-    next: (provided, env) => {
-      payload = provided['request.payload'] as unknown as Record<string, unknown>;
-      return { type: 'events' as const, events: createManagedProtocolFrames(env, []), modelIdentity: testTelemetryModelIdentity };
-    },
+const rewrite = async (input: CanonicalOpenAIResponsesPayload) => {
+  const { seen, done } = await driveResponsesStage(vendorDeepSeekNormalize, input, { enabledFlags: new Set(['vendor-deepseek']) });
+  assert(seen !== undefined);
+  assertEquals(await done, { ok: true });
+  return { payload: seen };
+};
+
+test("vendor-deepseek translates canonical reasoning.effort: 'none' into top-level thinking:{type:'disabled'}", async () => {
+  const input = await rewrite({
+    model: 'deepseek-reasoner',
+    input: [{ type: 'message', role: 'user', content: 'hi' }],
+    reasoning: { effort: 'none' },
   });
-  assertEquals(payload?.reasoning, undefined);
-  assertEquals(payload?.thinking, { type: 'disabled' });
+
+  const out = input.payload as CanonicalOpenAIResponsesPayload & Record<string, unknown>;
+  assertEquals(out.reasoning, undefined);
+  assertEquals(out.thinking, { type: 'disabled' });
 });

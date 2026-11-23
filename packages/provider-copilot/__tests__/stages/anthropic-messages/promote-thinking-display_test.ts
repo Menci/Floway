@@ -1,15 +1,10 @@
 import { test } from 'vitest';
 
-import { omitPromotedThinkingTextFromProtocolFrames, promoteCopilotThinkingDisplay, resolveAnthropicMessagesDownstreamThinkingDisplay } from '../../../src/stages/anthropic-messages/promote-thinking-display.ts';
+import { resolveAnthropicMessagesDownstreamThinkingDisplay } from '../../../src/stages/anthropic-messages/promote-thinking-display.ts';
+import { fakeCopilotWire, invokeAnthropic, protocolSse } from '../../pipeline-fixture.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import { assertEquals } from '@floway-dev/test-utils';
-
-const collect = async <T>(events: AsyncIterable<T>): Promise<T[]> => {
-  const collected: T[] = [];
-  for await (const event of events) collected.push(event);
-  return collected;
-};
 
 const makePayload = (
   thinking: AnthropicMessagesPayload['thinking'],
@@ -39,12 +34,27 @@ test('resolveAnthropicMessagesDownstreamThinkingDisplay exposes 4.7+ omitted by 
   );
 });
 
-test('promoteCopilotThinkingDisplay overrides omitted but preserves full', () => {
-  const omitted = promoteCopilotThinkingDisplay(makePayload({ type: 'adaptive', display: 'omitted' }));
-  const full = promoteCopilotThinkingDisplay(makePayload({ type: 'adaptive', display: 'full' }));
+const runThinking = async (
+  payload: AnthropicMessagesPayload,
+  frames: AsyncIterable<ProtocolFrame<AnthropicMessagesStreamEventEx>> | readonly ProtocolFrame<AnthropicMessagesStreamEventEx>[] = [doneFrame()],
+) => {
+  const { model: id, ...requestPayload } = payload;
+  let wire: AnthropicMessagesPayload | undefined;
+  const { provider, model, fetcher } = await fakeCopilotWire('/v1/messages', id, async request => {
+    wire = await request.json() as AnthropicMessagesPayload;
+    return protocolSse(frames);
+  });
+  const result = await invokeAnthropic(provider.pipelines.anthropicMessages, model, requestPayload, [], fetcher);
+  if (wire === undefined) throw new Error('Expected the Copilot request');
+  return { wire, events: result.events };
+};
 
-  assertEquals(omitted.payload.thinking !== undefined && 'display' in omitted.payload.thinking ? omitted.payload.thinking.display : undefined, 'summarized');
-  assertEquals(full.payload.thinking !== undefined && 'display' in full.payload.thinking ? full.payload.thinking.display : undefined, 'full');
+test('Copilot thinking display overrides omitted but preserves full', async () => {
+  const omitted = await runThinking(makePayload({ type: 'adaptive', display: 'omitted' }));
+  const full = await runThinking(makePayload({ type: 'adaptive', display: 'full' }));
+
+  assertEquals(omitted.wire.thinking, { type: 'adaptive', display: 'summarized' });
+  assertEquals(full.wire.thinking, { type: 'adaptive', display: 'full' });
 });
 
 test('promoteCopilotThinkingDisplay simulates omitted display on protocol events', async () => {
@@ -71,7 +81,8 @@ test('promoteCopilotThinkingDisplay simulates omitted display on protocol events
     yield doneFrame();
   })();
 
-  assertEquals(await collect(omitPromotedThinkingTextFromProtocolFrames(frames)), [
+  const result = await runThinking(makePayload({ type: 'adaptive', display: 'omitted' }), frames);
+  assertEquals(result.events, [
     eventFrame<AnthropicMessagesStreamEventEx>({
       type: 'content_block_start',
       index: 0,

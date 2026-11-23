@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { classifyCopilotCompact } from '../../../src/stages/anthropic-messages/set-compact-headers.ts';
+import { anthropicMessagesStages } from '../../../src/stages/anthropic-messages/index.ts';
+import { inspectRequestStage } from '../../pipeline-fixture.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -16,7 +17,9 @@ test('Compact headers set when the last user message carries all three markers',
     messages: [{ role: 'user', content: COMPACT_LAST_MESSAGE_TEXT }],
   };
 
-  assertEquals(classifyCopilotCompact(payload), 'compact-request');
+  const { headers } = await inspectRequestStage(anthropicMessagesStages, 'set-compact-headers', payload);
+  assertEquals(headers.get('x-initiator'), 'agent');
+  assertEquals(headers.get('x-interaction-type'), 'conversation-compaction');
 });
 
 test('Compact headers set when the system prompt starts with a compact summarization prefix', async () => {
@@ -27,7 +30,9 @@ test('Compact headers set when the system prompt starts with a compact summariza
     messages: [{ role: 'user', content: 'go ahead' }],
   };
 
-  assertEquals(classifyCopilotCompact(payload), 'compact-request');
+  const { headers } = await inspectRequestStage(anthropicMessagesStages, 'set-compact-headers', payload);
+  assertEquals(headers.get('x-initiator'), 'agent');
+  assertEquals(headers.get('x-interaction-type'), 'conversation-compaction');
 });
 
 // Real client scenario: clients that round-trip the previous request's user
@@ -45,7 +50,9 @@ test('Compact headers absent when the last message is assistant-role with compac
     ],
   };
 
-  assertEquals(classifyCopilotCompact(payload), null);
+  const { headers } = await inspectRequestStage(anthropicMessagesStages, 'set-compact-headers', payload);
+  assertEquals(headers.has('x-initiator'), false);
+  assertEquals(headers.has('x-interaction-type'), false);
 });
 
 test('Auto-continue marks Claude Code resume prompts with x-initiator: agent only', async () => {
@@ -60,5 +67,7 @@ test('Auto-continue marks Claude Code resume prompts with x-initiator: agent onl
     ],
   };
 
-  assertEquals(classifyCopilotCompact(payload), 'auto-continue');
+  const { headers } = await inspectRequestStage(anthropicMessagesStages, 'set-compact-headers', payload);
+  assertEquals(headers.get('x-initiator'), 'agent');
+  assertEquals(headers.has('x-interaction-type'), false);
 });

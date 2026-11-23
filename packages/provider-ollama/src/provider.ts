@@ -33,7 +33,7 @@ import { pricingForOllamaModelKey } from './pricing.ts';
 import { readOllamaUpstreamState } from './state.ts';
 import { runOllamaScheduledTask } from './usage-probe.ts';
 import { type ModelEndpoints, kindForEndpoints } from '@floway-dev/protocols/common';
-import { publicModelId, resolveEffectiveFlags, type FlagId, type ProviderInstance, type Provider, type ProviderModel, type UpstreamRecord } from '@floway-dev/provider';
+import { publicModelId, resolveEffectiveFlags, type FlagId, type Provider, type ProviderInstance, type ProviderModel, type UpstreamRecord } from '@floway-dev/provider';
 
 // Vision / tool / thinking capabilities live alongside `embedding` in the
 // /api/show response. Embedding is the only one that drives a different
@@ -127,7 +127,7 @@ export const createOllamaProvider = (record: UpstreamRecord): Provider => {
     disabledPublicModelIds: record.disabledPublicModelIds,
     modelPrefix: record.modelPrefix,
     modelsCache: record.modelsCache,
-    pipelines: createOllamaPipelines(record, config, state),
+    pipelines: createOllamaPipelines(record.id, config, state),
     instance,
   };
 };

@@ -1,32 +1,48 @@
 import { test } from 'vitest';
 
+import { driveResponsesStage } from './drive.ts';
 import { disableReasoningOnForcedToolChoice } from '../../../../../src/data-plane/chat/openai-responses/stages/disable-reasoning-on-forced-tool-choice.ts';
-import { createManagedProtocolFrames, runChatStage, stubRouteCandidate } from '../../../../test-utils/chat-pipeline.ts';
-import { testTelemetryModelIdentity, assertEquals } from '@floway-dev/test-utils';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { assert, assertEquals } from '@floway-dev/test-utils';
 
-const run = async (toolChoice: unknown, enabled: boolean) => {
-  let payload: unknown;
-  const facts = {
-    'route.candidate': stubRouteCandidate({ enabledFlags: enabled ? ['disable-reasoning-on-forced-tool-choice'] : [] }),
-    'request.payload': { model: 'm', input: [], tool_choice: toolChoice } as never,
-    'request.action': 'generate' as const,
-    'route.targetApi': 'openaiResponses' as const,
-  };
-  await runChatStage({
-    stage: disableReasoningOnForcedToolChoice,
-    facts,
-    next: (provided, env) => {
-      payload = provided['request.payload'];
-      return { type: 'events' as const, events: createManagedProtocolFrames(env, []), modelIdentity: testTelemetryModelIdentity };
-    },
-  });
-  return payload as { reasoning?: unknown };
+const rewrite = async (input: CanonicalOpenAIResponsesPayload) => {
+  const { seen, done } = await driveResponsesStage(disableReasoningOnForcedToolChoice, input, { enabledFlags: new Set(['disable-reasoning-on-forced-tool-choice']) });
+  assert(seen !== undefined);
+  assertEquals(await done, { ok: true });
+  return { payload: seen };
 };
 
-test('sets the canonical reasoning sentinel for a forced tool choice', async () => {
-  assertEquals((await run('required', true)).reasoning, { effort: 'none' });
+test('responses required tool_choice sets reasoning.effort to none', async () => {
+  const input = await rewrite({
+    model: 'm',
+    input: [{ type: 'message', role: 'user', content: 'hi' }],
+    reasoning: { effort: 'high' },
+    tool_choice: 'required',
+  });
+
+  assertEquals(input.payload.reasoning, { effort: 'none' });
 });
-test('leaves autonomous choice and a disabled flag untouched', async () => {
-  assertEquals((await run('auto', true)).reasoning, undefined);
-  assertEquals((await run('required', false)).reasoning, undefined);
+
+test('responses object tool_choice is forced', async () => {
+  const input = await rewrite({
+    model: 'm',
+    input: [{ type: 'message', role: 'user', content: 'hi' }],
+    reasoning: { effort: 'high' },
+    tool_choice: { type: 'custom', name: 'x' },
+  });
+
+  assertEquals(input.payload.reasoning, { effort: 'none' });
+});
+
+test('responses non-forced tool_choice leaves reasoning untouched', async () => {
+  for (const tool_choice of ['auto', 'none'] as const) {
+    const input = await rewrite({
+      model: 'm',
+      input: [{ type: 'message', role: 'user', content: 'hi' }],
+      reasoning: { effort: 'high' },
+      tool_choice,
+    });
+
+    assertEquals(input.payload.reasoning, { effort: 'high' });
+  }
 });

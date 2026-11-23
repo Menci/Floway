@@ -6,6 +6,8 @@ import { installDumpStubs } from '../../dump/test-fixtures.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
 import { buildCustomUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
 import { flushBackground } from '../../test-utils/background-tracker.ts';
+import { createDumpDecoder, projectWireExchanges } from '@floway-dev/dump';
+import { Bytes } from '@floway-dev/pipeline';
 import { clearInProcessCopilotTokenCache } from '@floway-dev/provider-copilot';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 
@@ -81,7 +83,7 @@ test('/v1/completions streaming forwards usage chunk when the client opted in', 
 // Dual-path coverage: usage + performance + dump telemetry must land
 // equivalently on both the non-streaming JSON and the streaming SSE
 // branches. The handler does not force `stream: true` upstream the way
-// openai-chat-completions does (no chat protocol frame normalization), so the two
+// openai-chat-completions does (no interceptor framework to feed), so the two
 // paths really do exercise different scaffold branches and the assertions
 // here keep them honest.
 test.each(['read error', 'premature EOF', 'native error'] as const)('/v1/completions sends a data-only failure after partial output on %s', async mode => {
@@ -119,7 +121,6 @@ test.each(['read error', 'premature EOF', 'native error'] as const)('/v1/complet
     },
   );
   await flushAsyncWork();
-  await flushBackground();
   const [performance] = await repo.performance.listAll();
   assertEquals(performance.errorsNoOutput, 1);
 });
@@ -151,7 +152,6 @@ test('/v1/completions non-streaming records usage row, performance neutral row (
   );
 
   await flushAsyncWork();
-  await flushBackground();
 
   const usage = await repo.usage.listAll();
   assertEquals(usage.length, 1);
@@ -164,6 +164,7 @@ test('/v1/completions non-streaming records usage row, performance neutral row (
   assertEquals(performance[0]?.requests, 1);
   assertEquals(performance[0]?.errorsNoOutput, 0);
 
+  await flushBackground();
   assertEquals(dumpStubs.stored.length, 1);
   const dump = dumpStubs.stored[0]!;
   assertEquals(dump.meta.path, '/v1/completions');
@@ -171,7 +172,11 @@ test('/v1/completions non-streaming records usage row, performance neutral row (
   assertEquals(dump.meta.model, 'davinci-002');
   assertEquals(dump.meta.inputTokens, 7);
   assertEquals(dump.meta.outputTokens, 2);
-  assertEquals(dump.artifact.byteLength > 0, true);
+  // Non-streaming: the upstream sent a one-shot JSON, so the dump
+  // captures the bytes (not a frame log).
+  const decoder = createDumpDecoder();
+  decoder.push(dump.artifact);
+  assertEquals(projectWireExchanges(decoder.finish()).downstreamResponse?.body instanceof Bytes, true);
 });
 
 test('/v1/completions streaming strips the unrequested usage chunk yet records usage and a frame-log dump', async () => {
@@ -197,7 +202,6 @@ test('/v1/completions streaming strips the unrequested usage chunk yet records u
   );
 
   await flushAsyncWork();
-  await flushBackground();
 
   const usage = await repo.usage.listAll();
   assertEquals(usage.length, 1);
@@ -208,6 +212,7 @@ test('/v1/completions streaming strips the unrequested usage chunk yet records u
   assertEquals(performance[0]?.requests, 1);
   assertEquals(performance[0]?.errorsNoOutput, 0);
 
+  await flushBackground();
   assertEquals(dumpStubs.stored.length, 1);
   const dump = dumpStubs.stored[0]!;
   assertEquals(dump.meta.path, '/v1/completions');
@@ -215,7 +220,11 @@ test('/v1/completions streaming strips the unrequested usage chunk yet records u
   assertEquals(dump.meta.model, 'davinci-002');
   assertEquals(dump.meta.inputTokens, 4);
   assertEquals(dump.meta.outputTokens, 2);
-  const artifact = new TextDecoder().decode(dump.artifact);
-  assertEquals(artifact.includes('"usage"'), true);
-  assertEquals(artifact.includes('"prompt_tokens":4'), true);
+  const decoder = createDumpDecoder();
+  decoder.push(dump.artifact);
+  const exchange = projectWireExchanges(decoder.finish());
+  const decodedFrames = (frames: readonly { readonly value: unknown }[] | undefined) =>
+    (frames ?? []).map(({ value }) => value instanceof Bytes ? value.utf8() : '').join('');
+  assertEquals(decodedFrames(exchange.downstreamResponse?.stream?.frames).includes('"usage"'), false);
+  assertEquals(decodedFrames(exchange.upstreamExchanges[0]?.response.stream?.frames).includes('"prompt_tokens":4'), true);
 });

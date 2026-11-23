@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { applyCopilotTopLevelCacheControl } from '../../../src/stages/anthropic-messages/apply-top-level-cache-control.ts';
+import { anthropicMessagesStages } from '../../../src/stages/anthropic-messages/index.ts';
+import { inspectRequestStage } from '../../pipeline-fixture.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -15,7 +16,7 @@ test('ports top-level cache_control onto the last cacheable block and drops the 
       { role: 'user', content: [{ type: 'text', text: 'second' }] },
     ],
   };
-  const rewritten = applyCopilotTopLevelCacheControl(payload);
+  const rewritten = (await inspectRequestStage(anthropicMessagesStages, 'apply-top-level-cache-control', payload)).payload;
 
   assertEquals((rewritten as { cache_control?: unknown }).cache_control, undefined);
   assertEquals(rewritten.messages[2].content, [{ type: 'text', text: 'second', cache_control: { type: 'ephemeral' } }]);
@@ -30,7 +31,7 @@ test('respects an explicit cache_control on the last cacheable block', async () 
     cache_control: { type: 'ephemeral' },
     messages: [{ role: 'user', content: [{ type: 'text', text: 'hi', cache_control: explicit }] }],
   };
-  const rewritten = applyCopilotTopLevelCacheControl(payload);
+  const rewritten = (await inspectRequestStage(anthropicMessagesStages, 'apply-top-level-cache-control', payload)).payload;
 
   assertEquals((rewritten as { cache_control?: unknown }).cache_control, undefined);
   assertEquals(rewritten.messages[0].content, [{ type: 'text', text: 'hi', cache_control: explicit }]);
@@ -46,7 +47,7 @@ test('walks past trailing non-cacheable blocks to find the last cacheable one', 
       { role: 'assistant', content: [{ signature: '', type: 'thinking', thinking: 'pondering' }] },
     ],
   };
-  const rewritten = applyCopilotTopLevelCacheControl(payload);
+  const rewritten = (await inspectRequestStage(anthropicMessagesStages, 'apply-top-level-cache-control', payload)).payload;
 
   assertEquals((rewritten as { cache_control?: unknown }).cache_control, undefined);
   assertEquals(rewritten.messages[1].content, [{ signature: '', type: 'thinking', thinking: 'pondering' }]);

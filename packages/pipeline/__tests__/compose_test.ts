@@ -1,250 +1,293 @@
 import { describe, expect, it } from 'vitest';
 
-import { compose, fragment, pipeline } from '../src/compose.ts';
-import type { PipelineBuilder } from '../src/compose.ts';
-import { runPipeline } from '../src/run.ts';
-import { defineRequestStage, defineStage, dispatch, handoff, terminal } from '../src/stage.ts';
-import type { Facts } from '../src/types.ts';
+import { compose, DeclarationViolationError, defineEnding, defineStage, link, run } from '../src/index.ts';
+import type { DynamicTarget, IntoMap, Pipeline, StaticTarget } from '../src/index.ts';
 
-describe('pipeline composition', () => {
-  it('supports request stages, ordinary stages, fragments, and terminal endings', async () => {
-    const makeRequest = defineStage<
-      { input: string },
-      { first: string },
-      number,
-      number,
-      never,
-      Record<never, never>
-    >({
-      name: 'make-request',
-      provides: ['first'],
-      execute: async (facts, next, env) => {
-        env.log.info('request');
-        return await next({ first: `${facts.input}!` });
+const options = { services: {}, finalizationTimeoutMs: 100 };
+const empty = { needs: [], consumes: [], provides: [] };
+const passthrough = { request: empty, response: { ...empty, needs: ['result'] } };
+const terminal = defineEnding<{ input: number }, { result: string }>({
+  name: 'leaf', request: { needs: ['input'] }, return: { provides: ['result'] },
+  execute: async ({ input }) => ({ result: String(input) }),
+});
+
+describe('composition', () => {
+  it('derives the entry and exit across edits and synthetic answers', () => {
+    const stage = defineStage<{ seed: number }, { input: number }, { result: string }, { outer: string }>({
+      name: 'format',
+      through: {
+        request: { needs: ['seed'], consumes: ['seed'], provides: ['input'] },
+        response: { needs: ['result'], consumes: ['result'], provides: ['outer'] },
+      },
+      return: { provides: ['outer', 'optional'] },
+      execute: async ({ seed, ...rest }, next) => {
+        const { result, ...back } = await next({ ...rest, input: seed });
+        return { ...back, outer: result };
       },
     });
-    const request = defineRequestStage<
-      { first: string },
-      { parsed: number },
-      'first',
-      Record<never, never>
-    >({
-      name: 'parse',
-      consumes: ['first'],
-      provides: ['parsed'],
-      execute: async (facts, next) => await next({ parsed: facts.first.length }),
+    const pipeline = compose<{ seed: number }, { outer: string }, {}>('format', { stages: [stage], ending: terminal });
+    expect(pipeline.entry).toEqual(['seed']);
+    expect(pipeline.exit).toEqual(['outer']);
+    expect(Object.isFrozen(pipeline.entry)).toBe(true);
+  });
+
+  it('rejects a later need for a consumed key, response needs missing on a synthetic branch, and duplicate names', () => {
+    const consume = defineStage({
+      name: 'consume', through: { request: { ...empty, consumes: ['input'] }, response: empty },
+      execute: async (facts, next) => await next(facts),
     });
-    const shared = fragment<{ parsed: number }>()
-      .use(defineStage<{ parsed: number }, { doubled: number }, number, number, never, Record<never, never>>({
-        name: 'double',
-        provides: ['doubled'],
-        execute: async (facts, next) => await next({ doubled: facts.parsed * 2 }),
-      }));
-    const body = pipeline<{ input: string }>('composition')
-      .use(makeRequest)
-      .use(request)
-      .useFragment(shared)
-      .end(terminal<{ doubled: number }, number, Record<never, never>>(
-        'finish',
-        async facts => facts.doubled,
-      ));
+    expect(() => compose('consumed', { stages: [consume], ending: terminal })).toThrow('consumed by an earlier stage');
 
-    await expect(runPipeline(body, { input: 'hello' })).resolves.toBe(12);
-  });
-
-  it('keeps option bags valid for request stages and composes with the functional API', async () => {
-    const stage = defineRequestStage<{ input: string }, { marker?: string }, never, Record<never, never>>({
-      name: 'optional',
-      execute: async (_facts, next) => await next({}),
+    const outer = defineStage({
+      name: 'outer', through: { request: empty, response: { ...empty, needs: ['result'] } },
+      execute: async (facts, next) => await next(facts),
     });
-    const built = pipeline<{ input: string }>('functional')
-      .use(stage)
-      .end(terminal<{ input: string }, string, Record<never, never>>('answer', async facts => facts.input));
-    const composed = compose('composed', pipeline<{ input: string }>('unused').use(stage), terminal('done', async (facts: { input: string }) => facts.input));
-    await expect(runPipeline(built, { input: 'x' })).resolves.toBe('x');
-    await expect(runPipeline(composed, { input: 'y' })).resolves.toBe('y');
-  });
-
-  it('dispatches to the selected pipeline through a typed handoff', async () => {
-    const target = pipeline<{ value: bigint }>('target')
-      .end(terminal<{ value: bigint }, string, Record<never, never>>('target-end', async facts => facts.value.toString()));
-    const root = pipeline<{ value: bigint }>('root')
-      .end(dispatch<{ value: bigint }, string, Record<never, never>>(
-        'select',
-        facts => handoff(target, { value: facts.value }),
-      ));
-    await expect(runPipeline(root, { value: 123n })).resolves.toBe('123');
-  });
-
-  it('keeps a zero-stage terminal pipeline output strongly typed', async () => {
-    const onlyTerminal = pipeline<{ input: string }>('terminal-only')
-      .end(terminal<{ input: string }, number, Record<never, never>>('only', async facts => facts.input.length));
-    const value: number = await runPipeline(onlyTerminal, { input: 'abc' });
-    expect(value).toBe(3);
-  });
-
-  it('requires service options only for pipelines with required services', async () => {
-    const noServices = pipeline<{ input: string }>('no-services')
-      .end(terminal<{ input: string }, string, Record<never, never>>('end', async facts => facts.input));
-    await expect(runPipeline(noServices, { input: 'ok' })).resolves.toBe('ok');
-
-    type Services = { readonly prefix: string };
-    const withServices = pipeline<{ input: string }>('services')
-      .end(terminal<{ input: string }, string, Services>('service-end', async (facts, env) => facts.input + env.prefix));
-    // @ts-expect-error Required services must be provided.
-    const missingServices = runPipeline(withServices, { input: 'x' });
-    void missingServices;
-    await expect(runPipeline(withServices, { input: 'x' }, { services: { prefix: '!' } })).resolves.toBe('x!');
-  });
-
-  it('preserves the full fact flow across a fifteen-stage mixed pipeline', async () => {
-    type State = { count: number; text: string; optional?: string };
-    let builder: PipelineBuilder<State, any, any, any, any> = pipeline<State>('fifteen');
-    for (let index = 0; index < 5; index++) {
-      builder = builder.use(defineRequestStage<State, { text: string }, 'text', Record<never, never>>({
-        name: `request-${index}`,
-        consumes: ['text'],
-        provides: ['text'],
-        execute: async (facts, next) => await next({ text: `${facts.text}${index}` }),
-      }));
-    }
-    for (let index = 0; index < 5; index++) {
-      builder = builder.use(defineStage<State, { count: number }, State, State, 'count', Record<never, never>>({
-        name: `stage-${index}`,
-        consumes: ['count'],
-        provides: ['count'],
-        execute: async (facts, next) => await next({ count: facts.count + index + 1 }),
-      }));
-    }
-    const layered = fragment<State>()
-      .use(defineStage<State, { optional?: string }, State, State, never, Record<never, never>>({
-        name: 'optional-clear',
-        provides: ['optional'],
-        execute: async (_facts, next) => await next({ optional: undefined }),
-      }));
-    builder = builder.useFragment(layered).useFragment(layered);
-    const final = builder.end(terminal<State, Facts, Record<never, never>>('terminal', async facts => facts));
-    await expect(runPipeline(final, { count: 0, text: 'a' })).resolves.toMatchObject({ count: 15, text: 'a01234' });
-  });
-
-  it('emits readable missing-fact compile-time diagnostics', () => {
-    const needsInput = defineStage<{ input: string }, Record<never, never>, string, string>({
-      name: 'needs-input',
-      execute: async (facts, next) => await next(),
+    const synthetic = defineStage({
+      name: 'only-answer', return: { provides: ['different'] },
+      execute: async () => ({ different: 17 }),
     });
-    // @ts-expect-error The builder tracks the entry facts and rejects a missing input.
-    pipeline<Record<never, never>>('invalid').use(needsInput);
-    expect(needsInput.name).toBe('needs-input');
+    expect(() => compose('uncovered', { stages: [outer, synthetic], ending: terminal })).toThrow('no child guarantees "result"');
+    expect(() => compose('duplicate', { stages: [outer, outer], ending: terminal })).toThrow('Duplicate stage');
   });
 
-  it('rejects incompatible upward outcomes and consumed fact reads at compile time', () => {
-    const expectsStringInner = defineStage<{ a: string }, { b: number }, string, string, 'a'>({
-      name: 'consume-a',
-      consumes: ['a'],
-      execute: async (facts, next) => await next({ b: facts.a.length }),
+  it('links TDZ-safe mutual recursion and resolves each static thunk once', async () => {
+    type Input = { input: number };
+    type Output = { result: string };
+    type Target = { other: StaticTarget<Input, Output, {}> };
+    const ending = defineEnding<Input, Output, Target>({
+      name: 'recur', request: { needs: ['input'] }, return: { provides: ['result'] },
+      into: { other: { ...passthrough, request: { ...empty, provides: ['input'] } } },
+      execute: async (facts, into) => facts.input > 0 ? await into.other({ input: facts.input - 1 }) : ({ result: 'done' }),
     });
-    const readsConsumedA = defineStage<{ a: string }, Record<never, never>, string, string>({
-      name: 'reads-consumed-a',
-      execute: async (_facts, next) => await next(),
+    let resolutions = 0;
+    const a: Pipeline<Input, Output, {}> = compose<Input, Output, {}, Target>('a', {
+      stages: [], ending, targets: { other: () => { resolutions++; return b; } },
     });
-    const returnsNumberOut = defineStage<{ b: number }, Record<never, never>, number, number>({
-      name: 'returns-number',
-      execute: async (_facts, next) => await next(),
+    const b: Pipeline<Input, Output, {}> = compose<Input, Output, {}, Target>('b', {
+      stages: [], ending, targets: { other: () => { resolutions++; return a; } },
     });
-    const returnsNumberEnd = terminal<{ b: number }, number>('num-end', async facts => facts.b);
-
-    // @ts-expect-error Fact "a" was consumed by expectsStringInner.
-    pipeline<{ a: string }>('consumed-err').use(expectsStringInner).use(readsConsumedA);
-
-    // @ts-expect-error Stage returns number, which does not satisfy expected inner outcome string.
-    pipeline<{ a: string }>('stage-outcome-err').use(expectsStringInner).use(returnsNumberOut);
-
-    // @ts-expect-error Ending returns number, which does not satisfy expected inner outcome string.
-    pipeline<{ a: string }>('ending-outcome-err').use(expectsStringInner).end(returnsNumberEnd);
-
-    const target = pipeline<{ x: number }>('target').end(terminal<{ x: number }, string>('t', async f => String(f.x)));
-    // @ts-expect-error Handoff input must match target's entry facts.
-    const badHandoff = () => handoff(target, { x: 'not-a-number' });
-    void badHandoff;
-
-    expect(expectsStringInner.consumes).toEqual(['a']);
+    expect(resolutions).toBe(0);
+    await expect(run(a, { input: 2 }, options).result).rejects.toThrow('unlinked targets');
+    link([a]);
+    link([b, a]);
+    expect(resolutions).toBe(2);
+    await expect(run(a, { input: 2 }, options).result).resolves.toEqual({ result: 'done' });
+    expect(resolutions).toBe(2);
   });
 
-  it('infers the root outcome through ordinary stages and request stages', async () => {
-    const ordinary = pipeline<{ input: string }>('ordinary')
-      .use(defineStage<{ input: string }, Record<never, never>, number, number, never, Record<never, never>>({
-        name: 'ordinary',
-        async execute(_facts, next) {
-          const count = await next();
-          return count;
-        },
-      }))
-      .end(terminal<{ input: string }, number, Record<never, never>>('ordinary-end', async () => 1));
-    const ordinaryResult: number = await runPipeline(ordinary, { input: 'x' });
-
-    const request = pipeline<{ input: string }>('request')
-      .use(defineRequestStage<{ input: string }, Record<never, never>, never, Record<never, never>>({
-        name: 'request',
-        async execute(_facts, next) {
-          return await next();
-        },
-      }))
-      .end(terminal<{ input: string }, string, Record<never, never>>('request-end', async facts => facts.input));
-    const requestResult: string = await runPipeline(request, { input: 'x' });
-    expect([ordinaryResult, requestResult]).toEqual([1, 'x']);
+  it('checks dynamic entry and exit keys against a copied contract and verifies actual input', async () => {
+    type Input = { input: number };
+    type Output = { result: string };
+    type Targets = { slot: DynamicTarget<'selected', Input, Output, {}> };
+    const leaf = compose<Input, Output, {}>('leaf', { stages: [], ending: terminal });
+    const entry = ['input'];
+    const exit = ['result'];
+    let selections = 0;
+    const ending = defineEnding<{ input?: number }, Output, Targets>({
+      name: 'forward', request: { needs: [] }, into: { slot: passthrough },
+      execute: async (facts, into) => await into.slot('selected', facts as Input),
+    });
+    const targets: Targets = { slot: { entry, exit, resolve: () => { selections++; return leaf; } } };
+    const pipeline = compose<{ input?: number }, Output, {}, Targets>('dynamic', { stages: [], targets, ending });
+    const invalidEntry = compose<Input, Output, {}, Targets>('invalid-entry', {
+      stages: [], ending, targets: { slot: { entry: [], exit, resolve: () => leaf } },
+    });
+    const invalidExit = compose<Input, Output, {}, Targets>('invalid-exit', {
+      stages: [], ending, targets: { slot: { entry, exit: ['other'], resolve: () => leaf } },
+    });
+    entry.length = 0;
+    exit.push('other');
+    link([pipeline, invalidEntry, invalidExit]);
+    expect(selections).toBe(0);
+    await expect(run(pipeline, { input: 4 }, options).result).resolves.toEqual({ result: '4' });
+    await expect(run(pipeline, {}, options).result).rejects.toMatchObject({ name: 'DeclarationViolationError', direction: 'entry' });
+    await expect(run(invalidEntry, { input: 4 }, options).result).rejects.toThrow('unregistered "input"');
+    await expect(run(invalidExit, { input: 4 }, options).result).rejects.toThrow('does not guarantee "other"');
+    expect(selections).toBe(2);
   });
 
-  it('replaces fragment fact types and keeps finish out of the public builder', () => {
-    const replacement = fragment<{ x: string }>()
-      .use(defineStage<{ x: string }, { x: number }, number, number, never, Record<never, never>>({
-        name: 'replace',
-        provides: ['x'],
-        execute: async (_facts, next) => await next({ x: 1 }),
-      }));
-    const merged = pipeline<{ x: string }>('merge').useFragment(replacement);
-    const acceptsNumber = (builder: typeof merged) => builder.use(
-      defineStage<{ x: number }, Record<never, never>, number, number, never, Record<never, never>>({
-        name: 'uses-number',
-        execute: async (_facts, next) => await next(),
-      }),
-    );
-    acceptsNumber(merged).end(terminal<{ x: number }, number>('end', async facts => facts.x));
-    // @ts-expect-error Fragment replacement must not leave x as string.
-    merged.use(defineStage<{ x: string }, Record<never, never>, number, number, never, Record<never, never>>({
-      name: 'uses-string',
-      execute: async (_facts, next) => await next(),
-    }));
-    const rejectUncheckedFinish = () => {
-      // @ts-expect-error finish is an internal composition operation.
-      merged.finish('bypass', terminal<{ x: number }, number>('bypass-end', async facts => facts.x));
+  it('derives slot exit keys and checks declared translations in both directions', async () => {
+    type Input = { input: number };
+    type Output = { result: string };
+    type Source = { source: string };
+    type Translated = { output: string };
+    type Target = { leaf: StaticTarget<Input, Output, {}> };
+    const leaf = compose<Input, Output, {}>('leaf', { stages: [], ending: terminal });
+    const declarations = {
+      leaf: {
+        request: { needs: ['source'], consumes: ['source'], provides: ['input'] },
+        response: { needs: ['result'], consumes: ['result'], provides: ['output'] },
+      },
     };
-    void rejectUncheckedFinish;
-    expect(merged).toBeDefined();
+    const ending = defineEnding<Source, Translated, Target>({
+      name: 'translate', request: { needs: ['source'] }, into: declarations, return: { provides: ['output', 'optional'] },
+      execute: async ({ source, ...rest }, into) => {
+        if (source === 'stub') return { output: 'stub', optional: true };
+        const request = { ...rest, input: Number(source), ...(source === 'bad request' ? { extra: 1 } : {}) };
+        const { result, ...back } = await into.leaf(request);
+        return { ...back, output: result, ...(source === 'bad response' ? { result } : {}) };
+      },
+    });
+    const targets = { leaf };
+    const pipeline = compose<Source, Translated, {}, Target>('translate', { stages: [], ending, targets });
+    expect(pipeline.entry).toEqual(['source']);
+    expect(pipeline.exit).toEqual(['output']);
+    link([pipeline]);
+    await expect(run(pipeline, { source: '4' }, options).result).resolves.toEqual({ output: '4' });
+    await expect(run(pipeline, { source: 'stub' }, options).result).resolves.toEqual({ output: 'stub', optional: true });
+    await expect(run(pipeline, { source: 'bad request' }, options).result).rejects.toThrow('added undeclared "extra"');
+    await expect(run(pipeline, { source: 'bad response' }, options).result).rejects.toThrow('declared consuming "result"');
+
+    const extra = { ...targets, smuggled: leaf };
+    expect(() => compose<Source, Translated, {}, Target>('extra', { stages: [], ending, targets: extra })).toThrow('undeclared target "smuggled"');
   });
 
-  it('clears provided keys before applying a partial continuation payload', async () => {
-    const clear = defineStage<{ x: string }, { x?: number }, string, string, never, Record<never, never>>({
-      name: 'clear-provided',
-      provides: ['x'],
-      execute: async (_facts, next) => await next({}),
+  it('checks a static target response guarantee after resolving its thunk', () => {
+    type Input = { input: number };
+    type Output = { result: string };
+    type Target = { leaf: StaticTarget<Input, Output, {}> };
+    const ending = defineEnding<Input, Output, Target>({
+      name: 'forward', request: { needs: [] }, into: { leaf: { request: empty, response: { ...empty, needs: ['missing'] } } },
+      execute: async (facts, into) => await into.leaf(facts),
     });
-    const inspect = defineStage<{ x?: number }, Record<never, never>, string, string, never, Record<never, never>>({
-      name: 'inspect-cleared',
-      execute: async (facts, next) => await next(),
+    const target = compose<Input, Output, {}>('leaf', { stages: [], ending: terminal });
+    const p = compose<Input, Output, {}, Target>('forward', { stages: [], ending, targets: { leaf: () => target } });
+    expect(() => link([p])).toThrow(DeclarationViolationError);
+    expect(() => link([p])).toThrow('does not guarantee "missing"');
+  });
+
+  it('rejects a missing response need before an into call resumes its ending', async () => {
+    type Target = { child: DynamicTarget<'selected', {}, {}, {}> };
+    const child = compose<{}, {}, {}>('child', {
+      stages: [], ending: defineEnding({
+        name: 'child', request: { needs: [] }, return: { provides: [] }, execute: async () => ({}),
+      }),
     });
-    let observed: unknown = 'unset';
-    const result = pipeline<{ x: string }>('clear')
-      .use(clear)
-      .use(defineStage<{ x?: number }, Record<never, never>, string, string, never, Record<never, never>>({
-        name: 'observe-cleared',
-        execute: async (facts, next) => {
-          observed = facts.x;
-          return await next();
+    let resumed = false;
+    const ending = defineEnding<{}, {}, Target>({
+      name: 'parent', request: { needs: [] }, into: { child: { request: empty, response: { ...empty, needs: ['missed'] } } },
+      execute: async (facts, into) => {
+        const result = await into.child('selected', facts);
+        resumed = true;
+        return result;
+      },
+    });
+    const pipeline = compose<{}, {}, {}, Target>('parent', {
+      stages: [], ending, targets: { child: { entry: [], exit: [], resolve: () => child } },
+    });
+    link([pipeline]);
+    const handle = run(pipeline, {}, options);
+    await expect(handle.result).rejects.toMatchObject({ name: 'DeclarationViolationError', direction: 'up', detail: 'missing "missed"' });
+    expect(resumed).toBe(false);
+  });
+
+  it('requires only the selected ending slot’s request needs', async () => {
+    type Input = { route: 'a' | 'b'; a?: number; b?: number };
+    type Output = { result: string };
+    type Targets = { a: StaticTarget<Input, Output, {}>; b: StaticTarget<Input, Output, {}> };
+    const leaf = compose<Input, Output, {}>('leaf', {
+      stages: [], ending: defineEnding<Input, Output>({
+        name: 'leaf', request: { needs: ['route'] }, return: { provides: ['result'] },
+        execute: async facts => ({ result: String(facts[facts.route]) }),
+      }),
+    });
+    const router = compose<Input, Output, {}, Targets>('router', {
+      stages: [], targets: { a: leaf, b: leaf },
+      ending: defineEnding<Input, Output, Targets>({
+        name: 'route', request: { needs: ['route'] },
+        into: {
+          a: { ...passthrough, request: { ...empty, needs: ['a'] } },
+          b: { ...passthrough, request: { ...empty, needs: ['b'] } },
         },
-      }))
-      .use(inspect)
-      .end(terminal<{ x?: number }, string>('end', async () => 'ok'));
-    await expect(runPipeline(result, { x: 'old' })).resolves.toBe('ok');
-    expect(observed).toBeUndefined();
+        execute: async (facts, into) => await into[facts.route](facts),
+      }),
+    });
+    link([router]);
+    await expect(run(router, { route: 'a', a: 12 }, options).result).resolves.toEqual({ result: '12' });
+    await expect(run(router, { route: 'b', a: 12 }, options).result).rejects.toThrow('missing "b"');
+    expect(router.entry).toEqual(['route']);
+  });
+
+  it('requires the composing service slice to cover all static and dynamic targets', async () => {
+    type Ports = { price: () => number };
+    type Services = Ports & { currency: string };
+    type Output = { result: string };
+    type Targets = { static: StaticTarget<{}, Output, Ports>; dynamic: DynamicTarget<'standard', {}, Output, Ports> };
+    const target = compose<{}, Output, Ports>('target', {
+      stages: [], ending: defineEnding<{}, Output, {}, Ports>({
+        name: 'price', request: { needs: [] }, return: { provides: ['result'] },
+        execute: async (_facts, _into, env) => ({ result: String(env.services.price()) }),
+      }),
+    });
+    const targets: Targets = { static: () => target, dynamic: { entry: [], exit: ['result'], resolve: () => target } };
+    const missingPorts = () => {
+      const staticEnding = defineEnding<{}, Output, Pick<Targets, 'static'>>({
+        name: 'static', request: { needs: [] }, into: { static: passthrough }, execute: async (facts, into) => await into.static(facts),
+      });
+      const dynamicEnding = defineEnding<{}, Output, Pick<Targets, 'dynamic'>>({
+        name: 'dynamic', request: { needs: [] }, into: { dynamic: passthrough }, execute: async (facts, into) => await into.dynamic('standard', facts),
+      });
+      // @ts-expect-error The thunk's target requires the price port.
+      compose<{}, Output, {}, Pick<Targets, 'static'>>('invalid static', { stages: [], ending: staticEnding, targets });
+      // @ts-expect-error The dynamic slot requires the price port.
+      compose<{}, Output, {}, Pick<Targets, 'dynamic'>>('invalid dynamic', { stages: [], ending: dynamicEnding, targets });
+    };
+    expect(typeof missingPorts).toBe('function');
+    const pipeline = compose<{}, Output, Services, Targets>('valid', {
+      stages: [], targets,
+      ending: defineEnding<{}, Output, Targets, Services>({
+        name: 'route', request: { needs: [] }, into: { static: passthrough, dynamic: passthrough },
+        execute: async (facts, into) => await into.dynamic('standard', facts),
+      }),
+    });
+    link([pipeline]);
+    await expect(run(pipeline, {}, { ...options, services: { price: () => 10, currency: 'SGD' } }).result).resolves.toEqual({ result: '10' });
+  });
+
+  it('exposes only declared into inputs and responses and omits next on return-only stages', () => {
+    interface I { input: number }
+    interface O { result: string }
+    type Targets = {
+      thunk: () => Pipeline<I, O, {}>;
+      slot: DynamicTarget<'selected', I, O, {}>;
+    };
+    const check = async (into: IntoMap<Targets>) => {
+      const { result } = await into.thunk({ input: 1, extra: true }, { signal: new AbortController().signal });
+      const back = await into.slot('selected', { input: 2, extra: true }, { signal: new AbortController().signal });
+      // @ts-expect-error Unknown target.
+      await into.unregistered({ input: 1 });
+      // @ts-expect-error Wrong input type.
+      await into.thunk({ input: '1' });
+      // @ts-expect-error Wrong dynamic key.
+      await into.slot(1, { input: 2 });
+      // @ts-expect-error Unknown response field.
+      back.other;
+      return result.concat(back.result);
+    };
+    const stage = defineStage<I, O>({
+      name: 'answer', return: { provides: ['result'] },
+      execute: async (facts, env) => {
+        // @ts-expect-error A return-only stage receives the environment in the second position.
+        env(facts);
+        return { result: String(facts.input) };
+      },
+    });
+    const ending = defineEnding<I, O, Targets>({
+      name: 'forward', request: { needs: ['input'] }, into: { thunk: passthrough, slot: passthrough },
+      execute: async (facts, into) => await into.thunk(facts),
+    });
+    const through = defineStage<I, I, O, O>({
+      name: 'pass through interface', through: passthrough, execute: async (facts, next) => await next(facts),
+    });
+    const leaf = compose<I, O, {}>('leaf', { stages: [], ending: terminal });
+    const invalid = () => {
+      // @ts-expect-error The fourth argument must match the ending's target map.
+      compose<I, O, {}>('untyped target', { stages: [], targets: { thunk: () => leaf }, ending });
+      // @ts-expect-error The dynamic slot is required by Targets.
+      compose<I, O, {}, Targets>('missing slot', { stages: [], targets: { thunk: () => leaf }, ending });
+      // @ts-expect-error A terminal cannot serve as this target-aware ending.
+      compose<I, O, {}, Targets>('wrong ending', { stages: [], targets: { thunk: () => leaf, slot: { entry: [], exit: [], resolve: () => leaf } }, ending: terminal });
+    };
+    expect([check, stage, through, invalid]).toHaveLength(4);
   });
 });
