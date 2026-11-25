@@ -1,117 +1,53 @@
-import type { DumpDecoder, DumpViewModel } from './decoder.ts';
-import type { StoredRecord, StoredValue } from './types.ts';
+import { isDumpDeferredRef, isDumpRawJson, isDumpSecret, isDumpStreamRef } from './decoder.ts';
 
-export type DiffPathSegment = string | number;
+type Path = readonly (string | number)[];
+export type DumpDiff =
+  | { readonly path: Path; readonly kind: 'added'; readonly after: unknown }
+  | { readonly path: Path; readonly kind: 'removed'; readonly before: unknown }
+  | { readonly path: Path; readonly kind: 'changed'; readonly before: unknown; readonly after: unknown };
 
-export interface StructuralDiffEntry {
-  readonly path: readonly DiffPathSegment[];
-  readonly kind: 'added' | 'removed' | 'changed';
-  readonly before?: unknown;
-  readonly after?: unknown;
-}
+const objectValue = (value: unknown): value is object => typeof value === 'object' && value !== null;
 
-export interface StageDiff {
-  readonly childStageId: number;
-  readonly childName: string;
-  readonly entries: readonly StructuralDiffEntry[];
-}
+const atomic = (value: object): boolean =>
+  value instanceof Uint8Array || isDumpStreamRef(value) || isDumpDeferredRef(value) || isDumpSecret(value) || isDumpRawJson(value);
 
-export interface StageDiffs {
-  readonly downward: readonly StageDiff[];
-  readonly upward: readonly StageDiff[];
-}
-
-const isStoredRecord = (value: StoredValue): value is StoredRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-const referenceId = (value: StoredValue): number | undefined =>
-  isStoredRecord(value) && typeof value.$ === 'number' ? value.$ : undefined;
-const storedTag = (value: StoredRecord): string | undefined =>
-  Object.keys(value).find(key => key.startsWith('$') && !key.startsWith('$$'));
-
-export const diffStoredValues = (
-  before: StoredValue | undefined, after: StoredValue | undefined, decoder: DumpDecoder,
-): readonly StructuralDiffEntry[] => {
-  if (before === undefined && after === undefined) return [];
-  if (before === undefined) return [{ path: [], kind: 'added', after: decoder.resolve(after!) }];
-  if (after === undefined) return [{ path: [], kind: 'removed', before: decoder.resolve(before) }];
-
-  const entries: StructuralDiffEntry[] = [];
-  const ancestors = new Set<string>();
-
-  const node = (id: number): StoredValue => {
-    const stored = decoder.getStoredNode(id);
-    if (stored === undefined) throw new Error(`Missing dump object ${id}`);
-    return stored;
-  };
-
-  const walk = (left: StoredValue, right: StoredValue, path: readonly DiffPathSegment[]): void => {
-    if (Object.is(left, right)) return;
-    const leftId = referenceId(left);
-    const rightId = referenceId(right);
-    if (leftId !== undefined && rightId !== undefined) {
-      if (leftId === rightId) return;
-      const pair = `${leftId}:${rightId}`;
-      if (ancestors.has(pair)) return;
-      ancestors.add(pair);
-      walk(node(leftId), node(rightId), path);
-      ancestors.delete(pair);
-      return;
-    }
-    if (leftId !== undefined || rightId !== undefined) {
-      walk(leftId === undefined ? left : node(leftId), rightId === undefined ? right : node(rightId), path);
-      return;
-    }
-    if (Array.isArray(left) && Array.isArray(right)) {
-      for (let index = 0; index < Math.max(left.length, right.length); index++) {
-        const childPath = [...path, index];
-        if (index >= left.length) entries.push({ path: childPath, kind: 'added', after: decoder.resolve(right[index]) });
-        else if (index >= right.length) entries.push({ path: childPath, kind: 'removed', before: decoder.resolve(left[index]) });
-        else walk(left[index], right[index], childPath);
-      }
-      return;
-    }
-    if (isStoredRecord(left) && isStoredRecord(right)) {
-      const tag = storedTag(left);
-      const rightTag = storedTag(right);
-      if (tag === undefined && rightTag === undefined) {
-        for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
-          const childPath = [...path, key.startsWith('$$') ? key.slice(1) : key];
-          if (!Object.hasOwn(left, key)) entries.push({ path: childPath, kind: 'added', after: decoder.resolve(right[key]) });
-          else if (!Object.hasOwn(right, key)) entries.push({ path: childPath, kind: 'removed', before: decoder.resolve(left[key]) });
-          else walk(left[key], right[key], childPath);
-        }
-        return;
-      }
-      if (tag !== undefined && tag === rightTag) {
-        if (tag === '$secret') {
-          const l = left.$secret as StoredRecord;
-          const r = right.$secret as StoredRecord;
-          if (l.hash === r.hash) return;
-        } else if (Object.is(left[tag], right[tag])) return;
-      }
-    }
-    entries.push({ path, kind: 'changed', before: decoder.resolve(left), after: decoder.resolve(right) });
-  };
-  walk(before, after, []);
-  return entries;
+const equal = (before: object, after: object): boolean => {
+  if (before instanceof Uint8Array && after instanceof Uint8Array) {
+    return before.length === after.length && before.every((byte, index) => byte === after[index]);
+  }
+  if (isDumpStreamRef(before) && isDumpStreamRef(after)) return before.$stream === after.$stream;
+  if (isDumpDeferredRef(before) && isDumpDeferredRef(after)) return before.$deferred === after.$deferred;
+  if (isDumpSecret(before) && isDumpSecret(after)) {
+    return before.$secret.length === after.$secret.length && before.$secret.redacted === after.$secret.redacted && before.$secret.hash === after.$secret.hash;
+  }
+  return isDumpRawJson(before) && isDumpRawJson(after) && before.rawJSON === after.rawJSON;
 };
 
-export const computeStageDiffs = (model: DumpViewModel, decoder: DumpDecoder, stageId: number): StageDiffs => {
-  const stage = model.stages.get(stageId);
-  if (stage === undefined) throw new Error(`Unknown dump stage ${stageId}`);
-  const downward: StageDiff[] = [];
-  const upward: StageDiff[] = [];
-  for (const childStageId of stage.childStageIds) {
-    const child = model.stages.get(childStageId);
-    if (child === undefined) throw new Error(`Missing dump child stage ${childStageId}`);
-    const childName = child.name;
-    downward.push({ childStageId, childName, entries: diffStoredValues(stage.encodedFacts, child.encodedFacts, decoder) });
-    if (childStageId === stage.baseChildId) {
-      upward.push({
-        childStageId, childName,
-        entries: diffStoredValues(child.encodedResponseFacts, stage.encodedResponseFacts, decoder),
-      });
+export const diffFacts = (before: unknown, after: unknown): readonly DumpDiff[] => {
+  const entries: DumpDiff[] = [];
+  const ancestors = new WeakMap<object, WeakSet<object>>();
+
+  const walk = (before: unknown, after: unknown, path: Path): void => {
+    if (Object.is(before, after)) return;
+    if (!objectValue(before) || !objectValue(after) || Array.isArray(before) !== Array.isArray(after) || atomic(before) || atomic(after)) {
+      if (!objectValue(before) || !objectValue(after) || !equal(before, after)) entries.push({ path, kind: 'changed', before, after });
+      return;
     }
-  }
-  return { downward, upward };
+    const paired = ancestors.get(before) ?? new WeakSet<object>();
+    if (paired.has(after)) return;
+    paired.add(after);
+    ancestors.set(before, paired);
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      const childPath = [...path, Array.isArray(before) ? Number(key) : key];
+      const left: unknown = Reflect.get(before, key);
+      const right: unknown = Reflect.get(after, key);
+      if (!Object.hasOwn(before, key)) entries.push({ path: childPath, kind: 'added', after: right });
+      else if (!Object.hasOwn(after, key)) entries.push({ path: childPath, kind: 'removed', before: left });
+      else walk(left, right, childPath);
+    }
+    paired.delete(after);
+  };
+
+  walk(before, after, []);
+  return entries;
 };

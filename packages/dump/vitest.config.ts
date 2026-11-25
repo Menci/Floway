@@ -6,7 +6,6 @@ requireNamedTestFiles();
 
 export default defineConfig({
   test: {
-    name: '@floway-dev/dump',
     include: ['__tests__/**/*_test.ts'],
     environment: 'node',
   },

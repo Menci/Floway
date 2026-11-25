@@ -1,25 +1,22 @@
-import { assertCustomUpstreamRecord, type CustomIngressHeaderRule, type CustomPathOverrideKey } from './config.ts';
-import { secret, type Secret } from '@floway-dev/pipeline';
-import type { ProviderUpstreamBase, UpstreamRecord } from '@floway-dev/provider';
+import { assertCustomUpstreamRecord, type CustomUpstreamConfig } from './config.ts';
+import { Secret } from '@floway-dev/pipeline';
+import type { ProviderUpstream, UpstreamRecord } from '@floway-dev/provider';
 
-export interface CustomUpstreamConfigFacts {
-  readonly baseUrl: string;
-  readonly apiKey: Secret<string>;
-  readonly pathOverrides?: Readonly<Partial<Record<CustomPathOverrideKey, string>>>;
-  readonly ingressHeadersRules: readonly Readonly<CustomIngressHeaderRule>[];
-}
+type CustomUpstreamFactConfig = Pick<CustomUpstreamConfig, 'baseUrl' | 'pathOverrides' | 'ingressHeadersRules'> & {
+  readonly apiKey?: Secret<string>;
+};
 
-export type CustomUpstreamFacts = ProviderUpstreamBase<'custom', CustomUpstreamConfigFacts>;
-
-export const toCustomUpstreamFacts = (record: UpstreamRecord): CustomUpstreamFacts => {
-  const { config, id, name } = assertCustomUpstreamRecord(record);
+export const customUpstreamFact = (record: UpstreamRecord): ProviderUpstream<'custom', CustomUpstreamFactConfig> => {
+  const { id, kind, name, config: { apiKey, baseUrl, pathOverrides, ingressHeadersRules } } = assertCustomUpstreamRecord(record);
   return {
-    kind: 'custom', id, name,
+    id,
+    kind,
+    name,
     config: {
-      baseUrl: config.baseUrl,
-      apiKey: secret(config.apiKey),
-      ingressHeadersRules: config.ingressHeadersRules,
-      ...(config.pathOverrides === undefined ? {} : { pathOverrides: config.pathOverrides }),
+      baseUrl,
+      ingressHeadersRules,
+      ...(pathOverrides === undefined ? {} : { pathOverrides }),
+      ...(apiKey === '' ? {} : { apiKey: Secret.from(apiKey) }),
     },
   };
 };

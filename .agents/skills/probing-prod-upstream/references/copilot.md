@@ -63,16 +63,21 @@ openai-intent: conversation-agent
 x-interaction-type: conversation-agent
 ```
 
-`packages/provider-copilot/src/auth.ts` owns both header sets, their distinct
-version constants, and extraction of `endpoints.api`. Read
-`copilotRequestHeaders` for the data-plane defaults and `wireHeadersStage` in
-`packages/provider-copilot/src/stages/shared/stages.ts` for the protocol
-overrides applied before dispatch. Use the current values and flow from those
-files in probe scripts. For Anthropic Messages probes needing Claude beta
-features, also send `anthropic-beta: <feature-list>`.
+`packages/provider-copilot/src/auth.ts` defines the identity headers, their
+distinct version constants, and the token exchange that reads `endpoints.api`.
+`createCopilotService` in `packages/provider-copilot/src/service.ts` supplies
+credentials and identity headers to the operation handles in `copilotPipelines`
+(`packages/provider-copilot/src/pipelines/index.ts`).
+The stages in `packages/provider-copilot/src/pipelines/shared/set-identity-headers.ts`
+and `packages/provider-copilot/src/pipelines/shared/authorize.ts` apply the
+identity and Bearer credential before the HTTP terminal sends the request.
+Read the current values from those files when preparing a probe. For Anthropic
+Messages probes needing Claude beta features, also send
+`anthropic-beta: <feature-list>`.
 
 ## Token cache
 
-The gateway uses a 60-second in-process memo keyed by upstream id, backed by
-`state_json.copilotToken`. A direct probe shares neither cache; keep any
-PAT-exchange result in probe-process memory and never write it back to production.
+The host-owned Copilot service shares in-flight exchanges for matching GitHub
+credentials and keeps a 60-second in-process memo backed by
+`state_json.copilotToken`. Keep any direct probe's PAT-exchange result in
+probe-process memory and never write it back to production.

@@ -1,21 +1,18 @@
-import type { FileBody, FileStore } from '@floway-dev/platform';
+import type { FileStore } from '@floway-dev/platform';
 
-export interface R2UploadedPartLike {
-  partNumber: number;
-  etag: string;
-}
+interface UploadedPart { partNumber: number; etag: string }
 
-export interface R2MultipartUploadLike {
-  uploadPart(partNumber: number, value: Uint8Array): Promise<R2UploadedPartLike>;
-  complete(parts: R2UploadedPartLike[]): Promise<unknown>;
+interface MultipartUpload {
+  uploadPart(partNumber: number, body: Uint8Array): Promise<UploadedPart>;
+  complete(parts: UploadedPart[]): Promise<unknown>;
   abort(): Promise<void>;
 }
 
 export interface R2BucketLike {
   put(key: string, value: ReadableStream | ArrayBuffer | ArrayBufferView | string | null): Promise<unknown>;
-  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  createMultipartUpload(key: string): Promise<MultipartUpload>;
+  get(key: string): Promise<{ readonly body: ReadableStream<Uint8Array>; arrayBuffer(): Promise<ArrayBuffer> } | null>;
   delete(keys: string | string[]): Promise<void>;
-  createMultipartUpload(key: string): Promise<R2MultipartUploadLike>;
 }
 
 // R2 caps both `list` and `delete` at 1000 keys per call.
@@ -23,74 +20,56 @@ export interface R2BucketLike {
 // https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#delete
 const R2_BATCH_LIMIT = 1000;
 
-// Every non-final multipart part must be at least 5 MiB, while the final part
-// may be smaller. Buffering to this exact boundary keeps input fragments
-// independent from multipart framing.
+// R2 requires a known stream length for put(). Multipart uploads can send
+// fixed-size parts as they arrive, with a shorter final part.
+// https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#r2bucket-definition
 // https://developers.cloudflare.com/r2/objects/upload-objects/#multipart-upload
-export const R2_PART_BYTES = 5 * 1024 * 1024;
+const R2_PART_SIZE = 5 * 1024 * 1024;
 
 export class R2FileStore implements FileStore {
   constructor(private readonly bucket: R2BucketLike) {}
 
-  async put(key: string, body: FileBody): Promise<void> {
-    if (body instanceof Uint8Array) {
-      await this.bucket.put(key, body);
-      return;
-    }
+  async put(key: string, body: Uint8Array): Promise<void> {
+    await this.bucket.put(key, body);
+  }
 
+  async putStream(key: string, body: ReadableStream<Uint8Array>): Promise<void> {
     const reader = body.getReader();
-    let upload: R2MultipartUploadLike | undefined;
-    const parts: R2UploadedPartLike[] = [];
-    let buffer = new Uint8Array(R2_PART_BYTES);
-    let buffered = 0;
-
-    const flushPart = async (): Promise<void> => {
-      upload ??= await this.bucket.createMultipartUpload(key);
-      const part = buffered === buffer.byteLength ? buffer : buffer.subarray(0, buffered);
-      const uploaded = await upload.uploadPart(parts.length + 1, part);
-      parts.push(uploaded);
-      buffer = new Uint8Array(R2_PART_BYTES);
-      buffered = 0;
-    };
-
+    let part = new Uint8Array(0);
+    const parts: UploadedPart[] = [];
+    let upload: MultipartUpload | undefined;
+    let filled = 0;
     try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        let offset = 0;
-        while (offset < value.byteLength) {
-          const count = Math.min(buffer.byteLength - buffered, value.byteLength - offset);
-          buffer.set(value.subarray(offset, offset + count), buffered);
-          buffered += count;
-          offset += count;
-          if (buffered === buffer.byteLength) await flushPart();
+      for (let next = await reader.read(); !next.done; next = await reader.read()) {
+        const chunk = next.value;
+        for (let offset = 0; offset < chunk.length;) {
+          const length = Math.min(chunk.length - offset, R2_PART_SIZE - filled);
+          if (filled + length > part.length) {
+            const grown = new Uint8Array(Math.min(R2_PART_SIZE, Math.max(filled + length, part.length * 2)));
+            grown.set(part.subarray(0, filled));
+            part = grown;
+          }
+          part.set(chunk.subarray(offset, offset + length), filled);
+          offset += length;
+          filled += length;
+          if (filled === R2_PART_SIZE) {
+            upload ??= await this.bucket.createMultipartUpload(key);
+            parts.push(await upload.uploadPart(parts.length + 1, part));
+            filled = 0;
+          }
         }
       }
-
+      const lastPart = part.subarray(0, filled);
       if (upload === undefined) {
-        await this.bucket.put(key, buffer.subarray(0, buffered));
+        await this.bucket.put(key, lastPart);
       } else {
-        if (buffered > 0) await flushPart();
+        if (filled > 0) parts.push(await upload.uploadPart(parts.length + 1, lastPart));
         await upload.complete(parts);
       }
     } catch (error) {
-      const failures: unknown[] = [error];
-      try {
-        await reader.cancel(error);
-      } catch (cleanupError) {
-        if (cleanupError !== error) failures.push(cleanupError);
-      }
-      if (upload !== undefined) {
-        try {
-          await upload.abort();
-        } catch (cleanupError) {
-          failures.push(cleanupError);
-        }
-      }
-      if (failures.length > 1) {
-        throw new AggregateError(failures, 'R2 upload failed and cleanup also failed', { cause: error });
-      }
+      const cleanup = await Promise.allSettled([reader.cancel(error), upload?.abort()]);
+      const failures = cleanup.flatMap(result => result.status === 'rejected' && result.reason !== error ? [result.reason] : []);
+      if (failures.length) throw new AggregateError([error, ...failures], `Failed to write and clean up R2 object ${key}`);
       throw error;
     } finally {
       reader.releaseLock();
@@ -100,6 +79,10 @@ export class R2FileStore implements FileStore {
   async get(key: string): Promise<Uint8Array | null> {
     const object = await this.bucket.get(key);
     return object ? new Uint8Array(await object.arrayBuffer()) : null;
+  }
+
+  async getStream(key: string): Promise<ReadableStream<Uint8Array> | null> {
+    return (await this.bucket.get(key))?.body ?? null;
   }
 
   async deleteKeys(keys: readonly string[]): Promise<void> {

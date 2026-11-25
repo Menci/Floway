@@ -1,322 +1,287 @@
-import { expect, test, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 
-import {
-  httpTerminal,
-  httpUrl,
-  parseHttpOutcomeStage,
-  parseResponsesStage,
-  parseSseStage,
-  readHttpBody,
-  rewriteHttpRequestStage,
-  toProviderModelFacts,
-  type HttpResponseBodyChunk,
-  type HttpOutcome,
-  type ProviderBaseOutput,
-  type ProviderOpenAIResponsesOutput,
-  type ProviderResponsesInput,
-  type ProviderServices,
-} from '../src/index.ts';
-import { UpstreamTransportError, type Fetcher } from '@floway-dev/http';
-import { Bytes, compose, defineEnding, run, snapshotError } from '@floway-dev/pipeline';
-import { parseOpenAIResponsesStream } from '@floway-dev/protocols/openai-responses';
-import { stubProviderModel } from '@floway-dev/test-utils';
+import { httpTerminal, type ProviderTransportFacts } from '../src/http-terminal.ts';
+import { parseResultBody, parseSseBody, type ProviderSseEof } from '../src/parse-response.ts';
+import type { ProviderOperationFacts, ProviderServices, ProviderUpstream } from '../src/pipelines.ts';
+import type { HttpRequestFact, HttpStreamError } from '@floway-dev/http';
+import { factSpace, move, run, type Result } from '@floway-dev/pipeline';
+import { parseOpenAIChatCompletionsStream, type OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 
-type ResponsesSpace = ProviderResponsesInput & ProviderOpenAIResponsesOutput;
+const upstream = move<ProviderUpstream>({ id: 'id', name: 'Test', kind: 'custom', config: {} });
+const facts = {
+  'request.http': move<HttpRequestFact>({ method: 'POST', url: 'https://example.test/endpoint', headers: [], body: null }),
+  'provider.upstream': upstream,
+};
+const format = (status: number | null, message: string) => ({ error: { status, message } });
 
-const composeResponses = compose<ResponsesSpace, ProviderServices>();
-const buildResponsesPipeline = (
-  name: string, parser: ReturnType<typeof parseResponsesStage>,
-) => composeResponses(name, {
-  entry: ['provider.upstream', 'provider.model', 'request.http', 'request.payload', 'request.action'],
-  exit: ['response.http', 'response.modelKey', 'response.openaiResponses'],
-  stages: [
-    parser,
-    rewriteHttpRequestStage<ProviderResponsesInput>('request', ['request.payload', 'provider.model', 'request.action'], facts => {
-      const { upstreamModelId } = facts['provider.model'];
-      return {
-        request: {
-          method: 'POST',
-          url: httpUrl('https://upstream.test/responses'),
-          body: { kind: 'json', value: { ...facts['request.payload'], model: upstreamModelId, stream: facts['request.action'] === 'generate' } },
-        },
-        modelKey: upstreamModelId,
-      };
-    }),
-  ],
-  ending: httpTerminal,
-});
-
-const pipeline = buildResponsesPipeline('test.responses', parseResponsesStage());
-const streamPipeline = buildResponsesPipeline('test.sse', parseSseStage('parseSse', 'response.openaiResponses', parseOpenAIResponsesStream));
-
-const input: ProviderResponsesInput = {
-  'provider.upstream': { id: 'test-upstream', kind: 'custom', name: 'Test Upstream', config: {} },
-  'provider.model': toProviderModelFacts(stubProviderModel({ upstreamModelId: 'actual-model' })),
-  'request.http': {
-    method: 'POST',
-    url: httpUrl('https://gateway.test/v1/responses'),
-    headers: [['x-request-id', 'request-1']],
-    body: null,
+const chat = factSpace<ProviderOperationFacts<'openaiChatCompletions'> & ProviderTransportFacts, ProviderServices>();
+const parseChat = (eof: ProviderSseEof<OpenAIChatCompletionsStreamEvent>) => chat.defineStage({
+  name: 'parseOpenAIChatCompletions',
+  through: {
+    request: { needs: [], provides: [], consumes: [] },
+    response: { needs: ['response.transport'], provides: ['response.http', 'response.openaiChatCompletions'], consumes: ['response.transport'] },
   },
-  'request.payload': { input: [] },
-  'request.action': 'generate',
-};
-
-const options = (fetcher: Fetcher) => ({ services: { fetcher: () => fetcher }, finalizationTimeoutMs: 200 });
-
-const invoke = (fetcher: Fetcher, action: ProviderResponsesInput['request.action'] = 'generate', target = pipeline) =>
-  run(target, { ...input, 'request.action': action }, options(fetcher));
-
-test.each([pipeline, streamPipeline])('parses a successful SSE response in $name', async target => {
-  const handle = invoke(async (url, init) => {
-    expect(url).toBe('https://upstream.test/responses');
-    expect(new Headers(init.headers).get('x-request-id')).toBe('request-1');
-    expect(init.body).toEqual(new TextEncoder().encode('{"input":[],"model":"actual-model","stream":true}'));
-    return new Response('data: {"type":"response.output_text.delta","delta":"hi"}\n\ndata: [DONE]\n\n', {
-      status: 202,
-      headers: { 'content-type': 'Text/Event-Stream; charset=utf-8' },
-    });
-  }, 'generate', target);
-  const facts = await handle.result;
-  expect(facts['response.modelKey']).toBe('actual-model');
-  expect(facts['response.http']).toMatchObject({ status: 202, body: null, headers: [['content-type', 'Text/Event-Stream; charset=utf-8']] });
-  const outcome = facts['response.openaiResponses'];
-  if (outcome.kind !== 'stream') throw new Error('Expected parsed events');
-  expect(await Array.fromAsync(outcome.events)).toEqual([
-    { type: 'event', event: { type: 'response.output_text.delta', delta: 'hi', sequence_number: 0 } },
-    { type: 'done' },
-  ]);
-  await expect(handle.done).resolves.toEqual({ ok: true });
+  async execute(facts, scope) {
+    const back = await scope.next(facts);
+    const { http, outcome } = await parseSseBody(back, scope, parseOpenAIChatCompletionsStream, eof, format);
+    const { 'response.transport': _transport, ...response } = back;
+    return { ...response, 'response.http': move(http), 'response.openaiChatCompletions': move(outcome) };
+  },
 });
 
-test('releasing parsed events interrupts a blocked body read', async () => {
-  const pulling = Promise.withResolvers<void>();
-  const readerCancelled = vi.fn();
-  const fetched = Promise.withResolvers<AbortSignal>();
-  const handle = invoke(async (_url, init) => {
-    if (!init.signal) throw new Error('Expected fetch signal');
-    fetched.resolve(init.signal);
-    return new Response(new ReadableStream<Uint8Array>({
-      pull: () => { pulling.resolve(); },
-      cancel: readerCancelled,
-    }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream' } });
-  });
-  const { 'response.openaiResponses': outcome } = await handle.result;
-  if (outcome.kind !== 'stream') throw new Error('Expected parsed events');
-  const read = outcome.events[Symbol.asyncIterator]().next();
-  await pulling.promise;
-  await outcome.events.close();
-  await expect(read).resolves.toMatchObject({ done: true });
-  expect(readerCancelled).toHaveBeenCalledOnce();
-  expect((await fetched.promise).aborted).toBe(true);
-  await expect(handle.done).resolves.toEqual({ ok: true });
+const composeChat = (eof: ProviderSseEof<OpenAIChatCompletionsStreamEvent>, ending = httpTerminal) => chat.compose('chat.response', {
+  entry: ['request.http', 'provider.upstream'],
+  exit: ['response.http', 'response.openaiChatCompletions'],
+  stages: [parseChat(eof)],
+  ending,
+});
+const chatPipeline = composeChat({ kind: 'complete' });
+
+const audio = factSpace<ProviderOperationFacts<'openaiAudioTranscriptions'> & ProviderTransportFacts, ProviderServices>();
+const parseAudio = audio.defineStage({
+  name: 'parseOpenAIAudioTranscriptions',
+  through: {
+    request: { needs: [], provides: [], consumes: [] },
+    response: { needs: ['response.transport'], provides: ['response.http', 'response.openaiAudioTranscriptions'], consumes: ['response.transport'] },
+  },
+  async execute(facts, scope) {
+    const back = await scope.next(facts);
+    const { http, outcome } = await parseResultBody(back, bytes => ({ ok: true, value: bytes }), format);
+    const { 'response.transport': _transport, ...response } = back;
+    return { ...response, 'response.http': move(http), 'response.openaiAudioTranscriptions': move(outcome) };
+  },
 });
 
-test.each([
-  ['{"error":{"code":"throttled"}}', { error: { code: 'throttled' } }],
-  ['rate limited', { error: { type: 'upstream_error', message: 'rate limited' } }],
-  ['', { error: { type: 'upstream_error', message: 'Upstream returned HTTP 429' } }],
-  ['null', null],
-])('returns a 429 with %j as an upstream error value', async (body, error) => {
-  const handle = invoke(async () => new Response(body, { status: 429 }));
-  await expect(handle.result).resolves.toMatchObject({
-    'response.http': { status: 429, body: null },
-    'response.modelKey': 'actual-model',
-    'response.openaiResponses': { kind: 'error', source: 'upstream', error },
-  });
-  await expect(handle.done).resolves.toEqual({ ok: true });
-});
-
-test.each([
-  [new Response('{"error":"azure stub"}', { headers: { 'content-type': 'application/json' } }), 'azure stub'],
-  [new Response(null, { status: 204, headers: { 'content-type': 'text/event-stream' } }), '<empty>'],
-  [new Response('x'.repeat(4096)), `${'x'.repeat(1024)}...[truncated]`],
-])('returns an upstream error for a 2xx response without an SSE body', async (response, snippet) => {
-  const handle = invoke(async () => response);
-  await expect(handle.result).resolves.toMatchObject({
-    'response.http': { status: 502, statusText: '', body: null },
-    'response.openaiResponses': {
-      kind: 'error', source: 'upstream', error: { error: { type: 'upstream_invalid_stream', message: expect.stringContaining(snippet) } },
-    },
-  });
-  await expect(handle.done).resolves.toEqual({ ok: true });
-});
-
-test('returns compact JSON as a scalar result and clears the HTTP body', async () => {
-  const result = { id: 'compact-1', object: 'response.compaction', output: [] };
-  const handle = invoke(async () => Response.json(result), 'compact');
-  await expect(handle.result).resolves.toMatchObject({
-    'response.http': { status: 200, body: null },
-    'response.openaiResponses': { kind: 'result', result },
-  });
-  await expect(handle.done).resolves.toEqual({ ok: true });
-});
-
-test('returns an upstream error for invalid compact JSON', async () => {
-  const handle = invoke(async () => new Response('invalid JSON'), 'compact');
-  await expect(handle.result).resolves.toMatchObject({
-    'response.http': { status: 502, statusText: '', body: null },
-    'response.openaiResponses': {
-      kind: 'error', source: 'upstream', error: { error: { type: 'upstream_invalid_json', message: expect.stringContaining('invalid JSON') } },
-    },
-  });
-  await expect(handle.done).resolves.toEqual({ ok: true });
-});
-
-test('retains the upstream transport snapshot alongside the error value', async () => {
-  const handle = invoke(async () => { throw new UpstreamTransportError(new Error('connection reset')); });
-  await expect(handle.result).resolves.toMatchObject({
-    'response.http': { status: 502, transportError: { message: 'connection reset' }, body: null },
-    'response.openaiResponses': {
-      kind: 'error', source: 'upstream', error: { error: { type: 'upstream_transport_error', message: 'connection reset' } },
-    },
-  });
-  await expect(handle.done).resolves.toEqual({ ok: true });
-});
-
-const failingBody = (prefix: string, error: unknown): ReadableStream<Uint8Array> => {
-  let sent = false;
-  return new ReadableStream({
-    pull(controller) {
-      if (sent) controller.error(error);
-      else {
-        sent = true;
-        controller.enqueue(new TextEncoder().encode(prefix));
-      }
-    },
-  }, { highWaterMark: 0 });
-};
-
-test.each([
-  { status: 429, action: 'generate', prefix: '{"error":{"code":"throttled"' },
-  { status: 200, action: 'compact', prefix: '{"id":"compact-1","object":"response.compaction"' },
-] as const)('discards partial JSON on an upstream body transport failure while parsing $status $action', async ({ status, action, prefix }) => {
-  const failure = new TypeError('response connection reset');
-  const handle = invoke(async () => new Response(failingBody(prefix, failure), { status }), action);
-  await expect(handle.result).resolves.toMatchObject({
-    'response.http': { status: 502, body: null, transportError: { message: 'response connection reset' } },
-    'response.openaiResponses': {
-      kind: 'error', source: 'upstream', error: { error: { type: 'upstream_transport_error', message: 'response connection reset' } },
-    },
-  });
-  await expect(handle.done).resolves.toEqual({ ok: true });
-});
-
-test('marks the wrong-media-type snippet unreadable when its response body fails', async () => {
-  const failure = new UpstreamTransportError(new Error('response connection reset'));
-  const handle = invoke(async () => new Response(failingBody('<html>', failure), { headers: { 'content-type': 'text/html' } }));
-  await expect(handle.result).resolves.toMatchObject({
-    'response.http': { status: 502, body: null },
-    'response.openaiResponses': {
-      kind: 'error', source: 'upstream', error: { error: { type: 'upstream_invalid_stream', message: expect.stringContaining('<unreadable>') } },
-    },
-  });
-  await expect(handle.done).resolves.toEqual({ ok: true });
-});
-
-test.each([pipeline, streamPipeline])('yields one terminal transport failure after complete SSE events in $name', async target => {
-  const prefix = 'data: {"type":"response.output_text.delta","delta":"complete"}\n\ndata: {"type":"response.output_text.delta","delta":"unframed"}';
-  const failure = new TypeError('response connection reset');
-  const body = failingBody(prefix, failure);
-  const dispatched = Promise.withResolvers<AbortSignal>();
-  const handle = invoke(async (_url, init) => {
-    if (init.signal == null) throw new Error('Expected fetch signal');
-    dispatched.resolve(init.signal);
-    return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
-  }, 'generate', target);
-  const facts = await handle.result;
-  const outcome = facts['response.openaiResponses'];
-  if (outcome.kind !== 'stream') throw new Error('Expected parsed events');
-  expect(await Array.fromAsync(outcome.events)).toEqual([
-    { type: 'event', event: { type: 'response.output_text.delta', delta: 'complete', sequence_number: 0 } },
-    { type: 'transport-error', error: expect.objectContaining({ name: 'TypeError', message: 'response connection reset' }) },
-  ]);
-  expect((await dispatched.promise).reason).toBe(failure);
-  expect(body.locked).toBe(false);
-  await expect(handle.done).resolves.toEqual({ ok: true });
-});
-
-test('rejects a response body that emits another chunk after a transport failure', async () => {
-  const broken = composeResponses('test.invalidBody', {
-    entry: ['request.action'],
-    exit: ['response.http', 'response.openaiResponses'],
-    stages: [parseResponsesStage()],
-    ending: defineEnding<{}, Pick<ProviderBaseOutput, 'response.http'>>({
-      name: 'invalidBody',
-      request: { needs: [] },
-      return: { provides: ['response.http'] },
-      async execute(_facts, scope) {
-        return {
-          'response.http': {
-            status: 503,
-            statusText: '',
-            headers: [],
-            body: scope.createStream<HttpResponseBodyChunk>({
-              label: 'invalidBody',
-              async *iterate() {
-                yield { type: 'transport-error', error: snapshotError(new Error('expected body failure')) };
-                yield Bytes.fromUtf8('unexpected data');
-              },
-            }),
-            timing: { startedAt: 0, headersAt: 0 },
-          },
-        };
-      },
-    }),
-  });
-  const handle = run(broken, input, options(async () => { throw new Error('Unexpected fetch'); }));
-  await expect(handle.result).rejects.toThrow('yielded a chunk after a transport failure');
-  await expect(handle.done).resolves.toMatchObject({ ok: false });
-});
-
-type Extra = { readonly backend: string };
-type HttpSpace = ProviderResponsesInput & Pick<ProviderBaseOutput, 'response.http'> & {
-  readonly 'response.alphaSearch': HttpOutcome<Extra>;
-};
-
-const extra = vi.fn((facts: ProviderResponsesInput): Extra => ({ backend: facts['provider.upstream'].name }));
-const httpPipeline = compose<HttpSpace, ProviderServices>()('test.httpOutcome', {
-  entry: ['provider.upstream', 'request.http'],
-  exit: ['response.http', 'response.alphaSearch'],
-  stages: [parseHttpOutcomeStage('parseHttpOutcome', 'response.alphaSearch', {
-    needs: ['provider.upstream'],
-    extra,
-    formatNonJsonError: (status, text) => ({ status, text }),
-  })],
+const audioPipeline = audio.compose('audio.response', {
+  entry: ['request.http', 'provider.upstream'],
+  exit: ['response.http', 'response.openaiAudioTranscriptions'],
+  stages: [parseAudio],
   ending: httpTerminal,
 });
 
-test('leaves a successful HTTP outcome body streaming and attaches success metadata', async () => {
-  const pulled = vi.fn();
-  const handle = run(httpPipeline, input, options(async () => new Response(new ReadableStream<Uint8Array>({
-    pull(controller) {
-      pulled();
-      controller.enqueue(new TextEncoder().encode('success'));
-      controller.close();
-    },
-  }, { highWaterMark: 0 }), { status: 201 })));
-  const facts = await handle.result;
-  expect(facts['response.alphaSearch']).toEqual({ kind: 'ok', backend: 'Test Upstream' });
-  expect(pulled).not.toHaveBeenCalled();
-  const body = await readHttpBody(facts['response.http'].body);
-  if (!body.ok) throw new Error('Expected response body bytes');
-  expect(body.bytes.utf8()).toBe('success');
-  expect(pulled).toHaveBeenCalledOnce();
-  await expect(handle.done).resolves.toEqual({ ok: true });
-});
+const services = (result: Result<Response, HttpStreamError>): ProviderServices => ({ fetcher: () => async () => result });
+const encode = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text);
+const chunk = { id: 'chunk', object: 'chat.completion.chunk', created: 1, model: 'model', choices: [] };
+const event = `data: ${JSON.stringify(chunk)}\n\n`;
+const sse = (body: string | ReadableStream<Uint8Array>): Response => new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
 
-test.each([
-  ['Unauthorized', { status: 401, text: 'Unauthorized' }],
-  ['{"error":"Unauthorized"}', { error: 'Unauthorized' }],
-])('returns %j as an HTTP error value without computing success metadata', async (body, error) => {
-  extra.mockClear();
-  const handle = run(httpPipeline, input, options(async () => new Response(body, { status: 401 })));
-  const facts = await handle.result;
-  expect(facts).toMatchObject({
-    'response.http': { status: 401, body: expect.any(Bytes) },
-    'response.alphaSearch': { kind: 'error', source: 'upstream', error },
+describe('provider response parsing', () => {
+  it.each([
+    ['{"error":{"message":"original"}}', { error: { message: 'original' } }],
+    ['"JSON string"', 'JSON string'],
+  ])('preserves the upstream head and carries the JSON body %s as the protocol error', async (body, error) => {
+    const response = new Response(body, { status: 429, headers: { 'retry-after': '5' } });
+    const exchange = run(chatPipeline, facts, { services: services({ ok: true, value: response }) });
+    const answer = await exchange.result;
+
+    expect(answer['response.http']).toMatchObject({ status: 429, body: null });
+    expect(answer['response.http']?.headers).toContainEqual(['retry-after', '5']);
+    const outcome = answer['response.openaiChatCompletions'];
+    expect(outcome).toEqual({ kind: 'error', source: 'upstream', error });
+    expect('cause' in outcome).toBe(false);
+    expect(answer).not.toHaveProperty('response.transport');
+    await exchange.done;
   });
-  expect((facts['response.http'].body as Bytes).utf8()).toBe(body);
-  expect(extra).not.toHaveBeenCalled();
-  await expect(handle.done).resolves.toEqual({ ok: true });
+
+  it('synthesizes the protocol envelope for a non-JSON error body and keeps the parse failure as its cause', async () => {
+    const response = new Response('<html>original body</html>', { status: 429, headers: { 'retry-after': '5' } });
+    const exchange = run(chatPipeline, facts, { services: services({ ok: true, value: response }) });
+    const answer = await exchange.result;
+
+    expect(answer['response.http']).toMatchObject({ status: 429, body: null });
+    const outcome = answer['response.openaiChatCompletions'];
+    assert(outcome.kind === 'error');
+    expect(outcome).toMatchObject({ kind: 'error', source: 'upstream', error: { error: { status: 429, message: '<html>original body</html>' } } });
+    expect(outcome.cause).toBeInstanceOf(SyntaxError);
+    await exchange.done;
+  });
+
+  it('records a pre-headers transport cause on the protocol error without an HTTP head', async () => {
+    const error: HttpStreamError = { kind: 'transport', cause: new Error('socket refused') };
+    const exchange = run(chatPipeline, facts, { services: services({ ok: false, error }) });
+    const answer = await exchange.result;
+
+    expect(answer['response.http']).toBeNull();
+    const outcome = answer['response.openaiChatCompletions'];
+    assert(outcome.kind === 'error');
+    expect(outcome).toMatchObject({ kind: 'error', source: 'upstream', error: format(null, 'socket refused') });
+    expect(outcome.cause).toBe(error);
+    await exchange.done;
+  });
+
+  it('stores the scalar bytes on the protocol result and preserves the HTTP head', async () => {
+    const bytes = Uint8Array.of(0xff, 0x00, 0x12);
+    const exchange = run(audioPipeline, facts, {
+      services: services({ ok: true, value: new Response(bytes, { headers: { 'content-type': 'application/octet-stream' } }) }),
+    });
+    const answer = await exchange.result;
+
+    expect(answer['response.http']).toMatchObject({ status: 200, body: null, headers: [['content-type', 'application/octet-stream']] });
+    expect(answer['response.openaiAudioTranscriptions']).toEqual({ kind: 'result', result: bytes });
+    await exchange.done;
+  });
+
+  it('accepts a normal OpenAI Chat Completions EOF after the last event without a sentinel', async () => {
+    const exchange = run(chatPipeline, facts, { services: services({ ok: true, value: sse(event) }) });
+    const answer = await exchange.result;
+    const outcome = answer['response.openaiChatCompletions'];
+    assert(outcome.kind === 'stream');
+
+    expect(answer['response.http']?.body).toBeNull();
+    expect(await Array.fromAsync(outcome.stream)).toEqual([{ ok: true, value: chunk }]);
+    await exchange.done;
+  });
+
+  it('rejects a successful response with the wrong media type without reading its payload', async () => {
+    const pull = vi.fn();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 });
+    const response = new Response(body, { headers: { 'content-type': 'text/html' } });
+    const exchange = run(chatPipeline, facts, { services: services({ ok: true, value: response }) });
+    const answer = await exchange.result;
+
+    expect(answer['response.http']).toMatchObject({ status: 200, body: null });
+    expect(answer['response.openaiChatCompletions']).toEqual({
+      kind: 'error', source: 'upstream', error: format(200, 'Expected an upstream text/event-stream response'),
+      cause: { contentType: 'text/html', hasBody: true },
+    });
+    expect(pull).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+    await exchange.done;
+  });
+
+  it('applies the caller’s terminal-event policy at a clean EOF', async () => {
+    const pipeline = composeChat({ kind: 'terminalEvent', isTerminal: value => value.id === 'terminal' });
+    const terminal = { ...chunk, id: 'terminal' };
+    const completed = run(pipeline, facts, { services: services({ ok: true, value: sse(`${event}data: ${JSON.stringify(terminal)}\n\n`) }) });
+    const gotTerminal = (await completed.result)['response.openaiChatCompletions'];
+    assert(gotTerminal.kind === 'stream');
+    expect(await Array.fromAsync(gotTerminal.stream)).toEqual([{ ok: true, value: chunk }, { ok: true, value: terminal }]);
+    await completed.done;
+
+    const incomplete = run(pipeline, facts, { services: services({ ok: true, value: sse(event) }) });
+    const missedTerminal = (await incomplete.result)['response.openaiChatCompletions'];
+    assert(missedTerminal.kind === 'stream');
+    expect(await Array.fromAsync(missedTerminal.stream)).toEqual([
+      { ok: true, value: chunk },
+      { ok: false, error: { kind: 'protocol', cause: expect.objectContaining({ message: 'Upstream SSE ended before a terminal event', stack: expect.any(String) }) } },
+    ]);
+    await incomplete.done;
+  });
+
+  it('requires a done frame when the caller selects that EOF policy', async () => {
+    const pipeline = composeChat({ kind: 'doneFrame' });
+    const exchange = run(pipeline, facts, { services: services({ ok: true, value: sse(event) }) });
+    const outcome = (await exchange.result)['response.openaiChatCompletions'];
+    assert(outcome.kind === 'stream');
+
+    expect(await Array.fromAsync(outcome.stream)).toEqual([
+      { ok: true, value: chunk },
+      { ok: false, error: { kind: 'protocol', cause: expect.objectContaining({ message: 'Upstream SSE ended without a [DONE] sentinel', stack: expect.any(String) }) } },
+    ]);
+    await exchange.done;
+  });
+
+  it('aborts the child after an SSE terminator and joins native done', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({ start(controller) { controller.enqueue(encode(`${event}data: [DONE]\n\n`)); }, cancel });
+    const exchange = run(chatPipeline, facts, { services: services({ ok: true, value: sse(body) }) });
+    const outcome = (await exchange.result)['response.openaiChatCompletions'];
+    assert(outcome.kind === 'stream');
+
+    expect(await Array.fromAsync(outcome.stream)).toEqual([{ ok: true, value: chunk }]);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    await exchange.done;
+  });
+
+  it('preserves an SSE read failure after an event through the wrapped stream', async () => {
+    const cause = new Error('body read failed');
+    let sent = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) controller.error(cause);
+        else controller.enqueue(encode(event));
+        sent = true;
+      },
+    }, { highWaterMark: 0 });
+    const exchange = run(chatPipeline, facts, { services: services({ ok: true, value: sse(body) }) });
+    const outcome = (await exchange.result)['response.openaiChatCompletions'];
+    assert(outcome.kind === 'stream');
+
+    expect(await Array.fromAsync(outcome.stream)).toEqual([
+      { ok: true, value: chunk },
+      { ok: false, error: { kind: 'transport', cause } },
+    ]);
+    expect(body.locked).toBe(false);
+    await exchange.done;
+  });
+
+  it('yields the malformed SSE failure before finishing transport cleanup', async () => {
+    const release = Promise.withResolvers<void>();
+    const cancel = vi.fn(() => release.promise);
+    const body = new ReadableStream({ start(controller) { controller.enqueue(encode('data: invalid\n\n')); }, cancel });
+    const exchange = run(chatPipeline, facts, { services: services({ ok: true, value: sse(body) }) });
+    const outcome = (await exchange.result)['response.openaiChatCompletions'];
+    assert(outcome.kind === 'stream');
+    const cursor = outcome.stream[Symbol.asyncIterator]();
+    const item = await cursor.next();
+
+    expect(item).toMatchObject({ done: false, value: { ok: false, error: { kind: 'protocol', cause: { cause: expect.any(SyntaxError) } } } });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(true);
+    release.resolve();
+    expect((await cursor.next()).done).toBe(true);
+    expect(body.locked).toBe(false);
+    await exchange.done;
+  });
+
+  it('forwards the original transport Err once and drains its managed source', async () => {
+    const failure: HttpStreamError = { kind: 'transport', cause: new Error('managed read failed') };
+    const drained = vi.fn();
+    const ending = chat.defineStage({
+      name: 'failedTransportStream',
+      request: { needs: ['request.http', 'provider.upstream'] },
+      return: { provides: ['response.transport'] },
+      async execute(_facts, scope) {
+        const body = scope.createStream<Uint8Array, HttpStreamError>(async function* () {
+          yield { ok: true, value: encode(event) };
+          yield { ok: false, error: failure };
+          drained();
+        });
+        return { 'response.transport': move({ ok: true, value: { status: 200, statusText: '', headers: [['content-type', 'text/event-stream']], body } }) };
+      },
+    });
+    const pipeline = composeChat({ kind: 'complete' }, ending);
+    const exchange = run(pipeline, facts, { services: services({ ok: true, value: sse('') }) });
+    const outcome = (await exchange.result)['response.openaiChatCompletions'];
+    assert(outcome.kind === 'stream');
+    const reader = outcome.stream[Symbol.asyncIterator]();
+
+    expect(await reader.next()).toEqual({ done: false, value: { ok: true, value: chunk } });
+    const errored = await reader.next();
+    assert(!errored.done && !errored.value.ok);
+    expect(errored.value.error).toBe(failure);
+    expect(drained).not.toHaveBeenCalled();
+    expect(await reader.next()).toEqual({ done: true, value: undefined });
+    expect(drained).toHaveBeenCalledOnce();
+    await exchange.done;
+  });
+
+  it('surfaces cancellation of a pending SSE pull as one abort Err', async () => {
+    const pulled = Promise.withResolvers<void>();
+    const body = new ReadableStream<Uint8Array>({ pull() { pulled.resolve(); } }, { highWaterMark: 0 });
+    const abort = new AbortController();
+    const exchange = run(chatPipeline, facts, { signal: abort.signal, services: services({ ok: true, value: sse(body) }) });
+    const outcome = (await exchange.result)['response.openaiChatCompletions'];
+    assert(outcome.kind === 'stream');
+    const received = Array.fromAsync(outcome.stream);
+    await pulled.promise;
+    const cause = new Error('client disconnected');
+    abort.abort(cause);
+
+    expect(await received).toEqual([{ ok: false, error: { kind: 'abort', cause } }]);
+    expect(body.locked).toBe(false);
+    await exchange.done;
+  });
 });

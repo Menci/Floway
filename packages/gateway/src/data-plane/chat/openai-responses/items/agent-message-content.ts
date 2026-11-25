@@ -1,4 +1,4 @@
-import { ResponsesInputError } from '../errors.ts';
+import { throwChatServeFailure } from '../../shared/errors.ts';
 import { isCodexAudioReference, type OpenAIResponsesInputAgentMessageItem, type OpenAIResponsesInputContent, type OpenAIResponsesInputImage } from '@floway-dev/protocols/openai-responses';
 
 interface AgentContentFields {
@@ -12,16 +12,28 @@ interface AgentContentFields {
 
 const requiredString = (value: unknown, path: string): string => {
   if (typeof value !== 'string') {
-    throw new ResponsesInputError({ message: `Invalid type for '${path}': expected a string.`, param: path });
+    return throwChatServeFailure({ kind: 'invalid-input', message: `Invalid type for '${path}': expected a string.`, param: path });
   }
   return value;
 };
 
 const nullableString = (value: unknown, path: string): string | null | undefined => {
   if (value !== undefined && value !== null && typeof value !== 'string') {
-    throw new ResponsesInputError({ message: `Invalid type for '${path}': expected a string or null.`, param: path });
+    return throwChatServeFailure({ kind: 'invalid-input', message: `Invalid type for '${path}': expected a string or null.`, param: path });
   }
   return value;
+};
+
+const inputImage = (part: AgentContentFields, path: string): OpenAIResponsesInputImage => {
+  const imageUrl = nullableString(part.image_url, `${path}.image_url`);
+  const fileId = nullableString(part.file_id, `${path}.file_id`);
+  const detail = nullableString(part.detail, `${path}.detail`);
+  return {
+    type: 'input_image',
+    ...(imageUrl === undefined ? {} : { image_url: imageUrl }),
+    ...(fileId === undefined ? {} : { file_id: fileId }),
+    ...(detail === undefined ? {} : { detail }),
+  };
 };
 
 const escapeXmlText = (value: string): string =>
@@ -88,30 +100,20 @@ export const agentMessageContent = (
       pushTypedTextPart(content, part.type, requiredString((part as AgentContentFields).refusal, `${path}.refusal`));
       break;
     case 'input_image':
-      content.push({
-        type: 'input_image',
-        image_url: nullableString((part as AgentContentFields).image_url, `${path}.image_url`),
-        file_id: nullableString((part as AgentContentFields).file_id, `${path}.file_id`),
-        detail: nullableString((part as AgentContentFields).detail, `${path}.detail`),
-      });
+      content.push(inputImage(part, path));
       break;
     case 'input_file':
       content.push({ ...part, type: 'input_file' });
       break;
     case 'input_audio':
-      if (!isCodexAudioReference(part)) throw new ResponsesInputError({ message: `Expected one audio_url or file_id in '${path}'.`, param: path });
+      if (!isCodexAudioReference(part)) return throwChatServeFailure({ kind: 'invalid-input', message: `Expected one audio_url or file_id in '${path}'.`, param: path });
       content.push({ ...part, type: 'input_audio' });
       break;
     case 'computer_screenshot':
-      pushTypedImagePart(content, part.type, {
-        type: 'input_image',
-        image_url: nullableString((part as AgentContentFields).image_url, `${path}.image_url`),
-        file_id: nullableString((part as AgentContentFields).file_id, `${path}.file_id`),
-        detail: nullableString((part as AgentContentFields).detail, `${path}.detail`),
-      });
+      pushTypedImagePart(content, part.type, inputImage(part, path));
       break;
     default:
-      throw new ResponsesInputError({ message: `Invalid value: '${part.type}' for '${path}.type'.`, param: `${path}.type` });
+      return throwChatServeFailure({ kind: 'invalid-input', message: `Invalid value: '${part.type}' for '${path}.type'.`, param: `${path}.type` });
     }
   }
 

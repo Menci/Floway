@@ -20,13 +20,6 @@
     "./control-plane/upstreams/types": {
       "types": "./src/control-plane/upstreams/types.ts"
     },
-    "./dump-codec": {
-      "import": "./src/dump/codec.ts",
-      "types": "./src/dump/codec.ts"
-    },
-    "./dump-types": {
-      "types": "./src/dump/types.ts"
-    },
     "./migrations-dir": {
       "import": "./src/migrations-dir.ts",
       "types": "./src/migrations-dir.ts"
@@ -58,7 +51,7 @@
     "@hono/zod-validator": "^0.8.0",
     "cbor-x": "^1.6.6",
     "es-toolkit": "^1.49.0",
-    "hono": "^4",
+    "hono": "^4.13.20",
     "http-dates": "1.2.0",
     "jsonrepair": "^3.14.0",
     "klona": "2.0.6",

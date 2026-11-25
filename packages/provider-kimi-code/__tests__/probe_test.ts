@@ -1,13 +1,12 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { config, profile, recentState, record, usage } from './fixtures.ts';
-import { kimiInput, probeSettlements, streamKimiChat } from './pipeline-fixture.ts';
-import { refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask } from '../src/probe.ts';
+import { refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask, type KimiCodeProbeFetcher } from '../src/probe.ts';
 import { createKimiCodeService } from '../src/service.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
-import type { RunEvent } from '@floway-dev/pipeline';
+import { kimiCodeUpstreamFact } from '../src/upstream-fact.ts';
 import { initProviderRepo, type Fetcher } from '@floway-dev/provider';
-import { sseResponse, stubProviderModel, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
+import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 
 const setupRepo = (initial: unknown = null) => {
   let state = initial;
@@ -19,12 +18,89 @@ const setupRepo = (initial: unknown = null) => {
       saveState: async (_id, update) => { state = update(state, 1); },
     },
   }));
-  return {
-    read: () => readKimiCodeUpstreamState(state),
-    set: (fresh: unknown) => { state = fresh; },
-    metrics,
-  };
+  return { read: () => readKimiCodeUpstreamState(state), metrics };
 };
+
+test('the service defers to fresh persisted state and coalesces forced usage probes', async () => {
+  const repo = setupRepo(recentState());
+  const service = createKimiCodeService();
+  const upstream = kimiCodeUpstreamFact(record());
+  const network = Promise.withResolvers<Awaited<ReturnType<KimiCodeProbeFetcher>>>();
+  const fetcher = vi.fn<KimiCodeProbeFetcher>().mockReturnValue(network.promise);
+
+  await expect(service.observeResponse(upstream, 200, fetcher)).resolves.toEqual({ persisted: true });
+  expect(fetcher).not.toHaveBeenCalled();
+
+  const first = service.observeResponse(upstream, 429, fetcher);
+  const second = service.observeResponse(upstream, 403, fetcher);
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+    'https://api.kimi.com/coding/v1/usages',
+    expect.objectContaining({ method: 'GET' }),
+  ));
+  const reading = usage();
+  reading.usages.limit_5h.used_ratio = 0.75;
+  network.resolve({ ok: true, value: Response.json(reading) });
+  await expect(Promise.all([first, second])).resolves.toEqual([{ persisted: true }, { persisted: true }]);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(repo.read().usageProbe?.observation?.data).toEqual(reading);
+});
+
+test('a probe transport failure returns a persistence result with the original error', async () => {
+  const initial = recentState();
+  const repo = setupRepo(initial);
+  const cause = new Error('Kimi connection closed');
+  const result = await createKimiCodeService().observeResponse(kimiCodeUpstreamFact(record()), 429,
+    async () => ({ ok: false, error: { kind: 'transport', cause } }));
+  expect(result).toMatchObject({ persisted: false, error: expect.objectContaining({ errors: [cause] }) });
+  expect(repo.read().usageProbe?.observation).toEqual(initial.usageProbe?.observation);
+  expect(repo.read().usageProbe?.error).toBe(cause.message);
+});
+
+test.each(['{broken', '{"usages":null}'])('request probes drain invalid responses and persist an error result for %s', async text => {
+  const initial = recentState();
+  const repo = setupRepo(initial);
+  const body = new ReadableStream<Uint8Array>({
+    pull(output) {
+      output.enqueue(new TextEncoder().encode(text));
+      output.close();
+    },
+  }, { highWaterMark: 0 });
+  const service = createKimiCodeService();
+  const result = await service.observeResponse(kimiCodeUpstreamFact(record()), 429, async () => ({ ok: true, value: new Response(body) }));
+  expect(result).toMatchObject({ persisted: false, error: expect.any(AggregateError) });
+  expect(repo.read().usageProbe?.observation).toEqual(initial.usageProbe?.observation);
+  expect(repo.read().usageProbe?.error).toBeTypeOf('string');
+  expect(body.locked).toBe(false);
+});
+
+test('propagates a JSON parser bug through the request probe service', async () => {
+  const initial = recentState();
+  const repo = setupRepo(initial);
+  const bug = new TypeError('probe parser bug');
+  const parse = vi.spyOn(JSON, 'parse').mockImplementationOnce(() => { throw bug; });
+  try {
+    const service = createKimiCodeService();
+    await expect(service.observeResponse(kimiCodeUpstreamFact(record()), 429,
+      async () => ({ ok: true, value: Response.json(usage()) }))).rejects.toBe(bug);
+    expect(repo.read()).toEqual(initial);
+  } finally {
+    parse.mockRestore();
+  }
+});
+
+test('a successful probe reports a rejected state write as a failure value', async () => {
+  const state = recentState();
+  const cause = new Error('state store unavailable');
+  const saveState = vi.fn().mockRejectedValue(cause);
+  initProviderRepo(() => ({
+    recordUpstreamMetric: vi.fn(),
+    upstreams: { getById: async () => ({ ...record({ state }), configVersion: 1 }), saveState },
+  }));
+  const result = await createKimiCodeService().observeResponse(kimiCodeUpstreamFact(record()), 429,
+    async () => ({ ok: true, value: Response.json(usage()) }));
+  expect(result).toMatchObject({ persisted: false, error: expect.objectContaining({ errors: [cause] }) });
+  expect(saveState).toHaveBeenCalledOnce();
+});
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -84,33 +160,10 @@ test('scheduled quota refresh succeeds even when the optional account endpoint f
   expect(repo.read().accountProbe?.error).toContain('profile unavailable');
 });
 
-test('request-time debounce, opt-out and scheduled intervals issue only due reads', async () => {
-  const repo = setupRepo(recentState());
+test('scheduled refresh skips disabled, opted-out, recently refreshed, and unroutable upstreams', async () => {
+  setupRepo();
   const calls: string[] = [];
   const fetcher: Fetcher = async url => { calls.push(url); return Response.json(url.endsWith('/usages') ? usage() : profile); };
-  const model = stubProviderModel({ providerData: { standardModelId: 'kimi-for-coding' } });
-  const input = kimiInput(model, { messages: [] }, record({ state: null }));
-  const kimiCode = createKimiCodeService();
-  const infer = async () => {
-    const observed: RunEvent[] = [];
-    const result = await streamKimiChat(input, {
-      kimiCode,
-      fetcher: async (url, init) => url.endsWith('/chat/completions') ? sseResponse() : await fetcher(url, init),
-      events: event => { observed.push(event); },
-    });
-    expect(result['response.http'].status).toBe(200);
-    return probeSettlements(observed);
-  };
-  expect(await infer()).toEqual([]);
-  expect(calls).toHaveLength(0);
-  repo.set(null);
-  expect(await infer()).toMatchObject([
-    { name: 'kimiCode.usageProbe', settlement: { k: 'settled', ok: true, value: { persisted: true } } },
-    { name: 'kimiCode.accountProbe', settlement: { k: 'settled', ok: true, value: { persisted: true } } },
-  ]);
-  expect(calls.map(url => new URL(url).pathname).sort()).toEqual(['/coding/v1/me', '/coding/v1/usages']);
-  calls.length = 0;
-  expect(await infer()).toEqual([]);
   await runKimiCodeScheduledTask(record({ state: null, usageRefreshIntervalMinutes: 0 }), { fetcher: async () => fetcher });
   await runKimiCodeScheduledTask(record({ enabled: false, state: null, usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher });
   await runKimiCodeScheduledTask(record({ usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher });

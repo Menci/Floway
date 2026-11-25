@@ -5,12 +5,11 @@
 // this engine only in its default local-provider mode.
 
 import { normalizeDomainList } from './domain-normalize.ts';
+import { fetchPageAndRecordUsage } from './fetch-page.ts';
+import { runWebSearchAndRecordUsage } from './search.ts';
 import type { ConfiguredWebSearchProvider, WebSearchProvider, WebSearchProviderName } from './types.ts';
-import type { WebSearchUsageRecord } from '../../../repo/types.ts';
-import { currentHour } from '../../shared/telemetry/hour.ts';
 import { truncatePreservingCodePoints } from '../../shared/text.ts';
 import type { OpenAIResponsesWebSearchAction, OpenAIResponsesWebSearchTextResult } from '@floway-dev/protocols/openai-responses';
-import { isAbortError } from '@floway-dev/provider';
 
 // Search-context-size → result-count mapping. Approximates the ~40 results
 // native hosted web_search returns regardless of search_context_size;
@@ -132,7 +131,8 @@ const isUrl = (s: string): boolean => {
   let parsed: URL;
   try {
     parsed = new URL(s);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
     return false;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
@@ -314,7 +314,7 @@ export const parseWebSearchOperations = (args: Record<string, unknown> | null): 
 
 // ── Execution session ──
 
-export interface PageCacheEntry {
+interface PageCacheEntry {
   content: string;
   truncated: boolean;
   fullContentBytes: number;
@@ -333,9 +333,10 @@ export interface WebSearchExecutionSession {
   // paths (OpenAI Responses shim echoing prior items with no live op) never call
   // this, so an unconfigured search provider does not 500 the request.
   getProvider: () => Promise<ConfiguredWebSearchProvider>;
+  search?: typeof runWebSearchAndRecordUsage;
+  fetchPage?: typeof fetchPageAndRecordUsage;
   filters: WebSearchFilters;
   apiKeyId: string;
-  recordUsage: (row: WebSearchUsageRecord) => void;
   pageCache: Map<string, PageCacheEntry>;
   // Whether to populate `action.sources` on search IRs. Native OpenAI Responses
   // gates the field on `include: ["web_search_call.action.sources"]`; the
@@ -344,7 +345,7 @@ export interface WebSearchExecutionSession {
   // Aborted when the downstream client disconnects. Threaded into every
   // backend provider call so a cancelled request stops generating upstream
   // load instead of running to completion.
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
 }
 
 // ── IR construction ──
@@ -466,20 +467,6 @@ export const actionSearchQueries = (action: Extract<OpenAIResponsesWebSearchActi
   return [];
 };
 
-const observeSearchAction = async <T>(
-  session: WebSearchExecutionSession,
-  provider: WebSearchProviderName,
-  action: WebSearchUsageRecord['action'],
-  requests: number,
-  call: () => Promise<T>,
-): Promise<T> => {
-  try {
-    return await call();
-  } finally {
-    session.recordUsage({ provider, keyId: session.apiKeyId, action, hour: currentHour(), requests });
-  }
-};
-
 // Numeric `[N]` references in the snippet body let the model cite specific
 // search hits in its final answer. Empty results emit `(no results)` rather
 // than a bare header so the model recognizes the call ran successfully but
@@ -526,12 +513,14 @@ const matchesAnyDomain = (hostname: string, domains: readonly string[]): boolean
 };
 
 export const isUrlAllowed = (url: string, filter: WebSearchFilters): boolean => {
-  let hostname: string;
+  let parsed: URL;
   try {
-    hostname = new URL(url).hostname;
-  } catch {
+    parsed = new URL(url);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
     return false;
   }
+  const { hostname } = parsed;
   const blocked = normalizeDomainList(filter.blockedDomains);
   if (blocked.length > 0 && matchesAnyDomain(hostname, blocked)) {
     return false;
@@ -637,54 +626,52 @@ const runOneSearchQuery = async (
   session: WebSearchExecutionSession,
   active: { provider: WebSearchProvider; providerName: WebSearchProviderName },
 ): Promise<SearchQueryOutcome> => {
-  try {
-    const allowedDomains = intersectAllowedDomains(session.filters.allowedDomains, op.domains);
-    // Every provider treats an empty allow-list as "no filter". An empty
-    // intersection therefore has to short-circuit: letting it through would
-    // discard both the caller's query-level domains and the operator policy.
-    // The upstream answers an unsatisfiable domain filter with a normal empty
-    // result set, so mirror that rather than inventing an error string.
-    if (allowedDomains?.length === 0) {
-      return { results: [] };
-    }
-    const searchRequest = {
-      query: op.query,
-      maxResults: session.responseLength !== undefined
-        ? maxResultsForResponseLength(session.responseLength)
-        : session.filters.maxResults,
-      allowedDomains,
-      blockedDomains: session.filters.blockedDomains,
-      userLocation: session.filters.userLocation,
-      ...(op.recencyDays !== undefined ? { recencyDays: op.recencyDays } : {}),
-      ...(session.signal !== undefined ? { signal: session.signal } : {}),
-    };
-    const result = await observeSearchAction(session, active.providerName, 'search', 1,
-      () => active.provider.search(searchRequest));
+  const allowedDomains = intersectAllowedDomains(session.filters.allowedDomains, op.domains);
+  // Every provider treats an empty allow-list as "no filter". An empty
+  // intersection therefore has to short-circuit: letting it through would
+  // discard both the caller's query-level domains and the operator policy.
+  // The upstream answers an unsatisfiable domain filter with a normal empty
+  // result set, so mirror that rather than inventing an error string.
+  if (allowedDomains?.length === 0) {
+    return { results: [] };
+  }
+  const searchRequest = {
+    query: op.query,
+    maxResults: session.responseLength !== undefined
+      ? maxResultsForResponseLength(session.responseLength)
+      : session.filters.maxResults,
+    allowedDomains,
+    blockedDomains: session.filters.blockedDomains,
+    userLocation: session.filters.userLocation,
+    ...(op.recencyDays !== undefined ? { recencyDays: op.recencyDays } : {}),
+    ...(session.signal !== undefined ? { signal: session.signal } : {}),
+  };
+  const result = await (session.search ?? runWebSearchAndRecordUsage)({
+    provider: active.provider,
+    providerName: active.providerName,
+    keyId: session.apiKeyId,
+    request: searchRequest,
+  });
 
-    if (result.type === 'error') {
-      const msg = result.message ?? result.errorCode;
-      return { results: [errorSnippet('Search error', searchFailedText(msg))] };
-    }
-
-    const results: OpenAIResponsesWebSearchTextResult[] = result.results.map(r => ({
-      type: 'text_result' as const,
-      url: r.source,
-      title: r.title,
-      snippet: truncateString(r.content.map(c => c.text).join('\n'), MAX_SEARCH_SNIPPET_CHARS),
-    }));
-    // Native gates `action.sources` on `include:
-    // ["web_search_call.action.sources"]`; build the list only when the
-    // caller opted in. The shape mirrors openai-python `ActionSearch.sources[]`
-    // (`{type:'url', url}`).
-    const sources = session.includeSearchActionSources
-      ? result.results.map(r => ({ type: 'url' as const, url: r.source }))
-      : undefined;
-    return sources !== undefined ? { results, sources } : { results };
-  } catch (e) {
-    if (isAbortError(e)) throw e;
-    const msg = e instanceof Error ? e.message : String(e);
+  if (result.type === 'error') {
+    const msg = result.message ?? result.errorCode;
     return { results: [errorSnippet('Search error', searchFailedText(msg))] };
   }
+
+  const results: OpenAIResponsesWebSearchTextResult[] = result.results.map(r => ({
+    type: 'text_result' as const,
+    url: r.source,
+    title: r.title,
+    snippet: truncateString(r.content.map(c => c.text).join('\n'), MAX_SEARCH_SNIPPET_CHARS),
+  }));
+  // Native gates `action.sources` on `include:
+  // ["web_search_call.action.sources"]`; build the list only when the
+  // caller opted in. The shape mirrors openai-python `ActionSearch.sources[]`
+  // (`{type:'url', url}`).
+  const sources = session.includeSearchActionSources
+    ? result.results.map(r => ({ type: 'url' as const, url: r.source }))
+    : undefined;
+  return sources !== undefined ? { results, sources } : { results };
 };
 
 const runBackendSearch = async (
@@ -708,7 +695,7 @@ const runBackendSearch = async (
 // (concatenated in entry order). Per-query failures interleave as error
 // snippets so the model sees which queries succeeded.
 export const runBackendSearchMulti = async (
-  ops: readonly Extract<WebSearchOperation, { kind: 'search' }>[],
+  ops: Array<Extract<WebSearchOperation, { kind: 'search' }>>,
   session: WebSearchExecutionSession,
 ): Promise<WebSearchCallIR> => {
   const queries = ops.map(op => op.query);
@@ -733,15 +720,17 @@ type FetchAndCacheResult =
 export type WebSearchPageFetchMap = Map<string, FetchAndCacheResult>;
 
 const comparablePageUrl = (value: string): string => {
+  let url: URL;
   try {
-    const url = new URL(value);
-    // Fragments are never sent to the server and providers routinely omit them
-    // from the URL they report after fetching.
-    url.hash = '';
-    return url.href;
-  } catch {
+    url = new URL(value);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
     return value;
   }
+  // Fragments are never sent to the server and providers routinely omit them
+  // from the URL they report after fetching.
+  url.hash = '';
+  return url.href;
 };
 
 const claimFetchOutcome = <Outcome extends { url: string }>(
@@ -772,88 +761,82 @@ const runBatchFetch = async (
     }
     return perUrl;
   }
-  try {
-    const fetchRequest = {
-      urls: needFetch,
-      ...(session.signal !== undefined ? { signal: session.signal } : {}),
-    };
-    // Providers bill per URL even when the client batches a page fetch.
-    const result = await observeSearchAction(session, active.providerName, 'fetch_page', needFetch.length,
-      () => active.provider.fetchPage(fetchRequest));
+  const fetchRequest = {
+    urls: needFetch,
+    ...(session.signal !== undefined ? { signal: session.signal } : {}),
+  };
+  const result = await (session.fetchPage ?? fetchPageAndRecordUsage)({
+    provider: active.provider,
+    providerName: active.providerName,
+    keyId: session.apiKeyId,
+    request: fetchRequest,
+  });
 
-    if (result.type === 'error') {
-      const msg = result.message ?? result.errorCode;
-      for (const url of needFetch) {
-        perUrl.set(url, { ok: false, output: openFailedText(url, msg) });
-      }
-      return perUrl;
-    }
-
-    type ProviderOutcome =
-      | { type: 'failure'; value: typeof result.failures[number] }
-      | { type: 'page'; value: typeof result.pages[number] };
-    const outcomes = new Map<string, ProviderOutcome>();
-    const unmatchedUrls: string[] = [];
-    const claimedFailures = new Set<number>();
-    const claimedPages = new Set<number>();
-
-    for (const url of needFetch) {
-      const failure = claimFetchOutcome(result.failures, claimedFailures, url);
-      if (failure !== undefined) {
-        outcomes.set(url, { type: 'failure', value: failure });
-        continue;
-      }
-      const page = claimFetchOutcome(result.pages, claimedPages, url);
-      if (page !== undefined) {
-        outcomes.set(url, { type: 'page', value: page });
-        continue;
-      }
-      unmatchedUrls.push(url);
-    }
-
-    // A provider may report the post-redirect URL rather than the URL it was
-    // asked to fetch. Pair it only when the remaining request and outcome are
-    // unique; guessing across multiple redirects could attach the wrong page.
-    const remainingFailures = result.failures.filter((_, index) => !claimedFailures.has(index));
-    const remainingPages = result.pages.filter((_, index) => !claimedPages.has(index));
-    if (unmatchedUrls.length === 1 && remainingFailures.length + remainingPages.length === 1) {
-      const url = unmatchedUrls.pop()!;
-      if (remainingFailures.length === 1) outcomes.set(url, { type: 'failure', value: remainingFailures[0] });
-      else outcomes.set(url, { type: 'page', value: remainingPages[0] });
-    }
-
-    for (const url of needFetch) {
-      const outcome = outcomes.get(url);
-      if (outcome?.type === 'failure') {
-        const failure = outcome.value;
-        perUrl.set(url, { ok: false, output: openFailedText(url, failure.message ?? failure.errorCode) });
-        continue;
-      }
-      if (outcome?.type !== 'page') {
-        // URL silently dropped by the provider — surface as explicit error
-        // so the model doesn't see a phantom empty page.
-        perUrl.set(url, { ok: false, output: openFailedText(url, 'No page returned') });
-        continue;
-      }
-      const page = outcome.value;
-      const entry: PageCacheEntry = {
-        content: page.content,
-        truncated: page.truncated,
-        fullContentBytes: page.fullContentBytes,
-        title: page.title,
-      };
-      session.pageCache.set(url, entry);
-      perUrl.set(url, { ok: true, cached: entry });
-    }
-    return perUrl;
-  } catch (e) {
-    if (isAbortError(e)) throw e;
-    const msg = e instanceof Error ? e.message : String(e);
+  if (result.type === 'error') {
+    const msg = result.message ?? result.errorCode;
     for (const url of needFetch) {
       perUrl.set(url, { ok: false, output: openFailedText(url, msg) });
     }
     return perUrl;
   }
+
+  type ProviderOutcome =
+    | { type: 'failure'; value: typeof result.failures[number] }
+    | { type: 'page'; value: typeof result.pages[number] };
+  const outcomes = new Map<string, ProviderOutcome>();
+  const unmatchedUrls: string[] = [];
+  const claimedFailures = new Set<number>();
+  const claimedPages = new Set<number>();
+
+  for (const url of needFetch) {
+    const failure = claimFetchOutcome(result.failures, claimedFailures, url);
+    if (failure !== undefined) {
+      outcomes.set(url, { type: 'failure', value: failure });
+      continue;
+    }
+    const page = claimFetchOutcome(result.pages, claimedPages, url);
+    if (page !== undefined) {
+      outcomes.set(url, { type: 'page', value: page });
+      continue;
+    }
+    unmatchedUrls.push(url);
+  }
+
+  // A provider may report the post-redirect URL rather than the URL it was
+  // asked to fetch. Pair it only when the remaining request and outcome are
+  // unique; guessing across multiple redirects could attach the wrong page.
+  const remainingFailures = result.failures.filter((_, index) => !claimedFailures.has(index));
+  const remainingPages = result.pages.filter((_, index) => !claimedPages.has(index));
+  if (unmatchedUrls.length === 1 && remainingFailures.length + remainingPages.length === 1) {
+    const url = unmatchedUrls.pop()!;
+    if (remainingFailures.length === 1) outcomes.set(url, { type: 'failure', value: remainingFailures[0] });
+    else outcomes.set(url, { type: 'page', value: remainingPages[0] });
+  }
+
+  for (const url of needFetch) {
+    const outcome = outcomes.get(url);
+    if (outcome?.type === 'failure') {
+      const failure = outcome.value;
+      perUrl.set(url, { ok: false, output: openFailedText(url, failure.message ?? failure.errorCode) });
+      continue;
+    }
+    if (outcome?.type !== 'page') {
+      // URL silently dropped by the provider — surface as explicit error
+      // so the model doesn't see a phantom empty page.
+      perUrl.set(url, { ok: false, output: openFailedText(url, 'No page returned') });
+      continue;
+    }
+    const page = outcome.value;
+    const entry: PageCacheEntry = {
+      content: page.content,
+      truncated: page.truncated,
+      fullContentBytes: page.fullContentBytes,
+      ...(page.title === undefined ? {} : { title: page.title }),
+    };
+    session.pageCache.set(url, entry);
+    perUrl.set(url, { ok: true, cached: entry });
+  }
+  return perUrl;
 };
 
 // Intra-call batching: collect every URL the open[]/find[] sub-arrays

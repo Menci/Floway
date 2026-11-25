@@ -1,119 +1,49 @@
 import { base64 } from '@scure/base';
 
-import type { EncodedDumpEvent, NumberTag, StoredValue } from './types.ts';
-import { Bytes } from '@floway-dev/pipeline/browser';
-import type { StageEdge, StoredSecret, StreamEnd } from '@floway-dev/pipeline/browser';
+import type { DumpEvent, DumpLog, DumpResult, EncodedValue, NumberMarker, SecretDescription } from './wire.ts';
 
-export type DecodedRecord = Readonly<Record<string, unknown>>;
-export interface DecodedSecret { readonly $secret: StoredSecret }
-export interface DecodedStreamRef { readonly $stream: number }
-export interface DecodedDeferredRef { readonly $deferred: number }
-export interface DecodedRawJson { readonly rawJSON: string }
+export type DumpFacts = Readonly<Record<string, unknown>>;
+export interface DumpStreamRef { readonly $stream: number }
+export interface DumpDeferredRef { readonly $deferred: number }
+export interface DumpSecret { readonly $secret: SecretDescription }
+export interface DumpRawJson { readonly rawJSON: string }
 
-export interface DecodedRunSummary {
-  readonly runId: string;
-  readonly pipeline: string;
-  readonly startedAt: number;
-  readonly done?: { readonly tMs: number; readonly ok: boolean; readonly error?: unknown };
-  readonly truncated?: Pick<Extract<EncodedDumpEvent, { k: 'truncated' }>, 'tMs' | 'reason'>;
-}
-
-export interface DecodedStageLog {
-  readonly seq: number;
-  readonly tMs: number;
-  readonly level: string;
-  readonly message: string;
-  readonly fields?: DecodedRecord;
-}
-
-export interface DecodedStageNode {
+export interface DumpStage {
   readonly stageId: number;
-  readonly parentStageId: number | null;
-  readonly edge: StageEdge;
-  readonly pipeline: string;
   readonly name: string;
-  readonly enteredAtMs: number;
-  readonly leftAtMs?: number;
-  readonly closedAtMs?: number;
-  readonly durationMs?: number;
-  readonly status: 'running' | 'answered' | 'succeeded' | 'failed';
-  readonly encodedFacts: StoredValue;
-  readonly facts: DecodedRecord;
-  readonly encodedResponseFacts?: StoredValue;
-  readonly responseFacts?: DecodedRecord;
-  readonly baseChildId?: number;
-  readonly failureFacts?: DecodedRecord;
-  readonly error?: unknown;
-  readonly closeError?: unknown;
-  readonly logs: readonly DecodedStageLog[];
+  readonly parentStageId?: number;
+  readonly requestFacts: DumpFacts;
+  readonly responseFacts?: DumpFacts;
+  readonly panic?: { readonly facts?: DumpFacts; readonly error: unknown };
   readonly childStageIds: readonly number[];
-  readonly createdStreamIds: readonly number[];
-  readonly deferredIds: readonly number[];
+  readonly logs: readonly DumpLog<unknown>[];
 }
 
-export interface DecodedStreamFrame {
-  readonly index: number;
-  readonly seq: number;
-  readonly tMs: number;
-  readonly deltaMs: number;
-  readonly value: unknown;
-}
-
-export interface DecodedStreamEnd {
-  readonly seq: number;
-  readonly tMs: number;
-  readonly how: StreamEnd['how'];
-  readonly error?: unknown;
-}
-
-export interface DecodedStreamNode {
+export interface DumpStream {
   readonly streamId: number;
-  readonly stageId: number;
-  readonly wraps?: readonly number[];
-  readonly label: string;
-  readonly createdAtMs: number;
-  readonly frames: readonly DecodedStreamFrame[];
-  readonly derivedStreamIds: readonly number[];
-  readonly end?: DecodedStreamEnd;
+  readonly frames: readonly DumpResult<unknown>[];
+  readonly ended: boolean;
 }
 
-export type DecodedSettlement =
-  | { readonly tMs: number; readonly ok: true; readonly value: unknown }
-  | { readonly tMs: number; readonly ok: false; readonly error: unknown };
-
-export interface DecodedDeferredNode {
+export interface DumpDeferred {
   readonly deferredId: number;
-  readonly stageId: number;
-  readonly name: string;
-  readonly createdAtMs: number;
-  readonly settlement?: DecodedSettlement;
+  readonly settlement?: DumpResult<unknown>;
 }
 
-export interface DumpViewModel {
-  readonly run: DecodedRunSummary | null;
-  readonly stages: ReadonlyMap<number, DecodedStageNode>;
+export interface DecodedDump {
   readonly rootStageIds: readonly number[];
-  readonly streams: ReadonlyMap<number, DecodedStreamNode>;
-  readonly deferreds: ReadonlyMap<number, DecodedDeferredNode>;
-}
-
-export interface DumpDecoder {
-  readonly model: DumpViewModel;
-  readonly push: (chunk: Uint8Array) => DumpViewModel;
-  readonly pushNdjsonChunk: (chunk: string | Uint8Array) => DumpViewModel;
-  readonly pushEvents: (events: Iterable<EncodedDumpEvent>) => DumpViewModel;
-  readonly finish: () => DumpViewModel;
-  readonly resolve: (value: StoredValue) => unknown;
-  readonly getStoredNode: (id: number) => StoredValue | undefined;
+  readonly stages: ReadonlyMap<number, DumpStage>;
+  readonly streams: ReadonlyMap<number, DumpStream>;
+  readonly deferreds: ReadonlyMap<number, DumpDeferred>;
 }
 
 type Mutable<T> = {
   -readonly [K in keyof T]: T[K] extends readonly (infer Element)[] ? Element[] : T[K];
 };
 
+const streamRefs = new WeakSet<object>();
+const deferredRefs = new WeakSet<object>();
 const secrets = new WeakSet<object>();
-const streams = new WeakSet<object>();
-const deferreds = new WeakSet<object>();
 const rawJson = new WeakSet<object>();
 
 const tagged = <T extends object>(set: WeakSet<object>, value: T): Readonly<T> => {
@@ -121,290 +51,246 @@ const tagged = <T extends object>(set: WeakSet<object>, value: T): Readonly<T> =
   return Object.freeze(value);
 };
 
-export const isDecodedSecret = (value: unknown): value is DecodedSecret =>
-  typeof value === 'object' && value !== null && secrets.has(value);
-export const isDecodedStreamRef = (value: unknown): value is DecodedStreamRef =>
-  typeof value === 'object' && value !== null && streams.has(value);
-export const isDecodedDeferredRef = (value: unknown): value is DecodedDeferredRef =>
-  typeof value === 'object' && value !== null && deferreds.has(value);
-export const isDecodedRawJson = (value: unknown): value is DecodedRawJson =>
-  typeof value === 'object' && value !== null && rawJson.has(value);
+const isTagged = (set: WeakSet<object>, value: unknown): boolean =>
+  typeof value === 'object' && value !== null && set.has(value);
 
-const numbers: Record<NumberTag, number> = { NaN, Infinity, '-Infinity': -Infinity, '-0': -0 };
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isDumpStreamRef = (value: unknown): value is DumpStreamRef => isTagged(streamRefs, value);
+export const isDumpDeferredRef = (value: unknown): value is DumpDeferredRef => isTagged(deferredRefs, value);
+export const isDumpSecret = (value: unknown): value is DumpSecret => isTagged(secrets, value);
+export const isDumpRawJson = (value: unknown): value is DumpRawJson => isTagged(rawJson, value);
+
+const numbers: Record<NumberMarker, number> = { NaN, Infinity, '-Infinity': -Infinity, '-0': -0 };
+
+const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const storedTag = (value: Record<string, unknown>): string | undefined =>
-  Object.keys(value).find(key => key.startsWith('$') && !key.startsWith('$$'));
 
-const tagString = (value: unknown, tag: string): string => {
-  if (typeof value !== 'string') throw new TypeError(`Invalid dump ${tag} value`);
-  return value;
+const marker = (value: Record<string, unknown>): string | undefined => {
+  const keys = Object.keys(value);
+  return keys.length === 1 && keys[0]!.startsWith('$') && !keys[0]!.startsWith('$$') ? keys[0] : undefined;
 };
 
-const tagId = (value: unknown, tag: string): number => {
-  if (typeof value !== 'number' || value < 1 || !Number.isSafeInteger(value))
-    throw new TypeError(`Invalid dump ${tag} id`);
-  return value;
-};
+const validId = (id: unknown): id is number => typeof id === 'number' && id > 0 && Number.isSafeInteger(id);
 
-const requireEntry = <T>(map: ReadonlyMap<number, T>, id: number, kind: string): T => {
-  const entry = map.get(id);
-  if (entry === undefined) throw new Error(`Missing dump ${kind} ${id}`);
+const requireEntry = <T>(entries: ReadonlyMap<number, T>, id: number, kind: string): T => {
+  const entry = entries.get(id);
+  if (entry === undefined) throw new TypeError(`Missing dump ${kind} ${id}`);
   return entry;
 };
 
-export const createDumpDecoder = (): DumpDecoder => {
-  const nodes = new Map<number, StoredValue>();
-  const resolved = new Map<number, unknown>();
-  const stages = new Map<number, Mutable<DecodedStageNode>>();
-  const pendingStreamsByStage = new Map<number, number[]>();
-  const streamNodes = new Map<number, Mutable<DecodedStreamNode>>();
-  const deferredNodes = new Map<number, Mutable<DecodedDeferredNode>>();
+const readSecret = (value: unknown): DumpSecret => {
+  if (!record(value) || typeof value.length !== 'number' || typeof value.redacted !== 'string' || typeof value.hash !== 'string') {
+    throw new TypeError('Invalid dump secret');
+  }
+  return tagged(secrets, { $secret: Object.freeze({ length: value.length, redacted: value.redacted, hash: value.hash }) });
+};
+
+export const createDumpDecoder = () => {
+  const objects = new Map<number, unknown>();
+  const stages = new Map<number, Mutable<DumpStage>>();
+  const streams = new Map<number, Mutable<DumpStream>>();
+  const deferreds = new Map<number, Mutable<DumpDeferred>>();
+  const streamReferences = new Map<number, DumpStreamRef>();
+  const deferredReferences = new Map<number, DumpDeferredRef>();
   const rootStageIds: number[] = [];
   const textDecoder = new TextDecoder('utf-8', { fatal: true });
-  let run: Mutable<DecodedRunSummary> | null = null;
-  let nextObjectId = 1;
-  let lineBuffer = '';
+  let buffer = '';
+  let lineNumber = 0;
+  let finished = false;
 
-  const model: DumpViewModel = {
-    get run() { return run; },
-    rootStageIds,
-    stages,
-    streams: streamNodes,
-    deferreds: deferredNodes,
+  const stream = (streamId: number): Mutable<DumpStream> => {
+    if (!validId(streamId)) throw new TypeError('Invalid dump stream ID');
+    const existing = streams.get(streamId);
+    if (existing) return existing;
+    const entry = { streamId, frames: [], ended: false };
+    streams.set(streamId, entry);
+    return entry;
   };
 
-  const populateRecord = (target: Record<string, unknown>, fields: Record<string, unknown>): DecodedRecord => {
-    for (const [key, value] of Object.entries(fields))
-      Object.defineProperty(target, key.startsWith('$$') ? key.slice(1) : key, {
-        enumerable: true, value: resolve(value as StoredValue),
-      });
-    return Object.freeze(target);
+  const deferred = (deferredId: number): Mutable<DumpDeferred> => {
+    if (!validId(deferredId)) throw new TypeError('Invalid dump deferred ID');
+    const existing = deferreds.get(deferredId);
+    if (existing) return existing;
+    const entry = { deferredId };
+    deferreds.set(deferredId, entry);
+    return entry;
   };
 
-  const resolveNode = (id: number): unknown => {
-    if (resolved.has(id)) return resolved.get(id);
-    const node = requireEntry(nodes, id, 'object');
-    // Install containers before resolving their edges since edges may close a cycle.
-    if (Array.isArray(node)) {
-      const target: unknown[] = [];
-      resolved.set(id, target);
-      for (const child of node) target.push(resolve(child));
-      return Object.freeze(target);
-    }
-    if (isRecord(node) && storedTag(node) === undefined) {
-      const target: Record<string, unknown> = {};
-      resolved.set(id, target);
-      return populateRecord(target, node);
-    }
-    const value = resolve(node);
-    resolved.set(id, value);
-    return value;
-  };
-
-  const resolve = (value: StoredValue): unknown => {
-    if (value === null || typeof value !== 'object') return value;
-    if (Array.isArray(value)) return Object.freeze(value.map(resolve));
-    if (!isRecord(value)) throw new TypeError('Invalid stored dump value');
-    const tag = storedTag(value);
-    switch (tag) {
-    case undefined: return populateRecord({}, value);
-    case '$': return resolveNode(tagId(value.$, tag));
-    case '$undefined': return undefined;
-    case '$number': {
-      const number = tagString(value.$number, tag);
-      if (!Object.hasOwn(numbers, number)) throw new TypeError(`Unknown dump number tag ${number}`);
-      return numbers[number as NumberTag];
-    }
-    case '$bigint': return BigInt(tagString(value.$bigint, tag));
-    case '$rawJson': return tagged(rawJson, { rawJSON: tagString(value.$rawJson, tag) });
-    case '$bytes': return Bytes.adopt(base64.decode(tagString(value.$bytes, tag)));
-    case '$secret': {
-      const secret = value.$secret;
-      if (!isRecord(secret) || typeof secret.length !== 'number'
-        || typeof secret.hash !== 'string' || typeof secret.redacted !== 'string') throw new TypeError('Invalid dump $secret');
-      const { length, hash, redacted } = secret;
-      return tagged(secrets, { $secret: Object.freeze({ length, hash, redacted }) });
-    }
-    case '$stream': return tagged(streams, { $stream: tagId(value.$stream, tag) });
-    case '$deferred': return tagged(deferreds, { $deferred: tagId(value.$deferred, tag) });
-    default: throw new TypeError(`Unknown dump tag ${tag}`);
-    }
-  };
-
-  const resolveRecord = (value: StoredValue): DecodedRecord => {
-    const record = resolve(value);
-    if (!isRecord(record)) throw new TypeError('Expected a dump record');
-    return record;
-  };
-
-  const applyEvent = (event: EncodedDumpEvent): void => {
-    if (run?.done) throw new Error('Dump contains an event after done');
-    if (event.k === 'run') {
-      if (run !== null) throw new Error('Dump contains more than one run header');
-      run = { runId: event.runId, pipeline: event.pipeline, startedAt: event.startedAt };
-      return;
-    }
-    if (run === null) throw new Error('Dump event arrived before its run header');
-    switch (event.k) {
-    case 'obj':
-      if (event.from !== nextObjectId) throw new Error(`Expected dump object ${nextObjectId}, got ${event.from}`);
-      for (const node of event.nodes) nodes.set(nextObjectId++, node);
-      return;
-    case 'enter': {
-      const { stageId, parentStageId, name, edge, pipeline, tMs, facts } = event;
-      if (stages.has(stageId)) throw new Error(`Duplicate dump stage ${stageId}`);
-      stages.set(stageId, {
-        stageId, parentStageId, name, edge, pipeline,
-        enteredAtMs: tMs, status: 'running', encodedFacts: facts, facts: resolveRecord(facts),
-        logs: [], childStageIds: [], createdStreamIds: pendingStreamsByStage.get(stageId) ?? [], deferredIds: [],
-      });
-      pendingStreamsByStage.delete(stageId);
-      if (parentStageId === null) rootStageIds.push(stageId);
-      else requireEntry(stages, parentStageId, 'parent stage').childStageIds.push(stageId);
-      return;
-    }
-    case 'leave': {
-      const stage = requireEntry(stages, event.stageId, 'stage');
-      stage.leftAtMs = event.tMs;
-      stage.encodedResponseFacts = event.facts;
-      stage.responseFacts = resolveRecord(event.facts);
-      stage.baseChildId = event.baseChildId;
-      stage.status = 'answered';
-      return;
-    }
-    case 'fail': {
-      const stage = requireEntry(stages, event.stageId, 'stage');
-      stage.failureFacts = resolveRecord(event.facts);
-      stage.error = resolve(event.error);
-      stage.status = 'failed';
-      return;
-    }
-    case 'closed': {
-      const stage = requireEntry(stages, event.stageId, 'stage');
-      stage.closedAtMs = event.tMs;
-      stage.durationMs = event.tMs - stage.enteredAtMs;
-      stage.status = event.ok && stage.status !== 'failed' ? 'succeeded' : 'failed';
-      if (event.error !== undefined) {
-        stage.closeError = resolve(event.error);
-        if (stage.error === undefined) stage.error = stage.closeError;
+  const resolve = (value: unknown): unknown => {
+    if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') return value;
+    if (!record(value)) throw new TypeError('Invalid dump value');
+    const key = marker(value);
+    const payload = key === undefined ? undefined : value[key];
+    switch (key) {
+    case '$':
+      if (validId(payload)) return requireEntry(objects, payload, 'object');
+      break;
+    case '$stream':
+      if (validId(payload)) {
+        stream(payload);
+        const reference = streamReferences.get(payload) ?? tagged(streamRefs, { $stream: payload });
+        streamReferences.set(payload, reference);
+        return reference;
       }
+      break;
+    case '$deferred':
+      if (validId(payload)) {
+        deferred(payload);
+        const reference = deferredReferences.get(payload) ?? tagged(deferredRefs, { $deferred: payload });
+        deferredReferences.set(payload, reference);
+        return reference;
+      }
+      break;
+    case '$undefined':
+      if (payload === true) return undefined;
+      break;
+    case '$number':
+      if (typeof payload === 'string' && Object.hasOwn(numbers, payload)) return numbers[payload as NumberMarker];
+      break;
+    }
+    throw new TypeError('Invalid dump value marker');
+  };
+
+  const define = (from: number, nodes: readonly unknown[], sources: ReadonlyMap<string, string> | undefined): void => {
+    if (from !== objects.size + 1 || !nodes.length) throw new TypeError('Noncontiguous dump object IDs');
+    const fields: (() => void)[] = [];
+    for (const [index, node] of nodes.entries()) {
+      const id = from + index;
+      if (Array.isArray(node)) {
+        const array: unknown[] = [];
+        objects.set(id, array);
+        fields.push(() => { for (const value of node) array.push(resolve(value)); });
+      } else if (record(node)) {
+        const tag = marker(node);
+        if (tag === '$bytes' && typeof node.$bytes === 'string') objects.set(id, base64.decode(node.$bytes));
+        else if (tag === '$secret') objects.set(id, readSecret(node.$secret));
+        else {
+          const value: Record<string, unknown> = Object.create(null);
+          objects.set(id, value);
+          fields.push(() => {
+            for (const [key, child] of Object.entries(node)) {
+              if (key.startsWith('$') && !key.startsWith('$$')) throw new TypeError(`Invalid dump object key ${key}`);
+              value[key.startsWith('$$') ? key.slice(1) : key] = resolve(child);
+            }
+          });
+        }
+      } else {
+        const source = sources?.get(String(index));
+        if (source === undefined) throw new TypeError('Dump raw JSON requires primitive source text');
+        objects.set(id, tagged(rawJson, { rawJSON: source }));
+      }
+    }
+    for (const assign of fields) assign();
+  };
+
+  const facts = (value: EncodedValue): DumpFacts => {
+    const decoded = resolve(value);
+    if (!record(decoded)) throw new TypeError('Dump facts require a dictionary');
+    return decoded;
+  };
+
+  const result = (item: DumpResult<EncodedValue>): DumpResult<unknown> => {
+    if (item.ok === true) return { ok: true, value: resolve(item.value) };
+    if (item.ok === false) return { ok: false, error: resolve(item.error) };
+    throw new TypeError('Invalid dump result');
+  };
+
+  const apply = (event: DumpEvent, sources: WeakMap<object, Map<string, string>>): void => {
+    switch (event.type) {
+    case 'object':
+      define(event.fromObjectId, event.nodes, sources.get(event.nodes));
+      return;
+    case 'stage.entered': {
+      const { stageId, parentStageId, name } = event;
+      if (!validId(stageId) || stages.has(stageId) || typeof name !== 'string') throw new TypeError('Invalid dump stage entry');
+      if (parentStageId === undefined) rootStageIds.push(stageId);
+      else requireEntry(stages, parentStageId, 'parent stage').childStageIds.push(stageId);
+      stages.set(stageId, { stageId, name, ...(parentStageId !== undefined && { parentStageId }), requestFacts: facts(event.facts), childStageIds: [], logs: [] });
+      return;
+    }
+    case 'stage.leaved': {
+      const stage = requireEntry(stages, event.stageId, 'stage');
+      if (stage.responseFacts || stage.panic) throw new TypeError(`Duplicate dump stage return ${event.stageId}`);
+      stage.responseFacts = facts(event.facts);
+      return;
+    }
+    case 'stage.panicked': {
+      const stage = requireEntry(stages, event.stageId, 'stage');
+      if (stage.panic) throw new TypeError(`Duplicate dump stage panic ${event.stageId}`);
+      stage.panic = { error: resolve(event.error), ...(event.facts !== undefined && { facts: facts(event.facts) }) };
+      return;
+    }
+    case 'stream.frame': {
+      const entry = stream(event.streamId);
+      if (entry.ended) throw new TypeError(`Dump stream ${event.streamId} emitted after its end`);
+      entry.frames.push(result(event.item));
+      return;
+    }
+    case 'stream.end': {
+      const entry = stream(event.streamId);
+      if (entry.ended) throw new TypeError(`Duplicate dump stream end ${event.streamId}`);
+      entry.ended = true;
+      return;
+    }
+    case 'deferred.settled': {
+      const entry = deferred(event.deferredId);
+      if (entry.settlement) throw new TypeError(`Duplicate dump deferred settlement ${event.deferredId}`);
+      entry.settlement = result(event);
       return;
     }
     case 'log': {
-      const stage = requireEntry(stages, event.stageId, 'stage');
-      const { seq, tMs, level, message, fields } = event;
-      stage.logs.push({ seq, tMs, level, message, ...(fields === undefined ? {} : { fields: resolveRecord(fields) }) });
+      const { fields, error, ...log } = event;
+      requireEntry(stages, event.stageId, 'log stage').logs.push({ ...log, fields: resolve(fields), ...(Object.hasOwn(event, 'error') && { error: resolve(error) }) });
       return;
     }
-    case 'stream': {
-      const { streamId, stageId, wraps, label, tMs } = event;
-      if (streamNodes.has(streamId)) throw new Error(`Duplicate dump stream ${streamId}`);
-      for (const innerId of wraps ?? []) requireEntry(streamNodes, innerId, 'wrapped stream').derivedStreamIds.push(streamId);
-      streamNodes.set(streamId, { streamId, stageId, wraps, label, createdAtMs: tMs, frames: [], derivedStreamIds: [] });
-      // The input factory can announce streams for the reserved root id before enter.
-      const ownerStreams = stages.get(stageId)?.createdStreamIds ?? pendingStreamsByStage.get(stageId);
-      if (ownerStreams === undefined) pendingStreamsByStage.set(stageId, [streamId]);
-      else ownerStreams.push(streamId);
-      return;
-    }
-    case 'frames': {
-      const { frames } = requireEntry(streamNodes, event.streamId, 'stream');
-      for (const { seq, tMs, v } of event.frames)
-        frames.push({ index: frames.length, seq, tMs, deltaMs: tMs - (frames.at(-1)?.tMs ?? tMs), value: resolve(v) });
-      return;
-    }
-    case 'end': {
-      const stream = requireEntry(streamNodes, event.streamId, 'stream');
-      const { seq, tMs, how, error } = event;
-      stream.end = { seq, tMs, how, ...(error === undefined ? {} : { error: resolve(error) }) };
-      return;
-    }
-    case 'deferred': {
-      const { deferredId, stageId, name, tMs } = event;
-      if (deferredNodes.has(deferredId)) throw new Error(`Duplicate dump deferred ${deferredId}`);
-      deferredNodes.set(deferredId, { deferredId, stageId, name, createdAtMs: tMs });
-      requireEntry(stages, stageId, 'deferred owner').deferredIds.push(deferredId);
-      return;
-    }
-    case 'settled': {
-      const deferred = requireEntry(deferredNodes, event.deferredId, 'deferred');
-      deferred.settlement = event.ok
-        ? { ok: true, tMs: event.tMs, value: resolve(event.value) }
-        : { ok: false, tMs: event.tMs, error: resolve(event.error) };
-      return;
-    }
-    case 'truncated':
-      run.truncated = { tMs: event.tMs, reason: event.reason };
-      return;
-    case 'done':
-      run.done = {
-        tMs: event.tMs, ok: event.ok,
-        ...(event.error === undefined ? {} : { error: resolve(event.error) }),
-      };
-      return;
     default:
       throw new TypeError('Unknown dump event');
     }
   };
 
-  const parseLine = (line: string): void => {
-    if (line.trim().length !== 0) applyEvent(JSON.parse(line) as EncodedDumpEvent);
-  };
-
   const append = (text: string): void => {
+    buffer += text;
     let start = 0;
-    for (let newline = text.indexOf('\n'); newline !== -1; newline = text.indexOf('\n', start)) {
-      parseLine(lineBuffer + text.slice(start, newline));
-      lineBuffer = '';
+    for (let newline = buffer.indexOf('\n', start); newline !== -1; newline = buffer.indexOf('\n', start)) {
+      const line = buffer.slice(start, newline);
+      lineNumber++;
       start = newline + 1;
+      try {
+        const sources = new WeakMap<object, Map<string, string>>();
+        const event = JSON.parse(line, function (this: unknown, key: string, value: unknown, context?: { source?: string }) {
+          if (Array.isArray(this) && context?.source !== undefined) {
+            const parent = sources.get(this) ?? new Map<string, string>();
+            parent.set(key, context.source);
+            sources.set(this, parent);
+          }
+          return value;
+        }) as DumpEvent;
+        apply(event, sources);
+      } catch (error) {
+        throw new Error(`Invalid pipeline dump on line ${lineNumber}`, { cause: error });
+      }
     }
-    lineBuffer += text.slice(start);
-  };
-
-  const pushNdjsonChunk = (chunk: string | Uint8Array): DumpViewModel => {
-    append(typeof chunk === 'string' ? textDecoder.decode() + chunk : textDecoder.decode(chunk, { stream: true }));
-    return model;
+    buffer = buffer.slice(start);
   };
 
   return {
-    model,
-    push: pushNdjsonChunk,
-    pushNdjsonChunk,
-    pushEvents(events) {
-      for (const event of events) applyEvent(event);
-      return model;
+    push(chunk: string | Uint8Array): void {
+      if (finished) throw new Error('Cannot append to a completed dump');
+      append(typeof chunk === 'string' ? textDecoder.decode() + chunk : textDecoder.decode(chunk, { stream: true }));
     },
-    finish() {
+    finish(): DecodedDump {
       append(textDecoder.decode());
-      parseLine(lineBuffer);
-      lineBuffer = '';
-      if (run?.done === undefined) throw new Error('Dump ended before done');
-      return model;
+      if (buffer.length) throw new TypeError('Dump has an incomplete NDJSON line');
+      if (!rootStageIds.length || [...stages.values()].some(stage => !stage.responseFacts && !stage.panic)) {
+        throw new TypeError('Dump has incomplete stage outcomes');
+      }
+      finished = true;
+      return { rootStageIds, stages, streams, deferreds };
     },
-    resolve,
-    getStoredNode: id => nodes.get(id),
   };
 };
 
-export const getStreamLineage = (model: DumpViewModel, streamId: number): readonly number[] => {
-  const stream = model.streams.get(streamId);
-  if (!stream) return [];
-  const lineage: number[] = [];
-  const seen = new Set<number>();
-  const addInputs = (node: DecodedStreamNode): void => {
-    if (seen.has(node.streamId)) return;
-    seen.add(node.streamId);
-    for (const innerId of node.wraps ?? []) addInputs(requireEntry(model.streams, innerId, 'wrapped stream'));
-    lineage.push(node.streamId);
-  };
-  addInputs(stream);
-  const descendants = [...stream.derivedStreamIds];
-  for (const id of descendants) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    lineage.push(id);
-    descendants.push(...requireEntry(model.streams, id, 'derived stream').derivedStreamIds);
-  }
-  return lineage;
+export const decodeDump = (contents: string | Uint8Array): DecodedDump => {
+  const decoder = createDumpDecoder();
+  decoder.push(contents);
+  return decoder.finish();
 };

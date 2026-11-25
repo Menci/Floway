@@ -1,10 +1,10 @@
-import type { AffinityEgressOptions } from '../../shared/affinity/carrier.ts';
+import type { AffinityEgressOptions } from '../../shared/affinity/index.ts';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 
 interface OpenBlock {
   readonly type: string;
-  readonly initialSignature?: string;
+  readonly initialSignature: string | undefined;
   signatureEvent?: SignatureDeltaEvent;
 }
 

@@ -1,137 +1,90 @@
 import { expect, test } from 'vitest';
 
-import { createSqliteTestDb } from './test-sqlite.ts';
-import type { DumpMetadata } from '../../src/dump/types.ts';
+import { createSqliteTestDb, createSqlJsDatabase, mapRunChangeCount, migrationSqlByFilename, wrapSqlJsDatabase } from './test-sqlite.ts';
 import { FileDumpStore } from '../../src/repo/dump-store.ts';
 import { initRepo } from '../../src/repo/index.ts';
 import { SqlRepo } from '../../src/repo/sql.ts';
 import { collectSpilledFiles } from '../../src/scheduled/spilled-files.ts';
+import { archiveBody, archiveMetadata, dumpContents, writeArchive } from '../dump/archive-fixtures.ts';
 import { initFileStore, MemoryFileStore } from '@floway-dev/platform';
 import type { SqlDatabase } from '@floway-dev/platform';
-import { assertExists } from '@floway-dev/test-utils';
 
 const openDb = async (): Promise<SqlDatabase> => {
   const db = await createSqliteTestDb();
   await new SqlRepo(db).apiKeys.save({
     id: 'key_x', userId: 1, name: 'Dump key', key: 'raw-dump-key', serverSecret: '44'.repeat(32),
-    createdAt: '2026-01-01T00:00:00.000Z', upstreamIds: null, randomizeUpstreams: false, deletedAt: null,
-    dumpRetentionSeconds: 10 * 365 * 24 * 60 * 60, openaiResponsesRetentionSeconds: 0,
+    createdAt: '2026-01-01T00:00:00.000Z', upstreamIds: null, randomizeUpstreams: false,
+    deletedAt: null, dumpRetentionSeconds: 86400, openaiResponsesRetentionSeconds: 0,
   });
   return db;
 };
 
-const utf8 = (value: string): Uint8Array => new TextEncoder().encode(value);
-const streamOf = (text: string): ReadableStream<Uint8Array> => new ReadableStream<Uint8Array>({
-  start(controller) {
-    const bytes = utf8(text);
-    controller.enqueue(bytes.subarray(0, 1));
-    if (bytes.byteLength > 1) controller.enqueue(bytes.subarray(1));
-    controller.close();
-  },
-});
-
-const readAll = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let text = '';
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    text += decoder.decode(value, { stream: true });
-  }
-};
-
-const meta = (id: string, completedAt: number): DumpMetadata => ({
-  id, startedAt: completedAt - 1, completedAt, method: 'POST', path: '/v1/x', status: 200,
-  upstream: null, model: 'm', inputTokens: 1, outputTokens: 2, requestBytes: 3, responseBytes: 4,
-  durationMs: 1, error: null,
-});
-
-const stageRecord = async (
-  store: FileDumpStore,
-  keyId: string,
-  record: DumpMetadata,
-  text = `${JSON.stringify({ k: 'run' })}\n`,
-): Promise<string> => {
-  const artifactKey = store.createArtifactKey(keyId, record.startedAt, record.id);
-  await store.stageAndPutArtifact(keyId, record.id, artifactKey, streamOf(text));
-  await store.commitRecord(keyId, { meta: record, artifactKey });
-  return artifactKey;
-};
-
-test('FileDumpStore stages one v2 artifact and streams it back after gzip round-trip', async () => {
+test('adopts an archive only when its index row is committed and reads the exact bytes', async () => {
   const db = await openDb();
   const files = new MemoryFileStore();
   const store = new FileDumpStore(db, files);
-  const record = meta('rec-1', Date.UTC(2026, 5, 1, 12));
-  const text = `${JSON.stringify({ k: 'run', runId: 'r' })}\n`;
-  const artifactKey = await stageRecord(store, 'key_x', record, text);
+  const commit = await store.writeArchive('key_x', 'archive', archiveBody());
+  expect(await store.list('key_x', { limit: 10 })).toEqual([]);
+  expect(await db.prepare("SELECT state FROM spilled_files WHERE file_key = 'dumps/v2/key_x/archive.ndjson'").first()).toEqual({ state: 'staged' });
 
-  expect(artifactKey.startsWith('dumps/v2/key_x/2026060111/')).toBe(true);
-  expect(await db.prepare(
-    'SELECT state, owner_kind, owner_key, collect_after FROM spilled_files WHERE file_key = ?',
-  ).bind(artifactKey).first()).toEqual({
-    state: 'owned', owner_kind: 'dump-artifact', owner_key: JSON.stringify(['key_x', 'rec-1']), collect_after: null,
-  });
-  const stream = await store.getArtifactStream('key_x', 'rec-1');
-  assertExists(stream);
-  expect(await readAll(stream)).toBe(text);
-  expect(await store.getMeta('key_x', 'rec-1')).toEqual(record);
+  const metadata = archiveMetadata('archive', Date.now());
+  await commit(metadata, null);
+  expect(await store.list('key_x', { limit: 10 })).toEqual([{ ...metadata, upstream: null }]);
+  expect(await db.prepare("SELECT state FROM spilled_files WHERE file_key = 'dumps/v2/key_x/archive.ndjson'").first()).toEqual({ state: 'owned' });
+  expect(await new Response(await store.get('key_x', 'archive')).text()).toBe(dumpContents);
+  expect(await store.get('unknown', 'archive')).toBeNull();
 });
 
-test('FileDumpStore validates v2 staging and adopts the artifact', async () => {
+test('filters and pages the retained index, retires expired bytes and counts only deleted records', async () => {
   const db = await openDb();
-  const store = new FileDumpStore(db, new MemoryFileStore());
-  const record = meta('rec-trigger', Date.now());
-  await expect(store.commitRecord('key_x', { meta: record, artifactKey: 'dumps/v1/key_x/x.ndjson.gz' }))
-    .rejects.toThrow('v2 prefix');
-  await expect(store.commitRecord('key_x', { meta: record, artifactKey: 'dumps/v2/key_x/missing.ndjson.gz' }))
-    .rejects.toThrow('was not staged');
-  const artifactKey = store.createArtifactKey('key_x', record.startedAt, record.id);
-  await store.stageAndPutArtifact('key_x', record.id, artifactKey, streamOf('{}\n'));
-  await store.commitRecord('key_x', { meta: record, artifactKey });
-  expect((await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(artifactKey).first<{ state: string }>())?.state).toBe('owned');
-});
-
-test('FileDumpStore applies retention before reads and retires the artifact on physical delete', async () => {
-  const db = await openDb();
-  const repo = new SqlRepo(db);
-  initRepo(repo);
   const files = new MemoryFileStore();
+  initRepo(new SqlRepo(db));
   initFileStore(files);
-  const store = new FileDumpStore(db, files);
-  const now = Date.UTC(2026, 5, 1, 12);
-  const oldKey = await stageRecord(store, 'key_x', meta('old', now - 3 * 60 * 60 * 1000));
-  await stageRecord(store, 'key_x', meta('current', now));
-  await repo.apiKeys.update('key_x', { dumpRetentionSeconds: 2 * 3600 });
-  const originalNow = Date.now;
-  Date.now = () => now + 1;
-  try {
-    expect((await store.list('key_x', { limit: 10 })).map(item => item.id)).toEqual(['current']);
-    expect(await store.getMeta('key_x', 'old')).toBeNull();
-    expect(await store.getArtifactStream('key_x', 'old')).toBeNull();
-    expect(await store.deleteExpiredBatch('key_x', now + 1, 100)).toBe(1);
-    expect(await db.prepare('SELECT state, collect_after FROM spilled_files WHERE file_key = ?').bind(oldKey).first())
-      .toEqual({ state: 'retired', collect_after: 0 });
-    await collectSpilledFiles(now + 1);
-  } finally {
-    Date.now = originalNow;
-  }
-  expect(await files.get(oldKey)).toBeNull();
+  const store = new FileDumpStore(mapRunChangeCount(db, changes => changes * 3), files);
+  const now = Date.now();
+  await writeArchive(store, 'key_x', archiveMetadata('old', now - 2 * 86400 * 1000));
+  await writeArchive(store, 'key_x', archiveMetadata('a-failed', now, { status: 429, model: 'wanted' }));
+  await writeArchive(store, 'key_x', archiveMetadata('b-newer', now));
+  expect(await store.get('key_x', 'old')).toBeNull();
+  expect((await store.list('key_x', { limit: 1 })).map(({ id }) => id)).toEqual(['b-newer']);
+  expect((await store.list('key_x', { limit: 1, before: 'b-newer' })).map(({ id }) => id)).toEqual(['a-failed']);
+  expect((await store.list('key_x', { limit: 1, failures: true, q: 'WANTED' })).map(({ id }) => id)).toEqual(['a-failed']);
+
+  expect(await store.deleteExpiredBatch('key_x', now, 10)).toBe(1);
+  await collectSpilledFiles(now);
+  expect(await files.get('dumps/v2/key_x/old.ndjson')).toBeNull();
+  expect(await files.get('dumps/v2/key_x/b-newer.ndjson')).not.toBeNull();
 });
 
-test('FileDumpStore filters retained history and paginates by compound timestamp/id cursor', async () => {
-  const db = await openDb();
-  const store = new FileDumpStore(db, new MemoryFileStore());
-  const now = Date.now();
-  for (let index = 0; index < 5; index += 1) {
-    const record = meta(`filter-${index}`, now - index);
-    record.model = index === 4 ? 'needle-model' : 'other';
-    record.error = index === 4 ? { kind: 'failed', reason: 'socket reset' } : null;
-    await stageRecord(store, 'key_x', record);
+test('purges edge records and queues their files and staged orphans for physical collection', async () => {
+  const raw = await createSqlJsDatabase();
+  const migration = '0102_pipeline_dump_archives.sql';
+  for (const [file, sql] of migrationSqlByFilename) {
+    if (file === migration) break;
+    raw.run(sql);
   }
-  expect((await store.list('key_x', { q: 'needle', limit: 1 })).map(item => item.id)).toEqual(['filter-4']);
-  expect((await store.list('key_x', { q: 'SOCKET', failures: true, limit: 1 })).map(item => item.id)).toEqual(['filter-4']);
-  expect(await store.list('key_x', { q: "' OR 1=1 --", limit: 1 })).toEqual([]);
-  expect((await store.list('key_x', { limit: 1, before: 'filter-0' })).map(item => item.id)).toEqual(['filter-1']);
+  const files = new MemoryFileStore();
+  const old = 'dumps/v1/key/1970010100/edge.req.gz';
+  const orphan = 'dumps/v1/key/1970010100/orphan.resp.gz';
+  const unrelated = 'responses/another-file.gz';
+  await Promise.all([old, orphan, unrelated].map(key => files.put(key, Uint8Array.of(1))));
+  raw.run(`INSERT INTO dump_records (key_id, id, created_at, meta_json, request_headers_json, request_body_descriptor)
+    VALUES ('key', 'edge', 1000, '{}', '[]', ?)`, [JSON.stringify({ key: old, type: 'bytes' })]);
+  raw.run('DELETE FROM spilled_files WHERE file_key = ?', [old]);
+  raw.run(`INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after) VALUES
+    (?, 'dump-response', '["key", "orphan"]', 'staged', 9999999),
+    (?, 'responses-item', '["key", "item"]', 'owned', NULL)`, [orphan, unrelated]);
+
+  raw.run(migrationSqlByFilename.find(([file]) => file === migration)![1]);
+  const db = wrapSqlJsDatabase(raw);
+  initRepo(new SqlRepo(db));
+  initFileStore(files);
+  expect(await db.prepare('SELECT COUNT(*) AS count FROM dump_records').first()).toEqual({ count: 0 });
+  expect(await db.prepare("SELECT COUNT(*) AS count FROM cleanup_backfills WHERE source = 'dump_records'").first()).toEqual({ count: 0 });
+  expect((await db.prepare("SELECT file_key FROM spilled_files WHERE state = 'retired' ORDER BY file_key").all()).results)
+    .toEqual([{ file_key: old }, { file_key: orphan }]);
+  await collectSpilledFiles(1);
+  expect(await files.get(old)).toBeNull();
+  expect(await files.get(orphan)).toBeNull();
+  expect(await files.get(unrelated)).toEqual(Uint8Array.of(1));
 });

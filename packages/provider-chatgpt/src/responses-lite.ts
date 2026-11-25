@@ -8,7 +8,6 @@ import type {
   OpenAIResponsesStreamEventEx,
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
-import type { ProviderFrame } from '@floway-dev/provider';
 
 export type ChatGPTResponsesBody = Omit<CanonicalOpenAIResponsesPayload, 'model'>;
 
@@ -189,19 +188,13 @@ export const encodeChatGPTResponsesLiteRequest = (
 // those fields in its response resource; preserve output items, event families,
 // and all other response fields. Positional Lite callers move no top-level
 // fields and bypass this projection entirely.
-export const projectMovedChatGPTResponsesFields = async function* (
-  frames: AsyncIterable<ProviderFrame<OpenAIResponsesStreamEventEx>>,
+export const projectChatGPTResponsesEvent = (
+  event: OpenAIResponsesStreamEventEx,
   movedFields: ChatGPTResponsesLiteRequest['movedFields'],
-): AsyncGenerator<ProviderFrame<OpenAIResponsesStreamEventEx>> {
-  for await (const frame of frames) {
-    if (frame.type !== 'event') {
-      yield frame;
-      continue;
-    }
-    const event = frame.event;
-    if (event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress'
-      || event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed') {
-      yield { ...frame, event: { ...event, response: { ...event.response, ...movedFields } } };
-    } else yield frame;
+): OpenAIResponsesStreamEventEx => {
+  if (event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress'
+    || event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed') {
+    return { ...event, response: { ...event.response, ...movedFields } };
   }
+  return event;
 };

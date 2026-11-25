@@ -1,257 +1,226 @@
-import { getHeader } from './headers.ts';
-import type { HttpOutcome, ProtocolOutcome, ProviderFrame, ProviderResponsesInput, ProviderServices, ProviderUpstreamBase } from './pipelines.ts';
-import { checkedHttpBodyChunks, openByteStream, readHttpBody, type HttpOutput } from './response-body.ts';
-import { isTransportFailure, type HttpResponseBodyChunk, type HttpResponseFacts, type TransportFailure } from '@floway-dev/http';
-import { Bytes, defineStage, snapshotError, type ErrorSnapshot, type FactValue, type Scope } from '@floway-dev/pipeline';
-import { isEventStreamMediaType, UpstreamStreamProtocolError, type ProtocolFrame } from '@floway-dev/protocols/common';
-import { parseOpenAIResponsesStream, type OpenAIResponsesCompactionResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
+import type { ProviderTransportFacts } from './http-terminal.ts';
+import type { ProtocolError, ProtocolStreamError } from './pipelines.ts';
+import { getHeader, isHttpBodyStream, readHttpBody, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
+import type { ManagedStream, Result } from '@floway-dev/pipeline';
+import { isEventStreamMediaType, parseJSONWithRawNumbers, type ParsedProtocolFrame } from '@floway-dev/protocols/common';
+
+export type FormatProviderError<Body> = (status: number | null, message: string) => Body;
 
 export type ProviderStreamParser<Event> = (
   body: ReadableStream<Uint8Array>,
-  options?: { signal?: AbortSignal },
-) => AsyncIterable<ProtocolFrame<Event>>;
+  options?: { signal?: AbortSignal | undefined },
+) => AsyncIterable<ParsedProtocolFrame<Event>>;
 
-export type FormatNonJsonError = (status: number, text: string) => FactValue;
-export type FormatNonStreamError = (status: number, contentType: string | undefined, snippet: string) => FactValue;
+export type ProviderSseEof<Event> =
+  | { readonly kind: 'complete' }
+  | { readonly kind: 'doneFrame' }
+  | { readonly kind: 'terminalEvent'; readonly isTerminal: (event: Event) => boolean };
 
-interface ParseErrorOptions {
-  readonly formatNonJsonError?: FormatNonJsonError;
+interface Parsed<Outcome> {
+  readonly http: HttpResponseFact | null;
+  readonly outcome: Outcome;
 }
 
-interface ParseStreamOptions extends ParseErrorOptions {
-  readonly formatNonStreamError?: FormatNonStreamError;
+interface ProducerScope {
+  readonly signal: AbortSignal;
+  readonly abort: (key: object) => void;
 }
 
-type UpstreamErrorOutcome = Extract<HttpOutcome, { kind: 'error' }> & { readonly source: 'upstream' };
-type Parsed<Outcome> = HttpOutput & { readonly outcome: Outcome };
-type OutcomeOutput<Key extends string, Outcome> = HttpOutput & Readonly<Record<Key, Outcome>>;
+interface StreamScope extends Pick<ProducerScope, 'abort'> {
+  readonly createStream: <T, E>(iterate: (scope: ProducerScope) => AsyncIterable<Result<T, E>>) => ManagedStream<T, E>;
+  readonly wrapStream: <T, E, U, F>(
+    stream: ManagedStream<T, E>,
+    iterate: (stream: AsyncIterable<Result<T, E>>, scope: ProducerScope) => AsyncIterable<Result<U, F>>,
+  ) => ManagedStream<U, F>;
+}
 
-const withOutcome = <Key extends string, Outcome>(
-  back: HttpOutput, key: Key, parsed: Parsed<Outcome>,
-): OutcomeOutput<Key, Outcome> =>
-  ({ ...back, 'response.http': parsed['response.http'], [key]: parsed.outcome } as OutcomeOutput<Key, Outcome>);
+const successful = ({ status }: HttpResponseFact): boolean => status >= 200 && status < 300;
 
-const successful = ({ status }: HttpResponseFacts): boolean => status >= 200 && status < 300;
-
-const upstreamError = (type: string, message: string): FactValue => ({ error: { type, message } });
-
-const parsedError = (http: HttpResponseFacts, error: FactValue): Parsed<UpstreamErrorOutcome> => ({
-  'response.http': http,
+const upstreamError = <Body>(http: HttpResponseFact | null, error: Body): Parsed<ProtocolError<Body>> => ({
+  http,
   outcome: { kind: 'error', source: 'upstream', error },
 });
 
-const transportError = (http: HttpResponseFacts, error: ErrorSnapshot): Parsed<UpstreamErrorOutcome> =>
-  parsedError(http, upstreamError('upstream_transport_error', error.message));
-
-const readResponseText = async (http: HttpResponseFacts, { signal }: Pick<Scope, 'signal'>): Promise<
-  { readonly text: string } | { readonly failure: Parsed<UpstreamErrorOutcome> }
-> => {
-  const body = await readHttpBody(http.body);
-  signal.throwIfAborted();
-  if (body.ok) return { text: body.bytes.utf8() };
-  return { failure: transportError({ ...http, status: 502, statusText: '', body: null, transportError: body.error }, body.error) };
-};
-
-const defaultNonJsonError: FormatNonJsonError = (status, text) =>
-  upstreamError('upstream_error', text || `Upstream returned HTTP ${status}`);
-
-export const parseErrorBody = async (
-  http: HttpResponseFacts,
-  scope: Pick<Scope, 'signal'>,
-  formatNonJsonError: FormatNonJsonError = defaultNonJsonError,
-  preserveBody = false,
-): Promise<Parsed<UpstreamErrorOutcome> | undefined> => {
-  if (http.transportError !== undefined) return transportError(http, http.transportError);
-  if (successful(http)) return undefined;
-  const raw = await readHttpBody(http.body);
-  scope.signal.throwIfAborted();
-  if (!raw.ok) return transportError({ ...http, status: 502, statusText: '', body: null, transportError: raw.error }, raw.error);
-  const text = raw.bytes.utf8();
-
-  let error: FactValue;
-  try {
-    error = JSON.parse(text) as FactValue;
-  } catch (cause) {
-    if (!(cause instanceof SyntaxError)) throw cause;
-    error = formatNonJsonError(http.status, text);
-  }
-  return parsedError({ ...http, body: preserveBody && http.body !== null ? raw.bytes : null }, error);
-};
-
-const bodySnippetChars = 1024;
-const formatSnippet = (text: string): string => {
-  if (text.length === 0) return '<empty>';
-  return text.length > bodySnippetChars ? `${text.slice(0, bodySnippetChars)}...[truncated]` : text;
-};
-
-const bodySnippet = async (body: HttpResponseFacts['body']): Promise<string> => {
-  if (body === null) return '<empty>';
-  if (body instanceof Bytes) return formatSnippet(body.utf8());
-  const decoder = new TextDecoder();
-  let text = '';
-  for await (const part of checkedHttpBodyChunks(body)) {
-    if (isTransportFailure(part)) return '<unreadable>';
-    text += decoder.decode(part.toUint8Array(), { stream: true });
-    if (text.length > bodySnippetChars) return formatSnippet(text);
-  }
-  return formatSnippet(text + decoder.decode());
-};
-
-const defaultNonStreamError: FormatNonStreamError = (status, contentType, snippet) =>
-  upstreamError('upstream_invalid_stream', `Upstream returned HTTP ${status} with content-type "${contentType ?? 'unknown'}" but a text/event-stream body is required. Body: ${snippet}`);
-
-const parseSseChunks = async function* <Event>(
-  source: AsyncIterable<HttpResponseBodyChunk>,
-  parser: ProviderStreamParser<Event>,
-  signal: AbortSignal,
-): AsyncGenerator<ProviderFrame<Event>> {
-  let interruption: { readonly failure: TransportFailure; readonly error: Error } | undefined;
-  const bytes = async function* (): AsyncGenerator<Bytes> {
-    for await (const chunk of checkedHttpBodyChunks(source)) {
-      if (isTransportFailure(chunk)) {
-        // A clean EOF would let the parser flush an incomplete SSE frame.
-        interruption = { failure: chunk, error: new Error(chunk.error.message) };
-        throw interruption.error;
-      }
-      yield chunk;
-    }
-  };
-  const { stream, close } = openByteStream(bytes());
-  try {
-    yield* parser(stream, { signal });
-  } catch (error) {
-    if (interruption !== undefined && error === interruption.error) {
-      // Fall through to emit the upstream transport failure once below.
-    } else if (!signal.aborted && error instanceof UpstreamStreamProtocolError) {
-      interruption = { failure: { type: 'transport-error', error: snapshotError(error) }, error };
-    } else {
-      throw error;
-    }
-  } finally {
-    await close();
-  }
-  if (interruption !== undefined && !signal.aborted) yield interruption.failure;
-};
-
-export const parseSseBody = async <Event, S>(
-  http: HttpResponseFacts,
-  scope: Scope<S>,
-  parser: ProviderStreamParser<Event>,
-  formatNonStreamError: FormatNonStreamError = defaultNonStreamError,
-): Promise<Parsed<ProtocolOutcome<Event>>> => {
-  const contentType = getHeader(http.headers, 'content-type');
-  const { body } = http;
-  const response = { ...http, body: null };
-  if (body === null || !isEventStreamMediaType(contentType)) {
-    const snippet = await bodySnippet(body);
-    scope.signal.throwIfAborted();
-    return parsedError({ ...response, status: 502, statusText: '' }, formatNonStreamError(http.status, contentType, snippet));
-  }
-
-  const parse = (source: AsyncIterable<HttpResponseBodyChunk>, { signal }: Scope<S>) => parseSseChunks(source, parser, signal);
-  const events = body instanceof Bytes
-    ? scope.createStream({ label: 'http.events', iterate: streamScope => parse((async function* () { yield body; })(), streamScope) })
-    : scope.wrapStream(body, { label: 'http.events', transform: parse });
-  return { 'response.http': response, outcome: { kind: 'stream', events } };
-};
-
-export const parseSseStage = <Key extends string, Event, Input = {}, S extends ProviderServices = ProviderServices>(
-  name: string,
-  responseKey: Key,
-  parser: ProviderStreamParser<Event>,
-  options?: ParseStreamOptions & { readonly needs?: readonly (keyof Input & string)[] },
-) => defineStage<Input, Input, HttpOutput, OutcomeOutput<Key, ProtocolOutcome<Event>>, S>({
-  name,
-  through: {
-    request: { needs: options?.needs ?? [], consumes: [], provides: [] },
-    response: { needs: ['response.http'], consumes: [], provides: ['response.http', responseKey] },
-  },
-  async execute(facts, scope) {
-    const back = await scope.next(facts);
-    const http = back['response.http'];
-    const failure = await parseErrorBody(http, scope, options?.formatNonJsonError);
-    return withOutcome(back, responseKey, failure ?? await parseSseBody(http, scope, parser, options?.formatNonStreamError));
-  },
+const upstreamFailure = <Body>(
+  http: HttpResponseFact | null,
+  message: string,
+  cause: unknown,
+  format: FormatProviderError<Body>,
+): Parsed<ProtocolError<Body>> => ({
+  http,
+  outcome: { kind: 'error', source: 'upstream', error: format(http?.status ?? null, message), cause },
 });
 
-const parseCompactionBody = async (
-  http: HttpResponseFacts,
-  scope: Pick<Scope, 'signal'>,
-): Promise<Parsed<ProtocolOutcome<never, OpenAIResponsesCompactionResultEx>>> => {
-  const body = await readResponseText(http, scope);
-  if ('failure' in body) return body.failure;
+const errorMessage = (cause: unknown): string => cause instanceof Error ? cause.message : String(cause);
 
-  const response = { ...http, body: null };
-  let result: OpenAIResponsesCompactionResultEx;
+const transportFailure = <Body>(
+  http: HttpResponseFact | null,
+  failure: HttpStreamError,
+  format: FormatProviderError<Body>,
+): Parsed<ProtocolError<Body>> => upstreamFailure(http, errorMessage(failure.cause), failure, format);
+
+const parseJson = (text: string): Result<unknown, SyntaxError> => {
   try {
-    result = JSON.parse(body.text) as OpenAIResponsesCompactionResultEx;
+    return { ok: true, value: parseJSONWithRawNumbers(text) };
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    return parsedError({ ...response, status: 502, statusText: '' }, upstreamError('upstream_invalid_json', `Upstream returned invalid Responses compaction JSON. Body: ${formatSnippet(body.text)}`));
+    return { ok: false, error };
   }
-  return { 'response.http': response, outcome: { kind: 'result', result } };
 };
 
-type ResponsesOutcome = ProtocolOutcome<OpenAIResponsesStreamEventEx, OpenAIResponsesCompactionResultEx>;
-type ResponsesOutput = OutcomeOutput<'response.openaiResponses', ResponsesOutcome>;
+export const parseJsonBody = (bytes: Uint8Array): Result<unknown, SyntaxError> => parseJson(new TextDecoder().decode(bytes));
 
-export const parseResponsesStage = <
-  Upstream extends ProviderUpstreamBase = ProviderUpstreamBase,
-  S extends ProviderServices = ProviderServices,
->(name = 'parseResponses', options?: ParseStreamOptions) =>
-  defineStage<ProviderResponsesInput<Upstream>, ProviderResponsesInput<Upstream>, HttpOutput, ResponsesOutput, S>({
-    name,
-    through: {
-      request: { needs: ['request.action'], consumes: [], provides: [] },
-      response: { needs: ['response.http'], consumes: [], provides: ['response.http', 'response.openaiResponses'] },
-    },
-    async execute(facts, scope) {
-      const back = await scope.next(facts);
-      const http = back['response.http'];
-      const failure = await parseErrorBody(http, scope, options?.formatNonJsonError);
-      const parsed = failure ?? (
-        facts['request.action'] === 'compact'
-          ? await parseCompactionBody(http, scope)
-          : await parseSseBody(http, scope, parseOpenAIResponsesStream, options?.formatNonStreamError)
-      );
-      return withOutcome<'response.openaiResponses', ResponsesOutcome>(back, 'response.openaiResponses', parsed);
-    },
-  });
+export const parseErrorBody = async <Body>(http: HttpResponseFact, format: FormatProviderError<Body>) => {
+  const body = await readHttpBody(http.body);
+  const response = { ...http, body: null };
+  if (!body.ok) return transportFailure(response, body.error, format);
 
-interface ParseHttpOptions<Extra extends object, Input> extends ParseErrorOptions {
-  readonly needs?: readonly (keyof Input & string)[];
-  readonly extra?: (facts: Input) => Extra;
-}
+  const text = new TextDecoder().decode(body.value);
+  const parsed = parseJson(text);
+  // A synthesized envelope keeps the parse failure as its cause, so a protocol whose
+  // rendering differs for non-JSON upstream bodies can tell them from native JSON errors.
+  return parsed.ok ? upstreamError(response, parsed.value) : upstreamFailure(response, text, parsed.error, format);
+};
 
-export function parseHttpOutcomeStage<Key extends string, Extra extends object, Input = {}, S extends ProviderServices = ProviderServices>(
-  name: string, responseKey: Key, options: ParseHttpOptions<Extra, Input> & { readonly extra: (facts: Input) => Extra },
-): ReturnType<typeof makeHttpOutcomeStage<Key, Extra, Input, S>>;
-export function parseHttpOutcomeStage<Key extends string, Input = {}, S extends ProviderServices = ProviderServices>(
-  name: string, responseKey: Key, options?: ParseHttpOptions<{}, Input>,
-): ReturnType<typeof makeHttpOutcomeStage<Key, {}, Input, S>>;
-export function parseHttpOutcomeStage<Key extends string, Extra extends object, Input, S extends ProviderServices>(
-  name: string, responseKey: Key, options?: ParseHttpOptions<Extra, Input>,
-) {
-  return makeHttpOutcomeStage<Key, Extra, Input, S>(name, responseKey, options);
-}
+export const parseResultBody = async <Output, Body>(
+  { 'response.transport': result }: ProviderTransportFacts,
+  parse: (bytes: Uint8Array, http: HttpResponseFact) => Result<Output, unknown>,
+  format: FormatProviderError<Body>,
+) => {
+  if (!result.ok) return transportFailure(null, result.error, format);
+  const http = result.value;
+  if (!successful(http)) return await parseErrorBody(http, format);
 
-function makeHttpOutcomeStage<Key extends string, Extra extends object, Input, S extends ProviderServices>(
-  name: string, responseKey: Key, options?: ParseHttpOptions<Extra, Input>,
-) {
-  return defineStage<Input, Input, HttpOutput, OutcomeOutput<Key, HttpOutcome<Extra>>, S>({
-    name,
-    through: {
-      request: { needs: options?.needs ?? [], consumes: [], provides: [] },
-      response: { needs: ['response.http'], consumes: [], provides: ['response.http', responseKey] },
+  const body = await readHttpBody(http.body);
+  const response = { ...http, body: null };
+  if (!body.ok) return transportFailure(response, body.error, format);
+
+  const outcome = parse(body.value, http);
+  if (!outcome.ok) return upstreamFailure(response, errorMessage(outcome.error), outcome.error, format);
+  return { http: response, outcome: { kind: 'result', result: outcome.value } } as const;
+};
+
+const parseSse = async function* <Event>(
+  source: AsyncIterable<Result<Uint8Array, HttpStreamError>>,
+  { signal }: ProducerScope,
+  parser: ProviderStreamParser<Event>,
+  eof: ProviderSseEof<Event>,
+  abort: () => void,
+): AsyncGenerator<Result<Event, ProtocolStreamError>> {
+  const cursor = source[Symbol.asyncIterator]();
+  let pending: Promise<void> | undefined;
+  let ended = false;
+  let cancelled = false;
+  let bodyFailure: HttpStreamError | undefined;
+  let panic: { readonly cause: unknown } | undefined;
+
+  // The parser can close its Web stream at a protocol terminator. The managed cursor still joins native done.
+  const readable = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pending = (async () => {
+        try {
+          const item = await cursor.next();
+          if (item.done) {
+            ended = true;
+            if (!cancelled) controller.close();
+          } else if (!item.value.ok) {
+            bodyFailure = item.value.error;
+            if (!cancelled) controller.error(bodyFailure);
+          } else if (!cancelled) controller.enqueue(item.value.value);
+        } catch (cause) {
+          panic = { cause };
+          if (!cancelled) controller.error(cause);
+        }
+      })();
+      return pending;
     },
-    async execute(facts, scope) {
-      const back = await scope.next(facts);
-      const http = back['response.http'];
-      const failure = await parseErrorBody(http, scope, options?.formatNonJsonError, true);
-      return withOutcome(back, responseKey, failure ?? {
-        'response.http': http,
-        outcome: { ...options?.extra?.(facts), kind: 'ok' } as HttpOutcome<Extra>,
-      });
-    },
-  });
-}
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+
+  let completed = false;
+  let sawTerminalEvent = false;
+  let failure: ProtocolStreamError | undefined;
+  try {
+    for await (const frame of parser(readable, { signal })) {
+      if (frame.type === 'done') {
+        completed = true;
+        break;
+      }
+      if (frame.type === 'error') {
+        failure = { kind: 'protocol', cause: frame.cause };
+        break;
+      }
+      if (eof.kind === 'terminalEvent' && eof.isTerminal(frame.event)) sawTerminalEvent = true;
+      yield { ok: true, value: frame.event };
+    }
+  } catch (cause) {
+    if (panic) throw panic.cause;
+    if (bodyFailure && cause === bodyFailure) failure = bodyFailure;
+    else throw cause;
+  }
+
+  if (failure || completed) abort();
+  if (failure) yield { ok: false, error: failure };
+  await pending;
+  if (panic) throw panic.cause;
+  if (bodyFailure && !failure) {
+    failure = bodyFailure;
+    yield { ok: false, error: failure };
+  }
+
+  while (!ended) {
+    const item = await cursor.next();
+    if (item.done) break;
+    if (!item.value.ok && !failure && !(completed && !signal.aborted && item.value.error.kind === 'abort')) {
+      failure = item.value.error;
+      yield { ok: false, error: failure };
+    }
+  }
+  if (!failure && !completed) {
+    if (eof.kind === 'doneFrame') {
+      yield { ok: false, error: { kind: 'protocol', cause: new Error('Upstream SSE ended without a [DONE] sentinel') } };
+    } else if (eof.kind === 'terminalEvent' && !sawTerminalEvent) {
+      yield { ok: false, error: { kind: 'protocol', cause: new Error('Upstream SSE ended before a terminal event') } };
+    }
+  }
+};
+
+export const parseSseBody = async <Event, Body>(
+  back: ProviderTransportFacts,
+  scope: StreamScope,
+  parser: ProviderStreamParser<Event>,
+  eof: ProviderSseEof<Event>,
+  format: FormatProviderError<Body>,
+) => {
+  const result = back['response.transport'];
+  if (!result.ok) return transportFailure(null, result.error, format);
+  const http = result.value;
+  if (!successful(http)) return await parseErrorBody(http, format);
+
+  const { body } = http;
+  const response = { ...http, body: null };
+  const contentType = getHeader(http.headers, 'content-type');
+  if (body === null || typeof contentType !== 'string' || !isEventStreamMediaType(contentType)) {
+    if (isHttpBodyStream(body)) {
+      scope.abort(back);
+      for await (const _item of body) {
+        // The rejected body still belongs to this stage until native done.
+      }
+    }
+    return upstreamFailure(response, 'Expected an upstream text/event-stream response', {
+      contentType: typeof contentType === 'string' ? contentType : null,
+      hasBody: body !== null,
+    }, format);
+  }
+
+  if (isHttpBodyStream(body)) {
+    const stream = scope.wrapStream(body, (source, producer) => parseSse(source, producer, parser, eof, () => producer.abort(back)));
+    return { http: response, outcome: { kind: 'stream', stream } } as const;
+  }
+
+  const raw = await readHttpBody(body);
+  if (!raw.ok) return transportFailure(response, raw.error, format);
+  const source = (async function* () { yield { ok: true, value: raw.value } as const; })();
+  const stream = scope.createStream(producer => parseSse(source, producer, parser, eof, () => {}));
+  return { http: response, outcome: { kind: 'stream', stream } } as const;
+};

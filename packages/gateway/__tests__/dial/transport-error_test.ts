@@ -1,16 +1,11 @@
 import { expect, test } from 'vitest';
 
-import { isUpstreamTransportError, runUpstreamTransport, UpstreamTransportError } from '../../src/dial/transport-error.ts';
-import { isUpstreamTransportError as httpClassifies, UpstreamTransportError as HttpTransportError } from '@floway-dev/http';
+import { adaptProviderFetcher, isUpstreamTransportError, runUpstreamTransport, UpstreamTransportError } from '../../src/dial/transport-error.ts';
 import { ProxyDialError } from '@floway-dev/proxy';
 
 test('network failures retain their original cause and successful responses retain their identity', async () => {
   const cause = new TypeError('connection reset');
-  const failure = runUpstreamTransport(async () => { throw cause; });
-  expect(UpstreamTransportError).toBe(HttpTransportError);
-  expect(isUpstreamTransportError).toBe(httpClassifies);
-  await expect(failure).rejects.toBeInstanceOf(HttpTransportError);
-  await expect(failure).rejects.toMatchObject({ cause });
+  await expect(runUpstreamTransport(async () => { throw cause; })).rejects.toMatchObject({ name: UpstreamTransportError.name, cause });
   const response = new Response('ok');
   expect(await runUpstreamTransport(async () => response)).toBe(response);
 });
@@ -32,4 +27,21 @@ test('a response body failure stays outside the pre-response transport boundary'
     start(controller) { controller.error(cause); },
   })));
   await expect(response.text()).rejects.toBe(cause);
+});
+
+test('the provider fetcher reports only named transport and direct abort failures', async () => {
+  const url = 'https://upstream.test';
+  const transport = new UpstreamTransportError(new Error('connection reset'));
+  const send = adaptProviderFetcher(() => async () => { throw transport; });
+  await expect(send(url, { method: 'GET' })).resolves.toEqual({ ok: false, error: { kind: 'transport', cause: transport } });
+
+  const abort = new AbortController();
+  const reason = new Error('stop');
+  const cancelled = adaptProviderFetcher(() => async () => { abort.abort(reason); throw reason; });
+  await expect(cancelled(url, { method: 'GET', signal: abort.signal })).resolves.toEqual({ ok: false, error: { kind: 'abort', cause: reason } });
+
+  const signal = new AbortController();
+  const bug = new TypeError('fetcher bug');
+  const panic = adaptProviderFetcher(() => async () => { signal.abort(); throw bug; });
+  await expect(panic(url, { method: 'GET', signal: signal.signal })).rejects.toBe(bug);
 });

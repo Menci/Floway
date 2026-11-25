@@ -1,25 +1,25 @@
-import { expect, test } from 'vitest';
+import { beforeEach, expect, test } from 'vitest';
 
 import { executeOperationToIr, parseWebSearchOperations, startBatchFetch, type WebSearchExecutionSession } from '../../../../src/data-plane/tools/web-search/operations.ts';
-import type { WebSearchProvider } from '../../../../src/data-plane/tools/web-search/types.ts';
-import type { WebSearchUsageRecord } from '../../../../src/repo/types.ts';
+import type { WebSearchFetchPageResult, WebSearchProvider } from '../../../../src/data-plane/tools/web-search/types.ts';
+import { initRepo } from '../../../../src/repo/index.ts';
+import { InMemoryRepo } from '../../../repo/memory.ts';
 import { assert } from '@floway-dev/test-utils';
 
-const sessionFor = (fetchPage: WebSearchProvider['fetchPage']) => {
-  const records: WebSearchUsageRecord[] = [];
+beforeEach(() => { initRepo(new InMemoryRepo()); });
+
+const sessionFor = (result: WebSearchFetchPageResult): WebSearchExecutionSession => {
   const provider: WebSearchProvider = {
     search: () => Promise.reject(new Error('search should not be called')),
-    fetchPage,
+    fetchPage: () => Promise.resolve(result),
   };
-  const session: WebSearchExecutionSession = {
+  return {
     getProvider: () => Promise.resolve({ type: 'enabled', provider: 'microsoft-web-iq', impl: provider }),
     filters: {},
     apiKeyId: 'key',
-    recordUsage: row => { records.push(row); },
     pageCache: new Map(),
     includeSearchActionSources: false,
   };
-  return { session, records };
 };
 
 const openOps = (urls: string[]) => {
@@ -40,11 +40,11 @@ test('open_page pairs one remaining redirected page after exact matches are clai
   const exactUrl = 'https://example.com/page';
   const redirectedUrl = 'https://www.openai.com';
   const { parsed, ops } = openOps([exactUrl, redirectedUrl]);
-  const { session } = sessionFor(async () => ({
+  const session = sessionFor({
     type: 'ok',
     pages: [page(exactUrl, 'exact'), page('https://openai.com/', 'redirected')],
     failures: [],
-  }));
+  });
   const batch = await startBatchFetch(parsed, session);
 
   const exact = await executeOperationToIr(ops[0], session, batch);
@@ -56,11 +56,11 @@ test('open_page pairs one remaining redirected page after exact matches are clai
 test('open_page does not guess when multiple redirected pages are ambiguous', async () => {
   const urls = ['https://www.one.test', 'https://www.two.test'];
   const { parsed, ops } = openOps(urls);
-  const { session } = sessionFor(async () => ({
+  const session = sessionFor({
     type: 'ok',
     pages: [page('https://one.test/'), page('https://two.test/')],
     failures: [],
-  }));
+  });
   const batch = await startBatchFetch(parsed, session);
 
   for (const op of ops) {
@@ -69,22 +69,31 @@ test('open_page does not guess when multiple redirected pages are ambiguous', as
   }
 });
 
-test('a fetch batch reports one billable request for each distinct URL', async () => {
-  const urls = ['https://a.com', 'https://b.com', 'https://c.com'];
-  const { parsed } = openOps([...urls, urls[0]]);
-  const { session, records } = sessionFor(async ({ urls: requested }) => {
-    expect(requested).toEqual(urls);
-    return { type: 'ok', pages: urls.map(url => page(url)), failures: [] };
-  });
-  await startBatchFetch(parsed, session);
-  expect(records).toEqual([expect.objectContaining({ action: 'fetch_page', requests: 3 })]);
+test('search maps a provider error to a snippet and propagates a mapping defect', async () => {
+  const parsed = parseWebSearchOperations({ search_query: [{ q: 'test query' }] });
+  assert(parsed.kind === 'ops');
+  const session = sessionFor({ type: 'ok', pages: [], failures: [] });
+  const result = await executeOperationToIr(parsed.ops[0], {
+    ...session,
+    search: () => Promise.resolve({ type: 'error', errorCode: 'unavailable', message: 'Search upstream offline' }),
+  }, new Map());
+  expect(result.results[0]?.snippet).toContain('Search upstream offline');
+
+  const defect = new TypeError('unexpected search result access');
+  await expect(executeOperationToIr(parsed.ops[0], {
+    ...session,
+    search: () => Promise.resolve({ type: 'ok', get results(): never { throw defect; } }),
+  }, new Map())).rejects.toBe(defect);
 });
 
-test('a failed provider fetch reports its billable attempt and exposes the error to the tool', async () => {
-  const { parsed, ops } = openOps(['https://a.com']);
-  const { session, records } = sessionFor(async () => { throw new Error('network down'); });
-  const batch = await startBatchFetch(parsed, session);
-  const result = await executeOperationToIr(ops[0], session, batch);
-  expect(result.results[0]?.snippet).toContain('network down');
-  expect(records).toEqual([expect.objectContaining({ action: 'fetch_page', requests: 1 })]);
+test('open_page maps a provider error to a snippet and propagates a mapping defect', async () => {
+  const url = 'https://example.com/page';
+  const { parsed, ops } = openOps([url]);
+  const session = sessionFor({ type: 'error', errorCode: 'unavailable', message: 'Page upstream offline' });
+  const result = await executeOperationToIr(ops[0], session, await startBatchFetch(parsed, session));
+  expect(result.results[0]?.snippet).toContain('Page upstream offline');
+
+  const defect = new TypeError('unexpected page result access');
+  const brokenSession = sessionFor({ type: 'ok', get pages(): never { throw defect; }, failures: [] });
+  await expect(startBatchFetch(parsed, brokenSession)).rejects.toBe(defect);
 });

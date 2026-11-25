@@ -1,198 +1,180 @@
-import { DeclarationViolationError } from './errors.ts';
-import type { Ending, Next, SideDecl, Stage, ThroughDecl } from './stage.ts';
+import { parseKeys } from './declarations.ts';
+import type { KeyList, Keys, ParsedSide, ParsedThrough } from './declarations.ts';
+import { defineStageFor, definitionOf } from './stage.ts';
+import type { FactKey, FactShape, Stage, StageDefinition } from './stage.ts';
 
 declare const pipelineTypes: unique symbol;
 
 export interface Pipeline<in I, out O, in S = {}> {
   readonly name: string;
-  readonly entry: readonly string[];
-  readonly exit: readonly string[];
-  readonly [pipelineTypes]?: (facts: I, services: S) => O;
+  readonly entry: KeyList;
+  readonly exit: KeyList;
+  readonly [pipelineTypes]: (input: I, services: S) => O;
 }
 
-export type StaticTarget<I, O, S> = Pipeline<I, O, S> | (() => Pipeline<I, O, S>);
-export type TargetMap<S = any> = Readonly<Record<string, StaticTarget<any, any, S>>>;
-
-export type IntoMap<T> = {
-  readonly [K in keyof T]: T[K] extends StaticTarget<infer I, infer O, any> ? Next<I, O> : never;
-};
-
-type AnyPipeline = Pipeline<any, any, any>;
+type AnyPipeline = Pipeline<never, unknown, never>;
+type Targets<S> = Readonly<Record<string, Pipeline<never, unknown, S> | (() => Pipeline<never, unknown, S>)>>;
 
 interface Target {
-  readonly name: string;
-  readonly declaration: ThroughDecl;
-  readonly target: StaticTarget<any, any, any>;
+  readonly declaration: ParsedThrough;
+  readonly resolve: AnyPipeline | (() => AnyPipeline);
+  readonly available: Keys;
 }
 
-interface LinkedTarget {
-  readonly name: string;
-  readonly declaration: ThroughDecl;
-  readonly pipeline: AnyPipeline;
-}
-
-interface Assembly {
-  readonly stages: readonly Stage<any>[];
-  readonly ending: Ending<any, any>;
-  readonly targets: readonly Target[];
-  linkedTargets?: readonly LinkedTarget[];
+export interface Assembly {
+  readonly entry: Keys;
+  readonly exit: Keys;
+  readonly stages: readonly StageDefinition[];
+  readonly targets: ReadonlyMap<string, Target>;
+  linked?: ReadonlyMap<string, AnyPipeline>;
 }
 
 const assemblies = new WeakMap<AnyPipeline, Assembly>();
 
 export const assemblyOf = (pipeline: AnyPipeline): Assembly => {
   const assembly = assemblies.get(pipeline);
-  if (!assembly) throw new TypeError(`Expected a composed pipeline: ${pipeline.name}`);
+  if (!assembly) throw new TypeError(`Expected a composed pipeline "${pipeline.name}"`);
   return assembly;
 };
 
-type RequiredKeys<T> = { [K in keyof T]-?: {} extends Pick<T, K> ? never : K }[keyof T] & string;
-
-type TargetOptions<T extends TargetMap> = keyof T extends never ? { readonly targets?: never } : { readonly targets: T };
-
-const uniqueKeys = (pipeline: string, direction: 'entry' | 'up', label: string, keys: readonly string[]): Set<string> => {
-  const seen = new Set<string>();
-  for (const key of keys) {
-    if (seen.has(key)) throw new DeclarationViolationError(pipeline, direction, `duplicate "${key}" in ${label}`);
-    seen.add(key);
+const apply = (available: Map<string, boolean>, declaration: ParsedSide): void => {
+  for (const key of declaration.consumes.keys()) available.delete(key);
+  for (const [key, required] of declaration.provides) {
+    available.set(key, required || available.get(key) === true);
   }
-  return seen;
 };
 
-const applySide = (keys: Set<string>, side: SideDecl): void => {
-  for (const key of side.consumes) keys.delete(key);
-  for (const key of side.provides) keys.add(key);
-};
-
-const deriveExit = (stages: readonly Stage<any>[], ending: Ending<any, any>, slots: readonly Target[]): Set<string> => {
-  const paths = slots.map(({ declaration: { response } }) => {
-    const keys = new Set(response.needs);
-    applySide(keys, response);
-    return keys;
-  });
-  if (ending.return) paths.push(new Set(ending.return.provides));
-  if (paths.length === 0) throw new TypeError(`Ending "${ending.name}" has no response path`);
-  let guaranteed = new Set([...paths[0]].filter(key => paths.every(path => path.has(key))));
-  for (const stage of stages.toReversed()) {
-    const response = stage.through?.response;
-    if (response) {
-      for (const key of response.needs) {
-        if (!guaranteed.has(key)) throw new DeclarationViolationError(stage.name, 'up', `no child guarantees "${key}"`);
-      }
-      applySide(guaranteed, response);
-    }
-    if (stage.return) {
-      const provided = stage.return.provides;
-      guaranteed = new Set(response ? provided.filter(key => guaranteed.has(key)) : provided);
-    }
+const requireGuaranteed = (available: Keys, needs: Keys, where: string): void => {
+  for (const [key, required] of needs) {
+    if (required && available.get(key) !== true) throw new TypeError(`${where} does not guarantee "${key}"`);
   }
-  return guaranteed;
 };
 
-export const compose = <Space, S = {}>() => <
-  const Entry extends readonly RequiredKeys<Space>[],
-  const Exit extends readonly RequiredKeys<Space>[],
-  const OptEntry extends readonly (keyof Space & string)[] = readonly [],
-  Targets extends TargetMap<S> = {},
+const checkTarget = (name: string, key: string, target: Target, pipeline: AnyPipeline): void => {
+  const { entry, exit } = assemblyOf(pipeline);
+  requireGuaranteed(target.available, entry, `${name} into "${key}" request`);
+  requireGuaranteed(exit, target.declaration.response.needs, `${name} into "${key}" response`);
+};
+
+const join = (paths: readonly Keys[]): Map<string, boolean> => {
+  const result = new Map<string, boolean>();
+  const keys = new Set(paths.flatMap(path => [...path.keys()]));
+  for (const key of keys) result.set(key, paths.every(path => path.get(key) === true));
+  return result;
+};
+
+const match = (declared: Keys, derived: Keys, where: string): void => {
+  for (const key of new Set([...declared.keys(), ...derived.keys()])) {
+    if (declared.get(key) !== derived.get(key)) throw new TypeError(`${where} disagrees with the stages on "${key}"`);
+  }
+};
+
+const composeFor = <Space, S>() => <
+  const Entry extends KeyList<FactKey<Space>>,
+  const Exit extends KeyList<FactKey<Space>>,
 >(name: string, options: {
   readonly entry: Entry;
-  readonly optionalEntry?: OptEntry;
   readonly exit: Exit;
   readonly stages: readonly Stage<S>[];
-  readonly ending: Ending<Targets, S>;
-} & TargetOptions<Targets>): Pipeline<
-  { readonly [K in Entry[number]]: Space[K] } & { readonly [K in OptEntry[number]]?: Exclude<Space[K], undefined> },
-  { readonly [K in Exit[number]]: Space[K] },
-  S
-> => {
-  const { entry, optionalEntry = [], exit, stages, ending } = options;
-  if (ending.kind !== 'ending') throw new TypeError(`Pipeline "${name}" must finish with an ending`);
-  const names = new Set([ending.name]);
-  const required = uniqueKeys(name, 'entry', 'entry', entry);
-  for (const key of uniqueKeys(name, 'entry', 'optionalEntry', optionalEntry)) {
-    if (required.has(key)) throw new DeclarationViolationError(name, 'entry', `"${key}" appears in both entry and optionalEntry`);
+  readonly ending: Stage<S>;
+  readonly targets?: Targets<S>;
+}): Pipeline<FactShape<Space, Entry[number]>, FactShape<Space, Exit[number]>, S> => {
+  const stages = [...options.stages, options.ending].map(definitionOf);
+  for (const stage of stages.slice(0, -1)) {
+    if (stage.into) throw new TypeError(`Stage "${stage.name}" declares into outside ending`);
+    if (!stage.through) throw new TypeError(`Stage "${stage.name}" has no continuation before ending`);
   }
-  uniqueKeys(name, 'up', 'exit', exit);
-  const available = new Set(required);
+  const ending = stages.at(-1)!;
+  if (ending.through) throw new TypeError(`Ending "${ending.name}" declares through`);
+
+  const entry = parseKeys(options.entry, `${name} entry`);
+  const exit = parseKeys(options.exit, `${name} exit`);
+  const external = new Map<string, boolean>();
+  const available = new Map<string, boolean>();
   const consumed = new Set<string>();
-  const checkNeeds = (stage: string, needs: readonly string[]): void => {
-    for (const key of needs) {
-      if (available.has(key)) continue;
-      const detail = consumed.has(key) ? `"${key}" was consumed by an earlier stage` : `entry does not guarantee "${key}"`;
-      throw new DeclarationViolationError(stage, 'entry', detail);
+  const need = (where: string, needs: Keys): void => {
+    for (const [key, required] of needs) {
+      if (available.get(key) === true || (!required && available.has(key))) continue;
+      if (consumed.has(key)) {
+        if (required) throw new TypeError(`${where} requires "${key}" after it was consumed`);
+        continue;
+      }
+      external.set(key, required || external.get(key) === true);
+      available.set(key, required);
     }
   };
   for (const stage of stages) {
-    if (stage.kind !== 'stage' || 'targets' in stage) throw new TypeError(`Only the ending of "${name}" can define targets`);
-    if (names.has(stage.name)) throw new TypeError(`Duplicate stage "${stage.name}" in pipeline "${name}"`);
-    names.add(stage.name);
-    if (!stage.through) continue;
-    const { request } = stage.through;
-    checkNeeds(stage.name, request.needs);
-    for (const key of request.consumes) consumed.add(key);
-    applySide(available, request);
-  }
-  checkNeeds(ending.name, ending.request.needs);
-
-  const declarations: Readonly<Record<string, ThroughDecl>> = ending.into ?? {};
-  const supplied: TargetMap = options.targets ?? {};
-  for (const key of Object.keys(supplied)) {
-    if (!Object.hasOwn(declarations, key)) throw new TypeError(`Ending "${ending.name}" has an undeclared target "${key}"`);
-  }
-  const targets = Object.entries(declarations).map(([name, declaration]) => {
-    if (!Object.hasOwn(supplied, name)) throw new TypeError(`Ending "${ending.name}" declares a missing target "${name}"`);
-    return Object.freeze({ name, declaration, target: supplied[name] });
-  });
-  const guaranteed = deriveExit(stages, ending, targets);
-  for (const key of exit) {
-    if (!guaranteed.has(key)) throw new DeclarationViolationError(name, 'up', `no response path guarantees "${key}" on every return`);
-  }
-
-  const pipeline = Object.freeze({ name, entry: Object.freeze([...entry]), exit: Object.freeze([...exit]) });
-  assemblies.set(pipeline, { stages: Object.freeze([...stages]), ending, targets: Object.freeze(targets) });
-  return pipeline;
-};
-
-const staticResolutions = new WeakMap<() => AnyPipeline, AnyPipeline>();
-
-const resolve = (target: StaticTarget<any, any, any>): AnyPipeline => {
-  if (typeof target !== 'function') return target;
-  const previous = staticResolutions.get(target);
-  if (previous !== undefined) return previous;
-  const pipeline = target();
-  assemblyOf(pipeline);
-  staticResolutions.set(target, pipeline);
-  return pipeline;
-};
-
-export const link = (pipelines: readonly AnyPipeline[]): void => {
-  const seen = new Map<Assembly, readonly LinkedTarget[]>();
-  const visit = (pipeline: AnyPipeline): void => {
-    const assembly = assemblyOf(pipeline);
-    if (assembly.linkedTargets || seen.has(assembly)) return;
-    const atEnding = new Set(pipeline.entry);
-    for (const stage of assembly.stages) {
-      if (stage.through) applySide(atEnding, stage.through.request);
+    need(stage.name, stage.requestNeeds);
+    if (stage.through) {
+      for (const key of stage.through.request.consumes.keys()) consumed.add(key);
+      apply(available, stage.through.request);
     }
-    const targets = assembly.targets.map(({ name, declaration, target }) => {
-      const linked = resolve(target);
-      for (const key of declaration.response.needs) {
-        if (!linked.exit.includes(key)) {
-          throw new DeclarationViolationError(assembly.ending.name, 'up', `target "${name}" does not guarantee "${key}"`);
-        }
-      }
-      const available = new Set(atEnding);
-      applySide(available, declaration.request);
-      for (const key of linked.entry) {
-        if (!available.has(key)) {
-          throw new DeclarationViolationError(assembly.ending.name, 'down', `target "${name}" requires "${key}"`);
-        }
-      }
-      return Object.freeze({ name, declaration, pipeline: linked });
-    });
-    seen.set(assembly, Object.freeze(targets));
-    for (const target of targets) visit(target.pipeline);
-  };
-  for (const pipeline of pipelines) visit(pipeline);
-  for (const [assembly, targets] of seen) assembly.linkedTargets = targets;
+  }
+
+  const targets = new Map<string, Target>();
+  const supplied = options.targets ?? {};
+  const into = ending.into ?? new Map<string, ParsedThrough>();
+  for (const key of Object.keys(supplied)) {
+    if (!into.has(key)) throw new TypeError(`Ending "${ending.name}" has an undeclared target "${key}"`);
+  }
+  for (const declaration of into.values()) need(ending.name, declaration.request.needs);
+  for (const [key, declaration] of into) {
+    if (!Object.hasOwn(supplied, key)) throw new TypeError(`Ending "${ending.name}" has no target "${key}"`);
+    const after = new Map(available);
+    apply(after, declaration.request);
+    const target = { declaration, resolve: supplied[key], available: after };
+    if (typeof target.resolve !== 'function') checkTarget(name, key, target, target.resolve);
+    targets.set(key, target);
+  }
+  match(entry, external, `${name} entry`);
+
+  let response = new Map<string, boolean>();
+  for (const stage of stages.toReversed()) {
+    const paths: Keys[] = [];
+    if (stage.through) {
+      const { response: declaration } = stage.through;
+      requireGuaranteed(response, declaration.needs, `${stage.name} child response`);
+      apply(response, declaration);
+      paths.push(response);
+    }
+    for (const declaration of stage.into?.values() ?? []) {
+      const provided = new Map(declaration.response.needs);
+      apply(provided, declaration.response);
+      paths.push(provided);
+    }
+    if (stage.answer) paths.push(stage.answer);
+    response = join(paths);
+  }
+  match(exit, response, `${name} exit`);
+
+  const pipeline = Object.freeze({
+    name,
+    entry: Object.freeze([...options.entry]),
+    exit: Object.freeze([...options.exit]),
+  }) as Pipeline<FactShape<Space, Entry[number]>, FactShape<Space, Exit[number]>, S>;
+  assemblies.set(pipeline, { entry, exit, stages, targets });
+  return pipeline;
 };
+
+export const linkTargets = (pipeline: AnyPipeline): void => {
+  const links = new Map<Assembly, Map<string, AnyPipeline>>();
+  const visit = (handle: AnyPipeline): void => {
+    const assembly = assemblyOf(handle);
+    if (assembly.linked || links.has(assembly)) return;
+    const linked = new Map<string, AnyPipeline>();
+    links.set(assembly, linked);
+    for (const [key, target] of assembly.targets) {
+      const pipeline = typeof target.resolve === 'function' ? target.resolve() : target.resolve;
+      checkTarget(handle.name, key, target, pipeline);
+      linked.set(key, pipeline);
+      visit(pipeline);
+    }
+  };
+  visit(pipeline);
+  for (const [assembly, linked] of links) assembly.linked = linked;
+};
+
+export const factSpace = <Space, Services = {}>() => Object.freeze({
+  defineStage: defineStageFor<Space, Services>(),
+  compose: composeFor<Space, Services>(),
+});

@@ -12,7 +12,7 @@ import { renderInApp } from '../render';
 const loaderData = {
   error: 'HTTP 500',
   keys: [],
-  meta: null,
+  record: null,
   recordError: null,
   records: [],
   recordsError: null,

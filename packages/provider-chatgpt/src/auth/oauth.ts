@@ -7,7 +7,9 @@ import {
   CHATGPT_ORIGINATOR,
   CHATGPT_REDIRECT_URI,
 } from '../constants.ts';
-import type { Fetcher } from '@floway-dev/provider';
+import { readHttpResponseText, responseHeaderEntries, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
+import type { Result } from '@floway-dev/pipeline';
+import type { Fetcher, ProviderServices } from '@floway-dev/provider';
 
 // What /token actually guarantees. A refresh response has been observed to
 // omit `id_token`, so the field is optional here and each caller states
@@ -52,24 +54,33 @@ export const buildChatGPTAuthorizeUrl = (input: { state: string; codeChallenge: 
 // from generic OAuth 4xx so callers can react to session-termination
 // separately from a transient upstream message. `code` carries the raw OAuth
 // `error` value (`invalid_grant`, `app_session_terminated`, etc.) so the
-// refresh-race recovery in the ChatGPT service can single out
+// refresh-race recovery in the access-token module can single out
 // `invalid_grant` — the only terminal code that might mean "a sibling
 // worker just rotated the refresh token, and our copy is stale" — from
 // codes that signal genuine credential death under any race scenario.
-export class ChatGPTOAuthSessionTerminatedError extends Error {
+export class ChatGPTOAuthResponseError extends Error {
+  constructor(message: string, readonly http?: HttpResponseFact) {
+    super(message);
+    this.name = 'ChatGPTOAuthResponseError';
+  }
+}
+
+export class ChatGPTOAuthSessionTerminatedError extends ChatGPTOAuthResponseError {
   readonly code: string;
   readonly upstreamMessage: string;
-  constructor(args: { code: string; message: string }) {
-    super(`ChatGPT OAuth session terminated: ${args.message}`);
+  constructor(args: { code: string; message: string; http?: HttpResponseFact }) {
+    super(`ChatGPT OAuth session terminated: ${args.message}`, args.http);
     this.name = 'ChatGPTOAuthSessionTerminatedError';
     this.code = args.code;
     this.upstreamMessage = args.message;
   }
 }
 
-export class ChatGPTOAuthResponseError extends Error {
-  override readonly name = 'ChatGPTOAuthResponseError';
-}
+export type ChatGPTOAuthFailure = ChatGPTOAuthResponseError | {
+  readonly http: HttpResponseFact | null;
+  readonly transport: HttpStreamError;
+};
+export type ChatGPTOAuthFetcher = ReturnType<ProviderServices['fetcher']>;
 
 // Terminal codes accepted on the authorization-code exchange. This is OUR
 // classification (codex-rs/login/src/server.rs does not split errors into
@@ -89,7 +100,7 @@ const EXCHANGE_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
 // (backend/internal/service/token_refresh_service.go:429-451), which shares
 // the same list across OpenAI/Claude/Gemini OAuth — Codex is OpenAI OAuth,
 // so the set carries over verbatim. `invalid_grant` is included even though
-// the refresh-race recovery in the ChatGPT service may re-classify it
+// the refresh-race recovery in access-token.ts may re-classify it
 // when a sibling rotation is detected; from the OAuth wire's perspective
 // it is still a terminal signal.
 const REFRESH_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
@@ -104,9 +115,9 @@ const REFRESH_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
 const chatgptTokenRequest = async (
   body: URLSearchParams,
   terminalCodes: ReadonlySet<string>,
-  fetcher: Fetcher,
-): Promise<ChatGPTOAuthRefreshTokens> => {
-  const response = await fetcher(CHATGPT_OAUTH_TOKEN_URL, {
+  fetcher: ChatGPTOAuthFetcher,
+): Promise<Result<ChatGPTOAuthRefreshTokens, ChatGPTOAuthFailure>> => {
+  const sent = await fetcher(CHATGPT_OAUTH_TOKEN_URL, {
     method: 'POST',
     headers: {
       'content-type': 'application/x-www-form-urlencoded',
@@ -115,14 +126,19 @@ const chatgptTokenRequest = async (
     },
     body: body.toString(),
   });
+  if (!sent.ok) return { ok: false, error: { http: null, transport: sent.error } };
+  const response = sent.value;
+  const head = { status: response.status, statusText: response.statusText, headers: responseHeaderEntries(response) };
 
-  const rawText = await response.text();
+  const text = await readHttpResponseText(response);
+  if (!text.ok) return { ok: false, error: { http: { ...head, body: null }, transport: text.error } };
+  const rawText = text.value;
   let parsed: unknown;
   try {
     parsed = rawText.length > 0 ? JSON.parse(rawText) : {};
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    parsed = { _nonJsonBody: rawText };
+    parsed = null;
   }
 
   const root = (typeof parsed === 'object' && parsed !== null) ? (parsed as Record<string, unknown>) : null;
@@ -141,27 +157,42 @@ const chatgptTokenRequest = async (
     // Some OpenAI errors put the human-readable text under top-level `.detail`.
     if (message === null && typeof root?.detail === 'string') message = root.detail as string;
     message ??= rawText.slice(0, 256);
-    if (code && terminalCodes.has(code)) {
-      throw new ChatGPTOAuthSessionTerminatedError({ code, message });
-    }
-    throw new ChatGPTOAuthResponseError(`ChatGPT OAuth /token returned ${response.status}: ${message}`);
+    const http = { ...head, body: rawText };
+    if (code && terminalCodes.has(code)) return { ok: false, error: new ChatGPTOAuthSessionTerminatedError({ code, message, http }) };
+    return { ok: false, error: new ChatGPTOAuthResponseError(`ChatGPT OAuth /token returned ${response.status}: ${message}`, http) };
   }
 
-  if (root === null) throw new ChatGPTOAuthResponseError('ChatGPT OAuth /token response is not an object');
-  for (const key of ['access_token', 'refresh_token'] as const) {
-    if (typeof root[key] !== 'string' || root[key] === '') {
-      throw new ChatGPTOAuthResponseError(`ChatGPT OAuth /token response missing ${key}`);
-    }
-  }
-  if (typeof root.expires_in !== 'number' || !Number.isFinite(root.expires_in)) {
-    throw new ChatGPTOAuthResponseError('ChatGPT OAuth /token response missing expires_in');
+  const token = root?.access_token;
+  const refresh = root?.refresh_token;
+  const expires = root?.expires_in;
+  const idToken = root?.id_token;
+  if (typeof token !== 'string' || token === '' || typeof refresh !== 'string' || refresh === '' || typeof expires !== 'number' || !Number.isFinite(expires)) {
+    const message = root === null ? 'ChatGPT OAuth /token response is not an object'
+      : `ChatGPT OAuth /token response missing ${typeof token !== 'string' || token === '' ? 'access_token' : typeof refresh !== 'string' || refresh === '' ? 'refresh_token' : 'expires_in'}`;
+    return { ok: false, error: new ChatGPTOAuthResponseError(message, { ...head, body: { error: { type: 'server_error', message } } }) };
   }
   return {
-    access_token: root.access_token as string,
-    refresh_token: root.refresh_token as string,
-    ...(typeof root.id_token === 'string' && root.id_token !== '' ? { id_token: root.id_token } : {}),
-    expires_in: root.expires_in as number,
+    ok: true,
+    value: {
+      access_token: token,
+      refresh_token: refresh,
+      ...(typeof idToken === 'string' && idToken !== '' ? { id_token: idToken } : {}),
+      expires_in: expires,
+    },
   };
+};
+
+const controlPlaneFetcher = (fetcher: Fetcher): ChatGPTOAuthFetcher => async (url, init) => {
+  try {
+    return { ok: true, value: await fetcher(url, init) };
+  } catch (cause) {
+    return { ok: false, error: { kind: 'transport', cause } };
+  }
+};
+
+const controlPlaneTokens = (result: Result<ChatGPTOAuthRefreshTokens, ChatGPTOAuthFailure>): ChatGPTOAuthRefreshTokens => {
+  if (!result.ok) throw result.error instanceof ChatGPTOAuthResponseError ? result.error : result.error.transport.cause;
+  return result.value;
 };
 
 // PKCE exchange runs before the upstream record exists, so there is no
@@ -184,7 +215,7 @@ export const exchangeChatGPTAuthorizationCode = async (opts: { code: string; cod
     redirect_uri: CHATGPT_REDIRECT_URI,
     code_verifier: opts.codeVerifier,
   });
-  const tokens = await chatgptTokenRequest(body, EXCHANGE_TERMINAL_OAUTH_CODES, opts.fetcher);
+  const tokens = controlPlaneTokens(await chatgptTokenRequest(body, EXCHANGE_TERMINAL_OAUTH_CODES, controlPlaneFetcher(opts.fetcher)));
   // The authorization-code grant is the one path that must return an
   // id_token: it is a fresh consent, and the identity claims it carries are
   // the only ones this flow ever gets to see.
@@ -197,7 +228,9 @@ export const exchangeChatGPTAuthorizationCode = async (opts: { code: string; cod
 // `fetcher` is required because the refresh has an associated upstream
 // and must flow through that upstream's proxy-aware fallback chain rather
 // than direct egress.
-export const refreshChatGPTAccessToken = async (refreshToken: string, fetcher: Fetcher): Promise<ChatGPTOAuthRefreshTokens> => {
+export const refreshChatGPTAccessTokenResult = async (
+  refreshToken: string, fetcher: ChatGPTOAuthFetcher,
+): Promise<Result<ChatGPTOAuthRefreshTokens, ChatGPTOAuthFailure>> => {
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
     refresh_token: refreshToken,
@@ -207,11 +240,13 @@ export const refreshChatGPTAccessToken = async (refreshToken: string, fetcher: F
   // OAuth `invalid_grant` on the refresh path is ambiguous on its own — it
   // can mean a genuinely revoked/expired refresh_token, *or* that a sibling
   // worker raced us, won the rotation, and our copy is now stale. The
-  // ChatGPT service distinguishes by re-reading
+  // access-token module's `recoverFromRefreshRace` distinguishes by re-reading
   // upstream state; the other codes here always mean credential death.
-  const tokens = await chatgptTokenRequest(body, REFRESH_TERMINAL_OAUTH_CODES, fetcher);
   // A refresh only re-mints the bearer. Whatever identity the account has was
   // settled at import, so the id_token here (when present) is used for the
   // account's latest plan observation, never to re-litigate identity.
-  return tokens;
+  return await chatgptTokenRequest(body, REFRESH_TERMINAL_OAUTH_CODES, fetcher);
 };
+
+export const refreshChatGPTAccessToken = async (refreshToken: string, fetcher: Fetcher): Promise<ChatGPTOAuthRefreshTokens> =>
+  controlPlaneTokens(await refreshChatGPTAccessTokenResult(refreshToken, controlPlaneFetcher(fetcher)));

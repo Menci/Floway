@@ -1,159 +1,57 @@
-import { Bytes } from './bytes.ts';
-import { DeferredOwnershipError, InvalidFactValueError, StreamOwnershipError } from './errors.ts';
-import { deferreds, isDeferred, isManagedStream, managedStreams } from './handles.ts';
-import type { Deferred, ManagedStream } from './handles.ts';
-import { isSecret } from './secret.ts';
-import type { Secret } from './secret.ts';
-import type { ErrorSnapshot } from './snapshot-error.ts';
+import type { Deferred } from './values.ts';
 
-export type RawJson = { readonly rawJSON: string };
-const rawJsonApi = JSON as JSON & { isRawJSON?: (value: unknown) => boolean };
-export const isRawJson = (value: unknown): value is RawJson => rawJsonApi.isRawJSON?.(value) === true;
-export type Facts = { readonly [key: string]: FactValue };
-export type FactValue = null | undefined | boolean | number | string | bigint
-  | Facts | readonly FactValue[] | RawJson | Bytes | Secret<unknown> | ErrorSnapshot
-  | ManagedStream<unknown> | Deferred<unknown>;
+export type Facts = Readonly<Record<string, unknown>>;
 
-const validated = new WeakSet<object>();
-const validatedData = new WeakSet<object>();
-const validatedByRun = new WeakMap<object, WeakSet<object>>();
+type HandleKind = 'stream' | 'deferred';
+const moved = new WeakMap<object, 'fact' | HandleKind>();
 const frozen = new WeakSet<object>();
-const streamsBySubtree = new WeakMap<object, readonly ManagedStream<unknown>[]>();
 
-const isPlain = (value: object): boolean => {
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype === null || prototype === Object.prototype;
+const isObject = (value: unknown): value is object =>
+  (typeof value === 'object' && value !== null) || typeof value === 'function';
+
+export const registerHandle = <T extends object>(handle: T, kind: HandleKind): T => {
+  moved.set(Object.freeze(handle), kind);
+  return handle;
 };
 
-const isOpaque = (value: object): boolean => value instanceof Bytes || isRawJson(value) || isSecret(value);
-
-export const copyFactValue = (value: unknown, copies: WeakMap<object, object>): unknown => {
-  if (typeof value !== 'object' || value === null || isOpaque(value) || isManagedStream(value) || isDeferred(value)) return value;
-  const array = Array.isArray(value);
-  if (array ? Object.getPrototypeOf(value) !== Array.prototype : !isPlain(value)) return value;
-  const previous = copies.get(value);
-  if (previous !== undefined) return previous;
-  const copy: object = array ? [] : Object.create(Object.getPrototypeOf(value));
-  copies.set(value, copy);
-  for (const key of Reflect.ownKeys(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
-    if ('value' in descriptor) descriptor.value = copyFactValue(descriptor.value, copies);
-    Object.defineProperty(copy, key, descriptor);
-  }
-  return copy;
+export const isFrozenFact = (value: object): boolean => frozen.has(value);
+export const isRuntimeHandle = (value: object): boolean => {
+  const kind = moved.get(value);
+  return kind === 'stream' || kind === 'deferred';
 };
+export const isDeferred = (value: unknown): value is Deferred<unknown> =>
+  isObject(value) && moved.get(value) === 'deferred';
 
-const cacheFor = (policy: object | 'data' | undefined): WeakSet<object> => {
-  if (policy === undefined) return validated;
-  if (policy === 'data') return validatedData;
-  let cache = validatedByRun.get(policy);
-  if (!cache) validatedByRun.set(policy, cache = new WeakSet());
-  return cache;
-};
-
-export const freezeValue = <T>(value: T, path = 'facts', policy?: object | 'data'): T => {
-  const cache = cacheFor(policy);
-  if (typeof value === 'object' && value !== null && (validatedData.has(value) || cache.has(value))) return value;
-  const visited = new Set<object>();
-  let dataOnly = true;
-
-  const visit = (entry: unknown, at: string): void => {
-    if (entry === null) return;
-    switch (typeof entry) {
-    case 'undefined':
-    case 'boolean':
-    case 'number':
-    case 'string':
-    case 'bigint':
-      return;
-    case 'object':
-      break;
-    default:
-      throw new InvalidFactValueError(at, `${typeof entry} is not a fact value`);
+export const move = <T>(value: T): T => {
+  if (!isObject(value) || moved.has(value)) return value;
+  const visited = new WeakSet<object>();
+  const freeze = (object: object): void => {
+    if (visited.has(object) || moved.has(object) || frozen.has(object)) return;
+    if (object instanceof AbortSignal) throw new TypeError('Abort signals belong to the stage scope');
+    visited.add(object);
+    if (ArrayBuffer.isView(object) && !(object instanceof DataView) && object.byteLength > 0) return;
+    for (const descriptor of Object.values(Object.getOwnPropertyDescriptors(object))) {
+      if ('value' in descriptor && isObject(descriptor.value)) freeze(descriptor.value);
     }
-    if (isManagedStream(entry)) {
-      if (policy === 'data') throw new InvalidFactValueError(at, 'stream and deferred handles are not data');
-      if (policy !== undefined && managedStreams.get(entry) !== policy) throw new StreamOwnershipError(entry.label, at);
-      dataOnly = false;
-      return;
+    for (const key of Object.getOwnPropertySymbols(object)) {
+      const descriptor = Object.getOwnPropertyDescriptor(object, key)!;
+      if ('value' in descriptor && isObject(descriptor.value)) freeze(descriptor.value);
     }
-    if (isDeferred(entry)) {
-      if (policy === 'data') throw new InvalidFactValueError(at, 'stream and deferred handles are not data');
-      if (policy !== undefined && deferreds.get(entry) !== policy) throw new DeferredOwnershipError(entry.name, at);
-      dataOnly = false;
-      return;
-    }
-    if (validatedData.has(entry) || visited.has(entry) || isOpaque(entry)) return;
-    if (cache.has(entry)) {
-      dataOnly = false;
-      return;
-    }
-
-    const array = Array.isArray(entry);
-    if (array ? Object.getPrototypeOf(entry) !== Array.prototype : !isPlain(entry)) {
-      throw new InvalidFactValueError(at, 'expected a plain object or array');
-    }
-    visited.add(entry);
-    for (const key of Reflect.ownKeys(entry)) {
-      if (typeof key === 'symbol') throw new InvalidFactValueError(at, `symbol key ${String(key)} is not allowed`);
-      if (array && key === 'length') continue;
-      const property = Object.getOwnPropertyDescriptor(entry, key)!;
-      const childPath = array ? `${at}[${key}]` : `${at}.${key}`;
-      if (!('value' in property)) throw new InvalidFactValueError(childPath, 'accessors are not fact values');
-      if (!property.enumerable) throw new InvalidFactValueError(childPath, 'non-enumerable properties are not fact values');
-      visit(property.value, childPath);
-    }
-  };
-
-  visit(value, path);
-  for (const object of visited) Object.freeze(object);
-  for (const object of visited) {
-    cache.add(object);
+    Object.freeze(object);
     frozen.add(object);
-    if (dataOnly) validatedData.add(object);
-  }
+  };
+  freeze(value);
+  moved.set(value, 'fact');
   return value;
 };
 
-export const freezeData = <T>(value: T, path: string): T => freezeValue(value, path, 'data');
-
-export const freezeFacts = (value: unknown, path: string, membership: object): Facts => {
-  if (typeof value !== 'object' || value === null || !isPlain(value) || isOpaque(value) || isManagedStream(value) || isDeferred(value)) {
-    throw new InvalidFactValueError(path, 'expected a fact dictionary');
+export const checkFacts = (facts: Facts, where: string): void => {
+  if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) {
+    throw new TypeError(`${where} requires a fact dictionary`);
   }
-  return freezeValue(value, path, membership) as Facts;
-};
-
-export const collectStreams = (facts: Facts): Set<ManagedStream<unknown>> => {
-  const streams = new Set<ManagedStream<unknown>>();
-  const ancestors = new Map<object, number>();
-  const visit = (value: unknown, found: Set<ManagedStream<unknown>>): number => {
-    if (typeof value !== 'object' || value === null || validatedData.has(value)) return Infinity;
-    if (isManagedStream(value)) {
-      found.add(value);
-      return Infinity;
+  for (const [key, value] of Object.entries(facts)) {
+    if (isObject(value) && !moved.has(value)) {
+      throw new TypeError(`${where} received "${key}" without move()`);
     }
-    if (isOpaque(value) || isDeferred(value)) return Infinity;
-    const cached = streamsBySubtree.get(value);
-    if (cached !== undefined) {
-      for (const stream of cached) found.add(stream);
-      return Infinity;
-    }
-    const ancestor = ancestors.get(value);
-    if (ancestor !== undefined) return ancestor;
-    const depth = ancestors.size;
-    ancestors.set(value, depth);
-    const local = new Set<ManagedStream<unknown>>();
-    let dependency = Infinity;
-    for (const key of Object.keys(value)) {
-      dependency = Math.min(dependency, visit(Object.getOwnPropertyDescriptor(value, key)!.value, local));
-    }
-    ancestors.delete(value);
-    // A cyclic subtree is cacheable once its walk covers all back edges.
-    if (dependency >= depth && frozen.has(value)) streamsBySubtree.set(value, [...local]);
-    for (const stream of local) found.add(stream);
-    return dependency < depth ? dependency : Infinity;
-  };
-  visit(facts, streams);
-  return streams;
+  }
 };

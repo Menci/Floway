@@ -20,7 +20,7 @@
 // a strict parser would reject a perfectly usable new field as malformed.
 
 import { CLAUDE_CODE_OAUTH_USER_AGENT, CLAUDE_CODE_USAGE_PROBE_URL } from './constants.ts';
-import { replaceSoleAccount, type ClaudeCodeUpstreamState } from './state.ts';
+import type { ClaudeCodeUpstreamState } from './state.ts';
 import type { Fetcher } from '@floway-dev/provider';
 
 export interface ClaudeCodeUsageProbeResult {
@@ -74,5 +74,10 @@ export const mergeClaudeCodeUsageProbe = (state: ClaudeCodeUpstreamState, probe:
   const fetchedAt = Date.parse(probe.fetched_at);
   const previous = state.accounts[0].usageProbeSnapshot;
   if (previous !== null && previous.fetchedAt > fetchedAt) return state;
-  return replaceSoleAccount(state, account => ({ ...account, usageProbeSnapshot: { fetchedAt, data: probe.body } }));
+  return {
+    ...state,
+    accounts: state.accounts.map((account, index) => index === 0
+      ? { ...account, usageProbeSnapshot: { fetchedAt, data: probe.body } }
+      : account),
+  };
 };

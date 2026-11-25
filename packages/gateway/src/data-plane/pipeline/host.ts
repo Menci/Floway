@@ -1,143 +1,104 @@
-import { type HttpInput, type HttpOutput, jsonHttpResponse } from './edge-http.ts';
-import { createGatewayServices, type GatewayRouteFacts, type GatewayServices } from './services.ts';
-import { isUpstreamTransportError } from '../../dial/transport-error.ts';
-import { openDumpSession } from '../../dump/session.ts';
-import { apiKeyFromContext, type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
-import type { ApiKey } from '../../repo/types.ts';
+import type { GatewayHttpInput, GatewayHttpOutput } from './facts.ts';
+import { openPipelineRecorder, type PipelineRecorder } from './recorder.ts';
+import type { RequestBodyService } from './request-body.ts';
+import { writeHttpResponse } from './response.ts';
+import { isFlowayAuthHeader } from './strip-floway-auth.ts';
+import { apiKeyFromContext, effectiveUpstreamIdsFromContext, userFromContext, type AuthedContext } from '../../middleware/auth.ts';
+import { internalErrorResponse } from '../../middleware/internal-error-response.ts';
 import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
-import { writeHttpResponse } from '../shared/http-writer.ts';
-import { providerModelsUnavailableResponse } from '../shared/upstream-response.ts';
-import { httpUrl, type HttpRequestBody, type HttpRequestFacts, wrapSensitiveHeaderEntries } from '@floway-dev/http';
-import { Bytes, type Pipeline, type RootEnv, run, type RunEventSink, type RunHandle, secret, snapshotError } from '@floway-dev/pipeline';
-import type { BackgroundScheduler } from '@floway-dev/platform';
-import { ProviderModelsUnavailableError, toInternalDebugError } from '@floway-dev/provider';
+import type { HttpHeaders } from '@floway-dev/http';
+import { move, run, Secret, type Pipeline } from '@floway-dev/pipeline';
 
-const FINALIZATION_TIMEOUT_MS = 30_000;
-const SECRET_QUERY_NAMES = new Set(['key', 'api_key', 'api-key', 'apikey', 'access_token', 'token', 'auth', 'sig', 'signature', 'session']);
-const SECRET_AUTH_HEADERS = new Set(['x-goog-api-key', 'x-floway-session']);
+export interface GatewayHostServicesInput extends RequestBodyService {
+  readonly runtimeLocation: string;
+  readonly serverSecret: string;
+}
 
-export type GatewayHttpFacts = HttpInput & GatewayRouteFacts & { readonly 'request.startedAt': number };
+export const startPipeline = <I, O, S>(
+  pipeline: Pipeline<I, O, S>,
+  facts: NoInfer<I>,
+  services: NoInfer<S>,
+  clientSignal: AbortSignal,
+  recorder: PipelineRecorder | null,
+) => {
+  const root = new AbortController();
+  const abort = (): void => { root.abort(clientSignal.reason); };
+  if (clientSignal.aborted) abort();
+  else clientSignal.addEventListener('abort', abort, { once: true });
 
-export const GATEWAY_HTTP_ENTRY = [
-  'request.http',
-  'request.auth.apiKeyId',
-  'request.auth.user',
-  'request.route.upstreamIds',
-  'request.route.randomizeUpstreams',
-  'request.route.runtimeLocation',
-  'request.startedAt',
-] as const;
-
-export const isUploadError = (body: HttpRequestBody): body is Extract<HttpRequestBody, { readonly kind: 'upload-error' }> =>
-  body !== null && 'kind' in body && body.kind === 'upload-error';
-
-export const httpRequestFacts = (request: Request, body: HttpRequestBody, method = request.method): HttpRequestFacts => {
-  const url = new URL(request.url);
-  const sensitive = [...url.searchParams.keys()].filter(name => SECRET_QUERY_NAMES.has(name.toLowerCase()));
-  return {
-    method,
-    url: httpUrl(url, sensitive),
-    headers: wrapSensitiveHeaderEntries(Array.from(request.headers, ([name, value]) => [name, SECRET_AUTH_HEADERS.has(name) ? secret(value) : value])),
-    body,
-  };
+  try {
+    const { result, done } = run(pipeline, facts, {
+      services,
+      signal: root.signal,
+      ...(recorder && { events: recorder.event }),
+    });
+    const settled = done.finally(() => { clientSignal.removeEventListener('abort', abort); });
+    return {
+      root,
+      result,
+      done: recorder === null ? settled : finishRecording(settled, recorder),
+    };
+  } catch (error) {
+    clientSignal.removeEventListener('abort', abort);
+    root.abort(error);
+    throw error;
+  }
 };
 
-export const gatewayHostContext = (c: AuthedContext, scheduler = backgroundSchedulerFromContext(c)) => {
-  const apiKey = apiKeyFromContext(c);
+const finishRecording = (done: Promise<void>, recorder: PipelineRecorder): Promise<void> => done.then(
+  async () => { await recorder.finish(); },
+  async pipelineError => {
+    try {
+      await recorder.finish();
+    } catch (recorderError) {
+      throw new AggregateError([pipelineError, recorderError], 'The data-plane pipeline and its recorder failed');
+    }
+    throw pipelineError;
+  },
+);
+
+export const initialHttpFacts = (c: AuthedContext): GatewayHttpInput => {
+  const { id: apiKeyId, randomizeUpstreams } = apiKeyFromContext(c);
   const { id, isAdmin } = userFromContext(c);
-  const location = getRuntimeLocation(c.req.raw);
+  const upstreamIds = effectiveUpstreamIdsFromContext(c);
+  const { method, url: rawUrl, headers: inbound } = c.req.raw;
+  const url = new URL(rawUrl);
+  if (url.searchParams.has('key')) url.searchParams.delete('key');
+  const headers: HttpHeaders = [...inbound].map(([name, value]) => [name, isFlowayAuthHeader(name) ? Secret.from(value) : value]);
+
   return {
-    apiKey,
-    scheduler,
-    route: {
-      'request.auth.apiKeyId': apiKey.id,
-      'request.auth.user': { id, isAdmin },
-      'request.route.upstreamIds': effectiveUpstreamIdsFromContext(c),
-      'request.route.randomizeUpstreams': apiKey.randomizeUpstreams,
-      'request.route.runtimeLocation': location,
-    } satisfies GatewayRouteFacts,
+    'request.http': move({ method, url: url.href, headers, body: null }),
+    'request.auth.apiKeyId': apiKeyId,
+    'request.auth.user': move({ id, isAdmin }),
+    'request.auth.upstreamIds': upstreamIds === null ? null : move([...upstreamIds]),
+    'request.auth.randomizeUpstreams': randomizeUpstreams,
   };
 };
 
-interface StartOptions<S> {
-  readonly apiKey: ApiKey;
-  readonly request: HttpRequestFacts;
-  readonly services: S;
-  readonly scheduler: BackgroundScheduler;
-  readonly signal?: AbortSignal;
-  readonly events?: RunEventSink;
-  readonly finalizationTimeoutMs?: number;
-  readonly requestedModel?: string;
-  readonly errorStatus?: (error: unknown) => 500 | 502;
-}
-
-export const startGatewayRun = <In, Out, S>(
-  pipeline: Pipeline<In, Out, S>,
-  input: In | ((root: RootEnv) => In),
-  options: StartOptions<S>,
-): RunHandle<Out> => {
-  const dump = openDumpSession(options.apiKey, options.request, options.requestedModel);
-  const events: RunEventSink = event => {
-    dump?.sink(event);
-    options.events?.(event);
-  };
-  const handle = run(pipeline, input, {
-    services: options.services,
-    signal: options.signal,
-    events,
-    finalizationTimeoutMs: options.finalizationTimeoutMs ?? FINALIZATION_TIMEOUT_MS,
-    ...(dump === null ? {} : { runId: dump.recordId }),
+export const servePipeline = async <S extends RequestBodyService>(
+  c: AuthedContext,
+  pipeline: Pipeline<GatewayHttpInput, GatewayHttpOutput, S>,
+  createServices: (input: GatewayHostServicesInput) => NoInfer<S> | Promise<NoInfer<S>>,
+): Promise<Response> => {
+  const facts = initialHttpFacts(c);
+  const request = c.req.raw;
+  const services = await createServices({
+    requestBody: request.body,
+    runtimeLocation: getRuntimeLocation(request),
+    serverSecret: apiKeyFromContext(c).serverSecret,
   });
-  options.scheduler(handle.done);
-  if (dump !== null) {
-    options.scheduler(dump.completed);
-    void handle.result.catch(error => {
-      const upstream = error instanceof ProviderModelsUnavailableError ? error.httpResponse : null;
-      dump.hostFailure(error, upstream?.status ?? (options.errorStatus ?? gatewayErrorStatus)(error), upstream !== null);
-    });
-  }
-  return handle;
-};
+  const schedule = backgroundSchedulerFromContext(c);
+  const recorder = openPipelineRecorder(c, facts['request.auth.apiKeyId']);
+  const handle = startPipeline(pipeline, facts, services, request.signal, recorder);
+  schedule(handle.done);
 
-export const gatewayErrorStatus = (error: unknown): 500 | 502 => isUpstreamTransportError(error) ? 502 : 500;
-
-interface HttpOptions {
-  readonly errorStatus?: StartOptions<GatewayServices>['errorStatus'];
-  readonly errorBody?: (error: unknown) => unknown;
-  readonly events?: RunEventSink;
-}
-
-const readUpload = async (raw: Request): Promise<HttpRequestBody> => {
-  if (raw.body === null) return null;
   try {
-    return Bytes.adopt(new Uint8Array(await raw.arrayBuffer()));
+    const { 'response.http': http } = await handle.result;
+    if (http === null) throw new TypeError('The ingress pipeline returned no HTTP response');
+    return writeHttpResponse(http, handle.root);
   } catch (error) {
-    return { kind: 'upload-error', error: snapshotError(error) };
-  }
-};
-
-export const createGatewayHttpHandler = <Out extends HttpOutput>(
-  pipeline: Pipeline<GatewayHttpFacts, Out, GatewayServices>,
-  options: HttpOptions = {},
-) => async (c: AuthedContext): Promise<Response> => {
-  try {
-    const raw = c.req.raw;
-    const host = gatewayHostContext(c);
-    const requestStartedAt = Date.now();
-    const body = await readUpload(raw);
-    const request = httpRequestFacts(raw, body);
-    const input = { ...host.route, 'request.http': request, 'request.startedAt': requestStartedAt };
-    const services = createGatewayServices({ apiKey: host.apiKey, runtimeLocation: host.route['request.route.runtimeLocation'], requestStartedAt });
-    const handle = startGatewayRun(pipeline, input, {
-      ...options, ...host, request, services,
-      ...(isUploadError(body) ? {} : { signal: raw.signal }),
-    });
-    return writeHttpResponse((await handle.result)['response.http']);
-  } catch (error) {
-    const upstreamResponse = providerModelsUnavailableResponse(error);
-    if (upstreamResponse !== null) return upstreamResponse;
-    const body = options.errorBody === undefined ? { error: toInternalDebugError(error) } : options.errorBody(error);
-    return writeHttpResponse(jsonHttpResponse((options.errorStatus ?? gatewayErrorStatus)(error), body, 0));
+    handle.root.abort(error);
+    return internalErrorResponse(error instanceof Error ? error : new Error('The data-plane pipeline panicked', { cause: error }), c);
   }
 };

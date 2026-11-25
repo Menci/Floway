@@ -1,47 +1,54 @@
-import { expect, test } from 'vitest';
+import { expect, it } from 'vitest';
 
-import { appendHeader, deleteHeader, filterHeaders, getHeader, getHeaderEntry, hasHeader, mergeHeaders, setHeader } from '../src/headers.ts';
-import type { HeaderEntry } from '@floway-dev/http';
-import { isSecret, secret } from '@floway-dev/pipeline';
+import { stripHeaders } from '../src/headers.ts';
+import type { HttpRequestFact } from '@floway-dev/http';
+import { factSpace, move, run, Secret } from '@floway-dev/pipeline';
 
-const headers: readonly HeaderEntry[] = [
-  ['X-First', 'first'],
-  ['X-Repeat', 'original'],
-  ['X-Middle', 'middle'],
-  ['x-repeat', 'duplicate'],
-  ['X-Last', 'last'],
-];
+const { compose, defineStage } = factSpace<{
+  readonly 'request.http': HttpRequestFact;
+  readonly 'response.request': HttpRequestFact;
+}>();
 
-test('updates the first case-insensitive match in place and discards later duplicates', () => {
-  expect(setHeader(headers, 'x-repeat', 'replacement')).toEqual([
-    ['X-First', 'first'], ['X-Repeat', 'replacement'], ['X-Middle', 'middle'], ['X-Last', 'last'],
-  ]);
-  expect(setHeader(headers, 'x-new', 'new')).toEqual([...headers, ['x-new', 'new']]);
-  expect(getHeader(headers, 'X-REPEAT')).toBe('original');
-  expect(hasHeader(headers, 'x-First')).toBe(true);
-  expect(hasHeader(headers, 'x-new')).toBe(false);
+const ending = defineStage({
+  name: 'echoRequest',
+  request: { needs: ['request.http'] },
+  return: { provides: ['response.request'] },
+  async execute(facts) {
+    return { 'response.request': facts['request.http'] };
+  },
 });
 
-test('appends duplicate values and filters using lowercase names without changing stored names', () => {
-  const appended = appendHeader(headers, 'x-repeat', 'third');
-  expect(filterHeaders(appended, name => name === 'x-repeat')).toEqual([
-    ['X-Repeat', 'original'], ['x-repeat', 'duplicate'], ['x-repeat', 'third'],
-  ]);
-  expect(deleteHeader(appended, 'X-Repeat')).toEqual([headers[0], headers[2], headers[4]]);
+const pipeline = compose('headers', {
+  entry: ['request.http'],
+  exit: ['response.request'],
+  stages: [stripHeaders('keepForwardedHeaders', name => name === 'x-forward')],
+  ending,
 });
 
-test('merges updates in base order and appends new names in addition order', () => {
-  expect(mergeHeaders(headers, [['X-New', 'new'], ['x-last', 'changed'], ['x-repeat', 'replacement'], ['x-second', 'second']])).toEqual([
-    ['X-First', 'first'], ['X-Repeat', 'replacement'], ['X-Middle', 'middle'], ['X-Last', 'changed'], ['X-New', 'new'], ['x-second', 'second'],
-  ]);
+it('keeps only the provider-selected field names with order and value identity intact', async () => {
+  const body = { messages: ['hello'] };
+  const request = move<HttpRequestFact>({
+    method: 'POST',
+    url: 'https://example.test/',
+    headers: [['X-Forward', 'one'], ['Authorization', Secret.from('credential')], ['x-forward', 'two']],
+    body,
+  });
+  const exchange = run(pipeline, { 'request.http': request }, { services: {} });
+
+  const { 'response.request': received } = await exchange.result;
+  await exchange.done;
+
+  expect(received).toEqual({ ...request, headers: [['X-Forward', 'one'], ['x-forward', 'two']] });
+  expect(received.headers[0]).toBe(request.headers[0]);
+  expect(received.body).toBe(body);
 });
 
-test('stores sensitive headers as secrets and reveals them only through the value lookup', () => {
-  const authorization = secret('Bearer token');
-  const first = setHeader([], 'Authorization', authorization);
-  const result = appendHeader(first, 'x-api-key', 'credential');
-  expect(getHeaderEntry(result, 'authorization')?.[1]).toBe(authorization);
-  expect(isSecret(getHeaderEntry(result, 'X-API-KEY')?.[1])).toBe(true);
-  expect(getHeader(result, 'x-api-key')).toBe('credential');
-  expect(getHeader(result, 'AUTHORIZATION')).toBe('Bearer token');
+it('passes the original HTTP request through when no headers are removed', async () => {
+  const request = move<HttpRequestFact>({
+    method: 'POST', url: 'https://example.test/', headers: [['X-Forward', 'one']], body: null,
+  });
+  const exchange = run(pipeline, { 'request.http': request }, { services: {} });
+
+  expect((await exchange.result)['response.request']).toBe(request);
+  await exchange.done;
 });

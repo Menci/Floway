@@ -1,14 +1,10 @@
-import { expect, test } from 'vitest';
+import { assert, expect, test, vi } from 'vitest';
 
-import { callOllama, ollamaInput, ollamaServices, settledProbes } from './pipeline-fixture.ts';
-import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
-import { OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, fetchOllamaAccount, refreshOllamaAccount } from '../src/account-probe.ts';
+import { fetchOllamaAccount, refreshOllamaAccount } from '../src/account-probe.ts';
 import { assertOllamaUpstreamRecord } from '../src/config.ts';
-import { ollamaPipelines } from '../src/index.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
-import type { RunEvent } from '@floway-dev/pipeline';
-import { directFetcher, initProviderRepo, type Fetcher, type UpstreamRecord } from '@floway-dev/provider';
-import { assertEquals, stubProviderModel, withMockedFetch } from '@floway-dev/test-utils';
+import { directFetcher, initProviderRepo, type UpstreamRecord } from '@floway-dev/provider';
+import { assertEquals, withMockedFetch } from '@floway-dev/test-utils';
 
 const UPSTREAM_ID = 'up_ollama_account';
 
@@ -60,7 +56,7 @@ const withStateRepo = (state: unknown = null) => {
       },
     },
   }));
-  return { read: () => readOllamaUpstreamState(current), replace: (value: unknown) => { current = value; } };
+  return { read: () => readOllamaUpstreamState(current) };
 };
 
 test('the account probe reads the plan and identity ollama.com actually sends', async () => {
@@ -73,10 +69,11 @@ test('the account probe reads the plan and identity ollama.com actually sends', 
       return new Response(JSON.stringify(ME_BODY), { status: 200 });
     },
     async () => {
-      const account = await fetchOllamaAccount(config, directFetcher);
-      assertEquals(account.plan, 'free');
-      assertEquals(account.name, 'operator');
-      assertEquals(account.email, 'operator@example.com');
+      const account = await fetchOllamaAccount(config, async (url, init) => ({ ok: true, value: await directFetcher(url, init) }));
+      assert(account.ok);
+      assertEquals(account.value.plan, 'free');
+      assertEquals(account.value.name, 'operator');
+      assertEquals(account.value.email, 'operator@example.com');
     },
   );
 });
@@ -86,7 +83,7 @@ test('the account slot resolves a race by read time', async () => {
   const repo = withStateRepo();
   await withMockedFetch(
     () => new Response(JSON.stringify(ME_BODY), { status: 200 }),
-    () => refreshOllamaAccount(UPSTREAM_ID, config, directFetcher),
+    () => refreshOllamaAccount(UPSTREAM_ID, config, async (url, init) => ({ ok: true, value: await directFetcher(url, init) })),
   );
   const written = repo.read().account;
   assertEquals(written?.plan, 'free');
@@ -95,39 +92,25 @@ test('the account slot resolves a race by read time', async () => {
   const repoWithNewer = withStateRepo({ account: { ...written, fetchedAt: Date.now() + 60_000, plan: 'pro' } });
   await withMockedFetch(
     () => new Response(JSON.stringify(ME_BODY), { status: 200 }),
-    () => refreshOllamaAccount(UPSTREAM_ID, config, directFetcher),
+    () => refreshOllamaAccount(UPSTREAM_ID, config, async (url, init) => ({ ok: true, value: await directFetcher(url, init) })),
   );
   assertEquals(repoWithNewer.read().account?.plan, 'pro');
 });
 
-test('an inference call arms the account probe on its own daily interval', async () => {
-  const repo = withStateRepo();
-  const fetcher: Fetcher = async url => {
-    switch (new URL(url).pathname) {
-    case '/api/me': return Response.json(ME_BODY);
-    case '/api/usage': return Response.json(USAGE_TOTALS);
-    case '/api/balance': return Response.json(CREDIT_BALANCE);
-    case '/v1/chat/completions': return new Response('data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
-    default: throw new Error(`Unexpected request ${url}`);
-    }
-  };
-  const services = ollamaServices(fetcher);
-  const input = ollamaInput(cloudRecord(), stubProviderModel({ upstreamModelId: 'gpt-oss:120b' }), { messages: [] });
-  const chatProbes = async () => {
-    const events: RunEvent[] = [];
-    await callOllama(ollamaPipelines.openaiChatCompletions, input, services, event => events.push(event));
-    const probes = settledProbes(events);
-    expect(probes.map(({ result }) => result)).toEqual(probes.map(() => expect.objectContaining({ ok: true, value: { persisted: true } })));
-    return probes.map(({ name }) => name);
-  };
+test('the account reader drains malformed JSON and propagates an unexpected parser failure', async () => {
+  const { config } = assertOllamaUpstreamRecord(cloudRecord());
+  const malformed = new Response('{broken');
+  await expect(fetchOllamaAccount(config, async () => ({ ok: true, value: malformed }))).resolves.toMatchObject({
+    ok: false, error: expect.objectContaining({ cause: expect.any(SyntaxError) }),
+  });
+  expect(malformed.bodyUsed).toBe(true);
+  expect(malformed.body?.locked).toBe(false);
 
-  expect(await chatProbes()).toEqual(['ollama.usageProbe', 'ollama.accountProbe']);
-
-  const hourOld = { account: { fetchedAt: Date.now() - 60 * 60 * 1000, plan: 'free', name: null, email: null } };
-  repo.replace(hourOld);
-  expect(await chatProbes()).toEqual(['ollama.usageProbe']);
-
-  const dayOld = { account: { fetchedAt: Date.now() - OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, plan: 'free', name: null, email: null } };
-  repo.replace({ ...repo.read(), ...dayOld });
-  expect(await chatProbes()).toEqual(['ollama.accountProbe']);
+  const bug = new TypeError('Ollama account parser bug');
+  const parse = vi.spyOn(JSON, 'parse').mockImplementationOnce(() => { throw bug; });
+  try {
+    await expect(fetchOllamaAccount(config, async () => ({ ok: true, value: Response.json(ME_BODY) }))).rejects.toBe(bug);
+  } finally {
+    parse.mockRestore();
+  }
 });

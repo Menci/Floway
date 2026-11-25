@@ -1,9 +1,9 @@
+import type { ChatProtocol } from '../pipeline/topology.ts';
 import type { AnthropicMessagesAssistantContentBlock, AnthropicMessagesContentBlockDeltaEvent, AnthropicMessagesContentBlockStartEvent } from '@floway-dev/protocols/anthropic-messages';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPart, GeminiGenerateContentResult } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsReasoningItemEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesOutputItemEx } from '@floway-dev/protocols/openai-responses';
-import type { ChatTargetApi } from '@floway-dev/provider';
 
 type FirstOutputTokenSignal =
   | { type: 'decode' }
@@ -11,13 +11,13 @@ type FirstOutputTokenSignal =
 
 const decodeSignal = (hasOutput: boolean): FirstOutputTokenSignal | null => hasOutput ? { type: 'decode' } : null;
 
-export const firstOutputTokenSignal = <T>(frame: ProtocolFrame<T>, targetApi: ChatTargetApi): FirstOutputTokenSignal | null => {
+export const firstOutputTokenSignal = <T>(frame: ProtocolFrame<T>, protocol: ChatProtocol): FirstOutputTokenSignal | null => {
   if (frame.type === 'done') return null;
 
   const event = frame.event as Record<string, unknown>;
-  if (targetApi === 'anthropicMessages') return anthropicMessagesTimingSignal(event);
-  if (targetApi === 'geminiGenerateContent') return geminiGenerateContentTimingSignal(event);
-  if (targetApi === 'openaiResponses') return responsesTimingSignal(event);
+  if (protocol === 'anthropicMessages') return anthropicMessagesTimingSignal(event);
+  if (protocol === 'geminiGenerateContent') return geminiGenerateContentTimingSignal(event);
+  if (protocol === 'openaiResponses') return responsesTimingSignal(event);
   return decodeSignal(isOpenAIChatCompletionsOutputEvent(event));
 };
 
@@ -78,7 +78,7 @@ const anthropicMessagesTimingSignal = (event: Record<string, unknown>): FirstOut
   if (!Object.hasOwn(ANTHROPIC_DELTA_OUTPUT_FIELDS, delta.type)) return null;
   const field = ANTHROPIC_DELTA_OUTPUT_FIELDS[delta.type];
   if (field === undefined || field === null) return null;
-  const value: unknown = Reflect.get(delta, field);
+  const value = (delta as unknown as Record<string, unknown>)[field];
   return decodeSignal(field === 'citation' ? value !== undefined : nonEmptyString(value));
 };
 

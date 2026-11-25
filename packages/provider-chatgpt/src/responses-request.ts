@@ -3,16 +3,17 @@ import { CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY } from './constants.ts';
 import { sha256JsonUuid, uuidV7 } from './ids.ts';
 import { chatgptModelUsesResponsesLite } from './models.ts';
 import { encodeChatGPTResponsesLiteRequest, type ChatGPTResponsesBody, type ChatGPTResponsesLiteRequest } from './responses-lite.ts';
-import { toCompactPayloadShape, type CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
-import type { OpenAIResponsesAction, ProviderModelFacts } from '@floway-dev/provider';
+import { toCompactPayloadShape, type CanonicalOpenAIResponsesCompactPayload, type CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
+import type { ProviderModel } from '@floway-dev/provider';
 
-type ChatGPTOpenAIResponsesBody = ChatGPTResponsesBody;
+type ChatGPTRequestBody = Omit<ChatGPTResponsesBody, 'prompt_cache_options'> & Pick<CanonicalOpenAIResponsesCompactPayload, 'prompt_cache_options'>;
 
 interface ResponsesRequestOptions {
   readonly deviceId: string;
-  readonly model: ProviderModelFacts;
-  readonly headers: Headers;
-  readonly body: ChatGPTResponsesBody;
+  readonly model: Pick<ProviderModel, 'id' | 'providerData'>;
+  readonly modelKey: string;
+  readonly getHeader: (name: string) => string | null;
+  readonly body: ChatGPTRequestBody;
 }
 
 export interface ChatGPTRequestIdentity {
@@ -48,11 +49,6 @@ export const CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA: ChatGPTTurnMe
   },
 };
 
-export const trimHeader = (headers: Headers, name: string): string | null => {
-  const value = headers.get(name)?.trim() ?? '';
-  return value.length > 0 ? value : null;
-};
-
 export const stringField = (record: Record<string, unknown> | null, key: string): string | null => {
   if (record === null) return null;
   const value = record[key];
@@ -72,8 +68,7 @@ const parseClientTurnMetadataJson = (raw: string | null): Record<string, unknown
   try {
     const parsed = JSON.parse(raw) as unknown;
     return isObject(parsed) ? parsed : null;
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+  } catch {
     return null;
   }
 };
@@ -94,7 +89,7 @@ const parseClientTurnMetadataJson = (raw: string | null): Record<string, unknown
 // projection.
 const callerTurnMetadata = (opts: ResponsesRequestOptions, clientMetadata: Record<string, unknown>): Record<string, unknown> | null =>
   parseClientTurnMetadataJson(stringField(clientMetadata, 'x-codex-turn-metadata'))
-    ?? parseClientTurnMetadataJson(trimHeader(opts.headers, 'x-codex-turn-metadata'));
+    ?? parseClientTurnMetadataJson(opts.getHeader('x-codex-turn-metadata'));
 
 // Identity-mirror keys live on `identity` and are projected onto every
 // surface (headers, body's `client_metadata`, body's `x-codex-turn-metadata`
@@ -111,7 +106,7 @@ const IDENTITY_MIRRORED_CLIENT_METADATA_KEYS = new Set<string>([
 
 const buildChatGPTRequestIdentity = (
   opts: ResponsesRequestOptions,
-  body: ChatGPTOpenAIResponsesBody,
+  body: ChatGPTRequestBody,
   clientMetadata: Record<string, unknown>,
   clientTurnMetadata: Record<string, unknown> | null,
 ): ChatGPTRequestIdentity => {
@@ -123,20 +118,20 @@ const buildChatGPTRequestIdentity = (
   // headers never outrank the current turn's body.
   const sessionId = stringField(clientMetadata, 'session_id')
     ?? stringField(clientTurnMetadata, 'session_id')
-    ?? trimHeader(opts.headers, 'session-id')
-    ?? trimHeader(opts.headers, 'session_id')
+    ?? opts.getHeader('session-id')
+    ?? opts.getHeader('session_id')
     ?? deriveSessionIdFromInput(body)
     ?? uuidV7();
   const threadId = stringField(clientMetadata, 'thread_id')
     ?? stringField(clientTurnMetadata, 'thread_id')
-    ?? trimHeader(opts.headers, 'thread-id')
+    ?? opts.getHeader('thread-id')
     ?? sessionId;
   // Codex has no `client_metadata` counterpart for this one — both transports
   // send it as a header carrying the thread id, which is immutable for the
   // life of a connection anyway:
   // https://github.com/openai/codex/blob/a16863f8704831d13e041ed7dba2c4a57a2a940b/codex-rs/codex-api/src/endpoint/responses.rs#L87-L91
   // https://github.com/openai/codex/blob/a16863f8704831d13e041ed7dba2c4a57a2a940b/codex-rs/core/src/client.rs#L1134-L1136
-  const clientRequestId = trimHeader(opts.headers, 'x-client-request-id') ?? threadId;
+  const clientRequestId = opts.getHeader('x-client-request-id') ?? threadId;
   const installationId = stringField(clientMetadata, 'x-codex-installation-id')
     ?? stringField(clientTurnMetadata, 'installation_id')
     ?? opts.deviceId;
@@ -146,7 +141,7 @@ const buildChatGPTRequestIdentity = (
   // https://github.com/openai/codex/blob/a16863f8704831d13e041ed7dba2c4a57a2a940b/codex-rs/core/src/session/mod.rs#L3684-L3689
   const windowId = stringField(clientMetadata, 'x-codex-window-id')
     ?? stringField(clientTurnMetadata, 'window_id')
-    ?? trimHeader(opts.headers, 'x-codex-window-id')
+    ?? opts.getHeader('x-codex-window-id')
     ?? `${sessionId}:0`;
   const turnId = stringField(clientMetadata, 'turn_id')
     ?? stringField(clientTurnMetadata, 'turn_id')
@@ -161,16 +156,15 @@ const buildChatGPTRequestIdentity = (
 // conversation (subsequent turns append tail items after the first user
 // message, so the seed shape is unchanged) and different conversations get
 // different ids. Stateful callers using `previous_response_id` reach this
-// code path with the input already expanded from the snapshot in
-// attempt.ts, so they hash the same prefix as the original turn and get
-// the same session id — no server-side session map required.
-const deriveSessionIdFromInput = (body: ChatGPTOpenAIResponsesBody): string | null => {
+// code path with the input already expanded from the saved turn, so they
+// hash the same prefix as the original turn and get the same session id.
+const deriveSessionIdFromInput = (body: ChatGPTRequestBody): string | null => {
   const seed = seedUpToFirstUserMessage(body.input);
   if (seed === null) return null;
   const instructions = typeof body.instructions === 'string' ? body.instructions : '';
   // U+0001 keeps the instructions and JSON seed components unambiguous in the
   // hash input.
-  return sha256JsonUuid(seed, `${instructions}`);
+  return sha256JsonUuid(seed, `${instructions}\u0001`);
 };
 
 const seedUpToFirstUserMessage = (input: readonly CanonicalOpenAIResponsesInputItem[]): readonly CanonicalOpenAIResponsesInputItem[] | null => {
@@ -253,7 +247,7 @@ interface PreparedChatGPTResponsesRequest {
 
 export const prepareChatGPTResponsesRequest = (
   opts: ResponsesRequestOptions,
-  action: OpenAIResponsesAction,
+  action: 'generate' | 'compact',
 ): PreparedChatGPTResponsesRequest => {
   const clientMetadata = { ...clientChatGPTClientMetadata(opts.body) };
   delete clientMetadata[CHATGPT_RESPONSES_LITE_CLIENT_METADATA_KEY];
@@ -265,23 +259,24 @@ export const prepareChatGPTResponsesRequest = (
       ? CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA
       : { requestKind: 'turn' };
   const turnMetadataJson = buildChatGPTTurnMetadataJson(identity, metadata, clientTurnMetadata);
-  const standard = { ...opts.body, client_metadata: clientMetadata };
+  const { prompt_cache_options, ...payload } = opts.body;
+  const standard = { ...payload, client_metadata: clientMetadata };
   const responsesLite = chatgptModelUsesResponsesLite(opts.model);
   const encoded = responsesLite ? encodeChatGPTResponsesLiteRequest(standard, identity.threadId) : undefined;
-  const wire = encoded?.body ?? standard;
+  const wire = { ...encoded?.body ?? standard, ...(prompt_cache_options === undefined ? {} : { prompt_cache_options }) };
   return {
     identity,
     turnMetadataJson,
     responsesLite,
     movedFields: encoded?.movedFields ?? {},
     body: action === 'compact'
-      ? buildChatGPTOpenAIResponsesCompactBody(wire, opts.model.id)
-      : buildChatGPTOpenAIResponsesBody(wire, opts.model.id, identity, turnMetadataJson.body),
+      ? buildChatGPTOpenAIResponsesCompactBody(wire, opts.modelKey)
+      : buildChatGPTOpenAIResponsesBody(wire, opts.modelKey, identity, turnMetadataJson.body),
   };
 };
 
 const buildChatGPTOpenAIResponsesBody = (
-  wire: ChatGPTResponsesBody,
+  wire: ChatGPTRequestBody,
   modelKey: string,
   identity: ChatGPTRequestIdentity,
   turnMetadataJson: string,
@@ -311,10 +306,12 @@ const buildChatGPTOpenAIResponsesBody = (
 const CHATGPT_COMPACT_EXTENSION_FIELDS = ['tools', 'parallel_tool_calls', 'reasoning', 'text'] as const;
 
 const buildChatGPTOpenAIResponsesCompactBody = (
-  wire: ChatGPTResponsesBody,
+  wire: ChatGPTRequestBody,
   modelKey: string,
 ): Record<string, unknown> => {
-  const body: Record<string, unknown> = { ...toCompactPayloadShape(wire), model: modelKey };
+  const { prompt_cache_options, ...payload } = wire;
+  const body: Record<string, unknown> = { ...toCompactPayloadShape(payload), model: modelKey };
+  if (prompt_cache_options !== undefined) body.prompt_cache_options = prompt_cache_options;
   for (const field of CHATGPT_COMPACT_EXTENSION_FIELDS) {
     const value = wire[field];
     if (value !== undefined) body[field] = value;

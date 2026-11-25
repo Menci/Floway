@@ -35,6 +35,16 @@ export interface AnthropicMessagesPayload extends Omit<Native.MessageCreateParam
   speed?: OpenWire<Beta.MessageCreateParamsBase['speed']>;
 }
 
+// https://platform.claude.com/docs/en/api/messages-count-tokens#body-parameters
+export type AnthropicMessagesCountTokensPayload = Pick<AnthropicMessagesPayload,
+  'messages' | 'model' | 'cache_control' | 'output_config' | 'speed' | 'system' | 'thinking' | 'tool_choice' | 'tools'
+>;
+
+// https://platform.claude.com/docs/en/api/messages-count-tokens#returns
+export interface AnthropicMessagesCountTokensResult {
+  input_tokens: number;
+}
+
 // Request citation parameters and output citations differ in nullable file metadata.
 export type AnthropicMessagesSearchResultLocationCitation = OpenWire<Native.CitationsSearchResultLocation>;
 export type AnthropicMessagesWebSearchResultLocation = OpenWire<Native.CitationsWebSearchResultLocation>;
@@ -243,6 +253,7 @@ export interface AnthropicMessagesErrorEventEx {
 }
 
 export { parseAnthropicMessagesStream, type ParseAnthropicMessagesStreamOptions } from './stream.ts';
+export { formatAnthropicMessagesError } from './error.ts';
 
 // Parse an inbound `anthropic-beta` header into the comma-separated beta
 // slice that variant selection and policy filters consume. Returns an empty

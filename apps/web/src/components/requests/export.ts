@@ -1,30 +1,35 @@
-import type { EncodedDumpEvent } from '@floway-dev/dump/browser';
-import type { DumpMetadata } from '@floway-dev/gateway/browser';
+import type { RequestArchive } from './archive';
 
-export interface ExportableDumpRecord {
-  readonly meta: DumpMetadata;
-  readonly events: readonly EncodedDumpEvent[];
-}
+const download = (body: Blob, name: string): void => {
+  const url = URL.createObjectURL(body);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 
-const exportFormat = { format: 'floway-request-dump', version: 3 } as const;
+export const downloadArchive = ({ id, contents }: RequestArchive): void => {
+  download(new Blob([contents], { type: 'application/x-ndjson' }), `floway-request-${id}.ndjson`);
+};
 
-export const exportRecords = (records: readonly ExportableDumpRecord[], separate: boolean): Blob => {
-  if (!separate) return new Blob([JSON.stringify({ ...exportFormat, records }, null, 2)], { type: 'application/json' });
-  // POSIX ustar keeps each UTF-8 JSON record independently readable without a runtime dependency.
+export const exportArchives = (archives: readonly RequestArchive[], separate: boolean): Blob => {
+  if (!separate) return new Blob([JSON.stringify({ records: archives })], { type: 'application/json' });
+  // POSIX ustar keeps each NDJSON event space in a separate file.
   // https://pubs.opengroup.org/onlinepubs/9699919799/utilities/pax.html#tag_20_92_13_06
   const encoder = new TextEncoder();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
-  for (const record of records) {
-    const data = encoder.encode(JSON.stringify({ ...exportFormat, record }, null, 2));
+  for (const { id, contents } of archives) {
+    const data = encoder.encode(contents);
     const header = new Uint8Array(512);
     const write = (offset: number, value: string) => header.set(encoder.encode(value), offset);
-    const name = record.meta.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
-    write(0, `${name}.json`);
+    const name = id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
+    write(0, `${name}.ndjson`);
     write(100, '0000644\0');
     write(108, '0000000\0');
     write(116, '0000000\0');
     write(124, `${data.length.toString(8).padStart(11, '0')}\0`);
-    write(136, `${Math.floor(record.meta.completedAt / 1000).toString(8).padStart(11, '0')}\0`);
+    write(136, '00000000000\0');
     write(148, '        ');
     write(156, '0');
     write(257, 'ustar\0');
@@ -37,11 +42,6 @@ export const exportRecords = (records: readonly ExportableDumpRecord[], separate
   return new Blob(chunks, { type: 'application/x-tar' });
 };
 
-export const downloadRecords = (records: readonly ExportableDumpRecord[], separate = false): void => {
-  const url = URL.createObjectURL(exportRecords(records, separate));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `floway-requests-${records.length === 1 ? records[0]!.meta.id : new Date().toISOString().slice(0, 10)}.${separate ? 'tar' : 'json'}`;
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+export const downloadArchives = (archives: readonly RequestArchive[], separate: boolean): void => {
+  download(exportArchives(archives, separate), `floway-requests-${new Date().toISOString().slice(0, 10)}.${separate ? 'tar' : 'json'}`);
 };

@@ -1,28 +1,27 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import { modelInput, runCopilotPipeline } from './pipeline-fixture.ts';
-import type { CopilotUpstreamFacts } from '../src/config.ts';
-import { clearInProcessCopilotTokenCache } from '../src/index.ts';
-import { copilotPipelines } from '../src/pipelines.ts';
-import type { CopilotUpstreamState } from '../src/state.ts';
-import { isSecret, secret, type RunEvent } from '@floway-dev/pipeline';
-import { initProviderRepo, directFetcher, UpstreamTransportError, type Fetcher, type UpstreamRecord } from '@floway-dev/provider';
-import { assertEquals, jsonResponse, sseResponse, stubProviderModel, withMockedFetch } from '@floway-dev/test-utils';
+import { createCopilotCredentials } from '../src/auth.ts';
+import { readCopilotUpstreamState } from '../src/state.ts';
+import { initProviderRepo, type ProviderServices, type UpstreamRecord } from '@floway-dev/provider';
+import { jsonResponse } from '@floway-dev/test-utils';
 
-const UPSTREAM_ID = 'up_copilot_test';
-const TOKEN_BASE_URL = 'https://api.individual.githubcopilot.com';
+const upstreamId = 'up_copilot_test';
+const tokenBaseUrl = 'https://api.individual.githubcopilot.com';
+const githubHost = 'github.com';
+const githubToken = 'ghu_test';
 
-const tokenResponse = (): Response => jsonResponse({
-  token: 'tok-test',
+const tokenResponse = (token = 'tok-test', api = tokenBaseUrl): Response => jsonResponse({
+  token,
   expires_at: 4_102_444_800,
   refresh_in: 1800,
-  endpoints: { api: TOKEN_BASE_URL },
+  endpoints: { api },
 });
 
-const installRepoAndClearCache = async () => {
+const installRepo = (host = githubHost) => {
   let state: unknown = null;
-  const stub: UpstreamRecord = {
-    id: UPSTREAM_ID,
+  let configVersion = 1;
+  const record: UpstreamRecord = {
+    id: upstreamId,
     kind: 'copilot',
     name: 'auth-test',
     enabled: true,
@@ -37,56 +36,25 @@ const installRepoAndClearCache = async () => {
     modelPrefix: null,
     modelsCache: null,
     hue: 210,
-    config: { githubHost: 'github.com', githubToken: 'ghu_test', user: { id: 1, login: 't', name: null, avatar_url: '' } },
+    config: { githubHost: host, githubToken, user: { id: 1, login: 't', name: null, avatar_url: '' } },
   };
   initProviderRepo(() => ({
     recordUpstreamMetric: async () => {},
     upstreams: {
-      getById: async () => ({ ...stub, state, configVersion: 1 }),
-      saveState: async (_id, mutate) => {
-        state = mutate(state, 1);
-      },
+      getById: async () => ({ ...record, state, configVersion }),
+      async saveState(_id, mutate) { state = mutate(state, configVersion); },
     },
   }));
-  clearInProcessCopilotTokenCache();
+  return {
+    credentials: createCopilotCredentials(),
+    getState: () => readCopilotUpstreamState(state),
+    setState(next: unknown) { state = next; },
+    advanceConfig() { configVersion++; },
+  };
 };
 
-const defaultAuth: CopilotUpstreamFacts = {
-  id: UPSTREAM_ID,
-  kind: 'copilot',
-  name: 'auth-test',
-  config: { githubHost: 'github.com', githubToken: secret('ghu_test') },
-};
-
-const runAuthedPipeline = async (auth: CopilotUpstreamFacts, fetcher: Fetcher, signal?: AbortSignal) => {
-  const model = stubProviderModel({
-    id: 'claude-test',
-    endpoints: { anthropicMessages: {} },
-    providerData: { rawModels: [{ id: 'claude-test' }] },
-  });
-  const trace: RunEvent[] = [];
-  const handle = runCopilotPipeline(copilotPipelines.anthropicMessages, {
-    ...modelInput(model, { messages: [], max_tokens: 32 }, auth),
-    'request.anthropicBeta': [],
-  }, fetcher, { signal, events: event => trace.push(event) });
-  try {
-    const output = await handle.result;
-    const http = output['response.http'];
-    const outcome = output['response.anthropicMessages'];
-    if (outcome.kind === 'stream') await Array.fromAsync(outcome.events);
-    assertEquals(await handle.done, { ok: true });
-    return { status: http.status, headers: http.headers, transportError: http.transportError, outcome, trace };
-  } finally {
-    await handle.done;
-  }
-};
-
-const runAuthedFetch = async (fetcher: Fetcher, signal?: AbortSignal) => {
-  await installRepoAndClearCache();
-  return await runAuthedPipeline(defaultAuth, fetcher, signal);
-};
-
-const messageStop = () => sseResponse('data: {"type":"message_stop"}\n\n');
+const runExchange = (fetcher: ReturnType<ProviderServices['fetcher']>) =>
+  installRepo().credentials.getCopilotToken(upstreamId, githubHost, githubToken, fetcher);
 
 describe('Copilot token exchange retries', () => {
   afterEach(() => {
@@ -97,255 +65,135 @@ describe('Copilot token exchange retries', () => {
   test('makes four attempts after exact 1s, 2s, and 4s delays', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    let tokenAttempts = 0;
-    const fetcher: Fetcher = async url => {
-      if (new URL(url).pathname !== '/copilot_internal/v2/token') return messageStop();
-      tokenAttempts++;
-      if (tokenAttempts < 4) throw new Error(`transient ${tokenAttempts}`);
-      return tokenResponse();
-    };
+    const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>()
+      .mockResolvedValueOnce({ ok: false, error: { kind: 'transport', cause: new Error('transient 1') } })
+      .mockResolvedValueOnce({ ok: true, value: new Response('transient 2', { status: 502 }) })
+      .mockResolvedValueOnce({ ok: false, error: { kind: 'transport', cause: new Error('transient 3') } })
+      .mockResolvedValueOnce({ ok: true, value: tokenResponse() });
 
-    const result = runAuthedFetch(fetcher);
+    const pending = runExchange(fetcher);
     await vi.advanceTimersByTimeAsync(0);
-    expect(tokenAttempts).toBe(1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(999);
-    expect(tokenAttempts).toBe(1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
-    expect(tokenAttempts).toBe(2);
+    expect(fetcher).toHaveBeenCalledTimes(2);
 
     await vi.advanceTimersByTimeAsync(1999);
-    expect(tokenAttempts).toBe(2);
+    expect(fetcher).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1);
-    expect(tokenAttempts).toBe(3);
+    expect(fetcher).toHaveBeenCalledTimes(3);
 
     await vi.advanceTimersByTimeAsync(3999);
-    expect(tokenAttempts).toBe(3);
+    expect(fetcher).toHaveBeenCalledTimes(3);
     await vi.advanceTimersByTimeAsync(1);
-    await expect(result).resolves.toMatchObject({ status: 200 });
-    expect(tokenAttempts).toBe(4);
+    await expect(pending).resolves.toMatchObject({ ok: true, value: { token: 'tok-test', baseUrl: tokenBaseUrl } });
+    expect(fetcher).toHaveBeenCalledTimes(4);
   });
 
-  test('retries a non-Error rejection and finally preserves the original value', async () => {
+  test('retries a transport failure and preserves its original cause as a value', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const reason = 'proxy rejected';
-    let tokenAttempts = 0;
-    const fetcher: Fetcher = async () => {
-      tokenAttempts++;
-      throw reason;
-    };
-
-    const rejection = expect(runAuthedFetch(fetcher)).rejects.toBe(reason);
+    const failure = { kind: 'transport', cause: reason } as const;
+    const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({ ok: false, error: failure });
+    const result = runExchange(fetcher);
     await vi.runAllTimersAsync();
-    await rejection;
-    expect(tokenAttempts).toBe(4);
-  });
-
-  test('treats an HTTP error as terminal on the first attempt', async () => {
-    let tokenAttempts = 0;
-    const fetcher: Fetcher = async () => {
-      tokenAttempts++;
-      return new Response('status 429', { status: 429, headers: { 'retry-after': '15' } });
-    };
-
-    const result = await runAuthedFetch(fetcher);
-    expect(result.status).toBe(429);
-    expect(result.headers).toContainEqual(['retry-after', '15']);
-    expect(result.outcome).toEqual({ kind: 'error', source: 'upstream', error: { error: { type: 'upstream_error', message: 'status 429' } } });
-    expect(tokenAttempts).toBe(1);
-  });
-
-  test('returns an upstream error after token endpoint transport failures exhaust retries', async () => {
-    vi.useFakeTimers();
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const fetcher = vi.fn<Fetcher>().mockRejectedValue(new UpstreamTransportError(new Error('token endpoint unreachable')));
-    const pending = runAuthedFetch(fetcher);
-    await vi.runAllTimersAsync();
-    const result = await pending;
-
+    await expect(result).resolves.toEqual({ ok: false, error: { kind: 'transport', error: failure } });
     expect(fetcher).toHaveBeenCalledTimes(4);
-    expect(fetcher.mock.calls.every(([url]) => new URL(url).pathname === '/copilot_internal/v2/token')).toBe(true);
-    expect(result.status).toBe(502);
-    expect(result.transportError?.name).toBe('UpstreamTransportError');
-    expect(result.outcome).toEqual({
-      kind: 'error',
-      source: 'upstream',
-      error: { error: { type: 'upstream_transport_error', message: 'token endpoint unreachable' } },
+  });
+
+  test.each([403, 429])('treats a token exchange HTTP %d as terminal', async status => {
+    const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({ ok: true, value: new Response('exchange refused', { status }) });
+    await expect(runExchange(fetcher)).resolves.toMatchObject({
+      ok: false,
+      error: { name: 'CopilotTokenFetchError', status, body: 'exchange refused' },
     });
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 
-  test('preserves an AbortError thrown by the token fetcher without retrying', async () => {
+  test('preserves the abort failure without retrying', async () => {
     const reason = new DOMException('fetch cancelled', 'AbortError');
-    let tokenAttempts = 0;
-    const fetcher: Fetcher = async () => {
-      tokenAttempts++;
-      throw reason;
-    };
-
-    await expect(runAuthedFetch(fetcher)).rejects.toBe(reason);
-    expect(tokenAttempts).toBe(1);
+    const failure = { kind: 'abort', cause: reason } as const;
+    const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({ ok: false, error: failure });
+    await expect(runExchange(fetcher)).resolves.toEqual({ ok: false, error: { kind: 'transport', error: failure } });
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 
-  test('preserves a signal reason when cancelled during backoff', async () => {
-    vi.useFakeTimers();
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const controller = new AbortController();
-    const reason = new DOMException('cancelled during backoff', 'AbortError');
-    let tokenAttempts = 0;
-    const fetcher: Fetcher = async () => {
-      tokenAttempts++;
-      throw new Error('transient');
-    };
-
-    const result = runAuthedFetch(fetcher, controller.signal);
-    const rejection = expect(result).rejects.toBe(reason);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(tokenAttempts).toBe(1);
-    controller.abort(reason);
-    await rejection;
-    expect(tokenAttempts).toBe(1);
-    expect(vi.getTimerCount()).toBe(0);
+  test('propagates a thrown fetcher TypeError without retrying', async () => {
+    const bug = new TypeError('fetcher defect');
+    const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockRejectedValue(bug);
+    await expect(runExchange(fetcher)).rejects.toBe(bug);
+    expect(fetcher).toHaveBeenCalledOnce();
   });
-});
 
-test('Copilot exchanges a GHE credential on the tenant API and still follows token endpoints.api', async () => {
-  await installRepoAndClearCache();
-  const observed: string[] = [];
-  await withMockedFetch(
-    async request => {
-      observed.push(request.url);
-      const url = new URL(request.url);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({
-          token: 'tok-ghe',
-          expires_at: Math.floor(Date.now() / 1000) + 3600,
-          refresh_in: 1800,
-          endpoints: { api: 'https://api.business.githubcopilot.com' },
-        });
-      }
-      return messageStop();
-    },
-    async () => {
-      await runAuthedPipeline({ ...defaultAuth, config: { githubHost: 'octocorp.ghe.com', githubToken: secret('ghu_ghe') } }, directFetcher);
-    },
-  );
-
-  assertEquals(observed, [
-    'https://api.octocorp.ghe.com/copilot_internal/v2/token',
-    'https://api.business.githubcopilot.com/v1/messages',
-  ]);
-});
-
-test('Copilot reads a still-valid token from state_json instead of refreshing', async () => {
-  await installRepoAndClearCache();
-  let tokenFetches = 0;
-  let upstreamFetches = 0;
-  let authHeader: string | null = null;
-  await withMockedFetch(
-    async request => {
-      const url = new URL(request.url);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        tokenFetches++;
-        return jsonResponse({
-          token: 'tok-persisted',
-          expires_at: Math.floor(Date.now() / 1000) + 3600,
-          refresh_in: 1800,
-          endpoints: { api: TOKEN_BASE_URL },
-        });
-      }
-      upstreamFetches++;
-      authHeader = request.headers.get('authorization');
-      return messageStop();
-    },
-    async () => {
-      const { trace } = await runAuthedPipeline(defaultAuth, directFetcher);
-      const wire = trace.find(event => event.k === 'enter' && event.name === 'http');
-      if (wire?.k !== 'enter') throw new Error('Expected the Copilot HTTP terminal to run');
-      const http = wire.facts['request.http'];
-      if (typeof http !== 'object' || http === null || !('headers' in http) || !Array.isArray(http.headers)) {
-        throw new Error('Expected HTTP request facts');
-      }
-      const authorization = http.headers.find(entry => Array.isArray(entry) && entry[0] === 'authorization');
-      assertEquals(isSecret(authorization?.[1]), true);
-      // Drop the in-process memo so the second call has to consult state_json;
-      // if state_json hydration works, the token endpoint won't be hit again.
-      clearInProcessCopilotTokenCache();
-      await runAuthedPipeline(defaultAuth, directFetcher);
-    },
-  );
-
-  assertEquals(tokenFetches, 1);
-  assertEquals(upstreamFetches, 2);
-  assertEquals(authHeader, 'Bearer tok-persisted');
-});
-
-// Regression: the token persist used to build its document from the row read
-// BEFORE the token exchange, so any write that landed during that round trip —
-// and the quota harvest writes this row on every data-plane response — was
-// either overwritten or cost the upstream its freshly minted token. The persist
-// is now a mutator over the state the repo hands it at write time.
-test('Copilot persists a minted token even when the row changed during the exchange', async () => {
-  let state: unknown = { knownModels: null, copilotToken: null, quotaSnapshot: null };
-  let exchanged = false;
-  const stub: UpstreamRecord = {
-    id: UPSTREAM_ID,
-    kind: 'copilot',
-    name: 'auth-test',
-    enabled: true,
-    usageRefreshIntervalMinutes: 0,
-    sortOrder: 0,
-    createdAt: '2026-03-15T00:00:00.000Z',
-    updatedAt: '2026-03-15T00:00:00.000Z',
-    state: null,
-    flagOverrides: {},
-    disabledPublicModelIds: [],
-    proxyFallbackList: [],
-    modelPrefix: null,
-    modelsCache: null,
-    hue: 210,
-    config: { githubHost: 'github.com', githubToken: 'ghu_test', user: { id: 1, login: 't', name: null, avatar_url: '' } },
-  };
-  initProviderRepo(() => ({
-    recordUpstreamMetric: async () => {},
-    upstreams: {
-      getById: async () => ({ ...stub, state, configVersion: 1 }),
-      saveState: async (_id, mutate) => {
-        state = mutate(state, 1);
+  test('drains invalid successful JSON and returns an error without disclosing the response body', async () => {
+    let finished = false;
+    const response = new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (finished) throw new Error('Response body was pulled after completion');
+        finished = true;
+        controller.enqueue(new TextEncoder().encode('{"token":"private-token"'));
+        controller.close();
       },
-    },
-  }));
-  clearInProcessCopilotTokenCache();
+    }));
+    const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({ ok: true, value: response });
+    const result = await runExchange(fetcher);
+    expect(result).toMatchObject({ ok: false, error: { kind: 'invalid-response', http: { status: 200 }, message: 'Copilot token exchange returned invalid JSON' } });
+    expect(JSON.stringify(result)).not.toContain('private-token');
+    expect(response.body?.locked).toBe(false);
+    expect(finished).toBe(true);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+});
 
-  await withMockedFetch(
-    async request => {
-      const url = new URL(request.url);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        // A concurrent quota harvest lands mid-exchange, advancing the row.
-        exchanged = true;
-        state = {
-          knownModels: null,
-          copilotToken: null,
-          quotaSnapshot: { fetchedAt: 1, data: { observed_at: '2026-08-01T00:00:00.000Z', reset_at: null, quotas: {} } },
-        };
-        return jsonResponse({
-          token: 'tok-test',
-          expires_at: Math.floor(Date.now() / 1000) + 3600,
-          refresh_in: 1800,
-          endpoints: { api: TOKEN_BASE_URL },
-        });
-      }
-      return messageStop();
-    },
-    async () => {
-      await runAuthedPipeline(defaultAuth, directFetcher);
-    },
-  );
+test('exchanges a GitHub Enterprise credential on the tenant API and returns its Copilot endpoint', async () => {
+  const host = 'octocorp.ghe.com';
+  const baseUrl = 'https://api.business.githubcopilot.com';
+  const { credentials } = installRepo(host);
+  const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({ ok: true, value: tokenResponse('tok-ghe', baseUrl) });
 
-  assertEquals(exchanged, true);
-  const persisted = state as CopilotUpstreamState;
-  assertEquals(persisted.copilotToken?.token, 'tok-test');
-  // The sibling write that landed mid-exchange survives — the persist spreads
-  // the row as it stands now, not the snapshot taken before the round trip.
-  assertEquals(persisted.quotaSnapshot?.fetchedAt, 1);
+  await expect(credentials.getCopilotToken(upstreamId, host, githubToken, fetcher)).resolves.toMatchObject({
+    ok: true,
+    value: { baseUrl, token: 'tok-ghe' },
+  });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher.mock.calls[0][0]).toBe('https://api.octocorp.ghe.com/copilot_internal/v2/token');
+});
+
+test('hydrates a valid token from persisted state after clearing the local memo', async () => {
+  const { credentials } = installRepo();
+  const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({ ok: true, value: tokenResponse('tok-persisted') });
+
+  await credentials.getCopilotToken(upstreamId, githubHost, githubToken, fetcher);
+  credentials.clear();
+  await expect(credentials.getCopilotToken(upstreamId, githubHost, githubToken, fetcher)).resolves.toMatchObject({
+    ok: true,
+    value: { token: 'tok-persisted' },
+  });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+test('merges a token into the state written by a concurrent quota observation', async () => {
+  const { credentials, getState, setState } = installRepo();
+  const quotaSnapshot = { fetchedAt: 1, data: { observed_at: '2026-08-01T00:00:00.000Z', reset_at: null, quotas: {} } };
+  const fetcher: ReturnType<ProviderServices['fetcher']> = async () => {
+    setState({ ...getState(), quotaSnapshot });
+    return { ok: true, value: tokenResponse() };
+  };
+
+  await credentials.getCopilotToken(upstreamId, githubHost, githubToken, fetcher);
+  expect(getState().copilotToken?.token).toBe('tok-test');
+  expect(getState().quotaSnapshot).toEqual(quotaSnapshot);
+});
+
+test('does not replace the persisted token after the upstream configuration changes during exchange', async () => {
+  const { credentials, advanceConfig, getState } = installRepo();
+  const fetcher: ReturnType<ProviderServices['fetcher']> = async () => {
+    advanceConfig();
+    return { ok: true, value: tokenResponse() };
+  };
+  await expect(credentials.getCopilotToken(upstreamId, githubHost, githubToken, fetcher)).resolves.toMatchObject({ ok: true, value: { token: 'tok-test' } });
+  expect(getState().copilotToken).toBeNull();
 });

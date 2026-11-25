@@ -1,177 +1,163 @@
-import type { IntoMap, Pipeline, TargetMap } from './compose.ts';
+import type { Logger } from '@guiiai/logg';
+
+import type { Pipeline } from './compose.ts';
+import { parseKeys, parseThrough } from './declarations.ts';
+import type { KeyList, Keys, ParsedThrough, Return, Side, Through } from './declarations.ts';
 import type { Facts } from './facts.ts';
-import type { Deferred, DeferredHandle, ManagedStream } from './handles.ts';
-import type { RunHandle } from './run.ts';
-import type { CreateStreamOptions, WrapStreamOptions, WrapStreamsOptions } from './stream.ts';
+import type { DeferredController, ManagedStream, Result } from './values.ts';
 
-export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+export type FactKey<Space> = (keyof Space & string) | `${keyof Space & string}?`;
+type Unmarked<K> = K extends `${infer Key}?` ? Key : K;
+type RequiredKeys<K> = Exclude<K, `${string}?`>;
+type Without<K, Removed> = K extends string ? Unmarked<K> extends Removed ? never : K : never;
 
-export type StageLogger = Readonly<Record<LogLevel, (message: string, fields?: Facts) => void>>;
+export type FactShape<Space, K> = {
+  readonly [Key in RequiredKeys<K> & keyof Space]-?: Required<Space>[Key];
+} & {
+  readonly [Key in Exclude<Unmarked<K>, RequiredKeys<K>> & keyof Space]?: Required<Space>[Key];
+};
+
+type Handoff<Space, D extends Side> = FactShape<Space,
+  D['provides'][number] | Without<D['needs'][number], Unmarked<D['consumes'][number]>>
+> & { readonly [K in Unmarked<D['consumes'][number]>]?: never };
+
+type Next<Down, Up> = <Actual extends Down>(facts: Actual) => Promise<Up>;
 
 interface StreamMethods<Self> {
-  readonly createStream: <T>(options: CreateStreamOptions<T, Self>) => ManagedStream<T>;
-  readonly wrapStream: {
-    <In, Out>(inner: ManagedStream<In>, options: WrapStreamOptions<In, Out, Self>): ManagedStream<Out>;
-    <Ins extends Record<string, unknown>, Out>(
-      inners: { readonly [K in keyof Ins]: ManagedStream<Ins[K]> }, options: WrapStreamsOptions<Ins, Out, Self>,
-    ): ManagedStream<Out>;
-  };
+  readonly createStream: <T, E>(iterate: (scope: Self) => AsyncIterable<Result<T, E>>) => ManagedStream<T, E>;
+  readonly wrapStream: <T, E, U, F>(
+    source: ManagedStream<T, E>,
+    transform: (source: AsyncIterable<Result<T, E>>, scope: Self) => AsyncIterable<Result<U, F>>,
+  ) => ManagedStream<U, F>;
 }
 
-export interface Scope<S = {}> extends StreamMethods<Scope<S>> {
-  readonly runId: string;
-  readonly stageId: number;
-  readonly stageName: string;
+interface CommonScope<S> {
   readonly signal: AbortSignal;
-  readonly clock: () => number;
-  readonly log: StageLogger;
   readonly services: Readonly<S>;
-  readonly defer: <T>(name: string, work: Promise<T>) => Deferred<T>;
-  readonly deferred: <T>(name: string, owner: ManagedStream<unknown>) => DeferredHandle<T>;
-  readonly run: <I, O, S2>(pipeline: Pipeline<I, O, S2> & Pipeline<I, O, S>, facts: I) => RunHandle<O>;
+  readonly log: Logger;
+  readonly abort: (key: object) => void;
+  readonly run: <I, O>(pipeline: Pipeline<I, O, S>, facts: NoInfer<I>) => Promise<O>;
+  readonly deferred: <T>() => DeferredController<T>;
+  readonly defer: (work: Promise<unknown>) => void;
 }
 
-export interface StageScope<Down, Up, S = {}> extends Scope<S> {
+interface Scope<S> extends CommonScope<S>, StreamMethods<Scope<S>> {}
+
+interface ThroughScope<Down, Up, S> extends CommonScope<S>, StreamMethods<ThroughScope<Down, Up, S>> {
   readonly next: Next<Down, Up>;
-  readonly createStream: StreamMethods<StageScope<Down, Up, S>>['createStream'];
-  readonly wrapStream: StreamMethods<StageScope<Down, Up, S>>['wrapStream'];
 }
 
-export interface EndingScope<Targets extends TargetMap, S = {}> extends Scope<S> {
-  readonly into: IntoMap<Targets>;
-  readonly createStream: StreamMethods<EndingScope<Targets, S>>['createStream'];
-  readonly wrapStream: StreamMethods<EndingScope<Targets, S>>['wrapStream'];
+interface IntoScope<Calls, S> extends CommonScope<S>, StreamMethods<IntoScope<Calls, S>> {
+  readonly into: Calls;
 }
 
-export interface SideDecl {
-  readonly needs: readonly string[];
-  readonly consumes: readonly string[];
-  readonly provides: readonly string[];
-}
+type IntoDeclarations<K extends string> = Readonly<Record<string, Through<K>>>;
+type IntoCalls<Space, D extends IntoDeclarations<string>> = {
+  readonly [K in keyof D]: Next<Handoff<Space, D[K]['request']>, FactShape<Space, D[K]['response']['needs'][number]>>;
+};
 
-export interface ThroughDecl {
-  readonly request: SideDecl;
-  readonly response: SideDecl;
-}
+type ReturnFacts<Space, R> = R extends Return ? FactShape<Space, R['provides'][number]> : never;
+type ThroughAnswers<Space, D extends Through> = FactShape<Space, D['response']['needs'][number]>;
+type RequestNeeds<K extends string> = { readonly needs: KeyList<K> };
 
-export interface ReturnDecl {
-  readonly provides: readonly string[];
-}
+declare const stageServices: unique symbol;
 
-export interface ChildOptions {
-  readonly signal?: AbortSignal;
-}
-
-export type Next<Down, Up> = <Actual extends Down>(facts: Actual, options?: ChildOptions) => Promise<Up>;
-
-type Execute<Rq, Down, Up, Rs, S> = (
-  facts: Rq, scope: StageScope<Down, Up, S>,
-) => Promise<Rs>;
-
-interface ThroughOptions<Rq, Down, Up, Rs, S> {
+export interface Stage<in S> {
   readonly name: string;
-  readonly through: ThroughDecl;
-  readonly return?: ReturnDecl;
-  readonly execute: Execute<Rq, Down, Up, Rs, S>;
+  readonly [stageServices]: (services: S) => void;
 }
 
-interface ReturnOptions<Rq, Rs, S> {
+interface DefineStage<Space, S> {
+  <const D extends Through<FactKey<Space>>, const R extends Return<FactKey<Space>> | undefined = undefined>(options: {
+    readonly name: string;
+    readonly through: D;
+    readonly return?: R;
+    readonly execute: (
+      facts: FactShape<Space, D['request']['needs'][number]>,
+      scope: ThroughScope<Handoff<Space, D['request']>, ThroughAnswers<Space, D>, S>,
+    ) => Promise<Handoff<Space, D['response']> | ReturnFacts<Space, R>>;
+  }): Stage<S>;
+  <
+    const N extends RequestNeeds<FactKey<Space>>,
+    const D extends IntoDeclarations<FactKey<Space>>,
+    const R extends Return<FactKey<Space>> | undefined = undefined,
+  >(options: {
+    readonly name: string;
+    readonly request: N;
+    readonly into: D;
+    readonly return?: R;
+    readonly execute: (
+      facts: FactShape<Space, N['needs'][number]>,
+      scope: IntoScope<IntoCalls<Space, D>, S>,
+    ) => Promise<{ [K in keyof D]: Handoff<Space, D[K]['response']> }[keyof D] | ReturnFacts<Space, R>>;
+  }): Stage<S>;
+  <const N extends RequestNeeds<FactKey<Space>>, const R extends Return<FactKey<Space>>>(options: {
+    readonly name: string;
+    readonly request: N;
+    readonly return: R;
+    readonly execute: (facts: FactShape<Space, N['needs'][number]>, scope: Scope<S>) => Promise<ReturnFacts<Space, R>>;
+  }): Stage<S>;
+}
+
+export interface StageDefinition {
   readonly name: string;
-  readonly through?: undefined;
-  readonly return: ReturnDecl;
-  readonly execute: (facts: Rq, scope: Scope<S>) => Promise<Rs>;
+  readonly requestNeeds: Keys;
+  readonly through?: ParsedThrough;
+  readonly into?: ReadonlyMap<string, ParsedThrough>;
+  readonly answer?: Keys;
+  readonly execute: (facts: Facts, scope: never) => Promise<Facts>;
 }
 
-interface ThroughStage<S> {
-  readonly kind: 'stage';
+const definitions = new WeakMap<object, StageDefinition>();
+
+export const definitionOf = (stage: Stage<never>): StageDefinition => {
+  const definition = definitions.get(stage);
+  if (!definition) throw new TypeError(`Expected a defined stage "${stage.name}"`);
+  return definition;
+};
+
+interface StageOptions {
   readonly name: string;
-  readonly through: ThroughDecl;
-  readonly return?: ReturnDecl;
-  readonly execute: Execute<Facts, Facts, Facts, Facts, S>;
+  readonly request?: RequestNeeds<string>;
+  readonly through?: Through;
+  readonly into?: IntoDeclarations<string>;
+  readonly return?: Return;
+  readonly execute: StageDefinition['execute'];
 }
 
-interface ReturnStage<S> {
-  readonly kind: 'stage';
-  readonly name: string;
-  readonly through?: undefined;
-  readonly return: ReturnDecl;
-  readonly execute: (facts: Facts, scope: Scope<S>) => Promise<Facts>;
-}
-
-export type Stage<S = {}> = ThroughStage<S> | ReturnStage<S>;
-
-const freezeSide = (side: SideDecl): SideDecl => Object.freeze({
-  needs: Object.freeze([...side.needs]),
-  consumes: Object.freeze([...side.consumes]),
-  provides: Object.freeze([...side.provides]),
-});
-
-export function defineStage<Rq, Down, Up, Rs, S = {}>(options: ThroughOptions<Rq, Down, Up, Rs, S>): ThroughStage<S>;
-export function defineStage<Rq, Rs, S = {}>(options: ReturnOptions<Rq, Rs, S>): ReturnStage<S>;
-export function defineStage(
-  options: ThroughOptions<any, any, any, any, any> | ReturnOptions<any, any, any>,
-): Stage<any> {
-  const { name, through, return: answer } = options;
-  if (through) {
-    return Object.freeze({
-      kind: 'stage', name,
-      through: Object.freeze({ request: freezeSide(through.request), response: freezeSide(through.response) }),
-      ...(answer ? { return: Object.freeze({ provides: Object.freeze([...answer.provides]) }) } : {}),
-      execute: options.execute,
-    });
+export const defineStageFor = <Space, S>(): DefineStage<Space, S> => ((options: StageOptions) => {
+  const { name, execute } = options;
+  const through = options.through && parseThrough(options.through, name);
+  const into = options.into && new Map(Object.entries(options.into)
+    .map(([target, declaration]) => [target, parseThrough(declaration, `${name} into "${target}"`)]));
+  const answer = options.return && parseKeys(options.return.provides, `${name} return provides`);
+  if ((!through && !into && !answer) || (through && into) || into?.size === 0) {
+    throw new TypeError(`Stage "${name}" has an invalid continuation or return declaration`);
   }
-  if (!answer) throw new TypeError(`Stage "${name}" needs a through or return declaration`);
-  return Object.freeze({ kind: 'stage', name, return: Object.freeze({ provides: Object.freeze([...answer.provides]) }), execute: options.execute });
-}
+  const requestNeeds = through?.request.needs ?? parseKeys(options.request!.needs, `${name} request needs`);
+  const stage = Object.freeze({ name }) as Stage<S>;
+  definitions.set(stage, {
+    name,
+    execute,
+    requestNeeds,
+    ...(through && { through }),
+    ...(into && { into }),
+    ...(answer && { answer }),
+  });
+  return stage;
+}) as DefineStage<Space, S>;
 
-type TransformSide<In, Out> = (facts: In) => Out | Promise<Out>;
-
+type TransformSide<I, O> = (facts: I) => O | Promise<O>;
 type TransformSides<Rq, Down, Up, Rs> = (
   [Rq] extends [Down] ? { readonly request?: TransformSide<Rq, Down> } : { readonly request: TransformSide<Rq, Down> }
 ) & (
   [Up] extends [Rs] ? { readonly response?: TransformSide<Up, Rs> } : { readonly response: TransformSide<Up, Rs> }
 );
 
-export const transform = <Rq, Down, Up, Rs, S = {}>(
+export const transform = <Rq, Down, Up, Rs, S>(
   open: (scope: Scope<S>) => TransformSides<Rq, Down, Up, Rs>,
-): Execute<Rq, Down, Up, Rs, S> => async (facts, scope) => {
-  const { request, response } = open(scope);
+): ((facts: Rq, scope: ThroughScope<Down, Up, S>) => Promise<Rs>) => async (facts, scope) => {
+  const { request, response } = open(scope as Scope<S>);
   const back = await scope.next(request ? await request(facts) : facts as Rq & Down);
   return response ? await response(back) : back as Up & Rs;
-};
-
-declare const endingTargets: unique symbol;
-type IntoDeclarations<T> = { readonly [K in keyof T]: ThroughDecl };
-
-export interface Ending<T extends TargetMap = {}, S = {}> {
-  readonly kind: 'ending';
-  readonly name: string;
-  readonly request: { readonly needs: readonly string[] };
-  readonly into?: IntoDeclarations<T>;
-  readonly return?: ReturnDecl;
-  readonly execute: (facts: Facts, scope: EndingScope<T, S>) => Promise<Facts>;
-  readonly [endingTargets]?: (targets: T) => T;
-}
-
-type EndingOptions<T extends TargetMap> = keyof T extends never
-  ? { readonly into?: undefined; readonly return: ReturnDecl }
-  : { readonly into: IntoDeclarations<T>; readonly return?: ReturnDecl };
-
-export const defineEnding = <Rq, Rs, Targets extends TargetMap = {}, S = {}>(options: {
-  readonly name: string;
-  readonly request: { readonly needs: readonly string[] };
-  readonly execute: (facts: Rq, scope: EndingScope<Targets, S>) => Promise<Rs>;
-} & EndingOptions<Targets>): Ending<Targets, S> => {
-  const { name, request, into, return: answer, execute } = options;
-  if (!into && !answer) throw new TypeError(`Ending "${name}" needs an into or return declaration`);
-  const declarations = into && Object.freeze(Object.fromEntries(Object.entries<ThroughDecl>(into).map(([key, declaration]) => [key, Object.freeze({
-    request: freezeSide(declaration.request), response: freezeSide(declaration.response),
-  })]))) as IntoDeclarations<Targets> | undefined;
-  return Object.freeze({
-    kind: 'ending', name,
-    request: Object.freeze({ needs: Object.freeze([...request.needs]) }),
-    ...(declarations ? { into: declarations } : {}),
-    ...(answer ? { return: Object.freeze({ provides: Object.freeze([...answer.provides]) }) } : {}),
-    execute: (facts: Facts, scope: EndingScope<Targets, S>) => execute(facts as Facts & Rq, scope) as Promise<Rs & Facts>,
-  });
 };

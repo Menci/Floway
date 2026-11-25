@@ -21,9 +21,10 @@
 // consumer is deliberate public API, not dead surface.
 
 export type { DuplexStream, Fetcher, FetchInit, HttpContentDecoders, HttpHeaderLines, HttpRequest, RawHttpResponse, ReplayableBody } from './types.ts';
-export type { HeaderEntry, HttpRequestBody, HttpRequestFacts, HttpResponseBodyChunk, HttpResponseFacts, HttpUrl, TransportFailure } from './facts.ts';
-export { httpUrl, isTransportFailure, wrapSensitiveHeaderEntries } from './facts.ts';
-export { isReplayableBody } from './request-body.ts';
+export type { HeaderEntry, HttpBody, HttpHeaders, HttpRequestFact, HttpResponseFact, HttpStreamError } from './facts.ts';
+export { isHttpBodyStream, readHttpBody, readHttpResponseBody, readHttpResponseText } from './fact-body.ts';
+export { appendHeader, deleteHeader, filterHeaders, getHeader, getHeaders, hasHeader, materializeHeaders, responseHeaderEntries, setHeader } from './headers.ts';
+export { isReplayableBody, toRequestInit } from './request-body.ts';
 
 export { fetchOnStream } from './fetch-on-stream.ts';
 export { parseHttpResponse, toWebResponse } from './parser.ts';
@@ -39,6 +40,5 @@ export { signalAbortReason } from './abort.ts';
 
 export { HttpProtocolError } from './errors.ts';
 export type { HttpProtocolErrorCode } from './errors.ts';
-export { isUpstreamTransportError, UPSTREAM_TRANSPORT_ERROR, UpstreamTransportError } from './transport-error.ts';
 
 export { STATUS_LINE } from './grammar.ts';

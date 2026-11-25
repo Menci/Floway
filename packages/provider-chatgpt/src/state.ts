@@ -3,6 +3,7 @@
 // and replays the mutator whenever a concurrent writer wins.
 
 import { assertAllowedObjectKeys, assertStringOrNull, isUnsafeObjectKey } from './auth/guards.ts';
+import { getProviderRepo } from '@floway-dev/provider';
 
 export type ChatGPTAccountCredentialHealth = 'active' | 'session_terminated' | 'refresh_failed';
 
@@ -74,7 +75,7 @@ export interface ChatGPTAccountCredential {
   state: ChatGPTAccountCredentialHealth;
   state_message?: string;
   // ISO 8601, written on every state transition (initial import, rotation,
-  // terminal-state flip). Credential mutations
+  // terminal-state flip). The mutation paths in routes.ts and provider.ts
   // always set it together with `state`, so it's required on the wire.
   state_updated_at: string;
   // Stable per-account installation id, surfaced to the ChatGPT upstream as
@@ -255,4 +256,79 @@ export const readChatGPTUpstreamState = (raw: unknown): ChatGPTUpstreamState => 
       quotaSnapshot: account.quotaSnapshot ?? null,
     })),
   };
+};
+
+// The operator refresh handler and the ChatGPT service share state writes.
+// Operator refresh treats a removed account as a no-op. The service passes
+// onMissing: 'throw' because a missing credential is invalid after routing.
+
+// Shared state-write scaffold: stamps state_updated_at on every successful
+// account patch and no-ops on a missing account, so the transitions below
+// can't silently drop the write timestamp or address a state slot they can't
+// find. Pass { onMissing: 'throw' } to fail loudly on a missing account.
+const updateChatGPTAccountState = async (
+  upstreamId: string,
+  accountId: string | null,
+  stamp: string,
+  patch: (account: ChatGPTAccountCredential) => ChatGPTAccountCredential,
+  options?: { onMissing: 'noop' | 'throw' },
+): Promise<void> => {
+  await getProviderRepo().upstreams.saveState(upstreamId, current => {
+    const state = readChatGPTUpstreamState(current);
+    const idx = findChatGPTAccountIndex(state, accountId);
+    if (idx < 0) {
+      if (options?.onMissing === 'throw') {
+        throw new TypeError(`ChatGPT upstream ${upstreamId} state has no credential for account ${accountId}`);
+      }
+      return current;
+    }
+    return replaceChatGPTAccount(state, idx, account => ({ ...patch(account), state_updated_at: stamp }));
+  });
+};
+
+export const persistChatGPTRefreshTokenRotation = async (
+  upstreamId: string,
+  accountId: string | null,
+  newRefreshToken: string,
+  options?: { onMissing: 'noop' | 'throw' },
+): Promise<void> => {
+  // OpenAI rotates the refresh_token on every /oauth/token call. Stamped
+  // before the write so a replay against a winning sibling produces the same
+  // document rather than a later timestamp.
+  const rotatedAt = new Date().toISOString();
+  await updateChatGPTAccountState(upstreamId, accountId, rotatedAt, account => ({
+    ...account,
+    refresh_token: newRefreshToken,
+  }), options);
+};
+
+export const persistChatGPTRefreshFailure = async (
+  upstreamId: string,
+  accountId: string | null,
+  message: string,
+): Promise<void> => {
+  return await persistChatGPTTerminalState(upstreamId, accountId, 'refresh_failed', message);
+};
+
+export const persistChatGPTTerminalState = async (
+  upstreamId: string,
+  accountId: string | null,
+  state: 'session_terminated' | 'refresh_failed',
+  message: string,
+  options?: { onMissing: 'noop' | 'throw' },
+): Promise<void> => {
+  // Stamped before the write so a replay against a winning sibling produces
+  // the same document rather than a later timestamp.
+  const flippedAt = new Date().toISOString();
+  await updateChatGPTAccountState(upstreamId, accountId, flippedAt, account => {
+    // Clear any cached access token on the terminal flip — once the
+    // credential is dead the cached token is dead too, and leaving it would
+    // confuse the dashboard's status panel.
+    return {
+      ...account,
+      state,
+      state_message: message,
+      accessToken: null,
+    };
+  }, options);
 };

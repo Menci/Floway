@@ -1,13 +1,9 @@
 import { describe, expect, test, vi } from 'vitest';
 
-import { enumerateModelCandidates, testGatewayServices } from './request-directory.ts';
-import type { HttpOutput } from '../../../src/data-plane/pipeline/edge-http.ts';
-import type { RenderFacts } from '../../../src/data-plane/pipeline/render.ts';
-import { createResolveCandidates, type ModelRequest } from '../../../src/data-plane/pipeline/resolve-candidates.ts';
-import type { GatewayServices } from '../../../src/data-plane/pipeline/services.ts';
+import { findCatalogCandidates, type FindCandidatesInput } from '../../../src/data-plane/providers/resolution.ts';
+import { createModelsRefreshScheduler } from '../../../src/execution/models-refresh.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
 import { buildCustomUpstreamRecord, setupAppTest, testAdminUser, warmModelsForTest } from '../../test-utils/app.ts';
-import { compose, defineEnding, run } from '@floway-dev/pipeline';
 import { assertEquals, jsonResponse, withMockedFetch as withMockedFetchRaw } from '@floway-dev/test-utils';
 
 const withMockedFetch = <T>(
@@ -18,48 +14,38 @@ const withMockedFetch = <T>(
   return await fn();
 });
 
-test('directory ports reject access before candidate resolution loads the snapshot', () => {
-  const services = testGatewayServices('TEST');
-  expect(() => services.fetcher('up_custom')).toThrow('Gateway provider directory was used before candidate resolution loaded it');
+const testScheduler = (promise: Promise<unknown>): void => {
+  promise.catch(err => console.error('[background]', err));
+};
+const scheduleRefresh = createModelsRefreshScheduler('TEST', testScheduler);
+const findCandidates = async (
+  repo: Awaited<ReturnType<typeof setupAppTest>>['repo'],
+  input: Pick<FindCandidatesInput, 'model' | 'randomizeUpstreams'> & Partial<Pick<FindCandidatesInput, 'scheduleRefresh'>>,
+) => await findCatalogCandidates(await repo.upstreams.list(), {
+  subject: testAdminUser, upstreamIds: null, kind: 'chat', scheduleRefresh, ...input,
 });
-test('a cold candidate read defers refresh without waiting for upstream I/O', async () => {
+
+test('a cold candidate read schedules refresh without waiting for upstream I/O', async () => {
   const { repo } = await setupAppTest();
   await repo.upstreams.deleteAll();
   await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord());
+  const background: Promise<unknown>[] = [];
   let releaseFetch: ((response: Response) => void) | undefined;
   const fetch = vi.fn(() => new Promise<Response>(resolve => { releaseFetch = resolve; }));
 
   await withMockedFetchRaw(
     fetch,
     async () => {
-      const pipeline = compose<ModelRequest & HttpOutput & RenderFacts, GatewayServices>()('test.resolve-cold', {
-        entry: ['request.auth.apiKeyId', 'request.auth.user', 'request.route.upstreamIds', 'request.route.randomizeUpstreams', 'request.route.runtimeLocation', 'request.model'] as const,
-        exit: ['response.http', 'response.render'] as const,
-        stages: [createResolveCandidates({
-          kind: 'chat',
-          sourceApi: '/v1/chat/completions',
-          select: candidates => candidates,
-        })],
-        ending: defineEnding<ModelRequest, HttpOutput & RenderFacts>({
-          name: 'unreachable',
-          request: { needs: [] },
-          return: { provides: ['response.http', 'response.render'] },
-          execute: async () => { throw new Error('expected 404 before ending'); },
-        }),
+      const result = await findCandidates(repo, {
+        randomizeUpstreams: false,
+        model: 'eventual-model',
+        scheduleRefresh: createModelsRefreshScheduler('TEST', promise => { background.push(promise); }),
       });
-      const handle = run(pipeline, {
-        'request.auth.apiKeyId': 'key-directory',
-        'request.auth.user': { id: testAdminUser.id, isAdmin: testAdminUser.isAdmin },
-        'request.route.upstreamIds': null,
-        'request.route.randomizeUpstreams': false,
-        'request.route.runtimeLocation': 'TEST',
-        'request.model': 'eventual-model',
-      }, { services: testGatewayServices('TEST'), finalizationTimeoutMs: 5_000 });
-      const response = await handle.result;
-      expect(response['response.http'].status).toBe(404);
+      expect(result.candidates).toEqual([]);
+      expect(background).toHaveLength(1);
       await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
       releaseFetch!(jsonResponse({ object: 'list', data: [{ id: 'eventual-model' }] }));
-      expect(await handle.done).toEqual({ ok: true });
+      await Promise.all(background);
     },
   );
 
@@ -70,27 +56,17 @@ test('a cold candidate read defers refresh without waiting for upstream I/O', as
   });
 });
 
-test('a failed modelsRefresh settles with an error receipt instead of rejecting enumeration', async () => {
+test('scheduler registration failures propagate rather than looking like an upstream model-list failure', async () => {
   const { repo } = await setupAppTest();
   await repo.upstreams.deleteAll();
   await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
-    config: { baseUrl: 'https://custom.example.com', apiKey: 'sk-x', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [] },
+    config: { baseUrl: 'https://custom.example.com', apiKey: '', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [], modelsFetch: { enabled: false, authStyle: 'bearer' }, models: [] },
   }));
-  const services = testGatewayServices('TEST');
-  const result = await services.providers.enumerate({
-    'request.auth.apiKeyId': 'key-directory',
-    'request.auth.user': { id: testAdminUser.id, isAdmin: testAdminUser.isAdmin },
-    'request.route.upstreamIds': null,
-    'request.route.randomizeUpstreams': false,
-    'request.route.runtimeLocation': 'TEST',
-  }, 'model', 'chat');
-  expect(result.staleRefreshes).toHaveLength(1);
-  await withMockedFetchRaw(() => Promise.reject(new Error('network down')), async () => {
-    expect(await services.modelsRefresh(result.staleRefreshes[0]!)).toMatchObject({
-      refreshed: false,
-      error: { message: 'Provider model listing failed', cause: { message: 'network down' } },
-    });
-  });
+  await expect(findCandidates(repo, {
+    model: 'model',
+    randomizeUpstreams: false,
+    scheduleRefresh: () => { throw new Error('scheduler unavailable'); },
+  })).rejects.toThrow('scheduler unavailable');
 });
 
 test('randomizes upstream candidate groups without splitting or reordering a group', async () => {
@@ -117,15 +93,12 @@ test('randomizes upstream candidate groups without splitting or reordering a gro
     async () => {
       const random = vi.spyOn(Math, 'random').mockReturnValue(0);
       try {
-        const resolved = await enumerateModelCandidates({
-          upstreamIds: null,
+        const resolved = await findCandidates(repo, {
           randomizeUpstreams: true,
           model: 'or/gpt-4o',
-          kind: 'chat',
-          runtimeLocation: 'TEST',
         });
         assertEquals(
-          resolved.candidates.map(candidate => `${candidate.modelId}@${candidate.upstreamId}`),
+          resolved.candidates.map(candidate => `${candidate.model.id}@${candidate.upstream.id}`),
           ['or/gpt-4o@up_b', 'gpt-4o@up_b', 'or/gpt-4o@up_a', 'gpt-4o@up_a'],
         );
         expect(random).toHaveBeenCalledOnce();
@@ -139,7 +112,7 @@ test('randomizes upstream candidate groups without splitting or reordering a gro
 // A persisted refresh error must not hide healthy siblings. The broken
 // upstream's display name flows back via `failedUpstreams` while its empty
 // or last-known-good snapshot stays independent of the current request.
-test('provider directory: healthy upstream still resolves alongside a rejecting one, with failedUpstreams reported', async () => {
+test('a healthy upstream still resolves alongside a rejecting one, with failedUpstreams reported', async () => {
   const { repo } = await setupAppTest();
   await repo.upstreams.deleteAll();
 
@@ -168,16 +141,16 @@ test('provider directory: healthy upstream still resolves alongside a rejecting 
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const resolvedExisting = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'ok-model', kind: 'chat', runtimeLocation: 'TEST' });
-      assertEquals(resolvedExisting.candidates.map(m => m.upstreamId), ['up_ok']);
-      assertEquals(resolvedExisting.candidates[0]?.modelId, 'ok-model');
+      const resolvedExisting = await findCandidates(repo, { randomizeUpstreams: false, model: 'ok-model' });
+      assertEquals(resolvedExisting.candidates.map(m => m.upstream.id), ['up_ok']);
+      assertEquals(resolvedExisting.candidates[0]?.model.id, 'ok-model');
       assertEquals(resolvedExisting.failedUpstreams, ['Broken upstream']);
 
       // A model nobody currently knows about must NOT rethrow the broken
       // upstream's catalog error — the caller's failure renderer is the right
       // place to surface that, parenthetically, alongside the model-missing
       // body.
-      const resolvedMissing = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'unknown-model', kind: 'chat', runtimeLocation: 'TEST' });
+      const resolvedMissing = await findCandidates(repo, { randomizeUpstreams: false, model: 'unknown-model' });
       assertEquals(resolvedMissing.candidates.length, 0);
       assertEquals(resolvedMissing.failedUpstreams, ['Broken upstream']);
     },
@@ -189,7 +162,7 @@ test('provider directory: healthy upstream still resolves alongside a rejecting 
 // order, and dedups by (model, upstream, rules). Two targets pointing at
 // the same real model with the same rules collapse; the same pair with
 // distinct rules stays as two candidates so both can be attempted.
-describe('provider directory alias walk (flat + dedup)', () => {
+describe('findCatalogCandidates alias targets', () => {
   const aliasCommon = {
     displayName: null,
     visibleInModelsList: true,
@@ -239,11 +212,11 @@ describe('provider directory alias walk (flat + dedup)', () => {
     await withMockedFetch(
       buildCatalogFetch({ up_a: ['gpt-5'], up_b: ['claude'] }),
       async () => {
-        const resolved = await enumerateModelCandidates({
-          upstreamIds: null, randomizeUpstreams: false, model: 'interleaved-duplicates', kind: 'chat', runtimeLocation: 'TEST',
+        const resolved = await findCandidates(repo, {
+          randomizeUpstreams: false, model: 'interleaved-duplicates',
         });
         expect(resolved.candidates.map(candidate => ({
-          binding: `${candidate.modelId}@${candidate.upstreamId}`,
+          binding: `${candidate.model.id}@${candidate.upstream.id}`,
           effort: candidate.rules?.reasoning?.effort,
         }))).toEqual([
           { binding: 'gpt-5@up_a', effort: 'low' },

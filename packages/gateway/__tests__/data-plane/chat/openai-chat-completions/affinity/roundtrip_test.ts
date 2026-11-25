@@ -1,29 +1,14 @@
 import { expect, test } from 'vitest';
 
-import { decodeOpenAIChatCompletionsAffinity, evaluateOpenAIChatCompletionsAffinity } from '../../../../../src/data-plane/chat/openai-chat-completions/affinity/analysis.ts';
 import { wrapOpenAIChatCompletionsAffinityEgress } from '../../../../../src/data-plane/chat/openai-chat-completions/affinity/egress.ts';
-import { AffinityCodec, type AffinityIdentity } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
+import { analyzeOpenAIChatCompletionsAffinity } from '../../../../../src/data-plane/chat/openai-chat-completions/affinity/ingress.ts';
+import { affinityIdentityForCandidate } from '../../../../../src/data-plane/chat/shared/affinity/context.ts';
+import { AffinityCodec } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
+import { acceptedAffinityEvaluation, affinityTestCandidate } from '../../shared/affinity/helpers.ts';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import { type OpenAIChatCompletionsAssistantDeltaEx, type OpenAIChatCompletionsAssistantMessageEx, reassembleOpenAIChatCompletionsEvents, type OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import type { ModelCandidate } from '@floway-dev/provider';
-import { stubModelCandidate } from '@floway-dev/test-utils';
 
 const codec = new AffinityCodec('22'.repeat(32));
-
-const candidate = (upstream: string): ModelCandidate => {
-  const base = stubModelCandidate();
-  return stubModelCandidate({
-    provider: { ...base.provider, upstreamId: upstream },
-    model: { id: 'model' },
-  });
-};
-
-const targetFor = (value: ModelCandidate): AffinityIdentity => ({
-  upstreamId: value.provider.upstreamId,
-  modelId: value.model.id,
-  ...(value.rules !== undefined ? { rules: value.rules } : {}),
-  opaqueBlobCompatibilityIdentity: { upstreamId: value.provider.upstreamId, key: value.model.id },
-});
 
 const chunk = (choices: Array<Omit<OpenAIChatCompletionsStreamEvent['choices'][number], 'delta'> & { delta: OpenAIChatCompletionsAssistantDeltaEx }>): OpenAIChatCompletionsStreamEvent => ({
   id: 'chatcmpl_1',
@@ -47,8 +32,8 @@ const assistantMessage = async (source: AsyncIterable<ProtocolFrame<OpenAIChatCo
 };
 
 test('a carrier a real codec emits on reasoning_opaque decodes on the next turn', async () => {
-  const candidateA = candidate('upstream-a');
-  const candidateB = candidate('upstream-b');
+  const candidateA = affinityTestCandidate('upstream-a');
+  const candidateB = affinityTestCandidate('upstream-b');
   const message = await assistantMessage(wrapOpenAIChatCompletionsAffinityEgress(frames([
     eventFrame(chunk([{
 
@@ -57,26 +42,25 @@ test('a carrier a real codec emits on reasoning_opaque decodes on the next turn'
       finish_reason: 'stop',
     }])),
     doneFrame(),
-  ]), { codec, affinity: targetFor(candidateA) }));
+  ]), { codec, affinity: affinityIdentityForCandidate(candidateA) }));
 
-  const payload = { model: 'model', messages: [message] };
-  const prepared = await decodeOpenAIChatCompletionsAffinity(payload, codec);
+  const prepared = await analyzeOpenAIChatCompletionsAffinity({ model: 'model', messages: [message] }, codec);
 
-  const projectionA = evaluateOpenAIChatCompletionsAffinity(prepared, candidateA, payload);
-  const projectionB = evaluateOpenAIChatCompletionsAffinity(prepared, candidateB, payload);
+  const projectionA = acceptedAffinityEvaluation(prepared, candidateA);
+  const projectionB = acceptedAffinityEvaluation(prepared, candidateB);
   expect(projectionA.degrades).toBe(false);
   expect(projectionB.degrades).toBe(true);
-  expect(projectionA.payload.messages[0]).toMatchObject({
+  expect(projectionA.materialize().messages[0]).toMatchObject({
     content: 'answer',
     reasoning_text: 'visible reasoning',
     reasoning_opaque: 'upstream-opaque',
   });
-  expect(projectionB.payload.messages[0]).toEqual({ role: 'assistant', content: 'answer', refusal: null });
+  expect(projectionB.materialize().messages[0]).toEqual({ role: 'assistant', content: 'answer', refusal: null });
 });
 
 test('encrypted reasoning detail data follows affinity without changing the opaque state machine', async () => {
-  const candidateA = candidate('upstream-a');
-  const candidateB = candidate('upstream-b');
+  const candidateA = affinityTestCandidate('upstream-a');
+  const candidateB = affinityTestCandidate('upstream-b');
   const message = await assistantMessage(wrapOpenAIChatCompletionsAffinityEgress(frames([
     eventFrame(chunk([{
       index: 0,
@@ -90,30 +74,29 @@ test('encrypted reasoning detail data follows affinity without changing the opaq
       finish_reason: 'stop',
     }])),
     doneFrame(),
-  ]), { codec, affinity: targetFor(candidateA) }));
+  ]), { codec, affinity: affinityIdentityForCandidate(candidateA) }));
 
-  const payload = { model: 'model', messages: [message] };
-  const prepared = await decodeOpenAIChatCompletionsAffinity(payload, codec);
-  const projectionA = evaluateOpenAIChatCompletionsAffinity(prepared, candidateA, payload);
-  const projectionB = evaluateOpenAIChatCompletionsAffinity(prepared, candidateB, payload);
+  const prepared = await analyzeOpenAIChatCompletionsAffinity({ model: 'model', messages: [message] }, codec);
+  const projectionA = acceptedAffinityEvaluation(prepared, candidateA);
+  const projectionB = acceptedAffinityEvaluation(prepared, candidateB);
 
   expect(projectionA.degrades).toBe(false);
-  expect(projectionA.payload.messages[0]).toMatchObject({
+  expect(projectionA.materialize().messages[0]).toMatchObject({
     reasoning_details: [
       { type: 'reasoning.summary', summary: 'visible' },
       { type: 'reasoning.encrypted', data: 'upstream-encrypted', vendor: 'kept' },
     ],
   });
   expect(projectionB.degrades).toBe(true);
-  expect(projectionB.payload.messages[0]).toEqual({ role: 'assistant', content: 'answer', refusal: null });
+  expect(projectionB.materialize().messages[0]).toEqual({ role: 'assistant', content: 'answer', refusal: null });
   // Egress minted a synthetic reasoning_opaque carrier; ingress removes it for every candidate.
-  expect(projectionA.payload.messages[0]).not.toHaveProperty('reasoning_opaque');
+  expect(projectionA.materialize().messages[0]).not.toHaveProperty('reasoning_opaque');
 });
 
 test('strips reasoning extensions from a turn with only a routing carrier', async () => {
-  const candidateA = candidate('upstream-a');
-  const candidateB = candidate('upstream-b');
-  const carrier = await codec.wrap(undefined, targetFor(candidateA), 'openai-chat-completions.reasoning_opaque');
+  const candidateA = affinityTestCandidate('upstream-a');
+  const candidateB = affinityTestCandidate('upstream-b');
+  const carrier = await codec.wrap(undefined, affinityIdentityForCandidate(candidateA), 'openai-chat-completions.reasoning_opaque');
   const message = {
     role: 'assistant' as const,
     content: 'answer',
@@ -131,17 +114,15 @@ test('strips reasoning extensions from a turn with only a routing carrier', asyn
     { ...message, ...reasoning, reasoning_opaque: carrier },
     { ...message, reasoning_opaque: carrier },
   ];
-  const payload = { model: 'model', messages };
-  const prepared = await decodeOpenAIChatCompletionsAffinity(payload, codec);
+  const prepared = await analyzeOpenAIChatCompletionsAffinity({ model: 'model', messages }, codec);
 
-  const compatible = evaluateOpenAIChatCompletionsAffinity(prepared, candidateA, payload);
-  const incompatible = evaluateOpenAIChatCompletionsAffinity(prepared, candidateB, payload);
+  const compatible = acceptedAffinityEvaluation(prepared, candidateA);
+  const incompatible = acceptedAffinityEvaluation(prepared, candidateB);
   expect(compatible.degrades).toBe(false);
-  expect(compatible.payload.messages).toEqual([{ ...message, ...reasoning }, message]);
+  expect(compatible.materialize().messages).toEqual([{ ...message, ...reasoning }, message]);
   expect(incompatible.degrades).toBe(true);
-  expect(incompatible.payload.messages).toEqual([message, message]);
+  expect(incompatible.materialize().messages).toEqual([message, message]);
 
-  const ordinaryPayload = { ...payload, messages: messages.slice(1) };
-  const ordinaryOnly = await decodeOpenAIChatCompletionsAffinity(ordinaryPayload, codec);
-  expect(evaluateOpenAIChatCompletionsAffinity(ordinaryOnly, candidateB, ordinaryPayload).degrades).toBe(false);
+  const ordinaryOnly = await analyzeOpenAIChatCompletionsAffinity({ model: 'model', messages: messages.slice(1) }, codec);
+  expect(acceptedAffinityEvaluation(ordinaryOnly, candidateB).degrades).toBe(false);
 });

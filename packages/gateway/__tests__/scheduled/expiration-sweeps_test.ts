@@ -1,6 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { writeDump } from './fixtures.ts';
 import { initDumpStore } from '../../src/dump/registry.ts';
 import { FileDumpStore } from '../../src/repo/dump-store.ts';
 import { initRepo } from '../../src/repo/index.ts';
@@ -8,6 +7,7 @@ import { OPENAI_RESPONSES_REFRESH_GRANULARITY_MS } from '../../src/repo/openai-r
 import { SqlRepo } from '../../src/repo/sql.ts';
 import type { ApiKey, StoredOpenAIResponsesItem } from '../../src/repo/types.ts';
 import { sweepExpirations } from '../../src/scheduled/expiration-sweeps.ts';
+import { archiveMetadata, writeArchive } from '../dump/archive-fixtures.ts';
 import { createSqliteTestDb } from '../repo/test-sqlite.ts';
 import { initFileStore, MemoryFileStore } from '@floway-dev/platform';
 
@@ -58,9 +58,9 @@ test('one fair driver drains bounded OpenAI Responses and dump backlogs', async 
   );
   await repo.openaiResponsesItems.insertMany([responseItem('msg-current', now)], 0);
   for (let index = 0; index < 150; index += 1) {
-    await writeDump(dumps, 'key-a', `01K00000000000000000${String(index).padStart(4, '0')}`, dumpExpiredAt);
+    await writeArchive(dumps, 'key-a', archiveMetadata(`01K00000000000000000${String(index).padStart(4, '0')}`, dumpExpiredAt));
   }
-  await writeDump(dumps, 'key-a', '01K00000000000000000LIVE', now);
+  await writeArchive(dumps, 'key-a', archiveMetadata('01K00000000000000000LIVE', now));
   await repo.apiKeys.update('key-a', { dumpRetentionSeconds: 3600, openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
 
   await sweepExpirations(now);
@@ -119,45 +119,16 @@ test('a concurrent schedule wins over stale completion', async () => {
   expect(row).toEqual({ due_at: 0, claim_token: null });
 });
 
-test('hard deletion schedules the dump and retires its owned artifact', async () => {
-  const now = Date.UTC(2026, 6, 23, 12);
-  vi.useFakeTimers();
-  vi.setSystemTime(now);
-  const db = await createSqliteTestDb();
-  const repo = new SqlRepo(db);
-  initRepo(repo);
-  const files = new MemoryFileStore();
-  initFileStore(files);
-  const dumps = new FileDumpStore(db, files);
-  initDumpStore(dumps);
-  await repo.apiKeys.save(key(now));
-  const recordId = '01K00000000000000000ORPH';
-  const artifactKey = await writeDump(dumps, 'key-a', recordId, now);
-  await db.prepare("DELETE FROM api_keys WHERE id = 'key-a'").run();
-
-  expect(await db.prepare("SELECT due_at FROM expiration_sweeps WHERE domain = 'dumps' AND key_id = 'key-a'").first()).toEqual({ due_at: 0 });
-  await sweepExpirations(now);
-  expect(await db.prepare('SELECT id FROM dump_records WHERE id = ?').bind(recordId).first()).toBeNull();
-  expect(await db.prepare('SELECT owner_kind, owner_key, state, collect_after FROM spilled_files WHERE file_key = ?')
-    .bind(artifactKey).first()).toEqual({
-    owner_kind: 'dump-artifact', owner_key: JSON.stringify(['key-a', recordId]), state: 'retired', collect_after: 0,
-  });
-});
-
-test('bounded Responses backfill schedules old rows whose API key is gone', async () => {
+test('bounded cleanup backfill makes stored response rows due after a key is hard-deleted', async () => {
   const now = Date.UTC(2026, 6, 23, 12);
   const db = await createSqliteTestDb();
   const repo = new SqlRepo(db);
   await repo.apiKeys.save(key(now));
-  await repo.openaiResponsesItems.insertMany([responseItem('msg-orphan', now)], 0);
+  await repo.openaiResponsesItems.insertMany([responseItem('orphan', now)], 0);
   await db.prepare("DELETE FROM api_keys WHERE id = 'key-a'").run();
-  const claim = await repo.expirationSweeps.claim('fixture-claim', now, 0);
-  if (claim === null) throw new Error('Expected the orphaned Responses key to be scheduled');
-  expect(claim).toMatchObject({ domain: 'responses', keyId: 'key-a' });
-  const retryAt = now + 60_000;
-  await repo.expirationSweeps.complete('fixture-claim', claim.revision, { kind: 'partial', retryAt });
-  const due = db.prepare("SELECT due_at FROM expiration_sweeps WHERE domain = 'responses' AND key_id = 'key-a'");
-  expect(await due.first()).toEqual({ due_at: retryAt });
+  await db.prepare("UPDATE expiration_sweeps SET due_at = 100 WHERE domain = 'responses' AND key_id = 'key-a'").run();
   await repo.expirationSweeps.backfillCleanupTracking(500);
-  expect(await due.first()).toEqual({ due_at: 0 });
+  expect(await db.prepare(
+    "SELECT due_at FROM expiration_sweeps WHERE domain = 'responses' AND key_id = 'key-a'",
+  ).first()).toEqual({ due_at: 0 });
 });

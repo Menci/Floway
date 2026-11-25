@@ -18,8 +18,8 @@
 // /api/embeddings (legacy) is not used — the modern Ollama embedding path is
 // /api/embed for native callers and /v1/embeddings for the OpenAI shim.
 
+import { fetchOllamaApi } from './api.ts';
 import type { OllamaUpstreamConfig } from './config.ts';
-import { ollamaFetchShow, ollamaFetchTags } from './fetch.ts';
 import { discardUpstreamResponse, fetchUpstreamModels, type Fetcher, jsonRequestBody } from '@floway-dev/provider';
 
 export interface OllamaRawModel {
@@ -115,17 +115,27 @@ const fetchShowForTag = async (
   fetcher: Fetcher,
   tag: TagEntry,
 ): Promise<OllamaRawModel | null> => {
-  const response = await ollamaFetchShow(
+  const result = await fetchOllamaApi(
     config,
+    '/api/show',
     { method: 'POST', body: jsonRequestBody({ name: tag.name }) },
-    fetcher,
+    async (url, init) => ({ ok: true, value: await fetcher(url, init) }),
   );
-  // Cancel the unread response body before skipping this tag.
+  if (!result.ok) throw result.error.cause;
+  const response = result.value;
+  // A tag whose /api/show fails is skipped rather than failing the catalog, so
+  // this is the one path that walks away from a response it asked for.
   if (!response.ok) {
     await discardUpstreamResponse(response);
     return null;
   }
-  const parsed: unknown = await response.json();
+  let parsed: unknown;
+  try {
+    parsed = await response.json();
+  } catch {
+    await discardUpstreamResponse(response);
+    return null;
+  }
   return parseShowResponse(tag.name, tag.modifiedAt, parsed);
 };
 
@@ -135,7 +145,11 @@ export const fetchOllamaCatalog = async (config: OllamaUpstreamConfig, fetcher: 
   // provider's catalog fetch produces, which the control-plane and persisted cache
   // both branch on.
   const tags = await fetchUpstreamModels(
-    () => ollamaFetchTags(config, { method: 'GET' }, fetcher),
+    async () => {
+      const result = await fetchOllamaApi(config, '/api/tags', { method: 'GET' }, async (url, init) => ({ ok: true, value: await fetcher(url, init) }));
+      if (!result.ok) throw result.error.cause;
+      return result.value;
+    },
     parseTagsResponse,
   );
   // /api/show fan-out stays outside the scaffold: `allSettled` already drops

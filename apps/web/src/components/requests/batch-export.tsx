@@ -1,8 +1,8 @@
 import { useState } from 'react';
 
-import { downloadRecords, type ExportableDumpRecord } from './export';
-import { dumpRecordUrl, readDumpArtifact } from './use-dump-artifact';
-import { api, callApi } from '../../api/client';
+import { getArchive } from './archive';
+import type { RequestArchive } from './archive';
+import { downloadArchives } from './export';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { Checkbox } from '../ui/fluent-form-controls';
@@ -18,16 +18,11 @@ export function BatchExport({ keyId, selected, loadedIds, onChange }: { keyId: s
     setBusy(true);
     setError(false);
     try {
-      const records: ExportableDumpRecord[] = [];
+      const archives: RequestArchive[] = [];
       for (const recordId of selected) {
-        const [result, events] = await Promise.all([
-          callApi(() => api.api.dump.keys[':keyId'].records[':recordId'].$get({ param: { keyId, recordId } })),
-          readDumpArtifact(dumpRecordUrl(keyId, recordId)),
-        ]);
-        if (result.error) throw result.error;
-        records.push({ meta: result.data.meta, events });
+        archives.push(await getArchive(keyId, recordId));
       }
-      downloadRecords(records, separate);
+      downloadArchives(archives, separate);
     } catch {
       setError(true);
     } finally {

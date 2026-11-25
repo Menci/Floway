@@ -25,8 +25,8 @@ const optionalHttpUrlField = (value: unknown, label: string): string | undefined
     if (parsed.search || parsed.hash) {
       throw new Error('query or fragment');
     }
-  } catch (error) {
-    throw new Error(`Malformed ${label}: must be an http(s) URL without query or fragment`, { cause: error });
+  } catch {
+    throw new Error(`Malformed ${label}: must be an http(s) URL without query or fragment`);
   }
   return url;
 };
@@ -59,7 +59,9 @@ export const azureOpenAiV1BaseUrl = (endpoint: string): string => {
   return trimTrailingSlash(url.href);
 };
 
-// Microsoft-Decision-1's decision endpoint is scoped to the resource host.
+// Microsoft-Decision-1's decision endpoint lives on the resource host, not
+// under the OpenAI v1 base: <host>/providers/microsoft/v1/systemone. Every
+// admitted endpoint shape reduces to its resource host here.
 // https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision
 export const azureResourceRootUrl = (endpoint: string): string => {
   const url = new URL(trimTrailingSlash(endpoint));
@@ -77,4 +79,15 @@ export const azureAnthropicBaseUrl = (endpoint: string): string => {
   // URL — resolves to the same `/anthropic` base.
   url.pathname = '/anthropic';
   return trimTrailingSlash(url.href);
+};
+
+// The deployment is selected in the path on the 2025-04 preview surface.
+// https://github.com/Azure/azure-rest-api-specs/blob/928047803788f7377fa003a26ba2bdc2e0fcccc0/specification/cognitiveservices/OpenAI.Inference/routes/audio_transcription.tsp#L19-L49
+export const azureDeploymentScopedOpenAIAudioTranscriptionUrl = (endpoint: string, deployment: string): string => {
+  const url = new URL(endpoint);
+  url.pathname = `/openai/deployments/${encodeURIComponent(deployment)}/audio/transcriptions`;
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('api-version', '2025-04-01-preview');
+  return url.href;
 };

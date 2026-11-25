@@ -156,6 +156,7 @@ export interface DecisionRefusalAnswer {
 export type DecisionAnswer = DecisionNoulAnswer | DecisionChoiceAnswer | DecisionScoreAnswer | DecisionRefusalAnswer;
 
 export interface CanonicalDecisionResponse {
+  targetProtocol: DecisionProtocol;
   raw: Record<string, unknown>;
   // The model id the upstream reports answering with, rendered back to the
   // client. It can differ from the Floway model id, since a provider may update
@@ -170,6 +171,7 @@ export interface ParsedDecisionRequest {
 }
 
 export { DEFAULT_DECISION_PATHS } from './default-paths.ts';
+export { formatOpenAIError as formatDecisionError } from '../common/openai-error.ts';
 export {
   parseDecisionRequest,
   parseDecisionResponse,

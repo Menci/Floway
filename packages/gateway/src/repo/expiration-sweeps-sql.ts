@@ -16,10 +16,14 @@ interface BackfillRow {
   key_id: string;
 }
 
-type CleanupBackfillSource = 'responses_items' | 'responses_snapshots';
+const CLEANUP_BACKFILL_SOURCES = {
+  responses_items: { domain: 'responses', keyColumn: 'api_key_id' },
+  responses_snapshots: { domain: 'responses', keyColumn: 'api_key_id' },
+} as const satisfies Record<string, { domain: ExpirationDomain; keyColumn: string }>;
 
-const isCleanupBackfillSource = (source: string): source is CleanupBackfillSource =>
-  source === 'responses_items' || source === 'responses_snapshots';
+type CleanupBackfillSource = keyof typeof CLEANUP_BACKFILL_SOURCES;
+
+const isCleanupBackfillSource = (source: string): source is CleanupBackfillSource => source in CLEANUP_BACKFILL_SOURCES;
 
 export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
   constructor(private readonly db: SqlDatabase) {}
@@ -40,9 +44,10 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
   }
 
   private async backfillCleanupSource(source: CleanupBackfillSource, cursor: number, limit: number): Promise<number> {
+    const config = CLEANUP_BACKFILL_SOURCES[source];
     const { results } = await this.db
       .prepare(
-        `SELECT rowid, api_key_id AS key_id
+        `SELECT rowid, ${config.keyColumn} AS key_id
          FROM ${source} WHERE rowid > ? ORDER BY rowid LIMIT ?`,
       )
       .bind(cursor, limit)
@@ -52,7 +57,7 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
       await this.db
         .prepare(
           `INSERT INTO expiration_sweeps (domain, key_id, due_at)
-           SELECT 'responses', value, 0 FROM json_each(?)
+           SELECT ?, value, 0 FROM json_each(?)
            WHERE true
            ON CONFLICT (domain, key_id) DO UPDATE SET
              due_at = 0,
@@ -60,7 +65,7 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
            WHERE expiration_sweeps.claim_token IS NOT NULL
               OR expiration_sweeps.due_at > 0`,
         )
-        .bind(JSON.stringify(keyIds))
+        .bind(config.domain, JSON.stringify(keyIds))
         .run();
     }
     const complete = results.length < limit;

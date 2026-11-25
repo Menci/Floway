@@ -1,30 +1,34 @@
+import { inspect } from 'node:util';
+
 import { describe, expect, it } from 'vitest';
 
-import { isSecret, onSecretCreated, secret, storedSecret } from '../src/index.ts';
+import { checkFacts, move } from '../src/facts.ts';
+import { Secret } from '../src/index.ts';
 
-describe('secrets', () => {
-  it('hashes the rendered value and masks it without plaintext fragments', () => {
-    const handle = secret('hello');
-    expect(storedSecret(handle)).toEqual({ length: 5, hash: '0x2cf24dba5fb0a30e', redacted: '*****' });
-    expect(handle.reveal()).toBe('hello');
-    expect(isSecret(handle)).toBe(true);
-    expect(Object.isFrozen(handle)).toBe(true);
-    const long = storedSecret(secret('a'.repeat(100)));
-    expect(long.length).toBe(100);
-    expect(long.redacted).toHaveLength(64);
+describe('Secret', () => {
+  it('marks mapped values and exposes the value only explicitly', () => {
+    const secret = Secret.from('credential');
+    const mapped = secret.map(value => `Bearer ${value}` as const);
+    expect(mapped).toBeInstanceOf(Secret);
+    expect(mapped.reveal()).toBe('Bearer credential');
+    expect(secret.describe()).toEqual({
+      length: 10,
+      redacted: '**********',
+      hash: expect.stringMatching(/^0x[0-9a-f]{16}$/),
+    });
+    expect(mapped.describe().hash).not.toBe(secret.describe().hash);
+    expect(Secret.from('credential').describe()).toEqual(secret.describe());
   });
 
-  it('exposes custom rendering to its creation listener', () => {
-    const registered: string[] = [];
-    onSecretCreated(rendered => registered.push(rendered));
-    const input = { field: 'hello' };
-    try {
-      const handle = secret(input, input => input.field);
-      expect(handle.reveal()).toBe(input);
-      expect(handle.hash).toBe(secret('hello').hash);
-      expect(registered).toEqual(['hello', 'hello']);
-    } finally {
-      onSecretCreated(null);
-    }
+  it('renders placeholders and uses explicit fact handover', () => {
+    const secret = Secret.from('credential');
+    expect(JSON.stringify(secret)).toBe('"[Secret]"');
+    expect(secret.toString()).toBe('[Secret]');
+    expect(String(secret)).toBe('[Secret]');
+    expect(inspect(secret)).toBe('[Secret]');
+    expect(() => checkFacts({ secret }, 'handoff')).toThrow('"secret" without move()');
+    expect(move(secret)).toBe(secret);
+    expect(() => checkFacts({ secret }, 'handoff')).not.toThrow();
+    expect(Object.isFrozen(secret)).toBe(true);
   });
 });
