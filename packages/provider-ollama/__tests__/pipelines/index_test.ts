@@ -1,438 +1,511 @@
-import { assert, expect, test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
-import { OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS } from '../../src/account-probe.ts';
-import type { OllamaUpstreamConfig } from '../../src/config.ts';
-import { ollamaPipelines } from '../../src/pipelines/index.ts';
-import { createOllamaService, type OllamaServices } from '../../src/service.ts';
-import { readOllamaUpstreamState } from '../../src/state.ts';
-import { ollamaUpstreamFact } from '../../src/upstream.ts';
-import { OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS } from '../../src/usage-probe.ts';
-import { CREDIT_BALANCE, USAGE_TOTALS } from '../usage-fixture.ts';
-import type { HttpRequestFact } from '@floway-dev/http';
-import { move, run, Secret, type Pipeline } from '@floway-dev/pipeline';
-import * as decisions from '@floway-dev/protocols/decision';
-import type { CanonicalDecisionRequest } from '@floway-dev/protocols/decision';
-import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import { toProviderModelFact, type ProviderRepo, type ProtocolOutcome, type ProviderServices, type UpstreamRecord } from '@floway-dev/provider';
+import { ollamaPipelines, toOllamaUpstream, type OllamaService, type OllamaServices } from '../../src/index.ts';
+import { UpstreamTransportError, type ProviderFetcher } from '@floway-dev/http';
+import { run, type Pipeline, type RunEvent } from '@floway-dev/pipeline';
+import { DEFAULT_DECISION_PATHS, parseDecisionRequest } from '@floway-dev/protocols/decision';
+import { toProviderModelFact, type UpstreamRecord } from '@floway-dev/provider';
 import { stubProviderModel } from '@floway-dev/test-utils';
 
-const config: OllamaUpstreamConfig = { baseUrl: 'https://ollama.example.test', apiKey: 'cloud-key', cloudUsage: true, models: [] };
-const record: UpstreamRecord = {
-  id: 'ollama-upstream',
-  name: 'Ollama upstream',
-  kind: 'ollama',
-  config,
-  state: null,
-  enabled: true,
-  usageRefreshIntervalMinutes: 0,
-  sortOrder: 0,
-  createdAt: '2026-08-01T00:00:00.000Z',
-  updatedAt: '2026-08-01T00:00:00.000Z',
-  flagOverrides: {},
-  disabledPublicModelIds: [],
-  proxyFallbackList: [],
-  modelPrefix: null,
-  modelsCache: null,
-  hue: 210,
+const record: UpstreamRecord & { configVersion: number } = {
+  id: 'ollama-upstream', name: 'Ollama', kind: 'ollama', enabled: true,
+  usageRefreshIntervalMinutes: 0, sortOrder: 0, createdAt: '', updatedAt: '',
+  config: { baseUrl: 'https://ollama.example', apiKey: 'example-key', cloudUsage: true },
+  state: null, modelsCache: null, flagOverrides: {}, disabledPublicModelIds: [],
+  proxyFallbackList: [], modelPrefix: null, hue: 210, configVersion: 4,
 };
-const facts = {
-  'request.http': move<HttpRequestFact>({
+const model = toProviderModelFact(stubProviderModel({ id: 'public-model', upstreamModelId: 'native-model' }));
+const entry = {
+  'request.http': {
+    url: 'https://gateway.example/v1/chat/completions',
     method: 'POST',
-    url: 'https://floway.example.test/v1/client',
-    headers: [['authorization', 'Bearer caller-key'], ['anthropic-beta', 'one,two']],
-    body: null,
-  }),
-  'provider.upstream': move(ollamaUpstreamFact(record)),
-  'provider.model': move(toProviderModelFact(stubProviderModel({ upstreamModelId: 'publisher/model' }))),
+    headers: [['authorization', 'client-key'], ['anthropic-beta', 'future-feature'], ['cookie', 'private']] as [string, string][],
+    body: new Uint8Array([5]),
+  },
+  'provider.upstream': toOllamaUpstream(record),
+  'provider.model': model,
 };
 
-const repoFixture = (state: unknown = null) => {
-  const saved = { ...record, state, configVersion: 1 };
-  const repo: ProviderRepo = {
-    upstreams: {
-      getById: vi.fn(async () => ({ ...saved })),
-      saveState: async (_id, mutate) => {
-        saved.state = mutate(saved.state, saved.configVersion);
-      },
-    },
-    recordUpstreamMetric: vi.fn(async () => {}),
-  };
-  return { repo, state: () => readOllamaUpstreamState(saved.state) };
-};
-
-test.each([true, false])('applies DeepSeek Chat Completions normalization when enabled is %s', async enabled => {
-  const prompt = {
-    role: 'assistant' as const,
-    content: 'replay',
-    reasoning_opaque: 'opaque-replay',
-    reasoning_items: [{ type: 'reasoning' as const, summary: [{ type: 'summary_text' as const, text: 'past thought' }] }],
-  };
-  const chunk = {
-    id: 'vendor-turn',
-    object: 'chat.completion.chunk',
-    created: 1,
-    model: 'raw-model',
-    choices: [{ index: 0, delta: { reasoning_content: 'next thought', content: 'next' }, finish_reason: null }],
-    usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13, prompt_cache_hit_tokens: 4, prompt_cache_miss_tokens: 6 },
-  };
-  const upstream = new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
-  const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({ ok: true, value: upstream });
-  const services = { fetcher: () => fetcher, ollama: { refreshProbes: vi.fn().mockResolvedValue({ ok: true, value: undefined }) } };
-  const model = facts['provider.model'];
-  const exchange = run(ollamaPipelines.openaiChatCompletions, {
-    ...facts,
-    'provider.model': move({ ...model, enabledFlags: enabled ? ['vendor-deepseek' as const] : [] }),
-    'request.openaiChatCompletions': move<OpenAIChatCompletionsPayloadEx>({
-      model: 'public',
-      messages: [prompt],
-      reasoning_effort: 'none',
-      response_format: { type: 'json_schema', json_schema: { name: 'result', schema: { type: 'object' } } },
-    }),
-  }, { services });
-  const result = (await exchange.result)['response.openaiChatCompletions'];
-  if (result.kind !== 'stream') throw new Error('Expected Chat Completions stream');
-  const items = await Array.fromAsync(result.stream);
-  await exchange.done;
-
-  const wire = JSON.parse(String(fetcher.mock.calls[0][1].body)) as Record<string, unknown>;
-  if (enabled) {
-    expect(wire).toMatchObject({
-      thinking: { type: 'disabled' },
-      response_format: { type: 'json_object' },
-      messages: [{ role: 'assistant', content: 'replay', reasoning_content: 'past thought' }],
-    });
-    expect(wire).not.toHaveProperty('reasoning_effort');
-    expect(wire).not.toHaveProperty('messages.0.reasoning_opaque');
-    expect(wire).not.toHaveProperty('messages.0.reasoning_items');
-    expect(items).toMatchObject([{
-      ok: true,
-      value: {
-        choices: [{ delta: { reasoning_text: 'next thought', content: 'next' } }],
-        usage: { prompt_tokens_details: { cached_tokens: 4 } },
-      },
-    }]);
-    expect(items[0]).not.toHaveProperty('value.choices.0.delta.reasoning_content');
-    expect(items[0]).not.toHaveProperty('value.usage.prompt_cache_hit_tokens');
-    expect(items[0]).not.toHaveProperty('value.usage.prompt_cache_miss_tokens');
-  } else {
-    expect(wire).toMatchObject({
-      reasoning_effort: 'none',
-      response_format: { type: 'json_schema' },
-      messages: [prompt],
-    });
-    expect(wire).not.toHaveProperty('thinking');
-    expect(items).toMatchObject([{ ok: true, value: chunk }]);
-    expect(items[0]).not.toHaveProperty('value.choices.0.delta.reasoning_text');
-    expect(items[0]).not.toHaveProperty('value.usage.prompt_tokens_details');
-  }
-});
-
-test('keeps a bodyless Anthropic count-tokens success', async () => {
-  const upstream = new Response(null, { status: 204, headers: { 'x-upstream': 'empty-count' } });
-  const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({ ok: true, value: upstream });
-  const services = { fetcher: () => fetcher, ollama: { refreshProbes: vi.fn().mockResolvedValue({ ok: true, value: undefined }) } };
-  const exchange = run(ollamaPipelines.anthropicMessagesCountTokens, {
-    ...facts,
-    'request.anthropicMessages': move({ model: 'public', messages: [] }),
-  }, { services });
-  const answer = await exchange.result;
-  await exchange.done;
-  expect(answer['response.http']).toMatchObject({ status: 204, headers: [['x-upstream', 'empty-count']], body: null });
-  expect(answer['response.anthropicMessages']).toEqual({ kind: 'result', result: null });
-});
-
-test.each([
-  [{ max_completion_tokens: 17 }, { max_tokens: 17 }],
-  [{ max_completion_tokens: 17, max_tokens: 9 }, { max_completion_tokens: 17, max_tokens: 9 }],
-  [{ max_completion_tokens: 0 }, { max_tokens: 0 }],
-  [{ max_completion_tokens: 128000, max_tokens: null }, { max_completion_tokens: 128000, max_tokens: null }],
-])('chat shapes output caps for Ollama and accepts normal EOF', async (supplied, expected) => {
-  const chunk = { id: 'chunk', object: 'chat.completion.chunk', created: 1, model: 'publisher/model', choices: [] };
-  const fetch = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({
-    ok: true, value: new Response(`data: ${JSON.stringify(chunk)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }),
-  });
-  const refreshProbes = vi.fn().mockResolvedValue({ ok: true, value: undefined });
-  const exchange = run(ollamaPipelines.openaiChatCompletions, {
-    ...facts,
-    'provider.upstream': move(ollamaUpstreamFact({ ...record, config: { baseUrl: config.baseUrl, cloudUsage: false, models: [] } })),
-    'request.openaiChatCompletions': move({ model: 'public-model', messages: [], stream: false, ...supplied }),
-  }, { services: { fetcher: () => fetch, ollama: { refreshProbes } } });
-  const answer = await exchange.result;
-  const outcome = answer['response.openaiChatCompletions'];
-  assert(outcome.kind === 'stream');
-  expect(await Array.fromAsync(outcome.stream)).toEqual([{ ok: true, value: chunk }]);
-  await exchange.done;
-
-  const [[url, options]] = fetch.mock.calls;
-  expect(url).toBe('https://ollama.example.test/v1/chat/completions');
-  expect(options.headers).toEqual([['content-type', 'application/json']]);
-  expect(JSON.parse(String(options.body))).toEqual({ model: 'publisher/model', messages: [], stream: true, ...expected });
-  expect(refreshProbes).not.toHaveBeenCalled();
-});
-
-test('shared probes finish after request abort and persist their fresh readings once', async () => {
-  expect(facts['provider.upstream'].config.apiKey).toBeInstanceOf(Secret);
-  expect(JSON.stringify(facts['provider.upstream'])).not.toContain('cloud-key');
-  const ready = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  const probes: string[] = [];
-  const { repo, state } = repoFixture();
-  const fetch: ReturnType<ProviderServices['fetcher']> = async (url, init) => {
-    const { pathname } = new URL(url);
-    if (pathname === '/v1/chat/completions') {
-      expect(init.signal).toBeInstanceOf(AbortSignal);
-      return { ok: true, value: new Response('Over quota', { status: 429 }) };
-    }
-
-    probes.push(pathname);
-    if (probes.length === 3) ready.resolve();
-    expect(init.signal).toBeUndefined();
-    expect(new Headers(init.headers).get('authorization')).toBe('Bearer cloud-key');
-    await release.promise;
-    switch (pathname) {
-    case '/api/usage': return { ok: true, value: Response.json(USAGE_TOTALS) };
-    case '/api/balance': return { ok: true, value: Response.json(CREDIT_BALANCE) };
-    case '/api/me': return { ok: true, value: Response.json({ Plan: 'pro', Name: 'Operator', Email: 'operator@example.test' }) };
-    default: throw new Error(`Unexpected path ${pathname}`);
-    }
-  };
-  const services = { fetcher: () => fetch, ollama: createOllamaService(repo) };
-  const request = {
-    ...facts,
-    'request.openaiChatCompletions': move({ model: 'public-model', messages: [] }),
-  };
+const host = (fetch: ProviderFetcher, refreshProbes: OllamaService['refreshProbes'] = async () => {}) => {
+  const pending: Promise<unknown>[] = [];
   const abort = new AbortController();
-  const first = run(ollamaPipelines.openaiChatCompletions, request, { services, signal: abort.signal });
-  const second = run(ollamaPipelines.openaiChatCompletions, request, { services });
-  for (const exchange of [first, second]) {
-    expect((await exchange.result)['response.openaiChatCompletions']).toMatchObject({
-      kind: 'error', source: 'upstream', error: { error: { message: 'Over quota' } },
-    });
-  }
-  await ready.promise;
-  abort.abort(new Error('Client disconnected'));
-  expect(state()).toEqual({ account: null, usageProbe: null });
-  release.resolve();
-  await Promise.all([first.done, second.done]);
-
-  expect(probes.toSorted()).toEqual(['/api/balance', '/api/me', '/api/usage']);
-  expect(repo.recordUpstreamMetric).toHaveBeenCalled();
-  expect(state()).toMatchObject({
-    account: { plan: 'pro', name: 'Operator' },
-    usageProbe: { error: null, observation: { data: { usage: USAGE_TOTALS, balance: CREDIT_BALANCE } } },
-  });
-
-  const third = run(ollamaPipelines.openaiChatCompletions, request, { services });
-  await third.result;
-  await third.done;
-  expect(probes).toHaveLength(3);
-});
-
-test('failed background usage persists its error while the account and client results complete', async () => {
-  const { repo, state } = repoFixture();
-  const fetch: ReturnType<ProviderServices['fetcher']> = async url => {
-    switch (new URL(url).pathname) {
-    case '/v1/embeddings': return { ok: true, value: Response.json({ data: [] }) };
-    case '/api/usage': return { ok: true, value: Response.json(USAGE_TOTALS) };
-    case '/api/balance': return { ok: true, value: new Response('Unauthorized', { status: 401 }) };
-    case '/api/me': return { ok: true, value: Response.json({ Plan: 'free' }) };
-    default: throw new Error(`Unexpected URL ${url}`);
-    }
+  const events: RunEvent[] = [];
+  return {
+    pending,
+    abort,
+    events,
+    options: {
+      signal: abort.signal,
+      waitUntil: (work: Promise<unknown>) => { pending.push(work); },
+      services: { fetcher: () => fetch, ollama: { refreshProbes } },
+      events: (event: RunEvent) => { events.push(event); },
+    },
   };
-  const exchange = run(ollamaPipelines.openaiEmbeddings, {
-    ...facts,
-    'request.openaiEmbeddings': move({ model: 'public-model', input: 'text' }),
-  }, { services: { fetcher: () => fetch, ollama: createOllamaService(repo) } });
-  expect((await exchange.result)['response.openaiEmbeddings']).toEqual({ kind: 'result', result: { data: [] } });
-  await exchange.done;
-  expect(state()).toMatchObject({
-    account: { plan: 'free' },
-    usageProbe: { error: 'Ollama /api/balance returned 401: Unauthorized', observation: null },
+};
+
+const withRun = async <Input, Output>(
+  pipeline: Pipeline<Input, Output, OllamaServices>,
+  facts: NoInfer<Input>,
+  fetch: ProviderFetcher,
+  assert: (running: ReturnType<typeof run<Input, Output, OllamaServices>>, pending: Promise<unknown>[]) => Promise<void>,
+): Promise<void> => {
+  const { options, pending, abort } = host(fetch);
+  const running = run(pipeline, facts, options);
+  try {
+    await assert(running, pending);
+    await running.done;
+  } finally {
+    abort.abort();
+    await Promise.all(pending);
+  }
+};
+
+test.each([
+  [{ max_completion_tokens: 96 }, { max_tokens: 96 }],
+  [{ max_completion_tokens: 0 }, { max_tokens: 0 }],
+  [{ max_completion_tokens: 96, max_tokens: null }, { max_completion_tokens: 96, max_tokens: null }],
+])('sends the Ollama output cap and decodes a chat stream at EOF', async (limits, expected) => {
+  const event = { id: 'turn', object: 'chat.completion.chunk', created: 1, model: 'native-model', choices: [] };
+  const fetch = vi.fn<ProviderFetcher>(async (_url, init) => {
+    expect(await new Response(init.body as Uint8Array<ArrayBuffer>).json()).toEqual({
+      model: 'native-model', messages: [], stream: true, ...expected,
+    });
+    expect(init.headers).toEqual([['content-type', 'application/json'], ['authorization', 'Bearer example-key']]);
+    return { response: new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }) };
   });
-  expect(repo.recordUpstreamMetric).not.toHaveBeenCalled();
+  await withRun(ollamaPipelines.openaiChatCompletions, {
+    ...entry,
+    'request.openaiChatCompletions': { model: 'public-model', messages: [], ...limits },
+  }, fetch, async running => {
+    const answer = await running.result;
+    expect(answer['response.http']).toMatchObject({ status: 200, body: null });
+    expect(answer['response.usageModelKey']).toBe('native-model');
+    const outcome = answer['response.openaiChatCompletions'];
+    if (outcome.kind !== 'stream') throw new Error('Expected chat frames');
+    expect(await Array.fromAsync(running.read(outcome.stream))).toEqual([{ ok: true, value: event }]);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://ollama.example/v1/chat/completions', expect.anything());
+  });
 });
 
-test('malformed streaming success and token counting leave probes unarmed', async () => {
-  const fetch = vi.fn<ReturnType<ProviderServices['fetcher']>>()
-    .mockResolvedValueOnce({ ok: true, value: Response.json({ error: 'non-SSE' }) })
-    .mockResolvedValueOnce({ ok: true, value: Response.json({ input_tokens: 12 }) });
-  const refreshProbes = vi.fn().mockResolvedValue({ ok: true, value: undefined });
-  const services = { fetcher: () => fetch, ollama: { refreshProbes } };
-  const chat = run(ollamaPipelines.openaiChatCompletions, {
-    ...facts,
-    'request.openaiChatCompletions': move({ model: 'public-model', messages: [] }),
-  }, { services });
-  expect((await chat.result)['response.openaiChatCompletions']).toMatchObject({ kind: 'error', source: 'upstream' });
-  await chat.done;
-
-  const count = run(ollamaPipelines.anthropicMessagesCountTokens, {
-    ...facts,
-    'request.anthropicMessages': move({ model: 'public-model', messages: [] }),
-  }, { services });
-  expect((await count.result)['response.anthropicMessages']).toEqual({ kind: 'result', result: { input_tokens: 12 } });
-  await count.done;
-  expect(fetch.mock.calls[1][1].headers).toEqual([
-    ['anthropic-beta', 'one,two'],
-    ['content-type', 'application/json'],
-    ['authorization', 'Bearer cloud-key'],
-  ]);
-  expect(refreshProbes).not.toHaveBeenCalled();
+test('preserves rate-limit metadata and records a later detached probe failure on its stage', async () => {
+  const refresh = Promise.withResolvers<void>();
+  const probes = vi.fn<OllamaService['refreshProbes']>(() => refresh.promise);
+  const { options, pending, abort, events } = host(async () => ({
+    response: new Response('account limit reached', { status: 429, headers: { 'retry-after': '5' } }),
+  }), probes);
+  const running = run(ollamaPipelines.openaiEmbeddings, {
+    ...entry,
+    'request.openaiEmbeddings': { model: 'public-model', input: 'hello' },
+  }, options);
+  try {
+    expect(await running.result).toEqual({
+      'response.http': expect.objectContaining({ status: 429, headers: expect.arrayContaining([['retry-after', '5']]), body: null }),
+      'response.openaiEmbeddings': { kind: 'error', source: 'upstream', error: { error: { type: 'invalid_request_error', message: 'account limit reached' } } },
+      'response.usageModelKey': 'native-model',
+    });
+    await running.done;
+    expect(pending).toHaveLength(1);
+    expect(probes).toHaveBeenCalledExactlyOnceWith(record.id, 4, expect.any(Function), expect.any(Function));
+    const refreshStage = events.flatMap(event => event.type === 'stage.entered' && event.name === 'ollama.refresh-probes' ? [event.stageId] : []);
+    expect(refreshStage).toHaveLength(1);
+    expect(events.some(event => event.type === 'log')).toBe(false);
+    abort.abort();
+    refresh.reject(new Error('usage endpoint unavailable'));
+    await Promise.all(pending);
+    const logs = events.filter(event => event.type === 'log');
+    expect(logs).toHaveLength(1);
+    expect(logs[0]?.stageId).toBe(refreshStage[0]);
+    expect(JSON.stringify(logs[0])).toContain('usage endpoint unavailable');
+  } finally {
+    abort.abort();
+    refresh.resolve();
+    await Promise.all(pending);
+  }
 });
 
 test.each([
-  { accountAge: 60 * 60_000, usageAge: 1_000, paths: [] },
-  { accountAge: 60 * 60_000, usageAge: OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS, paths: ['/api/usage', '/api/balance'] },
-  { accountAge: OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, usageAge: 1_000, paths: ['/api/me'] },
-])('uses independent Ollama probe intervals when the account age is $accountAge and attempt age is $usageAge', async ({ accountAge, usageAge, paths }) => {
-  const now = Date.now();
-  const { repo } = repoFixture({
-    account: { fetchedAt: now - accountAge, plan: 'free', name: null, email: null },
-    usageProbe: { attemptedAt: now - usageAge, observation: null, error: 'Last attempt failed' },
+  { mediaType: 'application/json', transcription: '{ "text": "hello" }' },
+  { mediaType: 'text/plain; charset=utf-8', transcription: ' hello \r\nworld\n' },
+])('rebuilds multipart with the upstream model ID and retains $mediaType response bytes', async ({ mediaType, transcription }) => {
+  const rawAudio = new Uint8Array([17, 0, 252]);
+  const fetch = vi.fn<ProviderFetcher>(async (_url, init) => {
+    const body = await new Response(init.body as Uint8Array<ArrayBuffer>, { headers: new Headers(init.headers) }).formData();
+    expect(body.getAll('model')).toEqual(['native-model']);
+    expect(body.getAll('hint')).toEqual(['first', 'second']);
+    const file = body.get('file');
+    if (!(file instanceof File)) throw new Error('Expected transcription file');
+    expect(file.name).toBe('sample.wav');
+    expect(file.type).toBe('audio/wav');
+    expect(await file.bytes()).toEqual(rawAudio);
+    return { response: new Response(transcription, { headers: { 'content-type': mediaType } }) };
   });
-  const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>(async url => {
-    switch (new URL(url).pathname) {
-    case '/v1/chat/completions': return { ok: true, value: sse('[DONE]') };
-    case '/api/me': return { ok: true, value: Response.json({ Plan: 'free' }) };
-    case '/api/usage': return { ok: true, value: Response.json(USAGE_TOTALS) };
-    case '/api/balance': return { ok: true, value: Response.json(CREDIT_BALANCE) };
-    default: throw new Error(`Unexpected URL ${url}`);
-    }
-  });
-  const exchange = run(ollamaPipelines.openaiChatCompletions, {
-    ...facts,
-    'request.openaiChatCompletions': move({ model: 'public', messages: [] }),
-  }, { services: { fetcher: () => fetcher, ollama: createOllamaService(repo) } });
-  const outcome = (await exchange.result)['response.openaiChatCompletions'];
-  assert(outcome.kind === 'stream');
-  expect(await Array.fromAsync(outcome.stream)).toEqual([]);
-  await exchange.done;
-
-  const observed = fetcher.mock.calls.map(([url]) => new URL(url).pathname);
-  expect(observed.toSorted()).toEqual(['/v1/chat/completions', ...paths].toSorted());
-  expect(new Headers(fetcher.mock.calls[0][1].headers).get('authorization')).toBe('Bearer cloud-key');
-});
-
-test('Ollama transcription replaces the form model with the selected upstream ID', async () => {
-  const fetcher = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({ ok: true, value: new Response('hello') });
-  const exchange = run(ollamaPipelines.openaiAudioTranscriptions, {
-    ...facts,
-    'request.openaiAudioTranscriptions': move({
+  await withRun(ollamaPipelines.openaiAudioTranscriptions, {
+    ...entry,
+    'request.openaiAudioTranscriptions': {
       entries: [
-        { name: 'file', value: { name: 'clip.wav', type: 'audio/wav', bytes: Uint8Array.of(1, 2) } },
-        { name: 'model', value: 'public' },
+        { name: 'file', value: { name: 'sample.wav', mediaType: 'audio/wav', bytes: rawAudio } },
+        { name: 'hint', value: 'first' },
+        { name: 'model', value: 'public-model' },
+        { name: 'hint', value: 'second' },
       ],
-    }),
-  }, { services: { fetcher: () => fetcher, ollama: { refreshProbes: vi.fn().mockResolvedValue({ ok: true, value: undefined }) } } });
-  const answer = await exchange.result;
-  await exchange.done;
-  expect(answer).toMatchObject({ 'response.modelKey': 'publisher/model', 'response.openaiAudioTranscriptions': { kind: 'result', result: new TextEncoder().encode('hello') } });
-
-  const [[url, options]] = fetcher.mock.calls;
-  const headers = new Headers(options.headers);
-  expect(url).toBe('https://ollama.example.test/v1/audio/transcriptions');
-  expect(headers.get('authorization')).toBe('Bearer cloud-key');
-  const form = await new Response(options.body as Uint8Array<ArrayBuffer>, { headers }).formData();
-  expect(form.get('model')).toBe('publisher/model');
-  const file = form.get('file');
-  assert(file instanceof File);
-  expect(file.name).toBe('clip.wav');
-  expect(new Uint8Array(await file.arrayBuffer())).toEqual(Uint8Array.of(1, 2));
+    },
+  }, fetch, async running => {
+    const answer = await running.result;
+    expect(answer['response.openaiAudioTranscriptions']).toEqual({ kind: 'result', result: new TextEncoder().encode(transcription) });
+    expect(answer['response.usageModelKey']).toBe('native-model');
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://ollama.example/v1/audio/transcriptions', expect.anything());
+  });
 });
 
-const sse = (data: string): Response => new Response(`data: ${data}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
-
-const verifyOperation = <Input, Key extends string, Output extends Record<Key, ProtocolOutcome<unknown, unknown>>>(
-  pipeline: Pipeline<Input, Output, OllamaServices>,
-  input: NoInfer<Input>,
-  key: Key,
-  success: () => Response,
-  expectedKind: 'result' | 'stream',
-): void => {
-  test.each(['success', 'upstream error'] as const)(`${pipeline.name} handles %s`, async variant => {
-    const error = { error: { message: 'Temporary upstream failure', detail: 'Keep extension fields' } };
-    const value = variant === 'success' ? success() : Response.json(error, { status: 503 });
-    const fetch = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({ ok: true, value });
-    const services = { fetcher: () => fetch, ollama: { refreshProbes: vi.fn().mockResolvedValue({ ok: true, value: undefined }) } };
-    const exchange = run(pipeline, input, { services });
-    const answer = await exchange.result;
-    const outcome = answer[key];
-    if (outcome.kind === 'stream') {
-      const items = await Array.fromAsync(outcome.stream);
-      expect(items.every(item => item.ok)).toBe(true);
-    }
-    await exchange.done;
+test('reports malformed transcription JSON as an upstream error and preserves the HTTP head', async () => {
+  const headers = { 'content-type': 'application/json; charset=utf-8', 'x-upstream': 'ollama' };
+  const fetch = vi.fn<ProviderFetcher>(async () => ({
+    response: new Response('{"text":', { status: 201, statusText: 'Ollama response', headers }),
+  }));
+  await withRun(ollamaPipelines.openaiAudioTranscriptions, {
+    ...entry,
+    'request.openaiAudioTranscriptions': {
+      entries: [
+        { name: 'file', value: { name: 'sample.wav', mediaType: 'audio/wav', bytes: new Uint8Array([17, 0, 252]) } },
+        { name: 'model', value: 'public-model' },
+      ],
+    },
+  }, fetch, async running => {
+    const answer = await running.result;
+    expect(answer['response.http']).toMatchObject({
+      status: 201,
+      statusText: 'Ollama response',
+      headers: Object.entries(headers),
+      body: null,
+    });
+    expect(answer['response.openaiAudioTranscriptions']).toMatchObject({
+      kind: 'error',
+      source: 'upstream',
+      error: { error: { message: expect.any(String) } },
+    });
+    expect(answer['response.usageModelKey']).toBe('native-model');
     expect(fetch).toHaveBeenCalledOnce();
-    expect(answer).toMatchObject({ 'response.http': { status: variant === 'success' ? 200 : 503, body: null } });
-    if (variant === 'success') expect(outcome.kind).toBe(expectedKind);
-    else expect(outcome).toEqual({ kind: 'error', source: 'upstream', error });
   });
-};
+});
 
-verifyOperation(ollamaPipelines.anthropicMessages, {
-  ...facts,
-  'request.anthropicMessages': move({ model: 'public', messages: [], max_tokens: 8 }),
-}, 'response.anthropicMessages', () => sse('{"type":"message_stop"}'), 'stream');
+test('retains the wire model identity for a pre-header transport failure', async () => {
+  const fetch = vi.fn<ProviderFetcher>(async (_url, init) => {
+    expect(await new Response(init.body as Uint8Array<ArrayBuffer>).json()).toMatchObject({ model: 'native-model' });
+    throw new UpstreamTransportError(new Error('connection reset'));
+  });
+  await withRun(ollamaPipelines.openaiChatCompletions, {
+    ...entry,
+    'request.openaiChatCompletions': { model: 'public-model', messages: [] },
+  }, fetch, async (running, pending) => {
+    expect(await running.result).toEqual({
+      'response.http': null,
+      'response.openaiChatCompletions': {
+        kind: 'error', source: 'upstream', error: { error: { type: 'api_error', message: 'connection reset' } },
+      },
+      'response.usageModelKey': 'native-model',
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(pending).toHaveLength(0);
+  });
+});
 
-verifyOperation(ollamaPipelines.anthropicMessagesCountTokens, {
-  ...facts,
-  'request.anthropicMessages': move({ model: 'public', messages: [] }),
-}, 'response.anthropicMessages', () => Response.json({ input_tokens: 8 }), 'result');
-
-const decisionFacts = {
-  ...facts,
-  'provider.model': move(toProviderModelFact(stubProviderModel({ decisionTarget: { protocol: 'typesafe-systemone' } }))),
-  'request.decision': move<CanonicalDecisionRequest>({ sourceProtocol: 'typesafe-systemone', raw: { state: 'evidence', questions: {} }, state: { kind: 'text', value: 'evidence' }, questions: [] }),
-};
-verifyOperation(ollamaPipelines.decision, decisionFacts, 'response.decision', () => new Response('{"answers":{"choice":{"type":"noul","noul":0.5000}}}', { headers: { 'content-type': 'application/json' } }), 'result');
-
-test.each([false, true])('Decision drains an invalid response and propagates a parser bug when injected (%s)', async injectBug => {
-  const bug = new TypeError('Decision parser bug');
-  const response = Response.json({ answers: [] });
-  const fetcher: ReturnType<ProviderServices['fetcher']> = async () => ({ ok: true, value: response });
-  const services = { fetcher: () => fetcher, ollama: { refreshProbes: vi.fn().mockResolvedValue({ ok: true, value: undefined }) } };
-  const parse = injectBug ? vi.spyOn(decisions, 'parseDecisionResponse').mockImplementationOnce(() => { throw bug; }) : undefined;
+test.each(['before fetch', 'during fetch'] as const)('omits model identity for local cancellation %s', async timing => {
+  const started = Promise.withResolvers<void>();
+  const fetch = vi.fn<ProviderFetcher>((_url, init) => new Promise((_resolve, reject) => {
+    const signal = init.signal;
+    if (signal == null) throw new Error('Expected the upstream request signal');
+    signal.addEventListener('abort', () => { reject(signal.reason); }, { once: true });
+    started.resolve();
+  }));
+  const { options, pending, abort } = host(fetch);
+  if (timing === 'before fetch') abort.abort();
+  const running = run(ollamaPipelines.openaiChatCompletions, {
+    ...entry,
+    'request.openaiChatCompletions': { model: 'public-model', messages: [] },
+  }, options);
   try {
-    const exchange = run(ollamaPipelines.decision, decisionFacts, { services });
-    if (injectBug) {
-      await expect(exchange.result).rejects.toBe(bug);
-      await expect(exchange.done).rejects.toBe(bug);
-    } else {
-      expect((await exchange.result)['response.decision']).toMatchObject({ kind: 'error', source: 'upstream', error: { answers: [] } });
-      await exchange.done;
+    if (timing === 'during fetch') {
+      await started.promise;
+      abort.abort();
     }
-    expect(response.bodyUsed).toBe(true);
-    expect(response.body?.locked).toBe(false);
+    expect(await running.result).toEqual({
+      'response.http': null,
+      'response.openaiChatCompletions': {
+        kind: 'error',
+        source: 'local',
+        error: { error: { type: 'api_error', message: 'Upstream request cancelled' } },
+      },
+    });
+    expect(fetch).toHaveBeenCalledTimes(timing === 'before fetch' ? 0 : 1);
+    expect(pending).toHaveLength(0);
+    await running.done;
   } finally {
-    parse?.mockRestore();
+    abort.abort();
+    await Promise.all(pending);
   }
 });
 
-verifyOperation(ollamaPipelines.openaiAudioTranscriptions, {
-  ...facts,
-  'request.openaiAudioTranscriptions': move({ entries: [{ name: 'model', value: 'public' }] }),
-}, 'response.openaiAudioTranscriptions', () => sse('{"type":"transcript.text.done","text":"speech"}'), 'stream');
+test('counts messages with the protocol header and no Ollama probe', async () => {
+  const fetch = vi.fn<ProviderFetcher>(async (_url, init) => {
+    expect(new Headers(init.headers).get('anthropic-beta')).toBe('future-feature');
+    expect(await new Response(init.body as Uint8Array<ArrayBuffer>).json()).toEqual({ model: 'native-model', messages: [] });
+    return { response: Response.json({ input_tokens: 9 }) };
+  });
+  await withRun(ollamaPipelines.anthropicMessagesCountTokens, {
+    ...entry,
+    'request.anthropicMessagesCountTokens': { model: 'public-model', messages: [] },
+  }, fetch, async (running, pending) => {
+    const answer = await running.result;
+    expect(answer['response.anthropicMessagesCountTokens']).toEqual({ kind: 'result', result: { input_tokens: 9 } });
+    expect(answer['response.usageModelKey']).toBe('native-model');
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://ollama.example/v1/messages/count_tokens', expect.anything());
+    expect(pending).toHaveLength(0);
+  });
+});
 
-verifyOperation(ollamaPipelines.openaiChatCompletions, {
-  ...facts,
-  'request.openaiChatCompletions': move({ model: 'public', messages: [] }),
-}, 'response.openaiChatCompletions', () => sse('{"id":"unit","object":"chat.completion.chunk","created":1,"model":"unit","choices":[]}'), 'stream');
+test.each([
+  { status: 204, body: null, kind: 'result' },
+  { status: 205, body: null, kind: 'result' },
+  { status: 200, body: null, kind: 'error' },
+  { status: 200, body: '', kind: 'error' },
+  { status: 200, body: 'null', kind: 'error' },
+] as const)('handles HTTP $status with count body $body', async ({ status, body, kind }) => {
+  const fetch = vi.fn<ProviderFetcher>(async () => ({
+    response: new Response(body, {
+      status,
+      statusText: 'Upstream count response',
+      headers: { 'content-type': 'application/json', 'x-upstream': 'kept' },
+    }),
+  }));
+  await withRun(ollamaPipelines.anthropicMessagesCountTokens, {
+    ...entry,
+    'request.anthropicMessagesCountTokens': { model: 'public-model', messages: [] },
+  }, fetch, async running => {
+    const answer = await running.result;
+    expect(answer['response.http']).toMatchObject({
+      status,
+      statusText: 'Upstream count response',
+      headers: [['content-type', 'application/json'], ['x-upstream', 'kept']],
+      body: null,
+    });
+    expect(answer['response.usageModelKey']).toBe('native-model');
+    const outcome = answer['response.anthropicMessagesCountTokens'];
+    if (kind === 'result') {
+      expect(outcome).toEqual({ kind: 'result', result: null });
+    } else {
+      expect(outcome).toMatchObject({ kind: 'error', source: 'upstream' });
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+});
 
-verifyOperation(ollamaPipelines.openaiCompletions, {
-  ...facts,
-  'request.openaiCompletions': move({ model: 'public', prompt: 'hello' }),
-}, 'response.openaiCompletions', () => Response.json({ id: 'done', object: 'text_completion', created: 1, model: 'unit', choices: [] }), 'result');
+test('self-hosted Ollama requests omit authorization and account probing', async () => {
+  const fetch = vi.fn<ProviderFetcher>(async (_url, init) => {
+    expect(new Headers(init.headers).has('authorization')).toBe(false);
+    return { response: Response.json({ data: [] }) };
+  });
+  await withRun(ollamaPipelines.openaiEmbeddings, {
+    ...entry,
+    'provider.upstream': toOllamaUpstream({ ...record, config: { baseUrl: 'http://127.0.0.1:11434' } }),
+    'request.openaiEmbeddings': { model: 'public-model', input: 'hello' },
+  }, fetch, async (running, pending) => {
+    expect((await running.result)['response.openaiEmbeddings']).toEqual({ kind: 'result', result: { data: [] } });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:11434/v1/embeddings', expect.anything());
+    expect(pending).toHaveLength(0);
+  });
+});
 
-verifyOperation(ollamaPipelines.openaiEmbeddings, {
-  ...facts,
-  'request.openaiEmbeddings': move({ model: 'public', input: 'text' }),
-}, 'response.openaiEmbeddings', () => Response.json({ data: [] }), 'result');
+test.each(['vendor-deepseek', 'vendor-qwen', undefined] as const)('normalizes Ollama Chat Completions for the selected flag %s', async flag => {
+  const assistant = { role: 'assistant' as const, content: '', reasoning_text: 'previous reasoning' };
+  const usage = { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 };
+  const event = { id: 'turn', choices: [{ index: 0, delta: { reasoning_content: 'new reasoning' } }], usage: { ...usage, prompt_cache_hit_tokens: 5, prompt_cache_miss_tokens: 3 } };
+  const fetch = vi.fn<ProviderFetcher>(async (_url, init) => {
+    const body = await new Response(init.body as Uint8Array<ArrayBuffer>).json();
+    expect(body).toEqual({
+      model: 'native-model',
+      stream: true,
+      ...(flag === 'vendor-deepseek'
+        ? { thinking: { type: 'disabled' }, messages: [{ role: 'assistant', content: '', reasoning_content: 'previous reasoning' }] }
+        : { messages: [assistant], ...(flag === 'vendor-qwen' ? { enable_thinking: false } : { reasoning_effort: 'none' }) }),
+    });
+    return { response: new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }) };
+  });
+  await withRun(ollamaPipelines.openaiChatCompletions, {
+    ...entry,
+    'provider.model': { ...model, enabledFlags: flag === undefined ? [] : [flag] },
+    'request.openaiChatCompletions': { model: 'public-model', messages: [assistant], reasoning_effort: 'none' },
+  }, fetch, async running => {
+    const outcome = (await running.result)['response.openaiChatCompletions'];
+    if (outcome.kind !== 'stream') throw new Error('Expected chat frames');
+    expect(await Array.fromAsync(running.read(outcome.stream))).toEqual([{
+      ok: true,
+      value: flag === 'vendor-deepseek'
+        ? { ...event, choices: [{ index: 0, delta: { reasoning_text: 'new reasoning' } }], usage: { ...usage, prompt_tokens_details: { cached_tokens: 5 } } }
+        : event,
+    }]);
+  });
+});
 
-verifyOperation(ollamaPipelines.openaiResponses, {
-  ...facts,
-  'request.openaiResponses': move({ model: 'public', input: [] }),
-}, 'response.openaiResponses', () => sse('[DONE]'), 'stream');
+test.each([true, false])('applies the Ollama Kimi usage flag when enabled=%s', async enabled => {
+  const usage = { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 };
+  const event = { id: 'turn', choices: [], usage: { ...usage, cached_tokens: 6 } };
+  const fetch = vi.fn<ProviderFetcher>(async () => ({
+    response: new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }),
+  }));
+  await withRun(ollamaPipelines.openaiChatCompletions, {
+    ...entry,
+    'provider.model': { ...model, enabledFlags: enabled ? ['vendor-kimi'] : [] },
+    'request.openaiChatCompletions': { model: 'public-model', messages: [] },
+  }, fetch, async running => {
+    const outcome = (await running.result)['response.openaiChatCompletions'];
+    if (outcome.kind !== 'stream') throw new Error('Expected chat frames');
+    expect(await Array.fromAsync(running.read(outcome.stream))).toEqual([{
+      ok: true,
+      value: enabled ? { ...event, usage: { ...usage, prompt_tokens_details: { cached_tokens: 6 } } } : event,
+    }]);
+  });
+});
 
-verifyOperation(ollamaPipelines.openaiResponsesCompact, {
-  ...facts,
-  'request.openaiResponses': move({ model: 'public', input: [], prompt_cache_options: null }),
-}, 'response.openaiResponses', () => Response.json({ id: 'compact', object: 'response.compaction', output: [] }), 'result');
+test.each([
+  ['vendor-deepseek', { thinking: { type: 'disabled' } }],
+  ['vendor-qwen', { enable_thinking: false }],
+  [undefined, { reasoning: { effort: 'none' } }],
+] as const)('normalizes Ollama Responses for the selected flag %s', async (flag, expected) => {
+  const fetch = vi.fn<ProviderFetcher>(async (_url, init) => {
+    expect(await new Response(init.body as Uint8Array<ArrayBuffer>).json()).toEqual({
+      model: 'native-model', stream: true, input: [], ...expected,
+    });
+    const event = { type: 'response.completed', response: { id: 'turn', status: 'completed', object: 'response', output: [] } };
+    return { response: new Response(`event: response.completed\ndata: ${JSON.stringify(event)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }) };
+  });
+  await withRun(ollamaPipelines.openaiResponses, {
+    ...entry,
+    'provider.model': { ...model, enabledFlags: flag === undefined ? [] : [flag] },
+    'request.openaiResponses': { model: 'public-model', input: [], reasoning: { effort: 'none' } },
+  }, fetch, async running => {
+    const outcome = (await running.result)['response.openaiResponses'];
+    if (outcome.kind !== 'stream') throw new Error('Expected Responses frames');
+    expect((await Array.fromAsync(running.read(outcome.stream))).at(-1)).toMatchObject({
+      ok: true, value: { type: 'response.completed', response: { id: 'turn' } },
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://ollama.example/v1/responses', expect.anything());
+  });
+});
+
+test.each([true, false])('uses the requested Ollama Completions delivery mode (stream=%s)', async stream => {
+  const completion = {
+    id: 'turn', model: 'native-model', object: 'text_completion', created: 1,
+    choices: [{ index: 0, text: 'text', finish_reason: 'stop', vendor_extension: { order: 1 } }],
+    vendor_extension: { timing: 12 },
+  };
+  const fetch = vi.fn<ProviderFetcher>(async (_url, init) => {
+    expect(await new Response(init.body as Uint8Array<ArrayBuffer>).json()).toEqual({ model: 'native-model', prompt: 'say text', stream });
+    return {
+      response: stream ? new Response(`data: ${JSON.stringify(completion)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } }) : Response.json(completion),
+    };
+  });
+  await withRun(ollamaPipelines.openaiCompletions, {
+    ...entry,
+    'request.openaiCompletions': { model: 'public-model', prompt: 'say text', stream },
+  }, fetch, async running => {
+    const outcome = (await running.result)['response.openaiCompletions'];
+    if (stream) {
+      if (outcome.kind !== 'stream') throw new Error('Expected Completions frames');
+      expect(await Array.fromAsync(running.read(outcome.stream))).toEqual([{ ok: true, value: completion }]);
+    } else {
+      expect(outcome).toEqual({ kind: 'result', result: completion });
+    }
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://ollama.example/v1/completions', expect.anything());
+  });
+});
+
+test('sends Compact requests using only the compact wire fields', async () => {
+  const compact = { id: 'compact', object: 'response.compaction', output: [], vendor_extension: { timing: 12 } };
+  const fetch = vi.fn<ProviderFetcher>(async (_url, init) => {
+    expect(await new Response(init.body as Uint8Array<ArrayBuffer>).json()).toEqual({
+      model: 'native-model', input: [], prompt_cache_options: null,
+    });
+    return { response: Response.json(compact) };
+  });
+  const body = { model: 'public-model', input: [], store: true, temperature: 0, prompt_cache_options: null };
+  await withRun(ollamaPipelines.openaiResponsesCompact, {
+    ...entry,
+    'request.openaiResponsesCompact': body,
+  }, fetch, async running => {
+    expect((await running.result)['response.openaiResponsesCompact']).toEqual({ kind: 'result', result: compact });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://ollama.example/v1/responses/compact', expect.anything());
+  });
+});
+
+test('rejects malformed success choices and compact output items', async () => {
+  const completion = { id: 'turn', model: 'native-model', object: 'text_completion', created: 1, choices: [null] };
+  await withRun(ollamaPipelines.openaiCompletions, {
+    ...entry,
+    'request.openaiCompletions': { model: 'public-model', prompt: 'say text' },
+  }, async () => ({ response: Response.json(completion) }), async running => {
+    expect((await running.result)['response.openaiCompletions']).toMatchObject({ kind: 'error', source: 'upstream' });
+  });
+  const compact = { id: 'compact', object: 'response.compaction', output: [{ type: 'compaction', encrypted_content: false }] };
+  await withRun(ollamaPipelines.openaiResponsesCompact, {
+    ...entry,
+    'request.openaiResponsesCompact': { model: 'public-model', input: [] },
+  }, async () => ({ response: Response.json(compact) }), async running => {
+    expect((await running.result)['response.openaiResponsesCompact']).toMatchObject({ kind: 'error', source: 'upstream' });
+  });
+});
+
+const invalidDecision = '{ "answers": { "damaged": { "type": "choice", "choice": "damaged", "confidence": 0.9, "probabilities": {"damaged": "invalid"} } } }';
+test.each([
+  { sameDialect: true, body: '{ "answers": { "damaged": { "type": "noul", "noul": 1.0 } } }', malformed: false },
+  { sameDialect: false, body: '{ "answers": { "damaged": { "type": "noul", "noul": 0.75 } } }', malformed: false },
+  { sameDialect: true, body: '{ "unexpected_response": [] }', malformed: true },
+  { sameDialect: true, body: invalidDecision, malformed: true },
+  { sameDialect: false, body: invalidDecision, malformed: true },
+])('checks Ollama Decision responses with same dialect=$sameDialect and body=$body', async ({ sameDialect, body, malformed }) => {
+  const fetch = vi.fn<ProviderFetcher>(async (_url, init) => {
+    expect(await new Response(init.body as Uint8Array<ArrayBuffer>).json()).toMatchObject({ model: 'native-model' });
+    return { response: new Response(body, { headers: { 'content-type': 'application/json' } }) };
+  });
+  const { request } = sameDialect
+    ? parseDecisionRequest('typesafe-systemone', { model: 'public-model', state: 'A damaged box', questions: { damaged: { type: 'noul', instructions: 'Is it damaged?' } } })
+    : parseDecisionRequest('openai-decisions', { model: 'public-model', input: 'A damaged box', questions: [{ type: 'predicate', name: 'damaged', instructions: 'Is it damaged?' }] });
+  await withRun(ollamaPipelines.decision, {
+    ...entry,
+    'provider.model': { ...model, decisionTarget: { protocol: 'typesafe-systemone' } },
+    'request.decision': request,
+  }, fetch, async (running, pending) => {
+    const answer = await running.result;
+    expect(answer['response.usageModelKey']).toBe('native-model');
+    const outcome = answer['response.decision'];
+    if (malformed) {
+      expect(outcome).toMatchObject({ kind: 'error', source: 'upstream' });
+    } else if (sameDialect) {
+      expect(outcome).toEqual({ kind: 'result', result: new TextEncoder().encode(body) });
+    } else {
+      expect(outcome).toMatchObject({ kind: 'result', result: { answers: [{ type: 'noul', name: 'damaged', noul: 0.75 }] } });
+    }
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(`https://ollama.example${DEFAULT_DECISION_PATHS['typesafe-systemone']}`, expect.anything());
+    expect(pending).toHaveLength(0);
+  });
+});
+
+test('a missing Decision target fails before Ollama dispatches or emits a model identity', async () => {
+  const fetch = vi.fn<ProviderFetcher>();
+  const { options, events, pending, abort } = host(fetch);
+  const { request } = parseDecisionRequest('typesafe-systemone', {
+    model: 'public-model', state: 'A damaged box', questions: { damaged: { type: 'noul', instructions: 'Is it damaged?' } },
+  });
+  const running = run(ollamaPipelines.decision, { ...entry, 'request.decision': request }, options);
+  try {
+    await Promise.all([
+      expect(running.result).rejects.toThrow('must use a System One target'),
+      expect(running.done).rejects.toThrow('must use a System One target'),
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(pending).toHaveLength(0);
+    expect(events.some(event => event.type === 'stage.leaved' && 'facts' in event && 'response.usageModelKey' in event.facts)).toBe(false);
+  } finally {
+    abort.abort();
+    await Promise.all(pending);
+  }
+});

@@ -1,8 +1,7 @@
 import { useState } from 'react';
 
-import { getArchive } from './archive';
-import type { RequestArchive } from './archive';
-import { downloadArchives } from './export';
+import { downloadRecords, type ArchiveExport } from './export';
+import { api, requestResponse } from '../../api/client';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { Checkbox } from '../ui/fluent-form-controls';
@@ -18,11 +17,13 @@ export function BatchExport({ keyId, selected, loadedIds, onChange }: { keyId: s
     setBusy(true);
     setError(false);
     try {
-      const archives: RequestArchive[] = [];
+      const records: ArchiveExport[] = [];
       for (const recordId of selected) {
-        archives.push(await getArchive(keyId, recordId));
+        const result = await requestResponse(() => api.api.dump.keys[':keyId'].records[':recordId'].archive.$get({ param: { keyId, recordId } }));
+        if (result.error) throw result.error;
+        records.push({ id: recordId, archive: await result.data.text() });
       }
-      downloadArchives(archives, separate);
+      downloadRecords(records, separate);
     } catch {
       setError(true);
     } finally {

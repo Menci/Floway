@@ -20,8 +20,9 @@
 // a strict parser would reject a perfectly usable new field as malformed.
 
 import { CLAUDE_CODE_OAUTH_USER_AGENT, CLAUDE_CODE_USAGE_PROBE_URL } from './constants.ts';
-import type { ClaudeCodeUpstreamState } from './state.ts';
-import type { Fetcher } from '@floway-dev/provider';
+import { readClaudeCodeUpstreamState, type ClaudeCodeUpstreamState } from './state.ts';
+import { claudeCodeProbeMetrics } from './upstream-metrics.ts';
+import type { Fetcher, ProviderRepo } from '@floway-dev/provider';
 
 export interface ClaudeCodeUsageProbeResult {
   // Stamped by the caller onto its persisted slot so the dashboard can show staleness.
@@ -80,4 +81,12 @@ export const mergeClaudeCodeUsageProbe = (state: ClaudeCodeUpstreamState, probe:
       ? { ...account, usageProbeSnapshot: { fetchedAt, data: probe.body } }
       : account),
   };
+};
+
+export const persistClaudeCodeUsageProbe = async (upstreamId: string, probe: ClaudeCodeUsageProbeResult, repo: ProviderRepo): Promise<void> => {
+  await repo.upstreams.saveState(upstreamId, current =>
+    mergeClaudeCodeUsageProbe(readClaudeCodeUpstreamState(current), probe));
+  const fetchedAt = Date.parse(probe.fetched_at);
+  await Promise.all(claudeCodeProbeMetrics(probe.body).map(({ name, labels, value }) =>
+    repo.recordUpstreamMetric(upstreamId, name, labels, value, fetchedAt)));
 };

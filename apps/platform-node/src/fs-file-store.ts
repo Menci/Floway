@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve, sep } from 'node:path';
 
 import type { FileStore } from '@floway-dev/platform';
@@ -9,8 +9,15 @@ import type { FileStore } from '@floway-dev/platform';
 // translated to native path segments on the way in/out so the same key reads
 // identically on Windows and POSIX hosts.
 //
-// The operator controls access to the gateway-trusted root with filesystem
-// permissions and the process umask.
+// Threat model: `root` (`FLOWAY_FILES_DIR`) is gateway-trusted. Everything
+// dumped here is data the gateway already holds in its database (API keys,
+// upstream credentials, request payloads); fs-level access to this directory
+// is already equivalent to gateway compromise. We deliberately do not mode
+// 0o600 / 0o700 the writes — bodies are stored verbatim and the OS-level
+// confidentiality boundary belongs to the operator (umask, mount perms,
+// dedicated user). The dashboard redacts sensitive headers at render time
+// for human display, but the on-disk record stays untouched so an operator
+// can replay or diff against upstream byte-for-byte.
 export class FsFileStore implements FileStore {
   private readonly root: string;
 
@@ -28,31 +35,12 @@ export class FsFileStore implements FileStore {
     await writeFile(path, body);
   }
 
-  async putStream(key: string, body: ReadableStream<Uint8Array>): Promise<void> {
-    const path = this.pathFor(key);
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, body);
-  }
-
   async get(key: string): Promise<Uint8Array | null> {
     try {
       return new Uint8Array(await readFile(this.pathFor(key)));
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw e;
-    }
-  }
-
-  async getStream(key: string): Promise<ReadableStream<Uint8Array> | null> {
-    try {
-      const file = await open(this.pathFor(key), 'r');
-      // Node supplies a byte-oriented Web Stream through its separate
-      // node:stream/web declaration.
-      // https://github.com/nodejs/node/commit/6f4c9dd423
-      return file.readableWebStream({ autoClose: true }) as unknown as ReadableStream<Uint8Array>;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw error;
     }
   }
 

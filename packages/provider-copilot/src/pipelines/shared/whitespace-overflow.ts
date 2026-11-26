@@ -3,8 +3,7 @@
  * line breaks / tabs in function `arguments` until `max_tokens`, which keeps
  * the client hanging while never producing valid JSON.
  *
- * Two stages (OpenAI Chat Completions and OpenAI Responses) share this counter and
- * threshold so the defense fires the same way on both upstream shapes.
+ * OpenAI Chat Completions and OpenAI Responses share the counter and threshold.
  *
  * References:
  * - https://github.com/caozhiyuan/copilot-api/commit/4c0d775e1dc6b8648c7ad5f21fb783fc3246facf

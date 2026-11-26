@@ -1,8 +1,9 @@
 import { test } from 'vitest';
 
-import { getCustomProvidedModels } from '../src/catalog.ts';
+import { getCustomModels } from '../src/index.ts';
 import type { ModelPricing } from '@floway-dev/protocols/common';
-import { directFetcher, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/provider';
+import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/provider';
+import { directFetcher } from '@floway-dev/provider';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 
 interface BuildOptions {
@@ -36,7 +37,7 @@ const buildCustomUpstream = (options: BuildOptions = {}): UpstreamRecord => ({
   },
 });
 
-test('getProvidedModels returns only manual models and never fetches when modelsFetch is disabled', async () => {
+test('getCustomModels returns only manual models and never fetches when modelsFetch is disabled', async () => {
   const record = buildCustomUpstream({
     modelsFetchEnabled: false,
     models: [
@@ -57,7 +58,7 @@ test('getProvidedModels returns only manual models and never fetches when models
       return jsonResponse({ object: 'list', data: [{ id: 'should-not-appear' }] });
     },
     async () => {
-      const models = await getCustomProvidedModels(record, directFetcher);
+      const models = await getCustomModels(record, directFetcher);
       assertEquals(models.length, 1);
       assertEquals(models[0].id, 'manual-only');
       assertEquals(models[0].upstreamModelId, 'manual-only');
@@ -91,7 +92,7 @@ test('A manual model whose upstreamModelId matches an auto-fetched id overrides 
       ],
     }),
     async () => {
-      const models = await getCustomProvidedModels(record, directFetcher);
+      const models = await getCustomModels(record, directFetcher);
       assertEquals(models.map(m => m.id), ['shared-id', 'auto-only']);
       assertEquals(models[0].display_name, 'Manual Override');
       assertEquals(models[0].pricing, manualPricing);
@@ -111,7 +112,7 @@ test('a manual model without explicit pricing inherits pricing from its shadowed
       data: [{ id: 'shared-id', pricing: inheritedPricing }],
     }),
     async () => {
-      const models = await getCustomProvidedModels(record, directFetcher);
+      const models = await getCustomModels(record, directFetcher);
       assertEquals(models.length, 1);
       assertEquals(models[0]?.id, 'shared-id');
       assertEquals(models[0]?.pricing, inheritedPricing);
@@ -123,7 +124,7 @@ test('auto-fetched rerank models stay out of the routable provider catalog', asy
   const record = buildCustomUpstream();
   const models = await withMockedFetch(
     () => jsonResponse({ object: 'list', data: [{ id: 'auto-reranker', kind: 'rerank' }, { id: 'chat-model', kind: 'chat' }] }),
-    async () => await getCustomProvidedModels(record, directFetcher),
+    async () => await getCustomModels(record, directFetcher),
   );
   assertEquals(models.map(model => model.id), ['chat-model']);
 });

@@ -1,17 +1,18 @@
 import { test } from 'vitest';
 
 import { setInitiatorHeader } from '../../../src/pipelines/openai-responses/set-initiator-header.ts';
-import { runStage, type StageRequest } from '../stage.ts';
+import { inspectStages, type StageFixture } from '../inspect.ts';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, stubProviderModel } from '@floway-dev/test-utils';
 
-const requestFor = (payload: CanonicalOpenAIResponsesPayload): StageRequest<'openaiResponses'> => ({
+const invocation = (payload: CanonicalOpenAIResponsesPayload): StageFixture<'openaiResponses'> => ({
   payload,
   headers: new Headers(),
+  model: stubProviderModel({ endpoints: { openaiResponses: {} } }),
 });
 
 test('OpenAI Responses initiator is user for a final developer message', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'gpt-test',
     input: [
       {
@@ -22,13 +23,13 @@ test('OpenAI Responses initiator is user for a final developer message', async (
     ],
   });
 
-  const result = await runStage(setInitiatorHeader, 'openaiResponses', request);
+  const ctx = await inspectStages('openaiResponses', setInitiatorHeader('openaiResponses'), fixture);
 
-  assertEquals(result.headers.get('x-initiator'), 'user');
+  assertEquals(ctx.headers.get('x-initiator'), 'user');
 });
 
 test('OpenAI Responses initiator is agent when the last input item is a function_call_output', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'gpt-test',
     input: [
       {
@@ -51,13 +52,13 @@ test('OpenAI Responses initiator is agent when the last input item is a function
     ],
   });
 
-  const result = await runStage(setInitiatorHeader, 'openaiResponses', request);
+  const ctx = await inspectStages('openaiResponses', setInitiatorHeader('openaiResponses'), fixture);
 
-  assertEquals(result.headers.get('x-initiator'), 'agent');
+  assertEquals(ctx.headers.get('x-initiator'), 'agent');
 });
 
 test('OpenAI Responses initiator is agent when the last input item is an assistant message replay', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'gpt-test',
     input: [
       {
@@ -73,7 +74,7 @@ test('OpenAI Responses initiator is agent when the last input item is an assista
     ],
   });
 
-  const result = await runStage(setInitiatorHeader, 'openaiResponses', request);
+  const ctx = await inspectStages('openaiResponses', setInitiatorHeader('openaiResponses'), fixture);
 
-  assertEquals(result.headers.get('x-initiator'), 'agent');
+  assertEquals(ctx.headers.get('x-initiator'), 'agent');
 });

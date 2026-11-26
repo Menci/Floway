@@ -39,6 +39,14 @@ export type ClaudeCodeUpstreamRecord = UpstreamRecord & {
   config: ClaudeCodeUpstreamConfig;
 };
 
+export type ClaudeCodeUpstream = ProviderUpstream<'claude-code', ClaudeCodeUpstreamConfig>;
+
+export const toClaudeCodeUpstream = (record: UpstreamRecord): ClaudeCodeUpstream => {
+  assertClaudeCodeUpstreamRecord(record);
+  const { id, kind, name, config } = record;
+  return { id, kind, name, config };
+};
+
 function assertClaudeCodeAccountIdentity(value: unknown, where: string): asserts value is ClaudeCodeAccountIdentity {
   const allowed = new Set(['email', 'accountUuid', 'organizationUuid', 'subscriptionType', 'rateLimitTier'] as const);
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -94,9 +102,3 @@ export function assertClaudeCodeUpstreamRecord(record: UpstreamRecord): asserts 
   }
   assertClaudeCodeUpstreamConfig(record.config);
 }
-
-export const claudeCodeUpstreamFact = (record: UpstreamRecord): ProviderUpstream<'claude-code', ClaudeCodeUpstreamConfig> => {
-  assertClaudeCodeUpstreamRecord(record);
-  const { id, kind, name, config } = record;
-  return { id, kind, name, config };
-};

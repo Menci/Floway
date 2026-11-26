@@ -92,9 +92,12 @@ export const assertCopilotUpstreamRecord = (record: UpstreamRecord): CopilotUpst
   };
 };
 
-type CopilotConfigFact = Pick<CopilotUpstreamConfig, 'githubHost'> & { readonly githubToken: Secret<string> };
+export type CopilotUpstream = ProviderUpstream<'copilot', {
+  readonly githubHost: string;
+  readonly githubToken: Secret<string>;
+}>;
 
-export const copilotUpstreamFact = (record: UpstreamRecord): ProviderUpstream<'copilot', CopilotConfigFact> => {
+export const copilotUpstreamFact = (record: UpstreamRecord): CopilotUpstream => {
   const { id, kind, name, config } = assertCopilotUpstreamRecord(record);
   return { id, kind, name, config: { githubHost: config.githubHost, githubToken: Secret.from(config.githubToken) } };
 };

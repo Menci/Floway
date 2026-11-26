@@ -1,8 +1,6 @@
 export type { InternalDebugError } from './error.ts';
 export { internalDebugErrorFields, toInternalDebugError } from './error.ts';
 
-export { discardUpstreamResponse } from './result.ts';
-
 export type {
   InternalAliasedFrom,
   InternalModel,
@@ -13,22 +11,16 @@ export type {
   UpstreamRecord,
 } from './model.ts';
 export { ALL_PROVIDER_KINDS, assertUpstreamProviderKind, normalizeUpstreamHue, UPSTREAM_HUE_DEGREES } from './model.ts';
-export type { PerformanceOperation, PerformanceTelemetryContext } from './telemetry.ts';
+export type { PerformanceOperation, PerformanceTelemetryContext, TelemetryModelIdentity } from './telemetry.ts';
 export { parsePerformanceOperation, PERFORMANCE_OPERATIONS } from './telemetry.ts';
 
 export type { AddressableForm, ModelPrefixConfig } from './model-prefix.ts';
 export { MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, normalizeModelPrefix } from './model-prefix.ts';
 
 export type { OpenAIImagesEditsRequest, OpenAIImagesEditsSource } from './images.ts';
-export { serializeOpenAIImagesEditsHttpBody, serializeOpenAIImagesEditsJsonPayload, serializeOpenAIImagesEditsRequest } from './images.ts';
-export { readUploadedFile, serializeMultipartHttpBody, type UploadedFile } from './multipart.ts';
+export { serializeOpenAIImagesEditsBody, serializeOpenAIImagesEditsJsonBody, serializeOpenAIImagesEditsJsonPayload, serializeOpenAIImagesEditsRequest } from './images.ts';
 export type { OpenAIAudioTranscriptionFormEntry, OpenAIAudioTranscriptionRequest } from './audio.ts';
 export { serializeModelFieldOpenAIAudioTranscriptionRequest, serializeModelPathOpenAIAudioTranscriptionRequest } from './audio.ts';
-export type { GatewayFacts, ProtocolError, ProtocolOutcome, ProtocolStreamError, ProviderModelFact, ProviderOperation, ProviderOperationFacts, ProviderPipelines, ProviderServices, ProviderUpstream } from './pipelines.ts';
-export { toProviderModelFact } from './pipelines.ts';
-export { stripHeaders } from './headers.ts';
-export { httpTerminal, type ProviderTransportFacts } from './http-terminal.ts';
-export { parseErrorBody, parseJsonBody, parseResultBody, parseSseBody, type FormatProviderError, type ProviderSseEof, type ProviderStreamParser } from './parse-response.ts';
 
 export { formatUpstreamMetricIdentity, groupUpstreamMetricSamples, quotaPercentDisplay, recordUpstreamMetric, recordUpstreamMetrics, resolveUpstreamMetricDisplaySeries, upstreamMetricAxisPriority } from './upstream-metrics.ts';
 export type { GroupedUpstreamMetricSamples, UpstreamMetrics, UpstreamMetricDisplay, UpstreamMetricDisplayOptions, UpstreamMetricDisplaySeries, UpstreamMetricLabelKey, UpstreamMetricObservation, UpstreamMetricSample, UpstreamMetricUnit } from './upstream-metrics.ts';
@@ -72,13 +64,23 @@ export {
 export type { ValidatePathErr, ValidatePathOk } from './join.ts';
 export { joinBaseAndPath, validateUpstreamPath } from './join.ts';
 
-export type { Fetcher, FetchInit, HttpHeaderLines, ReplayableBody } from './options.ts';
-export { directFetcher, isReplayableBody, toRequestInit } from './options.ts';
+export type { Fetcher, FetchInit, HttpHeaderLines, ReplayableBody, UpstreamFetchOptions } from './options.ts';
+export { directFetcher, discardUpstreamResponse, dispatchUpstreamFetch, identityWrapUpstreamCall, isReplayableBody, toRequestInit } from './options.ts';
 
 export { isAbortError } from './abort.ts';
 
 export { jsonRequestBody } from './json-request.ts';
 export { sha256Json, sha256JsonHex } from './json-hash.ts';
+
+export type {
+  GatewayFacts, HttpTerminalFacts, MultipartFile, OpenAIAudioTranscriptionPayload, OpenAIImagesEditsPayload,
+  ProtocolError, ProtocolOutcome, ProtocolStreamError, ProviderModelFact, ProviderOperation, ProviderOperationFacts,
+  ProviderPipelines, ProviderRequestFacts, ProviderResponseFacts, ProviderServices, ProviderUpstream,
+} from './pipeline-facts.ts';
+export { toProviderModelFact } from './pipeline-facts.ts';
+export { httpTerminal } from './http-terminal.ts';
+export { stripHeaders } from './strip-headers.ts';
+export { httpDialError, parseHttpResponse, parseJsonBody, parseResultResponse, parseSseResponse, type FormatProtocolError, type ProtocolStreamDecoder } from './parse-response.ts';
 
 export {
   base64ToBytes,

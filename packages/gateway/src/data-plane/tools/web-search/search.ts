@@ -10,10 +10,16 @@ export const runWebSearchAndRecordUsage = async (opts: {
   try {
     return await opts.provider.search(opts.request);
   } finally {
-    await recordWebSearchUsage({
-      provider: opts.providerName,
-      keyId: opts.keyId,
-      action: 'search',
-    });
+    // Telemetry must never mask the provider result; log and swallow
+    // recording failures.
+    try {
+      await recordWebSearchUsage({
+        provider: opts.providerName,
+        keyId: opts.keyId,
+        action: 'search',
+      });
+    } catch (error) {
+      console.error('Web search usage record error:', error);
+    }
   }
 };

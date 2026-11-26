@@ -2,17 +2,18 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import {
+  createChatGPTAccessTokenEnsurer,
   mintChatGPTAccessToken,
   putChatGPTAccessToken,
   type ChatGPTAccessTokenEntry,
 } from '../src/access-token.ts';
 import { ChatGPTOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
-import { ensureChatGPTAccessToken } from '../src/service.ts';
 import type { ChatGPTUpstreamState } from '../src/state.ts';
 import { directFetcher, initProviderRepo, type UpstreamRecord } from '@floway-dev/provider';
 
 const accountId = 'acc_1';
 const upstreamId = 'up_a';
+const ensureChatGPTAccessToken = createChatGPTAccessTokenEnsurer();
 
 const makeRecord = (state: ChatGPTUpstreamState): UpstreamRecord => ({
   id: upstreamId,

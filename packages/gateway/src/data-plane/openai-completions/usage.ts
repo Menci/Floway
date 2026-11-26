@@ -1,9 +1,7 @@
 import type { TokenUsage } from '../../repo/types.ts';
-import type { StreamUsageObserver, UsageObserverContext } from '../pipeline/compute-usage.ts';
-import type { ServeCandidate } from '../pipeline/facts.ts';
-import { foldsExclusiveCacheTokens, openAICacheTokensFromUsage, tokenUsage, tokenUsageMeasurement } from '../shared/telemetry/usage.ts';
+import { computeUsage } from '../pipeline/compute-usage.ts';
+import { foldsExclusiveCacheTokens, openAICacheTokensFromUsage, requestOnlyUsageMeasurement, tokenUsage, tokenUsageMeasurement } from '../shared/telemetry/usage.ts';
 import { billableServiceTier, isOpenAIUsageOnlyEventShape, splitInclusiveInputTokens } from '@floway-dev/protocols/common';
-import type { OpenAICompletionsResult, OpenAICompletionsStreamEvent } from '@floway-dev/protocols/openai-completions';
 
 // `/v1/completions` shares OpenAI's CompletionUsage schema with
 // `/v1/chat/completions`. Both routes hand off to the shared
@@ -19,6 +17,9 @@ import type { OpenAICompletionsResult, OpenAICompletionsStreamEvent } from '@flo
 // non-streaming /v1/completions body (observed null on a Zhipu/GLM
 // fork); the streaming path was observed to omit the field.
 //
+// The selected model's flag identifies an upstream that reports cached input
+// outside the input total.
+
 export const tokenUsageFromOpenAICompletionsUsage = (
   usage: unknown,
   serviceTier: string | null | undefined,
@@ -50,25 +51,31 @@ export const tokenUsageFromOpenAICompletionsUsage = (
   });
 };
 
-type WithServiceTier<T> = T & { readonly service_tier?: string | null };
+type UsageEnvelope = { usage?: unknown; service_tier?: string | null };
 
-const measureUsage = (usage: unknown, serviceTier: string | null | undefined, { model, upstream }: ServeCandidate) => {
-  const tokens = tokenUsageFromOpenAICompletionsUsage(usage, serviceTier, model.enabledFlags.includes('usage-exclusive-cached-tokens'), `${upstream.id}/${model.id}`);
-  return tokens === null ? null : tokenUsageMeasurement(tokens);
-};
-
-export const measureOpenAICompletionsUsage = ({ usage, service_tier: tier }: WithServiceTier<OpenAICompletionsResult>, { candidate }: UsageObserverContext) =>
-  measureUsage(usage, tier, candidate);
-
-export const observeOpenAICompletionsUsage = ({ candidate }: UsageObserverContext): StreamUsageObserver<OpenAICompletionsStreamEvent> => {
-  let usage: unknown;
-  let tier: string | null | undefined;
-  return {
-    observe(event: WithServiceTier<OpenAICompletionsStreamEvent>) {
-      if (event.service_tier !== undefined) tier = event.service_tier;
-      if (isOpenAIUsageOnlyEventShape(event)) usage = event.usage;
-      return null;
-    },
-    finish: () => measureUsage(usage, tier, candidate),
-  };
-};
+export const computeOpenAICompletionsUsage = computeUsage('openaiCompletions', {
+  needs: ['provider.model', 'provider.upstream'] as const,
+  result(result, { 'provider.model': model, 'provider.upstream': upstream }) {
+    const { usage, service_tier: tier } = result as UsageEnvelope;
+    const observed = tokenUsageFromOpenAICompletionsUsage(usage, tier, model.enabledFlags.includes('usage-exclusive-cached-tokens'), `${upstream.id}/${model.id}`);
+    return [observed === null ? requestOnlyUsageMeasurement() : tokenUsageMeasurement(observed)];
+  },
+  stream({ 'provider.model': model, 'provider.upstream': upstream }) {
+    let usage: unknown;
+    let tier: string | null | undefined;
+    const measure = () => {
+      const observed = tokenUsageFromOpenAICompletionsUsage(usage, tier, model.enabledFlags.includes('usage-exclusive-cached-tokens'), `${upstream.id}/${model.id}`);
+      return observed === null ? undefined : [tokenUsageMeasurement(observed)];
+    };
+    return {
+      frame(event) {
+        const { service_tier: eventTier, usage: eventUsage } = event as UsageEnvelope;
+        if (eventTier !== undefined) tier = eventTier;
+        if (isOpenAIUsageOnlyEventShape(event)) usage = eventUsage;
+        if (tier !== undefined) return measure();
+      },
+      done: () => measure() ?? [requestOnlyUsageMeasurement()],
+      error: measure,
+    };
+  },
+});

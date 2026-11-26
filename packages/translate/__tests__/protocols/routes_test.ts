@@ -69,6 +69,24 @@ const gemini: GeminiGenerateContentRequest = {
   generationConfig: { responseSchema: formatSchema, stopSequences: ['END'], maxOutputTokens: 16 },
 };
 
+test('explicit upstream failures terminate each target reader before the first event', async () => {
+  const options = { sidecarCodec: createTestSidecarCodec('test-codec-scope') };
+  const failed = { ok: false as const, error: new Error('upstream connection closed') };
+  const viaMessages = expectTrip(await routeOpenAIResponsesViaAnthropicMessages(responses, options));
+  const viaChat = expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(responses, options));
+  const viaResponses = expectTrip(await routeAnthropicMessagesViaOpenAIResponses(anthropic, options));
+
+  await expect(collect(viaMessages.events(iterate([failed])))).resolves.toMatchObject([
+    { type: 'event', event: { type: 'error', message: 'upstream connection closed' } },
+  ]);
+  await expect(collect(viaChat.events(iterate([failed])))).resolves.toMatchObject([
+    { type: 'event', event: { type: 'error', message: 'upstream connection closed' } },
+  ]);
+  await expect(collect(viaResponses.events(iterate([failed])))).resolves.toMatchObject([
+    { type: 'event', event: { type: 'error', error: { message: 'upstream connection closed' } } },
+  ]);
+});
+
 const objectsIn = (value: unknown): Set<object> => {
   const objects = new Set<object>();
   const visit = (current: unknown): void => {
@@ -128,9 +146,7 @@ test.each([
   const output = await collect(trip.events(iterate(frames)));
   const events = output.flatMap(frame => frame.type === 'event' ? [frame.event] : []);
   expect(events).toContainEqual(expect.objectContaining({ type: 'response.function_call_arguments.done', arguments: args }));
-  const responseOutcome = await collectOpenAIResponsesProtocolEventsToResult(iterate(output));
-  if (!responseOutcome.ok) throw responseOutcome.error.cause;
-  const response = responseOutcome.value;
+  const response = await collectOpenAIResponsesProtocolEventsToResult(iterate(output));
   expect(response.status).toBe('completed');
   expect(response.output).toContainEqual(expect.objectContaining({ type: 'function_call', name: 'f', arguments: args, status: 'completed' }));
 });
@@ -166,22 +182,16 @@ type AssistantTurn =
 const collectAssistantTurn = async (protocol: Protocol, frames: Parameters<typeof nativeResult>[1]): Promise<AssistantTurn> => {
   const events = iterate(frames);
   if (protocol === 'openai-responses') {
-    const resultOutcome = await collectOpenAIResponsesProtocolEventsToResult(events);
-    if (!resultOutcome.ok) throw resultOutcome.error.cause;
-    const result = resultOutcome.value;
+    const result = await collectOpenAIResponsesProtocolEventsToResult(events);
     return { protocol, turn: toOpenAIResponsesInputItems(result.output) };
   }
   if (protocol === 'openai-chat-completions') {
-    const resultOutcome = await collectOpenAIChatCompletionsProtocolEventsToResult(events);
-    if (!resultOutcome.ok) throw resultOutcome.error.cause;
-    const result = resultOutcome.value;
+    const result = await collectOpenAIChatCompletionsProtocolEventsToResult(events);
     assert(result.choices[0] !== undefined);
     return { protocol, turn: toOpenAIChatCompletionsInputAssistantMessage(result.choices[0].message) };
   }
   if (protocol === 'anthropic-messages') {
-    const resultOutcome = await collectAnthropicMessagesProtocolEventsToResult(events);
-    if (!resultOutcome.ok) throw resultOutcome.error.cause;
-    const result = resultOutcome.value;
+    const result = await collectAnthropicMessagesProtocolEventsToResult(events);
     return {
       protocol,
       turn: {
@@ -190,9 +200,7 @@ const collectAssistantTurn = async (protocol: Protocol, frames: Parameters<typeo
       },
     };
   }
-  const resultOutcome = await collectGeminiGenerateContentProtocolEventsToResult(events);
-  if (!resultOutcome.ok) throw resultOutcome.error.cause;
-  const result = resultOutcome.value;
+  const result = await collectGeminiGenerateContentProtocolEventsToResult(events);
   const content = result.candidates?.[0]?.content;
   assert(content !== undefined);
   return { protocol, turn: [content] };

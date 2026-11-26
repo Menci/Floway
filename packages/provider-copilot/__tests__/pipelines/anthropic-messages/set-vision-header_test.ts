@@ -1,17 +1,19 @@
 import { test } from 'vitest';
 
 import { setVisionHeader } from '../../../src/pipelines/anthropic-messages/set-vision-header.ts';
-import { runStage, type StageRequest } from '../stage.ts';
+import { inspectStages, type StageFixture } from '../inspect.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, stubProviderModel } from '@floway-dev/test-utils';
 
-const requestFor = (payload: AnthropicMessagesPayload): StageRequest<'anthropicMessages'> => ({
+const invocation = (payload: AnthropicMessagesPayload): StageFixture<'anthropicMessages'> => ({
   payload,
   headers: new Headers(),
+  anthropicBeta: [],
+  model: stubProviderModel({ endpoints: { anthropicMessages: {} } }),
 });
 
 test('Anthropic Messages vision header set when an image is nested inside tool_result.content', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'claude-test',
     max_tokens: 10,
     messages: [
@@ -30,7 +32,7 @@ test('Anthropic Messages vision header set when an image is nested inside tool_r
     ],
   });
 
-  const result = await runStage(setVisionHeader, 'anthropicMessages', request);
+  const ctx = await inspectStages('anthropicMessages', setVisionHeader('anthropicMessages'), fixture);
 
-  assertEquals(result.headers.get('copilot-vision-request'), 'true');
+  assertEquals(ctx.headers.get('copilot-vision-request'), 'true');
 });

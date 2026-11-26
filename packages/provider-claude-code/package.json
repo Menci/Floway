@@ -21,6 +21,7 @@
     "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/provider": "workspace:*",
+    "@guiiai/logg": "^1.2.12",
     "@noble/hashes": "^2.2.0",
     "uuid": "^14.0.1"
   },

@@ -1,31 +1,20 @@
-import { expect, test } from 'vitest';
+import { test } from 'vitest';
 
-import { hoistSystem } from '../../../src/pipelines/anthropic-messages/hoist-user-system-to-messages.ts';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import { withSystemInMessages } from '../../../src/pipelines/anthropic-messages/hoist-user-system-to-messages.ts';
+import { assertEquals } from '@floway-dev/test-utils';
 
-const payload = {
-  model: 'claude-sonnet-4-5-20250929',
-  max_tokens: 16,
-  messages: [{ role: 'user', content: 'real question' }],
-} satisfies AnthropicMessagesPayload;
-
-test('moves the text of system blocks into a balanced user/assistant pair', () => {
-  const updated = hoistSystem({
-    ...payload,
-    system: [
-      { type: 'text', text: 'First instruction', cache_control: { type: 'ephemeral' } },
-      { type: 'text', text: '' },
-      { type: 'text', text: 'Second instruction' },
-    ],
+test('captures a string system into a synthetic user/assistant pair and drops `system`', () => {
+  const payload = withSystemInMessages({
+    model: 'claude-test',
+    max_tokens: 16,
+    messages: [{ role: 'user', content: 'real question' }],
+    system: 'You are a pirate.',
   });
-  expect(Object.hasOwn(updated, 'system')).toBe(false);
-  expect(updated.messages).toEqual([
-    { role: 'user', content: [{ type: 'text', text: '[System Instructions]\nFirst instruction\n\nSecond instruction' }] },
-    { role: 'assistant', content: [{ type: 'text', text: 'Understood. I will follow these instructions.' }] },
-    ...payload.messages,
-  ]);
-});
 
-test('leaves the conversation intact when the system has no text', () => {
-  expect(hoistSystem({ ...payload, system: [{ type: 'text', text: '' }] })).toEqual(payload);
+  assertEquals(payload.system, undefined);
+  assertEquals(payload.messages, [
+    { role: 'user', content: [{ type: 'text', text: '[System Instructions]\nYou are a pirate.' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Understood. I will follow these instructions.' }] },
+    { role: 'user', content: 'real question' },
+  ]);
 });

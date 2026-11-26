@@ -1,213 +1,234 @@
-import { ArrowDownloadRegular, ChevronLeftRegular, ChevronRightRegular, WarningRegular } from '@fluentui/react-icons';
-import { useState } from 'react';
-import type { ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
-import { Dropdown } from '../ui/fluent-form-controls';
-import { PANE_GAP_CLASS } from '../ui/layout';
-import { Panel, PANEL_BAND_CLASS, PANEL_INSET_CLASS } from '../ui/panel';
+import { encodeWebBase64 } from '../../lib/base-encoding';
+import { EmptyStateLine } from '../ui/empty-state';
+import { PANEL_INSET_CLASS } from '../ui/panel';
 import { ScrollArea } from '../ui/scroll-area';
-import { diffFacts, isDumpDeferredRef, isDumpRawJson, isDumpSecret, isDumpStreamRef } from '@floway-dev/dump/browser';
-import type { DecodedDump, DumpResult, DumpStage, DumpStream } from '@floway-dev/dump/browser';
-import { encodeBase64 } from '@floway-dev/protocols/browser';
+import {
+  DeferredReference,
+  diffRequestFacts,
+  isDumpArray,
+  isDumpFacts,
+  RawNumber,
+  SecretDescription,
+  StreamReference,
+  type DumpArchive,
+  type DumpFacts,
+  type DumpStage,
+  type DumpValue,
+} from '@floway-dev/dump/browser';
 
-const { Button, Option, Tab, TabList, Text, Tree, TreeItem, TreeItemLayout } = fluentComponents;
-type Target = { type: 'streams' | 'deferreds'; id: number };
-type SelectTarget = (target: Target) => void;
+const { Button, Text } = fluentComponents;
+type Selection = { kind: 'stage' | 'stream' | 'deferred'; id: number };
+type Select = (selection: Selection) => void;
 
-function Expand({ title, children, initiallyOpen = false }: { title: string; children: ReactNode; initiallyOpen?: boolean }) {
-  const [open, setOpen] = useState(initiallyOpen);
-  return <details onToggle={event => setOpen(event.currentTarget.open)} open={open}>
-    <summary className="cursor-pointer break-words"><Text weight="semibold">{title}</Text></summary>
-    {open && <div className="mt-2 min-w-0">{children}</div>}
+function ArchiveSection({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="space-y-2">
+    <Text as="h3" weight="semibold" size={300}>{title}</Text>
+    {children}
+  </section>;
+}
+
+function ObjectValue({ value, select, ancestors, openByDefault }: {
+  value: DumpFacts | readonly DumpValue[];
+  select: Select;
+  ancestors: readonly object[];
+  openByDefault: boolean;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(openByDefault);
+  if (ancestors.includes(value)) return <span className="text-fui-fg3">{t('requests.archive.circular')}</span>;
+  const array = isDumpArray(value);
+  const count = array ? value.length : Object.keys(value).length;
+  if (count === 0) return <code>{array ? '[]' : '{}'}</code>;
+  const parents = [...ancestors, value];
+  return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer text-fui-fg3">{t(array ? 'requests.archive.array' : 'requests.archive.object', { count })}</summary>
+    {open && <dl className="ms-2 my-1 ps-3 border-s border-[var(--winui-divider-stroke-default)]">
+      {Object.entries(value).map(([key, item]: [string, DumpValue]) => <div key={key} className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-start gap-x-3 py-1">
+        <dt className="font-mono break-all text-fui-fg3">{key === '' ? JSON.stringify(key) : key}</dt>
+        <dd className="min-w-0"><ValueView value={item} select={select} ancestors={parents} /></dd>
+      </div>)}
+    </dl>}
   </details>;
 }
 
-function DumpValue({ value, select, ancestors = [], initiallyOpen = false }: {
-  value: unknown;
-  select: SelectTarget;
+function ByteValue({ value }: { value: Uint8Array }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer text-fui-fg3">{t('requests.archive.bytes', { count: value.byteLength })}</summary>
+    {open && <code className="block break-all select-text">{encodeWebBase64(value)}</code>}
+  </details>;
+}
+
+function ValueView({ value, select, ancestors = [], openByDefault = false }: {
+  value: DumpValue;
+  select: Select;
   ancestors?: readonly object[];
-  initiallyOpen?: boolean;
+  openByDefault?: boolean;
 }) {
   const { t } = useTranslation();
-  if (isDumpStreamRef(value)) return <Button appearance="subtle" size="small" onClick={() => select({ type: 'streams', id: value.$stream })}>
-    {t('requests.pipeline.stream', { id: value.$stream })}
-  </Button>;
-  if (isDumpDeferredRef(value)) return <Button appearance="subtle" size="small" onClick={() => select({ type: 'deferreds', id: value.$deferred })}>
-    {t('requests.pipeline.deferred', { id: value.$deferred })}
-  </Button>;
-  if (isDumpSecret(value)) return <span className="break-all font-mono" title={t('requests.pipeline.secret', { length: value.$secret.length })}>
-    {value.$secret.redacted} {value.$secret.hash}
-  </span>;
-  if (value instanceof Uint8Array) return <Expand title={t('requests.pipeline.bytes', { length: value.length })}>
-    <ByteValue bytes={value} />
-  </Expand>;
-  if (isDumpRawJson(value)) return <code className="whitespace-pre-wrap break-all">{value.rawJSON}</code>;
-  if (value === null || typeof value !== 'object') {
-    const text = typeof value === 'string' ? JSON.stringify(value) : Object.is(value, -0) ? '-0' : String(value);
-    return <code className="whitespace-pre-wrap break-all">{text}</code>;
-  }
-  if (ancestors.includes(value)) return <Text italic>{t('requests.pipeline.circular')}</Text>;
-
-  const next = [...ancestors, value];
-  const fields = <ValueFields value={value} ancestors={next} select={select} />;
-  return initiallyOpen ? fields : <Expand title={Array.isArray(value) ? '[…]' : '{…}'}>{fields}</Expand>;
+  if (value instanceof StreamReference) return <Button size="small" appearance="subtle" onClick={() => select({ kind: 'stream', id: value.streamId })}>{t('requests.archive.stream', { id: value.streamId })}</Button>;
+  if (value instanceof DeferredReference) return <Button size="small" appearance="subtle" onClick={() => select({ kind: 'deferred', id: value.deferredId })}>{t('requests.archive.deferred', { id: value.deferredId })}</Button>;
+  if (value instanceof SecretDescription) return <code className="break-all">{t('requests.archive.secret', { length: value.length, redacted: value.redacted, hash: value.hash })}</code>;
+  if (value instanceof Uint8Array) return <ByteValue value={value} />;
+  if (isDumpFacts(value) || isDumpArray(value)) return <ObjectValue value={value} select={select} ancestors={ancestors} openByDefault={openByDefault} />;
+  return <code className="whitespace-pre-wrap break-all select-text">{value instanceof RawNumber ? value.rawJSON
+    : typeof value === 'string' ? JSON.stringify(value) : Object.is(value, -0) ? '-0' : String(value)}</code>;
 }
 
-const ByteValue = ({ bytes }: { bytes: Uint8Array }) => <code className="whitespace-pre-wrap break-all">{encodeBase64(bytes)}</code>;
-
-function ValueFields({ value, ancestors, select }: { value: object; ancestors: readonly object[]; select: SelectTarget }) {
-  const entries = Object.entries(value);
-  if (!entries.length) return <code>{Array.isArray(value) ? '[]' : '{}'}</code>;
-  return <dl className="m-0 flex min-w-0 flex-col gap-2">
-    {entries.map(([key, child]: [string, unknown]) => <div key={key} className="min-w-0 border-s border-fui-stroke2 ps-2">
-      <dt className="font-mono break-all">{key === '' ? '""' : key}</dt>
-      <dd className="m-0 min-w-0 text-fui-fg2"><DumpValue value={child} ancestors={ancestors} select={select} /></dd>
-    </div>)}
-  </dl>;
-}
-
-function Changes({ before, after, select }: { before: unknown; after: unknown; select: SelectTarget }) {
+function StageDetails({ stage, parent, select }: { stage: DumpStage; parent: DumpStage | undefined; select: Select }) {
   const { t } = useTranslation();
-  const changes = diffFacts(before, after);
-  if (!changes.length) return <Text>{t('requests.pipeline.noChanges')}</Text>;
-  return <ol className="m-0 flex list-none flex-col gap-2 p-0">
-    {changes.map(change => <li key={JSON.stringify(change.path)} className="min-w-0 border-s border-fui-stroke2 ps-2">
-      <code className="break-all">{change.path.map(segment => `[${JSON.stringify(segment)}]`).join('')}</code>
-      {change.kind === 'added' && <div><Text>{t('requests.pipeline.added')}</Text> <DumpValue value={change.after} select={select} /></div>}
-      {change.kind === 'removed' && <div><Text>{t('requests.pipeline.removed')}</Text> <DumpValue value={change.before} select={select} /></div>}
-      {change.kind === 'changed' && <>
-        <div><Text>{t('requests.pipeline.before')}</Text> <DumpValue value={change.before} select={select} /></div>
-        <div><Text>{t('requests.pipeline.after')}</Text> <DumpValue value={change.after} select={select} /></div>
-      </>}
-    </li>)}
-  </ol>;
-}
-
-function StageDetails({ stage, dump, select }: { stage: DumpStage; dump: DecodedDump; select: SelectTarget }) {
-  const { t } = useTranslation();
-  const parent = stage.parentStageId === undefined ? undefined : dump.stages.get(stage.parentStageId);
-  return <div className="flex min-w-0 flex-col gap-3">
-    <Text as="h3" size={400} weight="semibold" className="m-0 break-all font-mono">{stage.name}</Text>
-    <Expand title={t('requests.pipeline.requestFacts')} initiallyOpen>
-      <DumpValue value={stage.requestFacts} select={select} initiallyOpen />
-      {parent && <Expand title={t('requests.pipeline.parentChanges')}>
-        <Changes before={parent.requestFacts} after={stage.requestFacts} select={select} />
-      </Expand>}
-    </Expand>
-    {stage.responseFacts && <Expand title={t('requests.pipeline.responseFacts')} initiallyOpen>
-      <DumpValue value={stage.responseFacts} select={select} initiallyOpen />
-      <Expand title={t('requests.pipeline.changes')}><Changes before={stage.requestFacts} after={stage.responseFacts} select={select} /></Expand>
-      {stage.childStageIds.map(id => {
-        const child = dump.stages.get(id)!;
-        return child.responseFacts && <Expand key={id} title={t('requests.pipeline.childChanges', { stage: child.name })}>
-          <Changes before={child.responseFacts} after={stage.responseFacts} select={select} />
-        </Expand>;
-      })}
-    </Expand>}
-    {stage.panic && <Expand title={t('requests.pipeline.panic')} initiallyOpen>
-      <DumpValue value={stage.panic.error} select={select} initiallyOpen />
-      {stage.panic.facts && <Expand title={t('requests.pipeline.panicFacts')} initiallyOpen>
-        <DumpValue value={stage.panic.facts} select={select} initiallyOpen />
-        <Expand title={t('requests.pipeline.changes')}><Changes before={stage.requestFacts} after={stage.panic.facts} select={select} /></Expand>
-      </Expand>}
-    </Expand>}
-    {stage.logs.length > 0 && <Expand title={t('requests.pipeline.logs')} initiallyOpen>
-      {stage.logs.map((log, index) => <Expand key={index} title={`${log.level} ${log.message}`}>
-        <DumpValue value={log} select={select} initiallyOpen />
-      </Expand>)}
-    </Expand>}
-  </div>;
-}
-
-function StageItems({ dump, ids, select }: { dump: DecodedDump; ids: readonly number[]; select: (id: number) => void }) {
-  return ids.map(id => {
-    const stage = dump.stages.get(id)!;
-    return <TreeItem key={id} itemType={stage.childStageIds.length ? 'branch' : 'leaf'} value={id}>
-      <TreeItemLayout iconBefore={stage.panic ? <WarningRegular /> : undefined} onClick={() => select(id)}>
-        <span className="font-mono break-all">{stage.name}</span>
-      </TreeItemLayout>
-      {stage.childStageIds.length > 0 && <Tree><StageItems dump={dump} ids={stage.childStageIds} select={select} /></Tree>}
-    </TreeItem>;
-  });
-}
-
-function ResultValue({ result, select }: { result: DumpResult<unknown>; select: SelectTarget }) {
-  const { t } = useTranslation();
-  return <div className="flex min-w-0 flex-col gap-2">
-    <Text weight="semibold">{t(result.ok ? 'requests.pipeline.value' : 'requests.pipeline.error')}</Text>
-    <DumpValue value={result.ok ? result.value : result.error} select={select} initiallyOpen />
-  </div>;
-}
-
-function StreamFrames({ stream, select }: { stream: DumpStream; select: SelectTarget }) {
-  const { t } = useTranslation();
-  const [index, setIndex] = useState(0);
-  const frame = stream.frames[index];
+  const differences = useMemo(() => parent ? diffRequestFacts(parent.entry.facts, stage.entry.facts) : [], [parent, stage]);
+  const { outcome } = stage;
   return <>
-    <Text>{t(stream.ended ? 'requests.pipeline.ended' : 'requests.pipeline.interrupted')}</Text>
-    {frame ? <>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button aria-label={t('requests.pipeline.previousFrame')} appearance="subtle" disabled={index === 0} icon={<ChevronLeftRegular />} onClick={() => setIndex(index - 1)} />
-        <Text>{t('requests.pipeline.frame', { index: index + 1, count: stream.frames.length })}</Text>
-        <Button aria-label={t('requests.pipeline.nextFrame')} appearance="subtle" disabled={index === stream.frames.length - 1} icon={<ChevronRightRegular />} onClick={() => setIndex(index + 1)} />
-      </div>
-      <ResultValue key={index} result={frame} select={select} />
-    </> : <Text>{t('requests.pipeline.noFrames')}</Text>}
+    <ArchiveSection title={t('requests.archive.entryFacts')}>
+      <ValueView value={stage.entry.facts} select={select} openByDefault />
+    </ArchiveSection>
+    {parent && <ArchiveSection title={t('requests.archive.handoff')}>
+      {differences.length === 0 ? <EmptyStateLine>{t('requests.archive.noChanges')}</EmptyStateLine> : <ul className="space-y-2">
+        {differences.map(change => {
+          const path = change.path.map(part => `[${JSON.stringify(part)}]`).join('');
+          return <li key={path} className="pt-2 border-t border-[var(--winui-divider-stroke-default)]">
+            <code className="break-all">{path}</code>
+            <div className="mt-1 grid grid-cols-2 gap-3">
+              <div className="min-w-0">
+                <Text block size={200} className="text-fui-fg3">{t('requests.archive.before')}</Text>
+                {'before' in change ? <ValueView value={change.before} select={select} /> : <Text size={200}>{t('requests.archive.absent')}</Text>}
+              </div>
+              <div className="min-w-0">
+                <Text block size={200} className="text-fui-fg3">{t('requests.archive.after')}</Text>
+                {'after' in change ? <ValueView value={change.after} select={select} /> : <Text size={200}>{t('requests.archive.absent')}</Text>}
+              </div>
+            </div>
+          </li>;
+        })}
+      </ul>}
+    </ArchiveSection>}
+    <ArchiveSection title={t('requests.archive.outcome')}>
+      {'error' in outcome ? <Panic value={outcome.error} select={select} /> : <>
+        <Text block weight="semibold">{t('requests.archive.returnedFacts')}</Text>
+        <ValueView value={outcome.facts} select={select} openByDefault />
+      </>}
+    </ArchiveSection>
+    {stage.logs.length > 0 && <ArchiveSection title={t('requests.archive.logs')}>
+      <ol className="space-y-2">
+        {stage.logs.map((log, index) => <li key={index} className="pt-2 border-t border-[var(--winui-divider-stroke-default)]">
+          <Text block size={200} className="text-fui-fg3">{log['@localetime']} · {log.level} · {log.context}</Text>
+          <Text block className="whitespace-pre-wrap break-all">{log.message}</Text>
+          <ValueView value={log.fields} select={select} />
+          {'error' in log && <ValueView value={log.error} select={select} />}
+        </li>)}
+      </ol>
+    </ArchiveSection>}
   </>;
 }
 
-type View = 'stages' | 'streams' | 'deferreds';
-
-export function PipelineViewer({ dump, onDownload }: { dump: DecodedDump; onDownload: () => void }) {
+function Panic({ value, select }: { value: DumpValue; select: Select }) {
   const { t } = useTranslation();
-  const [view, setView] = useState<View>('stages');
-  const [stageId, setStageId] = useState(dump.rootStageIds[0]!);
-  const [streamId, setStreamId] = useState(dump.streams.keys().next().value);
-  const [deferredId, setDeferredId] = useState(dump.deferreds.keys().next().value);
-  const select: SelectTarget = ({ type, id }) => {
-    setView(type);
-    if (type === 'streams') setStreamId(id);
-    else setDeferredId(id);
-  };
-  const activeStage = dump.stages.get(stageId)!;
-  const activeStream = streamId === undefined ? undefined : dump.streams.get(streamId);
-  const activeDeferred = deferredId === undefined ? undefined : dump.deferreds.get(deferredId);
+  return <>
+    <Text weight="semibold" block className="text-[var(--colorPaletteRedForeground1)]">{t('requests.archive.panic')}</Text>
+    <ValueView value={value} select={select} openByDefault />
+  </>;
+}
 
-  return <div className="flex h-full min-h-0 min-w-0 flex-col">
-    <div className={`${PANEL_BAND_CLASS} flex flex-wrap items-center justify-between gap-2`}>
-      <TabList aria-label={t('requests.pipeline.views')} selectedValue={view} onTabSelect={(_, data) => setView(data.value as View)}>
-        <Tab value="stages">{t('requests.pipeline.stages')}</Tab>
-        {dump.streams.size > 0 && <Tab value="streams">{t('requests.pipeline.streams')}</Tab>}
-        {dump.deferreds.size > 0 && <Tab value="deferreds">{t('requests.pipeline.deferreds')}</Tab>}
-      </TabList>
-      <Button appearance="subtle" icon={<ArrowDownloadRegular />} onClick={onDownload}>{t('requests.exportRecord')}</Button>
-    </div>
-    <ScrollArea axes="vertical" className="min-h-0 flex-1">
-      {view === 'stages' && <div className={`${PANEL_INSET_CLASS} flex flex-wrap ${PANE_GAP_CLASS}`}>
-        <Tree aria-label={t('requests.pipeline.stages')} className="min-w-0 grow basis-48" defaultOpenItems={dump.stages.keys()}
-          selectionMode="single" checkedItems={[stageId]} onCheckedChange={(_, data) => {
-            if (typeof data.value === 'number') setStageId(data.value);
-          }}>
-          <StageItems dump={dump} ids={dump.rootStageIds} select={setStageId} />
-        </Tree>
-        <Panel className="min-w-0 grow-[2] basis-72"><StageDetails key={stageId} stage={activeStage} dump={dump} select={select} /></Panel>
-      </div>}
-      {view === 'streams' && activeStream && <div className={`${PANEL_INSET_CLASS} flex min-w-0 flex-col gap-3`}>
-        <Dropdown aria-label={t('requests.pipeline.streams')} selectedOptions={[String(streamId)]} value={t('requests.pipeline.stream', { id: activeStream.streamId })}
-          onOptionSelect={(_, data) => setStreamId(Number(data.optionValue))}>
-          {[...dump.streams.keys()].map(id => <Option key={id} value={String(id)}>{t('requests.pipeline.stream', { id })}</Option>)}
-        </Dropdown>
-        <StreamFrames key={streamId} stream={activeStream} select={select} />
-      </div>}
-      {view === 'deferreds' && activeDeferred && <div className={`${PANEL_INSET_CLASS} flex min-w-0 flex-col gap-3`}>
-        <Dropdown aria-label={t('requests.pipeline.deferreds')} selectedOptions={[String(deferredId)]} value={t('requests.pipeline.deferred', { id: activeDeferred.deferredId })}
-          onOptionSelect={(_, data) => setDeferredId(Number(data.optionValue))}>
-          {[...dump.deferreds.keys()].map(id => <Option key={id} value={String(id)}>{t('requests.pipeline.deferred', { id })}</Option>)}
-        </Dropdown>
-        {activeDeferred.settlement ? <ResultValue key={deferredId} result={activeDeferred.settlement} select={select} /> : <Text>{t('requests.pipeline.unsettled')}</Text>}
-      </div>}
+function SelectionButton({ entry, selected, select, children }: { entry: Selection; selected: Selection; select: Select; children: ReactNode }) {
+  const current = entry.kind === selected.kind && entry.id === selected.id;
+  return <Button size="small" appearance={current ? 'secondary' : 'subtle'} aria-current={current ? 'true' : undefined}
+    className="w-full !justify-start break-all !text-left" onClick={() => select(entry)}>{children}</Button>;
+}
+
+function StageBranch({ archive, id, childrenByParent, selected, select }: {
+  archive: DumpArchive;
+  id: number;
+  childrenByParent: ReadonlyMap<number, readonly number[]>;
+  selected: Selection;
+  select: Select;
+}) {
+  const { t } = useTranslation();
+  const stage = archive.stages.get(id)!;
+  const children = childrenByParent.get(id);
+  return <li>
+    <SelectionButton entry={{ kind: 'stage', id }} selected={selected} select={select}>{t('requests.archive.stage', { name: stage.entry.name, id })}</SelectionButton>
+    {children && <ul className="ms-2 ps-2 space-y-0.5 border-s border-[var(--winui-divider-stroke-default)]">
+      {children.map(childId => <StageBranch key={childId} archive={archive} id={childId} childrenByParent={childrenByParent} selected={selected} select={select} />)}
+    </ul>}
+  </li>;
+}
+
+function ArchiveSelection({ archive, selected, select }: { archive: DumpArchive; selected: Selection; select: Select }) {
+  const { t } = useTranslation();
+  const { id } = selected;
+  switch (selected.kind) {
+  case 'stage': {
+    const stage = archive.stages.get(id)!;
+    const parent = stage.entry.parentStageId;
+    return <StageDetails stage={stage} parent={parent === undefined ? undefined : archive.stages.get(parent)!} select={select} />;
+  }
+  case 'stream': {
+    const { frames, outcome } = archive.streams.get(id)!;
+    return <>
+      <ArchiveSection title={t('requests.archive.outcome')}>
+        {'error' in outcome ? <Panic value={outcome.error} select={select} /> : <Text>{t('requests.archive.ended')}</Text>}
+      </ArchiveSection>
+      <ArchiveSection title={t('requests.archive.frames', { count: frames.length })}>
+        {frames.length === 0 ? <EmptyStateLine>{t('requests.archive.noFrames')}</EmptyStateLine> : <ol className="space-y-2">
+          {frames.map((frame, index) => <li key={index} className="pt-2 border-t border-[var(--winui-divider-stroke-default)]">
+            <Text block size={200} className="text-fui-fg3">{t(frame.ok ? 'requests.archive.frame' : 'requests.archive.frameError', { index: index + 1 })}</Text>
+            <ValueView value={frame.ok ? frame.value : frame.error} select={select} />
+          </li>)}
+        </ol>}
+      </ArchiveSection>
+    </>;
+  }
+  case 'deferred': {
+    const { outcome } = archive.deferreds.get(id)!;
+    return <ArchiveSection title={t('requests.archive.outcome')}>
+      {'error' in outcome ? <Panic value={outcome.error} select={select} /> : <>
+        <Text block weight="semibold">{t('requests.archive.resolved')}</Text>
+        <ValueView value={outcome.value} select={select} openByDefault />
+      </>}
+    </ArchiveSection>;
+  }
+  }
+}
+
+export default function PipelineViewer({ archive }: { archive: DumpArchive }) {
+  const { t } = useTranslation();
+  const [selected, select] = useState<Selection>({ kind: 'stage', id: archive.rootStageId });
+  const childrenByParent = useMemo(() => {
+    const children = new Map<number, number[]>();
+    for (const { entry } of archive.stages.values()) {
+      if (entry.parentStageId === undefined) continue;
+      const siblings = children.get(entry.parentStageId);
+      if (siblings) siblings.push(entry.stageId);
+      else children.set(entry.parentStageId, [entry.stageId]);
+    }
+    return children;
+  }, [archive]);
+  return <div className="h-full min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(10rem,1fr)_minmax(0,2.4fr)]">
+    <ScrollArea axes="vertical" className="max-h-[36%] border-b border-[var(--winui-divider-stroke-default)] lg:max-h-none lg:border-b-0 lg:border-e">
+      <nav aria-label={t('requests.archive.navigation')} className={`${PANEL_INSET_CLASS} space-y-3`}>
+        <ArchiveSection title={t('requests.archive.stages')}>
+          <ul><StageBranch archive={archive} id={archive.rootStageId} childrenByParent={childrenByParent} selected={selected} select={select} /></ul>
+        </ArchiveSection>
+        {archive.streams.size > 0 && <ArchiveSection title={t('requests.archive.streams')}>
+          <ul className="space-y-0.5">{Array.from(archive.streams.keys(), id => <li key={id}>
+            <SelectionButton entry={{ kind: 'stream', id }} selected={selected} select={select}>{t('requests.archive.stream', { id })}</SelectionButton>
+          </li>)}</ul>
+        </ArchiveSection>}
+        {archive.deferreds.size > 0 && <ArchiveSection title={t('requests.archive.deferreds')}>
+          <ul className="space-y-0.5">{Array.from(archive.deferreds.keys(), id => <li key={id}>
+            <SelectionButton entry={{ kind: 'deferred', id }} selected={selected} select={select}>{t('requests.archive.deferred', { id })}</SelectionButton>
+          </li>)}</ul>
+        </ArchiveSection>}
+      </nav>
+    </ScrollArea>
+    <ScrollArea key={`${selected.kind}:${selected.id}`} axes="vertical" className="min-h-0 flex-1" contentClassName={`${PANEL_INSET_CLASS} space-y-5`}>
+      <ArchiveSelection archive={archive} selected={selected} select={select} />
     </ScrollArea>
   </div>;
 }

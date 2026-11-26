@@ -1,11 +1,5 @@
-import type { AuthedContext } from '../../middleware/auth.ts';
-import { servePipeline } from '../pipeline/host.ts';
-import { createGatewayServices } from '../pipeline/services.ts';
-import { openAIImagesEditsPipeline } from './pipeline/edits/index.ts';
-import { openAIImagesGenerationsPipeline } from './pipeline/generations/index.ts';
+import { openaiImagesEditsPipeline, openaiImagesGenerationsPipeline } from './pipeline.ts';
+import { serveHttp } from '../pipeline/http.ts';
 
-export const openaiImagesGenerations = (c: AuthedContext): Promise<Response> =>
-  servePipeline(c, openAIImagesGenerationsPipeline, createGatewayServices);
-
-export const openaiImagesEdits = (c: AuthedContext): Promise<Response> =>
-  servePipeline(c, openAIImagesEditsPipeline, createGatewayServices);
+export const openaiImagesGenerations = serveHttp(openaiImagesGenerationsPipeline);
+export const openaiImagesEdits = serveHttp(openaiImagesEditsPipeline);

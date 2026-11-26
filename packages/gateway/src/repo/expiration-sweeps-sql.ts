@@ -4,6 +4,7 @@ import type {
   ExpirationSweepCompletion,
   ExpirationSweepsRepo,
 } from './types.ts';
+import { decodeDumpBodyDescriptor } from '../dump/storage-codec.ts';
 import type { SqlDatabase } from '@floway-dev/platform';
 
 interface CleanupBackfillSourceState {
@@ -16,7 +17,13 @@ interface BackfillRow {
   key_id: string;
 }
 
+interface DumpBackfillRow extends BackfillRow {
+  id: string;
+  response_body_descriptor: string | null;
+}
+
 const CLEANUP_BACKFILL_SOURCES = {
+  dump_records: { domain: 'dumps', keyColumn: 'key_id' },
   responses_items: { domain: 'responses', keyColumn: 'api_key_id' },
   responses_snapshots: { domain: 'responses', keyColumn: 'api_key_id' },
 } as const satisfies Record<string, { domain: ExpirationDomain; keyColumn: string }>;
@@ -45,13 +52,16 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
 
   private async backfillCleanupSource(source: CleanupBackfillSource, cursor: number, limit: number): Promise<number> {
     const config = CLEANUP_BACKFILL_SOURCES[source];
+    const descriptorColumns = source === 'dump_records'
+      ? ', id, response_body_descriptor'
+      : '';
     const { results } = await this.db
       .prepare(
-        `SELECT rowid, ${config.keyColumn} AS key_id
+        `SELECT rowid, ${config.keyColumn} AS key_id${descriptorColumns}
          FROM ${source} WHERE rowid > ? ORDER BY rowid LIMIT ?`,
       )
       .bind(cursor, limit)
-      .all<BackfillRow>();
+      .all<DumpBackfillRow>();
     if (results.length > 0) {
       const keyIds = [...new Set(results.map(row => row.key_id))];
       await this.db
@@ -67,6 +77,7 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
         )
         .bind(config.domain, JSON.stringify(keyIds))
         .run();
+      if (source === 'dump_records') await this.registerDumpFiles(results);
     }
     const complete = results.length < limit;
     const nextRowId = results.at(-1)?.rowid ?? cursor;
@@ -79,6 +90,35 @@ export class SqlExpirationSweepsRepo implements ExpirationSweepsRepo {
       .bind(nextRowId, complete ? 1 : 0, source)
       .run();
     return results.length;
+  }
+
+  private async registerDumpFiles(rows: readonly DumpBackfillRow[]): Promise<void> {
+    const files = rows.map(row => ({
+      fileKey: decodeDumpBodyDescriptor(
+        row.response_body_descriptor,
+        `dump record ${row.key_id}/${row.id} archive descriptor during expiration backfill`,
+      ).key,
+      keyId: row.key_id,
+      recordId: row.id,
+    }));
+    await this.db
+      .prepare(
+        `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
+         SELECT
+           json_extract(value, '$.fileKey'),
+           'dump-response',
+           json_array(records.key_id, records.id),
+           'owned',
+           NULL
+         FROM json_each(?) AS incoming
+         JOIN dump_records AS records
+           ON records.key_id = json_extract(incoming.value, '$.keyId')
+          AND records.id = json_extract(incoming.value, '$.recordId')
+         WHERE json_extract(records.response_body_descriptor, '$.key') = json_extract(incoming.value, '$.fileKey')
+         ON CONFLICT (file_key) DO NOTHING`,
+      )
+      .bind(JSON.stringify(files))
+      .run();
   }
 
   async schedule(domain: ExpirationDomain, keyId: string, dueAt: number): Promise<void> {

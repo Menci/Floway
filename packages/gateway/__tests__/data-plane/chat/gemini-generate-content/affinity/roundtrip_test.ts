@@ -2,13 +2,25 @@ import { expect, test } from 'vitest';
 
 import { wrapGeminiGenerateContentAffinityEgress } from '../../../../../src/data-plane/chat/gemini-generate-content/affinity/egress.ts';
 import { analyzeGeminiGenerateContentAffinity } from '../../../../../src/data-plane/chat/gemini-generate-content/affinity/ingress.ts';
-import { affinityIdentityForCandidate } from '../../../../../src/data-plane/chat/shared/affinity/context.ts';
-import { AffinityCodec } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
-import { acceptedAffinityEvaluation, affinityTestCandidate } from '../../shared/affinity/helpers.ts';
+import { AffinityCodec, type AffinityIdentity } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
+import type { Candidate } from '../../../../../src/data-plane/pipeline/facts.ts';
+import { acceptedAffinityEvaluation, stubChatCandidate } from '../../shared/affinity/helpers.ts';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import { reassembleGeminiGenerateContentEvents, type GeminiGenerateContentContent, type GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 
 const codec = new AffinityCodec('22'.repeat(32));
+
+const candidate = (upstream: string): Candidate => stubChatCandidate({
+  upstream: { id: upstream },
+  model: { id: 'model', upstreamModelId: 'model' },
+});
+
+const targetFor = (value: Candidate): AffinityIdentity => ({
+  upstreamId: value.upstream.id,
+  modelId: value.model.id,
+  ...(value.rules !== undefined ? { rules: value.rules } : {}),
+  opaqueBlobCompatibilityIdentity: { upstreamId: value.upstream.id, key: value.model.id },
+});
 
 const frames = async function* (values: ProtocolFrame<GeminiGenerateContentStreamEvent>[]) {
   yield* values;
@@ -31,8 +43,8 @@ const modelContents = async (
 };
 
 test('a carrier a real codec emits on thoughtSignature decodes on the next turn', async () => {
-  const candidateA = affinityTestCandidate('upstream-a');
-  const candidateB = affinityTestCandidate('upstream-b');
+  const candidateA = candidate('upstream-a');
+  const candidateB = candidate('upstream-b');
   const contents = await modelContents(wrapGeminiGenerateContentAffinityEgress(frames([
     eventFrame({
       candidates: [{
@@ -41,7 +53,7 @@ test('a carrier a real codec emits on thoughtSignature decodes on the next turn'
         finishReason: 'STOP',
       }],
     }),
-  ]), { codec, affinity: affinityIdentityForCandidate(candidateA) }));
+  ]), { codec, affinity: targetFor(candidateA) }));
 
   const prepared = await analyzeGeminiGenerateContentAffinity({ contents }, codec);
 

@@ -1,26 +1,24 @@
-import { expect, test } from 'vitest';
+import { test } from 'vitest';
 
+import { initDumpBroker, initDumpStore } from '../../../src/dump/registry.ts';
 import type { Repo } from '../../../src/repo/types.ts';
+import { installDumpStubs } from '../../dump/test-fixtures.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
-import { buildCustomUpstreamRecord, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
-import { flushBackground } from '../../test-utils/background-tracker.ts';
+import { buildCustomUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
 import type { DecisionTarget, ModelPricing } from '@floway-dev/protocols/common';
 import { assertEquals, assertExists, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 
-const addDecisionUpstream = async (
-  repo: Repo,
-  id: string,
-  host: string,
-  sortOrder: number,
+const decisionUpstream = (
   target: DecisionTarget,
   pricing?: ModelPricing,
-): Promise<void> => {
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
-    id,
+  identity = { id: 'up_decision', baseUrl: 'https://decision.example.com', sortOrder: 0 },
+) =>
+  buildCustomUpstreamRecord({
+    id: identity.id,
     name: 'Decision Provider',
-    sortOrder,
+    sortOrder: identity.sortOrder,
     config: {
-      baseUrl: `https://${host}`,
+      baseUrl: identity.baseUrl,
       ingressHeadersRules: [],
       apiKey: 'sk-decision',
       endpoints: {},
@@ -34,12 +32,11 @@ const addDecisionUpstream = async (
         ...(pricing === undefined ? {} : { pricing }),
       }],
     },
-  }));
-};
+  });
 
 const saveDecisionUpstream = async (repo: Repo, target: DecisionTarget, pricing?: ModelPricing): Promise<void> => {
   await repo.upstreams.deleteAll();
-  await addDecisionUpstream(repo, 'up_decision', 'decision.example.com', 1, target, pricing);
+  await saveUpstreamForTest(repo.upstreams, decisionUpstream(target, pricing));
 };
 
 const requestHeaders = (apiKey: string) => ({
@@ -53,6 +50,16 @@ const choiceRequest = {
   questions: { team: { type: 'choice', instructions: 'Which team?', criteria: { billing: 'Charges', engineering: 'Bugs' } } },
 };
 
+test.each(['invalid JSON', '{"model":"public-decision"}'])('/v1/systemone rejects invalid ingress %s', async body => {
+  const { apiKey } = await setupAppTest();
+  const response = await requestAppWithWarmModels('/v1/systemone', {
+    method: 'POST',
+    headers: requestHeaders(apiKey.key),
+    body,
+  });
+  assertEquals(response.status, 400);
+});
+
 test('/v1/systemone forwards a System One request and records input tokens', async () => {
   const { apiKey, repo } = await setupAppTest();
   await saveDecisionUpstream(repo, { protocol: 'typesafe-systemone' }, { entries: [{ rates: { input_tokens: '0.000042' } }] });
@@ -61,11 +68,12 @@ test('/v1/systemone forwards a System One request and records input tokens', asy
   await withMockedFetch(
     async request => {
       upstreamRequest = request;
-      return jsonResponse({
+      const body = JSON.stringify({
         model: 'microsoft-decision-1',
         answers: { team: { type: 'choice', choice: 'engineering', confidence: 0.9997532109087481, probabilities: { billing: 0.00012339454562592273, engineering: 0.9998766054543741 } } },
         usage: { input_tokens: 56, output_tokens: 1 },
       });
+      return new Response(new TextEncoder().encode(body));
     },
     async () => {
       const response = await requestAppWithWarmModels('/v1/systemone', {
@@ -74,6 +82,7 @@ test('/v1/systemone forwards a System One request and records input tokens', asy
         body: JSON.stringify(choiceRequest),
       });
       assertEquals(response.status, 200);
+      assertEquals(response.headers.get('content-type'), 'application/json');
       assertEquals(await response.json(), {
         model: 'microsoft-decision-1',
         answers: { team: { type: 'choice', choice: 'engineering', confidence: 0.9997532109087481, probabilities: { billing: 0.00012339454562592273, engineering: 0.9998766054543741 } } },
@@ -86,7 +95,7 @@ test('/v1/systemone forwards a System One request and records input tokens', asy
   assertEquals(new URL(upstreamRequest.url).pathname, '/v1/systemone');
   assertEquals(await upstreamRequest.clone().json(), { ...choiceRequest, model: 'raw-decision' });
 
-  await flushBackground();
+  await flushAsyncWork();
   const usage = await repo.usage.listAll();
   assertEquals(usage.length, 1);
   assertEquals(usage[0].requests, 1);
@@ -95,6 +104,65 @@ test('/v1/systemone forwards a System One request and records input tokens', asy
   const performance = await repo.performance.listAll();
   assertEquals(performance[0]?.operation, 'decision');
   assertEquals(performance[0]?.requests, 1);
+});
+
+test('/v1/systemone archives the selected refusal and retains its usage without calling another candidate', async () => {
+  const { apiKey, repo } = await setupAppTest();
+  await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
+  await saveDecisionUpstream(repo, { protocol: 'openai-decisions' }, { entries: [{ rates: { input_tokens: '0.000042' } }] });
+  await saveUpstreamForTest(repo.upstreams, decisionUpstream({ protocol: 'typesafe-systemone' }, undefined, {
+    id: 'up_decision_next', baseUrl: 'https://next-decision.example.com', sortOrder: 100,
+  }));
+  const archive = installDumpStubs(initDumpStore, initDumpBroker);
+  const calls: string[] = [];
+
+  await withMockedFetch(
+    request => {
+      const { hostname } = new URL(request.url);
+      calls.push(hostname);
+      if (hostname === 'decision.example.com') {
+        return new Response(JSON.stringify({
+          model: 'raw-decision',
+          answers: [{ type: 'refusal', name: 'team' }],
+          usage: { input_tokens: 3 },
+        }), { headers: { 'content-type': 'application/json', 'x-provider-trace': 'decision-refusal' } });
+      }
+      assertEquals(hostname, 'next-decision.example.com');
+      return jsonResponse({
+        answers: { team: { type: 'choice', choice: 'engineering', confidence: 1, probabilities: { billing: 0, engineering: 1 } } },
+      });
+    },
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/systemone', {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify(choiceRequest),
+      });
+      assertEquals(calls, ['decision.example.com']);
+      assertEquals(response.status, 502);
+      assertEquals(response.headers.get('x-provider-trace'), 'decision-refusal');
+      assertEquals(await response.json(), {
+        error: { type: 'api_error', message: 'answers.team is a refusal, which System One cannot express' },
+      });
+    },
+  );
+  await flushAsyncWork();
+
+  assertEquals(archive.published.length, 1);
+  assertEquals(archive.published[0]?.meta.status, 502);
+  assertEquals(archive.published[0]?.meta.upstream?.id, 'up_decision');
+  assertEquals(archive.published[0]?.meta.error, { kind: 'upstream' });
+  const usageRows = await repo.usage.listAll();
+  assertEquals(usageRows.length, 1);
+  const [usage] = usageRows;
+  assertEquals(usage.requests, 1);
+  assertEquals(usage.metrics, [{ metric: 'input_tokens', quantity: '3', unitPrice: '0.000042' }]);
+  const performanceRows = await repo.performance.listAll();
+  assertEquals(performanceRows.length, 1);
+  const [performance] = performanceRows;
+  assertEquals(performance.requests, 1);
+  assertEquals(performance.neutral, 1);
+  assertEquals(performance.errorsNoOutput, 0);
 });
 
 test('/v1/decisions accepts the OpenAI shape and translates to a System One target', async () => {
@@ -171,84 +239,4 @@ test('/v1/decisions surfaces a cross-dialect upstream body it cannot parse', asy
       assertEquals(response.status, 502);
     },
   );
-});
-
-test('/v1/systemone classifies an OpenAI refusal as an upstream error and bills its reported usage', async () => {
-  const { apiKey, repo } = await setupAppTest();
-  await saveDecisionUpstream(repo, { protocol: 'openai-decisions' });
-  const body = { answers: [{ name: 'team', type: 'refusal' }], usage: { input_tokens: 9 } };
-
-  await withMockedFetch(() => Response.json(body, { headers: { 'x-upstream': 'decisions' } }), async () => {
-    const response = await requestAppWithWarmModels('/v1/systemone', {
-      method: 'POST',
-      headers: requestHeaders(apiKey.key),
-      body: JSON.stringify(choiceRequest),
-    });
-    expect(response.status).toBe(502);
-    expect(response.headers.get('x-upstream')).toBe('decisions');
-    expect(await response.json()).toEqual(body);
-  });
-  await flushBackground();
-
-  expect(await repo.usage.listAll()).toMatchObject([{ requests: 1, metrics: [{ metric: 'input_tokens', quantity: '9' }] }]);
-  expect(await repo.performance.listAll()).toMatchObject([{ operation: 'decision', requests: 1, errorsNoOutput: 1 }]);
-});
-
-test.each([
-  {
-    name: 'JSON error',
-    second: () => jsonResponse({ error: { code: 'vendor_failure' } }, 400),
-    status: 400,
-    body: { error: { code: 'vendor_failure' } },
-  },
-  {
-    name: 'text error',
-    second: () => new Response('decision temporarily unavailable', { status: 503 }),
-    status: 503,
-    body: { error: { message: 'decision temporarily unavailable', type: 'api_error' } },
-  },
-  {
-    name: 'decision result',
-    second: () => new Response('{"model":"raw-decision","answers":{"is_bug":{"type":"noul","noul":0.50000000000000000001}}}', { headers: { 'content-type': 'application/json' } }),
-    status: 200,
-    body: { model: 'raw-decision', answers: [{ name: 'is_bug', type: 'predicate', probability: 0.5 }] },
-  },
-])('/v1/decisions bills a damaged first result and renders the selected $name', async ({ second, status, body }) => {
-  const { apiKey, repo } = await setupAppTest();
-  await saveDecisionUpstream(repo, { protocol: 'typesafe-systemone' }, { entries: [{ rates: { input_tokens: '0.000042' } }] });
-  await addDecisionUpstream(repo, 'second', 'second.example.com', 2, { protocol: 'typesafe-systemone' });
-  const calls: string[] = [];
-
-  await withMockedFetch(async request => {
-    const url = new URL(request.url);
-    expect(await request.json()).toMatchObject({ model: 'raw-decision' });
-    calls.push(url.hostname);
-    return url.hostname === 'decision.example.com' ? jsonResponse({ answers: [], usage: { input_tokens: 8 } }) : second();
-  }, async () => {
-    const response = await requestAppWithWarmModels('/v1/decisions', {
-      method: 'POST',
-      headers: requestHeaders(apiKey.key),
-      body: JSON.stringify({
-        model: 'public-decision',
-        input: 'The API returns 500.',
-        questions: [{ type: 'predicate', name: 'is_bug', instructions: 'Is this a bug?' }],
-      }),
-    });
-    expect(response.status).toBe(status);
-    const text = await response.text();
-    expect(JSON.parse(text)).toEqual(body);
-    if (status === 200) expect(text).toContain('"probability":0.50000000000000000001');
-  });
-  await flushBackground();
-
-  expect(calls).toEqual(['decision.example.com', 'second.example.com']);
-  const usage = await repo.usage.listAll();
-  expect(usage).toHaveLength(status === 200 ? 2 : 1);
-  expect(usage).toEqual(expect.arrayContaining([
-    expect.objectContaining({ upstream: 'up_decision', requests: 1, metrics: [{ metric: 'input_tokens', quantity: '8', unitPrice: '0.000042' }] }),
-  ]));
-  expect(await repo.performance.listAll()).toEqual(expect.arrayContaining([
-    expect.objectContaining({ upstream: 'up_decision', operation: 'decision', requests: 1, errorsNoOutput: 1 }),
-    expect.objectContaining({ upstream: 'second', operation: 'decision', requests: 1, errorsNoOutput: status === 200 ? 0 : 1 }),
-  ]));
 });

@@ -1,61 +1,49 @@
-import type { CopilotService } from '../../service.ts';
-import { defineCopilotStage } from '../facts.ts';
-import { compressImageDataUrlToWebp } from '../shared/image-compression.ts';
-import { openAIImageSize } from '../shared/image-size.ts';
-import { move, transform } from '@floway-dev/pipeline';
-import type { CanonicalOpenAIResponsesInputItem, CanonicalOpenAIResponsesPayload, OpenAIResponsesInputContent, OpenAIResponsesOutputRefusal, OpenAIResponsesToolOutputContent } from '@floway-dev/protocols/openai-responses';
-import { isBase64ImageDataUrl } from '@floway-dev/provider';
+import type { OpenAIResponsesOperation } from './operations.ts';
+import type { CopilotServices } from '../../service.ts';
+import { compressDataUrlImages } from '../shared/image-compression.ts';
+import { targetSizeForOpenAIResponsesChat } from '../shared/image-size.ts';
+import { mapChanged } from '../shared/map-changed.ts';
+import { rewritePayload } from '../shared/rewrite-payload.ts';
+import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
-const compressRequests = async <Payload extends Pick<CanonicalOpenAIResponsesPayload, 'input'>>(payload: Payload, model: string, compress: CopilotService['compressImage']): Promise<Payload> => {
-  const sources = new Set<string>();
-  for (const item of payload.input) {
+const imageUrls = function* (input: CanonicalOpenAIResponsesInputItem[]): Generator<string> {
+  for (const item of input) {
     const parts = item.type === 'message'
       ? item.content
       : item.type === 'function_call_output' || item.type === 'custom_tool_call_output' ? item.output : undefined;
     if (!Array.isArray(parts)) continue;
     for (const part of parts) {
-      if (part.type === 'input_image' && typeof part.image_url === 'string' && isBase64ImageDataUrl(part.image_url)) {
-        sources.add(part.image_url);
-      }
+      if (part.type === 'input_image' && typeof part.image_url === 'string') yield part.image_url;
     }
   }
-  if (sources.size === 0) return payload;
-
-  const size = openAIImageSize(model);
-  const compressed = new Map(await Promise.all([...sources].map(async url => [url, await compressImageDataUrlToWebp(compress, url, size)] as const)));
-  const hasCompressedImage = (part: OpenAIResponsesInputContent | OpenAIResponsesToolOutputContent | OpenAIResponsesOutputRefusal): boolean =>
-    part.type === 'input_image' && typeof part.image_url === 'string' && compressed.has(part.image_url);
-  const rewrite = <Part extends OpenAIResponsesInputContent | OpenAIResponsesToolOutputContent | OpenAIResponsesOutputRefusal>(parts: Part[]): Part[] => parts.map(part => {
-    if (part.type !== 'input_image' || typeof part.image_url !== 'string') return part;
-    const url = compressed.get(part.image_url);
-    return url === undefined ? part : { ...part, image_url: url };
-  });
-
-  return {
-    ...payload,
-    input: payload.input.map(item => {
-      if (item.type === 'message' && Array.isArray(item.content) && item.content.some(hasCompressedImage)) {
-        return { ...item, content: rewrite(item.content) } as CanonicalOpenAIResponsesInputItem;
-      }
-      if ((item.type === 'function_call_output' || item.type === 'custom_tool_call_output') && Array.isArray(item.output) && item.output.some(hasCompressedImage)) {
-        return { ...item, output: rewrite(item.output) };
-      }
-      return item;
-    }),
-  };
 };
 
-export const compressImages = defineCopilotStage({
-  name: 'copilot.openaiResponses.compressImages',
-  through: {
-    request: { needs: ['request.openaiResponses', 'provider.model'], provides: ['request.openaiResponses'], consumes: [] },
-    response: { needs: [], provides: [], consumes: [] },
-  },
-  execute: transform(scope => ({
-    async request(facts) {
-      const payload = facts['request.openaiResponses'];
-      const compressed = await compressRequests(payload, facts['provider.model'].id, scope.services.copilot.compressImage);
-      return compressed === payload ? facts : { ...facts, 'request.openaiResponses': move(compressed) };
-    },
-  })),
-});
+const compressInlineImages = async <Payload extends { model: string; input: CanonicalOpenAIResponsesInputItem[] }>(
+  payload: Payload,
+  _model: unknown,
+  { copilot }: Readonly<CopilotServices>,
+): Promise<Payload> => {
+  const compressed = await compressDataUrlImages(imageUrls(payload.input), targetSizeForOpenAIResponsesChat(payload.model), copilot.compressImage);
+  if (compressed.size === 0) return payload;
+
+  const rewrite = <Part extends { type: string }>(part: Part): Part => {
+    if (part.type !== 'input_image' || !('image_url' in part) || typeof part.image_url !== 'string') return part;
+    const url = compressed.get(part.image_url);
+    return url === undefined ? part : { ...part, image_url: url };
+  };
+
+  const input = mapChanged(payload.input, item => {
+    if (item.type === 'message' && Array.isArray(item.content)) {
+      const content = mapChanged(item.content, rewrite);
+      return content === item.content ? item : { ...item, content } as CanonicalOpenAIResponsesInputItem;
+    }
+    if ((item.type === 'function_call_output' || item.type === 'custom_tool_call_output') && Array.isArray(item.output)) {
+      const output = mapChanged(item.output, rewrite);
+      return output === item.output ? item : { ...item, output };
+    }
+    return item;
+  });
+  return { ...payload, input };
+};
+
+export const compressImages = (operation: OpenAIResponsesOperation) => rewritePayload(operation, 'compressImages', compressInlineImages);

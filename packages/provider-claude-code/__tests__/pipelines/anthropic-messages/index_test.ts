@@ -1,519 +1,478 @@
 import { describe, expect, test, vi } from 'vitest';
 
-import { claudeCodeUpstreamFact } from '../../../src/config.ts';
-import { addMetadataUserId } from '../../../src/pipelines/anthropic-messages/synthesize-metadata-user-id.ts';
-import { claudeCodePipelines } from '../../../src/pipelines/index.ts';
-import { parseClaudeCodeQuotaHeaders } from '../../../src/quota.ts';
+import { toClaudeCodeUpstream } from '../../../src/config.ts';
+import { parseMetadataUserID } from '../../../src/detection.ts';
+import { claudeCodePipelines } from '../../../src/pipelines/anthropic-messages/index.ts';
 import { createClaudeCodeService } from '../../../src/service.ts';
-import { readClaudeCodeUpstreamState, type ClaudeCodeAccountCredential } from '../../../src/state.ts';
-import * as upstreamMetrics from '../../../src/upstream-metrics.ts';
-import { getHeader, type HttpHeaders, type HttpRequestFact } from '@floway-dev/http';
-import { move, run, Secret, type RunEvent } from '@floway-dev/pipeline';
+import type { ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../../../src/state.ts';
+import { getHeader, UpstreamTransportError, type HttpHeaders, type HttpRequestFact, type ProviderFetcher } from '@floway-dev/http';
+import { run, Secret, type RunEvent } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { toProviderModelFact, type ProviderRepo, type ProviderServices, type UpstreamRecord } from '@floway-dev/provider';
+import { toProviderModelFact, type ProviderRepo, type UpstreamRecord } from '@floway-dev/provider';
 import { stubProviderModel } from '@floway-dev/test-utils';
 
-const upstreamId = 'claude-code-upstream';
-const accountUuid = 'claude-code-account';
-const modelId = 'claude-sonnet-4-5-20250929';
-const sonnet = stubProviderModel({
+const upstreamModelId = 'claude-sonnet-4-5-20250929';
+const model = toProviderModelFact(stubProviderModel({
   id: 'claude-sonnet-4-5',
-  upstreamModelId: modelId,
-  limits: { max_output_tokens: 8192 },
-});
-const record = {
-  id: upstreamId,
+  endpoints: { anthropicMessages: {} },
+  providerData: { upstreamModelId },
+}));
+const body: AnthropicMessagesPayload = {
+  model: 'client-alias',
+  max_tokens: 16,
+  messages: [{ role: 'user', content: 'hello' }],
+  stream: false,
+};
+
+const activeAccount: ClaudeCodeAccountCredential = {
+  accountUuid: 'account',
+  tokenKind: 'oauth',
+  refreshToken: 'refresh-old',
+  state: 'active',
+  stateUpdatedAt: '2026-01-01T00:00:00Z',
+  accessToken: { token: 'access-cached', expiresAt: Date.now() + 86_400_000, refreshedAt: '2026-01-01T00:00:00Z' },
+  quotaSnapshot: null,
+  usageProbeSnapshot: null,
+};
+const upstream: UpstreamRecord = {
+  id: 'claude-code',
   kind: 'claude-code',
   name: 'Claude Code',
-  config: { accounts: [{ accountUuid, email: null, organizationUuid: null, subscriptionType: 'max', rateLimitTier: null }] },
-  configVersion: 1,
   enabled: true,
   usageRefreshIntervalMinutes: 0,
   sortOrder: 0,
-  createdAt: '2026-01-01T00:00:00.000Z',
-  updatedAt: '2026-01-01T00:00:00.000Z',
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+  config: { accounts: [{ email: null, accountUuid: 'account', organizationUuid: null, subscriptionType: 'max', rateLimitTier: null }] },
+  state: { accounts: [activeAccount] },
   flagOverrides: {},
   disabledPublicModelIds: [],
   proxyFallbackList: [],
   modelPrefix: null,
   modelsCache: null,
   hue: 210,
-} satisfies Omit<UpstreamRecord, 'state'> & { configVersion: number };
-
-const activeAccount = {
-  accountUuid,
-  tokenKind: 'oauth',
-  refreshToken: 'rt_cached',
-  state: 'active',
-  stateUpdatedAt: '2026-01-01T00:00:00.000Z',
-  accessToken: { token: 'at_cached', expiresAt: Date.now() + 3_600_000, refreshedAt: '2026-01-01T00:00:00.000Z' },
-  quotaSnapshot: null,
-  usageProbeSnapshot: null,
-} satisfies ClaudeCodeAccountCredential;
-
-const payload = {
-  model: sonnet.id,
-  max_tokens: 16,
-  messages: [{ role: 'user', content: 'hello' }],
-} satisfies AnthropicMessagesPayload;
-
-const createHarness = (account: ClaudeCodeAccountCredential = activeAccount) => {
-  let state = readClaudeCodeUpstreamState({ accounts: [account] });
-  const getById = vi.fn<ProviderRepo['upstreams']['getById']>(async () => ({ ...record, state }));
-  const saveState = vi.fn<ProviderRepo['upstreams']['saveState']>(async (_id, mutate) => {
-    state = readClaudeCodeUpstreamState(mutate(state, record.configVersion));
-  });
-  const recordUpstreamMetric = vi.fn<ProviderRepo['recordUpstreamMetric']>().mockResolvedValue(undefined);
-  const claudeCode = createClaudeCodeService({
-    upstreams: { getById, saveState },
-    recordUpstreamMetric,
-  });
-  const send = vi.fn<ReturnType<ProviderServices['fetcher']>>();
-  const events: RunEvent[] = [];
-  const start = (body: AnthropicMessagesPayload = payload, headers: HttpHeaders = [], model = sonnet) => run(
-    claudeCodePipelines.anthropicMessages,
-    {
-      'request.http': move({ url: 'https://floway.test/v1/messages', method: 'POST', headers, body }),
-      'request.anthropicMessages': move(body),
-      'provider.model': move(toProviderModelFact(model)),
-      'provider.upstream': move(claudeCodeUpstreamFact({ ...record, state })),
-    },
-    {
-      services: { claudeCode, fetcher: () => send },
-      events: event => { events.push(event); },
-    },
-  );
-  return { start, send, getById, saveState, recordUpstreamMetric, claudeCode, events, account: () => state.accounts[0]! };
 };
 
-const reply = (value: Response) => ({ ok: true, value }) as const;
-const sse = (headers: HeadersInit = {}): Response => new Response('event: message_stop\ndata: {"type":"message_stop"}\n\n', {
-  headers: { 'content-type': 'text/event-stream', ...headers },
-});
-const oauthToken = (): Response => Response.json({
-  access_token: 'at_new', refresh_token: 'rt_new', token_type: 'Bearer', expires_in: 3600, scope: '',
-});
-const finish = async (call: ReturnType<ReturnType<typeof createHarness>['start']>) => {
-  const answer = await call.result;
-  const outcome = answer['response.anthropicMessages'];
-  const items = outcome.kind === 'stream' ? await Array.fromAsync(outcome.stream) : [];
-  await call.done;
-  return { answer, outcome, items };
+const fixture = (account: ClaudeCodeAccountCredential = activeAccount) => {
+  let state: ClaudeCodeUpstreamState = { accounts: [account] };
+  const recordUpstreamMetric = vi.fn<ProviderRepo['recordUpstreamMetric']>(async () => {});
+  const saveState = vi.fn<ProviderRepo['upstreams']['saveState']>(async (_id, mutate) => {
+    state = mutate(state, 1) as ClaudeCodeUpstreamState;
+  });
+  const repo: ProviderRepo = {
+    recordUpstreamMetric,
+    upstreams: { getById: async () => ({ ...upstream, state, configVersion: 1 }), saveState },
+  };
+  const claudeCode = createClaudeCodeService(repo);
+  const events: RunEvent[] = [];
+  const tasks: Promise<unknown>[] = [];
+  return {
+    events,
+    tasks,
+    recordUpstreamMetric,
+    saveState,
+    account: () => state.accounts[0],
+    start(fetch: ProviderFetcher, options: { payload?: AnthropicMessagesPayload; headers?: HttpHeaders; model?: typeof model; controller?: AbortController } = {}) {
+      const controller = options.controller ?? new AbortController();
+      const running = run(claudeCodePipelines.anthropicMessages, {
+        'request.http': { method: 'POST', url: 'https://gateway.test/v1/messages', headers: options.headers ?? [], body: new Uint8Array([5]) },
+        'request.anthropicMessages': options.payload ?? body,
+        'provider.model': options.model ?? model,
+        'provider.upstream': toClaudeCodeUpstream(upstream),
+      }, {
+        signal: controller.signal,
+        services: { claudeCode, fetcher: () => fetch },
+        waitUntil: task => { tasks.push(task); },
+        events: event => { events.push(event); },
+      });
+      return { running: { ...running, abort: () => { controller.abort(); } }, controller };
+    },
+  };
+};
+
+type Running = ReturnType<ReturnType<typeof fixture>['start']>['running'];
+
+const outcomeOf = async (running: Running) => {
+  let streaming = false;
+  try {
+    const outcome = (await running.result)['response.anthropicMessages'];
+    streaming = outcome.kind === 'stream';
+    return outcome;
+  } finally {
+    if (!streaming) running.abort();
+  }
+};
+
+const readStream = async (running: Running) => {
+  try {
+    const outcome = await outcomeOf(running);
+    if (outcome.kind !== 'stream') throw new Error('Expected Claude Code stream');
+    const items = await Array.fromAsync(running.read(outcome.stream));
+    await running.done;
+    return items;
+  } finally {
+    running.abort();
+  }
+};
+
+const sse = (headers: Record<string, string> = {}, events = 'event: message_stop\ndata: {"type":"message_stop"}\n\n') =>
+  new Response(events, { headers: { 'content-type': 'text/event-stream', ...headers } });
+
+const fetchResponse = (response: () => Response) => vi.fn<ProviderFetcher>(async () => ({ response: response() }));
+
+const wireOf = (fetch: ReturnType<typeof fetchResponse>) => {
+  const [url, { body: bytes, headers }] = fetch.mock.calls.at(-1)!;
+  if (!(bytes instanceof Uint8Array)) throw new Error('Expected HTTP request bytes');
+  return { url, headers: new Headers(headers), payload: JSON.parse(new TextDecoder().decode(bytes)) as AnthropicMessagesPayload };
 };
 
 describe('Claude Code Anthropic Messages pipeline', () => {
-  test.each([false, true])('returns a local 503 for removal before dispatch (after gate: %s)', async afterGate => {
-    const h = createHarness();
-    if (afterGate) h.getById.mockResolvedValueOnce({ ...record, state: { accounts: [activeAccount] } });
-    h.getById.mockResolvedValueOnce(null);
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toMatchObject({ status: 503, statusText: 'Service Unavailable' });
-    expect(outcome).toMatchObject({ kind: 'error', source: 'local', error: { error: { type: 'claude_code_upstream_unavailable' } } });
-    expect(h.send).not.toHaveBeenCalled();
+  test('shapes an unmodified client payload and serializes the dated model as a stream request', async () => {
+    const host = fixture();
+    const fetch = fetchResponse(() => sse());
+    const sharedSystem = 'Keep answers short.';
+    const payload = { ...body, system: sharedSystem };
+    const { running } = host.start(fetch, { payload });
+    expect(await readStream(running)).toEqual([{ ok: true, value: { type: 'message_stop' } }]);
+    const wire = wireOf(fetch);
+    expect(wire.payload.model).not.toBe(model.id);
+    expect((await running.result)['response.usageModelKey']).toBe(wire.payload.model);
+    expect(wire.url).toBe('https://api.anthropic.com/v1/messages?beta=true');
+    expect(wire.headers.get('authorization')).toBe('Bearer access-cached');
+    expect(wire.headers.get('user-agent')).toMatch(/^claude-cli\//);
+    expect(wire.payload).toMatchObject({
+      model: upstreamModelId,
+      stream: true,
+      max_tokens: 16,
+      temperature: 1,
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: `[System Instructions]\n${sharedSystem}` }] },
+        { role: 'assistant' },
+        body.messages[0],
+      ],
+      system: [
+        { text: expect.stringMatching(/^x-anthropic-billing-header:/) },
+        { text: expect.stringMatching(/^You are Claude Code/) },
+        { cache_control: { type: 'ephemeral', ttl: '5m' } },
+      ],
+    });
+    expect(payload.system).toBe(sharedSystem);
+    const first = parseMetadataUserID(wire.payload.metadata!.user_id!);
+    await readStream(host.start(fetch, {
+      payload: { ...payload, messages: [{ role: 'user', content: 'another question' }] },
+    }).running);
+    const second = parseMetadataUserID(wireOf(fetch).payload.metadata!.user_id!);
+    expect(first?.sessionId).toBeTypeOf('string');
+    expect(second?.sessionId).toBeTypeOf('string');
+    expect(second?.sessionId).not.toBe(first?.sessionId);
   });
 
-  test('a quota metrics bug propagates through the persistence stage', async () => {
-    const h = createHarness();
-    const bug = new TypeError('quota metrics bug');
-    const metrics = vi.spyOn(upstreamMetrics, 'claudeCodeQuotaMetrics').mockImplementationOnce(() => { throw bug; });
-    try {
-      h.send.mockResolvedValueOnce(reply(new Response('quota exhausted', {
-        status: 429,
-        headers: { 'anthropic-ratelimit-unified-status': 'rejected' },
-      })));
-      const call = h.start();
-      await expect(call.done).rejects.toBe(bug);
-      expect(h.saveState).toHaveBeenCalledOnce();
-    } finally {
-      metrics.mockRestore();
+  test('preserves the shaped client headers and payload, replacing only the authorization credential', async () => {
+    const host = fixture();
+    const fetch = fetchResponse(() => sse());
+    const payload = {
+      ...body,
+      system: [{ type: 'text' as const, text: "You are Claude Code, Anthropic's official CLI for Claude." }],
+      metadata: { user_id: JSON.stringify({ device_id: 'd'.repeat(32), account_uuid: '', session_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }) },
+    };
+    const { running } = host.start(fetch, {
+      payload,
+      headers: [
+        ['user-agent', 'claude-cli/2.1.280 (external, cli)'],
+        ['x-app', 'cli'],
+        ['anthropic-version', '2023-06-01'],
+        ['anthropic-beta', 'oauth-2025-04-20'],
+        ['anthropic-beta', 'claude-code-20250219'],
+        ['x-stainless-package-version', '0.112.1'],
+        ['x-claude-code-session-id', 'sess-abc'],
+        ['x-client-request-id', 'req-xyz'],
+        ['authorization', Secret.from('client authorization')],
+        ['x-api-key', Secret.from('client api key')],
+        ['x-unrelated', 'discard'],
+      ],
+    });
+    await readStream(running);
+    const wire = wireOf(fetch);
+    expect(wire.payload).toEqual({ ...payload, model: upstreamModelId, stream: true });
+    expect(Object.fromEntries(wire.headers)).toEqual({
+      'anthropic-beta': 'oauth-2025-04-20, claude-code-20250219',
+      'anthropic-version': '2023-06-01',
+      'authorization': 'Bearer access-cached',
+      'content-type': 'application/json',
+      'user-agent': 'claude-cli/2.1.280 (external, cli)',
+      'x-app': 'cli',
+      'x-claude-code-session-id': 'sess-abc',
+      'x-client-request-id': 'req-xyz',
+      'x-stainless-package-version': '0.112.1',
+    });
+    const dial = host.events.find(event => event.type === 'stage.entered' && event.name === 'http');
+    if (dial?.type !== 'stage.entered') throw new Error('Expected the HTTP stage to run');
+    expect(getHeader((dial.facts['request.http'] as HttpRequestFact).headers, 'authorization')).toBeInstanceOf(Secret);
+    expect(JSON.stringify(host.events)).not.toContain('access-cached');
+  });
+
+  test('returns a local 503 for inactive credentials before attempting an upstream call', async () => {
+    const fetch = fetchResponse(() => sse());
+    const { running } = fixture({ ...activeAccount, state: 'session_terminated', stateMessage: 'revoked' }).start(fetch);
+    const response = await running.result;
+    expect(response['response.http']?.status).toBe(503);
+    expect(Object.hasOwn(response, 'response.usageModelKey')).toBe(false);
+    expect(await outcomeOf(running)).toMatchObject({ kind: 'error', source: 'local', error: { error: { message: expect.stringContaining('revoked') } } });
+    await running.done;
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test.each(['five_hour', 'seven_day_overage_included'])('persists 429 quota and applies the %s limit to subsequent calls', async claim => {
+    const host = fixture();
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    const upstreamError = { error: { type: 'rate_limit_error', message: 'Allowance exhausted' } };
+    const fetch = fetchResponse(() => Response.json(upstreamError, {
+      status: 429,
+      headers: {
+        'anthropic-ratelimit-unified-status': 'rejected',
+        'anthropic-ratelimit-unified-representative-claim': claim,
+        'anthropic-ratelimit-unified-reset': String(reset),
+        'retry-after': '3600',
+      },
+    }));
+    const fable = { ...model, id: 'public-fable-alias', providerData: { upstreamModelId: 'claude-fable-5-1' } };
+    const first = host.start(fetch, { model: fable }).running;
+    expect(await outcomeOf(first)).toEqual({ kind: 'error', source: 'upstream', error: upstreamError });
+    expect(getHeader((await first.result)['response.http']!.headers, 'retry-after')).toBe('3600');
+    await first.done;
+    await Promise.all(host.tasks);
+    expect(host.account().quotaSnapshot).toMatchObject({ modelId: 'claude-fable-5-1', data: { status: 'rejected', representativeClaim: claim } });
+
+    const second = host.start(fetch, { model: fable }).running;
+    expect(await outcomeOf(second)).toMatchObject({ kind: 'error', source: 'local' });
+    const localAnswer = await second.result;
+    expect(Object.hasOwn(localAnswer, 'response.usageModelKey')).toBe(false);
+    const localHead = localAnswer['response.http'];
+    expect(localHead?.status).toBe(429);
+    expect(Number(getHeader(localHead!.headers, 'retry-after'))).toBeGreaterThan(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await second.done;
+
+    if (claim === 'seven_day_overage_included') {
+      const sibling = fetchResponse(() => sse());
+      await readStream(host.start(sibling).running);
+      expect(wireOf(sibling).payload.model).toBe(upstreamModelId);
     }
   });
 
-  test('shapes an unrecognized request as Claude Code and serializes the dated model', async () => {
-    const h = createHarness();
-    h.send.mockResolvedValueOnce(reply(sse()));
-    const { max_tokens: _maxTokens, ...withoutMaxTokens } = payload;
-    const unshaped = { ...withoutMaxTokens, system: 'Operator instructions' } as AnthropicMessagesPayload;
-    const { answer, items } = await finish(h.start(unshaped, [['user-agent', 'other-client']]));
-
-    expect(h.send).toHaveBeenCalledOnce();
-    const [url, request] = h.send.mock.calls[0]!;
-    expect(url).toBe('https://api.anthropic.com/v1/messages?beta=true');
-    const wireHeaders = new Headers(request.headers);
-    expect(wireHeaders.get('user-agent')).toMatch(/^claude-cli\//);
-    expect(wireHeaders.get('anthropic-beta')).toContain('claude-code-20250219');
-    const body = JSON.parse(String(request.body)) as AnthropicMessagesPayload;
-    expect(body).toMatchObject({
-      model: modelId,
-      stream: true,
-      max_tokens: 8192,
-      temperature: 1,
-      messages: [
-        { role: 'user', content: [{ type: 'text', text: '[System Instructions]\nOperator instructions' }] },
-        { role: 'assistant' },
-        payload.messages[0],
-      ],
-      system: [
-        { type: 'text', text: expect.stringMatching(/^x-anthropic-billing-header:/) },
-        { type: 'text', text: expect.stringMatching(/^You are Claude Code/) },
-        { type: 'text', cache_control: { type: 'ephemeral', ttl: '5m' } },
-      ],
-      metadata: { user_id: expect.any(String) },
-    });
-    expect(answer['response.http']).toMatchObject({ status: 200, body: null });
-    expect(body.metadata).toEqual(addMetadataUserId(unshaped, upstreamId).metadata);
-    expect(answer['response.modelKey']).toBe(modelId);
-    expect(items).toEqual([{ ok: true, value: { type: 'message_stop' } }]);
-  });
-
-  test('preserves the recognized payload and allowed header lines and adds a Secret bearer', async () => {
-    const h = createHarness();
-    h.send.mockResolvedValueOnce(reply(sse()));
-    const shaped = {
-      ...payload,
-      stream: false,
-      system: "You are Claude Code, Anthropic's official CLI for Claude.",
-      metadata: { user_id: JSON.stringify({ device_id: 'a'.repeat(64), account_uuid: '', session_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }) },
-    };
-    const fingerprint: HttpHeaders = [
-      ['User-Agent', 'claude-cli/2.1.280 (external, cli)'],
-      ['x-app', 'cli'],
-      ['anthropic-version', '2023-06-01'],
-      ['anthropic-beta', 'oauth-2025-04-20'],
-      ['Anthropic-Beta', 'custom-beta'],
-      ['x-stainless-package-version', '0.112.1'],
-      ['x-claude-code-session-id', 'sess-abc'],
-      ['x-client-request-id', 'req-xyz'],
-    ];
-    const headers: HttpHeaders = [
-      ...fingerprint,
-      ['authorization', 'Bearer inbound'],
-      ['unrecognized', 'omit'],
-    ];
-    await finish(h.start(shaped, headers));
-
-    const [, request] = h.send.mock.calls[0]!;
-    expect(JSON.parse(String(request.body))).toEqual({ ...shaped, model: modelId, stream: true });
-    expect(request.headers).toEqual([
-      ...fingerprint,
-      ['content-type', 'application/json'],
-      ['authorization', 'Bearer at_cached'],
-    ]);
-    const terminal = h.events.find(event => event.type === 'stage.entered' && event.name === 'http');
-    if (terminal?.type !== 'stage.entered') return expect.fail('The HTTP terminal did not run');
-    const requestFact = terminal.facts['request.http'] as HttpRequestFact;
-    expect(getHeader(requestFact.headers, 'authorization')).toBeInstanceOf(Secret);
-    expect(Object.hasOwn(terminal.facts, 'request.claudeCodeShaped')).toBe(false);
-  });
-
-  test('uses the live account health to return a local 503 before OAuth', async () => {
-    const h = createHarness({ ...activeAccount, state: 'refresh_failed', stateMessage: 'account disabled' });
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toMatchObject({ status: 503, statusText: 'Service Unavailable', body: null });
-    expect(answer['response.modelKey']).toBe(modelId);
-    expect(outcome).toEqual({
-      kind: 'error', source: 'local',
-      error: { error: { type: 'claude_code_upstream_unavailable', message: 'Claude Code account is refresh_failed: account disabled' } },
-    });
-    expect(h.send).not.toHaveBeenCalled();
-    expect(h.events.some(event => event.type === 'stage.entered' && event.name === 'claude-code.serialize')).toBe(false);
-  });
-
-  test('uses the shared quota reset to return a local 429 without refreshing OAuth', async () => {
-    const reset = Math.floor(Date.now() / 1000) + 600;
-    const snapshot = parseClaudeCodeQuotaHeaders(new Headers({
-      'anthropic-ratelimit-unified-status': 'rejected',
-      'anthropic-ratelimit-unified-representative-claim': 'five_hour',
-      'anthropic-ratelimit-unified-reset': String(reset),
-    }));
-    const h = createHarness({
-      ...activeAccount, accessToken: null,
-      quotaSnapshot: { data: snapshot, fetchedAt: Date.now(), modelId },
-    });
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toMatchObject({ status: 429, statusText: 'Too Many Requests', body: null });
-    expect(Number(getHeader(answer['response.http']!.headers, 'retry-after'))).toBeGreaterThan(0);
-    expect(answer['response.modelKey']).toBe(modelId);
-    expect(outcome).toMatchObject({ kind: 'error', source: 'local', error: { error: { retry_at: new Date(reset * 1000).toISOString() } } });
-    expect(h.send).not.toHaveBeenCalled();
-  });
-
-  test('aborts and joins a rejected cached response before refreshing and retrying once', async () => {
-    const h = createHarness();
-    const cancelled = Promise.withResolvers<void>();
-    const allowCancel = Promise.withResolvers<void>();
-    const body = new ReadableStream({
-      cancel() {
-        cancelled.resolve();
-        return allowCancel.promise;
-      },
-    });
-    h.send
-      .mockResolvedValueOnce(reply(new Response(body, { status: 401 })))
+  test('aborts and discards an open 401 body when refreshing a cached token', async () => {
+    const host = fixture();
+    const cancelled = Promise.withResolvers<unknown>();
+    let firstSignal: AbortSignal | undefined;
+    const fetch = vi.fn<ProviderFetcher>()
       .mockImplementationOnce(async (_url, init) => {
-        expect(h.events.some(event => event.type === 'stream.end')).toBe(true);
-        expect(Object.hasOwn(init, 'signal')).toBe(false);
-        return reply(oauthToken());
+        firstSignal = init.signal!;
+        return { response: new Response(new ReadableStream({ cancel: cancelled.resolve }), { status: 401 }) };
       })
-      .mockResolvedValueOnce(reply(sse()));
-    const call = h.start();
-    await cancelled.promise;
-    expect(h.send).toHaveBeenCalledTimes(1);
-    expect(h.send.mock.calls[0]![1].signal?.aborted).toBe(true);
-    expect(h.account().accessToken?.token).toBe('at_cached');
-    allowCancel.resolve();
-    const { items } = await finish(call);
-    expect(items).toEqual([{ ok: true, value: { type: 'message_stop' } }]);
-    expect(h.send).toHaveBeenCalledTimes(3);
-    expect(new Headers(h.send.mock.calls[2]![1].headers).get('authorization')).toBe('Bearer at_new');
-    expect(h.account()).toMatchObject({ accessToken: { token: 'at_new' }, refreshToken: 'rt_new' });
+      .mockImplementationOnce(async (_url, init) => {
+        expect(firstSignal?.aborted).toBe(true);
+        expect(init.signal?.aborted).not.toBe(true);
+        return { response: Response.json({ access_token: 'access-new', refresh_token: 'refresh-new', token_type: 'Bearer', expires_in: 600, scope: '' }) };
+      })
+      .mockImplementationOnce(async (_url, init) => {
+        expect(new Headers(init.headers).get('authorization')).toBe('Bearer access-new');
+        expect(init.signal?.aborted).toBe(false);
+        return { response: sse() };
+      });
+    const { running } = host.start(fetch);
+    await readStream(running);
+    expect((await running.result)['response.usageModelKey']).toBe(wireOf(fetch).payload.model);
+    expect(await cancelled.promise).toBe(firstSignal?.reason);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(host.account()).toMatchObject({ refreshToken: 'refresh-new', accessToken: { token: 'access-new' } });
   });
 
-  test.each([false, true])('returns the upstream 401 for a freshly minted token (prior attempt %s)', async retry => {
-    const h = createHarness(retry ? activeAccount : { ...activeAccount, accessToken: null });
-    if (retry) h.send.mockResolvedValueOnce(reply(new Response('expired', { status: 401 })));
-    const error = { type: 'error', error: { type: 'authentication_error', message: 'still expired' } };
-    h.send
-      .mockResolvedValueOnce(reply(oauthToken()))
-      .mockResolvedValueOnce(reply(Response.json(error, { status: 401, headers: { 'request-id': 'retained' } })));
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toMatchObject({ status: 401, body: null });
-    expect(getHeader(answer['response.http']!.headers, 'request-id')).toBe('retained');
-    expect(outcome).toEqual({ kind: 'error', source: 'upstream', error });
-    expect(h.send).toHaveBeenCalledTimes(retry ? 3 : 2);
-  });
-
-  test('preserves the token endpoint rejection after a rejected cached bearer and flips the account terminal', async () => {
-    const h = createHarness();
-    const error = { error: 'invalid_grant', error_description: 'Revoked refresh token' };
-    h.send
-      .mockResolvedValueOnce(reply(new Response('expired', { status: 401 })))
-      .mockResolvedValueOnce(reply(Response.json(error, { status: 400, headers: { 'request-id': 'token-endpoint-rejection' } })));
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toMatchObject({ status: 400, body: null });
-    expect(getHeader(answer['response.http']!.headers, 'request-id')).toBe('token-endpoint-rejection');
-    expect(answer['response.modelKey']).toBe(modelId);
-    expect(outcome).toMatchObject({ kind: 'error', source: 'upstream', error, cause: { code: 'invalid_grant' } });
-    expect(h.account()).toMatchObject({ state: 'refresh_failed', accessToken: null });
-    expect(h.send).toHaveBeenCalledTimes(2);
-  });
-
-  test('reports an OAuth transport failure before headers with the original cause and completes the run', async () => {
-    const h = createHarness({ ...activeAccount, accessToken: null });
-    const cause = new Error('token endpoint unreachable');
-    h.send.mockResolvedValueOnce({ ok: false, error: { kind: 'transport', cause } });
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toBeNull();
-    expect(answer['response.modelKey']).toBe(modelId);
-    expect(outcome).toMatchObject({
-      kind: 'error', source: 'upstream',
-      error: { type: 'error', error: { message: cause.message } },
-      cause: { kind: 'transport', cause },
-    });
-    expect(h.account().state).toBe('active');
-  });
-
-  test('preserves a non-JSON OAuth rejection in the Anthropic error envelope', async () => {
-    const h = createHarness({ ...activeAccount, accessToken: null });
-    h.send.mockResolvedValueOnce(reply(new Response('upstream maintenance', {
-      status: 503, statusText: 'Temporarily Unavailable', headers: { 'retry-after': '5' },
-    })));
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toMatchObject({ status: 503, statusText: 'Temporarily Unavailable', body: null });
-    expect(getHeader(answer['response.http']!.headers, 'retry-after')).toBe('5');
-    expect(outcome).toMatchObject({
-      kind: 'error', source: 'upstream', error: { type: 'error', error: { message: 'upstream maintenance' } },
-    });
-    expect(h.account().state).toBe('active');
-  });
-
-  test('returns a local 503 for an expired setup token without contacting OAuth', async () => {
-    const h = createHarness({
-      ...activeAccount, tokenKind: 'setup-token', refreshToken: null,
-      accessToken: { ...activeAccount.accessToken, expiresAt: Date.now() - 1 },
-    });
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toMatchObject({ status: 503, statusText: 'Service Unavailable', body: null });
-    expect(outcome).toMatchObject({ kind: 'error', source: 'local' });
-    expect(h.account()).toMatchObject({ state: 'refresh_failed', accessToken: null });
-    expect(h.send).not.toHaveBeenCalled();
+  test('returns a freshly minted token rejection as an upstream 401 without another retry', async () => {
+    const host = fixture({ ...activeAccount, accessToken: null });
+    const error = { error: { type: 'authentication_error', message: 'still expired' } };
+    const fetch = vi.fn<ProviderFetcher>()
+      .mockResolvedValueOnce({ response: Response.json({ access_token: 'access-new', refresh_token: 'refresh-new', token_type: 'Bearer', expires_in: 600, scope: '' }) })
+      .mockResolvedValueOnce({ response: Response.json(error, { status: 401 }) });
+    const { running } = host.start(fetch);
+    expect(await outcomeOf(running)).toEqual({ kind: 'error', source: 'upstream', error });
+    expect((await running.result)['response.http']?.status).toBe(401);
+    await running.done;
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   test.each([
     [400, 'invalid_request_error', 'This organization has been disabled.'],
     [403, 'permission_error', 'OAuth authentication is currently not allowed for this organization.'],
-  ] as const)('observes a %s terminal sentinel across chunks and retains the original JSON error', async (status, type, message) => {
-    const h = createHarness();
-    const error = { type: 'error', error: { type, message }, request_id: 'sentinel' };
-    const data = new TextEncoder().encode(JSON.stringify(error));
-    const readable = new ReadableStream({
-      start(controller) {
-        controller.enqueue(data.subarray(0, 60));
-        controller.enqueue(data.subarray(60));
-        controller.close();
-      },
-    });
-    h.send.mockResolvedValueOnce(reply(new Response(readable, { status, headers: { 'request-id': 'sentinel' } })));
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toMatchObject({ status, body: null });
-    expect(getHeader(answer['response.http']!.headers, 'request-id')).toBe('sentinel');
-    expect(outcome).toEqual({ kind: 'error', source: 'upstream', error });
-    expect(h.account()).toMatchObject({ state: 'refresh_failed', stateMessage: expect.stringContaining(message), accessToken: null });
+  ] as const)('observes %i sentinel without replacing the upstream error body', async (status, type, message) => {
+    const host = fixture();
+    const error = { error: { type, message }, request_id: 'upstream-id' };
+    const fetch = fetchResponse(() => Response.json(error, { status, headers: { 'request-id': 'upstream-id' } }));
+    const { running } = host.start(fetch);
+    expect(await outcomeOf(running)).toEqual({ kind: 'error', source: 'upstream', error });
+    const head = (await running.result)['response.http'];
+    expect(head?.status).toBe(status);
+    expect(getHeader(head!.headers, 'request-id')).toBe('upstream-id');
+    await running.done;
+    await Promise.all(host.tasks);
+    expect(host.account()).toMatchObject({ state: 'refresh_failed', stateMessage: expect.stringContaining(message), accessToken: null });
   });
 
-  test('wraps a non-JSON upstream 403 and leaves the account active', async () => {
-    const h = createHarness();
-    h.send.mockResolvedValueOnce(reply(new Response('Forbidden content', { status: 403, statusText: 'Access denied' })));
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toMatchObject({ status: 403, statusText: 'Access denied', body: null });
-    expect(outcome).toMatchObject({
-      kind: 'error', source: 'upstream', error: { type: 'error', error: { message: 'Forbidden content' } },
-    });
-    expect(h.account().state).toBe('active');
-    expect(h.saveState).not.toHaveBeenCalled();
+  test('passes through unrelated 400/403 error bodies without scheduling sentinel persistence', async () => {
+    const host = fixture();
+    const error = { error: { type: 'permission_error', message: 'Unrelated error' } };
+    const { running } = host.start(fetchResponse(() => Response.json(error, { status: 403 })));
+    expect(await outcomeOf(running)).toEqual({ kind: 'error', source: 'upstream', error });
+    await running.done;
+    expect(host.tasks).toHaveLength(0);
+    expect(host.account().state).toBe('active');
   });
 
-  test('limits sentinel observation and forwards an oversized JSON error intact', async () => {
-    const h = createHarness();
+  test('preserves a non-JSON 400 message without treating it as a credential sentinel', async () => {
+    const host = fixture();
+    const message = 'This organization has been disabled.';
+    const { running } = host.start(fetchResponse(() => new Response(message, { status: 400 })));
+    expect(await outcomeOf(running)).toMatchObject({
+      kind: 'error',
+      source: 'upstream',
+      error: { type: 'error', error: { type: 'invalid_request_error', message } },
+    });
+    await running.done;
+    expect(host.events).toContainEqual(expect.objectContaining({
+      type: 'log',
+      message: 'claude_code_unparseable_error_body',
+      fields: { status: 400, body_snippet: message },
+    }));
+    expect(host.tasks).toHaveLength(0);
+    expect(host.account().state).toBe('active');
+  });
+
+  test('logs a failed sentinel body read and preserves the upstream failure', async () => {
+    const host = fixture();
+    const cause = new Error('disconnected');
+    const failure = new UpstreamTransportError(cause);
+    const fetch = vi.fn<ProviderFetcher>(async () => ({
+      response: new Response(new ReadableStream({ start: controller => { controller.error(cause); } }), { status: 403 }),
+      identifyBodyTransportFailure: error => error === cause ? failure : undefined,
+    }));
+    const { running } = host.start(fetch);
+    expect(await outcomeOf(running)).toMatchObject({
+      kind: 'error',
+      source: 'upstream',
+      error: { error: { message: 'disconnected' } },
+    });
+    expect((await running.result)['response.http']?.status).toBe(403);
+    await running.done;
+    expect(host.events).toContainEqual(expect.objectContaining({
+      type: 'log',
+      message: 'claude_code_terminal_sentinel_body_read_failed',
+      fields: { upstream_id: upstream.id, upstream_status: 403, error: 'disconnected' },
+    }));
+    expect(host.tasks).toHaveLength(0);
+  });
+
+  test('continues forwarding a 400 body beyond the sentinel observation limit', async () => {
+    const host = fixture();
     const error = {
-      error: { type: 'invalid_request_error', message: 'Organization has been disabled.' },
-      detail: 'x'.repeat(64 * 1024),
+      padding: 'x'.repeat(65_536),
+      error: { type: 'invalid_request_error', message: 'This organization has been disabled.' },
     };
-    h.send.mockResolvedValueOnce(reply(Response.json(error, { status: 400 })));
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toMatchObject({ status: 400 });
-    expect(outcome).toEqual({ kind: 'error', source: 'upstream', error });
-    expect(h.account().state).toBe('active');
-    expect(h.saveState).not.toHaveBeenCalled();
-    expect(JSON.stringify(h.events.filter(event => event.type === 'log'))).toContain('claude_code_terminal_sentinel_body_too_large');
+    const { running } = host.start(fetchResponse(() => Response.json(error, { status: 400 })));
+    expect(await outcomeOf(running)).toEqual({ kind: 'error', source: 'upstream', error });
+    await running.done;
+    expect(host.events).toContainEqual(expect.objectContaining({
+      type: 'log',
+      message: 'claude_code_terminal_sentinel_body_too_large',
+      fields: { upstream_id: upstream.id, upstream_status: 400, limit_bytes: 65_536 },
+    }));
+    expect(host.tasks).toHaveLength(0);
   });
 
-  test('propagates a failed sentinel read with its cause and leaves the account active', async () => {
-    const h = createHarness();
-    const cause = new Error('upstream body read failed');
-    const body = new ReadableStream({ start: controller => controller.error(cause) });
-    h.send.mockResolvedValueOnce(reply(new Response(body, { status: 400 })));
-    const { answer, outcome } = await finish(h.start());
-    expect(answer['response.http']).toMatchObject({ status: 400 });
-    expect(outcome).toMatchObject({ kind: 'error', source: 'upstream', cause: { kind: 'transport', cause } });
-    expect(h.account().state).toBe('active');
-    expect(h.saveState).not.toHaveBeenCalled();
+  test('completes a successful response independently of quota persistence and logs worker failure', async () => {
+    const host = fixture();
+    const stored = Promise.withResolvers<void>();
+    host.saveState.mockReturnValueOnce(stored.promise);
+    const { running } = host.start(fetchResponse(() => sse({ 'anthropic-ratelimit-unified-status': 'allowed' })));
+    expect(await readStream(running)).toEqual([{ ok: true, value: { type: 'message_stop' } }]);
+    expect(host.tasks).toHaveLength(1);
+    expect(host.account().quotaSnapshot).toBeNull();
+    stored.reject(new Error('quota store offline'));
+    await Promise.all(host.tasks);
+    const stage = host.events.find(event => event.type === 'stage.entered' && event.name.endsWith('observe-quota'));
+    if (stage?.type !== 'stage.entered') throw new Error('Expected the quota observer to run');
+    expect(host.events).toContainEqual(expect.objectContaining({
+      type: 'log',
+      stageId: stage.stageId,
+      message: 'claude_code_quota_persist_failed',
+    }));
   });
 
-  test('reports an incomplete SSE stream with its retained raw frame diagnostics', async () => {
-    const h = createHarness();
-    h.send.mockResolvedValueOnce(reply(new Response('event: ping\ndata: {"type":"ping"}\n\n', {
-      headers: { 'content-type': 'text/event-stream', 'request-id': 'incomplete' },
-    })));
-    const { items } = await finish(h.start());
-    expect(items.at(-1)).toMatchObject({ ok: false, error: { kind: 'protocol' } });
-    const logs = JSON.stringify(h.events.filter(event => event.type === 'log'));
-    expect(logs).toContain('claude_code_messages_stream_incomplete');
-    expect(logs).toContain('incomplete');
-    expect(logs).toContain('ping');
+  test('classifies a pre-header transport failure independently of the HTTP response', async () => {
+    const fetch = vi.fn<ProviderFetcher>().mockRejectedValue(new UpstreamTransportError(new Error('network unavailable')));
+    const { running } = fixture().start(fetch);
+    const response = await running.result;
+    expect(response['response.http']).toBeNull();
+    expect(response['response.usageModelKey']).toBe(upstreamModelId);
+    expect(await outcomeOf(running)).toMatchObject({ kind: 'error', source: 'upstream', error: { error: { message: 'network unavailable' } } });
+    await running.done;
   });
 
-  test.each(['quota', 'terminal'] as const)('retains the response and completes when %s persistence fails', async kind => {
-    const h = createHarness();
-    const persistence = Promise.withResolvers<void>();
-    const failure = new Error('state store unavailable');
-    const observe = vi.spyOn(h.claudeCode, kind === 'quota' ? 'persistQuota' : 'persistTerminal');
-    h.saveState.mockReturnValueOnce(persistence.promise);
-    const response = kind === 'quota'
-      ? sse({ 'anthropic-ratelimit-unified-status': 'allowed' })
-      : Response.json({ error: { type: 'invalid_request_error', message: 'Organization has been disabled.' } }, { status: 400 });
-    h.send.mockResolvedValueOnce(reply(response));
-
-    const call = h.start();
-    const answer = await call.result;
-    const outcome = answer['response.anthropicMessages'];
-    if (outcome.kind === 'stream') expect(await Array.fromAsync(outcome.stream)).toHaveLength(1);
-    expect(answer['response.http']?.status).toBe(response.status);
-    expect(h.saveState).toHaveBeenCalledOnce();
-    let finished = false;
-    const completion = call.done.then(() => { finished = true; });
-    await Promise.resolve();
-    expect(finished).toBe(false);
-    persistence.reject(failure);
-    await expect(observe.mock.results[0]!.value).resolves.toEqual({ persisted: false, error: failure });
-    await completion;
-    expect(finished).toBe(true);
+  test('omits model identity and skips the fetcher when already cancelled before dialing', async () => {
+    const fetch = fetchResponse(() => sse());
+    const controller = new AbortController();
+    controller.abort();
+    const { running } = fixture().start(fetch, { controller });
+    expect(await outcomeOf(running)).toMatchObject({ kind: 'error', source: 'local', error: { error: { message: 'Upstream request cancelled' } } });
+    const answer = await running.result;
+    expect(answer['response.http']).toBeNull();
+    expect(Object.hasOwn(answer, 'response.usageModelKey')).toBe(false);
+    await running.done;
+    expect(fetch).not.toHaveBeenCalled();
   });
 
-  test('records quota and metric samples for an upstream 429', async () => {
-    const h = createHarness();
-    const reset = Math.floor(Date.now() / 1000) + 600;
-    const error = { type: 'error', error: { type: 'rate_limit_error', message: 'paused' } };
-    h.send.mockResolvedValueOnce(reply(Response.json(error, {
-      status: 429,
-      headers: {
-        'anthropic-ratelimit-unified-status': 'rejected',
-        'anthropic-ratelimit-unified-representative-claim': 'five_hour',
-        'anthropic-ratelimit-unified-reset': String(reset),
-        'anthropic-ratelimit-unified-5h-utilization': '1',
-      },
-    })));
-    const { outcome } = await finish(h.start());
-    expect(outcome).toEqual({ kind: 'error', source: 'upstream', error });
-    expect(h.account().quotaSnapshot).toMatchObject({ modelId, data: { status: 'rejected' } });
-    expect(h.recordUpstreamMetric).toHaveBeenCalled();
-    expect((await finish(h.start())).answer['response.http']?.status).toBe(429);
-    expect(h.send).toHaveBeenCalledOnce();
-  });
-
-  test('records the allowed quota and metrics from a successful stream', async () => {
-    const h = createHarness();
-    h.send.mockResolvedValueOnce(reply(sse({
-      'anthropic-ratelimit-unified-status': 'allowed',
-      'anthropic-ratelimit-unified-5h-status': 'allowed',
-      'anthropic-ratelimit-unified-5h-utilization': '0.25',
-    })));
-    const { items } = await finish(h.start());
-    expect(items).toEqual([{ ok: true, value: { type: 'message_stop' } }]);
-    expect(h.account().quotaSnapshot).toMatchObject({
-      modelId, data: { status: 'allowed', fiveHour: { status: 'allowed', utilization: 0.25 } },
+  test('classifies cancellation while dialing as a local protocol outcome without model identity', async () => {
+    const dialed = Promise.withResolvers<void>();
+    const fetch = vi.fn<ProviderFetcher>(async (_url, init) => {
+      const signal = init.signal!;
+      const response = Promise.withResolvers<never>();
+      signal.addEventListener('abort', () => { response.reject(signal.reason); }, { once: true });
+      dialed.resolve();
+      return await response.promise;
     });
-    expect(h.recordUpstreamMetric).toHaveBeenCalled();
+    const { running, controller } = fixture().start(fetch);
+    await dialed.promise;
+    controller.abort();
+    expect(await outcomeOf(running)).toMatchObject({ kind: 'error', source: 'local', error: { error: { message: 'Upstream request cancelled' } } });
+    const answer = await running.result;
+    expect(answer['response.http']).toBeNull();
+    expect(Object.hasOwn(answer, 'response.usageModelKey')).toBe(false);
+    await running.done;
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
-  // Claude Code 2.1.322 labels the model-specific seven-day claim 7d_oi.
-  // https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.322.tgz
-  test.each([false, true])('Fable quota leaves sibling models available (five-hour header present: %s)', async windowObserved => {
-    const h = createHarness();
-    const fable = stubProviderModel({ ...sonnet, id: 'public-fable-alias', upstreamModelId: 'claude-fable-5-1' });
-    const reset = Math.floor(Date.now() / 1000) + 600;
-    const error = { error: { type: 'rate_limit_error', message: 'Weekly allowance exhausted' } };
-    h.send.mockResolvedValueOnce(reply(Response.json(error, {
-      status: 429,
-      headers: {
-        'anthropic-ratelimit-unified-status': 'rejected',
-        'anthropic-ratelimit-unified-representative-claim': 'seven_day_overage_included',
-        'anthropic-ratelimit-unified-reset': String(reset),
-        'anthropic-ratelimit-unified-7d-status': 'allowed',
-        'anthropic-ratelimit-unified-7d_oi-status': 'rejected',
-        'anthropic-ratelimit-unified-7d_oi-reset': String(reset),
-        'anthropic-ratelimit-unified-overage-status': 'rejected',
-        'retry-after': '600',
-        ...(windowObserved ? { 'anthropic-ratelimit-unified-5h-status': 'allowed' } : {}),
+  test('reports incomplete streams with bounded decoded snippets and redacted credentials', async () => {
+    const host = fixture();
+    const body = [
+      { type: 'message_start' },
+      { type: 'content_block_start', access_token: 'test-secret', data: 'diagnostic context' },
+      { type: 'content_block_delta', data: 'x'.repeat(512) },
+      { type: 'message_delta' },
+    ].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+    const { running } = host.start(fetchResponse(() => sse({ 'request-id': 'req-stream' }, body)));
+    expect((await readStream(running)).at(-1)).toMatchObject({ ok: false, error: { kind: 'protocol' } });
+    const log = host.events.find(event => event.type === 'log' && event.message === 'claude_code_messages_stream_incomplete');
+    expect(log).toMatchObject({
+      fields: {
+        request_id: 'req-stream',
+        events: 4,
+        failure_kind: 'protocol',
+        error: expect.stringMatching(/message_stop/),
+        last_event_frames: [
+          { event: 'content_block_start', data: expect.stringContaining('diagnostic context') },
+          { event: 'content_block_delta', data: expect.stringMatching(/\.\.\.$/) },
+          { event: 'message_delta', data: '{"type":"message_delta"}' },
+        ],
       },
-    })));
-    const first = await finish(h.start(payload, [], fable));
-    expect(first.answer['response.modelKey']).toBe(fable.upstreamModelId);
-    expect(getHeader(first.answer['response.http']!.headers, 'retry-after')).toBe('600');
-    expect(first.outcome).toEqual({ kind: 'error', source: 'upstream', error });
-    expect(h.account().quotaSnapshot).toMatchObject({
-      modelId: fable.upstreamModelId,
-      data: { status: 'rejected', representativeClaim: 'seven_day_overage_included' },
     });
-    expect((await finish(h.start(payload, [], fable))).outcome).toMatchObject({ kind: 'error', source: 'local' });
-    expect(h.send).toHaveBeenCalledOnce();
-
-    for (const id of ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5']) {
-      const model = stubProviderModel({ ...sonnet, id, upstreamModelId: id });
-      h.send.mockResolvedValueOnce(reply(sse()));
-      expect((await finish(h.start(payload, [], model))).outcome.kind).toBe('stream');
-      expect(JSON.parse(String(h.send.mock.calls.at(-1)![1].body))).toMatchObject({ model: id });
-    }
-    expect(h.send).toHaveBeenCalledTimes(4);
+    expect(JSON.stringify(log)).not.toContain('test-secret');
   });
 });

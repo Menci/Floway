@@ -131,8 +131,7 @@ const isUrl = (s: string): boolean => {
   let parsed: URL;
   try {
     parsed = new URL(s);
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
+  } catch {
     return false;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
@@ -333,8 +332,6 @@ export interface WebSearchExecutionSession {
   // paths (OpenAI Responses shim echoing prior items with no live op) never call
   // this, so an unconfigured search provider does not 500 the request.
   getProvider: () => Promise<ConfiguredWebSearchProvider>;
-  search?: typeof runWebSearchAndRecordUsage;
-  fetchPage?: typeof fetchPageAndRecordUsage;
   filters: WebSearchFilters;
   apiKeyId: string;
   pageCache: Map<string, PageCacheEntry>;
@@ -513,14 +510,12 @@ const matchesAnyDomain = (hostname: string, domains: readonly string[]): boolean
 };
 
 export const isUrlAllowed = (url: string, filter: WebSearchFilters): boolean => {
-  let parsed: URL;
+  let hostname: string;
   try {
-    parsed = new URL(url);
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
+    hostname = new URL(url).hostname;
+  } catch {
     return false;
   }
-  const { hostname } = parsed;
   const blocked = normalizeDomainList(filter.blockedDomains);
   if (blocked.length > 0 && matchesAnyDomain(hostname, blocked)) {
     return false;
@@ -646,7 +641,7 @@ const runOneSearchQuery = async (
     ...(op.recencyDays !== undefined ? { recencyDays: op.recencyDays } : {}),
     ...(session.signal !== undefined ? { signal: session.signal } : {}),
   };
-  const result = await (session.search ?? runWebSearchAndRecordUsage)({
+  const result = await runWebSearchAndRecordUsage({
     provider: active.provider,
     providerName: active.providerName,
     keyId: session.apiKeyId,
@@ -720,17 +715,15 @@ type FetchAndCacheResult =
 export type WebSearchPageFetchMap = Map<string, FetchAndCacheResult>;
 
 const comparablePageUrl = (value: string): string => {
-  let url: URL;
   try {
-    url = new URL(value);
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
+    const url = new URL(value);
+    // Fragments are never sent to the server and providers routinely omit them
+    // from the URL they report after fetching.
+    url.hash = '';
+    return url.href;
+  } catch {
     return value;
   }
-  // Fragments are never sent to the server and providers routinely omit them
-  // from the URL they report after fetching.
-  url.hash = '';
-  return url.href;
 };
 
 const claimFetchOutcome = <Outcome extends { url: string }>(
@@ -765,7 +758,7 @@ const runBatchFetch = async (
     urls: needFetch,
     ...(session.signal !== undefined ? { signal: session.signal } : {}),
   };
-  const result = await (session.fetchPage ?? fetchPageAndRecordUsage)({
+  const result = await fetchPageAndRecordUsage({
     provider: active.provider,
     providerName: active.providerName,
     keyId: session.apiKeyId,

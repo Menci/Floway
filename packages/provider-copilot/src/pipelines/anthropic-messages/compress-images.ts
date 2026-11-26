@@ -1,9 +1,10 @@
-import type { CopilotService } from '../../service.ts';
-import { defineCopilotStage } from '../facts.ts';
-import { compressBase64ImageToWebp } from '../shared/image-compression.ts';
-import { move, transform } from '@floway-dev/pipeline';
-import { fitWithin, type SizeCaps } from '@floway-dev/platform';
-import type { AnthropicMessagesCountTokensPayload, AnthropicMessagesPayload, AnthropicMessagesToolResultBlock, AnthropicMessagesToolResultContentBlock, AnthropicMessagesUserContentBlock } from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesOperation } from './operations.ts';
+import type { CopilotServices } from '../../service.ts';
+import { compressBase64Images } from '../shared/image-compression.ts';
+import { mapChanged } from '../shared/map-changed.ts';
+import { rewritePayload } from '../shared/rewrite-payload.ts';
+import { type SizeCaps, fitWithin } from '@floway-dev/platform';
+import type { AnthropicMessagesImageBlock, AnthropicMessagesMessage } from '@floway-dev/protocols/anthropic-messages';
 
 // Per-model image caps for the Claude (Anthropic Messages) egress, measured from the real
 // /v1/messages generation path (count_tokens misreports the downscale here).
@@ -32,62 +33,46 @@ const claudeImageCaps = (upstreamModelId: string): SizeCaps => {
   return highRes ? { maxLongEdge: 2576, maxArea: 3_588_000 } : STANDARD_CLAUDE_CAPS;
 };
 
-type Payload = AnthropicMessagesPayload | AnthropicMessagesCountTokensPayload;
-type ContentBlock = AnthropicMessagesToolResultContentBlock | AnthropicMessagesUserContentBlock;
-
-const compressRequests = async <Request extends Payload>(payload: Request, model: string, compress: CopilotService['compressImage']): Promise<Request> => {
-  const sources = new Set<string>();
-  const collect = (block: ContentBlock): void => {
-    if (block.type === 'image' && block.source.type === 'base64') sources.add(block.source.data);
-  };
-  for (const message of payload.messages) {
-    if (message.role !== 'user' || !Array.isArray(message.content)) continue;
+const inlineImageData = function* (messages: AnthropicMessagesMessage[]): Generator<string> {
+  for (const message of messages) {
+    if (!Array.isArray(message.content)) continue;
     for (const block of message.content) {
-      collect(block);
-      if (block.type === 'tool_result' && Array.isArray(block.content)) block.content.forEach(collect);
+      if (block.type === 'image' && block.source.type === 'base64') yield block.source.data;
+      if (block.type !== 'tool_result' || !Array.isArray(block.content)) continue;
+      for (const inner of block.content) {
+        if (inner.type === 'image' && inner.source.type === 'base64') yield inner.source.data;
+      }
     }
   }
-  if (sources.size === 0) return payload;
-
-  const caps = claudeImageCaps(model);
-  const compressed = new Map(await Promise.all([...sources].map(async base64 => [base64, await compressBase64ImageToWebp(compress, base64, source => fitWithin(source, caps))] as const)));
-  const hasCompressedImage = (block: ContentBlock): boolean =>
-    block.type === 'image' && block.source.type === 'base64' && compressed.has(block.source.data);
-  const hasCompressedToolResult = (block: AnthropicMessagesUserContentBlock): block is AnthropicMessagesToolResultBlock & { content: AnthropicMessagesToolResultContentBlock[] } =>
-    block.type === 'tool_result' && Array.isArray(block.content) && block.content.some(hasCompressedImage);
-  const rewrite = <Block extends ContentBlock>(block: Block): Block => {
-    if (block.type !== 'image' || block.source.type !== 'base64') return block;
-    const data = compressed.get(block.source.data);
-    return data === undefined ? block : { ...block, source: { type: 'base64', media_type: 'image/webp', data } };
-  };
-
-  return {
-    ...payload,
-    messages: payload.messages.map(message => message.role !== 'user'
-      || !Array.isArray(message.content)
-      || !message.content.some(block => hasCompressedImage(block) || hasCompressedToolResult(block))
-      ? message
-      : {
-          ...message,
-          content: message.content.map(block =>
-            hasCompressedToolResult(block)
-              ? { ...block, content: block.content.map(rewrite) }
-              : rewrite(block)),
-        }),
-  };
 };
 
-export const compressImages = defineCopilotStage({
-  name: 'copilot.anthropicMessages.compressImages',
-  through: {
-    request: { needs: ['request.anthropicMessages', 'provider.model'], provides: ['request.anthropicMessages'], consumes: [] },
-    response: { needs: [], provides: [], consumes: [] },
-  },
-  execute: transform(scope => ({
-    async request(facts) {
-      const payload = facts['request.anthropicMessages'];
-      const compressed = await compressRequests(payload, facts['provider.model'].id, scope.services.copilot.compressImage);
-      return compressed === payload ? facts : { ...facts, 'request.anthropicMessages': move(compressed) };
-    },
-  })),
-});
+const compressInlineImages = async <Payload extends { model: string; messages: AnthropicMessagesMessage[] }>(
+  payload: Payload,
+  _model: unknown,
+  { copilot }: Readonly<CopilotServices>,
+): Promise<Payload> => {
+  const caps = claudeImageCaps(payload.model);
+  const compressed = await compressBase64Images(inlineImageData(payload.messages), source => fitWithin(source, caps), copilot.compressImage);
+  if (compressed.size === 0) return payload;
+
+  const rewrite = (image: AnthropicMessagesImageBlock): AnthropicMessagesImageBlock => {
+    if (image.source.type !== 'base64') return image;
+    const data = compressed.get(image.source.data);
+    if (data === undefined) throw new Error('Missing compressed Copilot Anthropic Messages image');
+    return { ...image, source: { type: 'base64', media_type: 'image/webp', data } };
+  };
+
+  const messages = mapChanged(payload.messages, message => {
+    if (!Array.isArray(message.content)) return message;
+    const content = mapChanged(message.content, block => {
+      if (block.type === 'image') return rewrite(block);
+      if (block.type !== 'tool_result' || !Array.isArray(block.content)) return block;
+      const parts = mapChanged(block.content, part => part.type === 'image' ? rewrite(part) : part);
+      return parts === block.content ? block : { ...block, content: parts };
+    });
+    return content === message.content ? message : { ...message, content } as typeof message;
+  });
+  return { ...payload, messages };
+};
+
+export const compressImages = (operation: AnthropicMessagesOperation) => rewritePayload(operation, 'compressImages', compressInlineImages);

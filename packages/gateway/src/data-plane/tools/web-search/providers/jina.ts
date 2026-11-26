@@ -1,4 +1,4 @@
-import { extractWebSearchProviderErrorMessage, fetchWithRetry, httpStatusToErrorCode, readWebSearchIo, readWebSearchJson, toWebSearchTextBlocks, validateWebSearchQuery, webSearchUnavailable } from './shared.ts';
+import { fetchWebSearch, readWebSearchDiagnostic, readWebSearchJson, webSearchFetcher, httpStatusToErrorCode, toWebSearchTextBlocks, validateWebSearchQuery, type WebSearchFetcher } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '../../../../shared/json-helpers.ts';
 import { normalizeDomainList } from '../domain-normalize.ts';
@@ -108,33 +108,31 @@ type ReadOutcome =
   | { kind: 'ok'; url: string; title?: string; content: string }
   | { kind: 'fail'; url: string; httpStatus: number; message: string };
 
-const readOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, signal?: AbortSignal): Promise<ReadOutcome> => {
-  const fetched = await fetchWithRetry(
-    () => httpFetch(JINA_READER_URL, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        accept: 'application/json',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ url }),
-      ...(signal !== undefined ? { signal } : {}),
-    }),
-    signal,
-  );
-  if (!fetched.ok) return { kind: 'fail', url, httpStatus: 0, message: webSearchUnavailable(fetched.error).message };
-  const response = fetched.value;
+const readOneUrl = async (httpFetch: WebSearchFetcher, apiKey: string, url: string, signal?: AbortSignal): Promise<ReadOutcome> => {
+  const failed = (error: Error) => ({ kind: 'fail' as const, url, httpStatus: 0, message: error.message });
+  const fetched = await fetchWebSearch(httpFetch, JINA_READER_URL, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${apiKey}`,
+      accept: 'application/json',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ url }),
+    ...(signal !== undefined ? { signal } : {}),
+  }, true);
+  if (!fetched.ok) return failed(fetched.error);
+  const { response } = fetched.value;
 
   if (!response.ok) {
-    const diagnostic = await extractWebSearchProviderErrorMessage(response, signal);
-    if (!diagnostic.ok) return { kind: 'fail', url, httpStatus: 0, message: webSearchUnavailable(diagnostic.error).message };
+    const diagnostic = await readWebSearchDiagnostic(fetched.value, signal);
+    if (!diagnostic.ok) return failed(diagnostic.error);
     const message = diagnostic.value ?? `HTTP ${response.status}`;
     return { kind: 'fail', url, httpStatus: response.status, message };
   }
 
-  const parsed = await readWebSearchJson(response, signal);
-  if (!parsed.ok) return { kind: 'fail', url, httpStatus: 0, message: webSearchUnavailable(parsed.error).message };
-  const payload = parsed.value;
+  const decoded = await readWebSearchJson(fetched.value, signal);
+  if (!decoded.ok) return failed(decoded.error);
+  const payload = decoded.value;
   const envelope = parseEnvelope(payload);
   if (envelope === null) {
     return { kind: 'fail', url, httpStatus: response.status, message: 'Jina reader returned an unexpected payload shape.' };
@@ -149,7 +147,7 @@ const readOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, 
 };
 
 export const createJinaWebSearchProvider = (apiKey: string, deps?: { fetch?: typeof fetch }): WebSearchProvider => {
-  const httpFetch = deps?.fetch ?? fetch;
+  const httpFetch = webSearchFetcher(deps?.fetch);
 
   const search = async (request: WebSearchProviderRequest): Promise<WebSearchProviderResult> => {
     const validatedQuery = validateWebSearchQuery(request.query);
@@ -192,17 +190,18 @@ export const createJinaWebSearchProvider = (apiKey: string, deps?: { fetch?: typ
     // more results, even ones it might filter post-hoc, beats failing a
     // call it could have used.
 
-    const fetched = await readWebSearchIo(httpFetch(`${JINA_SEARCH_URL}?${params.toString()}`, {
+    const failed = (error: Error) => ({ type: 'error' as const, errorCode: 'unavailable' as const, message: error.message });
+    const fetched = await fetchWebSearch(httpFetch, `${JINA_SEARCH_URL}?${params.toString()}`, {
       method: 'GET',
       headers,
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
-    }), request.signal);
-    if (!fetched.ok) return webSearchUnavailable(fetched.error);
-    const response = fetched.value;
+    });
+    if (!fetched.ok) return failed(fetched.error);
+    const { response } = fetched.value;
 
-    const parsed = await readWebSearchJson(response, request.signal);
-    if (!parsed.ok && !(parsed.error instanceof SyntaxError)) return webSearchUnavailable(parsed.error);
-    const envelope = parsed.ok ? parseEnvelope(parsed.value) : null;
+    const decoded = await readWebSearchJson(fetched.value, request.signal);
+    if (!decoded.ok && !(decoded.error instanceof SyntaxError)) return failed(decoded.error);
+    const envelope = decoded.ok ? parseEnvelope(decoded.value) : null;
 
     if (!response.ok) {
       // Jina returns "no results" as an HTTP 4xx with

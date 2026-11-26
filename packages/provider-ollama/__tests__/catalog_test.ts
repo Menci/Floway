@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { getOllamaProvidedModels } from '../src/catalog.ts';
+import { fetchOllamaProvidedModels } from '../src/catalog.ts';
 import type { UpstreamRecord } from '@floway-dev/provider';
 import { assertEquals, jsonResponse, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 
@@ -56,9 +56,9 @@ const tagsAndShow = async (request: Request): Promise<Response> => {
 };
 
 test('getProvidedModels projects chat and embedding models from their capabilities', async () => {
-  const record = buildRecord();
+  const upstream = buildRecord();
   await withMockedFetch(tagsAndShow, async () => {
-    const models = await getOllamaProvidedModels(record, testFetcher);
+    const models = await fetchOllamaProvidedModels(upstream, testFetcher);
     const gptoss = models.find(m => m.id === 'gpt-oss:120b')!;
     assertEquals(gptoss.kind, 'chat');
     assertEquals(Object.keys(gptoss.endpoints).sort(), ['anthropicMessages', 'openaiChatCompletions', 'openaiCompletions', 'openaiResponses']);
@@ -75,7 +75,7 @@ test('getProvidedModels projects chat and embedding models from their capabiliti
 });
 
 test('getProvidedModels merges manual overrides in front of auto-fetched models and drops the auto duplicate', async () => {
-  const record = buildRecord({
+  const upstream = buildRecord({
     config: {
       baseUrl: 'https://ollama.com',
       apiKey: 'ollama_test',
@@ -90,7 +90,7 @@ test('getProvidedModels merges manual overrides in front of auto-fetched models 
     },
   });
   await withMockedFetch(tagsAndShow, async () => {
-    const models = await getOllamaProvidedModels(record, testFetcher);
+    const models = await fetchOllamaProvidedModels(upstream, testFetcher);
     // Manual entry appears first; the auto duplicate is filtered out so the
     // public id resolves to the manual entry's narrower endpoints map.
     assertEquals(models[0].id, 'gpt-oss:120b');
@@ -104,16 +104,16 @@ test('getProvidedModels merges manual overrides in front of auto-fetched models 
   });
 });
 
-test('the catalog exposes transcription only through a manual endpoint', async () => {
-  const record = buildRecord({
+test('manual transcription endpoints are classified from configured capabilities', async () => {
+  const upstream = buildRecord({
     config: {
       baseUrl: 'https://ollama.com',
       models: [{ upstreamModelId: 'qwen-audio:latest', kind: 'chat', endpoints: { openaiAudioTranscriptions: {} }, chat: { image_detail_original: true } }],
     },
   });
-  const models = await withMockedFetch(tagsAndShow, async () => await getOllamaProvidedModels(record, testFetcher));
-  assertEquals(models.map(model => model.kind), ['transcription', 'chat', 'embedding']);
-  assertEquals(models[0]?.chat, undefined);
-  assertEquals(Object.keys(models[0].endpoints), ['openaiAudioTranscriptions']);
-  assertEquals(models[0].upstreamModelId, 'qwen-audio:latest');
+  await withMockedFetch(() => jsonResponse({ models: [] }), async () => {
+    const models = await fetchOllamaProvidedModels(upstream, testFetcher);
+    assertEquals(models.map(model => model.kind), ['transcription']);
+    assertEquals(models[0]?.chat, undefined);
+  });
 });

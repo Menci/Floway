@@ -2,13 +2,15 @@ import { expect, test, vi } from 'vitest';
 
 import { CREDIT_BALANCE as BALANCE_BODY, USAGE_TOTALS as USAGE_BODY } from './usage-fixture.ts';
 import { assertOllamaUpstreamRecord } from '../src/config.ts';
+import { createOllamaService } from '../src/service.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
 import {
+  OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS,
   isOllamaUsageEnabled,
   refreshOllamaUsageProbe,
 } from '../src/usage-probe.ts';
 import { directFetcher, initProviderRepo, type UpstreamRecord } from '@floway-dev/provider';
-import { assertEquals, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, assertRejects, withMockedFetch } from '@floway-dev/test-utils';
 
 const UPSTREAM_ID = 'up_ollama_usage';
 
@@ -56,7 +58,7 @@ test('a failed endpoint preserves both prior readings and records one refresh ou
   const repo = withStateRepo();
   await withMockedFetch(
     request => Response.json(new URL(request.url).pathname === '/api/usage' ? USAGE_BODY : BALANCE_BODY),
-    () => refreshOllamaUsageProbe(UPSTREAM_ID, config, async (url, init) => ({ ok: true, value: await directFetcher(url, init) })),
+    () => refreshOllamaUsageProbe(UPSTREAM_ID, config, directFetcher),
   );
   const observed = repo.read();
   assertEquals(observed.usageProbe?.observation?.data.usage, USAGE_BODY);
@@ -71,47 +73,13 @@ test('a failed endpoint preserves both prior readings and records one refresh ou
     request => new URL(request.url).pathname === failedPath
       ? new Response('invalid credentials', { status: 401 })
       : Response.json({ changed: true }),
-    () => expect(refreshOllamaUsageProbe(UPSTREAM_ID, config, async (url, init) => ({ ok: true, value: await directFetcher(url, init) }))).resolves.toMatchObject({ ok: false }),
+    () => assertRejects(() => refreshOllamaUsageProbe(UPSTREAM_ID, config, directFetcher)),
   );
   const after = repo.read();
   assertEquals(after.usageProbe?.observation, observed.usageProbe?.observation);
   assertEquals(after.usageProbe?.error, `Ollama ${failedPath} returned 401: invalid credentials`);
   assertEquals(repo.writes.length, 2);
   assertEquals(repo.metrics.length, 4);
-});
-
-test('records validation failures but propagates parser bugs without persisting an outcome', async () => {
-  const { config } = assertOllamaUpstreamRecord(cloudRecord());
-  const repo = withStateRepo();
-  const badBalance = Response.json({ included: null });
-  const usage = Response.json(USAGE_BODY);
-  const result = await refreshOllamaUsageProbe(UPSTREAM_ID, config, async url => ({ ok: true, value: url.endsWith('/api/usage') ? usage : badBalance }));
-  expect(result).toMatchObject({ ok: false, error: expect.any(TypeError) });
-  expect([usage.bodyUsed, badBalance.bodyUsed, usage.body?.locked, badBalance.body?.locked]).toEqual([true, true, false, false]);
-  expect(repo.writes).toHaveLength(1);
-
-  const bug = new TypeError('Ollama usage parser bug');
-  const parse = vi.spyOn(JSON, 'parse').mockImplementationOnce(() => { throw bug; });
-  try {
-    await expect(refreshOllamaUsageProbe(UPSTREAM_ID, config, async url => ({ ok: true, value: Response.json(url.endsWith('/api/usage') ? USAGE_BODY : BALANCE_BODY) }))).rejects.toBe(bug);
-    expect(repo.writes).toHaveLength(1);
-  } finally {
-    parse.mockRestore();
-  }
-});
-
-test('a rejected write after valid usage reads returns the persistence error', async () => {
-  const { config } = assertOllamaUpstreamRecord(cloudRecord());
-  const cause = new Error('state store unavailable');
-  const repo = {
-    recordUpstreamMetric: vi.fn(),
-    upstreams: { getById: vi.fn(), saveState: vi.fn().mockRejectedValue(cause) },
-  };
-  const result = await refreshOllamaUsageProbe(UPSTREAM_ID, config,
-    async url => ({ ok: true, value: Response.json(url.endsWith('/api/usage') ? USAGE_BODY : BALANCE_BODY) }), repo);
-  expect(result).toEqual({ ok: false, error: cause });
-  expect(repo.upstreams.saveState).toHaveBeenCalledOnce();
-  expect(repo.recordUpstreamMetric).not.toHaveBeenCalled();
 });
 
 test('usage is probed when the operator enabled it and a key is configured, and not otherwise', () => {
@@ -126,4 +94,58 @@ test('usage is probed when the operator enabled it and a key is configured, and 
   assertEquals(enabled({ baseUrl: 'https://ollama.com', cloudUsage: true, models: [] }), false);
   // The cloud endpoint alone does not turn it on; the stored option does.
   assertEquals(enabled({ baseUrl: 'https://ollama.com', apiKey: 'k', models: [] }), false);
+});
+
+test('the service reads the stored attempt time before refreshing usage', async () => {
+  withStateRepo();
+  const service = createOllamaService();
+  const probes: string[] = [];
+  const refresh = () => service.refreshProbes(UPSTREAM_ID, 1, async url => {
+    const path = new URL(url).pathname;
+    if (path === '/api/me') return Response.json({});
+    probes.push(path);
+    return Response.json(path === '/api/usage' ? USAGE_BODY : BALANCE_BODY);
+  }, (_probe, error) => { throw error; });
+  await refresh();
+  assertEquals(probes, ['/api/usage', '/api/balance']);
+
+  await refresh();
+  assertEquals(probes.length, 2);
+
+  const stale = { usageProbe: { attemptedAt: Date.now() - OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS, observation: null, error: null } };
+  withStateRepo(stale);
+  await refresh();
+  assertEquals(probes, ['/api/usage', '/api/balance', '/api/usage', '/api/balance']);
+});
+
+test('a configuration rotation rejects a completed refresh from the previous credentials', async () => {
+  let version = 1;
+  let state: unknown = null;
+  const metrics = vi.fn(async () => {});
+  const persist = vi.fn(async (_id: string, mutate: (current: unknown, configVersion: number) => unknown) => {
+    state = mutate(state, version);
+  });
+  initProviderRepo(() => ({
+    recordUpstreamMetric: metrics,
+    upstreams: {
+      getById: async () => ({ ...cloudRecord({ state }), configVersion: version }),
+      saveState: persist,
+    },
+  }));
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const service = createOllamaService();
+  const pending = service.refreshProbes(UPSTREAM_ID, 1, async url => {
+    started.resolve();
+    await release.promise;
+    const path = new URL(url).pathname;
+    return Response.json(path === '/api/usage' ? USAGE_BODY : path === '/api/balance' ? BALANCE_BODY : {});
+  }, (_probe, error) => { throw error; });
+  await started.promise;
+  version = 2;
+  release.resolve();
+  await pending;
+  expect(persist).toHaveBeenCalledTimes(2);
+  expect(state).toBeNull();
+  expect(metrics).not.toHaveBeenCalled();
 });

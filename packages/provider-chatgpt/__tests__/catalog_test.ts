@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import { getChatGPTProvidedModels } from '../src/catalog.ts';
+import { createChatGPTService, type ChatGPTService } from '../src/service.ts';
 import type { ChatGPTAccessTokenEntry, ChatGPTUpstreamState } from '../src/state.ts';
 import { directFetcher, initProviderRepo, type UpstreamRecord } from '@floway-dev/provider';
 
@@ -35,9 +36,11 @@ const recordWithAccessToken = (entry: ChatGPTAccessTokenEntry = freshAccessToken
 
 let current: UpstreamRecord | null;
 let repo: UpstreamStateRepoStub;
+let service: ChatGPTService;
 
 beforeEach(() => {
   current = recordWithAccessToken();
+  service = createChatGPTService();
   repo = createUpstreamStateRepoStub(() => current, state => {
     current = { ...current!, state: state as ChatGPTUpstreamState };
   });
@@ -76,7 +79,7 @@ const oauthTokenResponse = (overrides: Partial<{ access_token: string; refresh_t
 describe('getChatGPTProvidedModels', () => {
   test('getProvidedModels uses the cached access token when fresh and surfaces every catalog entry', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(modelsResponse());
-    const models = await getChatGPTProvidedModels(baseRecord, directFetcher);
+    const models = await getChatGPTProvidedModels(baseRecord, directFetcher, service);
     // Provider surfaces both visible and hidden upstream models — operators
     // can dispatch to `codex-auto-review` even though ChatGPT's UI hides it.
     expect(models.map(m => m.id)).toEqual(['gpt-5.4', 'codex-auto-review', 'gpt-image-2']);
@@ -94,7 +97,7 @@ describe('getChatGPTProvidedModels', () => {
       if (url.includes('/codex/models')) return modelsResponse();
       throw new Error(`unexpected fetch ${url}`);
     });
-    const models = await getChatGPTProvidedModels(baseRecord, directFetcher);
+    const models = await getChatGPTProvidedModels(baseRecord, directFetcher, service);
     expect(models.map(m => m.id)).toEqual(['gpt-5.4', 'codex-auto-review', 'gpt-image-2']);
     const urls = fetchSpy.mock.calls.map(c => typeof c[0] === 'string' ? c[0] : (c[0] as URL | Request).toString());
     expect(urls.some(u => u.includes('/oauth/token'))).toBe(true);
@@ -112,7 +115,7 @@ describe('getChatGPTProvidedModels', () => {
   test('getProvidedModels uses the refreshed access-token plan over import-time config', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => modelsResponse());
     current = recordWithAccessToken({ ...freshAccessToken, planType: 'free' });
-    const downgraded = await getChatGPTProvidedModels(baseRecord, directFetcher);
+    const downgraded = await getChatGPTProvidedModels(baseRecord, directFetcher, service);
     expect(downgraded.map(model => model.id)).not.toContain('gpt-image-2');
 
     const importedFree: UpstreamRecord = {
@@ -120,7 +123,7 @@ describe('getChatGPTProvidedModels', () => {
       config: { accounts: [{ email: 'a@b.com', chatgptAccountId: 'acc', chatgptUserId: 'usr', planType: 'free' }] },
     };
     current = recordWithAccessToken({ ...freshAccessToken, planType: 'plus' });
-    const upgraded = await getChatGPTProvidedModels(importedFree, directFetcher);
+    const upgraded = await getChatGPTProvidedModels(importedFree, directFetcher, service);
     expect(upgraded.map(model => model.id)).toContain('gpt-image-2');
   });
 });

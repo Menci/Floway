@@ -8,4 +8,4 @@ export {
   assertThrows,
 } from './assert.ts';
 export { jsonResponse, readJsonRequest, sseResponse, testFetcher, withMockedFetch } from './mock-fetch.ts';
-export { stubProviderModel } from './stubs.ts';
+export { mockPerfTelemetryContext, stubInternalModel, stubProviderModel } from './stubs.ts';

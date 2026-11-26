@@ -1,23 +1,10 @@
-import { factSpace, move, transform } from '@floway-dev/pipeline';
-import type { ProviderOperationFacts } from '@floway-dev/provider';
+import { rewritePayload } from '../shared/rewrite-payload.ts';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
-const { defineStage } = factSpace<Pick<ProviderOperationFacts<'openaiResponses'>, 'provider.model' | 'request.openaiResponses'>>();
-
-// DeepSeek uses its own thinking control to disable reasoning.
+// DeepSeek uses a distinct thinking field to disable reasoning.
 // https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
-export const normalizeDeepSeek = defineStage({
-  name: 'copilot.openaiResponses.normalizeDeepSeek',
-  through: {
-    request: { needs: ['provider.model', 'request.openaiResponses'], provides: ['request.openaiResponses'], consumes: [] },
-    response: { needs: [], provides: [], consumes: [] },
-  },
-  execute: transform(() => ({
-    request: facts => {
-      const payload = facts['request.openaiResponses'];
-      if (!facts['provider.model'].enabledFlags.includes('vendor-deepseek') || payload.reasoning?.effort !== 'none') return facts;
-      const { reasoning: _reasoning, ...rest } = payload;
-      const wire = { ...rest, thinking: { type: 'disabled' } };
-      return { ...facts, 'request.openaiResponses': move(wire) };
-    },
-  })),
+export const normalizeDeepSeek = rewritePayload('openaiResponses', 'normalizeDeepSeek', (payload, model) => {
+  if (!model.enabledFlags.includes('vendor-deepseek') || payload.reasoning?.effort !== 'none') return payload;
+  const { reasoning: _reasoning, ...rest } = payload;
+  return { ...rest, thinking: { type: 'disabled' } } as CanonicalOpenAIResponsesPayload;
 });

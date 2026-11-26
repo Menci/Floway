@@ -1,18 +1,30 @@
 import { expect, test } from 'vitest';
 
 import { analyzeAnthropicMessagesAffinity } from '../../../../../src/data-plane/chat/anthropic-messages/affinity/ingress.ts';
-import { affinityIdentityForCandidate } from '../../../../../src/data-plane/chat/shared/affinity/context.ts';
-import { AffinityCodec } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
-import { acceptedAffinityEvaluation, affinityTestCandidate } from '../../shared/affinity/helpers.ts';
+import { AffinityCodec, type AffinityIdentity } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
+import type { Candidate } from '../../../../../src/data-plane/pipeline/facts.ts';
+import { acceptedAffinityEvaluation, stubChatCandidate } from '../../shared/affinity/helpers.ts';
 import type { AnthropicMessagesAssistantContentBlock } from '@floway-dev/protocols/anthropic-messages';
 
 const codec = new AffinityCodec('22'.repeat(32));
 
+const candidate = (upstream: string): Candidate => stubChatCandidate({
+  upstream: { id: upstream },
+  model: { id: 'model', upstreamModelId: 'model' },
+});
+
+const targetFor = (value: Candidate): AffinityIdentity => ({
+  upstreamId: value.upstream.id,
+  modelId: value.model.id,
+  ...(value.rules !== undefined ? { rules: value.rules } : {}),
+  opaqueBlobCompatibilityIdentity: { upstreamId: value.upstream.id, key: value.model.id },
+});
+
 test('removes thinking and redacted blocks whose affinity belongs to another candidate', async () => {
-  const candidateA = affinityTestCandidate('upstream-a');
-  const candidateB = affinityTestCandidate('upstream-b');
-  const signature = await codec.wrap('signature', affinityIdentityForCandidate(candidateA), 'anthropic-messages.thinking.signature');
-  const synthetic = await codec.wrap(undefined, affinityIdentityForCandidate(candidateA), 'anthropic-messages.redacted_thinking.data');
+  const candidateA = candidate('upstream-a');
+  const candidateB = candidate('upstream-b');
+  const signature = await codec.wrap('signature', targetFor(candidateA), 'anthropic-messages.thinking.signature');
+  const synthetic = await codec.wrap(undefined, targetFor(candidateA), 'anthropic-messages.redacted_thinking.data');
   const prepared = await analyzeAnthropicMessagesAffinity({
     model: 'model',
     max_tokens: 100,
@@ -42,10 +54,10 @@ test('removes thinking and redacted blocks whose affinity belongs to another can
 });
 
 test('discards marker-only and unsigned thinking on an incompatible turn', async () => {
-  const candidateA = affinityTestCandidate('upstream-a');
-  const candidateB = affinityTestCandidate('upstream-b');
-  const prefix = await codec.wrap(undefined, affinityIdentityForCandidate(candidateA), 'anthropic-messages.redacted_thinking.data');
-  const marker = await codec.wrap(undefined, affinityIdentityForCandidate(candidateA), 'anthropic-messages.thinking.signature');
+  const candidateA = candidate('upstream-a');
+  const candidateB = candidate('upstream-b');
+  const prefix = await codec.wrap(undefined, targetFor(candidateA), 'anthropic-messages.redacted_thinking.data');
+  const marker = await codec.wrap(undefined, targetFor(candidateA), 'anthropic-messages.thinking.signature');
   const answer = { citations: null, type: 'text' as const, text: 'answer' };
   const unsigned = { type: 'thinking', thinking: 'unsigned reasoning' } as AnthropicMessagesAssistantContentBlock;
   const blankSignature = { type: 'thinking' as const, thinking: 'another unsigned block', signature: '' };

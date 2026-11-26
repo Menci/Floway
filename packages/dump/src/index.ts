@@ -1,2 +1,2 @@
-export { createDumpEncoder } from './encoder.ts';
-export type { DumpEvent, DumpLog, DumpResult, EncodedValue, ObjectNode, SecretDescription } from './wire.ts';
+export * from './browser.ts';
+export { createDumpRecorder } from './recorder.ts';

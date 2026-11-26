@@ -1,176 +1,130 @@
-import { ChatGPTAccessOnlyCredentialError, chatgptPlanObservation, invalidateChatGPTAccessToken, mintChatGPTAccessTokenResult, resolveChatGPTAccessToken, type ChatGPTAccessTokenMint, type ChatGPTAccessTokenResult, type ChatGPTPlanObservation, type ChatGPTTokenLog } from './access-token.ts';
-import { ChatGPTOAuthResponseError, ChatGPTOAuthSessionTerminatedError, type ChatGPTOAuthFetcher } from './auth/oauth.ts';
+import { ChatGPTAccessOnlyCredentialError, chatgptPlanObservation, createChatGPTAccessTokenEnsurer, invalidateChatGPTAccessToken, mintChatGPTAccessToken, type ChatGPTAccessTokenLog, type ChatGPTPlanObservation } from './access-token.ts';
+import { ChatGPTOAuthSessionTerminatedError } from './auth/oauth.ts';
+import type { ChatGPTUpstream } from './config.ts';
 import { chatgptPlanSupportsImages } from './models.ts';
-import { hasChatGPTQuotaReading, parseChatGPTQuotaHeaders, putChatGPTQuota } from './quota.ts';
-import { readChatGPTUpstreamState, persistChatGPTRefreshTokenRotation, persistChatGPTTerminalState, type ChatGPTAccessTokenEntry, type ChatGPTAccountCredential } from './state.ts';
-import type { ChatGPTUpstreamFact } from './upstream-fact.ts';
-import { materializeHeaders, type HttpHeaders, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
-import { Secret, type Result } from '@floway-dev/pipeline';
+import { clearChatGPTQuota, hasChatGPTQuotaReading, parseChatGPTQuotaHeaders, putChatGPTQuota } from './quota.ts';
+import { consumeChatGPTRateLimitResetCredit, fetchChatGPTRateLimitResetCredits } from './rate-limit-resets.ts';
+import { persistChatGPTRefreshTokenRotation, persistChatGPTTerminalState, readChatGPTUpstreamState, type ChatGPTAccessTokenEntry } from './state.ts';
+import type { Fetcher, HttpHeaders } from '@floway-dev/http';
+import { Secret } from '@floway-dev/pipeline';
 import { getProviderRepo, type ProviderServices } from '@floway-dev/provider';
 
-type ChatGPTPersistence =
-  | { readonly persisted: true }
-  | { readonly persisted: false; readonly error: unknown };
+export interface ChatGPTAccessError {
+  status: 403 | 503;
+  type: 'image_tools_unavailable' | 'chatgpt_upstream_unavailable';
+  message: string;
+}
 
-export type ChatGPTAccessFailure =
-  | { readonly kind: 'local'; readonly status: 403 | 503; readonly type: string; readonly message: string }
-  | { readonly kind: 'upstream'; readonly http: HttpResponseFact }
-  | { readonly kind: 'transport'; readonly http: HttpResponseFact | null; readonly error: HttpStreamError };
+export type ChatGPTAuthorization =
+  | { kind: 'authorized'; bearer: Secret<string>; installationId: string; reject(error: { code: string | null; message: string }): ChatGPTUnauthorized }
+  | { kind: 'unavailable'; error: ChatGPTAccessError };
 
-type ChatGPTAuthorization =
-  | { readonly kind: 'authorized'; readonly bearer: Secret<string>; readonly deviceId: string }
-  | ChatGPTAccessFailure;
+export type ChatGPTUnauthorized =
+  | { kind: 'access-only'; persist(): Promise<void> }
+  | { kind: 'terminated'; error: ChatGPTAccessError; persist(): Promise<void> }
+  | { kind: 'renewable'; refresh(): Promise<ChatGPTAuthorization> };
 
-type ChatGPTUnauthorized =
-  | { readonly kind: 'retry' }
-  | { readonly kind: 'relay'; readonly persistence?: Promise<ChatGPTPersistence> }
-  | Extract<ChatGPTAccessFailure, { kind: 'local' }>;
+interface ChatGPTAuthorizationOptions {
+  images: boolean;
+  log: ChatGPTAccessTokenLog;
+  installationId?: string | null;
+}
 
 export interface ChatGPTService {
-  readonly authorization: (upstream: ChatGPTUpstreamFact, fetcher: ChatGPTOAuthFetcher, images: boolean, log: ChatGPTTokenLog) => Promise<ChatGPTAuthorization>;
-  readonly reauthorize: (upstream: ChatGPTUpstreamFact, bearer: Secret<string>, fetcher: ChatGPTOAuthFetcher, images: boolean, log: ChatGPTTokenLog) => Promise<ChatGPTAuthorization>;
-  readonly observeUnauthorized: (upstream: ChatGPTUpstreamFact, bearer: Secret<string>, code: string | null, message: string) => Promise<ChatGPTUnauthorized>;
-  readonly observeQuota: (upstream: ChatGPTUpstreamFact, headers: HttpHeaders, status: number, onlyWhenPresent: boolean) => Promise<ChatGPTPersistence>;
+  authorize(upstream: ChatGPTUpstream, fetcher: Fetcher, options: ChatGPTAuthorizationOptions): Promise<ChatGPTAuthorization>;
+  ensureAccessToken: ReturnType<typeof createChatGPTAccessTokenEnsurer>;
+  quotaObservation(upstream: ChatGPTUpstream, headers: HttpHeaders, status: number, whenPresent: boolean): (() => Promise<void>) | null;
+  listRateLimitResetCredits: typeof fetchChatGPTRateLimitResetCredits;
+  consumeRateLimitResetCredit: typeof consumeChatGPTRateLimitResetCredit;
+  clearQuota: typeof clearChatGPTQuota;
 }
 
 export interface ChatGPTServices extends ProviderServices {
-  readonly chatgpt: ChatGPTService;
+  chatgpt: ChatGPTService;
 }
 
-const unavailable = (message: string): Extract<ChatGPTAccessFailure, { kind: 'local' }> =>
-  ({ kind: 'local', status: 503, type: 'chatgpt_upstream_unavailable', message });
+const unavailable = (message: string): ChatGPTAccessError => ({ status: 503, type: 'chatgpt_upstream_unavailable', message });
 
-const readAccount = async (upstreamId: string, accountId: string | null): Promise<Result<ChatGPTAccountCredential, ReturnType<typeof unavailable>>> => {
-  const current = await getProviderRepo().upstreams.getById(upstreamId);
-  if (current === null) return { ok: false, error: unavailable(`ChatGPT upstream ${upstreamId} disappeared mid-request`) };
-  const account = readChatGPTUpstreamState(current.state).accounts.find(value => value.chatgptAccountId === accountId);
-  if (!account) return { ok: false, error: unavailable(`ChatGPT upstream ${upstreamId} state has no credential for account ${accountId}`) };
-  return { ok: true, value: account };
-};
-
-const persist = async (write: () => Promise<void>): Promise<ChatGPTPersistence> => {
-  try {
-    await write();
-  } catch (error) {
-    return { persisted: false, error };
-  }
-  return { persisted: true };
-};
-
-const mergeRetryPlan = (entry: ChatGPTAccessTokenEntry, fallbackPlan: ChatGPTPlanObservation | null): ChatGPTAccessTokenEntry =>
-  entry.planType !== undefined || fallbackPlan === null ? entry : {
+const mergeRetryPlan = (entry: ChatGPTAccessTokenEntry, prior: ChatGPTPlanObservation | null): ChatGPTAccessTokenEntry =>
+  entry.planType !== undefined || prior === null ? entry : {
     ...entry,
-    planType: fallbackPlan.planType,
-    ...(fallbackPlan.observedAt === undefined ? {} : { planObservedAt: fallbackPlan.observedAt }),
+    planType: prior.planType,
+    ...(prior.observedAt === undefined ? {} : { planObservedAt: prior.observedAt }),
   };
 
-// Coalesce callers that could use the same refresh token on this isolate.
-// The dashboard's forced refresh and ordinary cache reads use separate keys.
-const inFlightEnsures = new Map<string, Promise<ChatGPTAccessTokenResult>>();
-
-const ensureAccessToken = async (
-  upstreamId: string,
-  account: ChatGPTAccountCredential,
-  mint: ChatGPTAccessTokenMint,
-  force: boolean,
-  log?: ChatGPTTokenLog,
-): Promise<ChatGPTAccessTokenResult> => {
-  const key = JSON.stringify([upstreamId, account.chatgptAccountId, force]);
-  const existing = inFlightEnsures.get(key);
-  if (existing) return await existing;
-  const pending = resolveChatGPTAccessToken(upstreamId, account, mint, force, log);
-  inFlightEnsures.set(key, pending);
-  try {
-    return await pending;
-  } finally {
-    inFlightEnsures.delete(key);
-  }
-};
-
-export const ensureChatGPTAccessToken = async (
-  upstreamId: string,
-  accountId: string | null,
-  mint: (refreshToken: string) => Promise<ChatGPTAccessTokenEntry>,
-  force = false,
-): Promise<ChatGPTAccessTokenEntry> => {
-  const account = await readAccount(upstreamId, accountId);
-  if (!account.ok) throw new Error(account.error.message);
-  const result = await ensureAccessToken(upstreamId, account.value, async refreshToken => {
-    try {
-      return { ok: true, value: await mint(refreshToken) };
-    } catch (error) {
-      if (error instanceof ChatGPTOAuthResponseError) return { ok: false, error };
-      throw error;
-    }
-  }, force);
-  if (!result.ok) throw result.error instanceof Error ? result.error : result.error.transport.cause;
-  return result.value;
-};
-
 export const createChatGPTService = (): ChatGPTService => {
-  // Capture the credential disposition for this exact bearer. A concurrent
-  // refresh can publish a different account observation while a request runs.
-  const issued = new WeakMap<Secret<string>, { readonly renewable: boolean; readonly plan: ChatGPTPlanObservation | null }>();
+  const ensureAccessToken = createChatGPTAccessTokenEnsurer();
 
-  const authorize = async (
-    upstream: ChatGPTUpstreamFact, fetcher: ChatGPTOAuthFetcher, images: boolean, log: ChatGPTTokenLog, rejected?: Secret<string>,
-  ): Promise<ChatGPTAuthorization> => {
+  const authorize = async (upstream: ChatGPTUpstream, fetcher: Fetcher, options: ChatGPTAuthorizationOptions): Promise<ChatGPTAuthorization> => {
     const { chatgptAccountId: accountId, planType } = upstream.config.accounts[0];
-    const read = await readAccount(upstream.id, accountId);
-    if (!read.ok) return read.error;
-    const { value: account } = read;
-    if (account.state !== 'active') return unavailable(`ChatGPT upstream is ${account.state}`);
+    const fresh = await getProviderRepo().upstreams.getById(upstream.id);
+    if (!fresh) throw new Error(`ChatGPT upstream ${upstream.id} disappeared mid-request`);
+    const account = readChatGPTUpstreamState(fresh.state).accounts.find(value => value.chatgptAccountId === accountId);
+    if (!account) throw new Error(`ChatGPT upstream ${upstream.id} state has no credential for account ${accountId}`);
+    if (account.state !== 'active') return { kind: 'unavailable', error: unavailable(`ChatGPT upstream is ${account.state}`) };
 
-    const previousPlan = rejected === undefined ? null : issued.get(rejected)!.plan;
-    const mint: ChatGPTAccessTokenMint = async refreshToken => {
-      const result = await mintChatGPTAccessTokenResult(
-        refreshToken, fetcher, rotated => persistChatGPTRefreshTokenRotation(upstream.id, accountId, rotated, { onMissing: 'throw' }),
-      );
-      return result.ok ? { ok: true, value: mergeRetryPlan(result.value, previousPlan) } : result;
-    };
-    const retained = rejected === undefined ? { ok: true, value: null } as const : await invalidateChatGPTAccessToken(upstream.id, accountId, rejected.reveal().slice('Bearer '.length));
-    if (!retained.ok) return unavailable(retained.error.message);
-    const result = retained.value === null
-      ? await ensureAccessToken(upstream.id, account, mint, rejected !== undefined, log)
-      : { ok: true, value: retained.value } as const;
-    if (!result.ok) {
-      const { error } = result;
-      if (error instanceof ChatGPTAccessOnlyCredentialError) return unavailable(error.message);
-      if (error instanceof ChatGPTOAuthSessionTerminatedError) {
-        await persistChatGPTTerminalState(upstream.id, accountId, 'refresh_failed', error.upstreamMessage, { onMissing: 'throw' });
+    const mint = (token: string) => mintChatGPTAccessToken(token, fetcher, rotated =>
+      persistChatGPTRefreshTokenRotation(upstream.id, accountId, rotated, { onMissing: 'throw' }));
+    const persistTerminal = (state: 'session_terminated' | 'refresh_failed', message: string) =>
+      persistChatGPTTerminalState(upstream.id, accountId, state, message, { onMissing: 'throw' });
+
+    const issue = async (failed?: ChatGPTAccessTokenEntry, priorPlan: ChatGPTPlanObservation | null = null): Promise<ChatGPTAuthorization> => {
+      let access: ChatGPTAccessTokenEntry;
+      try {
+        const retained = failed === undefined ? null : await invalidateChatGPTAccessToken(upstream.id, accountId, failed.token);
+        access = retained ?? await ensureAccessToken(upstream.id, accountId, async token => mergeRetryPlan(await mint(token), priorPlan), failed !== undefined, options.log);
+      } catch (error) {
+        if (error instanceof ChatGPTOAuthSessionTerminatedError) {
+          await persistTerminal('refresh_failed', error.upstreamMessage);
+          return { kind: 'unavailable', error: unavailable(`ChatGPT refresh failed: ${error.upstreamMessage}`) };
+        }
+        if (error instanceof ChatGPTAccessOnlyCredentialError) return { kind: 'unavailable', error: unavailable(error.message) };
+        throw error;
       }
-      if (!(error instanceof ChatGPTOAuthResponseError)) return { kind: 'transport', http: error.http, error: error.transport };
-      if (error.http === undefined) throw error;
-      return { kind: 'upstream', http: error.http };
-    }
-    const access = result.value;
-    const plan = chatgptPlanObservation(access) ?? previousPlan ?? (planType === null ? null : { planType });
-    if (images && plan !== null && !chatgptPlanSupportsImages(plan.planType)) {
-      return { kind: 'local', status: 403, type: 'image_tools_unavailable', message: 'ChatGPT Free accounts do not provide Codex image tools.' };
-    }
 
-    const bearer = Secret.from(access.token).map(token => `Bearer ${token}`);
-    issued.set(bearer, { renewable: account.refresh_token !== null, plan });
-    return { kind: 'authorized', bearer, deviceId: account.openaiDeviceId };
+      const plan = chatgptPlanObservation(access) ?? priorPlan ?? (planType === null ? null : { planType });
+      if (options.images && plan !== null && !chatgptPlanSupportsImages(plan.planType)) {
+        return {
+          kind: 'unavailable', error: {
+            status: 403, type: 'image_tools_unavailable', message: 'ChatGPT Free accounts do not provide Codex image tools.',
+          },
+        };
+      }
+
+      return {
+        kind: 'authorized',
+        bearer: Secret.from(access.token).map(token => `Bearer ${token}`),
+        installationId: options.installationId ?? account.openaiDeviceId,
+        reject({ code, message }) {
+          const persist = () => persistTerminal('session_terminated', message);
+          if (account.refresh_token === null) return { kind: 'access-only', persist };
+          // https://github.com/openai/codex/blob/87b808bb570f01f4b6fc8485c5459052fac0e320/codex-rs/login/src/auth/manager.rs
+          if (code === 'token_invalidated') return { kind: 'terminated', error: unavailable(`ChatGPT session terminated: ${message}`), persist };
+          return { kind: 'renewable', refresh: () => issue(access, options.images ? plan : chatgptPlanObservation(access)) };
+        },
+      };
+    };
+
+    return await issue();
   };
 
   return {
-    authorization: authorize,
-    reauthorize: async (upstream, bearer, fetcher, images, log) => await authorize(upstream, fetcher, images, log, bearer),
-    async observeUnauthorized(upstream, bearer, code, message) {
-      const { chatgptAccountId: accountId } = upstream.config.accounts[0];
-      const terminal = () => persistChatGPTTerminalState(upstream.id, accountId, 'session_terminated', message, { onMissing: 'throw' });
-      const { renewable } = issued.get(bearer)!;
-      if (!renewable) return { kind: 'relay', persistence: persist(terminal) };
-      if (code !== 'token_invalidated') return { kind: 'retry' };
-      await terminal();
-      return unavailable(`ChatGPT session terminated: ${message}`);
+    authorize,
+    ensureAccessToken,
+    quotaObservation(upstream, headers, status, whenPresent) {
+      const observed = new Headers();
+      for (const [key, value] of headers) {
+        if (typeof value === 'string') observed.append(key, value);
+      }
+      const snapshot = parseChatGPTQuotaHeaders(observed, { now: new Date(), isRateLimited: status === 429 });
+      if (whenPresent && !hasChatGPTQuotaReading(snapshot)) return null;
+      return () => putChatGPTQuota(upstream.id, upstream.config.accounts[0].chatgptAccountId, snapshot);
     },
-    observeQuota: async (upstream, headers, status, onlyWhenPresent) => {
-      const { chatgptAccountId: accountId } = upstream.config.accounts[0];
-      const snapshot = parseChatGPTQuotaHeaders(new Headers(materializeHeaders(headers)), { now: new Date(), isRateLimited: status === 429 });
-      if (onlyWhenPresent && !hasChatGPTQuotaReading(snapshot)) return { persisted: true };
-      return await persist(() => putChatGPTQuota(upstream.id, accountId, snapshot));
-    },
+    listRateLimitResetCredits: fetchChatGPTRateLimitResetCredits,
+    consumeRateLimitResetCredit: consumeChatGPTRateLimitResetCredit,
+    clearQuota: clearChatGPTQuota,
   };
 };
+
+export const ensureChatGPTAccessToken = (service: ChatGPTService, ...args: Parameters<ChatGPTService['ensureAccessToken']>) =>
+  service.ensureAccessToken(...args);

@@ -1,17 +1,22 @@
-import { expect, test } from 'vitest';
+import { test } from 'vitest';
 
 import { parseAnthropicMessagesStream } from '../../src/anthropic-messages/stream.ts';
 import { sseFrame, sseFrameBody } from '../common/test-utils.ts';
+import { assertRejects } from '@floway-dev/test-utils';
 
-test('parseAnthropicMessagesStream yields malformed SSE JSON as its last frame', async () => {
-  const frames = parseAnthropicMessagesStream(sseFrameBody(sseFrame('not json', 'message_delta'), sseFrame('[DONE]')));
+const collect = async <T>(events: AsyncIterable<T>): Promise<T[]> => {
+  const collected: T[] = [];
+  for await (const event of events) collected.push(event);
+  return collected;
+};
 
-  const parsed = await Array.fromAsync(frames);
-  expect(parsed).toMatchObject([
-    { type: 'error', cause: { message: 'Malformed upstream Anthropic Messages SSE JSON for event "message_delta": not json', cause: expect.any(SyntaxError) } },
-  ]);
-  const [failure] = parsed;
-  if (failure?.type !== 'error') throw new TypeError('Expected the parser error');
-  expect(failure.cause).toBeInstanceOf(Error);
-  expect(failure.cause.stack).toContain(failure.cause.message);
+test('parseAnthropicMessagesStream rejects malformed Anthropic Messages SSE JSON', async () => {
+  await assertRejects(
+    async () => {
+      await collect(parseAnthropicMessagesStream(sseFrameBody(
+        sseFrame('not json', 'message_delta'),
+      )));
+    },
+    Error,
+  );
 });

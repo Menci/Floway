@@ -1,36 +1,42 @@
+import { authorizeAndRetry } from './authorize-and-retry.ts';
 import { backfillRequiredFields } from './backfill-required-fields.ts';
-import { callAnthropicMessages } from './call-anthropic-messages.ts';
-import { detectClaudeCodeShape } from './detect-claude-code-shape.ts';
+import { detectShape } from './detect-shape.ts';
+import { dial } from './dial.ts';
 import { compose } from './facts.ts';
-import { gateAccount } from './gate-account.ts';
 import { hoistUserSystemToMessages } from './hoist-user-system-to-messages.ts';
 import { injectBillingBlock } from './inject-billing-block.ts';
 import { injectDefaultTemplate } from './inject-default-template.ts';
 import { injectIdentityBlock } from './inject-identity-block.ts';
 import { observeQuota } from './observe-quota.ts';
 import { observeSentinel } from './observe-sentinel.ts';
-import { serialize } from './serialize.ts';
+import { observeStream } from './observe-stream.ts';
+import { parseResponse } from './parse-response.ts';
 import { stripClaudeCodeHeaders } from './strip-headers.ts';
 import { synthesizeMetadataUserId } from './synthesize-metadata-user-id.ts';
-import { httpTerminal } from '@floway-dev/provider';
+import type { ClaudeCodeUpstream } from '../../config.ts';
+import type { ClaudeCodeServices } from '../../service.ts';
+import { httpTerminal, type ProviderPipelines } from '@floway-dev/provider';
 
-export const anthropicMessages = compose('claude-code.anthropicMessages', {
-  entry: ['request.http', 'request.anthropicMessages', 'provider.upstream', 'provider.model'],
-  exit: ['response.http', 'response.modelKey', 'response.anthropicMessages'],
-  stages: [
-    stripClaudeCodeHeaders,
-    gateAccount,
-    detectClaudeCodeShape,
-    backfillRequiredFields,
-    synthesizeMetadataUserId,
-    hoistUserSystemToMessages,
-    injectBillingBlock,
-    injectIdentityBlock,
-    injectDefaultTemplate,
-    serialize,
-    callAnthropicMessages,
-    observeQuota,
-    observeSentinel,
-  ],
-  ending: httpTerminal,
-});
+export const claudeCodePipelines = {
+  anthropicMessages: compose('claude-code.anthropic-messages', {
+    entry: ['request.http', 'request.anthropicMessages', 'provider.model', 'provider.upstream'],
+    exit: ['response.http', 'response.anthropicMessages', 'response.usageModelKey?'],
+    stages: [
+      stripClaudeCodeHeaders,
+      detectShape,
+      backfillRequiredFields,
+      synthesizeMetadataUserId,
+      hoistUserSystemToMessages,
+      injectBillingBlock,
+      injectIdentityBlock,
+      injectDefaultTemplate,
+      observeStream,
+      parseResponse,
+      observeSentinel,
+      authorizeAndRetry,
+      observeQuota,
+      dial,
+    ],
+    ending: httpTerminal,
+  }),
+} satisfies ProviderPipelines<ClaudeCodeServices, ClaudeCodeUpstream>;

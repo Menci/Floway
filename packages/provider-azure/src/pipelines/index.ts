@@ -1,15 +1,14 @@
-import { anthropicMessages } from './anthropic-messages/call.ts';
-import { anthropicMessagesCountTokens } from './anthropic-messages/count-tokens.ts';
-import { decision } from './decision/call.ts';
-import { openaiAudioTranscriptions } from './openai-audio-transcriptions/call.ts';
-import { openaiChatCompletions } from './openai-chat-completions/call.ts';
-import { openaiCompletions } from './openai-completions/call.ts';
-import { openaiEmbeddings } from './openai-embeddings/call.ts';
-import { openaiImagesEdits } from './openai-images-edits/call.ts';
-import { openaiImagesGenerations } from './openai-images-generations/call.ts';
-import { openaiResponses } from './openai-responses/call.ts';
-import { openaiResponsesCompact } from './openai-responses/compact.ts';
-import type { ProviderPipelines } from '@floway-dev/provider';
+import type { AzureUpstream } from '../upstream.ts';
+import { anthropicMessages, anthropicMessagesCountTokens } from './anthropic-messages/index.ts';
+import { decision } from './decision/index.ts';
+import { openaiAudioTranscriptions } from './openai-audio-transcriptions/index.ts';
+import { openaiChatCompletions } from './openai-chat-completions/index.ts';
+import { openaiCompletions } from './openai-completions/index.ts';
+import { openaiEmbeddings } from './openai-embeddings/index.ts';
+import { openaiImagesEdits } from './openai-images-edits/index.ts';
+import { openaiImagesGenerations } from './openai-images-generations/index.ts';
+import { openaiResponses, openaiResponsesCompact } from './openai-responses/index.ts';
+import type { ProviderPipelines, ProviderServices } from '@floway-dev/provider';
 
 export const azurePipelines = Object.freeze({
   anthropicMessages,
@@ -23,4 +22,4 @@ export const azurePipelines = Object.freeze({
   openaiImagesGenerations,
   openaiResponses,
   openaiResponsesCompact,
-} satisfies ProviderPipelines);
+} satisfies ProviderPipelines<ProviderServices, AzureUpstream>);

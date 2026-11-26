@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 
-import { findCatalogCandidates, type FindCandidatesInput } from '../../../src/data-plane/providers/resolution.ts';
-import { createModelsRefreshScheduler } from '../../../src/execution/models-refresh.ts';
+import { listModelProviders } from '../../../src/data-plane/providers/registry.ts';
+import { enumerateModelCandidates as enumerateModelCandidatesRaw, enumerateRealModelCandidates as enumerateRealModelCandidatesRaw } from '../../../src/data-plane/providers/resolution.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
 import { buildCustomUpstreamRecord, setupAppTest, testAdminUser, warmModelsForTest } from '../../test-utils/app.ts';
 import { assertEquals, jsonResponse, withMockedFetch as withMockedFetchRaw } from '@floway-dev/test-utils';
@@ -17,13 +17,12 @@ const withMockedFetch = <T>(
 const testScheduler = (promise: Promise<unknown>): void => {
   promise.catch(err => console.error('[background]', err));
 };
-const scheduleRefresh = createModelsRefreshScheduler('TEST', testScheduler);
-const findCandidates = async (
-  repo: Awaited<ReturnType<typeof setupAppTest>>['repo'],
-  input: Pick<FindCandidatesInput, 'model' | 'randomizeUpstreams'> & Partial<Pick<FindCandidatesInput, 'scheduleRefresh'>>,
-) => await findCatalogCandidates(await repo.upstreams.list(), {
-  subject: testAdminUser, upstreamIds: null, kind: 'chat', scheduleRefresh, ...input,
-});
+const enumerateModelCandidates = (
+  input: Omit<Parameters<typeof enumerateModelCandidatesRaw>[0], 'subject'>,
+) => enumerateModelCandidatesRaw({ subject: testAdminUser, ...input });
+const enumerateRealModelCandidates = (
+  ...args: Parameters<typeof enumerateRealModelCandidatesRaw> extends [unknown, ...infer Rest] ? Rest : never
+) => enumerateRealModelCandidatesRaw(testAdminUser, ...args);
 
 test('a cold candidate read schedules refresh without waiting for upstream I/O', async () => {
   const { repo } = await setupAppTest();
@@ -36,10 +35,13 @@ test('a cold candidate read schedules refresh without waiting for upstream I/O',
   await withMockedFetchRaw(
     fetch,
     async () => {
-      const result = await findCandidates(repo, {
+      const result = await enumerateModelCandidates({
+        upstreamIds: null,
         randomizeUpstreams: false,
         model: 'eventual-model',
-        scheduleRefresh: createModelsRefreshScheduler('TEST', promise => { background.push(promise); }),
+        kind: 'chat',
+        scheduler: promise => { background.push(promise); },
+        runtimeLocation: 'TEST',
       });
       expect(result.candidates).toEqual([]);
       expect(background).toHaveLength(1);
@@ -62,8 +64,8 @@ test('scheduler registration failures propagate rather than looking like an upst
   await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
     config: { baseUrl: 'https://custom.example.com', apiKey: '', endpoints: { openaiChatCompletions: {} }, ingressHeadersRules: [], modelsFetch: { enabled: false, authStyle: 'bearer' }, models: [] },
   }));
-  await expect(findCandidates(repo, {
-    model: 'model',
+  const providers = await listModelProviders(null);
+  await expect(enumerateRealModelCandidates('model', 'chat', providers, {
     randomizeUpstreams: false,
     scheduleRefresh: () => { throw new Error('scheduler unavailable'); },
   })).rejects.toThrow('scheduler unavailable');
@@ -93,12 +95,16 @@ test('randomizes upstream candidate groups without splitting or reordering a gro
     async () => {
       const random = vi.spyOn(Math, 'random').mockReturnValue(0);
       try {
-        const resolved = await findCandidates(repo, {
+        const resolved = await enumerateModelCandidates({
+          upstreamIds: null,
           randomizeUpstreams: true,
           model: 'or/gpt-4o',
+          kind: 'chat',
+          scheduler: testScheduler,
+          runtimeLocation: 'TEST',
         });
         assertEquals(
-          resolved.candidates.map(candidate => `${candidate.model.id}@${candidate.upstream.id}`),
+          resolved.candidates.map(candidate => `${candidate.model.id}@${candidate.provider.upstreamId}`),
           ['or/gpt-4o@up_b', 'gpt-4o@up_b', 'or/gpt-4o@up_a', 'gpt-4o@up_a'],
         );
         expect(random).toHaveBeenCalledOnce();
@@ -112,7 +118,7 @@ test('randomizes upstream candidate groups without splitting or reordering a gro
 // A persisted refresh error must not hide healthy siblings. The broken
 // upstream's display name flows back via `failedUpstreams` while its empty
 // or last-known-good snapshot stays independent of the current request.
-test('a healthy upstream still resolves alongside a rejecting one, with failedUpstreams reported', async () => {
+test('enumerateModelCandidates: healthy upstream still resolves alongside a rejecting one, with failedUpstreams reported', async () => {
   const { repo } = await setupAppTest();
   await repo.upstreams.deleteAll();
 
@@ -141,8 +147,8 @@ test('a healthy upstream still resolves alongside a rejecting one, with failedUp
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const resolvedExisting = await findCandidates(repo, { randomizeUpstreams: false, model: 'ok-model' });
-      assertEquals(resolvedExisting.candidates.map(m => m.upstream.id), ['up_ok']);
+      const resolvedExisting = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'ok-model', kind: 'chat', scheduler: testScheduler, runtimeLocation: 'TEST' });
+      assertEquals(resolvedExisting.candidates.map(m => m.provider.upstreamId), ['up_ok']);
       assertEquals(resolvedExisting.candidates[0]?.model.id, 'ok-model');
       assertEquals(resolvedExisting.failedUpstreams, ['Broken upstream']);
 
@@ -150,7 +156,7 @@ test('a healthy upstream still resolves alongside a rejecting one, with failedUp
       // upstream's catalog error — the caller's failure renderer is the right
       // place to surface that, parenthetically, alongside the model-missing
       // body.
-      const resolvedMissing = await findCandidates(repo, { randomizeUpstreams: false, model: 'unknown-model' });
+      const resolvedMissing = await enumerateModelCandidates({ upstreamIds: null, randomizeUpstreams: false, model: 'unknown-model', kind: 'chat', scheduler: testScheduler, runtimeLocation: 'TEST' });
       assertEquals(resolvedMissing.candidates.length, 0);
       assertEquals(resolvedMissing.failedUpstreams, ['Broken upstream']);
     },
@@ -162,7 +168,7 @@ test('a healthy upstream still resolves alongside a rejecting one, with failedUp
 // order, and dedups by (model, upstream, rules). Two targets pointing at
 // the same real model with the same rules collapse; the same pair with
 // distinct rules stays as two candidates so both can be attempted.
-describe('findCatalogCandidates alias targets', () => {
+describe('enumerateModelCandidates alias walk (flat + dedup)', () => {
   const aliasCommon = {
     displayName: null,
     visibleInModelsList: true,
@@ -212,11 +218,11 @@ describe('findCatalogCandidates alias targets', () => {
     await withMockedFetch(
       buildCatalogFetch({ up_a: ['gpt-5'], up_b: ['claude'] }),
       async () => {
-        const resolved = await findCandidates(repo, {
-          randomizeUpstreams: false, model: 'interleaved-duplicates',
+        const resolved = await enumerateModelCandidates({
+          upstreamIds: null, randomizeUpstreams: false, model: 'interleaved-duplicates', kind: 'chat', scheduler: testScheduler, runtimeLocation: 'TEST',
         });
         expect(resolved.candidates.map(candidate => ({
-          binding: `${candidate.model.id}@${candidate.upstream.id}`,
+          binding: `${candidate.model.id}@${candidate.provider.upstreamId}`,
           effort: candidate.rules?.reasoning?.effort,
         }))).toEqual([
           { binding: 'gpt-5@up_a', effort: 'low' },

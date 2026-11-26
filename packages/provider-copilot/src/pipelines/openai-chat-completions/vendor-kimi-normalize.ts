@@ -1,55 +1,43 @@
-import { factSpace, move, transform } from '@floway-dev/pipeline';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { defineCopilotStage } from '../facts.ts';
+import { readUsageNumber } from '../shared/read-usage-number.ts';
+import { isJsonObject, type JsonObject } from '@floway-dev/protocols/common';
+// Kimi normalization is selected by the upstream model's flag.
+// Reference:
+// - https://platform.kimi.com/docs/api/chat
 import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import type { GatewayFacts } from '@floway-dev/provider';
 
-const { defineStage } = factSpace<Pick<GatewayFacts, 'provider.model' | 'response.openaiChatCompletions'>>();
+const rewriteInboundUsage = (chunk: OpenAIChatCompletionsStreamEvent): OpenAIChatCompletionsStreamEvent => {
+  const usage: unknown = chunk.usage;
+  if (!isJsonObject(usage)) return chunk;
+  const cached = readUsageNumber(usage.cached_tokens);
+  if (cached == null) return chunk;
 
-// Kimi reports cached prompt tokens as a flat usage field.
-// https://platform.kimi.com/docs/api/chat
-export const normalizeKimi = defineStage({
+  const { cached_tokens: _stripped, ...rest } = usage;
+  const next: JsonObject = {
+    ...rest,
+    prompt_tokens_details: {
+      ...(isJsonObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {}),
+      cached_tokens: cached,
+    },
+  };
+  return { ...chunk, usage: next as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']> };
+};
+
+export const normalizeKimi = defineCopilotStage({
   name: 'copilot.openaiChatCompletions.normalizeKimi',
   through: {
     request: { needs: ['provider.model'], provides: [], consumes: [] },
     response: { needs: ['response.openaiChatCompletions'], provides: ['response.openaiChatCompletions'], consumes: [] },
   },
-  execute: transform(scope => {
-    let enabled: boolean;
-    return {
-      request: facts => {
-        enabled = facts['provider.model'].enabledFlags.includes('vendor-kimi');
-        return facts;
-      },
-      response: back => {
-        const outcome = back['response.openaiChatCompletions'];
-        if (!enabled || outcome.kind !== 'stream') return back;
-        const stream = scope.wrapStream(outcome.stream, async function* (source) {
-          for await (const item of source) {
-            if (!item.ok) {
-              yield item;
-              continue;
-            }
-            const value = rewriteInboundUsage(item.value);
-            yield value === item.value ? item : { ok: true, value };
-          }
-        });
-        return { ...back, 'response.openaiChatCompletions': move({ kind: 'stream', stream }) };
-      },
-    };
-  }),
+  async execute(facts, scope) {
+    const back = await scope.next(facts);
+    const outcome = back['response.openaiChatCompletions'];
+    if (!facts['provider.model'].enabledFlags.includes('vendor-kimi') || outcome.kind !== 'stream') return back;
+    const stream = scope.wrapStream(outcome.stream, async function* (source, producer) {
+      for await (const item of producer.read(source)) {
+        yield item.ok ? { ok: true, value: rewriteInboundUsage(item.value) } : item;
+      }
+    });
+    return { ...back, 'response.openaiChatCompletions': { kind: 'stream', stream } };
+  },
 });
-
-const rewriteInboundUsage = (chunk: OpenAIChatCompletionsStreamEvent): OpenAIChatCompletionsStreamEvent => {
-  const wireUsage: unknown = chunk.usage;
-  if (!isJsonObject(wireUsage)) return chunk;
-  const { cached_tokens: cached, ...rest } = wireUsage;
-  if (typeof cached !== 'number') return chunk;
-  const usage = {
-    ...rest,
-    prompt_tokens_details: {
-      ...(isJsonObject(rest.prompt_tokens_details) ? rest.prompt_tokens_details : {}),
-      cached_tokens: cached,
-    },
-  };
-  return { ...chunk, usage: usage as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']> };
-};

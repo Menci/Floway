@@ -1,7 +1,9 @@
-import { assert, expect, test, vi } from 'vitest';
+import { test } from 'vitest';
 
-import { fetchOllamaAccount, refreshOllamaAccount } from '../src/account-probe.ts';
+import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
+import { OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, fetchOllamaAccount, refreshOllamaAccount } from '../src/account-probe.ts';
 import { assertOllamaUpstreamRecord } from '../src/config.ts';
+import { createOllamaService } from '../src/service.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
 import { directFetcher, initProviderRepo, type UpstreamRecord } from '@floway-dev/provider';
 import { assertEquals, withMockedFetch } from '@floway-dev/test-utils';
@@ -69,11 +71,10 @@ test('the account probe reads the plan and identity ollama.com actually sends', 
       return new Response(JSON.stringify(ME_BODY), { status: 200 });
     },
     async () => {
-      const account = await fetchOllamaAccount(config, async (url, init) => ({ ok: true, value: await directFetcher(url, init) }));
-      assert(account.ok);
-      assertEquals(account.value.plan, 'free');
-      assertEquals(account.value.name, 'operator');
-      assertEquals(account.value.email, 'operator@example.com');
+      const account = await fetchOllamaAccount(config, directFetcher);
+      assertEquals(account.plan, 'free');
+      assertEquals(account.name, 'operator');
+      assertEquals(account.email, 'operator@example.com');
     },
   );
 });
@@ -83,7 +84,7 @@ test('the account slot resolves a race by read time', async () => {
   const repo = withStateRepo();
   await withMockedFetch(
     () => new Response(JSON.stringify(ME_BODY), { status: 200 }),
-    () => refreshOllamaAccount(UPSTREAM_ID, config, async (url, init) => ({ ok: true, value: await directFetcher(url, init) })),
+    () => refreshOllamaAccount(UPSTREAM_ID, config, directFetcher),
   );
   const written = repo.read().account;
   assertEquals(written?.plan, 'free');
@@ -92,25 +93,36 @@ test('the account slot resolves a race by read time', async () => {
   const repoWithNewer = withStateRepo({ account: { ...written, fetchedAt: Date.now() + 60_000, plan: 'pro' } });
   await withMockedFetch(
     () => new Response(JSON.stringify(ME_BODY), { status: 200 }),
-    () => refreshOllamaAccount(UPSTREAM_ID, config, async (url, init) => ({ ok: true, value: await directFetcher(url, init) })),
+    () => refreshOllamaAccount(UPSTREAM_ID, config, directFetcher),
   );
   assertEquals(repoWithNewer.read().account?.plan, 'pro');
 });
 
-test('the account reader drains malformed JSON and propagates an unexpected parser failure', async () => {
-  const { config } = assertOllamaUpstreamRecord(cloudRecord());
-  const malformed = new Response('{broken');
-  await expect(fetchOllamaAccount(config, async () => ({ ok: true, value: malformed }))).resolves.toMatchObject({
-    ok: false, error: expect.objectContaining({ cause: expect.any(SyntaxError) }),
-  });
-  expect(malformed.bodyUsed).toBe(true);
-  expect(malformed.body?.locked).toBe(false);
+test('the service refreshes the account on its own daily interval', async () => {
+  withStateRepo();
+  const service = createOllamaService();
+  let probes = 0;
+  const refresh = () => service.refreshProbes(UPSTREAM_ID, 1, async url => {
+    const { pathname } = new URL(url);
+    if (pathname === '/api/me') {
+      probes++;
+      return Response.json(ME_BODY);
+    }
+    return Response.json(pathname === '/api/usage' ? USAGE_TOTALS : CREDIT_BALANCE);
+  }, (_probe, error) => { throw error; });
 
-  const bug = new TypeError('Ollama account parser bug');
-  const parse = vi.spyOn(JSON, 'parse').mockImplementationOnce(() => { throw bug; });
-  try {
-    await expect(fetchOllamaAccount(config, async () => ({ ok: true, value: Response.json(ME_BODY) }))).rejects.toBe(bug);
-  } finally {
-    parse.mockRestore();
-  }
+  await refresh();
+  assertEquals(probes, 1);
+
+  // Fresh enough for the account, stale for the usage window beside it: the
+  // longer interval is what keeps this one from riding along.
+  const hourOld = { account: { fetchedAt: Date.now() - 60 * 60 * 1000, plan: 'free', name: null, email: null } };
+  withStateRepo(hourOld);
+  await refresh();
+  assertEquals(probes, 1);
+
+  const dayOld = { account: { fetchedAt: Date.now() - OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, plan: 'free', name: null, email: null } };
+  withStateRepo(dayOld);
+  await refresh();
+  assertEquals(probes, 2);
 });

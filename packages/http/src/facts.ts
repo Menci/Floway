@@ -1,25 +1,27 @@
+import type { HttpProtocolError } from './errors.ts';
 import type { ManagedStream, Secret } from '@floway-dev/pipeline';
 
-export type HeaderEntry = [name: string, value: string | Secret<string>];
-export type HttpHeaders = HeaderEntry[];
+export type HttpHeaderEntry = [name: string, value: string | Secret<string>];
+export type HttpHeaders = HttpHeaderEntry[];
 
 export interface HttpStreamError {
-  readonly kind: 'transport' | 'abort';
-  readonly cause: unknown;
+  kind: 'transport' | 'abort';
+  cause: unknown;
 }
 
-export type HttpBody = string | object | Uint8Array | ManagedStream<Uint8Array, HttpStreamError> | null;
+export type HttpBodyError = HttpStreamError | { kind: 'protocol'; cause: HttpProtocolError };
 
 export interface HttpRequestFact {
-  readonly method: string;
-  readonly url: string;
-  readonly headers: HttpHeaders;
-  readonly body: HttpBody;
+  url: string;
+  method: string;
+  headers: HttpHeaders;
+  body: Uint8Array | null;
 }
 
 export interface HttpResponseFact {
-  readonly status: number;
-  readonly statusText: string;
-  readonly headers: HttpHeaders;
-  readonly body: HttpBody;
+  status: number;
+  statusText: string;
+  headers: HttpHeaders;
+  body: ManagedStream<Uint8Array, HttpBodyError> | Uint8Array | null;
+  startedAt?: number;
 }

@@ -2,13 +2,25 @@ import { expect, test } from 'vitest';
 
 import { wrapOpenAIChatCompletionsAffinityEgress } from '../../../../../src/data-plane/chat/openai-chat-completions/affinity/egress.ts';
 import { analyzeOpenAIChatCompletionsAffinity } from '../../../../../src/data-plane/chat/openai-chat-completions/affinity/ingress.ts';
-import { affinityIdentityForCandidate } from '../../../../../src/data-plane/chat/shared/affinity/context.ts';
-import { AffinityCodec } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
-import { acceptedAffinityEvaluation, affinityTestCandidate } from '../../shared/affinity/helpers.ts';
+import { AffinityCodec, type AffinityIdentity } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
+import type { Candidate } from '../../../../../src/data-plane/pipeline/facts.ts';
+import { acceptedAffinityEvaluation, stubChatCandidate } from '../../shared/affinity/helpers.ts';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import { type OpenAIChatCompletionsAssistantDeltaEx, type OpenAIChatCompletionsAssistantMessageEx, reassembleOpenAIChatCompletionsEvents, type OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 
 const codec = new AffinityCodec('22'.repeat(32));
+
+const candidate = (upstream: string): Candidate => stubChatCandidate({
+  upstream: { id: upstream },
+  model: { id: 'model', upstreamModelId: 'model' },
+});
+
+const targetFor = (value: Candidate): AffinityIdentity => ({
+  upstreamId: value.upstream.id,
+  modelId: value.model.id,
+  ...(value.rules !== undefined ? { rules: value.rules } : {}),
+  opaqueBlobCompatibilityIdentity: { upstreamId: value.upstream.id, key: value.model.id },
+});
 
 const chunk = (choices: Array<Omit<OpenAIChatCompletionsStreamEvent['choices'][number], 'delta'> & { delta: OpenAIChatCompletionsAssistantDeltaEx }>): OpenAIChatCompletionsStreamEvent => ({
   id: 'chatcmpl_1',
@@ -32,8 +44,8 @@ const assistantMessage = async (source: AsyncIterable<ProtocolFrame<OpenAIChatCo
 };
 
 test('a carrier a real codec emits on reasoning_opaque decodes on the next turn', async () => {
-  const candidateA = affinityTestCandidate('upstream-a');
-  const candidateB = affinityTestCandidate('upstream-b');
+  const candidateA = candidate('upstream-a');
+  const candidateB = candidate('upstream-b');
   const message = await assistantMessage(wrapOpenAIChatCompletionsAffinityEgress(frames([
     eventFrame(chunk([{
 
@@ -42,7 +54,7 @@ test('a carrier a real codec emits on reasoning_opaque decodes on the next turn'
       finish_reason: 'stop',
     }])),
     doneFrame(),
-  ]), { codec, affinity: affinityIdentityForCandidate(candidateA) }));
+  ]), { codec, affinity: targetFor(candidateA) }));
 
   const prepared = await analyzeOpenAIChatCompletionsAffinity({ model: 'model', messages: [message] }, codec);
 
@@ -59,8 +71,8 @@ test('a carrier a real codec emits on reasoning_opaque decodes on the next turn'
 });
 
 test('encrypted reasoning detail data follows affinity without changing the opaque state machine', async () => {
-  const candidateA = affinityTestCandidate('upstream-a');
-  const candidateB = affinityTestCandidate('upstream-b');
+  const candidateA = candidate('upstream-a');
+  const candidateB = candidate('upstream-b');
   const message = await assistantMessage(wrapOpenAIChatCompletionsAffinityEgress(frames([
     eventFrame(chunk([{
       index: 0,
@@ -74,7 +86,7 @@ test('encrypted reasoning detail data follows affinity without changing the opaq
       finish_reason: 'stop',
     }])),
     doneFrame(),
-  ]), { codec, affinity: affinityIdentityForCandidate(candidateA) }));
+  ]), { codec, affinity: targetFor(candidateA) }));
 
   const prepared = await analyzeOpenAIChatCompletionsAffinity({ model: 'model', messages: [message] }, codec);
   const projectionA = acceptedAffinityEvaluation(prepared, candidateA);
@@ -94,9 +106,9 @@ test('encrypted reasoning detail data follows affinity without changing the opaq
 });
 
 test('strips reasoning extensions from a turn with only a routing carrier', async () => {
-  const candidateA = affinityTestCandidate('upstream-a');
-  const candidateB = affinityTestCandidate('upstream-b');
-  const carrier = await codec.wrap(undefined, affinityIdentityForCandidate(candidateA), 'openai-chat-completions.reasoning_opaque');
+  const candidateA = candidate('upstream-a');
+  const candidateB = candidate('upstream-b');
+  const carrier = await codec.wrap(undefined, targetFor(candidateA), 'openai-chat-completions.reasoning_opaque');
   const message = {
     role: 'assistant' as const,
     content: 'answer',

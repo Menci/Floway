@@ -1,616 +1,560 @@
-import { assert, expect, test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
-import type { CustomUpstreamConfig } from '../../src/config.ts';
-import { customPipelines } from '../../src/pipelines/index.ts';
-import { customUpstreamFact } from '../../src/upstream.ts';
-import type { HttpRequestFact } from '@floway-dev/http';
-import { move, run, Secret, type Pipeline } from '@floway-dev/pipeline';
-import * as decisions from '@floway-dev/protocols/decision';
-import type { CanonicalDecisionRequest } from '@floway-dev/protocols/decision';
-import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
-import * as rerankProtocol from '@floway-dev/protocols/rerank';
-import { toProviderModelFact, type OpenAIImagesEditsRequest, type ProtocolOutcome, type ProviderServices, type UpstreamRecord } from '@floway-dev/provider';
-import { stubProviderModel } from '@floway-dev/test-utils';
+import { assertCustomUpstreamRecord, type CustomUpstreamConfig } from '../../src/config.ts';
+import { customPipelines, fetchCustomModels, projectCustomModels, toCustomUpstream, type CustomUpstream } from '../../src/index.ts';
+import { toRequestInit, UpstreamTransportError, type Fetcher, type FetchInit, type HttpHeaders } from '@floway-dev/http';
+import { run, Secret, type Pipeline, type RunEvent } from '@floway-dev/pipeline';
+import { parseDecisionRequest } from '@floway-dev/protocols/decision';
+import { parseRerankRequest } from '@floway-dev/protocols/rerank';
+import { toProviderModelFact, type GatewayFacts, type ProviderModelFact, type ProviderOperation, type ProviderRequestFacts, type ProviderServices, type UpstreamRecord } from '@floway-dev/provider';
 
-const config: CustomUpstreamConfig = {
-  apiKey: 'configured-key',
-  baseUrl: 'https://custom.example.test/prefix',
-  endpoints: {},
-  pathOverrides: { '/embeddings': '/my-embeddings', '/messages': '/native/messages', '/v1beta/models': '/native/models' },
-  ingressHeadersRules: [
-    { key: 'x-tenant', value: 'before' },
-    { key: 'x-tenant', value: null },
-    { key: 'x-tenant', value: 'after' },
-    { key: 'x-empty', value: '' },
-    { key: 'anthropic-version', value: 'operator-version' },
-  ],
-  modelsFetch: { enabled: false, authStyle: 'bearer' },
-  models: [],
-};
+const record = (overrides: Partial<CustomUpstreamConfig> = {}): UpstreamRecord => ({
+  id: 'up_custom', name: 'Custom Upstream', kind: 'custom',
+  enabled: true, usageRefreshIntervalMinutes: 0, sortOrder: 0,
+  createdAt: '2026-06-01T00:00:00.000Z', updatedAt: '2026-06-01T00:00:00.000Z',
+  state: null, flagOverrides: {}, disabledPublicModelIds: [], proxyFallbackList: [],
+  modelPrefix: null, modelsCache: null, hue: 210,
+  config: {
+    baseUrl: 'https://custom.example.com',
+    apiKey: 'operator-key',
+    endpoints: { openaiChatCompletions: {} },
+    ingressHeadersRules: [],
+    modelsFetch: { enabled: false, authStyle: 'bearer' },
+    models: [{ upstreamModelId: 'private-model', publicModelId: 'public-model', endpoints: { openaiChatCompletions: {} } }],
+    ...overrides,
+  },
+});
 
-const record: UpstreamRecord = {
-  id: 'custom-upstream',
-  name: 'Custom upstream',
-  kind: 'custom',
-  config,
-  state: null,
-  enabled: true,
-  usageRefreshIntervalMinutes: 0,
-  sortOrder: 0,
-  createdAt: '2026-08-01T00:00:00.000Z',
-  updatedAt: '2026-08-01T00:00:00.000Z',
-  flagOverrides: {},
-  disabledPublicModelIds: [],
-  proxyFallbackList: [],
-  modelPrefix: null,
-  modelsCache: null,
-  hue: 210,
-};
-const upstream = customUpstreamFact(record);
+interface InputOptions {
+  upstream?: UpstreamRecord;
+  headers?: HttpHeaders;
+  model?: Partial<ProviderModelFact>;
+}
 
-const facts = {
-  'request.http': move<HttpRequestFact>({
-    method: 'POST',
-    url: 'https://floway.example.test/v1/client',
-    headers: [
-      ['X-Tenant', 'first'],
-      ['x-tenant', 'second'],
-      ['x-empty', 'caller-value'],
-      ['x-unconfigured', 'removed'],
-      ['authorization', 'Bearer client-key'],
-      ['anthropic-beta', 'one,two'],
-    ],
-    body: { ingress: true },
-  }),
-  'provider.upstream': move(upstream),
-  'provider.model': move(toProviderModelFact(stubProviderModel({ upstreamModelId: 'publisher/model' }))),
-};
+const input = <Op extends ProviderOperation>(
+  operation: Op,
+  payload: GatewayFacts[`request.${NoInfer<Op>}`],
+  { upstream = record(), headers = [], model = {} }: InputOptions = {},
+): ProviderRequestFacts<Op, CustomUpstream> => ({
+  'request.http': { method: 'POST', url: 'https://gateway.example/v1/request', headers, body: new Uint8Array([99]) },
+  'provider.upstream': toCustomUpstream(upstream),
+  'provider.model': { ...toProviderModelFact(projectCustomModels(upstream)[0]), ...model },
+  [`request.${operation}`]: payload,
+}) as ProviderRequestFacts<Op, CustomUpstream>;
 
-const transport = (value: Response) => {
-  const fetch = vi.fn<ReturnType<ProviderServices['fetcher']>>().mockResolvedValue({ ok: true, value });
-  return { fetch, services: { fetcher: () => fetch } };
-};
-
-test.each([true, false])('applies DeepSeek Chat Completions normalization when enabled is %s', async enabled => {
-  const prompt = {
-    role: 'assistant' as const,
-    content: 'replay',
-    reasoning_opaque: 'opaque-replay',
-    reasoning_items: [{ type: 'reasoning' as const, summary: [{ type: 'summary_text' as const, text: 'past thought' }] }],
-  };
-  const chunk = {
-    id: 'vendor-turn',
-    object: 'chat.completion.chunk',
-    created: 1,
-    model: 'raw-model',
-    choices: [{ index: 0, delta: { reasoning_content: 'next thought', content: 'next' }, finish_reason: null }],
-    usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13, prompt_cache_hit_tokens: 4, prompt_cache_miss_tokens: 6 },
-  };
-  const upstream = new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
-  const { services, fetch: fetcher } = transport(upstream);
-  const model = facts['provider.model'];
-  const exchange = run(customPipelines.openaiChatCompletions, {
-    ...facts,
-    'provider.model': move({ ...model, enabledFlags: enabled ? ['vendor-deepseek' as const] : [] }),
-    'request.openaiChatCompletions': move<OpenAIChatCompletionsPayloadEx>({
-      model: 'public',
-      messages: [prompt],
-      reasoning_effort: 'none',
-      response_format: { type: 'json_schema', json_schema: { name: 'result', schema: { type: 'object' } } },
-    }),
-  }, { services });
-  const result = (await exchange.result)['response.openaiChatCompletions'];
-  if (result.kind !== 'stream') throw new Error('Expected Chat Completions stream');
-  const items = await Array.fromAsync(result.stream);
-  await exchange.done;
-
-  const wire = JSON.parse(String(fetcher.mock.calls[0][1].body)) as Record<string, unknown>;
-  expect(fetcher.mock.calls[0][0]).toBe('https://custom.example.test/prefix/v1/chat/completions');
-  expect(wire).toMatchObject({ model: 'publisher/model', stream: true });
-  if (enabled) {
-    expect(wire).toMatchObject({
-      thinking: { type: 'disabled' },
-      response_format: { type: 'json_object' },
-      messages: [{ role: 'assistant', content: 'replay', reasoning_content: 'past thought' }],
-    });
-    expect(wire).not.toHaveProperty('reasoning_effort');
-    expect(wire).not.toHaveProperty('messages.0.reasoning_opaque');
-    expect(wire).not.toHaveProperty('messages.0.reasoning_items');
-    expect(items).toMatchObject([{
-      ok: true,
-      value: {
-        choices: [{ delta: { reasoning_text: 'next thought', content: 'next' } }],
-        usage: { prompt_tokens_details: { cached_tokens: 4 } },
+const invoke = <I, O>(
+  handle: Pipeline<I, O, ProviderServices>,
+  facts: NoInfer<I>,
+  fetcher: Fetcher,
+  observe?: (event: RunEvent) => void,
+  controller = new AbortController(),
+) => {
+  const running = run(handle, facts, {
+    signal: controller.signal,
+    waitUntil: () => { throw new Error('Custom should not schedule a detached worker'); },
+    services: {
+      fetcher: upstreamId => {
+        expect(upstreamId).toBe('up_custom');
+        return async (url, init) => ({ response: await fetcher(url, init) });
       },
-    }]);
-    expect(items[0]).not.toHaveProperty('value.choices.0.delta.reasoning_content');
-    expect(items[0]).not.toHaveProperty('value.usage.prompt_cache_hit_tokens');
-    expect(items[0]).not.toHaveProperty('value.usage.prompt_cache_miss_tokens');
-  } else {
-    expect(wire).toMatchObject({
-      reasoning_effort: 'none',
-      response_format: { type: 'json_schema' },
-      messages: [prompt],
+    },
+    ...(observe !== undefined && { events: observe }),
+  });
+  return { ...running, [Symbol.dispose]: () => controller.abort() };
+};
+
+const requestOf = (url: string, init: FetchInit): Request => {
+  if (!(init.body instanceof Uint8Array)) throw new Error('Expected serialized request bytes');
+  return new Request(url, toRequestInit(init, new Uint8Array(init.body)));
+};
+
+const sse = (event: object) => new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+
+test.each([
+  { rules: [{ key: 'x-route', value: null }], values: [], expected: [] },
+  { rules: [{ key: 'x-route', value: null }], values: ['a', 'b'], expected: ['a', 'b'] },
+  { rules: [{ key: 'x-route', value: 'one' }, { key: 'x-route', value: null }], values: [], expected: ['one'] },
+  { rules: [{ key: 'x-route', value: 'one' }, { key: 'x-route', value: null }], values: ['a', 'b'], expected: ['one', 'a', 'b'] },
+  { rules: [{ key: 'x-route', value: '' }, { key: 'x-route', value: 'one' }], values: [], expected: ['', 'one'] },
+  { rules: [{ key: 'x-route', value: '' }, { key: 'x-route', value: 'one' }], values: ['a', 'b'], expected: ['', 'one'] },
+])('admission rebuilds x-route values by rule order: $expected', async ({ rules, values, expected }) => {
+  const events: RunEvent[] = [];
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    expect(url).toBe('https://custom.example.com/v1/chat/completions');
+    expect(init.headers).toEqual([
+      ...expected.map(value => ['x-route', value]),
+      ['authorization', 'Bearer operator-key'], ['content-type', 'application/json'],
+    ]);
+    expect(await requestOf(url, init).json()).toEqual({ model: 'private-model', messages: [], stream: true });
+    return sse({ choices: [] });
+  });
+  using running = invoke(customPipelines.openaiChatCompletions, input('openaiChatCompletions', { model: 'public-model', messages: [] }, {
+    upstream: record({ ingressHeadersRules: rules }),
+    headers: [...values.map((value): [string, string] => ['X-Route', value]), ['x-untouched', 'unused'], ['authorization', 'client-key'], ['content-type', 'client-type']],
+  }), fetcher, event => events.push(event));
+  const facts = await running.result;
+  expect(facts['response.usageModelKey']).toBe('private-model');
+  const outcome = facts['response.openaiChatCompletions'];
+  if (outcome.kind !== 'stream') throw new Error('Expected Chat Completions stream');
+  expect(await Array.fromAsync(running.read(outcome.stream))).toEqual([{ ok: true, value: { choices: [] } }]);
+  await running.done;
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const terminal = events.find(event => event.type === 'stage.entered' && event.name === 'http');
+  expect(terminal).toMatchObject({
+    facts: {
+      'request.http': {
+        headers: [
+          ...expected.map(value => ['x-route', value]),
+          ['authorization', expect.any(Secret)],
+          ['content-type', 'application/json'],
+        ],
+      },
+    },
+  });
+});
+
+test('Anthropic generation and count-tokens share path overrides and keep protocol beta values', async () => {
+  const upstream = record({
+    pathOverrides: { '/messages': '/api/v1/messages' },
+    ingressHeadersRules: [{ key: 'anthropic-version', value: 'operator-version' }],
+  });
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    expect(init.headers).toEqual([
+      ['anthropic-beta', 'one,two'], ['anthropic-version', 'operator-version'], ['x-api-key', 'operator-key'], ['content-type', 'application/json'],
+    ]);
+    const count = url.endsWith('/count_tokens');
+    expect(await requestOf(url, init).json()).toEqual({
+      model: 'private-model', messages: [], ...(!count && { max_tokens: 2, stream: true }),
     });
-    expect(wire).not.toHaveProperty('thinking');
-    expect(items).toMatchObject([{ ok: true, value: chunk }]);
-    expect(items[0]).not.toHaveProperty('value.choices.0.delta.reasoning_text');
-    expect(items[0]).not.toHaveProperty('value.usage.prompt_tokens_details');
+    return count ? Response.json({ input_tokens: 5 }) : sse({ type: 'message_stop' });
+  });
+  const options = { upstream, headers: [['anthropic-beta', 'one,two'], ['x-api-key', 'client-key'], ['anthropic-version', 'client-version']] satisfies HttpHeaders };
+  using generation = invoke(customPipelines.anthropicMessages, input('anthropicMessages', { model: 'public-model', max_tokens: 2, messages: [] }, options), fetcher);
+  const outcome = (await generation.result)['response.anthropicMessages'];
+  if (outcome.kind !== 'stream') throw new Error('Expected Anthropic Messages stream');
+  expect(await Array.fromAsync(generation.read(outcome.stream))).toEqual([{ ok: true, value: { type: 'message_stop' } }]);
+  using count = invoke(customPipelines.anthropicMessagesCountTokens, input('anthropicMessagesCountTokens', { model: 'public-model', messages: [] }, options), fetcher);
+  expect((await count.result)['response.anthropicMessagesCountTokens']).toEqual({ kind: 'result', result: { input_tokens: 5 } });
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+    'https://custom.example.com/api/v1/messages',
+    'https://custom.example.com/api/v1/messages/count_tokens',
+  ]);
+  await Promise.all([generation.done, count.done]);
+});
+
+test('catalog credentials use their own auth style and empty inference keys send no credentials', async () => {
+  const configured = record({ modelsFetch: { enabled: true, authStyle: 'bearer', endpoint: '/catalog' } });
+  const { config } = assertCustomUpstreamRecord(configured);
+  const catalog = vi.fn<Fetcher>((_url, init) => {
+    expect(init.headers).toEqual([['authorization', 'Bearer operator-key']]);
+    return Promise.resolve(Response.json({ data: [] }));
+  });
+  expect(await fetchCustomModels(config, catalog)).toEqual({ data: [] });
+  expect(catalog.mock.calls.map(([url]) => url)).toEqual(['https://custom.example.com/catalog']);
+
+  const fetcher = vi.fn<Fetcher>((_url, init) => {
+    expect(init.headers).toEqual([['content-type', 'application/json']]);
+    return Promise.resolve(Response.json({ input_tokens: 0 }));
+  });
+  const upstream = record({ apiKey: '' });
+  using running = invoke(customPipelines.anthropicMessagesCountTokens, input('anthropicMessagesCountTokens', { model: 'public-model', messages: [] }, { upstream }), fetcher);
+  expect((await running.result)['response.anthropicMessagesCountTokens']).toEqual({ kind: 'result', result: { input_tokens: 0 } });
+  await running.done;
+});
+
+test('Compact and Alpha Search use operator path overrides and preserve the original upstream error JSON', async () => {
+  const upstream = record({ pathOverrides: { '/responses': '/res', '/alpha/search': '/search' } });
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    if (url.endsWith('/compact')) {
+      expect(await requestOf(url, init).json()).toEqual({ model: 'private-model', input: [] });
+      return Response.json({ id: 'compact', object: 'response.compaction', output: [] });
+    }
+    expect(await requestOf(url, init).json()).toEqual({ model: 'private-model', query: 'example' });
+    return Response.json({ err: { type: 'rate_limit' } }, { status: 429, headers: { 'retry-after': '5' } });
+  });
+  const compactPayload = { model: 'public-model', input: [], store: false, tools: [] };
+  using compact = invoke(customPipelines.openaiResponsesCompact, input('openaiResponsesCompact', compactPayload, { upstream }), fetcher);
+  expect((await compact.result)['response.openaiResponsesCompact']).toEqual({ kind: 'result', result: { id: 'compact', object: 'response.compaction', output: [] } });
+  using search = invoke(customPipelines.alphaSearch, input('alphaSearch', { query: 'example' }, { upstream }), fetcher);
+  expect(await search.result).toMatchObject({
+    'response.http': { status: 429, statusText: '', headers: [['content-type', 'application/json'], ['retry-after', '5']], body: null },
+    'response.alphaSearch': { kind: 'error', source: 'upstream', error: { err: { type: 'rate_limit' } } },
+  });
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['https://custom.example.com/res/compact', 'https://custom.example.com/search']);
+  await Promise.all([compact.done, search.done]);
+});
+
+test('Gemini places its model in the path and preserves the full count-tokens envelope', async () => {
+  const upstream = record({ baseUrl: 'https://custom.example.com/gemini', pathOverrides: { '/v1beta/models': '/models' } });
+  const options = { upstream, model: { upstreamModelId: 'models/private model' } };
+  const contents = [{ role: 'user', parts: [{ text: 'hello' }] }];
+  const event = { candidates: [{ finishReason: 'STOP' }] };
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    expect(init.headers).toEqual([['x-goog-api-key', 'operator-key'], ['content-type', 'application/json']]);
+    const count = url.endsWith(':countTokens');
+    expect(await requestOf(url, init).json()).toEqual(count
+      ? { generateContentRequest: { contents, model: 'models/private model', systemInstruction: { parts: [{ text: 'system' }] } } }
+      : { contents });
+    return count ? Response.json({ totalTokens: 7 }) : sse(event);
+  });
+  using generate = invoke(customPipelines.geminiGenerateContent, input('geminiGenerateContent', { contents }, options), fetcher);
+  const generated = await generate.result;
+  expect(generated['response.usageModelKey']).toBe('private model');
+  const outcome = generated['response.geminiGenerateContent'];
+  if (outcome.kind !== 'stream') throw new Error('Expected Gemini stream');
+  expect(await Array.fromAsync(generate.read(outcome.stream))).toEqual([{ ok: true, value: event }]);
+  using count = invoke(customPipelines.geminiGenerateContentCountTokens, input('geminiGenerateContentCountTokens', {
+    generateContentRequest: { model: 'models/public-model', contents, systemInstruction: { parts: [{ text: 'system' }] } },
+  }, options), fetcher);
+  expect(await count.result).toMatchObject({
+    'response.usageModelKey': 'private model',
+    'response.geminiGenerateContentCountTokens': { kind: 'result', result: { totalTokens: 7 } },
+  });
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+    'https://custom.example.com/gemini/models/private%20model:streamGenerateContent?alt=sse',
+    'https://custom.example.com/gemini/models/private%20model:countTokens',
+  ]);
+  await Promise.all([generate.done, count.done]);
+});
+
+test.each([
+  { source: 'cohere-v2' as const, body: '{ "results": [{ "index": 0, "relevance_score": 0.80 }], "extension": "kept" }', kind: 'result' },
+  { source: 'cohere-v1' as const, body: '{"results":[{"index":0,"relevance_score":0.8}]}', kind: 'result' },
+  { source: 'cohere-v2' as const, body: '{"unexpected":42}', kind: 'error' },
+  { source: 'cohere-v2' as const, body: '{invalid-json', kind: 'error' },
+  { source: 'cohere-v1' as const, body: '{"results":[{"index":1,"relevance_score":0.8}]}', kind: 'error', outOfRange: true },
+  { source: 'cohere-v2' as const, body: '{"results":[{"index":1,"relevance_score":0.8}]}', kind: 'error', outOfRange: true },
+])('Rerank $source result $kind follows the requested dialect', async ({ source, body, kind, outOfRange }) => {
+  const request = parseRerankRequest(source, { model: 'public-model', query: 'query', documents: ['one'] }).request;
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    expect(url).toBe('https://custom.example.com/v2/rerank');
+    expect(await requestOf(url, init).json()).toMatchObject({ model: 'private-model', query: 'query', documents: ['one'] });
+    return new Response(body, { headers: { 'content-type': 'application/json', 'x-upstream': 'rerank' } });
+  });
+  using running = invoke(customPipelines.rerank, input('rerank', request, { model: { rerankTarget: { protocol: 'cohere-v2' } } }), fetcher);
+  const response = await running.result;
+  expect(response['response.http']).toMatchObject({ status: 200, headers: [['content-type', 'application/json'], ['x-upstream', 'rerank']], body: null });
+  const outcome = response['response.rerank'];
+  if (kind === 'error') {
+    expect(outcome).toMatchObject({
+      kind: 'error', source: 'upstream',
+      ...(outOfRange && { error: { error: { message: expect.stringContaining('outside the request documents array') } } }),
+    });
+  } else if (source === 'cohere-v2') {
+    expect(outcome).toEqual({ kind: 'result', result: new TextEncoder().encode(body) });
+  } else {
+    expect(outcome).toMatchObject({ kind: 'result', result: { results: [{ index: 0, relevanceScore: 0.8 }] } });
   }
+  await running.done;
 });
 
-test('keeps a bodyless Anthropic count-tokens success', async () => {
-  const upstream = new Response(null, { status: 204, headers: { 'x-upstream': 'empty-count' } });
-  const { services } = transport(upstream);
-  const exchange = run(customPipelines.anthropicMessagesCountTokens, {
-    ...facts,
-    'request.anthropicMessages': move({ model: 'public', messages: [] }),
-  }, { services });
-  const answer = await exchange.result;
-  await exchange.done;
-  expect(answer['response.http']).toMatchObject({ status: 204, headers: [['x-upstream', 'empty-count']], body: null });
-  expect(answer['response.anthropicMessages']).toEqual({ kind: 'result', result: null });
+test('Decision decodes the chosen model dialect and honors an operator target path', async () => {
+  const request = parseDecisionRequest('typesafe-systemone', {
+    model: 'public-model', state: 'input', questions: { ok: { type: 'noul', criteria: { true: 'Yes' } } },
+  }).request;
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    expect(url).toBe('https://custom.example.com/decision/route');
+    expect(await requestOf(url, init).json()).toMatchObject({ model: 'private-model' });
+    return Response.json({ answers: [{ name: 'ok', type: 'predicate', probability: 0.9 }], model: 'private-model' });
+  });
+  using running = invoke(customPipelines.decision, input('decision', request, {
+    model: { decisionTarget: { protocol: 'openai-decisions', path: '/decision/route' } },
+  }), fetcher);
+  expect((await running.result)['response.decision']).toMatchObject({
+    kind: 'result', result: { model: 'private-model', answers: [{ name: 'ok', type: 'noul', noul: 0.9 }] },
+  });
+  await running.done;
+});
+
+test('Audio Transcriptions keeps repeated multipart values and replaces the model field', async () => {
+  const bytes = new Uint8Array([1, 2]);
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    expect(url).toBe('https://custom.example.com/v1/audio/transcriptions');
+    const form = await requestOf(url, init).formData();
+    expect(form.get('model')).toBe('private-model');
+    expect(form.getAll('timestamp_granularities[]')).toEqual(['word', 'segment']);
+    const file = form.get('file');
+    if (!(file instanceof File)) throw new Error('Expected audio file');
+    expect(file).toMatchObject({ type: 'audio/ogg', name: 'clip.ogg' });
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
+    return new Response('transcript');
+  });
+  using running = invoke(customPipelines.openaiAudioTranscriptions, input('openaiAudioTranscriptions', {
+    entries: [
+      { name: 'model', value: 'public-model' }, { name: 'file', value: { name: 'clip.ogg', mediaType: 'audio/ogg', bytes } },
+      { name: 'timestamp_granularities[]', value: 'word' }, { name: 'timestamp_granularities[]', value: 'segment' },
+    ],
+  }), fetcher);
+  expect(await running.result).toMatchObject({
+    'response.usageModelKey': 'private-model',
+    'response.openaiAudioTranscriptions': { kind: 'result', result: new TextEncoder().encode('transcript') },
+  });
+  await running.done;
 });
 
 test.each([
-  { status: 204, body: null },
-  { status: 205, body: null },
-  { status: 200, body: '' },
-  { status: 200, body: 'null' },
-])('distinguishes an empty Gemini count-tokens body from JSON null at $status', async ({ status, body }) => {
-  const { services } = transport(new Response(body, { status, headers: { 'x-upstream': 'count' } }));
-  const exchange = run(customPipelines.geminiGenerateContentCountTokens, {
-    ...facts,
-    'request.geminiGenerateContent': move({ contents: [] }),
-  }, { services });
-  const answer = await exchange.result;
-  await exchange.done;
-  expect(answer['response.http']).toMatchObject({ status, headers: expect.arrayContaining([['x-upstream', 'count']]), body: null });
-  if (body === 'null') expect(answer['response.geminiGenerateContent']).toMatchObject({ kind: 'error', source: 'upstream' });
-  else expect(answer['response.geminiGenerateContent']).toEqual({ kind: 'result', result: null });
-});
-
-test.each([
-  { flags: ['vendor-deepseek'] as const, wire: { thinking: { type: 'disabled' } } },
-  { flags: ['vendor-qwen'] as const, wire: { enable_thinking: false } },
-  { flags: ['vendor-deepseek', 'vendor-qwen'] as const, wire: { thinking: { type: 'disabled' } } },
-  { flags: [] as const, wire: { reasoning: { effort: 'none', summary: 'detailed' } } },
-])('shapes Responses reasoning for $flags', async ({ flags, wire }) => {
-  const { fetch, services } = transport(new Response('data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } }));
-  const exchange = run(customPipelines.openaiResponses, {
-    ...facts,
-    'provider.model': move({ ...facts['provider.model'], enabledFlags: flags }),
-    'request.openaiResponses': move({ model: 'public', input: [], reasoning: { effort: 'none' as const, summary: 'detailed' as const } }),
-  }, { services });
-  const outcome = (await exchange.result)['response.openaiResponses'];
-  assert(outcome.kind === 'stream');
-  expect(await Array.fromAsync(outcome.stream)).toEqual([]);
-  await exchange.done;
-
-  const body = JSON.parse(String(fetch.mock.calls[0][1].body)) as Record<string, unknown>;
-  expect(body).toEqual({ model: 'publisher/model', input: [], stream: true, ...wire });
-});
-
-test('Qwen disables thinking without rewriting Chat Completions response fields', async () => {
-  const chunk = { id: 'unit', object: 'chat.completion.chunk', created: 1, model: 'publisher/model', choices: [], usage: { cached_tokens: 4 } };
-  const { fetch, services } = transport(new Response(`data: ${JSON.stringify(chunk)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }));
-  const exchange = run(customPipelines.openaiChatCompletions, {
-    ...facts,
-    'provider.model': move({ ...facts['provider.model'], enabledFlags: ['vendor-qwen' as const] }),
-    'request.openaiChatCompletions': move<OpenAIChatCompletionsPayloadEx>({ model: 'public', messages: [], reasoning_effort: 'none' }),
-  }, { services });
-  const outcome = (await exchange.result)['response.openaiChatCompletions'];
-  assert(outcome.kind === 'stream');
-  expect(await Array.fromAsync(outcome.stream)).toEqual([{ ok: true, value: chunk }]);
-  await exchange.done;
-  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ model: 'publisher/model', messages: [], stream: true, enable_thinking: false });
-});
-
-test('embeddings rebuilds repeated header fields and carries a non-JSON upstream error', async () => {
-  expect(upstream.config.apiKey).toBeInstanceOf(Secret);
-  expect(JSON.stringify(upstream)).not.toContain('configured-key');
-  expect(upstream.config.ingressHeadersRules).toEqual(config.ingressHeadersRules);
-  const { fetch, services } = transport(new Response('<p>Over quota</p>', { status: 429, headers: { 'retry-after': '5' } }));
-  const exchange = run(customPipelines.openaiEmbeddings, {
-    ...facts,
-    'request.openaiEmbeddings': move({ model: 'public-model', input: 'text' }),
-  }, { services });
-  const answer = await exchange.result;
-  await exchange.done;
-
-  const [[url, options]] = fetch.mock.calls;
-  expect(url).toBe('https://custom.example.test/prefix/my-embeddings');
-  expect(options.headers).toEqual([
-    ['x-tenant', 'before'],
-    ['x-tenant', 'first'],
-    ['x-tenant', 'second'],
-    ['x-tenant', 'after'],
-    ['x-empty', ''],
-    ['anthropic-version', 'operator-version'],
-    ['content-type', 'application/json'],
-    ['authorization', 'Bearer configured-key'],
-  ]);
-  expect(JSON.parse(String(options.body))).toEqual({ model: 'publisher/model', input: 'text' });
-  expect(answer).toMatchObject({
-    'response.http': { status: 429, body: null, headers: expect.arrayContaining([['retry-after', '5']]) },
-    'response.openaiEmbeddings': { kind: 'error', source: 'upstream', error: { error: { message: '<p>Over quota</p>' } } },
-    'response.modelKey': 'publisher/model',
+  { mediaType: 'application/vnd.example.transcription+json; charset=UTF-8', body: '{broken', valid: false },
+  { mediaType: 'application/json', body: '{ "text": "hello", "duration": 1.00 }\n', valid: true },
+  { mediaType: 'text/plain', body: 'hello\n', valid: true },
+  { mediaType: 'application/x-subrip', body: '1\r\n00:00:00,000 --> 00:00:01,000\r\nhello\r\n', valid: true },
+])('audio transcription validates $mediaType and keeps the response head', async ({ mediaType, body, valid }) => {
+  const bytes = new TextEncoder().encode(body);
+  const fetcher: Fetcher = () => Promise.resolve(new Response(bytes, {
+    status: 200, statusText: 'Transcription', headers: { 'content-type': mediaType, 'x-upstream-trace': 'trace' },
+  }));
+  using running = invoke(customPipelines.openaiAudioTranscriptions, input('openaiAudioTranscriptions', {
+    entries: [
+      { name: 'model', value: 'public-model' },
+      { name: 'file', value: { name: 'clip.wav', mediaType: 'audio/wav', bytes: new Uint8Array([1]) } },
+    ],
+  }), fetcher);
+  const facts = await running.result;
+  expect(facts['response.http']).toMatchObject({
+    status: 200, statusText: 'Transcription', headers: [['content-type', mediaType], ['x-upstream-trace', 'trace']], body: null,
   });
-  expect(answer).not.toHaveProperty('response.transport');
-});
-
-test('Anthropic count-tokens preserves its beta header and uses the overridden messages path', async () => {
-  const { fetch, services } = transport(Response.json({ input_tokens: 14, vendor: 'extension' }));
-  const exchange = run(customPipelines.anthropicMessagesCountTokens, {
-    ...facts,
-    'request.anthropicMessages': move({ model: 'public-model', messages: [] }),
-  }, { services });
-
-  expect((await exchange.result)['response.anthropicMessages']).toEqual({ kind: 'result', result: { input_tokens: 14, vendor: 'extension' } });
-  await exchange.done;
-  const [[url, options]] = fetch.mock.calls;
-  expect(url).toBe('https://custom.example.test/prefix/native/messages/count_tokens');
-  expect(options.headers).toEqual(expect.arrayContaining([
-    ['x-api-key', 'configured-key'],
-    ['anthropic-version', 'operator-version'],
-    ['anthropic-beta', 'one,two'],
-  ]));
-  expect(JSON.parse(String(options.body))).toEqual({ model: 'publisher/model', messages: [] });
-});
-
-test('Gemini count-tokens writes the qualified model in the generation envelope', async () => {
-  const { fetch, services } = transport(Response.json({ totalTokens: 7 }));
-  const exchange = run(customPipelines.geminiGenerateContentCountTokens, {
-    ...facts,
-    'provider.model': move(toProviderModelFact(stubProviderModel({ upstreamModelId: 'models/model/id' }))),
-    'request.geminiGenerateContent': move({ generateContentRequest: { model: 'models/public', contents: [], systemInstruction: { parts: [{ text: 'Count this too' }] } } }),
-  }, { services });
-  const answer = await exchange.result;
-  await exchange.done;
-  expect(answer).toMatchObject({
-    'response.geminiGenerateContent': { kind: 'result', result: { totalTokens: 7 } },
-    'response.modelKey': 'model/id',
-  });
-  const [[url, options]] = fetch.mock.calls;
-  expect(url).toBe('https://custom.example.test/prefix/native/models/model%2Fid:countTokens');
-  expect(options.headers).toContainEqual(['x-goog-api-key', 'configured-key']);
-  expect(JSON.parse(String(options.body))).toEqual({
-    generateContentRequest: { model: 'models/model/id', contents: [], systemInstruction: { parts: [{ text: 'Count this too' }] } },
-  });
-});
-
-test('rerank parses vendor scores with ordinary number semantics and rejects malformed success', async () => {
-  const request = {
-    ...facts,
-    'provider.model': move(toProviderModelFact(stubProviderModel({
-      upstreamModelId: 'vendor/reranker',
-      rerankTarget: { protocol: 'cohere-v2', path: '/rerank' },
-    }))),
-    'request.rerank': move<CanonicalRerankRequest>({
-      sourceProtocol: 'cohere-v2',
-      raw: { query: 'best match', documents: ['one', 'two'] },
-      query: 'best match',
-      documents: ['one', 'two'],
-    }),
-  };
-  const valid = transport(new Response('{"results":[{"index":1,"relevance_score":0.9000}]}'));
-  const succeeded = run(customPipelines.rerank, request, { services: valid.services });
-  expect((await succeeded.result)['response.rerank']).toMatchObject({
-    kind: 'result', result: { results: [{ index: 1, relevanceScore: 0.9 }], raw: { results: [{ index: 1, relevance_score: 0.9 }] } },
-  });
-  await succeeded.done;
-  expect(valid.fetch.mock.calls[0][0]).toBe('https://custom.example.test/prefix/rerank');
-  expect(JSON.parse(String(valid.fetch.mock.calls[0][1].body))).toEqual({
-    model: 'vendor/reranker',
-    query: 'best match',
-    documents: ['one', 'two'],
-  });
-
-  const invalid = transport(Response.json({ results: 'wrong shape' }));
-  const failed = run(customPipelines.rerank, request, { services: invalid.services });
-  expect((await failed.result)['response.rerank']).toMatchObject({ kind: 'error', source: 'upstream' });
-  await failed.done;
-});
-
-test.each([false, true])('rerank drains an out-of-range response and propagates a parser bug when injected (%s)', async injectBug => {
-  const bug = new TypeError('rerank parser bug');
-  const response = Response.json({ results: [{ index: 8, relevance_score: 1 }] });
-  const { services } = transport(response);
-  const parse = injectBug ? vi.spyOn(rerankProtocol, 'parseRerankResponse').mockImplementationOnce(() => { throw bug; }) : undefined;
-  try {
-    const exchange = run(customPipelines.rerank, {
-      ...facts,
-      'provider.model': move(toProviderModelFact(stubProviderModel({ rerankTarget: { protocol: 'cohere-v2' } }))),
-      'request.rerank': move<CanonicalRerankRequest>({ sourceProtocol: 'voyage-v1', raw: {}, query: 'best match', documents: ['one'], returnDocuments: true }),
-    }, { services });
-    if (injectBug) {
-      await expect(exchange.result).rejects.toBe(bug);
-      await expect(exchange.done).rejects.toBe(bug);
-    } else {
-      expect((await exchange.result)['response.rerank']).toMatchObject({
-        kind: 'error', source: 'upstream', cause: expect.objectContaining({ message: 'Rerank response result index 8 is outside the request documents array' }),
-      });
-      await exchange.done;
-    }
-    expect(response.bodyUsed).toBe(true);
-    expect(response.body?.locked).toBe(false);
-  } finally {
-    parse?.mockRestore();
+  if (valid) {
+    expect(facts['response.openaiAudioTranscriptions']).toEqual({ kind: 'result', result: bytes });
+  } else {
+    expect(facts['response.openaiAudioTranscriptions']).toMatchObject({ kind: 'error', source: 'upstream' });
   }
+  await running.done;
 });
 
-test('OpenAI Completions selects streaming from the request and requires the sentinel', async () => {
-  const chunk = { id: 'completion', object: 'text_completion', created: 1, model: 'publisher/model', choices: [{ index: 0, text: 'hello', finish_reason: 'stop' }] };
-  const completions = (stream: boolean, response: Response) => {
-    const { fetch, services } = transport(response);
-    const exchange = run(customPipelines.openaiCompletions, {
-      ...facts,
-      'request.openaiCompletions': move({ model: 'public-model', prompt: 'hello', stream }),
-    }, { services });
-    return { exchange, fetch };
-  };
-  const scalar = completions(false, Response.json(chunk));
-  expect((await scalar.exchange.result)['response.openaiCompletions']).toEqual({ kind: 'result', result: chunk });
-  await scalar.exchange.done;
-  expect(JSON.parse(String(scalar.fetch.mock.calls[0][1].body)).stream).toBe(false);
-
-  const truncated = completions(true, new Response(`data: ${JSON.stringify(chunk)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }));
-  const outcome = (await truncated.exchange.result)['response.openaiCompletions'];
-  assert(outcome.kind === 'stream');
-  expect(await Array.fromAsync(outcome.stream)).toMatchObject([
-    { ok: true, value: chunk },
-    { ok: false, error: { kind: 'protocol' } },
-  ]);
-  await truncated.exchange.done;
-  expect(JSON.parse(String(truncated.fetch.mock.calls[0][1].body)).stream).toBe(true);
-});
-
-test.each([
-  { rules: [null], incoming: [], expected: [] },
-  { rules: [null], incoming: ['client-a', 'client-b'], expected: ['client-a', 'client-b'] },
-  { rules: ['one', null], incoming: [], expected: ['one'] },
-  { rules: ['one', null], incoming: ['client-a', 'client-b'], expected: ['one', 'client-a', 'client-b'] },
-  { rules: ['', 'one'], incoming: [], expected: ['', 'one'] },
-  { rules: ['', 'one'], incoming: ['client-a', 'client-b'], expected: ['', 'one'] },
-])('resolves Custom header rules $rules for input fields $incoming', async ({ rules, incoming, expected }) => {
-  const ingressHeadersRules = rules.map(value => ({ key: 'x-route', value }));
-  const { fetch, services } = transport(Response.json({ data: [] }));
-  const exchange = run(customPipelines.openaiEmbeddings, {
-    ...facts,
-    'provider.upstream': move(customUpstreamFact({ ...record, config: { ...config, ingressHeadersRules } })),
-    'request.http': move({ ...facts['request.http'], headers: incoming.map((value): [string, string] => ['X-Route', value]) }),
-    'request.openaiEmbeddings': move({ model: 'public', input: 'text' }),
-  }, { services });
-  await exchange.result;
-  await exchange.done;
-  const lines = fetch.mock.calls[0][1].headers as [string, string][];
-  expect(lines.filter(([name]) => name === 'x-route').map(([, value]) => value)).toEqual(expected);
-});
-
-test.each([
-  ['https://generativelanguage.googleapis.com', 'gemini-3-flash'],
-  ['https://gemini-proxy.example.test/api/gemini', 'models/gemini-3-flash'],
-])('Gemini generation forms the model action URL beneath %s', async (baseUrl, upstreamModelId) => {
-  const { pathOverrides: _pathOverrides, ...settings } = config;
-  const { fetch, services } = transport(sse('{"candidates":[{"finishReason":"STOP"}]}'));
-  const payload = { contents: [{ role: 'user', parts: [{ text: 'hello' }] }] };
-  const exchange = run(customPipelines.geminiGenerateContent, {
-    ...facts,
-    'provider.upstream': move(customUpstreamFact({ ...record, config: { ...settings, baseUrl } })),
-    'provider.model': move(toProviderModelFact(stubProviderModel({ upstreamModelId }))),
-    'request.geminiGenerateContent': move(payload),
-  }, { services });
-  const answer = await exchange.result;
-  const outcome = answer['response.geminiGenerateContent'];
-  assert(outcome.kind === 'stream');
-  expect(await Array.fromAsync(outcome.stream)).toMatchObject([{ ok: true, value: { candidates: [{ finishReason: 'STOP' }] } }]);
-  await exchange.done;
-  const [[url, options]] = fetch.mock.calls;
-  expect(url).toBe(`${baseUrl}/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse`);
-  expect(options.method).toBe('POST');
-  expect(JSON.parse(String(options.body))).toEqual(payload);
-  expect(new Headers(options.headers).get('x-goog-api-key')).toBe('configured-key');
-  expect(new Headers(options.headers).get('authorization')).toBeNull();
-  expect(answer['response.modelKey']).toBe('gemini-3-flash');
-});
-
-test('Custom compact and Alpha Search use their configured paths', async () => {
-  const fetch = vi.fn<ReturnType<ProviderServices['fetcher']>>()
-    .mockResolvedValueOnce({ ok: true, value: Response.json({ id: 'compact', object: 'response.compaction', output: [] }) })
-    .mockResolvedValueOnce({ ok: true, value: Response.json({ results: [] }) });
-  const services = { fetcher: () => fetch };
-  const configured = {
-    ...facts,
-    'provider.upstream': move(customUpstreamFact({
-      ...record,
-      config: { ...config, pathOverrides: { '/responses': '/native/responses', '/alpha/search': '/native/search' } },
-    })),
-  };
-  const compact = run(customPipelines.openaiResponsesCompact, {
-    ...configured,
-    'request.openaiResponses': move({ model: 'public', input: [] }),
-  }, { services });
-  expect((await compact.result)['response.openaiResponses'].kind).toBe('result');
-  await compact.done;
-  const search = run(customPipelines.alphaSearch, {
-    ...configured,
-    'request.alphaSearch': move({ query: 'text' }),
-  }, { services });
-  expect((await search.result)['response.alphaSearch'].kind).toBe('result');
-  await search.done;
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    'https://custom.example.test/prefix/native/responses/compact',
-    'https://custom.example.test/prefix/native/search',
-  ]);
-});
-
-test.each(['openaiChatCompletions', 'anthropicMessagesCountTokens'] as const)('anonymous Custom %s sends only serialized body headers', async operation => {
-  const { fetch, services } = transport(Response.json({ error: { message: 'overloaded' } }, { status: 503 }));
-  const anonymous = {
-    ...facts,
-    'provider.upstream': move(customUpstreamFact({ ...record, config: { ...config, apiKey: '', ingressHeadersRules: [] } })),
-    'request.http': move({ ...facts['request.http'], headers: [] }),
-  };
-  const exchange = operation === 'openaiChatCompletions'
-    ? run(customPipelines.openaiChatCompletions, { ...anonymous, 'request.openaiChatCompletions': move({ model: 'public', messages: [] }) }, { services })
-    : run(customPipelines.anthropicMessagesCountTokens, { ...anonymous, 'request.anthropicMessages': move({ model: 'public', messages: [] }) }, { services });
-  await exchange.result;
-  await exchange.done;
-  expect(fetch.mock.calls[0][1].headers).toEqual([['content-type', 'application/json']]);
-});
-
-const sse = (data: string): Response => new Response(`data: ${data}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
-
-const verifyOperation = <Input, Key extends string, Output extends Record<Key, ProtocolOutcome<unknown, unknown>>>(
-  pipeline: Pipeline<Input, Output, ProviderServices>,
-  input: NoInfer<Input>,
-  key: Key,
-  success: () => Response,
-  expectedKind: 'result' | 'stream',
-): void => {
-  test.each(['success', 'upstream error'] as const)(`${pipeline.name} handles %s`, async variant => {
-    const error = { error: { message: 'Temporary upstream failure', detail: 'Keep extension fields' } };
-    const value = variant === 'success' ? success() : Response.json(error, { status: 503 });
-    const { fetch, services } = transport(value);
-    const exchange = run(pipeline, input, { services });
-    const answer = await exchange.result;
-    const outcome = answer[key];
-    if (outcome.kind === 'stream') {
-      const items = await Array.fromAsync(outcome.stream);
-      expect(items.every(item => item.ok)).toBe(true);
-    }
-    await exchange.done;
-    expect(fetch).toHaveBeenCalledOnce();
-    const [[, options]] = fetch.mock.calls;
-    expect(options.headers).toEqual(expect.arrayContaining([
-      ['x-tenant', 'before'], ['x-tenant', 'first'], ['x-tenant', 'second'], ['x-tenant', 'after'],
-    ]));
-    if (expectedKind === 'stream' && (key === 'response.anthropicMessages' || key === 'response.openaiResponses' || key === 'response.openaiChatCompletions')) {
-      expect(JSON.parse(String(options.body))).toMatchObject({ stream: true });
-    } else if (key === 'response.openaiEmbeddings' || key === 'response.anthropicMessages') {
-      expect(JSON.parse(String(options.body))).not.toHaveProperty('stream');
-    }
-    expect(answer).toMatchObject({ 'response.http': { status: variant === 'success' ? 200 : 503, body: null } });
-    if (variant === 'success') expect(outcome.kind).toBe(expectedKind);
-    else expect(outcome).toEqual({ kind: 'error', source: 'upstream', error });
+test('Images Edits JSON fallback encodes byte uploads alongside file references', async () => {
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    expect(url).toBe('https://custom.example.com/v1/images/edits');
+    expect(new Headers(init.headers).get('content-type')).toBe('application/json');
+    expect(await requestOf(url, init).json()).toEqual({
+      model: 'private-model',
+      images: [{ image_url: 'data:image/png;base64,AQI=' }, { file_id: 'file_reference' }],
+      prompt: 'example',
+    });
+    return Response.json({ data: [] });
   });
+  using running = invoke(customPipelines.openaiImagesEdits, input('openaiImagesEdits', {
+    images: [
+      { type: 'upload', file: { name: 'image.png', mediaType: 'image/png', bytes: new Uint8Array([1, 2]) } },
+      { type: 'reference', reference: { file_id: 'file_reference' } },
+    ],
+    parameters: { prompt: 'example' },
+  }), fetcher);
+  expect((await running.result)['response.openaiImagesEdits']).toEqual({ kind: 'result', result: { data: [] } });
+  await running.done;
+});
+
+test.each([true, false])('cancelled Embeddings omits usage model identity when pre-aborted=%s', async preAborted => {
+  const started = Promise.withResolvers<void>();
+  const controller = new AbortController();
+  const fetcher = vi.fn<Fetcher>((_url, { signal }) => {
+    if (signal == null) throw new Error('Expected the fetch signal');
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(signal.reason); }, { once: true });
+      started.resolve();
+    });
+  });
+  if (preAborted) controller.abort();
+  using running = invoke(customPipelines.openaiEmbeddings, input('openaiEmbeddings', { model: 'public-model', input: 'example' }), fetcher, undefined, controller);
+  if (!preAborted) {
+    await started.promise;
+    controller.abort();
+  }
+  expect(await running.result).toEqual({
+    'response.http': null,
+    'response.openaiEmbeddings': {
+      kind: 'error', source: 'local', error: { error: { type: 'server_error', message: 'Upstream request cancelled' } },
+    },
+  });
+  expect(fetcher).toHaveBeenCalledTimes(preAborted ? 0 : 1);
+  await running.done;
+});
+
+test('Embeddings consumes a pre-header transport failure and publishes an upstream protocol error', async () => {
+  const fetcher: Fetcher = () => Promise.reject(new UpstreamTransportError(new Error('connection reset')));
+  using running = invoke(customPipelines.openaiEmbeddings, input('openaiEmbeddings', { model: 'public-model', input: 'example' }), fetcher);
+  expect(await running.result).toEqual({
+    'response.http': null,
+    'response.usageModelKey': 'private-model',
+    'response.openaiEmbeddings': { kind: 'error', source: 'upstream', error: { error: { type: 'server_error', message: 'connection reset' } } },
+  });
+  await running.done;
+});
+
+test.each([
+  { status: 204, body: null, outcome: { kind: 'result', result: null } },
+  { status: 205, body: null, outcome: { kind: 'result', result: null } },
+  { status: 200, body: '', outcome: { kind: 'error', source: 'upstream' } },
+  { status: 200, body: 'null', outcome: { kind: 'error', source: 'upstream' } },
+])('count-tokens preserves status $status and classifies body $body', async ({ status, body, outcome }) => {
+  const fetcher: Fetcher = () => Promise.resolve(new Response(body, {
+    status,
+    statusText: 'Count response',
+    headers: { 'content-type': 'application/json', 'x-upstream-count': 'preserved' },
+  }));
+  using anthropic = invoke(customPipelines.anthropicMessagesCountTokens, input('anthropicMessagesCountTokens', {
+    model: 'public-model', messages: [],
+  }), fetcher);
+  const head = {
+    status, statusText: 'Count response', body: null,
+    headers: [['content-type', 'application/json'], ['x-upstream-count', 'preserved']],
+  };
+  expect(await anthropic.result).toMatchObject({
+    'response.http': head,
+    'response.anthropicMessagesCountTokens': outcome,
+  });
+  using gemini = invoke(customPipelines.geminiGenerateContentCountTokens, input('geminiGenerateContentCountTokens', { contents: [] }), fetcher);
+  expect(await gemini.result).toMatchObject({
+    'response.http': head,
+    'response.geminiGenerateContentCountTokens': outcome,
+  });
+  await Promise.all([anthropic.done, gemini.done]);
+});
+
+test('Gemini counts require a numeric token count even when the upstream returns 2xx', async () => {
+  const fetcher: Fetcher = () => Promise.resolve(Response.json({ totalTokens: '7' }));
+  using running = invoke(customPipelines.geminiGenerateContentCountTokens, input('geminiGenerateContentCountTokens', {
+    contents: [{ parts: [{ text: 'sample' }] }],
+  }), fetcher);
+  expect(await running.result).toMatchObject({
+    'response.http': { status: 200, body: null },
+    'response.geminiGenerateContentCountTokens': { kind: 'error', source: 'upstream' },
+  });
+  await running.done;
+});
+
+test.each([
+  { status: 503, body: 'temporarily unavailable', expected: { error: { code: 503, status: 'UNAVAILABLE', message: 'temporarily unavailable' } } },
+  { status: 418, body: 'unrecognized status', expected: { error: { code: 500, status: 'INTERNAL', message: 'unrecognized status' } } },
+  {
+    status: 409,
+    body: '{"error":{"code":409,"status":"ABORTED","message":"conflict","details":[{"reason":"race"}]}}',
+    expected: { error: { code: 409, status: 'ABORTED', message: 'conflict', details: [{ reason: 'race' }] } },
+  },
+])('Gemini preserves the upstream HTTP status and handles the error body for $status', async ({ status, body, expected }) => {
+  const fetcher: Fetcher = () => Promise.resolve(new Response(body, { status, headers: { 'x-upstream-error': 'gemini' } }));
+  using running = invoke(customPipelines.geminiGenerateContent, input('geminiGenerateContent', { contents: [] }), fetcher);
+  expect(await running.result).toMatchObject({
+    'response.http': { status, body: null, headers: [['content-type', 'text/plain;charset=UTF-8'], ['x-upstream-error', 'gemini']] },
+    'response.geminiGenerateContent': { kind: 'error', source: 'upstream', error: expected },
+  });
+  await running.done;
+});
+
+test('Responses Compact classifies a malformed upstream output item as an upstream error', async () => {
+  const fetcher: Fetcher = () => Promise.resolve(Response.json({ id: 'compact', object: 'response.compaction', output: [null] }));
+  using running = invoke(customPipelines.openaiResponsesCompact, input('openaiResponsesCompact', { model: 'public-model', input: [] }), fetcher);
+  expect(await running.result).toMatchObject({
+    'response.http': { status: 200, body: null },
+    'response.openaiResponsesCompact': { kind: 'error', source: 'upstream' },
+  });
+  await running.done;
+});
+
+test.each(['audio', 'sse'])('Speech sends the selected %s representation to the configured path', async streamFormat => {
+  const audio = new Uint8Array([0x52, 0x49, 0x46, 0x46]);
+  const event = { type: 'speech.audio.delta', audio: 'UklGRg==' };
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    expect(url).toBe('https://custom.example.com/speech/voice');
+    expect(await requestOf(url, init).json()).toEqual({
+      model: 'private-model', input: 'Say hello', voice: 'alloy', stream_format: streamFormat, response_format: 'wav',
+    });
+    return streamFormat === 'sse' ? sse(event) : new Response(audio, { headers: { 'content-type': 'audio/wav' } });
+  });
+  const upstream = record({ pathOverrides: { '/audio/speech': '/speech/voice' } });
+  using running = invoke(customPipelines.openaiAudioSpeech, input('openaiAudioSpeech', {
+    model: 'public-model', input: 'Say hello', voice: 'alloy', stream_format: streamFormat, response_format: 'wav',
+  }, { upstream }), fetcher);
+  const outcome = (await running.result)['response.openaiAudioSpeech'];
+  expect(outcome.kind).toBe(streamFormat === 'sse' ? 'stream' : 'result');
+  if (outcome.kind === 'stream') {
+    expect(await Array.fromAsync(running.read(outcome.stream))).toEqual([{ ok: true, value: event }]);
+  } else if (outcome.kind === 'result') {
+    expect(outcome.result).toEqual(audio);
+  }
+  await running.done;
+});
+
+test.each([
+  { body: '{ "hits": [{"score": 0.90}] }', status: 200 },
+  { body: '[]', status: 200 },
+  { body: 'opaque upstream result', status: 200 },
+  { body: null, status: 204 },
+])('Alpha Search preserves the upstream bytes for body $body', async ({ body, status }) => {
+  const fetcher: Fetcher = () => Promise.resolve(new Response(body, { status, headers: { 'content-type': 'application/json' } }));
+  using running = invoke(customPipelines.alphaSearch, input('alphaSearch', { query: 'example' }), fetcher);
+  const facts = await running.result;
+  expect(Object.hasOwn(facts, 'response.usageModelKey')).toBe(false);
+  expect(facts['response.http']).toMatchObject({ status, body: null, headers: [['content-type', 'application/json']] });
+  expect(facts['response.alphaSearch']).toEqual({ kind: 'result', result: new TextEncoder().encode(body ?? '') });
+  await running.done;
+});
+
+test('Images Edits respects the JSON stream field', async () => {
+  const event = { type: 'image_edit.completed', b64_json: 'image' };
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    expect(await requestOf(url, init).json()).toEqual({
+      model: 'private-model', prompt: 'example', stream: true, images: [{ file_id: 'image-file' }],
+    });
+    return sse(event);
+  });
+  using running = invoke(customPipelines.openaiImagesEdits, input('openaiImagesEdits', {
+    parameters: { prompt: 'example', stream: true },
+    images: [{ type: 'reference', reference: { file_id: 'image-file' } }],
+  }), fetcher);
+  const outcome = (await running.result)['response.openaiImagesEdits'];
+  if (outcome.kind !== 'stream') throw new Error('Expected Images Edits stream');
+  expect(await Array.fromAsync(running.read(outcome.stream))).toEqual([{ ok: true, value: event }]);
+  await running.done;
+});
+
+test.each([
+  { flag: 'vendor-deepseek' as const, wire: { thinking: { type: 'disabled' } } },
+  { flag: 'vendor-qwen' as const, wire: { enable_thinking: false } },
+  { flag: undefined, wire: { reasoning: { effort: 'none' } } },
+])('Responses builds the reasoning wire shape for flag $flag', async ({ flag, wire }) => {
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    expect(await requestOf(url, init).json()).toEqual({ model: 'private-model', stream: true, input: [], ...wire });
+    return Response.json({ error: 'request reached the provider' }, { status: 400 });
+  });
+  using running = invoke(customPipelines.openaiResponses, input('openaiResponses', {
+    model: 'public-model', input: [], reasoning: { effort: 'none' },
+  }, { model: { enabledFlags: flag === undefined ? [] : [flag] } }), fetcher);
+  expect((await running.result)['response.openaiResponses']).toEqual({ kind: 'error', source: 'upstream', error: { error: 'request reached the provider' } });
+  await running.done;
+});
+
+const vendorChatEvent = {
+  choices: [{ index: 0, delta: { reasoning_content: 'think' } }],
+  usage: { cached_tokens: 9, prompt_cache_hit_tokens: 6, prompt_cache_miss_tokens: 1 },
 };
 
-verifyOperation(customPipelines.alphaSearch, {
-  ...facts,
-  'request.alphaSearch': move({ query: 'Find matches' }),
-}, 'response.alphaSearch', () => Response.json({ results: [] }), 'result');
-
-verifyOperation(customPipelines.anthropicMessages, {
-  ...facts,
-  'request.anthropicMessages': move({ model: 'public', messages: [], max_tokens: 8 }),
-}, 'response.anthropicMessages', () => sse('{"type":"message_stop"}'), 'stream');
-
-verifyOperation(customPipelines.anthropicMessagesCountTokens, {
-  ...facts,
-  'request.anthropicMessages': move({ model: 'public', messages: [] }),
-}, 'response.anthropicMessages', () => Response.json({ input_tokens: 8 }), 'result');
-
-const decisionFacts = {
-  ...facts,
-  'provider.model': move(toProviderModelFact(stubProviderModel({ decisionTarget: { protocol: 'typesafe-systemone' } }))),
-  'request.decision': move<CanonicalDecisionRequest>({ sourceProtocol: 'typesafe-systemone', raw: { state: 'evidence', questions: {} }, state: { kind: 'text', value: 'evidence' }, questions: [] }),
-};
-verifyOperation(customPipelines.decision, decisionFacts, 'response.decision', () => new Response('{"answers":{"choice":{"type":"noul","noul":0.5000}}}', { headers: { 'content-type': 'application/json' } }), 'result');
-
-test.each([false, true])('Decision drains an invalid response and propagates a parser bug when injected (%s)', async injectBug => {
-  const bug = new TypeError('Decision parser bug');
-  const response = Response.json({ answers: [] });
-  const { services } = transport(response);
-  const parse = injectBug ? vi.spyOn(decisions, 'parseDecisionResponse').mockImplementationOnce(() => { throw bug; }) : undefined;
-  try {
-    const exchange = run(customPipelines.decision, decisionFacts, { services });
-    if (injectBug) {
-      await expect(exchange.result).rejects.toBe(bug);
-      await expect(exchange.done).rejects.toBe(bug);
-    } else {
-      expect((await exchange.result)['response.decision']).toMatchObject({ kind: 'error', source: 'upstream', error: { answers: [] } });
-      await exchange.done;
-    }
-    expect(response.bodyUsed).toBe(true);
-    expect(response.body?.locked).toBe(false);
-  } finally {
-    parse?.mockRestore();
-  }
+test.each([
+  {
+    flag: 'vendor-deepseek' as const, wire: { thinking: { type: 'disabled' } },
+    event: {
+      choices: [{ index: 0, delta: { reasoning_text: 'think' } }],
+      usage: { cached_tokens: 9, prompt_tokens_details: { cached_tokens: 6 } },
+    },
+  },
+  { flag: 'vendor-qwen' as const, wire: { enable_thinking: false }, event: vendorChatEvent },
+  {
+    flag: 'vendor-kimi' as const, wire: { reasoning_effort: 'none' },
+    event: {
+      ...vendorChatEvent,
+      usage: { prompt_cache_hit_tokens: 6, prompt_cache_miss_tokens: 1, prompt_tokens_details: { cached_tokens: 9 } },
+    },
+  },
+  { flag: undefined, wire: { reasoning_effort: 'none' }, event: vendorChatEvent },
+])('Chat Completions applies only the vendor shaping enabled by $flag', async ({ flag, wire, event }) => {
+  const fetcher = vi.fn<Fetcher>(async (url, init) => {
+    expect(await requestOf(url, init).json()).toEqual({ model: 'private-model', messages: [], stream: true, ...wire });
+    return sse(vendorChatEvent);
+  });
+  using running = invoke(customPipelines.openaiChatCompletions, input('openaiChatCompletions', {
+    model: 'public-model', messages: [], reasoning_effort: 'none',
+  }, { model: { enabledFlags: flag === undefined ? [] : [flag] } }), fetcher);
+  const outcome = (await running.result)['response.openaiChatCompletions'];
+  if (outcome.kind !== 'stream') throw new Error('Expected Chat Completions stream');
+  expect(await Array.fromAsync(running.read(outcome.stream))).toEqual([{ ok: true, value: event }]);
+  await running.done;
 });
-
-verifyOperation(customPipelines.geminiGenerateContent, {
-  ...facts,
-  'request.geminiGenerateContent': move({ contents: [] }),
-}, 'response.geminiGenerateContent', () => sse('{"candidates":[{"finishReason":"STOP"}]}'), 'stream');
-
-verifyOperation(customPipelines.geminiGenerateContentCountTokens, {
-  ...facts,
-  'request.geminiGenerateContent': move({ contents: [] }),
-}, 'response.geminiGenerateContent', () => Response.json({ totalTokens: 8 }), 'result');
-
-verifyOperation(customPipelines.openaiAudioTranscriptions, {
-  ...facts,
-  'request.openaiAudioTranscriptions': move({ entries: [{ name: 'model', value: 'public' }] }),
-}, 'response.openaiAudioTranscriptions', () => sse('{"type":"transcript.text.done","text":"speech"}'), 'stream');
-
-verifyOperation(customPipelines.openaiChatCompletions, {
-  ...facts,
-  'request.openaiChatCompletions': move({ model: 'public', messages: [] }),
-}, 'response.openaiChatCompletions', () => sse('{"id":"unit","object":"chat.completion.chunk","created":1,"model":"unit","choices":[]}'), 'stream');
-
-verifyOperation(customPipelines.openaiCompletions, {
-  ...facts,
-  'request.openaiCompletions': move({ model: 'public', prompt: 'hello' }),
-}, 'response.openaiCompletions', () => Response.json({ id: 'done', object: 'text_completion', created: 1, model: 'unit', choices: [] }), 'result');
-
-verifyOperation(customPipelines.openaiEmbeddings, {
-  ...facts,
-  'request.openaiEmbeddings': move({ model: 'public', input: 'text' }),
-}, 'response.openaiEmbeddings', () => Response.json({ data: [] }), 'result');
-
-verifyOperation(customPipelines.openaiImagesEdits, {
-  ...facts,
-  'request.openaiImagesEdits': move<OpenAIImagesEditsRequest>({ images: [{ type: 'reference', reference: { file_id: 'file-image' } }], parameters: { prompt: 'Make monochrome' } }),
-}, 'response.openaiImagesEdits', () => Response.json({ data: [] }), 'result');
-
-verifyOperation(customPipelines.openaiImagesGenerations, {
-  ...facts,
-  'request.openaiImagesGenerations': move({ model: 'public', prompt: 'Draw a circle' }),
-}, 'response.openaiImagesGenerations', () => Response.json({ data: [] }), 'result');
-
-test('streams requested OpenAI Images generations through the completed event', async () => {
-  const partial = { type: 'image_generation.partial_image', partial_image_index: 0, b64_json: 'preview' };
-  const complete = { type: 'image_generation.completed', b64_json: 'final', usage: { input_tokens: 4, output_tokens: 5, total_tokens: 9 } };
-  const { services, fetch } = transport(new Response(
-    `event: ${partial.type}\ndata: ${JSON.stringify(partial)}\n\nevent: ${complete.type}\ndata: ${JSON.stringify(complete)}\n\n`,
-    { headers: { 'content-type': 'text/event-stream' } },
-  ));
-  const handle = run(customPipelines.openaiImagesGenerations, {
-    ...facts,
-    'request.openaiImagesGenerations': move({ model: 'public', prompt: 'Draw a circle', stream: true, partial_images: 1 }),
-  }, { services });
-  const outcome = (await handle.result)['response.openaiImagesGenerations'];
-  assert(outcome.kind === 'stream');
-  expect(await Array.fromAsync(outcome.stream)).toEqual([{ ok: true, value: partial }, { ok: true, value: complete }]);
-  await handle.done;
-  expect(fetch).toHaveBeenCalledOnce();
-  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toMatchObject({ model: 'publisher/model', stream: true, partial_images: 1 });
-});
-
-verifyOperation(customPipelines.openaiResponses, {
-  ...facts,
-  'request.openaiResponses': move({ model: 'public', input: [] }),
-}, 'response.openaiResponses', () => sse('[DONE]'), 'stream');
-
-verifyOperation(customPipelines.openaiResponsesCompact, {
-  ...facts,
-  'request.openaiResponses': move({ model: 'public', input: [], prompt_cache_options: null }),
-}, 'response.openaiResponses', () => Response.json({ id: 'compact', object: 'response.compaction', output: [] }), 'result');
-
-verifyOperation(customPipelines.rerank, {
-  ...facts,
-  'provider.model': move(toProviderModelFact(stubProviderModel({ rerankTarget: { protocol: 'cohere-v2' } }))),
-  'request.rerank': move<CanonicalRerankRequest>({ sourceProtocol: 'cohere-v2', raw: { query: 'text', documents: ['one'] }, query: 'text', documents: ['one'] }),
-}, 'response.rerank', () => Response.json({ results: [{ index: 0, relevance_score: 0.9 }] }), 'result');

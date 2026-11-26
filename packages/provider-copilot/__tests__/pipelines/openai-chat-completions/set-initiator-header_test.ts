@@ -1,17 +1,18 @@
 import { test } from 'vitest';
 
 import { setInitiatorHeader } from '../../../src/pipelines/openai-chat-completions/set-initiator-header.ts';
-import { runStage, type StageRequest } from '../stage.ts';
+import { inspectStages, type StageFixture } from '../inspect.ts';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, stubProviderModel } from '@floway-dev/test-utils';
 
-const requestFor = (payload: OpenAIChatCompletionsPayloadEx): StageRequest<'openaiChatCompletions'> => ({
+const invocation = (payload: OpenAIChatCompletionsPayloadEx): StageFixture<'openaiChatCompletions'> => ({
   payload,
   headers: new Headers(),
+  model: stubProviderModel({ endpoints: { openaiChatCompletions: {} } }),
 });
 
 test('OpenAI Chat Completions initiator is agent when the last message is a tool result', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'gpt-test',
     messages: [
       { role: 'user', content: 'do the thing' },
@@ -24,13 +25,13 @@ test('OpenAI Chat Completions initiator is agent when the last message is a tool
     ],
   });
 
-  const result = await runStage(setInitiatorHeader, 'openaiChatCompletions', request);
+  const ctx = await inspectStages('openaiChatCompletions', setInitiatorHeader, fixture);
 
-  assertEquals(result.headers.get('x-initiator'), 'agent');
+  assertEquals(ctx.headers.get('x-initiator'), 'agent');
 });
 
 test('OpenAI Chat Completions initiator follows the final user role for a lifted-image-shaped message', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'gpt-test',
     messages: [
       { role: 'tool', tool_call_id: 'call_1', content: 'done' },
@@ -44,7 +45,7 @@ test('OpenAI Chat Completions initiator follows the final user role for a lifted
     ],
   });
 
-  const result = await runStage(setInitiatorHeader, 'openaiChatCompletions', request);
+  const ctx = await inspectStages('openaiChatCompletions', setInitiatorHeader, fixture);
 
-  assertEquals(result.headers.get('x-initiator'), 'user');
+  assertEquals(ctx.headers.get('x-initiator'), 'user');
 });

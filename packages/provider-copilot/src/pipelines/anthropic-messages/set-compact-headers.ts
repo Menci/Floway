@@ -1,7 +1,27 @@
-import { defineCopilotStage } from '../facts.ts';
+import { rewriteHeaders } from '../shared/rewrite-headers.ts';
 import { setHeader } from '@floway-dev/http';
-import { move, transform } from '@floway-dev/pipeline';
 import type { AnthropicMessagesMessage, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
+
+/**
+ * Claude Code (and OpenCode) periodically asks the model to summarize the
+ * conversation so the next turn can run against a compacted transcript. VSCode
+ * Copilot Chat tags those calls with a different intent + interaction-type so
+ * Copilot's accounting and abuse controls treat the call as a compaction step
+ * instead of a user-facing turn. Separately, both agents also resume from a
+ * fresh out-of-context cut by sending an "auto-continue" prompt; VSCode marks
+ * those as agent-initiated (without the compaction interaction-type) so they
+ * still bill as continuation rather than a brand-new user turn. We mirror both
+ * tagging shapes when we detect them, so Copilot-side billing attribution
+ * stays consistent with what real VSCode users produce.
+ *
+ * Detection is purely structural — we never read auth or per-tenant metadata.
+ *
+ * References:
+ * - https://github.com/caozhiyuan/copilot-api/blob/main/src/lib/compact.ts
+ * - https://github.com/caozhiyuan/copilot-api/blob/main/src/routes/messages/preprocess.ts (getCompactType)
+ * - https://github.com/caozhiyuan/copilot-api/blob/main/src/lib/api-config.ts (prepareForCompact)
+ */
+
 // Constants ported verbatim from caozhiyuan/copilot-api so detection drift
 // stays observable when their values move.
 const COMPACT_TEXT_ONLY_GUARD = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.';
@@ -85,23 +105,9 @@ const classifyCompact = (payload: { messages: AnthropicMessagesMessage[]; system
   if (isCompactSystemPrompt(payload.system)) return 'compact-request';
   return null;
 };
-// https://github.com/caozhiyuan/copilot-api/blob/88840ed80000635902b90a35989b1e795d289fdf/src/routes/messages/preprocess.ts
-// https://github.com/caozhiyuan/copilot-api/blob/88840ed80000635902b90a35989b1e795d289fdf/src/lib/api-config.ts
-export const setCompactHeaders = defineCopilotStage({
-  name: 'copilot.anthropicMessages.setCompactHeaders',
-  through: {
-    request: { needs: ['request.anthropicMessages', 'request.http'], provides: ['request.http'], consumes: [] },
-    response: { needs: [], provides: [], consumes: [] },
-  },
-  execute: transform(() => ({
-    request(facts) {
-      const payload = facts['request.anthropicMessages'];
-      const request = facts['request.http'];
-      const kind = classifyCompact(payload);
-      if (kind === null) return facts;
-      let headers = setHeader(request.headers, 'x-initiator', 'agent');
-      if (kind === 'compact-request') headers = setHeader(headers, 'x-interaction-type', 'conversation-compaction');
-      return { ...facts, 'request.http': move({ ...request, headers }) };
-    },
-  })),
+
+export const setCompactHeaders = rewriteHeaders('anthropicMessages', 'setCompactHeaders', (payload, headers) => {
+  const kind = classifyCompact(payload);
+  if (kind === 'compact-request') return setHeader(setHeader(headers, 'x-initiator', 'agent'), 'x-interaction-type', 'conversation-compaction');
+  return kind === 'auto-continue' ? setHeader(headers, 'x-initiator', 'agent') : headers;
 });

@@ -1,4 +1,4 @@
-import { extractWebSearchProviderErrorMessage, fetchWithRetry, httpStatusToErrorCode, readWebSearchJson, toWebSearchTextBlocks, validateWebSearchQuery, webSearchUnavailable } from './shared.ts';
+import { fetchWebSearch, readWebSearchDiagnostic, readWebSearchJson, webSearchFetcher, httpStatusToErrorCode, toWebSearchTextBlocks, validateWebSearchQuery, type WebSearchFetcher } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '../../../../shared/json-helpers.ts';
 import { normalizeDomainList } from '../domain-normalize.ts';
@@ -69,8 +69,9 @@ type BrowseOutcome =
   | { kind: 'cold'; url: string }
   | { kind: 'fail'; url: string; httpStatus: number; message: string };
 
-const browseOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, signal?: AbortSignal): Promise<BrowseOutcome> => {
-  const fetched = await fetchWithRetry(() => httpFetch(MICROSOFT_WEB_IQ_BROWSE_URL, {
+const browseOneUrl = async (httpFetch: WebSearchFetcher, apiKey: string, url: string, signal?: AbortSignal): Promise<BrowseOutcome> => {
+  const failed = (error: Error) => ({ kind: 'fail' as const, url, httpStatus: 0, message: error.message });
+  const fetched = await fetchWebSearch(httpFetch, MICROSOFT_WEB_IQ_BROWSE_URL, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -84,9 +85,9 @@ const browseOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string
       renderDynamicPages: true,
     }),
     ...(signal !== undefined ? { signal } : {}),
-  }), signal);
-  if (!fetched.ok) return { kind: 'fail', url, httpStatus: 0, message: webSearchUnavailable(fetched.error).message };
-  const response = fetched.value;
+  }, true);
+  if (!fetched.ok) return failed(fetched.error);
+  const { response } = fetched.value;
 
   // Microsoft Web IQ returns 202 with `retryAfter` when the page isn't
   // cached and a live crawl was kicked off. Don't poll — Workers
@@ -97,15 +98,15 @@ const browseOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string
   }
 
   if (!response.ok) {
-    const diagnostic = await extractWebSearchProviderErrorMessage(response, signal);
-    if (!diagnostic.ok) return { kind: 'fail', url, httpStatus: 0, message: webSearchUnavailable(diagnostic.error).message };
+    const diagnostic = await readWebSearchDiagnostic(fetched.value, signal);
+    if (!diagnostic.ok) return failed(diagnostic.error);
     const message = diagnostic.value ?? `HTTP ${response.status}`;
     return { kind: 'fail', url, httpStatus: response.status, message };
   }
 
-  const parsed = await readWebSearchJson(response, signal);
-  if (!parsed.ok) return { kind: 'fail', url, httpStatus: 0, message: webSearchUnavailable(parsed.error).message };
-  const payload = parsed.value;
+  const decoded = await readWebSearchJson(fetched.value, signal);
+  if (!decoded.ok) return failed(decoded.error);
+  const payload = decoded.value;
   if (!isJsonObject(payload) || typeof payload.url !== 'string') {
     return { kind: 'fail', url, httpStatus: response.status, message: 'Microsoft Web IQ browse returned an unexpected payload.' };
   }
@@ -123,7 +124,7 @@ const browseOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string
 };
 
 export const createMicrosoftWebIqWebSearchProvider = (apiKey: string, deps?: { fetch?: typeof fetch }): WebSearchProvider => {
-  const httpFetch = deps?.fetch ?? fetch;
+  const httpFetch = webSearchFetcher(deps?.fetch);
 
   const search = async (request: WebSearchProviderRequest): Promise<WebSearchProviderResult> => {
     const validatedQuery = validateWebSearchQuery(request.query);
@@ -142,7 +143,8 @@ export const createMicrosoftWebIqWebSearchProvider = (apiKey: string, deps?: { f
       body.region = region;
     }
 
-    const fetched = await fetchWithRetry(() => httpFetch(MICROSOFT_WEB_IQ_SEARCH_URL, {
+    const failed = (error: Error) => ({ type: 'error' as const, errorCode: 'unavailable' as const, message: error.message });
+    const fetched = await fetchWebSearch(httpFetch, MICROSOFT_WEB_IQ_SEARCH_URL, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -150,14 +152,14 @@ export const createMicrosoftWebIqWebSearchProvider = (apiKey: string, deps?: { f
       },
       body: JSON.stringify(body),
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
-    }), request.signal);
-    if (!fetched.ok) return webSearchUnavailable(fetched.error);
-    const response = fetched.value;
+    }, true);
+    if (!fetched.ok) return failed(fetched.error);
+    const { response } = fetched.value;
 
     if (response.ok) {
-      const parsed = await readWebSearchJson(response, request.signal);
-      if (!parsed.ok) return webSearchUnavailable(parsed.error);
-      const payload = parsed.value;
+      const decoded = await readWebSearchJson(fetched.value, request.signal);
+      if (!decoded.ok) return failed(decoded.error);
+      const payload = decoded.value;
       // Unexpected payload shape is a backend contract violation;
       // returning empty results would mask a real Microsoft Web IQ outage.
       if (!isJsonObject(payload) || !Array.isArray(payload.webResults)) {
@@ -175,8 +177,8 @@ export const createMicrosoftWebIqWebSearchProvider = (apiKey: string, deps?: { f
       };
     }
 
-    const diagnostic = await extractWebSearchProviderErrorMessage(response, request.signal);
-    if (!diagnostic.ok) return webSearchUnavailable(diagnostic.error);
+    const diagnostic = await readWebSearchDiagnostic(fetched.value, request.signal);
+    if (!diagnostic.ok) return failed(diagnostic.error);
     const message = diagnostic.value;
 
     if (response.status === 429) {

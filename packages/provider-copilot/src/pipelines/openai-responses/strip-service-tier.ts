@@ -1,19 +1,12 @@
-import { defineCopilotStage } from '../facts.ts';
-import { move, transform } from '@floway-dev/pipeline';
+import type { OpenAIResponsesOperation } from './operations.ts';
+import { rewritePayload } from '../shared/rewrite-payload.ts';
 
-// Copilot rejects service_tier in the body. Raw model selection carries the serving lane.
-// https://github.com/caozhiyuan/copilot-api/commit/f7835a44f06976cab874700e4d94a5f5c0379369
-export const stripServiceTier = defineCopilotStage({
-  name: 'copilot.openaiResponses.stripServiceTier',
-  through: {
-    request: { needs: ['request.openaiResponses'], provides: ['request.openaiResponses'], consumes: [] },
-    response: { needs: [], provides: [], consumes: [] },
-  },
-  execute: transform(() => ({
-    request(facts) {
-      const payload = facts['request.openaiResponses'];
-      const { service_tier: _tier, ...next } = payload;
-      return { ...facts, 'request.openaiResponses': move(next) };
-    },
-  })),
-});
+// Copilot selects the fast variant by its model id and rejects service_tier on the body.
+// https://github.com/openai/codex/issues/32191
+const withoutServiceTier = <Payload extends { model: string; service_tier?: unknown }>(payload: Payload): Payload => {
+  if (!('service_tier' in payload)) return payload;
+  const { service_tier: _tier, ...rest } = payload;
+  return rest as Payload;
+};
+
+export const stripServiceTier = (operation: OpenAIResponsesOperation) => rewritePayload(operation, 'stripServiceTier', withoutServiceTier);

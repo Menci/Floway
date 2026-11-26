@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { compressImages } from '../../../src/pipelines/openai-responses/compress-images.ts';
-import { runStage, type StageRequest } from '../stage.ts';
+import { inspectStages, type StageFixture } from '../inspect.ts';
 import { type ImageProcessor, initImageProcessor } from '@floway-dev/platform';
 import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesInputContent, OpenAIResponsesAssistantInputContent, OpenAIResponsesInputImage, CanonicalOpenAIResponsesInputItem, OpenAIResponsesToolOutputContent } from '@floway-dev/protocols/openai-responses';
 import { assert, assertEquals, stubProviderModel } from '@floway-dev/test-utils';
@@ -10,7 +10,7 @@ const fixedProcessor: ImageProcessor = {
   compressToWebp: () => Promise.resolve(new Uint8Array([1, 2, 3])),
 };
 
-const requestFor = (payload: CanonicalOpenAIResponsesPayload): StageRequest<'openaiResponses'> => ({
+const invocation = (payload: CanonicalOpenAIResponsesPayload): StageFixture<'openaiResponses'> => ({
   payload,
   headers: new Headers(),
   model: stubProviderModel({ endpoints: { openaiResponses: {} } }),
@@ -43,17 +43,17 @@ test.each(Object.entries(contentContainers))('compresses inline images in %s', a
     model: 'gpt-test',
     input: [sourceItem, untouchedItem],
   };
-  const request = requestFor(payload);
+  const fixture = invocation(payload);
 
-  const result = await runStage(compressImages, 'openaiResponses', request);
+  const ctx = await inspectStages('openaiResponses', compressImages('openaiResponses'), fixture);
 
-  assertEquals(imageUrlOf(result.payload.input[0]), 'data:image/webp;base64,AQID');
+  assertEquals(imageUrlOf(ctx.payload.input[0]), 'data:image/webp;base64,AQID');
   assertEquals(imageUrlOf(sourceItem), 'data:image/png;base64,AAAA');
-  assert(result.payload !== payload);
-  assert(result.payload.input !== payload.input);
-  assert(result.payload.input[0] !== sourceItem);
-  assert(result.payload.input[1] === untouchedItem);
-  const rewrittenContent = contentOf(result.payload.input[0]);
+  assert(ctx.payload !== payload);
+  assert(ctx.payload.input !== payload.input);
+  assert(ctx.payload.input[0] !== sourceItem);
+  assert(ctx.payload.input[1] === untouchedItem);
+  const rewrittenContent = contentOf(ctx.payload.input[0]);
   const sourceContent = contentOf(sourceItem);
   if (!Array.isArray(rewrittenContent) || !Array.isArray(sourceContent)) throw new Error('expected multipart OpenAI Responses content');
   assert(rewrittenContent !== sourceContent);
@@ -70,7 +70,7 @@ test('compresses each unique inline image only once when the same data URL appea
     },
   });
 
-  const request = requestFor({
+  const fixture = invocation({
     model: 'gpt-test',
     input: [
       {
@@ -99,7 +99,7 @@ test('compresses each unique inline image only once when the same data URL appea
     ],
   });
 
-  await runStage(compressImages, 'openaiResponses', request);
+  await inspectStages('openaiResponses', compressImages('openaiResponses'), fixture);
 
   // Two unique data URLs across five targets → exactly two compress calls.
   assertEquals(calls, 2);

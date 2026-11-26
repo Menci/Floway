@@ -10,12 +10,20 @@ export const fetchPageAndRecordUsage = async (args: {
   try {
     return await args.provider.fetchPage(args.request);
   } finally {
-    await recordWebSearchUsage({
-      provider: args.providerName,
-      keyId: args.keyId,
-      action: 'fetch_page',
-      // The shim batches calls, but provider billing is per URL.
-      requests: args.request.urls.length,
-    });
+    // Telemetry must never mask the provider result; log and swallow
+    // recording failures.
+    try {
+      await recordWebSearchUsage({
+        provider: args.providerName,
+        keyId: args.keyId,
+        action: 'fetch_page',
+        // Provider billing is per URL; the shim batches multiple URLs into
+        // one call to save HTTP round-trips, but each URL must increment
+        // its own usage row.
+        requests: args.request.urls.length,
+      });
+    } catch (error) {
+      console.error('Web search usage record error:', error);
+    }
   }
 };

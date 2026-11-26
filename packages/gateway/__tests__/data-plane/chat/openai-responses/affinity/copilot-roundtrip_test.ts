@@ -1,99 +1,173 @@
 import { expect, test } from 'vitest';
 
-import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
-import { buildCopilotUpstreamRecord, buildCustomUpstreamRecord, copilotModels, requestAppWithWarmModels, setupAppTest, sseResponse } from '../../../../test-utils/app.ts';
+import { wrapOpenAIResponsesAffinityEgress } from '../../../../../src/data-plane/chat/openai-responses/affinity/egress.ts';
+import { analyzeOpenAIResponsesAffinity } from '../../../../../src/data-plane/chat/openai-responses/affinity/ingress.ts';
+import { AffinityCodec } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
+import { acceptedAffinityEvaluation, stubChatCandidate } from '../../shared/affinity/helpers.ts';
+import { run } from '@floway-dev/pipeline';
+import { getProviderFetch } from '@floway-dev/platform';
+import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesOutputItemEx, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { withMockedFetch } from '@floway-dev/test-utils';
+import { initProviderRepo, type UpstreamRecord } from '@floway-dev/provider';
+import { copilotPipelines, copilotUpstreamFact, createCopilotService } from '@floway-dev/provider-copilot';
+import { sseResponse, withMockedFetch } from '@floway-dev/test-utils';
 
-const model = 'gpt-test';
+const upstream: UpstreamRecord = {
+  id: 'up-copilot',
+  kind: 'copilot',
+  name: 'Copilot',
+  enabled: true,
+  usageRefreshIntervalMinutes: 0,
+  sortOrder: 0,
+  createdAt: '2026-07-21T00:00:00.000Z',
+  updatedAt: '2026-07-21T00:00:00.000Z',
+  state: {
+    knownModels: null,
+    copilotToken: {
+      token: 'copilot-token',
+      expiresAt: Date.now() + 3_600_000,
+      baseUrl: 'https://api.individual.githubcopilot.com',
+    },
+  },
+  flagOverrides: {},
+  disabledPublicModelIds: [],
+  proxyFallbackList: [],
+  modelPrefix: null,
+  modelsCache: null,
+  hue: 210,
+  config: {
+    githubHost: 'github.com',
+    githubToken: 'ghu_test',
+    user: { id: 1, login: 'tester', name: null, avatar_url: 'https://example.com/avatar.png' },
+  },
+};
 
 const result = (output: OpenAIResponsesOutputItemEx[], status: OpenAIResponsesResultEx['status']): OpenAIResponsesResultEx => ({
   id: 'resp_raw',
   object: 'response',
-  model,
+  model: 'gpt-test',
   output,
   status,
   error: null,
   incomplete_details: null,
 });
 
-test('Copilot item-id and generic affinity trailers compose and unwrap in boundary order', async () => {
-  const { apiKey, githubAccount, repo } = await setupAppTest();
-  await repo.upstreams.deleteAll();
-  await saveUpstreamForTest(repo.upstreams, buildCopilotUpstreamRecord(githubAccount, {
-    id: 'up-copilot-affinity',
-    state: {
-      copilotToken: {
-        token: 'copilot-token',
-        expiresAt: Date.now() + 3_600_000,
-        baseUrl: 'https://api.individual.githubcopilot.com',
-      },
-    },
-  }));
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
-    config: {
-      baseUrl: 'https://other.example.com', apiKey: 'other-key',
-      endpoints: { openaiResponses: {} }, ingressHeadersRules: [],
-      modelsFetch: { enabled: false, authStyle: 'bearer' },
-      models: [{ upstreamModelId: model, endpoints: { openaiResponses: {} } }],
-    },
-    modelPrefix: { prefix: 'other/', addressable: ['prefixed'], listed: ['prefixed'] },
-  }));
+const sseBody = (events: OpenAIResponsesStreamEventEx[]): string =>
+  `${events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`;
 
+const collectEvents = async (
+  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
+): Promise<OpenAIResponsesStreamEventEx[]> => {
+  const events: OpenAIResponsesStreamEventEx[] = [];
+  for await (const frame of frames) {
+    if (frame.type === 'event') events.push(frame.event);
+  }
+  return events;
+};
+
+test('Copilot item-id and generic affinity trailers compose and unwrap in boundary order', async () => {
+  initProviderRepo(() => ({
+    recordUpstreamMetric: async () => {},
+    upstreams: {
+      getById: async () => ({ ...upstream, configVersion: 1 }),
+      saveState: async () => {},
+    },
+  }));
+  const provider = copilotUpstreamFact(upstream);
+  const model = {
+    id: 'gpt-test', upstreamModelId: 'gpt-test', endpoints: { openaiResponses: {} },
+    providerData: { rawModels: [{ id: 'gpt-test', supported_endpoints: ['/responses'] }] },
+  };
+  const candidate = stubChatCandidate({ upstream: provider, model });
+  const otherCandidate = stubChatCandidate({ upstream: { id: 'up-other' }, model });
+  const services = {
+    copilot: createCopilotService(),
+    fetcher: () => getProviderFetch(),
+  };
+  const invoke = async (payload: CanonicalOpenAIResponsesPayload): Promise<OpenAIResponsesStreamEventEx[]> => {
+    const controller = new AbortController();
+    const running = run(copilotPipelines.openaiResponses, {
+      'request.http': { method: 'POST', url: 'https://floway.test/v1/responses', headers: [], body: null },
+      'provider.upstream': provider,
+      'provider.model': candidate.model,
+      'request.openaiResponses': payload,
+    }, { services, signal: controller.signal, waitUntil: () => {} });
+    try {
+      const outcome = (await running.result)['response.openaiResponses'];
+      if (outcome.kind !== 'stream') throw new Error('Expected a Copilot Responses stream');
+      const events: OpenAIResponsesStreamEventEx[] = [];
+      for await (const item of running.read(outcome.stream)) {
+        if (!item.ok) throw item.error.cause;
+        events.push(item.value);
+      }
+      await running.done;
+      return events;
+    } finally {
+      controller.abort();
+    }
+  };
   const rawReasoning: OpenAIResponsesOutputItemEx = {
     type: 'reasoning',
     id: 'rs_raw',
     summary: [],
     encrypted_content: 'opaque reasoning',
   };
-  const requests: { hostname: string; input: CanonicalOpenAIResponsesPayload['input'] }[] = [];
-  const send = async (target: string, input: CanonicalOpenAIResponsesPayload['input']): Promise<string> => {
-    const response = await requestAppWithWarmModels('/v1/responses', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: target, input, stream: true, store: false }),
-    });
-    const body = await response.text();
-    expect(response.status, body).toBe(200);
-    return body;
-  };
+  const completed = result([rawReasoning], 'completed');
+  let openaiResponsesCalls = 0;
+  let replayBody: CanonicalOpenAIResponsesPayload | undefined;
 
-  await withMockedFetch(async request => {
-    const url = new URL(request.url);
-    if (url.pathname === '/models') return Response.json(copilotModels([{ id: model, supported_endpoints: ['/responses'] }]));
-    if (url.hostname === 'update.code.visualstudio.com') return Response.json(['1.110.1']);
-    if (url.pathname !== '/responses' && url.pathname !== '/v1/responses') throw new Error(`Unhandled fetch ${request.url}`);
-    const body = await request.json() as CanonicalOpenAIResponsesPayload;
-    requests.push({ hostname: url.hostname, input: body.input });
-    if (requests.length === 1) {
-      return sseResponse([
-        { data: { type: 'response.created', response: result([], 'in_progress') } },
-        { data: { type: 'response.output_item.added', output_index: 0, item: { type: 'reasoning', id: 'rs_added', summary: [] } } },
-        { data: { type: 'response.output_item.done', output_index: 0, item: rawReasoning } },
-        { data: { type: 'response.completed', response: result([rawReasoning], 'completed') } },
-        { data: '[DONE]' },
-      ]);
-    }
-    return sseResponse([
-      { data: { type: 'response.completed', response: result([], 'completed') } },
-      { data: '[DONE]' },
-    ]);
-  }, async () => {
-    const wire = await send(model, []);
-    const done = wire.split('\n').filter(line => line.startsWith('data: {'))
-      .map(line => JSON.parse(line.slice(6)) as OpenAIResponsesStreamEventEx)
-      .find(event => event.type === 'response.output_item.done');
-    if (done?.item.type !== 'reasoning') throw new Error('Expected public reasoning item');
-    expect(done.item.id).toMatch(/^rs_[0-9a-f]{32}$/);
-    expect(done.item.encrypted_content).not.toBe(rawReasoning.encrypted_content);
+  await withMockedFetch(
+    async request => {
+      const url = new URL(request.url);
+      if (url.pathname !== '/responses') throw new Error(`Unhandled fetch ${request.url}`);
+      openaiResponsesCalls += 1;
+      if (openaiResponsesCalls === 1) {
+        return sseResponse(sseBody([
+          { type: 'response.created', response: result([], 'in_progress') },
+          { type: 'response.output_item.added', output_index: 0, item: { type: 'reasoning', id: 'rs_added', summary: [] } },
+          { type: 'response.output_item.done', output_index: 0, item: rawReasoning },
+          { type: 'response.completed', response: completed },
+        ]));
+      }
+      replayBody = await request.json() as CanonicalOpenAIResponsesPayload;
+      return sseResponse(sseBody([{ type: 'response.completed', response: result([], 'completed') }]));
+    },
+    async () => {
+      const first = await invoke({ model: 'gpt-test', input: [], stream: true, store: false });
+      const frames = async function* () { for (const event of first) yield eventFrame(event); };
 
-    await send(model, [done.item]);
-    await send(`other/${model}`, [done.item]);
-  });
+      const codec = new AffinityCodec('00'.repeat(32));
+      const publicEvents = await collectEvents(wrapOpenAIResponsesAffinityEgress(frames(), {
+        codec,
+        affinity: {
+          upstreamId: provider.id,
+          modelId: candidate.model.id,
+          opaqueBlobCompatibilityIdentity: { upstreamId: provider.id, key: candidate.model.id },
+        },
+      }));
+      const done = publicEvents.find(event => event.type === 'response.output_item.done');
+      if (done?.type !== 'response.output_item.done') throw new Error('expected public done item');
+      const publicItem = done.item;
+      expect(publicItem.id).toMatch(/^rs_[0-9a-f]{32}$/);
+      if (publicItem.type !== 'reasoning') throw new Error('expected public reasoning item');
+      expect(publicItem.encrypted_content).not.toBe('opaque reasoning');
 
-  expect(requests).toEqual([
-    { hostname: 'api.individual.githubcopilot.com', input: [] },
-    { hostname: 'api.individual.githubcopilot.com', input: [rawReasoning] },
-    { hostname: 'other.example.com', input: [] },
-  ]);
+      const payload: CanonicalOpenAIResponsesPayload = {
+        model: 'gpt-test',
+        input: [publicItem],
+        stream: true,
+        store: false,
+      };
+      const prepared = await analyzeOpenAIResponsesAffinity(payload, codec);
+      const exact = acceptedAffinityEvaluation(prepared, candidate).materialize();
+      const incompatible = acceptedAffinityEvaluation(prepared, otherCandidate).materialize();
+      expect(exact.input[0]).toMatchObject({ type: 'reasoning', id: publicItem.id });
+      expect(incompatible.input).toEqual([]);
+
+      await invoke(exact);
+    },
+  );
+
+  expect(openaiResponsesCalls).toBe(2);
+  expect(replayBody?.input[0]).toEqual(rawReasoning);
 });

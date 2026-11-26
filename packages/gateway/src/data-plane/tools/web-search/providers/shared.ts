@@ -1,60 +1,78 @@
-import { isNativeFetchTransportError, isUpstreamTransportError } from '../../../../dial/transport-error.ts';
 import { isJsonObject } from '../../../../shared/json-helpers.ts';
 import { sleep } from '../../../../shared/sleep.ts';
 import type { WebSearchProviderErrorCode, WebSearchProviderResult } from '../types.ts';
+import { isCausedBy, UpstreamTransportError, type ProviderFetchResult } from '@floway-dev/http';
 import type { Result } from '@floway-dev/pipeline';
-import { isAbortError } from '@floway-dev/provider';
+import { getProviderFetch } from '@floway-dev/platform';
+import { discardUpstreamResponse } from '@floway-dev/provider';
 
 const MAX_WEB_SEARCH_QUERY_LENGTH = 1000;
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000] as const;
 const RETRYABLE_HTTP_STATUS: ReadonlySet<number> = new Set([429, 500, 502, 503, 504]);
 
-export const readWebSearchIo = async <T>(pending: Promise<T>, signal?: AbortSignal): Promise<Result<T, unknown>> => {
-  try {
-    return { ok: true, value: await pending };
-  } catch (error) {
-    if ((signal?.aborted && error === signal.reason) || isAbortError(error) || isUpstreamTransportError(error) || isNativeFetchTransportError(error)) {
-      return { ok: false, error };
-    }
-    throw error;
-  }
-};
+export type WebSearchFetcher = (url: string, init: RequestInit) => Promise<ProviderFetchResult>;
 
-export const webSearchUnavailable = (error: unknown) => ({
-  type: 'error' as const,
-  errorCode: 'unavailable' as const,
-  message: error instanceof Error ? error.message : String(error),
-});
+export const webSearchFetcher = (fetcher?: typeof fetch): WebSearchFetcher =>
+  fetcher === undefined ? getProviderFetch() : async (url, init) => ({ response: await fetcher(url, init) });
 
-export const fetchWithRetry = async (
-  doFetch: () => Promise<Response>,
-  signal?: AbortSignal,
-): Promise<Result<Response, unknown>> => {
+export const fetchWebSearch = async (
+  fetcher: WebSearchFetcher,
+  url: string,
+  init: RequestInit,
+  retry = false,
+): Promise<Result<ProviderFetchResult, UpstreamTransportError>> => {
   let attempt = 0;
   while (true) {
-    const fetched = await readWebSearchIo(doFetch(), signal);
-    if (!fetched.ok || !RETRYABLE_HTTP_STATUS.has(fetched.value.status) || attempt >= RETRY_DELAYS_MS.length) return fetched;
-    const body = fetched.value.body;
-    if (body !== null) {
-      const discarded = await readWebSearchIo(body.cancel(), signal);
-      if (!discarded.ok) return discarded;
+    let fetched: ProviderFetchResult;
+    try {
+      fetched = await fetcher(url, init);
+    } catch (error) {
+      if (isCausedBy(error, init.signal?.reason) || !(error instanceof UpstreamTransportError)) throw error;
+      return { ok: false, error };
     }
-    const waited = await readWebSearchIo(sleep(RETRY_DELAYS_MS[attempt], signal), signal);
-    if (!waited.ok) return waited;
+    const { response } = fetched;
+    if (!retry || !RETRYABLE_HTTP_STATUS.has(response.status) || attempt >= RETRY_DELAYS_MS.length) {
+      return { ok: true, value: fetched };
+    }
+    const discarded = await readWebSearchBody(fetched, init.signal ?? undefined, discardUpstreamResponse);
+    if (!discarded.ok) return discarded;
+    await sleep(RETRY_DELAYS_MS[attempt], init.signal ?? undefined);
     attempt += 1;
   }
 };
 
-export const readWebSearchJson = async (response: Response, signal?: AbortSignal): Promise<Result<unknown, unknown>> => {
-  const text = await readWebSearchIo(response.text(), signal);
-  if (!text.ok) return text;
+const readWebSearchBody = async <Value>(
+  fetched: ProviderFetchResult,
+  signal: AbortSignal | undefined,
+  read: (response: Response) => Promise<Value>,
+): Promise<Result<Value, UpstreamTransportError>> => {
   try {
-    return { ok: true, value: JSON.parse(text.value) };
+    return { ok: true, value: await read(fetched.response) };
+  } catch (cause) {
+    if (isCausedBy(cause, signal?.reason)) throw cause;
+    if (cause instanceof UpstreamTransportError) return { ok: false, error: cause };
+    const failure = fetched.identifyBodyTransportFailure?.(cause);
+    if (failure === undefined) throw cause;
+    return { ok: false, error: failure };
+  }
+};
+
+export const readWebSearchJson = async (fetched: ProviderFetchResult, signal?: AbortSignal): Promise<Result<unknown, UpstreamTransportError | SyntaxError>> => {
+  const body = await readWebSearchBody(fetched, signal, response => response.text());
+  return body.ok ? parseWebSearchJson(body.value) : body;
+};
+
+const parseWebSearchJson = (text: string): Result<unknown, SyntaxError> => {
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown };
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     return { ok: false, error };
   }
 };
+
+export const readWebSearchDiagnostic = (fetched: ProviderFetchResult, signal?: AbortSignal): Promise<Result<string | undefined, UpstreamTransportError>> =>
+  readWebSearchBody(fetched, signal, extractWebSearchProviderErrorMessage);
 
 export const httpStatusToErrorCode = (status: number): WebSearchProviderErrorCode => {
   if (status === 429) return 'too_many_requests';
@@ -101,10 +119,11 @@ export const toWebSearchTextBlocks = (content: unknown): Array<{ type: 'text'; t
 // Content-Length.
 const MAX_PROVIDER_ERROR_BODY_BYTES = 8 * 1024;
 
-const readBodyCapped = async (response: Response, maxBytes: number, signal?: AbortSignal): Promise<Result<string, unknown>> => {
+const readBodyCapped = async (response: Response, maxBytes: number): Promise<string> => {
+  // Some Response shims (test doubles, oddball runtimes) leave `body`
+  // null even when `text()` works; fall back to a post-read slice.
   if (response.body === null) {
-    const text = await readWebSearchIo(response.text(), signal);
-    return text.ok ? { ok: true, value: text.value.slice(0, maxBytes) } : text;
+    return (await response.text()).slice(0, maxBytes);
   }
 
   const reader = response.body.getReader();
@@ -112,9 +131,7 @@ const readBodyCapped = async (response: Response, maxBytes: number, signal?: Abo
   let totalBytes = 0;
   try {
     while (totalBytes < maxBytes) {
-      const read = await readWebSearchIo(reader.read(), signal);
-      if (!read.ok) return read;
-      const { value, done } = read.value;
+      const { value, done } = await reader.read();
       if (done) break;
       if (value === undefined) continue;
       const remaining = maxBytes - totalBytes;
@@ -126,15 +143,12 @@ const readBodyCapped = async (response: Response, maxBytes: number, signal?: Abo
         totalBytes = maxBytes;
       }
     }
+    if (totalBytes === maxBytes) await reader.cancel();
   } finally {
     reader.releaseLock();
   }
 
-  if (totalBytes === maxBytes) {
-    const discarded = await readWebSearchIo(response.body.cancel(), signal);
-    if (!discarded.ok) return discarded;
-  }
-  return { ok: true, value: new TextDecoder().decode(concatChunks(chunks, totalBytes)) };
+  return new TextDecoder().decode(concatChunks(chunks, totalBytes));
 };
 
 const concatChunks = (chunks: Uint8Array[], totalBytes: number): Uint8Array => {
@@ -147,33 +161,43 @@ const concatChunks = (chunks: Uint8Array[], totalBytes: number): Uint8Array => {
   return out;
 };
 
-export const extractWebSearchProviderErrorMessage = async (
-  response: Response,
-  signal?: AbortSignal,
-): Promise<Result<string | undefined, unknown>> => {
-  const body = await readBodyCapped(response, MAX_PROVIDER_ERROR_BODY_BYTES, signal);
-  if (!body.ok) return body;
-  const text = body.value;
-  if (text.length === 0) return { ok: true, value: undefined };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return { ok: true, value: text };
+const extractWebSearchProviderErrorMessage = async (response: Response): Promise<string | undefined> => {
+  const text = await readBodyCapped(response, MAX_PROVIDER_ERROR_BODY_BYTES);
+  if (text.length === 0) {
+    return undefined;
   }
-  if (!isJsonObject(parsed)) return { ok: true, value: text };
 
-  // Microsoft Web IQ reports userMessage and technicalDetails on error.
-  // https://api.microsoft.ai/v3/search/web
-  for (const candidate of [
-    parsed.detail,
-    isJsonObject(parsed.error) ? parsed.error.message : parsed.error,
-    parsed.message,
-    parsed.userMessage,
-    parsed.technicalDetails,
-  ]) {
-    if (typeof candidate === 'string') return { ok: true, value: candidate };
+  const decoded = parseWebSearchJson(text);
+  if (!decoded.ok) return text;
+  const parsed = decoded.value;
+  if (!isJsonObject(parsed)) {
+    return text;
   }
-  return { ok: true, value: text };
+
+  if (typeof parsed.detail === 'string') {
+    return parsed.detail;
+  }
+  if (typeof parsed.error === 'string') {
+    return parsed.error;
+  }
+  if (isJsonObject(parsed.error) && typeof parsed.error.message === 'string') {
+    return parsed.error.message;
+  }
+  if (typeof parsed.message === 'string') {
+    return parsed.message;
+  }
+  // Microsoft Web IQ writes the human-readable half of its envelope to `userMessage`
+  // and the diagnostic half to `technicalDetails`, alongside `errorCode`,
+  // `errorCategory`, `requestId`, and `traceId`. Without this rung the whole
+  // envelope reaches the operator as raw JSON. Observed on
+  // POST https://api.microsoft.ai/v3/search/web with an invalid key:
+  // {"errorCode":"AuthInvalidApiKey","errorCategory":"UserError",
+  //  "userMessage":"Invalid API key provided.","technicalDetails":"Invalid API key",…}
+  if (typeof parsed.userMessage === 'string') {
+    return parsed.userMessage;
+  }
+  if (typeof parsed.technicalDetails === 'string') {
+    return parsed.technicalDetails;
+  }
+  return text;
 };

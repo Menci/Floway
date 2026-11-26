@@ -1,147 +1,119 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
-import { gatewayFactSpace, type ServeCandidate } from '../../../src/data-plane/pipeline/facts.ts';
+import { compose, defineStage, type Candidate } from '../../../src/data-plane/pipeline/facts.ts';
 import { failover } from '../../../src/data-plane/pipeline/failover.ts';
-import { providerSupportsOperation } from '../../../src/data-plane/pipeline/provider-pipelines.ts';
-import { responseHead } from '../../../src/data-plane/pipeline/response.ts';
-import { getHeader, type HttpStreamError } from '@floway-dev/http';
-import { move, run, type Result } from '@floway-dev/pipeline';
+import { createGatewayServices } from '../../../src/data-plane/pipeline/services.ts';
+import { initRepo } from '../../../src/repo/index.ts';
+import { generateServerSecret } from '../../../src/shared/server-secret.ts';
+import { InMemoryRepo } from '../../repo/memory.ts';
+import { run } from '@floway-dev/pipeline';
+import { toProviderModelFact } from '@floway-dev/provider';
+import { stubProviderModel } from '@floway-dev/test-utils';
 
-const { compose, defineStage } = gatewayFactSpace<{}>();
-const responseKey = 'response.openaiEmbeddings';
-
-const candidate = (id: string): ServeCandidate => ({
+const candidate = (id: string): Candidate => ({
   upstream: { id, kind: 'custom', name: id, config: {} },
-  model: {
-    id: 'public-model',
-    kind: 'embedding',
-    upstreamModelId: 'target-model',
-    limits: {},
-    endpoints: { openaiEmbeddings: {} },
-    opaqueBlobCompatibilityScope: { bindToUpstream: false },
-    enabledFlags: [],
-  },
+  model: toProviderModelFact(stubProviderModel()),
 });
 
-const entryFacts = (ids: readonly string[]) => ({
-  'serve.model': 'public-model',
-  'serve.candidates': move({ candidates: ids.map(candidate), sawModel: true, failedUpstreams: [] }),
-});
-
-const choose = failover(responseKey, () => {
-  throw new Error('Expected at least one test candidate');
-}, () => true);
-
-test('failover retains the earliest retry response across later transport failures', async () => {
-  const calls: string[] = [];
+test('failover aborts the losing child before retry and discards both its held handles', async () => {
+  initRepo(new InMemoryRepo());
+  const services = await createGatewayServices('TEST', { id: 'key', serverSecret: generateServerSecret(), openaiResponsesRetentionSeconds: 0 });
+  const abort = Promise.withResolvers<void>();
+  const drained = Promise.withResolvers<void>();
+  const settled = Promise.withResolvers<void>();
   const ending = defineStage({
-    name: 'test.return-failure',
-    request: { needs: ['serve.candidate'] },
-    return: { provides: ['response.http', responseKey] },
-    async execute(facts) {
-      const { id } = facts['serve.candidate'].upstream;
-      calls.push(id);
-      const http = id === 'transport' ? null : { ...responseHead(429), headers: [['retry-after', id]] as [string, string][] };
-      return {
-        'response.http': move(http),
-        [responseKey]: move({ kind: 'error', source: 'upstream', error: { id } }),
-      };
-    },
-  });
-  const pipeline = compose('test.failure-selection', {
-    entry: ['serve.model', 'serve.candidates'], exit: ['response.http', responseKey], stages: [choose], ending,
-  });
-
-  const handle = run(pipeline, entryFacts(['20', '1', '10', 'transport']), { services: {} });
-  const answer = await handle.result;
-  expect(calls).toEqual(['20', '1', '10', 'transport']);
-  expect(answer[responseKey]).toEqual({ kind: 'error', source: 'upstream', error: { id: '1' } });
-  expect(getHeader(answer['response.http']!.headers, 'retry-after')).toBe('1');
-  await handle.done;
-});
-
-test('failover aborts the losing child, awaits its native completion, and stops after success', async () => {
-  const calls: string[] = [];
-  const aborted = Promise.withResolvers<void>();
-  const allowNativeDone = Promise.withResolvers<void>();
-  let drained = false;
-  const ending = defineStage({
-    name: 'test.return-live-failure',
-    request: { needs: ['serve.candidate'] },
-    return: { provides: ['response.http', responseKey] },
+    name: 'embeddings-fixture',
+    request: { needs: ['provider.upstream'] },
+    return: { provides: ['response.http', 'response.openaiEmbeddings', 'response.usage?'] },
     async execute(facts, scope) {
-      const { id } = facts['serve.candidate'].upstream;
-      calls.push(id);
-      if (id === 'winner') return {
-        'response.http': move(responseHead(200)),
-        [responseKey]: move({ kind: 'result', result: { id } }),
-      };
-      const body = scope.createStream(async function* ({ signal }): AsyncIterable<Result<Uint8Array, HttpStreamError>> {
-        expect(signal.aborted).toBe(true);
-        aborted.resolve();
-        yield { ok: false, error: { kind: 'abort', cause: signal.reason } };
-        await allowNativeDone.promise;
-        drained = true;
-      });
+      if (facts['provider.upstream'].id === 'first') {
+        scope.signal.addEventListener('abort', () => abort.resolve(), { once: true });
+        const body = scope.createStream<Uint8Array, never>(async function* () {
+          yield { ok: true, value: new Uint8Array([1]) };
+          await abort.promise;
+          drained.resolve();
+        });
+        const usage = scope.createDeferred(async () => {
+          await abort.promise;
+          settled.resolve();
+          return { kind: 'upstream-error' as const };
+        });
+        return {
+          'response.http': { status: 400, statusText: '', headers: [], body },
+          'response.openaiEmbeddings': { kind: 'error', source: 'upstream', error: { message: 'first failed' } },
+          'response.usage': usage,
+        };
+      }
+      await abort.promise;
       return {
-        'response.http': move({ ...responseHead(400), body }),
-        [responseKey]: move({ kind: 'error', source: 'upstream', error: { id } }),
+        'response.http': { status: 200, statusText: '', headers: [], body: null },
+        'response.openaiEmbeddings': { kind: 'result', result: { data: [] } },
       };
     },
   });
-  const pipeline = compose('test.live-failure-selection', {
-    entry: ['serve.model', 'serve.candidates'], exit: ['response.http', responseKey], stages: [choose], ending,
+  const pipeline = compose('embeddings-failover-fixture', {
+    entry: ['request.candidates'],
+    exit: ['response.http', 'response.openaiEmbeddings', 'response.candidate', 'response.usage?'],
+    stages: [failover('openaiEmbeddings')],
+    ending,
   });
-
-  const handle = run(pipeline, entryFacts(['loser', 'winner', 'unused']), { services: {} });
-  let returned = false;
-  const answer = handle.result.then(value => { returned = true; return value; });
-  try {
-    await Promise.race([
-      aborted.promise,
-      answer.then(() => { throw new Error('Failover answered before aborting the losing child'); }),
-    ]);
-    expect(returned).toBe(false);
-    expect(calls).toEqual(['loser', 'winner']);
-  } finally {
-    allowNativeDone.resolve();
-  }
-  expect((await answer)[responseKey]).toEqual({ kind: 'result', result: { id: 'winner' } });
-  await handle.done;
-  expect(drained).toBe(true);
+  const running = run(pipeline, { 'request.candidates': [candidate('first'), candidate('second')] }, {
+    services,
+    signal: new AbortController().signal,
+    waitUntil() {},
+  });
+  const answer = await running.result;
+  expect(answer['response.candidate'].upstreamId).toBe('second');
+  await Promise.all([running.done, drained.promise, settled.promise]);
 });
 
-test('failover skips providers without a handle for the discovered operation', async () => {
-  const calls: string[] = [];
-  const wrongKind = candidate('wrong-kind');
-  const unsupported: ServeCandidate = { ...wrongKind, upstream: { ...wrongKind.upstream, kind: 'claude-code' } };
+test.each([
+  { name: 'last response when no candidate specifies a retry time', retryAfter: [null, null, null], elapsed: [0, 0, 0], zone: 'UTC', offset: 0, selected: 'third' },
+  { name: 'earlier absolute retry when candidates respond at different times', retryAfter: ['60', '55', null], elapsed: [0, 10, 10], zone: 'UTC', offset: 0, selected: 'first' },
+  { name: 'legacy HTTP date interpreted in UTC in a non-UTC runtime', retryAfter: ['Thu Jul 23 12:00:30 2026', '45', null], elapsed: [0, 0, 0], zone: 'America/Los_Angeles', offset: 420, selected: 'first' },
+])('failover selects the $name', async ({ retryAfter, elapsed, zone, offset, selected }) => {
+  initRepo(new InMemoryRepo());
+  const services = await createGatewayServices('TEST', { id: 'key', serverSecret: generateServerSecret(), openaiResponsesRetentionSeconds: 0 });
+  const ids = ['first', 'second', 'third'];
+  const attempts: string[] = [];
+  const startedAt = Date.UTC(2026, 6, 23, 12);
+  let arrivedAt = startedAt;
   const ending = defineStage({
-    name: 'test.return-supported-result',
-    request: { needs: ['serve.candidate'] },
-    return: { provides: ['response.http', responseKey] },
+    name: 'embeddings-retry-after-fixture',
+    request: { needs: ['provider.upstream'] },
+    return: { provides: ['response.http', 'response.openaiEmbeddings'] },
     async execute(facts) {
-      const { id } = facts['serve.candidate'].upstream;
-      calls.push(id);
+      const { id } = facts['provider.upstream'];
+      attempts.push(id);
+      const index = ids.indexOf(id);
+      arrivedAt = startedAt + elapsed[index]! * 1_000;
+      const retry = retryAfter[index]!;
       return {
-        'response.http': move(responseHead(200)),
-        [responseKey]: move({ kind: 'result', result: { id } }),
+        'response.http': { status: 429, statusText: '', headers: retry === null ? [] : [['retry-after', retry]], body: null },
+        'response.openaiEmbeddings': { kind: 'error', source: 'upstream', error: { id } },
       };
     },
   });
-  const select = failover(responseKey, () => { throw new Error('Expected the supported candidate'); },
-    item => providerSupportsOperation(item.upstream.kind, 'openaiEmbeddings'));
-  const pipeline = compose('test.operation-selection', {
-    entry: ['serve.model', 'serve.candidates'], exit: ['response.http', responseKey], stages: [select], ending,
+  const pipeline = compose('embeddings-retry-after', {
+    entry: ['request.candidates'],
+    exit: ['response.http', 'response.openaiEmbeddings', 'response.candidate'],
+    stages: [failover('openaiEmbeddings')],
+    ending,
   });
-  const handle = run(pipeline, {
-    'serve.model': 'public-model',
-    'serve.candidates': move({
-      candidates: [unsupported, candidate('supported')],
-      sawModel: true,
-      failedUpstreams: [],
-    }),
-  }, { services: {} });
-  expect((await handle.result)[responseKey]).toEqual({ kind: 'result', result: { id: 'supported' } });
-  expect(calls).toEqual(['supported']);
-  await handle.done;
+  vi.stubEnv('TZ', zone);
+  const now = vi.spyOn(Date, 'now').mockImplementation(() => arrivedAt);
+  const controller = new AbortController();
+  try {
+    expect(new Date(startedAt).getTimezoneOffset()).toBe(offset);
+    const running = run(pipeline, { 'request.candidates': ids.map(candidate) }, { services, signal: controller.signal, waitUntil() {} });
+    const answer = await running.result;
+    controller.abort();
+    await running.done;
+    expect(attempts).toEqual(ids);
+    expect(answer['response.candidate'].upstreamId).toBe(selected);
+    expect(answer['response.openaiEmbeddings']).toEqual({ kind: 'error', source: 'upstream', error: { id: selected } });
+  } finally {
+    now.mockRestore();
+    vi.unstubAllEnvs();
+  }
 });

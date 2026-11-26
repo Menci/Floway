@@ -1,500 +1,418 @@
-import { getGlobalHookPostLog, LogLevel, setGlobalHookPostLog, setGlobalLogLevel } from '@guiiai/logg';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import { factSpace, isDeferred, move, run, transform } from '../src/index.ts';
-import type { Deferred, RunEvent } from '../src/index.ts';
+import { aborted, host } from './run-fixture.ts';
+import { factSpace, run } from '../src/index.ts';
+import type { Deferred, ManagedStream } from '../src/index.ts';
 
-interface Space {
-  readonly 'request.mode': string;
-  readonly 'request.data': { readonly number: number };
-  readonly 'request.optional': string;
-  readonly 'response.value': string;
-  readonly 'response.left': string;
-  readonly 'response.right': string;
-  readonly 'response.deferred': Deferred<string>;
-  readonly 'response.data': { readonly number: number };
-}
+type Body = ManagedStream<string, string>;
 
-const { compose, defineStage } = factSpace<Space>();
-const untouched = { needs: [], provides: [], consumes: [] } as const;
-const valueResponse = { ...untouched, needs: ['response.value'] } as const;
-const modeRequest = { ...untouched, needs: ['request.mode'] } as const;
-const scalar = defineStage({
-  name: 'scalar',
-  request: { needs: [] },
-  return: { provides: ['response.value'] },
-  execute: async () => ({ 'response.value': 'scalar' }),
-});
+const none = { needs: [], provides: [], consumes: [] } as const;
+const response = { needs: ['response.body'], provides: ['response.body'], consumes: [] } as const;
 
-describe('stage handoffs', () => {
-  it('passes full records and keeps fact value references', async () => {
-    const data = move({ number: 2 });
-    const seen: RunEvent[] = [];
-    const stage = defineStage({
-      name: 'transform',
+describe('kernel acceptance', () => {
+  it.each([
+    ['failover discards the losing candidate and retries its suffix', 400],
+    ['Claude Code retries a 401 and discards the first call', 401],
+  ])('%s', async (_title, status) => {
+    const { defineStage, compose } = factSpace<{
+      'request.attempt': number;
+      'response.status': number;
+      'response.body': Body;
+      'response.usage': Deferred<number>;
+    }>();
+    const trace: string[] = [];
+    const retry = defineStage({
+      name: 'retry',
       through: {
-        request: { ...untouched, needs: ['request.data', 'request.optional?'], provides: ['request.mode'] },
-        response: { ...valueResponse, provides: ['response.value'] },
-      },
-      execute: transform(() => {
-        let number = 0;
-        return {
-          request: facts => {
-            number = facts['request.data'].number;
-            return { ...facts, 'request.mode': 'changed' };
-          },
-          response: facts => ({ ...facts, 'response.value': `${facts['response.value']}:${number}` }),
-        };
-      }),
-    });
-    const ending = defineStage({
-      name: 'mode',
-      request: { needs: ['request.mode'] },
-      return: { provides: ['response.value'] },
-      execute: async facts => ({ 'response.value': facts['request.mode'] }),
-    });
-    const pipeline = compose('handoff', {
-      entry: ['request.data', 'request.optional?'], exit: ['response.value'], stages: [stage], ending,
-    });
-    const facts = { 'request.data': data, 'request.open': true };
-    const request = run(pipeline, facts, { services: {}, events: event => { seen.push(event); } });
-    await expect(request.result).resolves.toEqual({ 'response.value': 'changed:2' });
-    await request.done;
-    const [first, second] = seen.filter(event => event.type === 'stage.entered');
-    expect(first.facts).toBe(facts);
-    expect(second.facts['request.data']).toBe(data);
-    expect(second.facts['request.open']).toBe(true);
-    expect(Object.hasOwn(second.facts, 'request.optional')).toBe(false);
-    expect(second.parentStageId).toBe(first.stageId);
-  });
-
-  it('panics on an unmoved fact at entry, a child handoff, or return', async () => {
-    const ending = defineStage({
-      name: 'needs-data',
-      request: { needs: ['request.data'] },
-      return: { provides: ['response.value'] },
-      execute: async () => ({ 'response.value': 'ok' }),
-    });
-    const direct = compose('direct', {
-      entry: ['request.data'], exit: ['response.value'], stages: [], ending,
-    });
-    const rejected = run(direct, { 'request.data': { number: 1 } }, { services: {} });
-    await expect(rejected.result).rejects.toThrow('"request.data" without move()');
-    await expect(rejected.done).rejects.toThrow('"request.data" without move()');
-
-    const adds = defineStage({
-      name: 'unmoved',
-      through: { request: { ...untouched, provides: ['request.data'] }, response: valueResponse },
-      execute: async (facts, scope) => await scope.next({ ...facts, 'request.data': { number: 2 } }),
-    });
-    const pipeline = compose('with-child', {
-      entry: [], exit: ['response.value'], stages: [adds], ending,
-    });
-    await expect(run(pipeline, {}, { services: {} }).done).rejects.toThrow('"request.data" without move()');
-
-    const invalidAnswer = compose('unmoved-answer', {
-      entry: [], exit: ['response.data'], stages: [],
-      ending: defineStage({
-        name: 'unmoved-response',
-        request: { needs: [] },
-        return: { provides: ['response.data'] },
-        execute: async () => ({ 'response.data': { number: 2 } }),
-      }),
-    });
-    await expect(run(invalidAnswer, {}, { services: {} }).done).rejects.toThrow('"response.data" without move()');
-  });
-
-  it('panics on missing needs, unwritten provides, and remaining consumes', async () => {
-    const matching = defineStage({
-      name: 'needs-mode',
-      request: { needs: ['request.mode'] },
-      return: { provides: ['response.value'] },
-      execute: async () => ({ 'response.value': 'ok' }),
-    });
-    const direct = compose('matching', {
-      entry: ['request.mode'], exit: ['response.value'], stages: [], ending: matching,
-    });
-    await expect(run(direct, {} as { 'request.mode': string }, { services: {} }).done)
-      .rejects.toThrow('missing "request.mode"');
-
-    const adds = defineStage({
-      name: 'unwritten',
-      through: { request: { ...untouched, provides: ['request.mode'] }, response: valueResponse },
-      execute: async (_facts, scope) => await scope.next({} as { 'request.mode': string }),
-    });
-    const notWritten = compose('missing-write', { entry: [], exit: ['response.value'], stages: [adds], ending: matching });
-    await expect(run(notWritten, {}, { services: {} }).done).rejects.toThrow('missing "request.mode"');
-
-    const consumes = defineStage({
-      name: 'consumes-mode',
-      through: { request: { ...modeRequest, consumes: ['request.mode'] }, response: valueResponse },
-      execute: async (facts, scope) => await scope.next(facts as unknown as { 'request.mode'?: never }),
-    });
-    const notConsumed = compose('unconsumed', {
-      entry: ['request.mode'], exit: ['response.value'], stages: [consumes], ending: scalar,
-    });
-    await expect(run(notConsumed, { 'request.mode': 'live' }, { services: {} }).done).rejects.toThrow('must consume "request.mode"');
-  });
-
-  it('keeps the unique child value and checks only key provenance across several children', async () => {
-    const ending = defineStage({
-      name: 'choice',
-      request: { needs: ['request.mode'] },
-      return: { provides: ['response.value', 'response.left?', 'response.right?'] },
-      execute: async facts => facts['request.mode'] === 'left'
-        ? { 'response.value': 'L', 'response.left': 'left' }
-        : { 'response.value': 'R', 'response.right': 'right' },
-    });
-    const make = (name: string, branch: number) => defineStage({
-      name,
-      through: {
-        request: { ...modeRequest, provides: ['request.mode'] },
-        response: { ...untouched, needs: ['response.value', 'response.left?', 'response.right?'] },
+        request: { ...none, provides: ['request.attempt'] },
+        response: { ...none, needs: ['response.status', 'response.body', 'response.usage'] },
       },
       execute: async (facts, scope) => {
-        const left = await scope.next({ ...facts, 'request.mode': 'left' });
-        if (branch === 0) return { ...left, 'response.value': 'changed' };
-        const right = await scope.next({ ...facts, 'request.mode': 'right' });
-        return {
-          ...left,
-          ...right,
-          'response.value': 'changed',
-          ...(branch === 2 && { 'response.foreign': 'foreign' }),
-        };
-      },
-    });
-    const pipeline = (branch: number) => compose('joins', {
-      entry: ['request.mode'],
-      exit: ['response.value', 'response.left?', 'response.right?'],
-      stages: [make('combine', branch)],
-      ending,
-    });
-    const facts = { 'request.mode': 'host' };
-    await expect(run(pipeline(0), facts, { services: {} }).done).rejects.toThrow('changed undeclared');
-    const success = run(pipeline(1), facts, { services: {} });
-    await expect(success.result).resolves.toEqual({
-      'response.value': 'changed', 'response.left': 'left', 'response.right': 'right',
-    });
-    await success.done;
-    await expect(run(pipeline(2), facts, { services: {} }).done).rejects.toThrow('outside its declarations and child answers');
-  });
-
-  it('uses the independent return declaration only without a continuation', async () => {
-    const stage = defineStage({
-      name: 'in-place',
-      through: { request: modeRequest, response: valueResponse },
-      return: { provides: ['response.value'] },
-      execute: async (facts, scope) => facts['request.mode'] === 'skip'
-        ? { 'response.value': 'in-place' }
-        : await scope.next(facts),
-    });
-    const pipeline = compose('mixed', {
-      entry: ['request.mode'], exit: ['response.value'], stages: [stage], ending: scalar,
-    });
-    const local = run(pipeline, { 'request.mode': 'skip' }, { services: {} });
-    const child = run(pipeline, { 'request.mode': 'continue' }, { services: {} });
-    await expect(local.result).resolves.toEqual({ 'response.value': 'in-place' });
-    await expect(child.result).resolves.toEqual({ 'response.value': 'scalar' });
-    await Promise.all([local.done, child.done]);
-  });
-});
-
-describe('child calls', () => {
-  it('shares the run’s fixed service instances with independent calls', async () => {
-    const original = { value: 'original' };
-    const services = { store: original };
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const { compose, defineStage } = factSpace<Space, typeof services>();
-    const child = compose('services-child', {
-      entry: [], exit: ['response.value'], stages: [],
-      ending: defineStage({
-        name: 'services-child',
-        request: { needs: [] },
-        return: { provides: ['response.value'] },
-        execute: async (_facts, scope) => {
-          expect(scope.services.store).toBe(original);
-          return { 'response.value': scope.services.store.value };
-        },
-      }),
-    });
-    const parent = compose('services-parent', {
-      entry: [], exit: ['response.value'], stages: [],
-      ending: defineStage({
-        name: 'services-parent',
-        request: { needs: [] },
-        return: { provides: ['response.value'] },
-        execute: async (facts, scope) => {
-          entered.resolve();
-          await release.promise;
-          expect(Object.isFrozen(scope.services)).toBe(true);
-          return await scope.run(child, facts);
-        },
-      }),
-    });
-    const request = run(parent, {}, { services });
-    await entered.promise;
-    services.store = { value: 'replacement' };
-    release.resolve();
-    await expect(request.result).resolves.toEqual({ 'response.value': 'original' });
-    await request.done;
-  });
-
-  it('uses separate identities and detaches the signal of a completed child', async () => {
-    const signals: AbortSignal[] = [];
-    const shared = { 'response.value': 'same' };
-    const ending = defineStage({
-      name: 'shared',
-      request: { needs: [] },
-      return: { provides: ['response.value'] },
-      execute: async (_facts, scope) => {
-        signals.push(scope.signal);
-        return shared;
-      },
-    });
-    const host = new AbortController();
-    const stage = defineStage({
-      name: 'fork',
-      through: { request: untouched, response: valueResponse },
-      execute: async (facts, scope) => {
-        const first = scope.next(facts);
-        const second = scope.next(facts);
-        expect(first).not.toBe(second);
-        const back = await first;
-        expect(await second).toBe(back);
+        const first = scope.next({ ...facts, 'request.attempt': 1 });
+        const losing = await first;
+        if (losing['response.status'] !== status || scope.signal.aborted) return losing;
         scope.abort(first);
-        host.abort('host stopped');
-        expect(signals.map(signal => signal.aborted)).toEqual([false, false]);
-        expect(scope.signal.reason).toBe('host stopped');
-        return back;
+        scope.discard(losing['response.body']);
+        scope.discard(losing['response.usage']);
+        return await scope.next({ ...facts, 'request.attempt': 2 });
       },
     });
-    const pipeline = compose('forks', { entry: [], exit: ['response.value'], stages: [stage], ending });
-    const request = run(pipeline, {}, { services: {}, signal: host.signal });
-    await expect(request.result).resolves.toBe(shared);
-    await request.done;
+    const attempt = defineStage({
+      name: 'attempt',
+      request: { needs: ['request.attempt'] },
+      return: { provides: ['response.status', 'response.body', 'response.usage'] },
+      execute: async ({ 'request.attempt': number }, scope) => {
+        trace.push(`attempt:${number}`);
+        return {
+          'response.status': number === 1 ? status : 200,
+          'response.body': scope.createStream<string, string>(async function* ({ signal }) {
+            if (number === 1) {
+              await aborted(signal);
+              trace.push('losing stream aborted and drained');
+              yield { ok: false, error: 'abort' };
+              return;
+            }
+            yield { ok: true, value: 'winner' };
+          }),
+          'response.usage': scope.createDeferred(async ({ signal }) => {
+            if (number === 1) {
+              await aborted(signal);
+              trace.push('losing deferred aborted and settled');
+            }
+            return number;
+          }),
+        };
+      },
+    });
+    const pipeline = compose('retry', {
+      entry: [], exit: ['response.status', 'response.body', 'response.usage'], stages: [retry], ending: attempt,
+    });
+    const recording = host({});
+    const running = run(pipeline, {}, recording.options);
+    const answer = await running.result;
+    expect(answer['response.status']).toBe(200);
+    expect(await Array.fromAsync(running.read(answer['response.body']))).toEqual([{ ok: true, value: 'winner' }]);
+    expect(await running.read(answer['response.usage'])).toBe(2);
+    await running.done;
+    await recording.rootLeft;
+    expect(trace.filter(step => step.startsWith('attempt'))).toEqual(['attempt:1', 'attempt:2']);
+    expect(trace).toContain('losing stream aborted and drained');
+    expect(trace).toContain('losing deferred aborted and settled');
   });
 
-  it.each(['foreign', 'ambiguous'] as const)('panics on a %s abort key', async mode => {
-    const shared = { 'response.value': 'same' };
-    const ending = defineStage({
-      name: 'shared',
-      request: { needs: [] },
-      return: { provides: ['response.value'] },
-      execute: async () => shared,
-    });
-    const stage = defineStage({
-      name: 'abort-key',
-      through: { request: untouched, response: valueResponse },
+  it.each([false, true])('collects incrementally (source panics: %s)', async fail => {
+    const { defineStage, compose } = factSpace<{ 'response.body': Body; 'response.count': number }>();
+    const release = Promise.withResolvers<void>();
+    const drained = Promise.withResolvers<void>();
+    const panic = new Error('bad source');
+    const collector = defineStage({
+      name: 'collect',
+      through: {
+        request: none,
+        response: { ...response, provides: ['response.count'], consumes: ['response.body'] },
+      },
       execute: async (facts, scope) => {
-        const first = await scope.next(facts);
-        await scope.next(facts);
-        scope.abort(mode === 'foreign' ? { ...first } : first);
-        return first;
-      },
-    });
-    const pipeline = compose('abort-keys', { entry: [], exit: ['response.value'], stages: [stage], ending });
-    await expect(run(pipeline, {}, { services: {} }).done).rejects.toThrow(
-      mode === 'foreign' ? 'outside its stage' : 'ambiguous child answer',
-    );
-  });
-
-  it('propagates the original panic to all unsettled runs and records only the original facts', async () => {
-    const events: RunEvent[] = [];
-    const paused = Promise.withResolvers<void>();
-    const entered = Promise.withResolvers<void>();
-    const failure = new Error('ordinary code bug');
-    const consume = defineStage({
-      name: 'child',
-      request: { needs: ['request.mode'] },
-      return: { provides: ['response.value'] },
-      execute: async facts => {
-        if (facts['request.mode'] === 'fail') throw failure;
-        if (facts['request.mode'] === 'pause') {
-          entered.resolve();
-          await paused.promise;
+        const { 'response.body': body, ...answer } = await scope.next(facts);
+        let count = 0;
+        for await (const item of scope.read(body)) {
+          if (item.ok) count += item.value.length;
+          if (!fail) {
+            scope.discard(body);
+            break;
+          }
         }
-        return { 'response.value': facts['request.mode'] };
+        return { ...answer, 'response.count': count };
       },
     });
-    const parent = defineStage({
-      name: 'parent',
-      through: { request: { ...untouched, provides: ['request.mode'] }, response: valueResponse },
+    const source = defineStage({
+      name: 'source',
+      request: { needs: [] },
+      return: { provides: ['response.body'] },
+      execute: async (_facts, scope) => ({
+        'response.body': scope.createStream<string, string>(async function* () {
+          try {
+            yield { ok: true, value: 'first' };
+            if (fail) throw panic;
+            await release.promise;
+            yield { ok: true, value: 'second' };
+          } finally {
+            drained.resolve();
+          }
+        }),
+      }),
+    });
+    const pipeline = compose('collect', { entry: [], exit: ['response.count'], stages: [collector], ending: source });
+    const recording = host({});
+    const running = run(pipeline, {}, recording.options);
+    if (fail) {
+      await expect(running.result).rejects.toBe(panic);
+      await expect(running.done).rejects.toBe(panic);
+      await expect(recording.rootLeft).resolves.toEqual({ type: 'stage.leaved', stageId: 1, error: panic });
+    } else {
+      expect(await running.result).toEqual({ 'response.count': 5 });
+      await running.done;
+      expect(recording.events).not.toContainEqual(expect.objectContaining({ type: 'stage.leaved', stageId: 1 }));
+      release.resolve();
+      await drained.promise;
+      await recording.rootLeft;
+    }
+  });
+
+  it.each([false, true])('runs hosted tool rounds from a stream producer (round two panics: %s)', async fail => {
+    const { defineStage, compose } = factSpace<{ 'request.round': number; 'response.body': Body }>();
+    const panic = new Error('second round has a bug');
+    const attempts: number[] = [];
+    const hosted = defineStage({
+      name: 'hosted-tools',
+      through: { request: { ...none, provides: ['request.round'] }, response },
       execute: async (facts, scope) => {
-        await scope.next({ ...facts, 'request.mode': 'settled' });
-        void scope.next({ ...facts, 'request.mode': 'pause' });
-        await entered.promise;
-        return await scope.next({ ...facts, 'request.mode': 'fail' });
+        const initial = await scope.next({ ...facts, 'request.round': 1 });
+        const body = scope.wrapStream<string, string, string, string>(initial['response.body'], async function* (inner, producer) {
+          yield* producer.read(inner);
+          if (producer.signal.aborted) return;
+          const next = await producer.next({ ...facts, 'request.round': 2 });
+          yield* producer.read(next['response.body']);
+        });
+        return { ...initial, 'response.body': body };
       },
     });
-    const pipeline = compose('panic', { entry: [], exit: ['response.value'], stages: [parent], ending: consume });
-    const request = run(pipeline, {}, { services: {}, events: event => { events.push(event); } });
-    await expect(request.result).rejects.toBe(failure);
-    await expect(request.done).rejects.toBe(failure);
-    paused.resolve();
-    const panics = events.filter(event => event.type === 'stage.panicked');
-    expect(panics.map(event => event.error)).toEqual([failure, failure, failure]);
-    expect(panics.map(event => event.facts)).toEqual([{ 'request.mode': 'fail' }, undefined, undefined]);
-    const settled = events.filter(event => event.type === 'stage.entered')
-      .find(event => event.facts['request.mode'] === 'settled');
-    expect(panics.map(event => event.stageId)).not.toContain(settled?.stageId);
+    const attempt = defineStage({
+      name: 'round',
+      request: { needs: ['request.round'] },
+      return: { provides: ['response.body'] },
+      execute: async ({ 'request.round': round }, scope) => {
+        attempts.push(round);
+        if (fail && round === 2) throw panic;
+        return {
+          'response.body': scope.createStream<string, string>(async function* () {
+            yield { ok: true, value: `round ${round}` };
+          }),
+        };
+      },
+    });
+    const pipeline = compose('hosted-tools', { entry: [], exit: ['response.body'], stages: [hosted], ending: attempt });
+    const recording = host({});
+    const running = run(pipeline, {}, recording.options);
+    const answer = await running.result;
+    const reader = running.read(answer['response.body']);
+    expect(await reader.next()).toEqual({ done: false, value: { ok: true, value: 'round 1' } });
+    if (fail) {
+      await expect(reader.next()).rejects.toBe(panic);
+      await expect(running.done).rejects.toBe(panic);
+      expect(recording.events).toContainEqual({ type: 'stream.end', streamId: 2, error: panic });
+      expect(recording.events).toContainEqual({ type: 'stage.leaved', stageId: 3, error: panic });
+    } else {
+      expect(await reader.next()).toEqual({ done: false, value: { ok: true, value: 'round 2' } });
+      expect((await reader.next()).done).toBe(true);
+      await running.done;
+    }
+    expect(attempts).toEqual([1, 2]);
+    await expect(recording.rootLeft).resolves.toEqual({ type: 'stage.leaved', stageId: 1, facts: answer });
   });
-});
 
-describe('deferred stage values and finalization', () => {
-  it('settles a deferred fact and records the exact handle and value', async () => {
-    const events: RunEvent[] = [];
-    const ending = defineStage({
-      name: 'settles',
+  it('encodes a guard error, then host abort interrupts the background drain', async () => {
+    const { defineStage, compose } = factSpace<{ 'response.body': Body }>();
+    const draining = Promise.withResolvers<AbortSignal>();
+    const upstreamAborted = Promise.withResolvers<void>();
+    const guard = defineStage({
+      name: 'guard',
+      through: { request: none, response },
+      execute: async (facts, scope) => {
+        const answer = await scope.next(facts);
+        return {
+          ...answer,
+          'response.body': scope.wrapStream<string, string, string, string>(answer['response.body'], async function* (inner, producer) {
+            for await (const item of producer.read(inner)) {
+              expect(item.ok).toBe(true);
+              producer.discard(inner);
+              yield { ok: false, error: 'bad frame' };
+              return;
+            }
+          }),
+        };
+      },
+    });
+    const encoder = defineStage({
+      name: 'encoder',
+      through: { request: none, response },
+      execute: async (facts, scope) => {
+        const answer = await scope.next(facts);
+        return {
+          ...answer,
+          'response.body': scope.wrapStream<string, string, string, string>(answer['response.body'], async function* (inner, producer) {
+            for await (const item of producer.read(inner)) {
+              if (item.ok) {
+                yield item;
+              } else {
+                producer.discard(inner);
+                yield { ok: true, value: JSON.stringify({ error: item.error }) };
+                return;
+              }
+            }
+          }),
+        };
+      },
+    });
+    const upstream = defineStage({
+      name: 'upstream',
       request: { needs: [] },
-      return: { provides: ['response.deferred'] },
+      return: { provides: ['response.body'] },
+      execute: async (_facts, scope) => ({
+        'response.body': scope.createStream<string, string>(async function* ({ signal }) {
+          yield { ok: true, value: 'invalid data' };
+          draining.resolve(signal);
+          await aborted(signal);
+          upstreamAborted.resolve();
+          yield { ok: false, error: 'abort' };
+        }),
+      }),
+    });
+    const pipeline = compose('render', { entry: [], exit: ['response.body'], stages: [encoder, guard], ending: upstream });
+    const recording = host({});
+    const running = run(pipeline, {}, recording.options);
+    const answer = await running.result;
+    expect(await Array.fromAsync(running.read(answer['response.body']))).toEqual([{ ok: true, value: '{"error":"bad frame"}' }]);
+    await running.done;
+    const upstreamSignal = await draining.promise;
+    expect(upstreamSignal.aborted).toBe(false);
+    expect(recording.events).not.toContainEqual(expect.objectContaining({ type: 'stage.leaved', stageId: 1 }));
+    recording.controller.abort();
+    await upstreamAborted.promise;
+    await recording.rootLeft;
+    expect(upstreamSignal.aborted).toBe(true);
+  });
+
+  it('records an absorbed stream panic on the discarded dependency alone', async () => {
+    const { defineStage, compose } = factSpace<{ 'response.body': Body; 'response.count': number }>();
+    const release = Promise.withResolvers<void>();
+    const panic = new Error('discarded stream panic');
+    const drop = defineStage({
+      name: 'drop',
+      through: { request: none, response: { ...response, consumes: ['response.body'], provides: ['response.count'] } },
+      execute: async (facts, scope) => {
+        const { 'response.body': body, ...answer } = await scope.next(facts);
+        scope.discard(body);
+        return { ...answer, 'response.count': 0 };
+      },
+    });
+    const source = defineStage({
+      name: 'source',
+      request: { needs: [] },
+      return: { provides: ['response.body'] },
+      execute: async (_facts, scope) => ({
+        'response.body': scope.createStream<string, string>(async function* () {
+          await release.promise;
+          throw panic;
+        }),
+      }),
+    });
+    const pipeline = compose('drop', { entry: [], exit: ['response.count'], stages: [drop], ending: source });
+    const recording = host({});
+    const running = run(pipeline, {}, recording.options);
+    const answer = await running.result;
+    await running.done;
+    release.resolve();
+    await expect(recording.rootLeft).resolves.toEqual({ type: 'stage.leaved', stageId: 1, facts: answer });
+    expect(recording.events.filter(event => 'error' in event)).toEqual([{ type: 'stream.end', streamId: 1, error: panic }]);
+  });
+
+  it('starts provider persistence immediately with a worker scope outside request cancellation', async () => {
+    const completed: string[] = [];
+    const release = Promise.withResolvers<void>();
+    const { defineStage, compose } = factSpace<{ 'response.ok': true }, { persist: (value: string) => void }>();
+    const provider = defineStage({
+      name: 'provider',
+      request: { needs: [] },
+      return: { provides: ['response.ok'] },
       execute: async (_facts, scope) => {
-        const handle = scope.deferred<string>();
-        handle.resolve('ready');
-        return { 'response.deferred': handle.deferred };
+        scope.detach(async worker => {
+          expect(Object.keys(worker).sort()).toEqual(['log', 'services']);
+          worker.services.persist('started');
+          await release.promise;
+          worker.services.persist('saved');
+        });
+        expect(completed).toEqual(['started']);
+        return { 'response.ok': true };
       },
     });
-    const pipeline = compose('deferred', {
-      entry: [], exit: ['response.deferred'], stages: [], ending,
-    });
-    const request = run(pipeline, {}, { services: {}, events: event => { events.push(event); } });
-    const answer = await request.result;
-    await expect(answer['response.deferred'].promise).resolves.toBe('ready');
-    expect(isDeferred(answer['response.deferred'])).toBe(true);
-    expect(isDeferred({ promise: answer['response.deferred'].promise })).toBe(false);
-    await request.done;
-    expect(events.find(event => event.type === 'deferred.settled')).toEqual({
-      type: 'deferred.settled', deferred: answer['response.deferred'], ok: true, value: 'ready',
-    });
+    const pipeline = compose('provider', { entry: [], exit: ['response.ok'], stages: [], ending: provider });
+    const recording = host({ persist: value => { completed.push(value); } } satisfies { persist: (value: string) => void });
+    const running = run(pipeline, {}, recording.options);
+    await running.done;
+    expect(recording.workers).toHaveLength(1);
+    recording.controller.abort();
+    expect(completed).toEqual(['started']);
+    release.resolve();
+    await Promise.all(recording.workers);
+    expect(completed).toEqual(['started', 'saved']);
   });
 
-  it('panics when the creating stage settles with an unsettled deferred', async () => {
-    const ending = defineStage({
-      name: 'unsettled-deferred',
+  it('hands unopened stream and deferred handles to wrapper producers at creation', async () => {
+    const { defineStage, compose } = factSpace<{ 'response.body': Body; 'response.usage': Deferred<number> }>();
+    const factories: string[] = [];
+    const wrap = defineStage({
+      name: 'wrap',
+      through: { request: none, response: { ...response, needs: ['response.body', 'response.usage'], provides: ['response.body', 'response.usage'] } },
+      execute: async (facts, scope) => {
+        const answer = await scope.next(facts);
+        const original = answer['response.body'];
+        const body = scope.wrapStream<string, string, string, string>(original, (inner, producer) => {
+          expect(inner).toBe(original);
+          factories.push('stream');
+          expect(() => scope.read(inner)).toThrow('another executor');
+          return (async function* () {
+            for await (const item of producer.read(inner)) {
+              yield item.ok ? { ok: true, value: item.value.toUpperCase() } : item;
+            }
+          })();
+        });
+        const usage = scope.wrapDeferred(answer['response.usage'], async (inner, producer) => {
+          factories.push('deferred');
+          return (await producer.read(inner)) + 1;
+        });
+        expect(factories).toEqual(['stream', 'deferred']);
+        return { ...answer, 'response.body': body, 'response.usage': usage };
+      },
+    });
+    const source = defineStage({
+      name: 'source',
       request: { needs: [] },
-      return: { provides: ['response.deferred'] },
-      execute: async (_facts, scope) => ({ 'response.deferred': scope.deferred<string>().deferred }),
-    });
-    const pipeline = compose('unsettled', { entry: [], exit: ['response.deferred'], stages: [], ending });
-    const request = run(pipeline, {}, { services: {} });
-    const result = await request.result;
-    await expect(request.done).rejects.toThrow('unsettled deferred');
-    await expect(result['response.deferred'].promise).rejects.toThrow('unsettled deferred');
-  });
-
-  it('waits for deferred work outside an aborted independent call', async () => {
-    const work = Promise.withResolvers<void>();
-    let completed = false;
-    const child = compose('child', {
-      entry: [], exit: ['response.value'], stages: [],
-      ending: defineStage({
-        name: 'child',
-        request: { needs: [] },
-        return: { provides: ['response.value'] },
-        execute: async (_facts, scope) => {
-          scope.defer(work.promise.then(() => { completed = true; }));
-          expect(scope.signal.aborted).toBe(true);
-          return { 'response.value': 'aborted' };
-        },
+      return: { provides: ['response.body', 'response.usage'] },
+      execute: async (_facts, scope) => ({
+        'response.body': scope.createStream<string, string>(async function* () { yield { ok: true, value: 'body' }; }),
+        'response.usage': scope.createDeferred(async () => 1),
       }),
     });
-    const parent = compose('outer', {
-      entry: [], exit: ['response.value'], stages: [],
-      ending: defineStage({
-        name: 'outer',
-        request: { needs: [] },
-        return: { provides: ['response.value'] },
-        execute: async (facts, scope) => {
-          const call = scope.run(child, facts);
-          scope.abort(call);
-          return await call;
-        },
-      }),
+    const pipeline = compose('wrap', { entry: [], exit: ['response.body', 'response.usage'], stages: [wrap], ending: source });
+    const recording = host({});
+    const running = run(pipeline, {}, recording.options);
+    const answer = await running.result;
+    expect(await Array.fromAsync(running.read(answer['response.body']))).toEqual([{ ok: true, value: 'BODY' }]);
+    expect(await running.read(answer['response.usage'])).toBe(2);
+    await running.done;
+    expect(factories).toEqual(['stream', 'deferred']);
+  });
+
+  it('propagates the execute exception while draining an orphaned wrapper and a whole late answer', async () => {
+    const { defineStage, compose } = factSpace<{ 'response.body': Body; 'response.usage': Deferred<number> }>();
+    const release = Promise.withResolvers<void>();
+    const panic = new Error('execute failed');
+    const trace: string[] = [];
+    const throwing = defineStage({
+      name: 'throwing',
+      through: { request: none, response: { ...none, needs: ['response.body', 'response.usage'] } },
+      execute: async (facts, scope) => {
+        const original = scope.createStream<string, string>(async function* () { trace.push('original'); });
+        scope.wrapStream(original, async function* (inner, producer) {
+          yield* producer.read(inner);
+          trace.push('wrapper');
+        });
+        scope.createDeferred(async () => { trace.push('execute deferred'); return 0; });
+        void scope.next(facts);
+        throw panic;
+      },
     });
-    const request = run(parent, {}, { services: {} });
-    await expect(request.result).resolves.toEqual({ 'response.value': 'aborted' });
-    expect(completed).toBe(false);
-    work.resolve();
-    await request.done;
-    expect(completed).toBe(true);
-  });
-
-  it('exposes finalization failure after a successful response', async () => {
-    const failure = new Error('post-response write failed');
-    const work = Promise.withResolvers<void>();
-    const pipeline = compose('finalization-failure', {
-      entry: [], exit: ['response.value'], stages: [],
-      ending: defineStage({
-        name: 'defers',
-        request: { needs: [] },
-        return: { provides: ['response.value'] },
-        execute: async (_facts, scope) => {
-          scope.defer(work.promise);
-          return { 'response.value': 'delivered' };
-        },
-      }),
+    const late = defineStage({
+      name: 'late',
+      request: { needs: [] },
+      return: { provides: ['response.body', 'response.usage'] },
+      execute: async (_facts, scope) => {
+        await release.promise;
+        return {
+          'response.body': scope.createStream<string, string>(async function* () { trace.push('late stream'); }),
+          'response.usage': scope.createDeferred(async () => { trace.push('late deferred'); return 1; }),
+        };
+      },
     });
-    const request = run(pipeline, {}, { services: {} });
-    await expect(request.result).resolves.toEqual({ 'response.value': 'delivered' });
-    work.reject(failure);
-    await expect(request.done).rejects.toBe(failure);
-  });
-
-  it('writes the logg entry to both the global sink and the entered stage', async () => {
-    const events: RunEvent[] = [];
-    const global = vi.fn();
-    const previous = getGlobalHookPostLog();
-    const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    setGlobalLogLevel(LogLevel.Log);
-    setGlobalHookPostLog(global);
-    try {
-      const pipeline = compose('logging', {
-        entry: [], exit: ['response.value'], stages: [],
-        ending: defineStage({
-          name: 'logging',
-          request: { needs: [] },
-          return: { provides: ['response.value'] },
-          execute: async (_facts, scope) => {
-            scope.log.withField('count', 3).log('Logged');
-            return { 'response.value': 'ok' };
-          },
-        }),
-      });
-      const request = run(pipeline, {}, { services: {}, events: event => { events.push(event); } });
-      await request.done;
-      expect(events.map(event => event.type)).toEqual(['stage.entered', 'log', 'stage.leaved']);
-      expect(global).toHaveBeenCalledOnce();
-      expect(events[1]).toEqual({ type: 'log', stageId: 1, ...global.mock.calls[0][0] });
-      expect(output).toHaveBeenCalledOnce();
-    } finally {
-      output.mockRestore();
-      setGlobalHookPostLog(previous);
-    }
-  });
-
-  it('exposes an event emitted by unregistered work after finalization', async () => {
-    let emitLate!: () => void;
-    const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    setGlobalLogLevel(LogLevel.Log);
-    const events: RunEvent[] = [];
-    try {
-      const pipeline = compose('late-emitter', {
-        entry: [], exit: ['response.value'], stages: [],
-        ending: defineStage({
-          name: 'late-emitter',
-          request: { needs: [] },
-          return: { provides: ['response.value'] },
-          execute: async (_facts, scope) => {
-            emitLate = () => { scope.log.log('Late entry'); };
-            return { 'response.value': 'ok' };
-          },
-        }),
-      });
-      await run(pipeline, {}, { services: {}, events: event => { events.push(event); } }).done;
-      expect(() => emitLate()).toThrow('Cannot emit pipeline events after finalization');
-      expect(events.map(event => event.type)).toEqual(['stage.entered', 'stage.leaved']);
-    } finally {
-      output.mockRestore();
-    }
+    const pipeline = compose('orphan', { entry: [], exit: ['response.body', 'response.usage'], stages: [throwing], ending: late });
+    const recording = host({});
+    const running = run(pipeline, {}, recording.options);
+    await expect(running.result).rejects.toBe(panic);
+    await expect(running.done).rejects.toBe(panic);
+    expect(trace).not.toContain('late stream');
+    release.resolve();
+    await expect(recording.rootLeft).resolves.toEqual({ type: 'stage.leaved', stageId: 1, error: panic });
+    expect(trace.sort()).toEqual(['execute deferred', 'late deferred', 'late stream', 'original', 'wrapper']);
+    expect(recording.events.filter(event => event.type === 'deferred.settled')).toHaveLength(2);
   });
 });

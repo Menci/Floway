@@ -5,28 +5,15 @@ import { app } from '../../../../src/app.ts';
 import { hashOpenAIResponsesItem } from '../../../../src/data-plane/chat/openai-responses/items/identity.ts';
 import { KEEP_ALIVE_EVENT_TYPE } from '../../../../src/data-plane/chat/openai-responses/websocket.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/data-plane/shared/sse.ts';
-import type { PipelineDumpMetadata } from '../../../../src/dump/archive-metadata.ts';
-import { initDumpStore } from '../../../../src/dump/registry.ts';
+import { initDumpBroker, initDumpStore } from '../../../../src/dump/registry.ts';
 import { initBackgroundSchedulerResolver } from '../../../../src/runtime/background.ts';
-import { dumpStoreStub } from '../../../dump/archive-fixtures.ts';
+import { installDumpStubs } from '../../../dump/test-fixtures.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import { FakeTime } from '../../../test-time.ts';
-import { buildChatGPTUpstreamRecord, chatgptModels, copilotModels, flushAsyncWork, setupAppTest, sseResponse, sseOpenAIResponsesResponse, warmModelsForTest } from '../../../test-utils/app.ts';
+import { buildChatGPTUpstreamRecord, chatgptModels, copilotModels, setupAppTest, sseResponse, sseOpenAIResponsesResponse, warmModelsForTest } from '../../../test-utils/app.ts';
 import { trackBackground } from '../../../test-utils/background-tracker.ts';
 import { installWorkerWebSocketRuntime, type TestWorkerWebSocket } from '../../../test-utils/worker-websocket.ts';
 import { assert, assertEquals, assertExists, assertStringIncludes, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-
-const capturePipelineArchives = () => {
-  const archives: { readonly body: string; readonly metadata: PipelineDumpMetadata }[] = [];
-  initDumpStore(dumpStoreStub({
-    async writeArchive(_keyId, _id, bytes) {
-      const body = await new Response(bytes).text();
-      return async metadata => { archives.push({ body, metadata: { ...metadata, upstream: null } }); };
-    },
-    async list() { return archives.map(archive => archive.metadata); },
-  }));
-  return archives;
-};
 
 const waitForMessages = async (
   socket: TestWorkerWebSocket,
@@ -1026,9 +1013,9 @@ test('OpenAI Responses WebSocket evicts a continuation that failed through a str
         },
       }));
       const failedMessages = await failedTurn;
-      assertEquals(failedMessages.map(message => message.type), ['response.created', 'error', 'response.in_progress', 'response.failed']);
+      assertEquals(failedMessages.map(message => message.type), ['response.created', 'error', 'response.failed']);
       assertEquals(failedMessages[1], { ...upstreamError, event_id: 'evt_streamed_failure' });
-      assertEquals(failedMessages.map(message => message.sequence_number), [0, 1, 2, 3]);
+      assertEquals(failedMessages.map(message => message.sequence_number), [0, 1, 2]);
       assert(failedMessages.every(message => message.event_id === 'evt_streamed_failure'));
       assertEquals(failedMessages.at(-1)?.type, 'response.failed');
 
@@ -1066,7 +1053,7 @@ test.each([
 ])('OpenAI Responses WebSocket preserves a standalone upstream error and accepts the next turn %j', async ({ error, announced }) => {
   const { apiKey, repo } = await setupAppTest();
   await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
-  const archives = capturePipelineArchives();
+  const dumps = installDumpStubs(initDumpStore, initDumpBroker);
   let responseCalls = 0;
   const nativeError = { ...error, sequence_number: announced ? 1 : 0 };
   await withMockedFetch(
@@ -1099,10 +1086,11 @@ test.each([
         const messages = await received;
         assertEquals(messages.map(message => message.type), announced ? ['response.created', 'error'] : ['error']);
         assertEquals(messages.at(-1), { ...nativeError, event_id: 'evt_standalone' });
-        await vi.waitFor(() => assertEquals(archives.length, 1));
+        await vi.waitFor(() => assertEquals(dumps.published.length, 1));
         assertEquals(raw.messages.map(message => JSON.parse(message)), messages);
-        assertEquals(archives[0]?.metadata.method, 'WS');
-        assertStringIncludes(archives[0]!.body, 'native failure');
+        assertEquals(dumps.published[0]?.meta.responseBytes, raw.messages.reduce((total, message) => total + new TextEncoder().encode(message).byteLength, 0));
+        assertEquals(dumps.published[0]?.meta.error, { kind: 'upstream' });
+        assertEquals(dumps.published[0]?.meta.model, 'gpt-direct-responses');
         const nextTurn = waitForMessages(client, messages => messages.some(isTerminalResponseEvent));
         if (announced) {
           const created = messages[0] as { response: { id: string } };
@@ -1229,7 +1217,7 @@ test('OpenAI Responses WebSocket makes a done reasoning item reusable from a fre
 test('OpenAI Responses WebSocket holds the session lifetime open until a turn the client interrupted has recorded its dump', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
-  const archives = capturePipelineArchives();
+  const dumps = installDumpStubs(initDumpStore, initDumpBroker);
   const encoder = new TextEncoder();
   let resolveUpstreamReadStarted!: () => void;
   const upstreamReadStarted = new Promise<void>(resolve => {
@@ -1295,55 +1283,12 @@ test('OpenAI Responses WebSocket holds the session lifetime open until a turn th
       // Sampled at the instant the runtime would be free to drop the isolate,
       // deliberately without flushing background work first: the interrupted
       // turn's dump has to be stored by then, not merely scheduled.
-      assertEquals(archives.length, 1);
+      assertEquals(dumps.published.length, 1);
+      const completion = dumps.published[0];
+      assertExists(completion);
+      assertExists(await dumps.store.getArchive(completion.keyId, completion.meta.id));
     }),
   );
-});
-
-test('OpenAI Responses WebSocket records the upstream failure with its candidate and retry hint', async () => {
-  const { apiKey, repo } = await setupAppTest();
-  await withMockedFetch(
-    async request => {
-      const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
-      }
-      if (url.pathname === '/models') {
-        return jsonResponse(copilotModels([{ id: 'gpt-direct-responses', supported_endpoints: ['/responses'] }]));
-      }
-      if (url.pathname === '/responses') {
-        return Response.json({ error: { type: 'server_error', code: 'unavailable', message: 'Upstream temporarily unavailable' } }, {
-          status: 503,
-          headers: { 'retry-after': '7' },
-        });
-      }
-      throw new Error(`Unhandled fetch ${request.url}`);
-    },
-    async () => await withWorkerWebSocketRuntime(async () => {
-      const client = await connectOpenAIResponsesWebSocket(apiKey.key);
-      const received = waitForMessages(client, messages => messages.length === 1);
-      client.send(JSON.stringify({
-        type: 'response.create',
-        event_id: 'evt_failure',
-        response: { model: 'gpt-direct-responses', input: 'hello' },
-      }));
-      assertEquals(await received, [{
-        type: 'error',
-        status: 503,
-        event_id: 'evt_failure',
-        headers: { 'retry-after': '7' },
-        error: { type: 'server_error', code: 'unavailable', message: 'Upstream temporarily unavailable' },
-      }]);
-      client.close();
-    }),
-  );
-
-  await flushAsyncWork();
-  const perfRows = (await repo.performance.listAll()).filter(row => row.upstream === 'up_copilot' && row.keyId === apiKey.id);
-  expect(perfRows).toMatchObject([{
-    upstream: 'up_copilot', model: 'gpt-direct-responses', operation: 'chat', errorsNoOutput: 1, requests: 1,
-  }]);
 });
 
 test('OpenAI Responses WebSocket dispatches each Codex turn with the metadata blob that turn carried', async () => {

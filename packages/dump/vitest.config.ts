@@ -6,6 +6,7 @@ requireNamedTestFiles();
 
 export default defineConfig({
   test: {
+    name: 'dump',
     include: ['__tests__/**/*_test.ts'],
     environment: 'node',
   },

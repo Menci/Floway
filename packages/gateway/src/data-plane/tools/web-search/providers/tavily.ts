@@ -1,4 +1,4 @@
-import { extractWebSearchProviderErrorMessage, httpStatusToErrorCode, readWebSearchIo, readWebSearchJson, toWebSearchTextBlocks, validateWebSearchQuery, webSearchUnavailable } from './shared.ts';
+import { fetchWebSearch, readWebSearchDiagnostic, readWebSearchJson, webSearchFetcher, httpStatusToErrorCode, toWebSearchTextBlocks, validateWebSearchQuery } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '../../../../shared/json-helpers.ts';
 import { normalizeDomainList } from '../domain-normalize.ts';
@@ -53,7 +53,7 @@ interface TavilyExtractFailedEntry {
 }
 
 export const createTavilyWebSearchProvider = (apiKey: string, deps?: { fetch?: typeof fetch }): WebSearchProvider => {
-  const httpFetch = deps?.fetch ?? fetch;
+  const httpFetch = webSearchFetcher(deps?.fetch);
 
   const search = async (request: WebSearchProviderRequest): Promise<WebSearchProviderResult> => {
     const validatedQuery = validateWebSearchQuery(request.query);
@@ -89,7 +89,8 @@ export const createTavilyWebSearchProvider = (apiKey: string, deps?: { fetch?: t
             : 'year';
     }
 
-    const fetched = await readWebSearchIo(httpFetch(TAVILY_SEARCH_URL, {
+    const failed = (error: Error) => ({ type: 'error' as const, errorCode: 'unavailable' as const, message: error.message });
+    const fetched = await fetchWebSearch(httpFetch, TAVILY_SEARCH_URL, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${apiKey}`,
@@ -97,13 +98,13 @@ export const createTavilyWebSearchProvider = (apiKey: string, deps?: { fetch?: t
       },
       body: JSON.stringify(body),
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
-    }), request.signal);
-    if (!fetched.ok) return webSearchUnavailable(fetched.error);
-    const response = fetched.value;
+    });
+    if (!fetched.ok) return failed(fetched.error);
+    const { response } = fetched.value;
 
     if (!response.ok) {
-      const diagnostic = await extractWebSearchProviderErrorMessage(response, request.signal);
-      if (!diagnostic.ok) return webSearchUnavailable(diagnostic.error);
+      const diagnostic = await readWebSearchDiagnostic(fetched.value, request.signal);
+      if (!diagnostic.ok) return failed(diagnostic.error);
       const message = diagnostic.value;
       if (response.status === 429) {
         return {
@@ -136,9 +137,9 @@ export const createTavilyWebSearchProvider = (apiKey: string, deps?: { fetch?: t
       };
     }
 
-    const parsed = await readWebSearchJson(response, request.signal);
-    if (!parsed.ok) return webSearchUnavailable(parsed.error);
-    const payload = parsed.value;
+    const decoded = await readWebSearchJson(fetched.value, request.signal);
+    if (!decoded.ok) return failed(decoded.error);
+    const payload = decoded.value;
     const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
     // Unexpected payload shape is a backend contract violation;
     // returning empty results would mask a real Tavily outage.
@@ -158,7 +159,8 @@ export const createTavilyWebSearchProvider = (apiKey: string, deps?: { fetch?: t
   };
 
   const fetchPage = async (request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult> => {
-    const fetched = await readWebSearchIo(httpFetch(TAVILY_EXTRACT_URL, {
+    const failed = (error: Error) => ({ type: 'error' as const, errorCode: 'unavailable' as const, message: error.message });
+    const fetched = await fetchWebSearch(httpFetch, TAVILY_EXTRACT_URL, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${apiKey}`,
@@ -170,13 +172,13 @@ export const createTavilyWebSearchProvider = (apiKey: string, deps?: { fetch?: t
         format: 'markdown',
       }),
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
-    }), request.signal);
-    if (!fetched.ok) return webSearchUnavailable(fetched.error);
-    const response = fetched.value;
+    });
+    if (!fetched.ok) return failed(fetched.error);
+    const { response } = fetched.value;
 
     if (!response.ok) {
-      const diagnostic = await extractWebSearchProviderErrorMessage(response, request.signal);
-      if (!diagnostic.ok) return webSearchUnavailable(diagnostic.error);
+      const diagnostic = await readWebSearchDiagnostic(fetched.value, request.signal);
+      if (!diagnostic.ok) return failed(diagnostic.error);
       const message = diagnostic.value;
       const errorCode: WebSearchProviderErrorCode = httpStatusToErrorCode(response.status);
       // Tavily extract is one batch call, so non-2xx applies to the
@@ -189,9 +191,9 @@ export const createTavilyWebSearchProvider = (apiKey: string, deps?: { fetch?: t
       };
     }
 
-    const parsed = await readWebSearchJson(response, request.signal);
-    if (!parsed.ok) return webSearchUnavailable(parsed.error);
-    const payload = parsed.value;
+    const decoded = await readWebSearchJson(fetched.value, request.signal);
+    if (!decoded.ok) return failed(decoded.error);
+    const payload = decoded.value;
     if (!isJsonObject(payload)) {
       return { type: 'error', errorCode: 'unavailable', message: 'Tavily extract returned an unexpected payload.' };
     }

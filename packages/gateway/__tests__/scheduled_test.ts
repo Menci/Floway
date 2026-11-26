@@ -6,7 +6,7 @@ import { initRepo } from '../src/repo/index.ts';
 import { SqlRepo } from '../src/repo/sql.ts';
 import type { ApiKey } from '../src/repo/types.ts';
 import { runScheduledMaintenance } from '../src/scheduled.ts';
-import { archiveMetadata, writeArchive } from './dump/archive-fixtures.ts';
+import { fakeArchive, fakeMeta } from './dump/test-fixtures.ts';
 import { createSqliteTestDb } from './repo/test-sqlite.ts';
 import { setupAppTest } from './test-utils/app.ts';
 import { initFileStore, initImageCacheStore, MemoryFileStore } from '@floway-dev/platform';
@@ -28,6 +28,10 @@ const apiKey = (id: string, now: number, secretDigit: number): ApiKey => ({
   deletedAt: null,
   dumpRetentionSeconds: 3600,
   openaiResponsesRetentionSeconds: 0,
+});
+
+const archiveMeta = (id: string, completedAt: number) => fakeMeta({
+  id, completedAt, startedAt: completedAt - 1, path: '/v1/responses', model: 'gpt-test',
 });
 
 test('scheduled maintenance isolates the shared expiration driver from later collectors', async () => {
@@ -69,7 +73,7 @@ test('one maintenance tick collects every file retired by its four dump units', 
     const keyId = `key-${keyIndex}`;
     await repo.apiKeys.save(apiKey(keyId, now, keyIndex + 1));
     for (let rowIndex = 0; rowIndex < 50; rowIndex += 1) {
-      await writeArchive(dumps, keyId, archiveMetadata(`dump-${keyIndex}-${rowIndex}`, now - 3600_001));
+      await dumps.putArchive(keyId, archiveMeta(`dump-${keyIndex}-${rowIndex}`, now - 3600_001), fakeArchive);
     }
   }
   const { results: ownedFiles } = await db.prepare('SELECT file_key FROM spilled_files ORDER BY file_key')

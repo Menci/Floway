@@ -1,4 +1,4 @@
-import type { ServeCandidate } from '../../../pipeline/facts.ts';
+import type { Candidate } from '../../../pipeline/facts.ts';
 import {
   type AffinityCodec,
   type AffinityIdentity,
@@ -12,8 +12,8 @@ import {
   projectOptionalAffinityBlob,
   projectRequiredAffinityBlob,
 } from '../../shared/affinity/index.ts';
-import { isPortableOpenAIResponsesCompactionItem } from '../pipeline/compact/items.ts';
-import type { CanonicalOpenAIResponsesPayload, CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
+import { isOpenAIResponsesCompactShimItem } from '../compaction.ts';
+import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
 interface OpenAIResponsesBlobLocation {
   readonly itemIndex: number;
@@ -51,7 +51,7 @@ const carrierDomain = (itemType: string, slot: string): string =>
   `openai-responses.${canonicalItemType(itemType)}.${slot}`;
 
 const itemInheritsRequiredTarget = (item: CanonicalOpenAIResponsesInputItem): boolean =>
-  !isPortableOpenAIResponsesCompactionItem(item)
+  !isOpenAIResponsesCompactShimItem(item)
   && ['compaction', 'compaction_summary', 'context_compaction', 'program', 'program_output'].includes(item.type);
 
 const blobRequiresOriginalTarget = (item: CanonicalOpenAIResponsesInputItem, decoded: DecodedAffinityBlob): boolean =>
@@ -66,7 +66,7 @@ const opaqueBlobLocations = async (
   const locations: OpenAIResponsesBlobLocation[] = [];
   for (const [itemIndex, item] of items.entries()) {
     const topLevel = (item as { encrypted_content?: unknown }).encrypted_content;
-    if (typeof topLevel === 'string' && !isPortableOpenAIResponsesCompactionItem(item)) {
+    if (typeof topLevel === 'string' && !isOpenAIResponsesCompactShimItem(item)) {
       locations.push({
         itemIndex,
         slot: 'encrypted_content',
@@ -135,10 +135,10 @@ const analyzeOpenAIResponsesRequest = (
   return { requiredTargets, items: itemAnalyses };
 };
 
-const materializeOpenAIResponsesPayload = (
-  payload: CanonicalOpenAIResponsesPayload,
+const materializeOpenAIResponsesPayload = <Payload extends { input: CanonicalOpenAIResponsesInputItem[] }>(
+  payload: Payload,
   projectionsByItem: ReadonlyMap<number, readonly OpenAIResponsesBlobCandidateProjection[] | null>,
-): CanonicalOpenAIResponsesPayload => {
+): Payload => {
   if (projectionsByItem.size === 0) return payload;
   const input = payload.input.flatMap((item, itemIndex): CanonicalOpenAIResponsesInputItem[] => {
     const projections = projectionsByItem.get(itemIndex);
@@ -172,10 +172,10 @@ const materializeOpenAIResponsesPayload = (
   return { ...payload, input };
 };
 
-const evaluateOpenAIResponsesCandidate = (
-  payload: CanonicalOpenAIResponsesPayload,
+const evaluateOpenAIResponsesCandidate = <Payload extends { input: CanonicalOpenAIResponsesInputItem[] }>(
+  payload: Payload,
   analysis: OpenAIResponsesRequestAnalysis,
-  candidate: ServeCandidate,
+  candidate: Candidate,
 ) => {
   const unsatisfiedTargets: AffinityIdentity[] = [];
   const projectionsByItem = new Map<number, readonly OpenAIResponsesBlobCandidateProjection[] | null>();
@@ -226,10 +226,10 @@ const evaluateOpenAIResponsesCandidate = (
   };
 };
 
-export const analyzeOpenAIResponsesAffinity = async (
-  payload: CanonicalOpenAIResponsesPayload,
+export const analyzeOpenAIResponsesAffinity = async <Payload extends { input: CanonicalOpenAIResponsesInputItem[] }>(
+  payload: Payload,
   codec: AffinityCodec,
-): Promise<AffinityRequestAnalysis<CanonicalOpenAIResponsesPayload>> => {
+): Promise<AffinityRequestAnalysis<Payload>> => {
   const locations = await opaqueBlobLocations(payload.input, codec);
   const analysis = analyzeOpenAIResponsesRequest(payload.input, locations);
   return defineAffinityRequest(

@@ -1,9 +1,12 @@
-import { multipartFile, type UploadedFile } from './multipart.ts';
+// Buffered multipart carrier for OpenAI-compatible audio transcription.
+// Entries stay ordered and may repeat, matching FormData semantics. File
+// objects retain their bytes, filename, media type, and lastModified metadata;
+// providers rebuild a fresh FormData for every candidate so retries never
+// reuse a consumed request body.
 
-// Repeated entries retain their original order and each attempt serializes a fresh form.
 export interface OpenAIAudioTranscriptionFormEntry {
   readonly name: string;
-  readonly value: string | UploadedFile;
+  readonly value: string | File;
 }
 
 export interface OpenAIAudioTranscriptionRequest {
@@ -25,7 +28,7 @@ const serializeOpenAIAudioTranscriptionRequest = (
     } else if (typeof entry.value === 'string') {
       form.append(entry.name, entry.value);
     } else {
-      form.append(entry.name, multipartFile(entry.value));
+      form.append(entry.name, entry.value, entry.value.name);
     }
   }
   return form;

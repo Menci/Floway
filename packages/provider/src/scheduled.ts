@@ -1,15 +1,15 @@
 import type { UpstreamRecord } from './model.ts';
 import type { Fetcher } from './options.ts';
 
-export interface ProviderScheduledOptions<Send = Fetcher> {
-  fetcher: (record: UpstreamRecord) => Promise<Send | null>;
+export interface ProviderScheduledOptions {
+  fetcher: (record: UpstreamRecord) => Promise<Fetcher | null>;
 }
 
-export const runScheduledUsageRefresh = async <Send>(
+export const runScheduledUsageRefresh = async (
   record: UpstreamRecord,
-  options: ProviderScheduledOptions<Send>,
+  options: ProviderScheduledOptions,
   lastObservedAt: number | null,
-  refresh: (record: UpstreamRecord, fetcher: Send) => Promise<unknown>,
+  refresh: (record: UpstreamRecord, fetcher: Fetcher) => Promise<unknown>,
 ): Promise<void> => {
   const now = Date.now();
   const intervalMs = record.usageRefreshIntervalMinutes * 60_000;

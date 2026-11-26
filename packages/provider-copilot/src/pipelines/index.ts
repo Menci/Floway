@@ -1,3 +1,4 @@
+import type { CopilotUpstream } from '../config.ts';
 import type { CopilotServices } from '../service.ts';
 import { anthropicMessages } from './anthropic-messages/index.ts';
 import { anthropicMessagesCountTokens } from './anthropic-messages-count-tokens/index.ts';
@@ -20,4 +21,4 @@ export const copilotPipelines = Object.freeze({
   openaiImagesGenerations,
   openaiResponses,
   openaiResponsesCompact,
-} satisfies ProviderPipelines<CopilotServices>);
+} satisfies ProviderPipelines<CopilotServices, CopilotUpstream>);

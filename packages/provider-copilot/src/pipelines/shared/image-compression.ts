@@ -2,25 +2,22 @@ import type { CopilotService } from '../../service.ts';
 import type { ImageSizeCalculator } from '@floway-dev/platform';
 import { base64ToBytes, bytesToBase64, parseBase64ImageDataUrl } from '@floway-dev/provider';
 
-export const compressBase64ImageToWebp = async (
-  compress: CopilotService['compressImage'],
-  base64: string,
-  calculator: ImageSizeCalculator,
-): Promise<string> => {
-  const webp = await compress(base64ToBytes(base64), calculator);
-  return bytesToBase64(webp);
-};
+type CompressImage = CopilotService['compressImage'];
 
-// Recompresses a `data:image/*;base64,...` URL to a WebP data URL. Returns the
-// original URL unchanged when it is not a base64 image data URL (e.g. a remote
-// https image reference, which the egress forwards as-is).
-export const compressImageDataUrlToWebp = async (
-  compress: CopilotService['compressImage'],
-  url: string,
-  calculator: ImageSizeCalculator,
-): Promise<string> => {
-  const parsed = parseBase64ImageDataUrl(url);
-  if (parsed === null) return url;
-  const webp = await compressBase64ImageToWebp(compress, parsed.base64, calculator);
-  return `data:image/webp;base64,${webp}`;
+// One compression per distinct source content in this payload avoids racing
+// identical platform cache writes when tool results replay a screenshot.
+export const compressBase64Images = async (images: Iterable<string>, calculator: ImageSizeCalculator, compress: CompressImage): Promise<Map<string, string>> =>
+  new Map(await Promise.all([...new Set(images)].map(async input => [input, bytesToBase64(await compress(base64ToBytes(input), calculator))] as const)));
+
+export const compressDataUrlImages = async (urls: Iterable<string>, calculator: ImageSizeCalculator, compress: CompressImage): Promise<Map<string, string>> => {
+  const sources = [...new Set(urls)].flatMap(url => {
+    const source = parseBase64ImageDataUrl(url);
+    return source === null ? [] : [{ url, base64: source.base64 }];
+  });
+  const compressed = await compressBase64Images(sources.map(source => source.base64), calculator, compress);
+  return new Map(sources.map(({ url, base64 }) => {
+    const webp = compressed.get(base64);
+    if (webp === undefined) throw new Error('Missing compressed Copilot image');
+    return [url, `data:image/webp;base64,${webp}`];
+  }));
 };

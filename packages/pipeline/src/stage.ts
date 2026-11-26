@@ -2,52 +2,42 @@ import type { Logger } from '@guiiai/logg';
 
 import type { Pipeline } from './compose.ts';
 import { parseKeys, parseThrough } from './declarations.ts';
-import type { KeyList, Keys, ParsedThrough, Return, Side, Through } from './declarations.ts';
-import type { Facts } from './facts.ts';
-import type { DeferredController, ManagedStream, Result } from './values.ts';
-
-export type FactKey<Space> = (keyof Space & string) | `${keyof Space & string}?`;
-type Unmarked<K> = K extends `${infer Key}?` ? Key : K;
-type RequiredKeys<K> = Exclude<K, `${string}?`>;
-type Without<K, Removed> = K extends string ? Unmarked<K> extends Removed ? never : K : never;
-
-export type FactShape<Space, K> = {
-  readonly [Key in RequiredKeys<K> & keyof Space]-?: Required<Space>[Key];
-} & {
-  readonly [Key in Exclude<Unmarked<K>, RequiredKeys<K>> & keyof Space]?: Required<Space>[Key];
-};
-
-type Handoff<Space, D extends Side> = FactShape<Space,
-  D['provides'][number] | Without<D['needs'][number], Unmarked<D['consumes'][number]>>
-> & { readonly [K in Unmarked<D['consumes'][number]>]?: never };
+import type { FactKey, FactShape, Handoff, KeyList, Keys, ParsedThrough, Return, Through } from './declarations.ts';
+import type { Deferred, Facts, Handle, ManagedStream, Read, Result } from './values.ts';
 
 type Next<Down, Up> = <Actual extends Down>(facts: Actual) => Promise<Up>;
 
-interface StreamMethods<Self> {
-  readonly createStream: <T, E>(iterate: (scope: Self) => AsyncIterable<Result<T, E>>) => ManagedStream<T, E>;
-  readonly wrapStream: <T, E, U, F>(
-    source: ManagedStream<T, E>,
-    transform: (source: AsyncIterable<Result<T, E>>, scope: Self) => AsyncIterable<Result<U, F>>,
-  ) => ManagedStream<U, F>;
-}
-
-interface CommonScope<S> {
-  readonly signal: AbortSignal;
-  readonly services: Readonly<S>;
+interface WorkerScope<S> {
   readonly log: Logger;
-  readonly abort: (key: object) => void;
-  readonly run: <I, O>(pipeline: Pipeline<I, O, S>, facts: NoInfer<I>) => Promise<O>;
-  readonly deferred: <T>() => DeferredController<T>;
-  readonly defer: (work: Promise<unknown>) => void;
+  readonly services: Readonly<S>;
 }
 
-interface Scope<S> extends CommonScope<S>, StreamMethods<Scope<S>> {}
+interface CommonScope<S> extends WorkerScope<S> {
+  readonly signal: AbortSignal;
+  readonly abort: (promise: Promise<unknown>) => void;
+  readonly run: <I, O>(pipeline: Pipeline<I, O, S>, facts: NoInfer<I>) => Promise<O>;
+  readonly read: Read;
+  readonly discard: (handle: Handle) => void;
+  readonly detach: (worker: (scope: WorkerScope<S>) => Promise<unknown>) => void;
+}
 
-interface ThroughScope<Down, Up, S> extends CommonScope<S>, StreamMethods<ThroughScope<Down, Up, S>> {
+interface ProducerMethods<Self> {
+  readonly createStream: <T, E>(factory: (scope: Self) => AsyncGenerator<Result<T, E>, void, unknown>) => ManagedStream<T, E>;
+  readonly wrapStream: <T, E, U, F>(
+    inner: ManagedStream<T, E>,
+    factory: (inner: ManagedStream<T, E>, scope: Self) => AsyncGenerator<Result<U, F>, void, unknown>,
+  ) => ManagedStream<U, F>;
+  readonly createDeferred: <T>(factory: (scope: Self) => Promise<T>) => Deferred<T>;
+  readonly wrapDeferred: <T, U>(inner: Deferred<T>, factory: (inner: Deferred<T>, scope: Self) => Promise<U>) => Deferred<U>;
+}
+
+interface Scope<S> extends CommonScope<S>, ProducerMethods<Scope<S>> {}
+
+interface ThroughScope<Down, Up, S> extends CommonScope<S>, ProducerMethods<ThroughScope<Down, Up, S>> {
   readonly next: Next<Down, Up>;
 }
 
-interface IntoScope<Calls, S> extends CommonScope<S>, StreamMethods<IntoScope<Calls, S>> {
+interface IntoScope<Calls, S> extends CommonScope<S>, ProducerMethods<IntoScope<Calls, S>> {
   readonly into: Calls;
 }
 
@@ -71,6 +61,8 @@ interface DefineStage<Space, S> {
   <const D extends Through<FactKey<Space>>, const R extends Return<FactKey<Space>> | undefined = undefined>(options: {
     readonly name: string;
     readonly through: D;
+    readonly request?: never;
+    readonly into?: never;
     readonly return?: R;
     readonly execute: (
       facts: FactShape<Space, D['request']['needs'][number]>,
@@ -85,6 +77,7 @@ interface DefineStage<Space, S> {
     readonly name: string;
     readonly request: N;
     readonly into: D;
+    readonly through?: never;
     readonly return?: R;
     readonly execute: (
       facts: FactShape<Space, N['needs'][number]>,
@@ -94,6 +87,8 @@ interface DefineStage<Space, S> {
   <const N extends RequestNeeds<FactKey<Space>>, const R extends Return<FactKey<Space>>>(options: {
     readonly name: string;
     readonly request: N;
+    readonly through?: never;
+    readonly into?: never;
     readonly return: R;
     readonly execute: (facts: FactShape<Space, N['needs'][number]>, scope: Scope<S>) => Promise<ReturnFacts<Space, R>>;
   }): Stage<S>;
@@ -134,12 +129,12 @@ export const defineStageFor = <Space, S>(): DefineStage<Space, S> => ((options: 
   if ((!through && !into && !answer) || (through && into) || into?.size === 0) {
     throw new TypeError(`Stage "${name}" has an invalid continuation or return declaration`);
   }
-  const requestNeeds = through?.request.needs ?? parseKeys(options.request!.needs, `${name} request needs`);
+  const request = through?.request.needs ?? parseKeys(options.request!.needs, `${name} request needs`);
   const stage = Object.freeze({ name }) as Stage<S>;
   definitions.set(stage, {
     name,
     execute,
-    requestNeeds,
+    requestNeeds: request,
     ...(through && { through }),
     ...(into && { into }),
     ...(answer && { answer }),

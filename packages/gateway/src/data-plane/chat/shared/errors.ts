@@ -1,5 +1,3 @@
-export type ChatServeFailure = { readonly kind: 'routing-unavailable'; readonly message: string };
-
 export interface InputErrorDetails {
   readonly message: string;
   readonly param?: string;
@@ -19,7 +17,7 @@ export const throwChatServeFailure = <TFailure extends { readonly kind: string }
   throw new ChatServeFailureError(failure);
 };
 
-export const tryCatchChatServeFailure = <TFailure extends { readonly kind: string } = ChatServeFailure>(error: unknown): TFailure | null =>
+export const tryCatchChatServeFailure = <TFailure extends { readonly kind: string }>(error: unknown): TFailure | null =>
   error instanceof ChatServeFailureError ? error.failure as TFailure : null;
 
 export const inputErrorFields = (error: InputErrorDetails): Record<string, unknown> | undefined => {

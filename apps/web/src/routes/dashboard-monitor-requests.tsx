@@ -5,13 +5,12 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-monitor-requests';
 import { requireDashboardSession } from './guards';
-import { api, callApi } from '../api/client';
+import { api, callApi, requestResponse } from '../api/client';
 import type { ApiKey } from '../api/types';
-import { getArchive, listArchives } from '../components/requests/archive';
-import { RequestDetailPanel, type RequestDetail } from '../components/requests/detail';
+import { RequestDetailPanel } from '../components/requests/detail';
 import { refreshRequestKeys } from '../components/requests/key-refresh';
 import { RequestListPanel } from '../components/requests/list';
-import { useArchiveList } from '../components/requests/use-archive-list';
+import { useDumpSubscription } from '../components/requests/use-dump-subscription';
 import { DashboardPageHeader } from '../components/ui/dashboard-page-header';
 import { EmptyState, EmptyStateLine } from '../components/ui/empty-state';
 import { PANE_GAP_CLASS } from '../components/ui/layout';
@@ -26,8 +25,8 @@ import { dashboardWorkspaceHandle } from '../lib/dashboard-route-handle';
 import { errorMessage } from '../lib/error-message';
 import { useEntryRewrite } from '../lib/page-navigation';
 import { useMediaQuery } from '../lib/use-media-query';
-import { decodeDump } from '@floway-dev/dump/browser';
-import type { PipelineDumpMetadata } from '@floway-dev/gateway/browser';
+import { decodeDump, type DumpArchive } from '@floway-dev/dump/browser';
+import type { DumpMetadata } from '@floway-dev/gateway/browser';
 
 export const handle = dashboardWorkspaceHandle;
 
@@ -37,11 +36,11 @@ const { Button, DrawerBody, DrawerHeader, DrawerHeaderTitle, OverlayDrawer } = f
 // no key with dump retention: an empty list sends the operator off to create a
 // key they may already have.
 interface LoaderData {
+  archive: DumpArchive | null;
   error: string | null;
   keys: ApiKey[] | null;
-  record: RequestDetail | null;
   recordError: string | null;
-  records: PipelineDumpMetadata[];
+  records: DumpMetadata[];
   recordsError: string | null;
   selectedKeyId: string | null;
 }
@@ -57,20 +56,29 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
     : keys.some(key => key.id === requestedKeyId) ? requestedKeyId : keys[0]?.id ?? null;
   const recordId = url.searchParams.get('record');
   if (!selectedKeyId) {
-    return { error: keysResult.error?.message ?? null, keys, record: null, recordError: null, records: [], recordsError: null, selectedKeyId };
+    return { archive: null, error: keysResult.error?.message ?? null, keys, recordError: null, records: [], recordsError: null, selectedKeyId };
   }
   const [recordsResult, recordResult] = await Promise.all([
-    listArchives(selectedKeyId, url.searchParams.get('q') ?? '', url.searchParams.get('failures') === 'true', request.signal),
+    callApi(() => api.api.dump.keys[':keyId'].records.$get({ param: { keyId: selectedKeyId }, query: { limit: '100', q: url.searchParams.get('q') ?? '', failures: url.searchParams.get('failures') === 'true' ? 'true' : 'false' } })),
     recordId
-      ? getArchive(selectedKeyId, recordId, request.signal).then(archive => ({ ...archive, dump: decodeDump(archive.contents) }))
-          .then(record => ({ record, error: null }), error => ({ record: null, error: errorMessage(error) }))
+      ? requestResponse(() => api.api.dump.keys[':keyId'].records[':recordId'].archive.$get({ param: { keyId: selectedKeyId, recordId } }, { init: { signal: request.signal } }))
       : Promise.resolve(null),
   ]);
+  let archive: DumpArchive | null = null;
+  let recordError = recordResult?.error?.message ?? null;
+  if (recordResult?.data) {
+    try {
+      if (recordResult.data.body === null) throw new Error('Empty request archive');
+      archive = await decodeDump(recordResult.data.body);
+    } catch (error) {
+      recordError = errorMessage(error);
+    }
+  }
   return {
+    archive,
     error: keysResult.error?.message ?? null,
     keys,
-    record: recordResult?.record ?? null,
-    recordError: recordResult?.error ?? null,
+    recordError,
     records: recordsResult.data?.records ?? [],
     recordsError: recordsResult.error?.message ?? null,
     selectedKeyId,
@@ -102,7 +110,7 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
   const selectedKeyId = loaderData.selectedKeyId;
   const q = searchParams.get('q') ?? '';
   const failures = searchParams.get('failures') === 'true';
-  const history = useArchiveList(selectedKeyId, loaderData.records, q, failures);
+  const subscription = useDumpSubscription(selectedKeyId, loaderData.records, q, failures);
   const changeFilter = (query: string, onlyFailures: boolean) => {
     if (!selectedKeyId) return;
     const next = selectionSearch(selectedKeyId);
@@ -148,7 +156,7 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
 
   // One bar reports whichever of the three sources failed, so a dismissal clears all three.
   const dismissListError = () => {
-    history.dismissError();
+    subscription.dismissError();
     setReplacement({ ...shown, keysError: null, recordsError: null });
   };
 
@@ -177,13 +185,13 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
             q={q} failures={failures} onFilterChange={changeFilter}
             addressOfRecord={recordId => `?${recordSearch(recordId)}`}
             apiKeys={keys}
-            error={history.error ?? shown.recordsError ?? keysError}
-            hasOlder={history.hasOlder}
+            error={subscription.error ?? shown.recordsError ?? keysError}
+            hasOlder={subscription.hasOlder}
             onDismissError={dismissListError}
             onKeyChange={keyId => updateSelection(keyId)}
-            onLoadOlder={() => void history.loadOlder()}
+            onLoadOlder={() => void subscription.loadOlder()}
             onRecordChange={recordId => updateSelection(selectedKeyId, recordId)}
-            records={history.records}
+            records={subscription.records}
             selectedKeyId={selectedKeyId}
             selectedRecordId={selectedRecordId}
           />
@@ -202,14 +210,14 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
           </DrawerHeader>
           <DrawerBody className="!p-0 min-h-0">
             <div className="h-full min-h-0" inert={selectedRecordId === null}>
-              <RequestDetailPanel error={loaderData.recordError} record={loaderData.record} recordId={selectedRecordId} retainLastRecord />
+              <RequestDetailPanel archive={loaderData.archive} error={loaderData.recordError} recordId={selectedRecordId} retainLastRecord />
             </div>
           </DrawerBody>
         </OverlayDrawer>
       </> : (
         <div className={`h-full min-h-0 min-w-0 grid grid-cols-[minmax(0,1fr)_420px] ${PANE_GAP_CLASS}`}>
           <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
-            <RequestDetailPanel error={loaderData.recordError} record={loaderData.record} recordId={selectedRecordId} retainLastRecord={false} />
+            <RequestDetailPanel archive={loaderData.archive} error={loaderData.recordError} recordId={selectedRecordId} retainLastRecord={false} />
           </Panel>
           <Panel className="!block overflow-hidden min-w-0 h-full" padding="flush">
             <RequestListPanel
@@ -217,13 +225,13 @@ export default function DashboardMonitorRequests({ loaderData }: Route.Component
               q={q} failures={failures} onFilterChange={changeFilter}
               addressOfRecord={recordId => `?${recordSearch(recordId)}`}
               apiKeys={keys}
-              error={history.error ?? shown.recordsError ?? keysError}
-              hasOlder={history.hasOlder}
+              error={subscription.error ?? shown.recordsError ?? keysError}
+              hasOlder={subscription.hasOlder}
               onDismissError={dismissListError}
               onKeyChange={keyId => updateSelection(keyId)}
-              onLoadOlder={() => void history.loadOlder()}
+              onLoadOlder={() => void subscription.loadOlder()}
               onRecordChange={recordId => updateSelection(selectedKeyId, recordId)}
-              records={history.records}
+              records={subscription.records}
               selectedKeyId={selectedKeyId}
               selectedRecordId={selectedRecordId}
             />

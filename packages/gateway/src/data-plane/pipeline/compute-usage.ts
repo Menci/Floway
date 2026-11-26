@@ -1,156 +1,112 @@
-import { gatewayFactSpace, type GatewayPipelineFacts, type ProtocolResponseKey, type ServeCandidate } from './facts.ts';
-import { isHttpStreamError, observeStreamOutcome, type ProtocolEvent, type ProtocolResult, type StreamVerdict } from './protocol-outcome.ts';
-import type { UsageRecord } from '../../repo/types.ts';
-import { usageMetrics } from '../../repo/usage-metrics.ts';
-import { currentHour } from '../shared/telemetry/hour.ts';
+import { defineOperationStage, type GatewayPipelineFacts, type OperationEvent, type OperationResult } from './facts.ts';
 import type { UsageMeasurement } from '../shared/telemetry/usage.ts';
-import type { HttpResponseFact } from '@floway-dev/http';
-import { move, type ManagedStream } from '@floway-dev/pipeline';
-import { priceRequest } from '@floway-dev/protocols/common';
-import type { ProtocolStreamError } from '@floway-dev/provider';
+import type { Facts, ManagedStream } from '@floway-dev/pipeline';
+import type { ProtocolError, ProtocolStreamError, ProviderOperation } from '@floway-dev/provider';
 
-export interface StreamUsageObserver<Event> {
-  readonly observe: (event: Event) => UsageMeasurement | null;
-  readonly finish: () => UsageMeasurement | null;
+type Usage = readonly UsageMeasurement[];
+
+export type UsageObservation =
+  | { kind: 'observed'; usage: readonly [] }
+  | { kind: 'observed'; usage: Usage; modelKey: string }
+  | { kind: 'upstream-error' }
+  | { kind: 'local' };
+
+export interface StreamUsage<Event> {
+  frame(event: Event): Usage | undefined;
+  done(): Usage;
+  error?(error: ProtocolStreamError): Usage | undefined;
 }
 
-export interface UsageObserverContext {
-  readonly candidate: ServeCandidate;
-  readonly http: HttpResponseFact | null;
+type UsageNeed<Op extends ProviderOperation> = 'provider.model' | 'provider.upstream' | 'response.http' | `request.${Op}`;
+type UsageContext<Needs extends readonly (keyof GatewayPipelineFacts)[]> = Pick<GatewayPipelineFacts, Needs[number]>;
+
+interface UsageReaders<Op extends ProviderOperation, Needs extends readonly UsageNeed<Op>[]> {
+  needs?: Needs;
+  result?(result: OperationResult<Op>, context: UsageContext<Needs>): Usage;
+  stream?(context: UsageContext<Needs>): StreamUsage<OperationEvent<Op>>;
 }
 
-export type UsageObserver<Key extends ProtocolResponseKey> =
-  | { readonly kind: 'unbillable' }
-  | {
-    readonly kind: 'billable';
-    readonly result?: (result: ProtocolResult<Key>, context: UsageObserverContext) => UsageMeasurement | null;
-    readonly stream?: (context: UsageObserverContext) => StreamUsageObserver<ProtocolEvent<Key>>;
-    readonly error?: (body: unknown, context: UsageObserverContext) => UsageMeasurement | null;
-  };
+type Outcome<Op extends ProviderOperation> =
+  | { kind: 'result'; result: OperationResult<Op> }
+  | { kind: 'stream'; stream: ManagedStream<OperationEvent<Op>, ProtocolStreamError> }
+  | ProtocolError;
 
-type UsageObservation =
-  | { readonly kind: 'reported'; readonly measurement: UsageMeasurement }
-  | { readonly kind: 'omitted' }
-  | { readonly kind: 'failed-before-usage' }
-  | { readonly kind: 'cancelled-before-usage' }
-  | { readonly kind: 'no-upstream-call' };
-
-export interface ComputedUsage {
-  readonly observation: UsageObservation;
-  readonly row: UsageRecord | null;
-}
-
-const { defineStage } = gatewayFactSpace<{}>();
-
-export const computeUsage = <const Key extends ProtocolResponseKey>(
-  responseKey: Key,
-  observer: UsageObserver<Key>,
-  verdict?: (event: ProtocolEvent<Key>) => StreamVerdict | undefined,
+export const computeUsage = <Op extends ProviderOperation, const Needs extends readonly UsageNeed<Op>[] = readonly []>(
+  operation: Op,
+  readers: UsageReaders<Op, Needs>,
 ) => {
-  const through = {
-    request: { needs: ['request.auth.apiKeyId', 'serve.candidate'], provides: [], consumes: [] },
-    response: {
-      needs: ['response.http', 'response.modelKey', responseKey],
-      provides: ['response.usage', responseKey],
-      consumes: [],
+  const outcome: string = `response.${operation}`;
+  const keys = readers.needs ?? [];
+  const requestNeeds: readonly string[] = keys.filter(key => key !== 'response.http');
+  const responseNeeds: readonly string[] = [outcome, 'response.usageModelKey?', ...keys.filter(key => key === 'response.http')];
+  const responseProvides: readonly string[] = [outcome, 'response.usage'];
+  return defineOperationStage({
+    name: `${operation}.compute-usage`,
+    through: {
+      request: { needs: requestNeeds, provides: [], consumes: [] },
+      response: { needs: responseNeeds, provides: responseProvides, consumes: ['response.usageModelKey'] },
     },
-  } as const;
-  const defineCompute = defineStage<typeof through>;
-  type MeteredAnswer = Awaited<ReturnType<Parameters<typeof defineCompute>[0]['execute']>>;
-  return defineCompute({
-    name: 'serve.compute-usage',
-    through,
     async execute(facts, scope) {
-      const back = await scope.next(facts);
-      const outcome = back[responseKey] as GatewayPipelineFacts[Key];
-      const usage = scope.deferred<ComputedUsage>();
-      const context = { candidate: facts['serve.candidate'], http: back['response.http'] };
-      const settle = (observation: UsageObservation): void => {
-        const row = observer.kind === 'billable'
-          ? computeRow(observation, facts['request.auth.apiKeyId'], facts['serve.candidate'], back['response.modelKey'])
-          : null;
-        usage.resolve(move({ observation, row }));
-      };
-
-      if (outcome.kind === 'error') {
-        const { source, cause } = outcome;
-        const kind = source === 'local'
-          ? 'no-upstream-call'
-          : isHttpStreamError(cause) && cause.kind === 'abort' ? 'cancelled-before-usage' : 'failed-before-usage';
-        const status = context.http?.status;
-        const measurement = kind === 'failed-before-usage' && status !== undefined && status >= 200 && status < 300 && observer.kind === 'billable'
-          ? observer.error?.(outcome.error, context)
-          : null;
-        settle(measurement ? { kind: 'reported', measurement } : { kind });
-        return { ...back, 'response.usage': usage.deferred } as MeteredAnswer;
+      const { 'response.usageModelKey': modelKey, ...answer }: Facts = await scope.next(facts);
+      const parsed = answer[outcome] as Outcome<Op>;
+      if (parsed.kind === 'error') {
+        const usage = scope.createDeferred(async (): Promise<UsageObservation> => ({
+          kind: parsed.source === 'upstream' ? 'upstream-error' : 'local',
+        }));
+        return { ...answer, 'response.usage': usage };
       }
-
-      if (outcome.kind === 'result') {
-        const measurement = observer.kind === 'unbillable' ? null : observer.result?.(outcome.result as ProtocolResult<Key>, context);
-        if (measurement === undefined) throw new TypeError(`The ${responseKey} usage stage needs a result observer`);
-        settle(measurement === null ? { kind: 'omitted' } : { kind: 'reported', measurement });
-        return { ...back, 'response.usage': usage.deferred } as MeteredAnswer;
-      }
-
-      const measure = observer.kind === 'unbillable' ? null : observer.stream?.(context);
-      if (measure === undefined) throw new TypeError(`The ${responseKey} usage stage needs a stream observer`);
-      const source = outcome.stream as ManagedStream<ProtocolEvent<Key>, ProtocolStreamError>;
-      const stream = scope.wrapStream(source, async function* (items, producer) {
-        let reported = false;
-        const end = observeStreamOutcome(verdict);
-        for await (const item of items) {
-          end.observe(item);
-          if (item.ok && !reported) {
-            const measurement = measure?.observe(item.value);
-            if (measurement) {
-              settle({ kind: 'reported', measurement });
-              reported = true;
-            }
-          }
-          yield item;
+      const observe = (usage: Usage): UsageObservation => {
+        if (usage.length === 0) return { kind: 'observed', usage: [] };
+        if (typeof modelKey !== 'string' || modelKey === '') {
+          throw new Error(`The ${operation} provider returned billable usage without a dispatched model key`);
         }
-        if (!reported) {
-          const measurement = measure?.finish();
-          if (measurement) {
-            settle({ kind: 'reported', measurement });
-            return;
+        return { kind: 'observed', usage, modelKey };
+      };
+      const context = Object.fromEntries(keys.map(key => [key, key === 'response.http' ? answer[key] : facts[key]])) as UsageContext<Needs>;
+      if (parsed.kind === 'result') {
+        if (!readers.result) throw new Error(`No usage reader for ${operation} result`);
+        const observed = observe(readers.result(parsed.result, context));
+        const usage = scope.createDeferred(async () => observed);
+        return { ...answer, 'response.usage': usage };
+      }
+
+      if (!readers.stream) throw new Error(`No usage reader for ${operation} stream`);
+      const reader = readers.stream(context);
+      const observation = Promise.withResolvers<UsageObservation>();
+      const usage = scope.createDeferred(() => observation.promise);
+      const stream = scope.wrapStream(parsed.stream, async function* (inner, producer) {
+        let reported = false;
+        try {
+          for await (const item of producer.read(inner)) {
+            if (!item.ok) {
+              if (!reported) {
+                if (item.error.kind === 'abort') {
+                  observation.resolve({ kind: 'local' });
+                } else {
+                  const observed = reader.error?.(item.error);
+                  observation.resolve(observed === undefined ? { kind: 'upstream-error' } : observe(observed));
+                }
+              }
+              producer.discard(inner);
+              yield item;
+              return;
+            }
+            if (!reported) {
+              const observed = reader.frame(item.value);
+              if (observed !== undefined) {
+                observation.resolve(observe(observed));
+                reported = true;
+              }
+            }
+            yield item;
           }
-          const outcome = end.finish(producer.signal);
-          settle({ kind: OBSERVATION_BY_END[outcome] });
+          if (!reported) observation.resolve(observe(reader.done()));
+        } catch (error) {
+          observation.reject(error);
+          throw error;
         }
       });
-      return {
-        ...back,
-        [responseKey]: move({ ...outcome, stream }),
-        'response.usage': usage.deferred,
-      } as MeteredAnswer;
+      return { ...answer, [outcome]: { kind: 'stream', stream }, 'response.usage': usage };
     },
   });
-};
-
-const OBSERVATION_BY_END = {
-  complete: 'omitted',
-  failure: 'failed-before-usage',
-  cancelled: 'cancelled-before-usage',
-} as const;
-
-const computeRow = (
-  observation: UsageObservation,
-  keyId: string,
-  { upstream, model }: ServeCandidate,
-  modelKey: string,
-): UsageRecord | null => {
-  if (observation.kind !== 'reported' && observation.kind !== 'omitted') return null;
-  const measurement = observation.kind === 'reported' ? observation.measurement : null;
-  const priced = priceRequest(model.pricing ?? null, measurement?.pricingFacts ?? {});
-  return {
-    keyId,
-    model: model.id,
-    upstream: upstream.id,
-    modelKey,
-    hour: currentHour(),
-    pricingSelector: priced.selector,
-    requests: 1,
-    metrics: usageMetrics(measurement?.quantities ?? {}, priced.rates),
-  };
 };

@@ -2,24 +2,22 @@ import { expect, test } from 'vitest';
 
 import { wrapOpenAIResponsesAffinityEgress } from '../../../../../src/data-plane/chat/openai-responses/affinity/egress.ts';
 import { analyzeOpenAIResponsesAffinity } from '../../../../../src/data-plane/chat/openai-responses/affinity/ingress.ts';
+import { expandShimCompactionItems } from '../../../../../src/data-plane/chat/openai-responses/compaction.ts';
 import { hydrateOpenAIResponsesPayload } from '../../../../../src/data-plane/chat/openai-responses/items/hydrate.ts';
 import { wrapOpenAIResponsesClientOutput } from '../../../../../src/data-plane/chat/openai-responses/items/output.ts';
 import { createOpenAIResponsesHttpStore } from '../../../../../src/data-plane/chat/openai-responses/items/store.ts';
-import { expandOpenAIResponsesCompactionItems } from '../../../../../src/data-plane/chat/openai-responses/pipeline/compact/items.ts';
-import { AffinityCodec, selectAffinityCandidates } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
-import type { ServeCandidate } from '../../../../../src/data-plane/pipeline/facts.ts';
+import { AffinityCodec, selectAffinityTargets } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
 import { initRepo } from '../../../../../src/repo/index.ts';
 import { encodeBase64UrlJson } from '../../../../../src/shared/base64url-json.ts';
 import { InMemoryRepo } from '../../../../repo/memory.ts';
+import { stubChatCandidate } from '../../shared/affinity/helpers.ts';
 import { TEST_OPENAI_RESPONSES_RETENTION_SECONDS, testOpenAIResponsesStatePolicy } from '../test-policy.ts';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesInputItem, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { toProviderModelFact } from '@floway-dev/provider';
-import { stubProviderModel } from '@floway-dev/test-utils';
 
-const modelCandidate = (upstream: string): ServeCandidate => ({
-  upstream: { id: upstream, kind: 'custom', name: upstream, config: {} },
-  model: toProviderModelFact(stubProviderModel({ id: 'model-a', upstreamModelId: 'model-a' })),
+const modelCandidate = (upstream: string) => stubChatCandidate({
+  upstream: { id: upstream },
+  model: { id: 'model-a', upstreamModelId: 'model-a', opaqueBlobCompatibilityScope: { bindToUpstream: true } },
 });
 
 test('affinity selects the route while item storage preserves the exact emitted id', async () => {
@@ -90,10 +88,10 @@ test('affinity selects the route while item storage preserves the exact emitted 
   }]);
   expect(affinity.evaluateCandidate(candidateA)).toMatchObject({ kind: 'accepted', degrades: false });
   expect(affinity.evaluateCandidate(candidateB)).toMatchObject({ kind: 'rejected' });
-  const selection = selectAffinityCandidates([candidateB, candidateA], affinity);
-  if ('kind' in selection) throw new Error(`Expected affinity selection, received ${selection.kind}`);
-  expect(selection.candidates).toEqual([candidateA]);
-  expect(selection.payloadFor(candidateA).input).toEqual([programOutput]);
+  const selection = selectAffinityTargets([candidateB, candidateA], affinity);
+  if (selection.kind !== 'selected') throw new Error(`Expected affinity selection, received ${selection.kind}`);
+  expect(selection.targets.map(({ candidate }) => candidate)).toEqual([candidateA]);
+  expect(selection.targets.find(({ candidate }) => candidate === candidateA)?.payload.input).toEqual([programOutput]);
 });
 
 test('compaction_summary carrier authenticates after alias canonicalization without rewriting its id', async () => {
@@ -222,5 +220,5 @@ test('gateway-owned compaction round-trips across affinity targets and expands w
   if (evaluation.kind === 'rejected') throw new Error('Expected portable compaction to be accepted');
   const materialized = evaluation.materialize();
   expect(materialized.input).toEqual([compaction]);
-  expect(expandOpenAIResponsesCompactionItems(materialized).input).toEqual(recovered);
+  expect(expandShimCompactionItems(materialized).input).toEqual(recovered);
 });

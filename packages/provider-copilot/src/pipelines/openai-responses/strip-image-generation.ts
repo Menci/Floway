@@ -1,61 +1,53 @@
-import { defineCopilotStage, type CopilotFacts } from '../facts.ts';
-import { move, transform } from '@floway-dev/pipeline';
-import { collectOpenAIResponsesTools, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesTool } from '@floway-dev/protocols/openai-responses';
-type Payload = CopilotFacts['request.openaiResponses'] & Pick<CanonicalOpenAIResponsesPayload, 'tools' | 'tool_choice'>;
+import type { OpenAIResponsesOperation } from './operations.ts';
+import { mapChanged } from '../shared/map-changed.ts';
+import { rewritePayload } from '../shared/rewrite-payload.ts';
+import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesTool } from '@floway-dev/protocols/openai-responses';
 
-export const stripImageGenerationFromPayload = (payload: Payload): Payload => {
-  let removed = false;
-  const keepTool = (tool: OpenAIResponsesTool): boolean => {
-    const keep = tool.type !== 'image_generation';
-    removed ||= !keep;
-    return keep;
-  };
+// Copilot filters public image generation out of Responses tool declarations
+// and selectors. Other tool carriers and their relative order stay intact.
+// https://github.com/caozhiyuan/copilot-api/blob/5d37d5b1ac6566c935a5c26d046396ee5fa423cc/src/routes/responses/handler.ts#L187-L204
+const omitImageGeneration = (tools: OpenAIResponsesTool[]): OpenAIResponsesTool[] => {
+  const remaining = tools.filter(tool => tool.type !== 'image_generation');
+  return remaining.length === tools.length ? tools : remaining;
+};
 
-  const { tools: rootTools, tool_choice: choice, ...rest } = payload;
-  const tools = Array.isArray(rootTools) ? rootTools.filter(keepTool) : rootTools;
-  const input = payload.input.map(item => {
+type ToolPayload = Pick<CanonicalOpenAIResponsesPayload, 'input' | 'tools' | 'tool_choice'>;
+
+const hasTools = ({ tools, input }: ToolPayload): boolean =>
+  (tools?.length ?? 0) > 0 || input.some(item =>
+    (item.type === 'additional_tools' || item.type === 'tool_search_output') && item.tools.length > 0);
+
+export const stripImageGenerationFromPayload = <Payload extends ToolPayload>(payload: Payload): Payload => {
+  const { tools, input, ...rest } = payload;
+  const remainingTools = Array.isArray(tools) ? omitImageGeneration(tools) : tools;
+  const remainingInput = mapChanged(input, item => {
     if (item.type !== 'additional_tools' && item.type !== 'tool_search_output') return item;
-    const tools = item.tools.filter(keepTool);
-    return tools.length === item.tools.length ? item : { ...item, tools };
+    const remaining = omitImageGeneration(item.tools);
+    return remaining === item.tools ? item : { ...item, tools: remaining };
   });
-  const clean = {
-    ...rest,
-    input,
-    ...(tools === undefined || (Array.isArray(tools) && tools.length === 0) ? {} : { tools }),
-  };
-  const hasTools = (): boolean => collectOpenAIResponsesTools({
-    model: clean.model,
-    input,
-    ...(tools !== undefined && { tools }),
-  }).length > 0;
 
+  const removeEmptyTools = Array.isArray(remainingTools) && remainingTools.length === 0;
+  const updated = remainingTools === tools && remainingInput === input && !removeEmptyTools ? payload : {
+    ...rest,
+    input: remainingInput,
+    ...(remainingTools === undefined || removeEmptyTools ? {} : { tools: remainingTools }),
+  } as Payload;
+  const { tool_choice: choice, ...withoutChoice } = updated;
   if (typeof choice === 'object' && choice !== null) {
     if (choice.type === 'image_generation') {
-      return hasTools() ? { ...clean, tool_choice: 'none' } : clean;
+      return (hasTools(updated) ? { ...updated, tool_choice: 'none' } : withoutChoice) as Payload;
     }
     if (choice.type === 'allowed_tools') {
-      const allowed = choice.tools.filter(tool => tool.type !== 'image_generation');
-      if (allowed.length !== choice.tools.length) {
-        return { ...clean, tool_choice: allowed.length === 0 && choice.mode === 'auto' ? 'none' : { ...choice, tools: allowed } };
+      const kept = choice.tools.filter(tool => tool.type !== 'image_generation');
+      if (kept.length !== choice.tools.length) {
+        return { ...updated, tool_choice: kept.length === 0 && choice.mode === 'auto' ? 'none' : { ...choice, tools: kept } } as Payload;
       }
     }
   }
-
-  if (choice === 'required' && removed && !hasTools()) return clean;
-  return choice === undefined ? clean : { ...clean, tool_choice: choice };
+  if (choice === 'required' && (remainingTools !== tools || remainingInput !== input) && !hasTools(updated)) {
+    return withoutChoice as Payload;
+  }
+  return updated as Payload;
 };
-// https://github.com/caozhiyuan/copilot-api/blob/5d37d5b1ac6566c935a5c26d046396ee5fa423cc/src/routes/responses/handler.ts#L187-L204
-export const stripImageGeneration = defineCopilotStage({
-  name: 'copilot.openaiResponses.stripImageGeneration',
-  through: {
-    request: { needs: ['request.openaiResponses'], provides: ['request.openaiResponses'], consumes: [] },
-    response: { needs: [], provides: [], consumes: [] },
-  },
-  execute: transform(() => ({
-    request(facts) {
-      const payload = facts['request.openaiResponses'];
-      const next = stripImageGenerationFromPayload(payload);
-      return { ...facts, 'request.openaiResponses': move(next) };
-    },
-  })),
-});
+
+export const stripImageGeneration = (operation: OpenAIResponsesOperation) => rewritePayload(operation, 'stripImageGeneration', stripImageGenerationFromPayload);

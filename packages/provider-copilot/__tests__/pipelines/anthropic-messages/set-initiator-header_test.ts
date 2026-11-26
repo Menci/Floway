@@ -1,17 +1,19 @@
 import { test } from 'vitest';
 
 import { setInitiatorHeader } from '../../../src/pipelines/anthropic-messages/set-initiator-header.ts';
-import { runStage, type StageRequest } from '../stage.ts';
+import { inspectStages, type StageFixture } from '../inspect.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, stubProviderModel } from '@floway-dev/test-utils';
 
-const requestFor = (payload: AnthropicMessagesPayload): StageRequest<'anthropicMessages'> => ({
+const invocation = (payload: AnthropicMessagesPayload): StageFixture<'anthropicMessages'> => ({
   payload,
   headers: new Headers(),
+  anthropicBeta: [],
+  model: stubProviderModel({ endpoints: { anthropicMessages: {} } }),
 });
 
 test('Anthropic Messages initiator is user when the last user turn mixes text and tool_result', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'claude-test',
     max_tokens: 10,
     messages: [
@@ -25,13 +27,13 @@ test('Anthropic Messages initiator is user when the last user turn mixes text an
     ],
   });
 
-  const result = await runStage(setInitiatorHeader, 'anthropicMessages', request);
+  const ctx = await inspectStages('anthropicMessages', setInitiatorHeader('anthropicMessages'), fixture);
 
-  assertEquals(result.headers.get('x-initiator'), 'user');
+  assertEquals(ctx.headers.get('x-initiator'), 'user');
 });
 
 test('Anthropic Messages initiator is agent when the last user turn is entirely tool_result blocks', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'claude-test',
     max_tokens: 10,
     messages: [
@@ -44,7 +46,7 @@ test('Anthropic Messages initiator is agent when the last user turn is entirely 
     ],
   });
 
-  const result = await runStage(setInitiatorHeader, 'anthropicMessages', request);
+  const ctx = await inspectStages('anthropicMessages', setInitiatorHeader('anthropicMessages'), fixture);
 
-  assertEquals(result.headers.get('x-initiator'), 'agent');
+  assertEquals(ctx.headers.get('x-initiator'), 'agent');
 });

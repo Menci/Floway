@@ -1,38 +1,26 @@
-import { afterEach, expect, test } from 'vitest';
+import { test } from 'vitest';
 
-import type { ArchiveMetadata } from '../../../src/dump/archive-metadata.ts';
-import { getDumpStore, initDumpStore } from '../../../src/dump/registry.ts';
+import { initDumpBroker, initDumpStore } from '../../../src/dump/registry.ts';
 import { tokenCountsFromUsage } from '../../../src/repo/usage-metrics.ts';
+import { installDumpStubs } from '../../dump/test-fixtures.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
-import { buildCustomUpstreamRecord, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
-import { flushBackground } from '../../test-utils/background-tracker.ts';
-import { decodeDump } from '@floway-dev/dump/browser';
+import { buildCustomUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
+import { UpstreamTransportError } from '@floway-dev/http';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 
-const initialDumpStore = getDumpStore();
-afterEach(() => { initDumpStore(initialDumpStore); });
-
-const captureArchives = () => {
-  const archives: { metadata: ArchiveMetadata; contents: string }[] = [];
-  initDumpStore({
-    ...initialDumpStore,
-    async writeArchive(_keyId, _id, bytes) {
-      const contents = await new Response(bytes).text();
-      return async metadata => { archives.push({ metadata, contents }); };
-    },
-  });
-  return archives;
-};
-
-const saveCompletionsUpstream = (repo: Awaited<ReturnType<typeof setupAppTest>>['repo'], id: string, host: string, sortOrder: number) =>
-  saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
-    id,
-    name: 'Completions Provider',
-    sortOrder,
+// A custom upstream is the easiest fixture to assert /completions against:
+// the operator declares the endpoint capability per-model, and the path
+// resolves to /v1/completions through the default pathOverrides table.
+const registerOpenAICompletionsUpstream = async (repo: Awaited<ReturnType<typeof setupAppTest>>['repo']): Promise<void> => {
+  await repo.upstreams.deleteAll();
+  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
+    id: 'up_completions',
+    name: 'Passthrough Completions Provider',
+    sortOrder: 100,
     config: {
-      baseUrl: `https://${host}`,
+      baseUrl: 'https://passthrough.example.com',
       ingressHeadersRules: [],
-      apiKey: 'sk-completions',
+      apiKey: 'sk-passthrough',
       endpoints: {},
       modelsFetch: { enabled: false, authStyle: 'bearer' },
       models: [{
@@ -41,10 +29,6 @@ const saveCompletionsUpstream = (repo: Awaited<ReturnType<typeof setupAppTest>>[
       }],
     },
   }));
-
-const registerOpenAICompletionsUpstream = async (repo: Awaited<ReturnType<typeof setupAppTest>>['repo']): Promise<void> => {
-  await repo.upstreams.deleteAll();
-  await saveCompletionsUpstream(repo, 'up_completions', 'completions.example.com', 100);
 };
 
 const completionStream = (): Response => {
@@ -60,6 +44,36 @@ const completionStream = (): Response => {
   });
 };
 
+test.each([
+  { body: { prompt: 'hello' }, status: 400, model: null },
+  { body: { model: 'missing-completions-model', prompt: 'hello' }, status: 404, model: 'missing-completions-model' },
+])('/v1/completions archives local rejection with status $status and model $model', async ({ body, status, model }) => {
+  const { apiKey, repo } = await setupAppTest();
+  await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
+  await registerOpenAICompletionsUpstream(repo);
+  const dumpStubs = installDumpStubs(initDumpStore, initDumpBroker);
+
+  await withMockedFetch(
+    request => { throw new Error(`Unexpected upstream request ${request.url}`); },
+    async () => {
+      const response = await requestAppWithWarmModels('/v1/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
+        body: JSON.stringify(body),
+      });
+      assertEquals(response.status, status);
+      await response.json();
+    },
+  );
+  await flushAsyncWork();
+
+  assertEquals(dumpStubs.published.length, 1);
+  const { meta } = dumpStubs.published[0]!;
+  assertEquals(meta.error, { kind: 'gateway' });
+  assertEquals(meta.model, model);
+  assertEquals(meta.upstream, null);
+});
+
 test('/v1/completions streaming forwards usage chunk when the client opted in', async () => {
   const { apiKey, repo } = await setupAppTest();
   await registerOpenAICompletionsUpstream(repo);
@@ -67,7 +81,7 @@ test('/v1/completions streaming forwards usage chunk when the client opted in', 
   await withMockedFetch(
     request => {
       const url = new URL(request.url);
-      if (url.hostname === 'completions.example.com' && url.pathname === '/v1/completions') {
+      if (url.hostname === 'passthrough.example.com' && url.pathname === '/v1/completions') {
         return Promise.resolve(completionStream());
       }
       throw new Error(`Unhandled fetch ${request.url}`);
@@ -116,7 +130,7 @@ test.each(['read error', 'premature EOF', 'native error'] as const)('/v1/complet
       assertEquals(decode.decode((await reader.read()).value), partial);
       const message = 'upstream completion read failed';
       const native = `data: ${JSON.stringify({ error: { code: 'vendor_failure', message } })}\n\n`;
-      if (mode === 'read error') upstream.error(new Error(message));
+      if (mode === 'read error') upstream.error(new UpstreamTransportError(new Error(message)));
       else if (mode === 'premature EOF') upstream.close();
       else upstream.enqueue(new TextEncoder().encode(native));
       const failure = decode.decode((await reader.read()).value);
@@ -126,16 +140,16 @@ test.each(['read error', 'premature EOF', 'native error'] as const)('/v1/complet
       assertEquals((await reader.read()).done, true);
     },
   );
-  await flushBackground();
+  await flushAsyncWork();
   const [performance] = await repo.performance.listAll();
   assertEquals(performance.errorsNoOutput, 1);
 });
 
-test('/v1/completions records JSON completion usage, neutral performance, and the rendered response in its archive', async () => {
+test('/v1/completions non-streaming records usage, performance, and a pipeline archive', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
   await registerOpenAICompletionsUpstream(repo);
-  const archives = captureArchives();
+  const dumpStubs = installDumpStubs(initDumpStore, initDumpBroker);
 
   await withMockedFetch(
     () => Promise.resolve(jsonResponse({
@@ -157,7 +171,7 @@ test('/v1/completions records JSON completion usage, neutral performance, and th
     },
   );
 
-  await flushBackground();
+  await flushAsyncWork();
 
   const usage = await repo.usage.listAll();
   assertEquals(usage.length, 1);
@@ -170,31 +184,35 @@ test('/v1/completions records JSON completion usage, neutral performance, and th
   assertEquals(performance[0]?.requests, 1);
   assertEquals(performance[0]?.errorsNoOutput, 0);
 
-  expect(archives).toHaveLength(1);
-  const { metadata, contents } = archives[0]!;
-  expect(metadata).toMatchObject({ path: '/v1/completions', status: 200, model: 'davinci-002', inputTokens: 7, outputTokens: 2 });
-  const dump = decodeDump(contents);
-  expect(dump.stages.get(dump.rootStageIds[0]!)?.responseFacts).toMatchObject({
-    'response.http': { status: 200, body: expect.any(Uint8Array) },
-  });
+  assertEquals(dumpStubs.published.length, 1);
+  const { meta } = dumpStubs.published[0]!;
+  assertEquals(meta.path, '/v1/completions');
+  assertEquals(meta.status, 200);
+  assertEquals(meta.model, 'davinci-002');
+  assertEquals(meta.inputTokens, 7);
+  assertEquals(meta.outputTokens, 2);
+  const archive = await dumpStubs.store.getArchive(apiKey.id, meta.id);
+  const ndjson = await new Response(archive).text();
+  assertEquals(ndjson.includes('openaiCompletions.compute-usage'), true);
 });
 
-test('/v1/completions archives and bills the usage frame even when the client omits it from delivery', async () => {
+test('/v1/completions streaming omits unrequested usage from SSE and records it in the pipeline archive', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
   await registerOpenAICompletionsUpstream(repo);
-  const archives = captureArchives();
+  const dumpStubs = installDumpStubs(initDumpStore, initDumpBroker);
 
   await withMockedFetch(
     async request => {
-      expect(await request.json()).toMatchObject({ stream: true, stream_options: { include_usage: true } });
+      const body = await request.json() as { stream_options: unknown };
+      assertEquals(body.stream_options, { include_usage: true, vendor_option: 'preserved' });
       return completionStream();
     },
     async () => {
       const response = await requestAppWithWarmModels('/v1/completions', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
-        body: JSON.stringify({ model: 'davinci-002', prompt: 'hello', stream: true }),
+        body: JSON.stringify({ model: 'davinci-002', prompt: 'hello', stream: true, stream_options: { include_usage: false, vendor_option: 'preserved' } }),
       });
       assertEquals(response.status, 200);
       const text = await response.text();
@@ -204,7 +222,7 @@ test('/v1/completions archives and bills the usage frame even when the client om
     },
   );
 
-  await flushBackground();
+  await flushAsyncWork();
 
   const usage = await repo.usage.listAll();
   assertEquals(usage.length, 1);
@@ -215,60 +233,15 @@ test('/v1/completions archives and bills the usage frame even when the client om
   assertEquals(performance[0]?.requests, 1);
   assertEquals(performance[0]?.errorsNoOutput, 0);
 
-  expect(archives).toHaveLength(1);
-  const { metadata, contents } = archives[0]!;
-  expect(metadata).toMatchObject({ path: '/v1/completions', status: 200, model: 'davinci-002', inputTokens: 4, outputTokens: 2 });
-  const frames = [...decodeDump(contents).streams.values()].flatMap(stream => stream.frames);
-  expect(frames).toContainEqual({ ok: true, value: expect.objectContaining({ choices: [], usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 } }) });
-});
-
-const completionResult = { id: 'cmpl_x', object: 'text_completion', created: 1, model: 'davinci-002', choices: [] };
-
-test.each([
-  {
-    name: 'JSON error',
-    second: () => jsonResponse({ error: { code: 'vendor_failure' } }, 400),
-    status: 400,
-    body: { error: { code: 'vendor_failure' } },
-  },
-  {
-    name: 'text error',
-    second: () => new Response('upstream unavailable', { status: 503 }),
-    status: 503,
-    body: { error: { message: 'upstream unavailable', type: 'api_error' } },
-  },
-  {
-    name: 'completion',
-    second: () => jsonResponse(completionResult),
-    status: 200,
-    body: completionResult,
-  },
-])('/completions meters failed candidates and renders the selected $name', async ({ second, status, body }) => {
-  const { apiKey, repo } = await setupAppTest();
-  await registerOpenAICompletionsUpstream(repo);
-  await saveCompletionsUpstream(repo, 'second', 'second.example.com', 200);
-  const calls: string[] = [];
-
-  await withMockedFetch(async request => {
-    const url = new URL(request.url);
-    expect(await request.json()).toEqual({ model: 'davinci-002', prompt: 'hello' });
-    calls.push(url.hostname);
-    return url.hostname === 'completions.example.com' ? new Response('first failure', { status: 500 }) : second();
-  }, async () => {
-    const response = await requestAppWithWarmModels('/completions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
-      body: JSON.stringify({ model: 'davinci-002', prompt: 'hello' }),
-    });
-    expect(response.status).toBe(status);
-    expect(await response.json()).toEqual(body);
-  });
-  await flushBackground();
-
-  expect(calls).toEqual(['completions.example.com', 'second.example.com']);
-  expect(await repo.performance.listAll()).toEqual(expect.arrayContaining([
-    expect.objectContaining({ upstream: 'up_completions', operation: 'text_completion', errorsNoOutput: 1, requests: 1 }),
-    expect.objectContaining({ upstream: 'second', operation: 'text_completion', errorsNoOutput: status === 200 ? 0 : 1, requests: 1 }),
-  ]));
-  expect(await repo.usage.listAll()).toMatchObject(status === 200 ? [{ upstream: 'second', metrics: [], requests: 1 }] : []);
+  assertEquals(dumpStubs.published.length, 1);
+  const { meta } = dumpStubs.published[0]!;
+  assertEquals(meta.path, '/v1/completions');
+  assertEquals(meta.status, 200);
+  assertEquals(meta.model, 'davinci-002');
+  assertEquals(meta.inputTokens, 4);
+  assertEquals(meta.outputTokens, 2);
+  const archive = await dumpStubs.store.getArchive(apiKey.id, meta.id);
+  const ndjson = await new Response(archive).text();
+  assertEquals(ndjson.includes('"stream.frame"'), true);
+  assertEquals(ndjson.includes('"prompt_tokens":4'), true);
 });

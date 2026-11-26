@@ -1,99 +1,51 @@
-import { factSpace, move, transform } from '@floway-dev/pipeline';
+import { vendorStage } from './vendor-stage.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsAssistantMessageEx, OpenAIChatCompletionsMessage, OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsReasoningItemEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import type { GatewayFacts } from '@floway-dev/provider';
 
-const { defineStage } = factSpace<Pick<GatewayFacts, 'provider.model' | 'request.openaiChatCompletions' | 'response.openaiChatCompletions'>>();
-
-// DeepSeek takes its own thinking control, reasoning replay, JSON format, and cache usage fields.
 // https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
 // https://api-docs.deepseek.com/guides/kv_cache
 // https://api-docs.deepseek.com/quick_start/agent_integrations/oh_my_pi
-export const normalizeDeepSeek = defineStage({
-  name: 'ollama.openaiChatCompletions.normalizeDeepSeek',
-  through: {
-    request: { needs: ['provider.model', 'request.openaiChatCompletions'], provides: ['request.openaiChatCompletions'], consumes: [] },
-    response: { needs: ['response.openaiChatCompletions'], provides: ['response.openaiChatCompletions'], consumes: [] },
-  },
-  execute: transform(scope => {
-    let enabled: boolean;
-    return {
-      request: facts => {
-        enabled = facts['provider.model'].enabledFlags.includes('vendor-deepseek');
-        if (!enabled) return facts;
-        return { ...facts, 'request.openaiChatCompletions': move(rewriteOutboundPayload(facts['request.openaiChatCompletions'])) };
-      },
-      response: back => {
-        const outcome = back['response.openaiChatCompletions'];
-        if (!enabled || outcome.kind !== 'stream') return back;
-        const stream = scope.wrapStream(outcome.stream, async function* (source) {
-          for await (const item of source) {
-            if (!item.ok) {
-              yield item;
-              continue;
-            }
-            const value = rewriteInboundUsage(rewriteInboundDeltas(item.value));
-            yield value === item.value ? item : { ok: true, value };
-          }
-        });
-        return { ...back, 'response.openaiChatCompletions': move({ kind: 'stream', stream }) };
-      },
-    };
-  }),
-});
+export const normalizeDeepSeek = vendorStage('vendor-deepseek', rewriteRequest, rewriteChunk);
 
-const synthesizeFromItems = (items: OpenAIChatCompletionsReasoningItemEx[] | null | undefined): string | undefined => {
-  if (!items?.length) return undefined;
-  const parts = items.flatMap(item => item.summary?.map(part => part.text) ?? []);
-  return parts.length > 0 ? parts.join('') : undefined;
-};
+function rewriteRequest(payload: OpenAIChatCompletionsPayloadEx): OpenAIChatCompletionsPayloadEx {
+  let next = payload;
+  if (next.reasoning_effort === 'none') {
+    const { reasoning_effort: _effort, ...rest } = next;
+    const shaped = { ...rest, thinking: { type: 'disabled' } };
+    next = shaped;
+  }
+  if (next.response_format?.type === 'json_schema') next = { ...next, response_format: { type: 'json_object' } };
+  const messages = next.messages.map(rewriteMessage);
+  return messages.some((message, index) => message !== next.messages[index]) ? { ...next, messages } : next;
+}
 
-const rewriteOutboundMessage = (message: OpenAIChatCompletionsMessage): OpenAIChatCompletionsMessage => {
+function rewriteMessage(message: OpenAIChatCompletionsMessage): OpenAIChatCompletionsMessage {
   if (message.role !== 'assistant') return message;
-  const { reasoning_text, reasoning_opaque: _opaque, reasoning_items, ...rest } = message as OpenAIChatCompletionsAssistantMessageEx;
-  const text = typeof reasoning_text === 'string' ? reasoning_text : synthesizeFromItems(reasoning_items as OpenAIChatCompletionsReasoningItemEx[] | null | undefined);
-  return text === undefined ? rest : { ...rest, reasoning_content: text } as OpenAIChatCompletionsMessage;
-};
+  const { reasoning_text, reasoning_opaque, reasoning_items, ...rest } = message as OpenAIChatCompletionsAssistantMessageEx;
+  if (reasoning_text === undefined && reasoning_opaque === undefined && reasoning_items === undefined) return message;
+  // DeepSeek requires reasoning_content on replayed tool calls.
+  const items = reasoning_items as OpenAIChatCompletionsReasoningItemEx[] | null | undefined;
+  const parts = items?.flatMap(item => item.summary?.map(part => part.text) ?? []) ?? [];
+  const text = typeof reasoning_text === 'string' ? reasoning_text : (parts.length > 0 ? parts.join('') : undefined);
+  const shaped = text === undefined ? rest : { ...rest, reasoning_content: text };
+  return shaped as OpenAIChatCompletionsMessage;
+}
 
-const stripCanonicalReasoningSentinel = (payload: OpenAIChatCompletionsPayloadEx): OpenAIChatCompletionsPayloadEx => {
-  if (payload.reasoning_effort !== 'none') return payload;
-  const { reasoning_effort: _stripped, ...rest } = payload;
-  return { ...rest, thinking: { type: 'disabled' } } as OpenAIChatCompletionsPayloadEx;
-};
-
-const rewriteOutboundPayload = (payload: OpenAIChatCompletionsPayloadEx): OpenAIChatCompletionsPayloadEx => {
-  const withDisable = stripCanonicalReasoningSentinel(payload);
-  const withResponseFormat = withDisable.response_format?.type === 'json_schema'
-    ? { ...withDisable, response_format: { type: 'json_object' as const } }
-    : withDisable;
-  return { ...withResponseFormat, messages: withResponseFormat.messages.map(rewriteOutboundMessage) };
-};
-
-const rewriteInboundDeltas = (chunk: OpenAIChatCompletionsStreamEvent): OpenAIChatCompletionsStreamEvent => {
-  let changed = false;
+function rewriteChunk(chunk: OpenAIChatCompletionsStreamEvent): OpenAIChatCompletionsStreamEvent {
   const choices = chunk.choices.map(choice => {
     const delta = choice.delta as OpenAIChatCompletionsAssistantDeltaEx;
-    if (typeof delta.reasoning_content !== 'string') return choice;
     const { reasoning_content, ...rest } = delta;
-    changed = true;
-    return {
-      ...choice,
-      delta: { ...rest, ...(delta.reasoning_text === undefined ? { reasoning_text: reasoning_content } : {}) },
-    };
+    return typeof reasoning_content === 'string'
+      ? { ...choice, delta: { ...rest, ...(delta.reasoning_text === undefined && { reasoning_text: reasoning_content }) } }
+      : choice;
   });
-  return changed ? { ...chunk, choices } : chunk;
-};
-
-const rewriteInboundUsage = (chunk: OpenAIChatCompletionsStreamEvent): OpenAIChatCompletionsStreamEvent => {
-  const wireUsage: unknown = chunk.usage;
-  if (!isJsonObject(wireUsage)) return chunk;
-  const { prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: miss, ...usage } = wireUsage;
-  if (hit === undefined && miss === undefined) return chunk;
-  if (typeof hit === 'number') {
-    usage.prompt_tokens_details = {
-      ...(isJsonObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {}),
-      cached_tokens: hit,
-    };
-  }
-  return { ...chunk, usage: usage as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']> };
-};
+  const next = choices.some((choice, index) => choice !== chunk.choices[index]) ? { ...chunk, choices } : chunk;
+  const usage: unknown = next.usage;
+  if (!isJsonObject(usage)) return next;
+  const { prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: miss, ...rest } = usage;
+  if (hit === undefined && miss === undefined) return next;
+  const normalized = typeof hit === 'number'
+    ? { ...rest, prompt_tokens_details: { ...(isJsonObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {}), cached_tokens: hit } }
+    : rest;
+  return { ...next, usage: normalized as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']> };
+}

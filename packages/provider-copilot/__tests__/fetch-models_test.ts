@@ -1,7 +1,7 @@
-import { expect, test, vi } from 'vitest';
+import { test } from 'vitest';
 
-import { createCopilotCredentials } from '../src/auth.ts';
-import { fetchCopilotModels } from '../src/fetch-models.ts';
+import { createCopilotService } from '../src/service.ts';
+import type { ProviderFetcher } from '@floway-dev/http';
 import { ProviderModelsUnavailableError, initProviderRepo, directFetcher, type UpstreamRecord } from '@floway-dev/provider';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 
@@ -33,8 +33,13 @@ const installRepoAndConfig = async () => {
       saveState: async () => {},
     },
   }));
-  return { id, githubHost: 'github.com', githubToken };
+  return stub;
 };
+
+const providerFetch: ProviderFetcher = async (url, init) => ({ response: await directFetcher(url, init) });
+const fetchCopilotModels = (record: UpstreamRecord) => createCopilotService().refreshCatalog(record, providerFetch, (message, error) => {
+  throw new Error(message, { cause: error });
+}, () => {});
 
 const copilotTokenResponse = (request: Request): Response | null => {
   const url = new URL(request.url);
@@ -58,7 +63,7 @@ test('fetchCopilotModels throws ProviderModelsUnavailableError with null httpRes
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      try { await fetchCopilotModels(config, async (url, init) => ({ ok: true, value: await directFetcher(url, init) }), createCopilotCredentials()); } catch (e) { thrown = e; }
+      try { await fetchCopilotModels(config); } catch (e) { thrown = e; }
     },
   );
   if (!(thrown instanceof ProviderModelsUnavailableError)) throw new Error('expected ProviderModelsUnavailableError');
@@ -81,7 +86,7 @@ test('fetchCopilotModels tags the request with the model-access intent and omits
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      await fetchCopilotModels(config, async (url, init) => ({ ok: true, value: await directFetcher(url, init) }), createCopilotCredentials());
+      await fetchCopilotModels(config);
     },
   );
 
@@ -89,12 +94,4 @@ test('fetchCopilotModels tags the request with the model-access intent and omits
   assertEquals(observed.get('openai-intent'), 'model-access');
   assertEquals(observed.get('x-interaction-type'), 'model-access');
   assertEquals(observed.get('content-type'), null);
-});
-
-test('a fetcher defect during catalog authorization propagates without retrying', async () => {
-  const config = await installRepoAndConfig();
-  const bug = new TypeError('catalog fetcher bug');
-  const fetcher = vi.fn(async () => { throw bug; });
-  await expect(fetchCopilotModels(config, fetcher, createCopilotCredentials())).rejects.toBe(bug);
-  expect(fetcher).toHaveBeenCalledOnce();
 });

@@ -1,17 +1,19 @@
 import { test } from 'vitest';
 
 import { applyTopLevelCacheControl } from '../../../src/pipelines/anthropic-messages/apply-top-level-cache-control.ts';
-import { runStage, type StageRequest } from '../stage.ts';
+import { inspectStages, type StageFixture } from '../inspect.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, stubProviderModel } from '@floway-dev/test-utils';
 
-const requestFor = (payload: AnthropicMessagesPayload & { cache_control?: { type: 'ephemeral' } }): StageRequest<'anthropicMessages'> => ({
+const invocation = (payload: AnthropicMessagesPayload & { cache_control?: { type: 'ephemeral' } }): StageFixture<'anthropicMessages'> => ({
   payload,
   headers: new Headers(),
+  anthropicBeta: [],
+  model: stubProviderModel({ endpoints: { anthropicMessages: {} } }),
 });
 
 test('ports top-level cache_control onto the last cacheable block and drops the root field', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'claude-test',
     max_tokens: 10,
     cache_control: { type: 'ephemeral' },
@@ -22,30 +24,30 @@ test('ports top-level cache_control onto the last cacheable block and drops the 
     ],
   });
 
-  const result = await runStage(applyTopLevelCacheControl, 'anthropicMessages', request);
+  const ctx = await inspectStages('anthropicMessages', applyTopLevelCacheControl, fixture);
 
-  assertEquals((result.payload as { cache_control?: unknown }).cache_control, undefined);
-  assertEquals(result.payload.messages[2].content, [{ type: 'text', text: 'second', cache_control: { type: 'ephemeral' } }]);
-  assertEquals(result.payload.messages[0].content, [{ type: 'text', text: 'first' }]);
+  assertEquals((ctx.payload as { cache_control?: unknown }).cache_control, undefined);
+  assertEquals(ctx.payload.messages[2].content, [{ type: 'text', text: 'second', cache_control: { type: 'ephemeral' } }]);
+  assertEquals(ctx.payload.messages[0].content, [{ type: 'text', text: 'first' }]);
 });
 
 test('respects an explicit cache_control on the last cacheable block', async () => {
   const explicit = { type: 'ephemeral', ttl: '1h' } as { type: 'ephemeral' };
-  const request = requestFor({
+  const fixture = invocation({
     model: 'claude-test',
     max_tokens: 10,
     cache_control: { type: 'ephemeral' },
     messages: [{ role: 'user', content: [{ type: 'text', text: 'hi', cache_control: explicit }] }],
   });
 
-  const result = await runStage(applyTopLevelCacheControl, 'anthropicMessages', request);
+  const ctx = await inspectStages('anthropicMessages', applyTopLevelCacheControl, fixture);
 
-  assertEquals((result.payload as { cache_control?: unknown }).cache_control, undefined);
-  assertEquals(result.payload.messages[0].content, [{ type: 'text', text: 'hi', cache_control: explicit }]);
+  assertEquals((ctx.payload as { cache_control?: unknown }).cache_control, undefined);
+  assertEquals(ctx.payload.messages[0].content, [{ type: 'text', text: 'hi', cache_control: explicit }]);
 });
 
 test('walks past trailing non-cacheable blocks to find the last cacheable one', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'claude-test',
     max_tokens: 10,
     cache_control: { type: 'ephemeral' },
@@ -55,9 +57,9 @@ test('walks past trailing non-cacheable blocks to find the last cacheable one', 
     ],
   });
 
-  const result = await runStage(applyTopLevelCacheControl, 'anthropicMessages', request);
+  const ctx = await inspectStages('anthropicMessages', applyTopLevelCacheControl, fixture);
 
-  assertEquals((result.payload as { cache_control?: unknown }).cache_control, undefined);
-  assertEquals(result.payload.messages[1].content, [{ signature: '', type: 'thinking', thinking: 'pondering' }]);
-  assertEquals(result.payload.messages[0].content, [{ type: 'text', text: 'q', cache_control: { type: 'ephemeral' } }]);
+  assertEquals((ctx.payload as { cache_control?: unknown }).cache_control, undefined);
+  assertEquals(ctx.payload.messages[1].content, [{ signature: '', type: 'thinking', thinking: 'pondering' }]);
+  assertEquals(ctx.payload.messages[0].content, [{ type: 'text', text: 'q', cache_control: { type: 'ephemeral' } }]);
 });

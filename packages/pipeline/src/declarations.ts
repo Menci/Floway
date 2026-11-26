@@ -1,11 +1,22 @@
-import type { Facts } from './facts.ts';
+import type { Facts } from './values.ts';
+
+export type FactKey<Space> = (keyof Space & string) | `${keyof Space & string}?`;
+type Unmarked<K> = K extends `${infer Key}?` ? Key : K;
+type RequiredKeys<K> = Exclude<K, `${string}?`>;
+type Without<K, Removed> = K extends string ? Unmarked<K> extends Removed ? never : K : never;
+
+export type FactShape<Space, K> = {
+  [Key in RequiredKeys<K> & keyof Space]-?: Required<Space>[Key];
+} & {
+  [Key in Exclude<Unmarked<K>, RequiredKeys<K>> & keyof Space]?: Required<Space>[Key];
+};
 
 export type KeyList<K extends string = string> = readonly K[];
 
 export interface Side<K extends string = string> {
   readonly needs: KeyList<K>;
   readonly provides: KeyList<K>;
-  readonly consumes: KeyList<K>;
+  readonly consumes: KeyList<Exclude<K, `${string}?`>>;
 }
 
 export interface Through<K extends string = string> {
@@ -17,12 +28,16 @@ export interface Return<K extends string = string> {
   readonly provides: KeyList<K>;
 }
 
+export type Handoff<Space, D extends Side> = FactShape<Space,
+  D['provides'][number] | Without<D['needs'][number], D['consumes'][number]>
+> & { [K in D['consumes'][number]]?: never };
+
 export type Keys = ReadonlyMap<string, boolean>;
 
 export interface ParsedSide {
   readonly needs: Keys;
   readonly provides: Keys;
-  readonly consumes: Keys;
+  readonly consumes: ReadonlySet<string>;
 }
 
 export interface ParsedThrough {
@@ -46,11 +61,12 @@ export const parseKeys = (keys: KeyList, where: string): Keys => {
 const parseSide = (side: Side, where: string): ParsedSide => {
   const needs = parseKeys(side.needs, `${where} needs`);
   const provides = parseKeys(side.provides, `${where} provides`);
-  const consumes = parseKeys(side.consumes, `${where} consumes`);
-  for (const key of consumes.keys()) {
+  const consumed = parseKeys(side.consumes, `${where} consumes`);
+  for (const [key, unmarked] of consumed) {
+    if (!unmarked) throw new TypeError(`${where} marks consumed key "${key}" as optional`);
     if (provides.has(key)) throw new TypeError(`${where} both consumes and provides "${key}"`);
   }
-  return { needs, provides, consumes };
+  return { needs, provides, consumes: new Set(consumed.keys()) };
 };
 
 export const parseThrough = (declaration: Through, where: string): ParsedThrough => ({
@@ -64,15 +80,15 @@ export const requireKeys = (facts: Facts, keys: Keys, where: string): void => {
   }
 };
 
-const written = (facts: Facts, declaration: ParsedSide, where: string): void => {
-  requireKeys(facts, declaration.provides, where);
-  for (const key of declaration.consumes.keys()) {
-    if (Object.hasOwn(facts, key)) throw new TypeError(`${where} must consume "${key}"`);
+const checkWrites = (after: Facts, declaration: ParsedSide, where: string): void => {
+  requireKeys(after, declaration.provides, where);
+  for (const key of declaration.consumes) {
+    if (Object.hasOwn(after, key)) throw new TypeError(`${where} must consume "${key}"`);
   }
 };
 
 export const checkHandoff = (before: Facts, after: Facts, declaration: ParsedSide, where: string): void => {
-  written(after, declaration, where);
+  checkWrites(after, declaration, where);
   for (const key of Object.keys(before)) {
     if (declaration.consumes.has(key)) continue;
     if (!Object.hasOwn(after, key) || (!declaration.provides.has(key) && !Object.is(before[key], after[key]))) {
@@ -86,30 +102,50 @@ export const checkHandoff = (before: Facts, after: Facts, declaration: ParsedSid
   }
 };
 
-export const checkReturn = (facts: Facts, provides: Keys | undefined, where: string): void => {
-  if (!provides) throw new TypeError(`${where} returned without a continuation or a return declaration`);
+export const checkReturn = (facts: Facts, provides: Keys, where: string): void => {
   requireKeys(facts, provides, where);
   for (const key of Object.keys(facts)) {
     if (!provides.has(key)) throw new TypeError(`${where} returned undeclared "${key}"`);
   }
 };
 
-export const checkUp = (
-  answer: Facts,
-  calls: readonly { readonly facts: Facts; readonly declaration: ParsedSide }[],
-  where: string,
-): void => {
+export interface ContinuationAnswer {
+  readonly facts: Facts;
+  readonly declaration: ParsedSide;
+}
+
+export const checkContinuation = (answer: Facts, calls: readonly ContinuationAnswer[], where: string): void => {
+  const [first] = calls;
+  if (!first) throw new TypeError(`${where} returned without a child answer`);
   if (calls.length === 1) {
-    const [{ facts, declaration }] = calls;
-    checkHandoff(facts, answer, declaration, where);
+    checkHandoff(first.facts, answer, first.declaration, where);
     return;
   }
   const childKeys = new Set(calls.flatMap(call => Object.keys(call.facts)));
   const declarations = new Set(calls.map(call => call.declaration));
   for (const declaration of declarations) {
     if ([...declaration.provides].some(([key, required]) => required && !Object.hasOwn(answer, key))) continue;
-    if ([...declaration.consumes.keys()].some(key => Object.hasOwn(answer, key))) continue;
+    if ([...declaration.consumes].some(key => Object.hasOwn(answer, key))) continue;
+    if ([...declaration.needs].some(([key, required]) =>
+      required && !declaration.consumes.has(key) && !Object.hasOwn(answer, key))) continue;
     if (Object.keys(answer).every(key => declaration.provides.has(key) || childKeys.has(key))) return;
   }
   throw new TypeError(`${where} returned facts outside its declarations and child answers`);
+};
+
+export const checkResponse = (
+  answer: Facts,
+  inPlace: Keys | undefined,
+  calls: readonly ContinuationAnswer[],
+  where: string,
+): void => {
+  if (inPlace) {
+    try {
+      checkReturn(answer, inPlace, where);
+      return;
+    } catch (error) {
+      if (calls.length === 0) throw error;
+    }
+  }
+  checkContinuation(answer, calls, where);
 };

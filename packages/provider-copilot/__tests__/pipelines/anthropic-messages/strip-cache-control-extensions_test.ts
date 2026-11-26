@@ -1,17 +1,19 @@
 import { test } from 'vitest';
 
 import { stripCacheControlExtensions } from '../../../src/pipelines/anthropic-messages/strip-cache-control-extensions.ts';
-import { runStage, type StageRequest } from '../stage.ts';
+import { inspectStages, type StageFixture } from '../inspect.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, stubProviderModel } from '@floway-dev/test-utils';
 
-const requestFor = (payload: AnthropicMessagesPayload): StageRequest<'anthropicMessages'> => ({
+const invocation = (payload: AnthropicMessagesPayload): StageFixture<'anthropicMessages'> => ({
   payload,
   headers: new Headers(),
+  anthropicBeta: [],
+  model: stubProviderModel({ endpoints: { anthropicMessages: {} } }),
 });
 
 test('strips scope and ttl from system, tools, and message content blocks while keeping the marker', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'claude-test',
     max_tokens: 10,
     system: [
@@ -42,11 +44,11 @@ test('strips scope and ttl from system, tools, and message content blocks while 
     ],
   });
 
-  const result = await runStage(stripCacheControlExtensions, 'anthropicMessages', request);
+  const ctx = await inspectStages('anthropicMessages', stripCacheControlExtensions, fixture);
 
-  assertEquals(result.payload.system, [{ type: 'text', text: 'sys', cache_control: { type: 'ephemeral' } }]);
-  assertEquals(result.payload.tools, [{ name: 't', input_schema: { type: 'object' }, cache_control: { type: 'ephemeral' } }]);
-  assertEquals(result.payload.messages[0].content, [{ type: 'text', text: 'q', cache_control: { type: 'ephemeral' } }]);
-  assertEquals(result.payload.messages[1].content, [{ type: 'tool_use', id: 'u1', name: 't', input: {}, cache_control: { type: 'ephemeral' } }]);
-  assertEquals(result.payload.messages[2].content, [{ type: 'tool_result', tool_use_id: 'u1', content: 'ok', cache_control: { type: 'ephemeral' } }]);
+  assertEquals(ctx.payload.system, [{ type: 'text', text: 'sys', cache_control: { type: 'ephemeral' } }]);
+  assertEquals(ctx.payload.tools, [{ name: 't', input_schema: { type: 'object' }, cache_control: { type: 'ephemeral' } }]);
+  assertEquals(ctx.payload.messages[0].content, [{ type: 'text', text: 'q', cache_control: { type: 'ephemeral' } }]);
+  assertEquals(ctx.payload.messages[1].content, [{ type: 'tool_use', id: 'u1', name: 't', input: {}, cache_control: { type: 'ephemeral' } }]);
+  assertEquals(ctx.payload.messages[2].content, [{ type: 'tool_result', tool_use_id: 'u1', content: 'ok', cache_control: { type: 'ephemeral' } }]);
 });

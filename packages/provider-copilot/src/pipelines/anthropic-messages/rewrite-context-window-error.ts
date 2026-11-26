@@ -1,23 +1,29 @@
 import { defineCopilotStage } from '../facts.ts';
-import { move, transform } from '@floway-dev/pipeline';
-import { formatAnthropicMessagesError, PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
+import { formatAnthropicMessagesError } from '../shared/format-errors.ts';
+import { setHeader } from '@floway-dev/http';
+import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
 
-// Claude Code triggers compaction from the canonical Anthropic error message.
-// https://docs.claude.com/en/docs/claude-code/common-workflows#prompt-too-long
+// Claude Code's detector recognizes this exact message and starts auto-compaction.
+// https://github.com/caozhiyuan/copilot-api/blob/88840ed80000635902b90a35989b1e795d289fdf/src/services/copilot/create-messages.ts
 export const rewriteContextWindowError = defineCopilotStage({
   name: 'copilot.anthropicMessages.rewriteContextWindowError',
   through: {
     request: { needs: [], provides: [], consumes: [] },
-    response: { needs: ['response.anthropicMessages'], provides: ['response.anthropicMessages'], consumes: [] },
+    response: { needs: ['response.http', 'response.anthropicMessages'], provides: ['response.http', 'response.anthropicMessages'], consumes: [] },
   },
-  execute: transform(() => ({
-    response(facts) {
-      const outcome = facts['response.anthropicMessages'];
-      if (outcome.kind !== 'error' || outcome.source !== 'upstream') return facts;
-      const body = JSON.stringify(outcome.error);
-      if (!body.includes('Request body is too large for model context window') && !body.includes('context_length_exceeded')) return facts;
-      const error = formatAnthropicMessagesError(400, PROMPT_TOO_LONG_MESSAGE, { type: 'invalid_request_error' });
-      return { ...facts, 'response.anthropicMessages': move({ ...outcome, error }) };
-    },
-  })),
+  async execute(facts, scope) {
+    const back = await scope.next(facts);
+    const http = back['response.http'];
+    const outcome = back['response.anthropicMessages'];
+    if (http === null || outcome.kind !== 'error' || outcome.source !== 'upstream') return back;
+
+    const error = JSON.stringify(outcome.error);
+    if (!error.includes('Request body is too large for model context window') && !error.includes('context_length_exceeded')) return back;
+    const headers = setHeader(http.headers, 'content-type', 'application/json');
+    return {
+      ...back,
+      'response.http': { ...http, status: 400, statusText: 'Bad Request', headers },
+      'response.anthropicMessages': { ...outcome, error: formatAnthropicMessagesError(400, PROMPT_TOO_LONG_MESSAGE) },
+    };
+  },
 });

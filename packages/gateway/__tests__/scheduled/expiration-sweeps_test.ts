@@ -7,7 +7,7 @@ import { OPENAI_RESPONSES_REFRESH_GRANULARITY_MS } from '../../src/repo/openai-r
 import { SqlRepo } from '../../src/repo/sql.ts';
 import type { ApiKey, StoredOpenAIResponsesItem } from '../../src/repo/types.ts';
 import { sweepExpirations } from '../../src/scheduled/expiration-sweeps.ts';
-import { archiveMetadata, writeArchive } from '../dump/archive-fixtures.ts';
+import { fakeArchive, fakeMeta } from '../dump/test-fixtures.ts';
 import { createSqliteTestDb } from '../repo/test-sqlite.ts';
 import { initFileStore, MemoryFileStore } from '@floway-dev/platform';
 
@@ -37,6 +37,10 @@ const responseItem = (id: string, refreshedAt: number, apiKeyId = 'key-a'): Stor
   refreshedAt,
 });
 
+const archiveMeta = (id: string, completedAt: number) => fakeMeta({
+  id, completedAt, startedAt: completedAt - 1, path: '/v1/responses', model: 'gpt-test',
+});
+
 test('one fair driver drains bounded OpenAI Responses and dump backlogs', async () => {
   const now = Date.UTC(2026, 6, 23, 12);
   vi.useFakeTimers();
@@ -58,9 +62,9 @@ test('one fair driver drains bounded OpenAI Responses and dump backlogs', async 
   );
   await repo.openaiResponsesItems.insertMany([responseItem('msg-current', now)], 0);
   for (let index = 0; index < 150; index += 1) {
-    await writeArchive(dumps, 'key-a', archiveMetadata(`01K00000000000000000${String(index).padStart(4, '0')}`, dumpExpiredAt));
+    await dumps.putArchive('key-a', archiveMeta(`01K00000000000000000${String(index).padStart(4, '0')}`, dumpExpiredAt), fakeArchive);
   }
-  await writeArchive(dumps, 'key-a', archiveMetadata('01K00000000000000000LIVE', now));
+  await dumps.putArchive('key-a', archiveMeta('01K00000000000000000LIVE', now), fakeArchive);
   await repo.apiKeys.update('key-a', { dumpRetentionSeconds: 3600, openaiResponsesRetentionSeconds: OPENAI_RESPONSES_RETENTION_SECONDS });
 
   await sweepExpirations(now);
@@ -119,16 +123,37 @@ test('a concurrent schedule wins over stale completion', async () => {
   expect(row).toEqual({ due_at: 0, claim_token: null });
 });
 
-test('bounded cleanup backfill makes stored response rows due after a key is hard-deleted', async () => {
+test('bounded cleanup backfill tracks an archive after its API key is hard-deleted', async () => {
   const now = Date.UTC(2026, 6, 23, 12);
   const db = await createSqliteTestDb();
   const repo = new SqlRepo(db);
   await repo.apiKeys.save(key(now));
-  await repo.openaiResponsesItems.insertMany([responseItem('orphan', now)], 0);
+  const store = new FileDumpStore(db, new MemoryFileStore());
+  const recordId = '01K00000000000000000ORPH';
+  await store.putArchive('key-a', archiveMeta(recordId, now), fakeArchive);
+  const file = await db.prepare("SELECT file_key FROM spilled_files WHERE owner_kind = 'dump-response'").first<{ file_key: string }>();
+  if (file === null) throw new Error('Expected the staged archive');
   await db.prepare("DELETE FROM api_keys WHERE id = 'key-a'").run();
-  await db.prepare("UPDATE expiration_sweeps SET due_at = 100 WHERE domain = 'responses' AND key_id = 'key-a'").run();
+  const queueGuard = await db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'expiration_sweeps_reject_nonempty_delete'",
+  ).first<{ sql: string }>();
+  if (queueGuard === null) throw new Error('Expected the expiration queue guard');
+  await db.exec('DROP TRIGGER expiration_sweeps_reject_nonempty_delete');
+  await db.prepare("DELETE FROM expiration_sweeps WHERE domain = 'dumps' AND key_id = 'key-a'").run();
+  await db.exec(queueGuard.sql);
+  await db.prepare('DELETE FROM spilled_files WHERE file_key = ?').bind(file.file_key).run();
+  expect(await db.prepare("SELECT * FROM expiration_sweeps WHERE domain = 'dumps' AND key_id = 'key-a'").first()).toBeNull();
+  expect(await db.prepare('SELECT * FROM spilled_files WHERE file_key = ?').bind(file.file_key).first()).toBeNull();
+
   await repo.expirationSweeps.backfillCleanupTracking(500);
   expect(await db.prepare(
-    "SELECT due_at FROM expiration_sweeps WHERE domain = 'responses' AND key_id = 'key-a'",
-  ).first()).toEqual({ due_at: 0 });
+    "SELECT due_at FROM expiration_sweeps WHERE domain = 'dumps' AND key_id = 'key-a'",
+  ).first<{ due_at: number }>()).toEqual({ due_at: 0 });
+  expect(await db.prepare(
+    'SELECT owner_kind, owner_key, state FROM spilled_files WHERE file_key = ?',
+  ).bind(file.file_key).first()).toEqual({
+    owner_kind: 'dump-response',
+    owner_key: JSON.stringify(['key-a', recordId]),
+    state: 'owned',
+  });
 });

@@ -2,13 +2,25 @@ import { expect, test } from 'vitest';
 
 import { wrapAnthropicMessagesAffinityEgress } from '../../../../../src/data-plane/chat/anthropic-messages/affinity/egress.ts';
 import { analyzeAnthropicMessagesAffinity } from '../../../../../src/data-plane/chat/anthropic-messages/affinity/ingress.ts';
-import { affinityIdentityForCandidate } from '../../../../../src/data-plane/chat/shared/affinity/context.ts';
-import { AffinityCodec } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
-import { acceptedAffinityEvaluation, affinityTestCandidate } from '../../shared/affinity/helpers.ts';
+import { AffinityCodec, type AffinityIdentity } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
+import type { Candidate } from '../../../../../src/data-plane/pipeline/facts.ts';
+import { acceptedAffinityEvaluation, stubChatCandidate } from '../../shared/affinity/helpers.ts';
 import { createAnthropicMessagesUsage, reassembleAnthropicMessagesEvents, type AnthropicMessagesAssistantContentBlock, type AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 
 const codec = new AffinityCodec('22'.repeat(32));
+
+const candidate = (upstream: string): Candidate => stubChatCandidate({
+  upstream: { id: upstream },
+  model: { id: 'model', upstreamModelId: 'model' },
+});
+
+const targetFor = (value: Candidate): AffinityIdentity => ({
+  upstreamId: value.upstream.id,
+  modelId: value.model.id,
+  ...(value.rules !== undefined ? { rules: value.rules } : {}),
+  opaqueBlobCompatibilityIdentity: { upstreamId: value.upstream.id, key: value.model.id },
+});
 
 const frames = async function* (values: ProtocolFrame<AnthropicMessagesStreamEventEx>[]) {
   yield* values;
@@ -27,8 +39,8 @@ const assistantContent = async (
 };
 
 test('carriers a real codec emits on both Anthropic Messages slots decode on the next turn', async () => {
-  const candidateA = affinityTestCandidate('upstream-a');
-  const candidateB = affinityTestCandidate('upstream-b');
+  const candidateA = candidate('upstream-a');
+  const candidateB = candidate('upstream-b');
   const content = await assistantContent(wrapAnthropicMessagesAffinityEgress(frames([
     eventFrame({ type: 'content_block_start', index: 0, content_block: { signature: '', type: 'thinking', thinking: '' } }),
     eventFrame({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'visible' } }),
@@ -38,7 +50,7 @@ test('carriers a real codec emits on both Anthropic Messages slots decode on the
     eventFrame({ type: 'content_block_stop', index: 1 }),
     eventFrame({ usage: { input_tokens: null, output_tokens: 0, cache_creation_input_tokens: null, cache_read_input_tokens: null, output_tokens_details: null, server_tool_use: null }, type: 'message_delta', delta: { container: null, stop_details: null, stop_sequence: null, stop_reason: 'end_turn' } }),
     eventFrame({ type: 'message_stop' }),
-  ]), { codec, affinity: affinityIdentityForCandidate(candidateA) }));
+  ]), { codec, affinity: targetFor(candidateA) }));
 
   const prepared = await analyzeAnthropicMessagesAffinity({
     model: 'model',
@@ -62,8 +74,8 @@ test.each([
   { name: 'missing signature', fields: {}, deltas: [] },
   { name: 'latest signature delta', fields: { signature: 'initial' }, deltas: ['first', 'latest'] },
 ])('round-trips $name in first and subsequent thinking blocks', async ({ fields, deltas }) => {
-  const candidateA = affinityTestCandidate('upstream-a');
-  const candidateB = affinityTestCandidate('upstream-b');
+  const candidateA = candidate('upstream-a');
+  const candidateB = candidate('upstream-b');
   // Non-string values exercise wire fidelity beyond the SDK's signature type.
   const block = { type: 'thinking', thinking: 'visible', ...fields } as Extract<AnthropicMessagesAssistantContentBlock, { type: 'thinking' }>;
   const original = deltas.length === 0 ? block : { ...block, signature: deltas.at(-1) };
@@ -80,7 +92,7 @@ test.each([
       eventFrame({ type: 'content_block_stop', index }),
       eventFrame({ type: 'message_stop' }),
     );
-    const content = await assistantContent(wrapAnthropicMessagesAffinityEgress(frames(source), { codec, affinity: affinityIdentityForCandidate(candidateA) }));
+    const content = await assistantContent(wrapAnthropicMessagesAffinityEgress(frames(source), { codec, affinity: targetFor(candidateA) }));
     const prepared = await analyzeAnthropicMessagesAffinity({
       model: 'model',
       max_tokens: 100,

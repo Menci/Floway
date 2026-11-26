@@ -1,40 +1,41 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
-const placeholder = '[Secret]';
 const inspect = Symbol.for('nodejs.util.inspect.custom');
+declare const secretType: unique symbol;
+const values = new WeakMap<Secret<string>, string>();
 
-export class Secret<out T> {
-  readonly #value: T & string;
+export class Secret<out T extends string> {
+  declare readonly [secretType]: T;
 
-  private constructor(value: T & string) {
-    this.#value = value;
+  private constructor(value: T) {
+    values.set(this, value);
   }
 
-  static from(value: string): Secret<string> {
-    if (typeof value !== 'string') throw new TypeError('Expected a string secret');
+  static from<T extends string>(value: T): Secret<T> {
     return new Secret(value);
   }
 
   map<U extends string>(project: (value: T) => U): Secret<U> {
-    return Secret.from(project(this.#value)) as Secret<U>;
-  }
-
-  reveal(): T {
-    return this.#value;
+    return Secret.from(project(revealSecret(this)));
   }
 
   describe() {
-    const { length } = this.#value;
+    const value = revealSecret(this);
+    const { length } = value;
     return Object.freeze({
       length,
       redacted: '*'.repeat(Math.min(length, 64)),
-      hash: `0x${bytesToHex(sha256(utf8ToBytes(this.#value))).slice(0, 16)}`,
+      hash: `0x${bytesToHex(sha256(utf8ToBytes(value))).slice(0, 16)}`,
     });
   }
 
-  toJSON(): string { return placeholder; }
-  toString(): string { return placeholder; }
-  [Symbol.toPrimitive](): string { return placeholder; }
-  [inspect](): string { return placeholder; }
+  toJSON() { return this.describe(); }
+  [inspect]() { return this.describe(); }
 }
+
+export const revealSecret = <T extends string>(secret: Secret<T>): T => {
+  const value = values.get(secret);
+  if (value === undefined) throw new TypeError('Expected a pipeline secret');
+  return value as T;
+};

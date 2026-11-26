@@ -1,8 +1,5 @@
-import { onTestFinished, vi } from 'vitest';
-
 import { trackBackground } from './background-tracker.ts';
 import { app } from '../../src/app.ts';
-import * as providerServices from '../../src/data-plane/pipeline/provider-services.ts';
 import type { WebSearchConfig } from '../../src/data-plane/tools/web-search/types.ts';
 import { modelsRefreshTarget, refreshModels } from '../../src/execution/models-refresh.ts';
 import { getRepo, initRepo } from '../../src/repo/index.ts';
@@ -12,7 +9,7 @@ import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
 import { createInMemoryImageProcessor, initEnv, initExternalResourceFetcher, initFileStore, initImageProcessor, initSocketDial, MemoryFileStore } from '@floway-dev/platform';
 import type { UserPreferences } from '@floway-dev/protocols/common';
-import { getProviderRepo, type ProxyFallbackEntry, type UpstreamRecord } from '@floway-dev/provider';
+import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/provider';
 
 interface SetupOptions {
   // `null` models an unset ADMIN_KEY — the platform EnvGetter contract says
@@ -183,9 +180,6 @@ export const buildCustomUpstreamRecord = (overrides: Partial<UpstreamRecord> = {
 export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestContext> {
   const repo = new InMemoryRepo();
   initRepo(repo);
-  const serviceGetter = vi.spyOn(providerServices, 'getGatewayProviderServices')
-    .mockReturnValue(providerServices.createGatewayProviderServices(getProviderRepo()));
-  onTestFinished(() => { serviceGetter.mockRestore(); });
   initExternalResourceFetcher(() => Promise.resolve(new Response(null, { status: 404 })));
   initFileStore(new MemoryFileStore());
   initImageProcessor(createInMemoryImageProcessor());

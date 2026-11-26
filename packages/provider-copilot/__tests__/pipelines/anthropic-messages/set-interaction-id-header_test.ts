@@ -1,13 +1,15 @@
 import { test } from 'vitest';
 
 import { setInteractionIdHeader } from '../../../src/pipelines/anthropic-messages/set-interaction-id-header.ts';
-import { runStage, type StageRequest } from '../stage.ts';
+import { inspectStages, type StageFixture } from '../inspect.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, stubProviderModel } from '@floway-dev/test-utils';
 
-const requestFor = (payload: AnthropicMessagesPayload): StageRequest<'anthropicMessages'> => ({
+const invocation = (payload: AnthropicMessagesPayload): StageFixture<'anthropicMessages'> => ({
   payload,
   headers: new Headers(),
+  anthropicBeta: [],
+  model: stubProviderModel({ endpoints: { anthropicMessages: {} } }),
 });
 
 const payloadWith = (userId: string | undefined): AnthropicMessagesPayload => ({
@@ -26,9 +28,9 @@ const SESS_ALONE_UUID = '19be0c9e-9a65-43eb-be80-efb2770d4510';
 test('Interaction-id forwarded as a SHA-256 UUID even when only the sessionId half is parseable', async () => {
   // OpenCode-like payloads sometimes ship session_id without a paired
   // device_id / account_uuid; we still want trace correlation in that case.
-  const request = requestFor(payloadWith(JSON.stringify({ session_id: 'sess-alone' })));
+  const fixture = invocation(payloadWith(JSON.stringify({ session_id: 'sess-alone' })));
 
-  const result = await runStage(setInteractionIdHeader, 'anthropicMessages', request);
+  const ctx = await inspectStages('anthropicMessages', setInteractionIdHeader, fixture);
 
-  assertEquals(result.headers.get('x-interaction-id'), SESS_ALONE_UUID);
+  assertEquals(ctx.headers.get('x-interaction-id'), SESS_ALONE_UUID);
 });

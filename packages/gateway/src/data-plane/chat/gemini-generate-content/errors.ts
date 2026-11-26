@@ -1,3 +1,4 @@
+import { localResponseHead } from '../../pipeline/encode.ts';
 import { geminiGenerateContentStatusForHttpStatus, type GeminiGenerateContentErrorResponse } from '@floway-dev/protocols/gemini-generate-content';
 import { internalDebugErrorFields, type InternalDebugError } from '@floway-dev/provider';
 
@@ -45,6 +46,24 @@ export const geminiGenerateContentRpcErrorPayload = (status: number, message: st
     error: { code, message, status: gatewayErrorStatus(code) },
   };
 };
+
+// ProtoJSON Any wraps a Struct's arbitrary JSON in value.
+// https://protobuf.dev/programming-guides/json/#any
+export const geminiGenerateContentLocalError = (status: number, message: string, extension?: Record<string, unknown>) => ({
+  http: { ...localResponseHead(status), body: null },
+  outcome: {
+    kind: 'error' as const,
+    source: 'local' as const,
+    error: {
+      error: {
+        code: status,
+        message,
+        status: gatewayErrorStatus(status),
+        ...(extension === undefined ? {} : { details: [{ '@type': 'type.googleapis.com/google.protobuf.Struct', value: extension }] }),
+      },
+    },
+  },
+});
 
 export const isGeminiGenerateContentErrorResponse = (value: unknown): value is GeminiGenerateContentErrorResponse => {
   if (!value || typeof value !== 'object' || !('error' in value)) return false;

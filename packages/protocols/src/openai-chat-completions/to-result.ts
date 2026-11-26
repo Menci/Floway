@@ -1,15 +1,14 @@
 import type { OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsResultEx } from './index.ts';
-import { createOpenAIChatCompletionsEventAccumulator } from './reassemble.ts';
-import type { ParsedProtocolFrame, SseErrorFrame } from '../common/sse.ts';
-import type { Result } from '@floway-dev/pipeline';
+import { reassembleOpenAIChatCompletionsEvents } from './reassemble.ts';
+import { type ProtocolFrame } from '../common/index.ts';
 
-export const collectOpenAIChatCompletionsProtocolEventsToResult = async (frames: AsyncIterable<ParsedProtocolFrame<OpenAIChatCompletionsStreamEvent>>): Promise<Result<OpenAIChatCompletionsResultEx, SseErrorFrame>> => {
-  const accumulator = createOpenAIChatCompletionsEventAccumulator();
+const openaiChatCompletionsEventsUntilDone = async function* (frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>): AsyncGenerator<OpenAIChatCompletionsStreamEvent> {
   for await (const frame of frames) {
-    if (frame.type === 'error') return { ok: false, error: frame };
-    if (frame.type === 'done') break;
-    const failure = accumulator.accept(frame.event);
-    if (failure !== undefined) return { ok: false, error: failure };
+    if (frame.type === 'done') return;
+    yield frame.event;
   }
-  return accumulator.result();
+};
+
+export const collectOpenAIChatCompletionsProtocolEventsToResult = async (frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>): Promise<OpenAIChatCompletionsResultEx> => {
+  return await reassembleOpenAIChatCompletionsEvents(openaiChatCompletionsEventsUntilDone(frames));
 };

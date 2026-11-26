@@ -1,166 +1,165 @@
-import { createCopilotCredentials, isCopilotTokenFetchError } from './auth.ts';
-import { projectCopilotModels, rawModelSupportsEndpoint } from './catalog.ts';
-import { assertCopilotUpstreamRecord, type CopilotUpstreamConfig } from './config.ts';
-import { fetchCopilotModels } from './fetch-models.ts';
-import { normalizeGitHubHost } from './github-host.ts';
+import { copilotIdentityHeaders, resolveCopilotToken, type CopilotCredentialFailure, type CopilotWarning, type ObserveCopilotHeaders } from './auth.ts';
+import { projectCopilotModels } from './catalog.ts';
+import { assertCopilotUpstreamRecord, copilotUpstreamFact, type CopilotUpstream } from './config.ts';
+import { fetchCopilotModels, responseForCatalog } from './fetch-models.ts';
 import { emptyKnownModels, mergeKnownModels, projectKnownModels, type CopilotKnownModels } from './known-models.ts';
-import { copilotModelSupportsFastVariant, resolveCopilotRawModel, type ModelSelectionHints } from './model-selection.ts';
-import { copilotVariantIndex } from './model-variants.ts';
 import { parseCopilotQuotaHeaders, putCopilotQuota } from './quota.ts';
-import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
-import { materializeHeaders, responseHeaderEntries, type HttpHeaders, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
+import { readCopilotUpstreamState, type CopilotTokenEntry, type CopilotUpstreamState } from './state.ts';
+import { filterHeaders, sendHttpRequest, setHeader, type HttpHeaders, type ProviderFetcher } from '@floway-dev/http';
 import { Secret, type Result } from '@floway-dev/pipeline';
 import { compressBytesToWebp } from '@floway-dev/platform';
-import type { ModelEndpointKey } from '@floway-dev/protocols/common';
-import { getProviderRepo, type ProviderModel, type ProviderServices, type ProviderUpstream, type UpstreamRecord } from '@floway-dev/provider';
+import { getProviderRepo, type ProviderModel, type ProviderServices, type UpstreamRecord } from '@floway-dev/provider';
 
-type CopilotModelSelection = { readonly kind: 'model'; readonly id: string } | { readonly kind: 'unsupportedFast' } | Extract<CopilotCredentialFailure, { kind: 'local' }>;
-export type CopilotCredentials = { readonly baseUrl: string; readonly token: Secret<string> };
-export type CopilotCredentialFailure =
-  | { readonly kind: 'response'; readonly http: Omit<HttpResponseFact, 'body'>; readonly body: string }
-  | { readonly kind: 'transport'; readonly error: HttpStreamError }
-  | { readonly kind: 'local'; readonly message: string }
-  | { readonly kind: 'invalid-response'; readonly http: Omit<HttpResponseFact, 'body'>; readonly message: string };
-type CopilotFetcher = ReturnType<ProviderServices['fetcher']>;
+export interface CopilotCredentials {
+  readonly baseUrl: string;
+  readonly token: Secret<string>;
+}
+
+type WaitUntil = (task: Promise<unknown>) => void;
 
 export interface CopilotService {
-  readonly credentials: (
-    upstream: ProviderUpstream,
-    fetcher: CopilotFetcher,
-  ) => Promise<Result<CopilotCredentials, CopilotCredentialFailure>>;
-  readonly identityHeaders: () => HttpHeaders;
-  readonly compressImage: typeof compressBytesToWebp;
-  readonly selectModel: (
-    upstreamId: string,
-    upstreamModelId: string,
-    endpoint: ModelEndpointKey,
-    hints: ModelSelectionHints,
-  ) => Promise<CopilotModelSelection>;
-  readonly observeQuota: (upstreamId: string, headers: HttpHeaders) => Promise<Result<void, unknown>>;
-  readonly refreshCatalog: (record: UpstreamRecord, fetcher: CopilotFetcher) => Promise<ProviderModel[]>;
-  readonly clearTokens: () => void;
+  credentials(upstream: CopilotUpstream, fetcher: ProviderFetcher, signal: AbortSignal, warn: CopilotWarning, observeHeaders: ObserveCopilotHeaders): Promise<Result<CopilotCredentials, CopilotCredentialFailure>>;
+  identityHeaders(): HttpHeaders;
+  compressImage: typeof compressBytesToWebp;
+  refreshCatalog(record: UpstreamRecord, fetcher: ProviderFetcher, warn: CopilotWarning, waitUntil: WaitUntil): Promise<ProviderModel[]>;
+  observeQuota(upstreamId: string, headers: HttpHeaders): Promise<void>;
+  clearTokens(upstreamId: string): void;
 }
 
 export interface CopilotServices extends ProviderServices {
   readonly copilot: CopilotService;
 }
 
-const authConfig = (upstream: ProviderUpstream): Pick<CopilotUpstreamConfig, 'githubHost' | 'githubToken'> => {
-  if (upstream.kind !== 'copilot' || typeof upstream.config !== 'object' || upstream.config === null) {
-    throw new TypeError(`Expected Copilot upstream config for ${upstream.id}`);
-  }
-  const { githubHost, githubToken } = upstream.config as Record<string, unknown>;
-  if (typeof githubHost !== 'string' || !(githubToken instanceof Secret)) {
-    throw new TypeError(`Malformed GitHub credentials for Copilot upstream ${upstream.id}`);
-  }
-  return { githubHost: normalizeGitHubHost(githubHost), githubToken: githubToken.reveal() };
-};
+interface TokenMemo {
+  configVersion: number;
+  entry: CopilotTokenEntry;
+  credentials: CopilotCredentials;
+}
 
-const readStoredModels = async (id: string): Promise<CopilotKnownModels | null> => {
-  const fresh = await getProviderRepo().upstreams.getById(id);
-  if (fresh === null) return null;
-  return readCopilotUpstreamState(fresh.state).knownModels ?? emptyKnownModels();
+const tokenValid = (token: CopilotTokenEntry): boolean => token.expiresAt > Math.floor(Date.now() / 1000) + 60;
+const credentialsFor = ({ baseUrl, token }: CopilotTokenEntry): CopilotCredentials => ({
+  baseUrl,
+  token: Secret.from(token),
+});
+
+const QUOTA_HEADER_PREFIX = 'x-quota-snapshot-';
+export const hasCopilotQuotaHeaders = (headers: HttpHeaders): boolean => headers.some(([name]) => name.toLowerCase().startsWith(QUOTA_HEADER_PREFIX));
+
+const observeQuota: CopilotService['observeQuota'] = async (upstreamId, headers) => {
+  const quota = new Headers();
+  for (const [name, value] of filterHeaders(headers, name => name.startsWith(QUOTA_HEADER_PREFIX))) {
+    if (typeof value !== 'string') throw new TypeError(`Copilot response header ${name} must be plain text`);
+    quota.append(name, value);
+  }
+  const snapshot = parseCopilotQuotaHeaders(quota, new Date());
+  if (snapshot !== null) await putCopilotQuota(upstreamId, snapshot);
 };
 
 export const createCopilotService = (): CopilotService => {
-  const auth = createCopilotCredentials();
-  const catalogs = new Map<string, { readonly models: CopilotKnownModels; readonly checkedAt: number }>();
+  const tokens = new Map<string, TokenMemo>();
+  const catalogs = new Map<string, CopilotKnownModels>();
+  let deviceId: string | undefined;
 
-  const credentials: CopilotService['credentials'] = async (upstream, fetcher) => {
-    const { githubHost, githubToken } = authConfig(upstream);
-    const token = await auth.getCopilotToken(upstream.id, githubHost, githubToken, fetcher);
-    if (!token.ok) {
-      const { error } = token;
-      if (isCopilotTokenFetchError(error)) {
-        const { response, body } = error;
-        const http = { status: response.status, statusText: response.statusText, headers: responseHeaderEntries(response) };
-        return { ok: false, error: { kind: 'response', http, body } };
-      }
-      return { ok: false, error };
-    }
-    return { ok: true, value: { baseUrl: token.value.baseUrl, token: Secret.from(token.value.token) } };
-  };
-
-  const modelsFor = async (id: string): Promise<CopilotKnownModels | null> => {
-    const now = Date.now();
-    const cached = catalogs.get(id);
-    if (cached && now - cached.checkedAt < 60_000) return cached.models;
-    const stored = await readStoredModels(id);
-    if (stored === null) return null;
-    const latest = catalogs.get(id);
-    const models = latest && latest.models.fetchedAt > stored.fetchedAt ? latest.models : stored;
-    catalogs.set(id, { models, checkedAt: now });
-    return models;
-  };
-
-  const selectModel: CopilotService['selectModel'] = async (upstreamId, upstreamModelId, endpoint, hints) => {
-    const models = await modelsFor(upstreamId);
-    if (models === null) return { kind: 'local', message: `Copilot upstream ${upstreamId} disappeared while reading its catalog` };
-    const catalog = projectKnownModels(models, Date.now());
-    const family = copilotVariantIndex(catalog).families.get(upstreamModelId);
-    if (!family) throw new Error(`Copilot catalog contains no model family for ${upstreamModelId} on ${upstreamId}`);
-    if (endpoint === 'anthropicMessages' && hints.fast && !copilotModelSupportsFastVariant(family)) {
-      return { kind: 'unsupportedFast' };
-    }
-    const candidates = family.filter(model => rawModelSupportsEndpoint(model, endpoint));
-    if (candidates.length === 0) {
-      throw new Error(`Copilot provider exposed ${endpoint} for ${upstreamModelId}, but no raw variant supports that endpoint`);
-    }
-    const model = resolveCopilotRawModel({ object: 'list', data: candidates }, upstreamModelId, hints) ?? candidates[0];
-    return { kind: 'model', id: model.id };
-  };
-
-  const refreshCatalog: CopilotService['refreshCatalog'] = async (record, fetcher) => {
-    const copilot = assertCopilotUpstreamRecord(record);
-    const known = await modelsFor(copilot.id);
-    if (known === null) throw new Error(`Copilot upstream ${copilot.id} disappeared while reading its catalog`);
-    const response = await fetchCopilotModels({
-      id: copilot.id,
-      githubHost: copilot.config.githubHost,
-      githubToken: copilot.config.githubToken,
-    }, fetcher, auth);
-    const now = Date.now();
-    const latest = catalogs.get(copilot.id)?.models;
-    const models = mergeKnownModels(latest && latest.fetchedAt > known.fetchedAt ? latest : known, response, now);
-    catalogs.set(copilot.id, { models, checkedAt: now });
+  const credentials: CopilotService['credentials'] = async (upstream, fetcher, signal, warn, observeHeaders) => {
+    const { id } = upstream;
     const { upstreams } = getProviderRepo();
-    try {
-      await upstreams.saveState(copilot.id, current => {
-        const state = readCopilotUpstreamState(current);
-        return {
-          ...state,
-          knownModels: mergeKnownModels(state.knownModels ?? emptyKnownModels(), response, now),
-        } satisfies CopilotUpstreamState;
-      });
-    } catch (error) {
-      console.warn(`Failed to persist Copilot known-models for ${copilot.id}:`, error);
+    const fresh = await upstreams.getById(id);
+    if (fresh === null) throw new Error(`Copilot upstream ${id} disappeared during token exchange`);
+    const { configVersion } = fresh;
+    const { copilotToken } = readCopilotUpstreamState(fresh.state);
+    const cached = tokens.get(id);
+
+    if (copilotToken !== null && tokenValid(copilotToken)) {
+      if (cached?.configVersion === configVersion && cached.entry.token === copilotToken.token && cached.entry.baseUrl === copilotToken.baseUrl) {
+        return { ok: true, value: cached.credentials };
+      }
+      const value = credentialsFor(copilotToken);
+      tokens.set(id, { configVersion, entry: copilotToken, credentials: value });
+      return { ok: true, value };
     }
-    return projectCopilotModels(projectKnownModels(models, now), copilot.flagOverrides);
+
+    // The exchanged PAT comes from the same atomic record read as the
+    // version compared by saveState. A new mint becomes memo-eligible only
+    // when it is read back as the record's persisted token.
+    const exchange = await resolveCopilotToken(copilotUpstreamFact(fresh), fetcher, signal, warn, observeHeaders);
+    if (!exchange.ok) return exchange;
+    const entry = exchange.value;
+    try {
+      await upstreams.saveState(id, (current, version) => version === configVersion
+        ? { ...readCopilotUpstreamState(current), copilotToken: entry } satisfies CopilotUpstreamState
+        : current);
+    } catch (error) {
+      warn(`Failed to persist Copilot token for ${id}`, error);
+    }
+    return { ok: true, value: credentialsFor(entry) };
   };
+
+  const identityHeaders = (): HttpHeaders => copilotIdentityHeaders(deviceId ??= crypto.randomUUID());
 
   return {
     credentials,
-    identityHeaders: () => auth.identityHeaders().map(([name, value]) => [name, value]),
+    identityHeaders,
     compressImage: compressBytesToWebp,
-    selectModel,
-    refreshCatalog,
-    async observeQuota(upstreamId, headers) {
-      const snapshot = parseCopilotQuotaHeaders(new Headers(materializeHeaders(headers)), new Date());
-      if (!snapshot.ok) return snapshot;
-      if (snapshot.value === null) return { ok: true, value: undefined };
+    async refreshCatalog(record, fetcher, warn, waitUntil) {
+      const upstream = copilotUpstreamFact(record);
+      const { id } = upstream;
+      const { upstreams } = getProviderRepo();
+      const fresh = await upstreams.getById(id);
+      if (fresh === null) throw new Error(`Copilot upstream ${id} disappeared while reading its model catalog`);
+      const stored = readCopilotUpstreamState(fresh.state).knownModels ?? emptyKnownModels();
+      const cached = catalogs.get(id);
+      const previous = cached !== undefined && cached.fetchedAt > stored.fetchedAt ? cached : stored;
+
+      const observeHeaders: ObserveCopilotHeaders = headers => {
+        if (!hasCopilotQuotaHeaders(headers)) return;
+        waitUntil(observeQuota(id, headers).catch(error => {
+          warn(`Failed to record Copilot quota for ${id}`, error);
+        }));
+      };
+      const signal = new AbortController().signal;
+      const response = await fetchCopilotModels(async () => {
+        const result = await credentials(upstream, fetcher, signal, warn, observeHeaders);
+        if (!result.ok) {
+          const { error } = result;
+          if (error.kind === 'io') throw error.error.cause;
+          return responseForCatalog({ ...error.head, body: error.body });
+        }
+        const { baseUrl, token } = result.value;
+        const headers = setHeader(identityHeaders(), 'authorization', token.map(value => `Bearer ${value}`));
+        const adjusted = setHeader(setHeader(headers, 'openai-intent', 'model-access'), 'x-interaction-type', 'model-access');
+        const sent = await sendHttpRequest(fetcher, { method: 'GET', url: `${baseUrl}/models`, headers: adjusted, body: null }, signal);
+        if (!sent.ok) throw sent.error.cause;
+        observeHeaders(sent.value.headers);
+        return responseForCatalog(sent.value);
+      });
+      const now = Date.now();
+      const latest = catalogs.get(id);
+      const known = mergeKnownModels(latest !== undefined && latest.fetchedAt > previous.fetchedAt ? latest : previous, response, now);
+      catalogs.set(id, known);
       try {
-        await putCopilotQuota(upstreamId, snapshot.value);
+        await upstreams.saveState(id, current => {
+          const state = readCopilotUpstreamState(current);
+          return {
+            ...state,
+            knownModels: mergeKnownModels(state.knownModels ?? emptyKnownModels(), response, now),
+          } satisfies CopilotUpstreamState;
+        });
       } catch (error) {
-        return { ok: false, error };
+        warn(`Failed to persist Copilot known models for ${id}`, error);
       }
-      return { ok: true, value: undefined };
+      return projectCopilotModels(projectKnownModels(known, now), assertCopilotUpstreamRecord(record).flagOverrides);
     },
-    clearTokens: auth.clear,
+    observeQuota,
+    clearTokens(upstreamId) {
+      tokens.delete(upstreamId);
+    },
   };
 };
 
 export const getCopilotProvidedModels = (
   service: CopilotService,
   record: UpstreamRecord,
-  fetcher: CopilotFetcher,
-): Promise<ProviderModel[]> => service.refreshCatalog(record, fetcher);
+  fetcher: ProviderFetcher,
+  warn: CopilotWarning,
+  waitUntil: WaitUntil,
+): Promise<ProviderModel[]> => service.refreshCatalog(record, fetcher, warn, waitUntil);

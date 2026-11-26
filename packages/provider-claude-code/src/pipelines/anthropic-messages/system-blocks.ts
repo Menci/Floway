@@ -24,7 +24,6 @@ import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '
 // mutation also poisons Anthropic's prompt cache (claude-code issues
 // #40652, #50085, #68900). We ship the placeholder unconditionally.
 
-// https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.185.tgz
 export const IDENTITY_BLOCK: AnthropicMessagesTextBlockParam = {
   type: 'text',
   text: "You are Claude Code, Anthropic's official CLI for Claude.",

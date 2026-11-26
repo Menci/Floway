@@ -89,7 +89,12 @@ export const compressBytesToWebp = async (
   return await getImageProcessor().compressToWebp(bytes, target);
 };
 
-// Tests can run the image stages without a WebP codec.
+// In-memory passthrough used by tests. There is no WebP codec available under
+// the test runtime, so this stub returns the input bytes unchanged; it exists
+// only to satisfy the ImageProcessor contract so the egress interceptors run
+// end-to-end. Interceptor behaviour (which images are rewritten, what target
+// is computed) is asserted against dedicated spy processors in the
+// interceptor tests, not against this stub.
 export const createInMemoryImageProcessor = (): ImageProcessor => ({
   compressToWebp: input => Promise.resolve(input),
 });

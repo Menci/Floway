@@ -1,4 +1,27 @@
+import { hasCopilotQuotaHeaders, type CopilotServices } from '../../service.ts';
 import { defineCopilotStage } from '../facts.ts';
+import type { HttpHeaders } from '@floway-dev/http';
+
+interface QuotaLog {
+  withField(name: string, value: string): QuotaLog;
+  withError(error: unknown): QuotaLog;
+  warn(message: string): void;
+}
+
+interface QuotaScope {
+  detach(worker: (scope: { log: QuotaLog; services: Readonly<CopilotServices> }) => Promise<unknown>): void;
+}
+
+export const detachCopilotQuota = (scope: QuotaScope, upstreamId: string, headers: HttpHeaders): void => {
+  if (!hasCopilotQuotaHeaders(headers)) return;
+  scope.detach(async ({ services, log }) => {
+    try {
+      await services.copilot.observeQuota(upstreamId, headers);
+    } catch (error) {
+      log.withField('upstreamId', upstreamId).withError(error).warn('Failed to record Copilot quota');
+    }
+  });
+};
 
 export const observeQuota = defineCopilotStage({
   name: 'copilot.observeQuota',
@@ -7,14 +30,9 @@ export const observeQuota = defineCopilotStage({
     response: { needs: ['response.http'], provides: [], consumes: [] },
   },
   async execute(facts, scope) {
-    const { id } = facts['provider.upstream'];
-    const back = await scope.next(facts);
-    const http = back['response.http'];
-    if (http !== null) {
-      scope.defer(scope.services.copilot.observeQuota(id, http.headers).then(result => {
-        if (!result.ok) scope.log.withField('upstream', id).withField('error', result.error).warn('Failed to capture Copilot quota snapshot');
-      }));
-    }
-    return back;
+    const answer = await scope.next(facts);
+    const http = answer['response.http'];
+    if (http !== null) detachCopilotQuota(scope, facts['provider.upstream'].id, http.headers);
+    return answer;
   },
 });

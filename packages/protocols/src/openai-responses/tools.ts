@@ -25,10 +25,10 @@ export const collectOpenAIResponsesToolEntries = (
 export const collectOpenAIResponsesTools = (payload: CanonicalOpenAIResponsesPayload): OpenAIResponsesTool[] =>
   collectOpenAIResponsesToolEntries(payload).map(entry => entry.tool);
 
-export const mapOpenAIResponsesTools = <Payload extends Pick<CanonicalOpenAIResponsesPayload, 'input' | 'tools'>>(
-  payload: Payload,
+export const mapOpenAIResponsesTools = (
+  payload: CanonicalOpenAIResponsesPayload,
   transform: (tool: OpenAIResponsesTool) => OpenAIResponsesTool,
-): Payload => {
+): CanonicalOpenAIResponsesPayload => {
   const mapTools = (tools: OpenAIResponsesTool[]): OpenAIResponsesTool[] => tools.map(transform);
   const input = payload.input.map(item => {
     switch (item.type) {

@@ -1,89 +1,116 @@
 import { defineStage } from './facts.ts';
-import { isHttpBodyStream } from '@floway-dev/http';
-import { move } from '@floway-dev/pipeline';
+import { diagnosticError, diagnosticText } from '../../log.ts';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import { parseJsonBody } from '@floway-dev/provider';
 
-// Sentinel verdicts use a small JSON error object. Bound the observer's copy
-// independently of the body forwarded to the protocol parser.
+// https://github.com/anthropics/claude-code/issues/8327
+const ORG_DISABLED_400_SENTINEL = 'organization has been disabled';
+// https://github.com/anthropics/claude-code/issues/68370
+const ORG_BANNED_403_SENTINEL = 'oauth authentication is currently not allowed';
 const SENTINEL_BODY_LIMIT = 64 * 1024;
 
 export const observeSentinel = defineStage({
-  name: 'claude-code.observe-sentinel',
+  name: 'claude-code.anthropic-messages.observe-sentinel',
   through: {
     request: { needs: ['provider.upstream'], provides: [], consumes: [] },
-    response: { needs: ['response.transport'], provides: ['response.transport'], consumes: [] },
+    response: { needs: ['response.http'], provides: ['response.http'], consumes: [] },
   },
-  execute: async (facts, scope) => {
-    const back = await scope.next(facts);
-    const transport = back['response.transport'];
-    if (!transport.ok) return back;
-    const { body, status } = transport.value;
-    if ((status !== 400 && status !== 403) || !isHttpBodyStream(body)) return back;
-    const upstreamId = facts['provider.upstream'].id;
-    const observed = scope.wrapStream(body, async function* (source, producer) {
-      const buffered = new Uint8Array(SENTINEL_BODY_LIMIT);
-      let size = 0;
-      let overflow = false;
+  async execute(facts, scope) {
+    const answer = await scope.next(facts);
+    const http = answer['response.http'];
+    if (http === null || (http.status !== 400 && http.status !== 403)) return answer;
+    const { status, body } = http;
+    if (body === null) {
+      scope.log.withFields({ status, body_snippet: '' }).warn('claude_code_unparseable_error_body');
+      return answer;
+    }
+    if (body instanceof Uint8Array) throw new TypeError('Claude Code sentinel observer requires an unopened HTTP body stream');
+
+    const { id } = facts['provider.upstream'];
+    const observed = scope.wrapStream(body, async function* (inner, producer) {
+      const chunks: Uint8Array[] = [];
+      let length = 0;
+      let oversized = false;
       let failed = false;
-      for await (const item of source) {
-        if (!item.ok) {
-          failed = true;
-          producer.log.warn('claude_code_terminal_sentinel_body_read_failed', {
-            upstream_id: upstreamId,
-            upstream_status: status,
-            error: String(item.error.cause),
-          });
-        } else if (!overflow) {
-          if (size + item.value.byteLength > SENTINEL_BODY_LIMIT) {
-            overflow = true;
-            producer.log.warn('claude_code_terminal_sentinel_body_too_large', {
-              upstream_id: upstreamId,
-              upstream_status: status,
-              limit_bytes: SENTINEL_BODY_LIMIT,
-            });
-          } else {
-            buffered.set(item.value, size);
-            size += item.value.byteLength;
+      const logReadFailure = (error: unknown) => {
+        producer.log.withFields({
+          upstream_id: id,
+          upstream_status: status,
+          error: diagnosticError(error),
+        }).warn('claude_code_terminal_sentinel_body_read_failed');
+      };
+
+      try {
+        for await (const item of producer.read(inner)) {
+          if (!item.ok) {
+            failed = true;
+            logReadFailure(item.error.cause);
+          } else if (!oversized && item.value.byteLength !== 0) {
+            length += item.value.byteLength;
+            if (length <= SENTINEL_BODY_LIMIT) {
+              chunks.push(item.value);
+            } else {
+              oversized = true;
+              chunks.length = 0;
+              producer.log.withFields({
+                upstream_id: id,
+                upstream_status: status,
+                limit_bytes: SENTINEL_BODY_LIMIT,
+              }).warn('claude_code_terminal_sentinel_body_too_large');
+            }
           }
+          yield item;
         }
-        yield item;
+      } catch (error) {
+        logReadFailure(error);
+        throw error;
       }
-      if (failed || overflow) return;
-      const bytes = buffered.subarray(0, size);
+      if (failed || oversized) return;
+
+      const bytes = concatChunks(chunks, length);
       const parsed = parseJsonBody(bytes);
       if (!parsed.ok) {
-        producer.log.warn('claude_code_unparseable_error_body', { status, body_snippet: new TextDecoder().decode(bytes).slice(0, 256) });
+        producer.log.withFields({
+          status,
+          body_snippet: diagnosticText(new TextDecoder().decode(bytes), 256),
+        }).warn('claude_code_unparseable_error_body');
         return;
       }
-      const message = terminalMessage(status, parsed.value);
+
+      const message = detectSentinel(status, parsed.value);
       if (message === null) return;
-      producer.log.warn('claude_code_terminal_sentinel_detected', {
-        upstream_id: upstreamId,
-        upstream_status: status,
-        reason: status === 400 ? 'org_disabled_400_sentinel' : 'org_banned_403_sentinel',
+      producer.detach(async ({ services, log }) => {
+        try {
+          await services.claudeCode.persistSentinel(id, message, status, log);
+        } catch (error) {
+          log.withFields({ upstream_id: id, upstream_status: status }).withError(error).warn('claude_code_terminal_sentinel_persist_failed');
+        }
       });
-      producer.defer(producer.services.claudeCode.persistTerminal(upstreamId, status, message));
     });
-    return { ...back, 'response.transport': move({ ...transport, value: { ...transport.value, body: observed } }) };
+    return { ...answer, 'response.http': { ...http, body: observed } };
   },
 });
 
-// https://github.com/anthropics/claude-code/issues/58393
-const ORG_DISABLED = 'organization has been disabled';
-// https://github.com/anthropics/claude-code/issues/65101
-const ORG_BANNED = 'oauth authentication is currently not allowed';
+const concatChunks = (chunks: readonly Uint8Array[], length: number): Uint8Array => {
+  if (chunks.length === 1) return chunks[0]!;
+  const body = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
+};
 
-const terminalMessage = (status: 400 | 403, body: unknown): string | null => {
-  if (typeof body !== 'object' || body === null || !('error' in body)) return null;
-  const { error } = body;
-  if (typeof error !== 'object' || error === null || !('type' in error) || !('message' in error)
-    || typeof error.message !== 'string') return null;
-  const { type, message } = error;
+const detectSentinel = (status: 400 | 403, body: unknown): string | null => {
+  if (!isJsonObject(body) || !isJsonObject(body.error)) return null;
+  const { type, message } = body.error;
+  if (typeof message !== 'string') return null;
   const lowered = message.toLowerCase();
-  if (status === 400 && type === 'invalid_request_error' && lowered.includes(ORG_DISABLED)) {
+  if (status === 400 && type === 'invalid_request_error' && lowered.includes(ORG_DISABLED_400_SENTINEL)) {
     return `Organization disabled by Anthropic — re-import will not recover; contact support: ${message}`;
   }
-  if (status === 403 && type === 'permission_error' && lowered.includes(ORG_BANNED)) {
+  if (status === 403 && type === 'permission_error' && lowered.includes(ORG_BANNED_403_SENTINEL)) {
     return `Organization banned from OAuth by Anthropic — re-import will not recover; contact support: ${message}`;
   }
   return null;

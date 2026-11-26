@@ -1,127 +1,112 @@
 import { base64 } from '@scure/base';
 
-import type { DumpEvent, DumpResult, EncodedValue, ObjectNode, RawJsonLiteral } from './wire.ts';
-import { isDeferred, isManagedStream, Secret } from '@floway-dev/pipeline';
-import type { RunEvent } from '@floway-dev/pipeline';
+import { jsonNumber, type DumpEvent, type EncodedValue, type ObjectNode, type ObjectReference, type RawJsonLiteral } from './wire.ts';
+import { Secret, type run, type RunEvent } from '@floway-dev/pipeline';
+
+export type Observer = NonNullable<Parameters<typeof run>[2]['events']>;
+type IdOf = Parameters<Observer>[1];
 
 const json = JSON as JSON & { isRawJSON?: (value: unknown) => value is RawJsonLiteral };
 
-const encodeNode = (value: object, encode: (value: unknown) => EncodedValue): ObjectNode => {
-  if (value instanceof Uint8Array) return { $bytes: base64.encode(value) };
-  if (value instanceof Secret) return { $secret: value.describe() };
-  if (json.isRawJSON?.(value)) return value;
-
-  if (Object.getOwnPropertySymbols(value).length) throw new TypeError('Dump objects require string keys');
-  if (Array.isArray(value)) {
-    if (Object.getOwnPropertyNames(value).length !== value.length + 1) {
-      throw new TypeError('Dump arrays require dense elements');
-    }
-    return Array.from({ length: value.length }, (_, index) => {
-      if (!Object.hasOwn(value, index)) throw new TypeError('Dump arrays require dense elements');
-      return encode(value[index]);
-    });
+const encodeNode = (object: object, encode: (value: unknown) => EncodedValue): ObjectNode => {
+  if (object instanceof Uint8Array) return { $bytes: base64.encode(object) };
+  if (object instanceof Secret) return { $secret: object.describe() };
+  if (json.isRawJSON?.(object)) {
+    // A numeric object node carries the original JSON token through serialization and decoding.
+    if (!jsonNumber.test(object.rawJSON)) throw new TypeError('Dump raw JSON requires a number token');
+    return object;
   }
 
-  const keys = new Set(Object.getOwnPropertyNames(value));
-  if (value instanceof Error || value instanceof DOMException) {
+  if (Object.getOwnPropertySymbols(object).length > 0) throw new TypeError('Dump objects require string keys');
+  const keys = Object.getOwnPropertyNames(object);
+  if (Array.isArray(object)) {
+    if (keys.length !== object.length + 1) throw new TypeError('Dump arrays require dense elements');
+    const items: EncodedValue[] = [];
+    for (let index = 0; index < object.length; index += 1) {
+      if (!Object.hasOwn(object, index)) throw new TypeError('Dump arrays require dense elements');
+      items.push(encode(object[index]));
+    }
+    return items;
+  }
+
+  if (object instanceof Error || object instanceof DOMException) {
     for (const key of ['name', 'message', 'stack', 'cause']) {
-      if (key in value) keys.add(key);
+      if (!Object.hasOwn(object, key) && key in object) keys.push(key);
     }
   } else {
-    const prototype: unknown = Object.getPrototypeOf(value);
+    const prototype: unknown = Object.getPrototypeOf(object);
     if (prototype !== Object.prototype && prototype !== null) throw new TypeError('Dump values require plain objects');
   }
-  return Object.fromEntries([...keys].map(key => [key.startsWith('$') ? `$${key}` : key, encode(Reflect.get(value, key))]));
+  return Object.fromEntries(keys.map(key => [key.startsWith('$') ? `$${key}` : key, encode(Reflect.get(object, key))]));
+};
+
+const encodeEvent = (
+  event: RunEvent,
+  encode: (value: unknown) => EncodedValue,
+  reference: (object: object) => ObjectReference,
+): Exclude<DumpEvent, { type: 'object' }> => {
+  switch (event.type) {
+  case 'stage.entered':
+    return { ...event, facts: reference(event.facts) };
+  case 'stage.leaved':
+    return 'error' in event ? { ...event, error: encode(event.error) } : { ...event, facts: reference(event.facts) };
+  case 'stream.frame':
+    return { ...event, item: reference(event.item) };
+  case 'stream.end':
+    return 'error' in event ? { ...event, error: encode(event.error) } : event;
+  case 'deferred.settled':
+    return 'error' in event ? { ...event, error: encode(event.error) } : { ...event, value: encode(event.value) };
+  case 'log': {
+    const { fields, error, ...log } = event;
+    return { ...log, fields: encode(fields), ...('error' in event && { error: encode(error) }) };
+  }
+  }
 };
 
 export const createDumpEncoder = () => {
-  const objectIds = new WeakMap<object, number>();
-  const streamIds = new WeakMap<object, number>();
-  const deferredIds = new WeakMap<object, number>();
-  const textEncoder = new TextEncoder();
+  const identities = new WeakMap<object, number>();
+  const text = new TextEncoder();
   let nextObjectId = 1;
-  let nextStreamId = 1;
-  let nextDeferredId = 1;
-  let failure: { readonly error: unknown } | undefined;
-
-  const identifyStream = (stream: object): number => {
-    const existing = streamIds.get(stream);
-    if (existing !== undefined) return existing;
-    const id = nextStreamId++;
-    streamIds.set(stream, id);
-    return id;
-  };
-
-  const identifyDeferred = (deferred: object): number => {
-    const existing = deferredIds.get(deferred);
-    if (existing !== undefined) return existing;
-    const id = nextDeferredId++;
-    deferredIds.set(deferred, id);
-    return id;
-  };
+  let failure: { error: unknown } | undefined;
 
   return {
-    encode(event: RunEvent): Uint8Array<ArrayBuffer> {
+    encode(event: RunEvent, idOf: IdOf): Uint8Array<ArrayBuffer> {
       if (failure) throw failure.error;
       try {
         const fromObjectId = nextObjectId;
         const pending: object[] = [];
-        const encodeValue = (value: unknown): EncodedValue => {
-          if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-          switch (typeof value) {
-          case 'undefined': return { $undefined: true };
-          case 'number': {
+        const reference = (object: object): ObjectReference => {
+          const existing = identities.get(object);
+          if (existing !== undefined) return { $: existing };
+          const id = nextObjectId++;
+          identities.set(object, id);
+          pending.push(object);
+          return { $: id };
+        };
+
+        const encode = (value: unknown): EncodedValue => {
+          if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
+          if (value === undefined) return { $undefined: true };
+          if (typeof value === 'number') {
             if (Object.is(value, -0)) return { $number: '-0' };
             if (Number.isNaN(value)) return { $number: 'NaN' };
             if (value === Infinity) return { $number: 'Infinity' };
             if (value === -Infinity) return { $number: '-Infinity' };
             return value;
           }
-          case 'object': {
-            if (isManagedStream(value)) return { $stream: identifyStream(value) };
-            if (isDeferred(value)) return { $deferred: identifyDeferred(value) };
-            const existing = objectIds.get(value);
-            if (existing !== undefined) return { $: existing };
-            const id = nextObjectId++;
-            objectIds.set(value, id);
-            pending.push(value);
-            return { $: id };
-          }
-          default: throw new TypeError(`Unsupported dump value ${typeof value}`);
-          }
-        };
-        const encodeResult = (result: DumpResult<unknown>): DumpResult<EncodedValue> => result.ok
-          ? { ok: true, value: encodeValue(result.value) }
-          : { ok: false, error: encodeValue(result.error) };
-
-        const encodeEvent = (): Exclude<DumpEvent, { type: 'object' }> => {
-          switch (event.type) {
-          case 'stage.entered':
-          case 'stage.leaved':
-            return { ...event, facts: encodeValue(event.facts) };
-          case 'stage.panicked': {
-            const { facts, error, ...stage } = event;
-            return { ...stage, error: encodeValue(error), ...(facts !== undefined && { facts: encodeValue(facts) }) };
-          }
-          case 'stream.frame':
-            return { type: event.type, streamId: identifyStream(event.stream), item: encodeResult(event.item) };
-          case 'stream.end':
-            return { type: event.type, streamId: identifyStream(event.stream) };
-          case 'deferred.settled':
-            return { type: event.type, deferredId: identifyDeferred(event.deferred), ...encodeResult(event) };
-          case 'log': {
-            const { fields, error, ...log } = event;
-            return { ...log, fields: encodeValue(fields), ...(Object.hasOwn(event, 'error') && { error: encodeValue(error) }) };
-          }
-          }
+          const handle = idOf(value);
+          if (handle) return 'streamId' in handle ? { $stream: handle.streamId } : { $deferred: handle.deferredId };
+          if (typeof value === 'object') return reference(value);
+          throw new TypeError(`Unsupported dump value ${typeof value}`);
         };
 
-        const encoded = encodeEvent();
+        const encoded = encodeEvent(event, encode, reference);
         const nodes: ObjectNode[] = [];
-        for (const value of pending) nodes.push(encodeNode(value, encodeValue));
+        for (const object of pending) nodes.push(encodeNode(object, encode));
+
         const lines = nodes.length ? [JSON.stringify({ type: 'object', fromObjectId, nodes } satisfies DumpEvent)] : [];
         lines.push(JSON.stringify(encoded));
-        return textEncoder.encode(`${lines.join('\n')}\n`);
+        return text.encode(`${lines.join('\n')}\n`);
       } catch (error) {
         failure = { error };
         throw error;

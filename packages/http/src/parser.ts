@@ -3,23 +3,21 @@
 
 import { copy } from './bytes.ts';
 import { decodeChunked } from './chunked.ts';
-import { HttpProtocolError } from './errors.ts';
+import { HttpProtocolError, UnsupportedContentEncodingError } from './errors.ts';
 import { STATUS_LINE, TCHAR, trimFieldValueOws, validateFieldValueBytes } from './grammar.ts';
-import { preserveResponseHeaderLines } from './headers.ts';
 import { readHeadSection } from './read-head-section.ts';
-import type { HttpContentDecoders, RawHttpResponse } from './types.ts';
+import type { HttpContentDecoders, RawHttpResponse, SocketHttpResponse } from './types.ts';
 
 /**
  * Bridge a wire-faithful {@link RawHttpResponse} to a Web `Response`. The
  * Web `Response` constructor rejects status outside 200..599 and rejects a
- * non-null body for 204/304 — both of which the wire can legitimately
- * carry — so the parser stays a pure wire decoder and this is the single
- * place that maps the parsed shape onto the Fetch standard's constraints.
+ * non-null body for 204, 205, and 304. This is the single place that maps
+ * the wire parser's response onto the Fetch standard's constraints.
  *
  * `parseHttpResponse` transparently skips 1xx interim heads, so anything
  * reaching this function should already be a final 2xx..5xx response.
  */
-export const toWebResponse = (raw: RawHttpResponse, contentDecoders?: HttpContentDecoders): Response => {
+export const toWebResponse = (raw: RawHttpResponse, contentDecoders?: HttpContentDecoders): SocketHttpResponse => {
   if (raw.status < 200 || raw.status > 599) {
     // Web Response only models the 200..599 final-status range. A 1xx
     // slipped through is a programmer error inside this package, not an
@@ -31,20 +29,24 @@ export const toWebResponse = (raw: RawHttpResponse, contentDecoders?: HttpConten
       { rfc: 'WHATWG Fetch §response-class' },
     );
   }
-  // RFC 9110 §15.3.5 + §15.4.5: 204 No Content and 304 Not Modified MUST
-  // NOT carry a body. The Web Response constructor also refuses a non-null
-  // body for these statuses, so we cancel the body stream (in case the
-  // parser fell back to until-EOF framing on a misbehaving upstream) and
-  // construct with `null`.
-  if (raw.status === 204 || raw.status === 304) {
+  // Fetch requires a null body for these statuses. Cancelling also releases
+  // a body stream framed as until-EOF when the upstream keeps the socket open.
+  // https://fetch.spec.whatwg.org/#null-body-status
+  if (raw.status === 204 || raw.status === 205 || raw.status === 304) {
     raw.body.cancel().catch(() => {});
-    const response = new Response(null, { status: raw.status, statusText: raw.statusText, headers: raw.headers });
-    return preserveResponseHeaderLines(response, raw.headerLines);
+    return Object.assign(new Response(null, { status: raw.status, statusText: raw.statusText, headers: raw.headers }), {
+      headerLines: raw.headerLines,
+    });
   }
   const headers = new Headers(raw.headers);
-  const body = decodeContentEncoding(raw.body, headers, contentDecoders);
-  const response = new Response(body, { status: raw.status, statusText: raw.statusText, headers });
-  return preserveResponseHeaderLines(response, raw.headerLines.filter(([name]) => headers.has(name)));
+  let body: ReadableStream<Uint8Array>;
+  try {
+    body = decodeContentEncoding(raw.body, headers, contentDecoders);
+  } catch (error) {
+    body = new ReadableStream({ start(controller) { controller.error(error); } });
+  }
+  const headerLines = raw.headerLines.filter(([name]) => headers.has(name));
+  return Object.assign(new Response(body, { status: raw.status, statusText: raw.statusText, headers }), { headerLines });
 };
 
 // Native fetch transparently decodes gzip/deflate responses, but the socket
@@ -74,9 +76,8 @@ const decodeContentEncoding = (
       const factory = contentDecoders?.get(coding) ?? portableContentDecoders.get(coding);
       if (factory === undefined) {
         const supported = [...new Set([...portableContentDecoders.keys(), ...(contentDecoders?.keys() ?? [])])];
-        throw new HttpProtocolError(
+        throw new UnsupportedContentEncodingError(
           `socket transport cannot decode upstream Content-Encoding ${JSON.stringify(coding)}; supported codings are ${supported.join(', ')}`,
-          'UNSUPPORTED_CONTENT_ENCODING',
         );
       }
       return factory;
@@ -94,10 +95,8 @@ const decodeContentEncoding = (
 
 /**
  * Parse an HTTP/1.1 response off a byte-stream reader. Returns a
- * wire-faithful struct rather than a Web `Response`: Response rejects 1xx
- * and refuses to carry a body for 204/304, but those are legal on the
- * wire. Bridge to a Response with {@link toWebResponse} when the caller
- * wants one.
+ * wire-faithful struct. Use {@link toWebResponse} to apply the Fetch
+ * constructor's restrictions on status and body.
  *
  * 1xx interim heads (100 Continue, 103 Early Hints, …) are read and
  * discarded transparently — RFC 9112 §6 mandates no body on a 1xx, so any

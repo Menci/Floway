@@ -1,17 +1,18 @@
 import { test } from 'vitest';
 
 import { setVisionHeader } from '../../../src/pipelines/openai-chat-completions/set-vision-header.ts';
-import { runStage, type StageRequest } from '../stage.ts';
+import { inspectStages, type StageFixture } from '../inspect.ts';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, stubProviderModel } from '@floway-dev/test-utils';
 
-const requestFor = (payload: OpenAIChatCompletionsPayloadEx): StageRequest<'openaiChatCompletions'> => ({
+const invocation = (payload: OpenAIChatCompletionsPayloadEx): StageFixture<'openaiChatCompletions'> => ({
   payload,
   headers: new Headers(),
+  model: stubProviderModel({ endpoints: { openaiChatCompletions: {} } }),
 });
 
 test('OpenAI Chat Completions vision header set when an image_url content part is present', async () => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'gpt-test',
     messages: [
       {
@@ -24,7 +25,7 @@ test('OpenAI Chat Completions vision header set when an image_url content part i
     ],
   });
 
-  const result = await runStage(setVisionHeader, 'openaiChatCompletions', request);
+  const ctx = await inspectStages('openaiChatCompletions', setVisionHeader, fixture);
 
-  assertEquals(result.headers.get('copilot-vision-request'), 'true');
+  assertEquals(ctx.headers.get('copilot-vision-request'), 'true');
 });

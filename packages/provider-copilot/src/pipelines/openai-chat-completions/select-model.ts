@@ -1,28 +1,12 @@
-import { defineCopilotStage } from '../facts.ts';
-import { parseCredentialFailure } from '../shared/authorize.ts';
-import { move } from '@floway-dev/pipeline';
-import { formatOpenAIChatCompletionsError } from '@floway-dev/protocols/openai-chat-completions';
+import { selectCopilotRawModel } from '../../model-selection.ts';
+import { rewritePayload } from '../shared/rewrite-payload.ts';
 
-export const selectOpenAIChatCompletionsModel = defineCopilotStage({
-  name: 'copilot.openaiChatCompletions.selectModel',
-  through: {
-    request: { needs: ['request.openaiChatCompletions', 'provider.upstream', 'provider.model'], provides: ['copilot.modelId'], consumes: [] },
-    response: { needs: [], provides: [], consumes: [] },
-  },
-  return: { provides: ['response.http', 'response.modelKey', 'response.openaiChatCompletions'] },
-  async execute(facts, scope) {
-    // Copilot /chat/completions ignores service_tier and reports default even on a priority request.
-    // https://github.com/caozhiyuan/copilot-api/commit/f7835a44f06976cab874700e4d94a5f5c0379369
-    const { reasoning_effort: effort } = facts['request.openaiChatCompletions'];
-    const model = facts['provider.model'].upstreamModelId;
-    const selected = await scope.services.copilot.selectModel(facts['provider.upstream'].id, model, 'openaiChatCompletions', {
-      reasoningEffort: effort === 'none' ? undefined : effort ?? undefined,
-    });
-    if (selected.kind === 'local') {
-      const { http, outcome } = await parseCredentialFailure(selected, formatOpenAIChatCompletionsError);
-      return { 'response.http': move(http), 'response.modelKey': model, 'response.openaiChatCompletions': move(outcome) };
-    }
-    if (selected.kind !== 'model') throw new TypeError(`Copilot OpenAI Chat Completions unexpectedly rejected Fast Mode for ${model}`);
-    return await scope.next({ ...facts, 'copilot.modelId': selected.id });
-  },
+export const selectModel = rewritePayload('openaiChatCompletions', 'selectModel', (payload, model) => {
+  // Copilot Chat Completions reports the base tier even if a fast id is used.
+  // https://github.com/caozhiyuan/copilot-api/blob/cd0d0182eb4b9bf68a3376dc79728afa7f42ce07/src/services/copilot/create-chat-completions.ts#L28-L49
+  const effort = payload.reasoning_effort;
+  return {
+    ...payload,
+    model: selectCopilotRawModel(model, 'openaiChatCompletions', { reasoningEffort: effort === 'none' ? undefined : effort ?? undefined }),
+  };
 });

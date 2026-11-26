@@ -1,6 +1,6 @@
 import type { AffinityEgressOptions } from '../../shared/affinity/index.ts';
-import { isPortableOpenAIResponsesCompactionItem } from '../pipeline/compact/items.ts';
-import { eventFrame, type ParsedProtocolFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { isOpenAIResponsesCompactShimItem } from '../compaction.ts';
+import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import { createRandomOpenAIResponsesItemId, type OpenAIResponsesOutputItemEx, type OpenAIResponsesOutputReasoning, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 const canonicalItemType = (itemType: string): string =>
@@ -12,7 +12,7 @@ const carrierDomain = (itemType: string, slot: string): string =>
 const opaqueSlots = (item: OpenAIResponsesOutputItemEx): Array<{ key: string; value: string }> => {
   const slots: Array<{ key: string; value: string }> = [];
   const record = item as unknown as Record<string, unknown>;
-  if (typeof record.encrypted_content === 'string' && !isPortableOpenAIResponsesCompactionItem(item)) {
+  if (typeof record.encrypted_content === 'string' && !isOpenAIResponsesCompactShimItem(item)) {
     slots.push({ key: 'encrypted_content', value: record.encrypted_content });
   }
   if (item.type === 'program' && typeof item.fingerprint === 'string') {
@@ -47,9 +47,9 @@ const replaceOpaqueSlots = (
 };
 
 const wrapNaturalOpenAIResponsesAffinity = async function* (
-  frames: AsyncIterable<ParsedProtocolFrame<OpenAIResponsesStreamEventEx>>,
+  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
   options: AffinityEgressOptions,
-): AsyncGenerator<ParsedProtocolFrame<OpenAIResponsesStreamEventEx>> {
+): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
   const wrapped = new Map<string, Promise<string>>();
 
   const wrapItem = async (item: OpenAIResponsesOutputItemEx, outputIndex: number): Promise<OpenAIResponsesOutputItemEx> => {
@@ -98,7 +98,7 @@ const wrapNaturalOpenAIResponsesAffinity = async function* (
 };
 
 const canCarryAffinity = (item: OpenAIResponsesOutputItemEx): boolean =>
-  !isPortableOpenAIResponsesCompactionItem(item)
+  !isOpenAIResponsesCompactShimItem(item)
   && ['reasoning', 'compaction', 'compaction_summary', 'context_compaction', 'agent_message', 'program'].includes(item.type);
 
 const addSequenceOffset = <T extends OpenAIResponsesStreamEventEx>(event: T, offset: number): T =>
@@ -110,9 +110,9 @@ interface SyntheticPrefix {
 }
 
 const wrapOpenAIResponsesFirstCarrier = async function* (
-  frames: AsyncIterable<ParsedProtocolFrame<OpenAIResponsesStreamEventEx>>,
+  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
   options: AffinityEgressOptions,
-): AsyncGenerator<ParsedProtocolFrame<OpenAIResponsesStreamEventEx>> {
+): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
   const syntheticCarriers = new Map<string, Promise<string>>();
   let firstItem: { readonly outputIndex: number; readonly canCarry: boolean } | undefined;
   let prefix: SyntheticPrefix | undefined;
@@ -294,7 +294,7 @@ const wrapOpenAIResponsesFirstCarrier = async function* (
 };
 
 export const wrapOpenAIResponsesAffinityEgress = (
-  frames: AsyncIterable<ParsedProtocolFrame<OpenAIResponsesStreamEventEx>>,
+  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
   options: AffinityEgressOptions,
-): AsyncIterable<ParsedProtocolFrame<OpenAIResponsesStreamEventEx>> =>
+): AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>> =>
   wrapOpenAIResponsesFirstCarrier(wrapNaturalOpenAIResponsesAffinity(frames, options), options);

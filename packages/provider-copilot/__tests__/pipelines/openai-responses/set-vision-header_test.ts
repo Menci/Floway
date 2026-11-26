@@ -1,13 +1,14 @@
 import { test } from 'vitest';
 
 import { setVisionHeader } from '../../../src/pipelines/openai-responses/set-vision-header.ts';
-import { runStage, type StageRequest } from '../stage.ts';
+import { inspectStages, type StageFixture } from '../inspect.ts';
 import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesInputContent, CanonicalOpenAIResponsesInputItem, OpenAIResponsesToolOutputContent } from '@floway-dev/protocols/openai-responses';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, stubProviderModel } from '@floway-dev/test-utils';
 
-const requestFor = (payload: CanonicalOpenAIResponsesPayload): StageRequest<'openaiResponses'> => ({
+const invocation = (payload: CanonicalOpenAIResponsesPayload): StageFixture<'openaiResponses'> => ({
   payload,
   headers: new Headers(),
+  model: stubProviderModel({ endpoints: { openaiResponses: {} } }),
 });
 
 const contentContainers = {
@@ -16,7 +17,7 @@ const contentContainers = {
 };
 
 test.each(Object.entries(contentContainers))('OpenAI Responses vision header detects images in %s', async (_name, wrap) => {
-  const request = requestFor({
+  const fixture = invocation({
     model: 'gpt-test',
     input: [wrap([
       { type: 'input_text', text: 'look at this' },
@@ -24,7 +25,7 @@ test.each(Object.entries(contentContainers))('OpenAI Responses vision header det
     ])],
   });
 
-  const result = await runStage(setVisionHeader, 'openaiResponses', request);
+  const ctx = await inspectStages('openaiResponses', setVisionHeader('openaiResponses'), fixture);
 
-  assertEquals(result.headers.get('copilot-vision-request'), 'true');
+  assertEquals(ctx.headers.get('copilot-vision-request'), 'true');
 });

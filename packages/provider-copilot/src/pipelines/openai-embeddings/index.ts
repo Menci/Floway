@@ -1,27 +1,29 @@
-import { copilotOperation } from '../facts.ts';
-import { parseOpenAIEmbeddings } from './parse.ts';
-import { serializeOpenAIEmbeddings } from './serialize.ts';
+import { dial } from './dial.ts';
+import { selectModel } from './select-model.ts';
 import { wrapScalarInput } from './wrap-scalar-input.ts';
+import { copilotOperation } from '../facts.ts';
 import { authorize } from '../shared/authorize.ts';
+import { formatOpenAIError } from '../shared/format-errors.ts';
 import { observeQuota } from '../shared/observe-quota.ts';
-import { selectModel } from '../shared/select-model.ts';
+import { readJsonObject } from '../shared/read-json-object.ts';
 import { setIdentityHeaders } from '../shared/set-identity-headers.ts';
 import { stripClientHeaders } from '../shared/strip-client-headers.ts';
-import { formatOpenAIChatCompletionsError } from '@floway-dev/protocols/openai-chat-completions';
-import { httpTerminal } from '@floway-dev/provider';
+import { httpTerminal, parseResultResponse } from '@floway-dev/provider';
 
-export const openaiEmbeddings = copilotOperation<'openaiEmbeddings'>().compose('copilot.openaiEmbeddings', {
+const operation = 'openaiEmbeddings';
+
+export const openaiEmbeddings = copilotOperation<typeof operation>().compose('copilot.openaiEmbeddings', {
   entry: ['request.http', 'provider.upstream', 'provider.model', 'request.openaiEmbeddings'],
-  exit: ['response.http', 'response.modelKey', 'response.openaiEmbeddings'],
+  exit: ['response.http', 'response.openaiEmbeddings', 'response.usageModelKey?'],
   stages: [
     stripClientHeaders,
-    selectModel('openaiEmbeddings', 'response.openaiEmbeddings', formatOpenAIChatCompletionsError),
+    selectModel,
     setIdentityHeaders,
     wrapScalarInput,
-    serializeOpenAIEmbeddings,
+    parseResultResponse(operation, readJsonObject, formatOpenAIError),
+    authorize(operation, formatOpenAIError),
+    dial,
     observeQuota,
-    authorize('response.openaiEmbeddings', formatOpenAIChatCompletionsError),
-    parseOpenAIEmbeddings,
   ],
   ending: httpTerminal,
 });

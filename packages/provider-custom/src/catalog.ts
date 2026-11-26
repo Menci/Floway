@@ -2,11 +2,11 @@ import { assertCustomUpstreamRecord } from './config.ts';
 import { CUSTOM_DEFAULT_FLAGS } from './defaults.ts';
 import { fetchCustomModels, type CustomModelsResponse, type CustomRawModel } from './fetch-models.ts';
 import { inferEndpointsFromModelId } from './infer-endpoints.ts';
-import { type ModelEndpoints, kindForEndpoints } from '@floway-dev/protocols/common';
+import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/protocols/common';
 import { publicModelId, resolveEffectiveFlags, type Fetcher, type FlagId, type ProviderModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/provider';
 
-const customRawToProviderModel = (model: CustomRawModel): Omit<ProviderModel, 'kind' | 'endpoints' | 'enabledFlags'> => {
-  const partial: Omit<ProviderModel, 'kind' | 'endpoints' | 'enabledFlags'> = {
+const customRawToProviderModel = (model: CustomRawModel): Omit<ProviderModel, 'kind' | 'endpoints' | 'providerData' | 'enabledFlags'> => {
+  const partial: Omit<ProviderModel, 'kind' | 'endpoints' | 'providerData' | 'enabledFlags'> = {
     id: model.id,
     upstreamModelId: model.id,
     limits: model.limits ? { ...model.limits } : {},
@@ -30,13 +30,14 @@ const customRawToProviderModel = (model: CustomRawModel): Omit<ProviderModel, 'k
   return partial;
 };
 
-// A published embedding/image/transcription kind maps directly to its endpoint;
+// Published embedding, image, speech, and transcription kinds map directly to their endpoints;
 // chat takes the upstream default. Rerank rows are removed before this helper
 // because a kind alone cannot select their target wire. Unknown kinds use the
 // id heuristic, then fall back to the configured endpoints.
 const autoModelEndpoints = (model: CustomRawModel, configured: ModelEndpoints): ModelEndpoints => {
   if (model.kind === 'embedding') return { openaiEmbeddings: {} };
   if (model.kind === 'image') return { openaiImagesGenerations: {}, openaiImagesEdits: {} };
+  if (model.kind === 'speech') return { openaiAudioSpeech: {} };
   if (model.kind === 'transcription') return { openaiAudioTranscriptions: {} };
   if (model.kind === 'chat') return configured;
   return inferEndpointsFromModelId(model.id) ?? configured;
@@ -84,6 +85,7 @@ const finalizeCustomModels = (
       ...customRawToProviderModel(rawModel),
       kind,
       endpoints,
+      providerData: rawModel.id,
       enabledFlags,
       ...(kind === 'chat' && rawModel.chat ? { chat: rawModel.chat } : {}),
     });
@@ -113,6 +115,7 @@ export const projectCustomModels = (
       limits: { ...(model.limits ?? {}) },
       kind,
       endpoints,
+      providerData: model.upstreamModelId,
       enabledFlags,
       opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
       ...(model.rerankTarget ? { rerankTarget: model.rerankTarget } : {}),
@@ -139,7 +142,7 @@ export const projectCustomModels = (
   return [...effectiveManualModels, ...finalizeCustomModels(filtered, configuredEndpoints, upstreamFlags)];
 };
 
-export const getCustomProvidedModels = async (record: UpstreamRecord, fetcher: Fetcher): Promise<ProviderModel[]> => {
+export const getCustomModels = async (record: UpstreamRecord, fetcher: Fetcher): Promise<ProviderModel[]> => {
   const { config } = assertCustomUpstreamRecord(record);
   const response = config.modelsFetch.enabled ? await fetchCustomModels(config, fetcher) : undefined;
   return projectCustomModels(record, response);

@@ -1,9 +1,11 @@
-import { tokenUsageMeasurement, type UsageMeasurement } from '../shared/telemetry/usage.ts';
-import { isJsonObject, isRawNumber, type JsonObject } from '@floway-dev/protocols/common';
+import { computeUsage } from '../pipeline/compute-usage.ts';
+import { requestOnlyUsageMeasurement, tokenUsageMeasurement } from '../shared/telemetry/usage.ts';
 
-export const measureOpenAIEmbeddingsUsage = ({ usage }: JsonObject): UsageMeasurement | null => {
-  if (!isJsonObject(usage)) return null;
-  const reported = usage.prompt_tokens;
-  const tokens = isRawNumber(reported) ? Number((reported as { rawJSON: string }).rawJSON) : reported;
-  return typeof tokens === 'number' && Number.isFinite(tokens) && tokens >= 0 ? tokenUsageMeasurement({ input: tokens }) : null;
-};
+export const computeOpenAIEmbeddingsUsage = computeUsage('openaiEmbeddings', {
+  result({ usage }) {
+    const promptTokens = typeof usage === 'object' && usage !== null
+      ? (usage as { prompt_tokens?: unknown }).prompt_tokens
+      : undefined;
+    return [typeof promptTokens === 'number' ? tokenUsageMeasurement({ input: promptTokens }) : requestOnlyUsageMeasurement()];
+  },
+});

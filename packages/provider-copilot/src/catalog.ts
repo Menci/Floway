@@ -4,11 +4,17 @@ import { mergeCopilotVariants } from './merge-variants.ts';
 import { copilotVariantIndex } from './model-variants.ts';
 import { pricingForCopilotPublicModelId } from './pricing.ts';
 import type { CopilotRawModel } from './types.ts';
-import { kindForEndpoints, type DecisionProtocol, type DecisionTarget, type ModelEndpointKey, type ModelEndpoints } from '@floway-dev/protocols/common';
+import { type DecisionProtocol, type DecisionTarget, type ModelEndpointKey, type ModelEndpoints, kindForEndpoints } from '@floway-dev/protocols/common';
 import { resolveEffectiveFlags, type FlagOverrides, type ProviderModel } from '@floway-dev/provider';
 
-// The raw catalog supplies descriptive metadata. Endpoint and flag policies
-// use the merged model family and upstream configuration.
+export interface CopilotModelData {
+  rawModels: CopilotRawModel[];
+}
+
+// Project Copilot's raw `/models` shape into the slim provider-neutral fields.
+// kind/endpoints/enabledFlags/flagOverrides are set by the caller
+// because they depend on Copilot's endpoint knowledge and the multi-layer
+// flag resolution.
 const copilotRawToProviderModel = (model: CopilotRawModel): Omit<ProviderModel, 'kind' | 'endpoints' | 'providerData' | 'enabledFlags' | 'flagOverrides'> => {
   const limits: ProviderModel['limits'] = {};
   if (model.capabilities?.limits?.max_output_tokens !== undefined) limits.max_output_tokens = model.capabilities.limits.max_output_tokens;
@@ -157,6 +163,7 @@ export const projectCopilotModels = (
       upstreamModelId: mergedModel.id,
       kind: kindForEndpoints(endpoints),
       endpoints,
+      providerData: { rawModels: variants } satisfies CopilotModelData,
       ...(endpoints.decision ? { decisionTarget: copilotDecisionTarget(variants) } : {}),
       ...(pricing ? { pricing } : {}),
       ...((mergedModel.owned_by?.toLowerCase() === 'openai' || /^(?:gpt-|o[134](?:-|$)|codex-)/.test(mergedModel.id))

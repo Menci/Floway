@@ -143,7 +143,7 @@ const extractSystemTexts = (body: AnthropicMessagesPayload): string[] => {
 };
 
 export interface ClaudeCodeShapedRequestInput {
-  headers: Pick<Headers, 'get'>;
+  headers: Headers;
   body: AnthropicMessagesPayload;
 }
 

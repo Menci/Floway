@@ -1,108 +1,101 @@
-import { gatewayFactSpace, type GatewayPipelineFacts, type ProtocolResponseKey } from './facts.ts';
-import { isHttpStreamError, observeStreamOutcome, type ProtocolEvent, type StreamVerdict } from './protocol-outcome.ts';
-import type { PerformanceDimensions, PerformanceRepo } from '../../repo/types.ts';
-import { currentHour } from '../shared/telemetry/hour.ts';
-import { move, type ManagedStream } from '@floway-dev/pipeline';
-import { decimalStringToNumber } from '@floway-dev/protocols/common';
-import type { PerformanceOperation, ProtocolStreamError } from '@floway-dev/provider';
+import type { UsageObservation } from './compute-usage.ts';
+import { defineOperationStage, type GatewayPipelineFacts, type OperationEvent } from './facts.ts';
+import { attemptTtftMs, type AttemptTiming } from '../shared/attempt-timing.ts';
+import { persistPerformance } from '../shared/telemetry/performance.ts';
+import type { HttpResponseFact } from '@floway-dev/http';
+import type { ManagedStream } from '@floway-dev/pipeline';
+import type { PerformanceOperation, ProtocolError, ProtocolStreamError, ProviderOperation } from '@floway-dev/provider';
 
-export interface PerformanceServices {
-  readonly runtimeLocation: string;
-  readonly performance: Pick<PerformanceRepo, 'recordSample' | 'recordNeutral' | 'recordZeroOutputError'>;
-}
+type PerformanceOutcome = 'local' | 'success' | 'upstream-error';
+type MeteredOutcome<Event> = ProtocolError | { kind: 'result' } | { kind: 'stream'; stream: ManagedStream<Event, ProtocolStreamError> };
 
-interface StreamPerformanceObserver<Event> {
-  readonly firstOutput: (event: Event) => boolean;
-  readonly verdict?: (event: Event) => StreamVerdict | undefined;
-}
-
-type ScalarChatOperation = 'anthropicMessagesCountTokens' | 'geminiGenerateContentCountTokens' | 'openaiResponsesCompact';
-
-const { defineStage } = gatewayFactSpace<PerformanceServices>();
-
-export const recordPerformance = <const Key extends ProtocolResponseKey>(
-  responseKey: Key,
-  operation: PerformanceOperation | { readonly operation: 'chat'; readonly providerOperation: ScalarChatOperation },
-  observer?: StreamPerformanceObserver<ProtocolEvent<Key>>,
+export const measurePerformance = <Op extends ProviderOperation>(
+  operation: Op,
+  performanceOperation: PerformanceOperation,
+  isFirstOutput?: (event: OperationEvent<Op>) => boolean,
 ) => {
-  const through = {
-    request: { needs: ['request.auth.apiKeyId', 'serve.candidate'], provides: [], consumes: [] },
-    response: { needs: ['response.usage', responseKey], provides: [responseKey], consumes: [] },
-  } as const;
-  const definePerformance = defineStage<typeof through>;
-  type MeteredAnswer = Awaited<ReturnType<Parameters<typeof definePerformance>[0]['execute']>>;
-  return definePerformance({
-    name: 'serve.performance',
-    through,
-    async execute(facts, scope) {
-      const { model, upstream } = facts['serve.candidate'];
-      const dimensions = {
-        keyId: facts['request.auth.apiKeyId'],
-        model: model.id,
-        upstream: upstream.id,
-        operation: typeof operation === 'string' ? operation : operation.operation,
-        runtimeLocation: scope.services.runtimeLocation,
-        hour: currentHour(),
-      };
-      const startedAt = performance.now();
-      const back = await scope.next(facts);
-      const outcome = back[responseKey] as GatewayPipelineFacts[Key];
-      const repository = scope.services.performance;
-      const persist = (write: Promise<void>): Promise<void> => write.catch(error => {
-        scope.log.warn('Floway could not record upstream performance', { error });
-      });
-
-      if (outcome.kind === 'error') {
-        if (outcome.source === 'upstream' && !(isHttpStreamError(outcome.cause) && outcome.cause.kind === 'abort')) {
-          scope.defer(persist(repository.recordZeroOutputError(dimensions)));
-        }
-        return back as MeteredAnswer;
-      }
-      if (outcome.kind === 'result') {
-        if (operation === 'chat') throw new TypeError(`The ${responseKey} generation pipeline returned a scalar result`);
-        scope.defer(persist(repository.recordNeutral(dimensions)));
-        return back as MeteredAnswer;
-      }
-
-      const source = outcome.stream as ManagedStream<ProtocolEvent<Key>, ProtocolStreamError>;
-      const stream = scope.wrapStream(source, async function* (items, producer) {
-        const end = observeStreamOutcome(observer?.verdict);
-        let firstOutputAt: number | undefined;
-        for await (const item of items) {
-          end.observe(item);
-          if (item.ok && firstOutputAt === undefined && observer?.firstOutput(item.value)) firstOutputAt = performance.now();
-          yield item;
-        }
-
-        const terminal = end.finish(producer.signal);
-        if (terminal === 'cancelled') return;
-        const finishedAt = performance.now();
-        const { observation } = await back['response.usage'].promise;
-        const tokens = observation.kind === 'reported' ? observation.measurement.quantities.output_tokens : undefined;
-        const outputTokens = tokens === undefined ? 0 : decimalStringToNumber(tokens);
-        producer.defer(persist(writePerformance(repository, dimensions, terminal === 'failure', outputTokens, startedAt, firstOutputAt, finishedAt)));
-      });
-      return { ...back, [responseKey]: move({ ...outcome, stream }) } as MeteredAnswer;
+  const outcome: string = `response.${operation}`;
+  const responseNeeds: readonly string[] = [outcome, 'response.usage', 'response.http'];
+  const responseProvides: readonly string[] = [outcome, 'response.usage', 'response.performance'];
+  return defineOperationStage({
+    name: `${operation}.performance`,
+    through: {
+      request: {
+        needs: ['request.auth.apiKeyId', 'serve.runtimeLocation', 'provider.upstream', 'provider.model'],
+        provides: [],
+        consumes: [],
+      },
+      response: { needs: responseNeeds, provides: responseProvides, consumes: [] },
     },
-  });
-};
+    async execute(facts, scope) {
+      const keyId = facts['request.auth.apiKeyId'] as string;
+      const runtimeLocation = facts['serve.runtimeLocation'] as string;
+      const { id: upstream } = facts['provider.upstream'] as GatewayPipelineFacts['provider.upstream'];
+      const { id: model } = facts['provider.model'] as GatewayPipelineFacts['provider.model'];
+      const telemetry = { keyId, runtimeLocation, upstream, model, operation: performanceOperation };
+      const answer = await scope.next(facts);
+      const parsed = answer[outcome] as MeteredOutcome<OperationEvent<Op>>;
+      const head = answer['response.http'] as HttpResponseFact | null;
+      const timing: AttemptTiming = { upstreamCallStartedAt: head?.startedAt ?? null, firstOutputTokenAt: null };
+      const measured = Promise.withResolvers<{ ttftMs: number | null }>();
+      const responsePerformance = scope.createDeferred(() => measured.promise);
+      // The factory opens usage synchronously, so forwarding and sampling share one read.
+      let observed!: Promise<UsageObservation>;
+      const usage = scope.wrapDeferred(answer['response.usage'] as GatewayPipelineFacts['response.usage'], (inner, producer) => {
+        observed = producer.read(inner);
+        return observed;
+      });
+      const readTime = (): void => measured.resolve({ ttftMs: attemptTtftMs(timing) });
+      const countFirstOutput = (event: OperationEvent<Op>): void => {
+        if (timing.firstOutputTokenAt === null && isFirstOutput?.(event)) {
+          timing.firstOutputTokenAt = performance.now();
+          readTime();
+        }
+      };
+      const settle = (producer: Pick<typeof scope, 'detach'>, kind: PerformanceOutcome): void => {
+        readTime();
+        if (kind === 'local') return;
+        const finishedAt = performance.now();
+        producer.detach(async ({ log }) => {
+          try {
+            const observation = await observed;
+            const output = observation.kind === 'observed'
+              ? observation.usage.reduce((total, entry) => total + Number(entry.quantities.output_tokens ?? '0'), 0)
+              : 0;
+            await persistPerformance(timing, telemetry, kind === 'upstream-error', output, finishedAt);
+          } catch (error) {
+            log.withError(error).error('Floway failed to record upstream performance');
+          }
+        });
+      };
+      const measurements = { ...answer, 'response.usage': usage, 'response.performance': responsePerformance };
 
-const writePerformance = (
-  repository: PerformanceServices['performance'],
-  dimensions: PerformanceDimensions,
-  failed: boolean,
-  outputTokens: number,
-  startedAt: number,
-  firstOutputAt: number | undefined,
-  finishedAt: number,
-): Promise<void> => {
-  if (dimensions.operation !== 'chat' || firstOutputAt === undefined || (failed && outputTokens === 0)) {
-    return failed ? repository.recordZeroOutputError(dimensions) : repository.recordNeutral(dimensions);
-  }
-  return repository.recordSample({
-    ...dimensions,
-    ttftMs: Math.round(firstOutputAt - startedAt),
-    ...(outputTokens >= 2 ? { tpotUs: Math.round(((finishedAt - firstOutputAt) * 1_000) / (outputTokens - 1)) } : {}),
-    success: !failed,
+      if (parsed.kind !== 'stream') {
+        settle(scope, parsed.kind === 'result' ? 'success' : parsed.source === 'upstream' ? 'upstream-error' : 'local');
+        return measurements;
+      }
+      const stream = scope.wrapStream(parsed.stream, async function* (inner, producer) {
+        try {
+          for await (const item of producer.read(inner)) {
+            if (!item.ok) {
+              if (item.error.kind === 'protocol' && item.error.event !== undefined) {
+                countFirstOutput(item.error.event as OperationEvent<Op>);
+              }
+              settle(producer, item.error.kind === 'abort' ? 'local' : 'upstream-error');
+              producer.discard(inner);
+              yield item;
+              return;
+            }
+            countFirstOutput(item.value);
+            yield item;
+          }
+          settle(producer, 'success');
+        } catch (error) {
+          measured.reject(error);
+          throw error;
+        }
+      });
+      return { ...measurements, [outcome]: { kind: 'stream', stream } };
+    },
   });
 };

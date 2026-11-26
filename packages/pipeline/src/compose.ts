@@ -1,24 +1,29 @@
 import { parseKeys } from './declarations.ts';
-import type { KeyList, Keys, ParsedSide, ParsedThrough } from './declarations.ts';
-import { defineStageFor, definitionOf } from './stage.ts';
-import type { FactKey, FactShape, Stage, StageDefinition } from './stage.ts';
+import type { FactKey, FactShape, KeyList, Keys, ParsedSide, ParsedThrough } from './declarations.ts';
+import { definitionOf } from './stage.ts';
+import type { Stage, StageDefinition } from './stage.ts';
 
 declare const pipelineTypes: unique symbol;
 
 export interface Pipeline<in I, out O, in S = {}> {
   readonly name: string;
-  readonly entry: KeyList;
-  readonly exit: KeyList;
   readonly [pipelineTypes]: (input: I, services: S) => O;
 }
 
-type AnyPipeline = Pipeline<never, unknown, never>;
-type Targets<S> = Readonly<Record<string, Pipeline<never, unknown, S> | (() => Pipeline<never, unknown, S>)>>;
+export type AnyPipeline = Pipeline<never, unknown, never>;
+type TargetPipeline<S> = Pipeline<never, unknown, S>;
+
+interface ComposeOptions<K extends string, S, T> {
+  readonly entry: KeyList<K>;
+  readonly exit: KeyList<K>;
+  readonly stages: readonly Stage<S>[];
+  readonly ending: Stage<S>;
+  readonly targets?: Readonly<Record<string, T>>;
+}
 
 interface Target {
+  readonly assembly: Assembly;
   readonly declaration: ParsedThrough;
-  readonly resolve: AnyPipeline | (() => AnyPipeline);
-  readonly available: Keys;
 }
 
 export interface Assembly {
@@ -26,7 +31,12 @@ export interface Assembly {
   readonly exit: Keys;
   readonly stages: readonly StageDefinition[];
   readonly targets: ReadonlyMap<string, Target>;
-  linked?: ReadonlyMap<string, AnyPipeline>;
+}
+
+interface PreparedAssembly<T> {
+  readonly handle: AnyPipeline;
+  readonly assembly: Assembly & { readonly targets: Map<string, Target> };
+  readonly supplied: Readonly<Record<string, T>>;
 }
 
 const assemblies = new WeakMap<AnyPipeline, Assembly>();
@@ -38,7 +48,7 @@ export const assemblyOf = (pipeline: AnyPipeline): Assembly => {
 };
 
 const apply = (available: Map<string, boolean>, declaration: ParsedSide): void => {
-  for (const key of declaration.consumes.keys()) available.delete(key);
+  for (const key of declaration.consumes) available.delete(key);
   for (const [key, required] of declaration.provides) {
     available.set(key, required || available.get(key) === true);
   }
@@ -48,12 +58,6 @@ const requireGuaranteed = (available: Keys, needs: Keys, where: string): void =>
   for (const [key, required] of needs) {
     if (required && available.get(key) !== true) throw new TypeError(`${where} does not guarantee "${key}"`);
   }
-};
-
-const checkTarget = (name: string, key: string, target: Target, pipeline: AnyPipeline): void => {
-  const { entry, exit } = assemblyOf(pipeline);
-  requireGuaranteed(target.available, entry, `${name} into "${key}" request`);
-  requireGuaranteed(exit, target.declaration.response.needs, `${name} into "${key}" response`);
 };
 
 const join = (paths: readonly Keys[]): Map<string, boolean> => {
@@ -69,26 +73,32 @@ const match = (declared: Keys, derived: Keys, where: string): void => {
   }
 };
 
-const composeFor = <Space, S>() => <
-  const Entry extends KeyList<FactKey<Space>>,
-  const Exit extends KeyList<FactKey<Space>>,
->(name: string, options: {
-  readonly entry: Entry;
-  readonly exit: Exit;
-  readonly stages: readonly Stage<S>[];
-  readonly ending: Stage<S>;
-  readonly targets?: Targets<S>;
-}): Pipeline<FactShape<Space, Entry[number]>, FactShape<Space, Exit[number]>, S> => {
-  const stages = [...options.stages, options.ending].map(definitionOf);
-  for (const stage of stages.slice(0, -1)) {
+const prepare = <T>(name: string, options: ComposeOptions<string, never, T>): PreparedAssembly<T> => {
+  const stages = options.stages.map(definitionOf);
+  for (const stage of stages) {
     if (stage.into) throw new TypeError(`Stage "${stage.name}" declares into outside ending`);
     if (!stage.through) throw new TypeError(`Stage "${stage.name}" has no continuation before ending`);
   }
-  const ending = stages.at(-1)!;
+  const ending = definitionOf(options.ending);
   if (ending.through) throw new TypeError(`Ending "${ending.name}" declares through`);
+  stages.push(ending);
 
-  const entry = parseKeys(options.entry, `${name} entry`);
-  const exit = parseKeys(options.exit, `${name} exit`);
+  const handle = Object.freeze({ name }) as AnyPipeline;
+  return {
+    handle,
+    assembly: {
+      entry: parseKeys(options.entry, `${name} entry`),
+      exit: parseKeys(options.exit, `${name} exit`),
+      stages,
+      targets: new Map(),
+    },
+    supplied: options.targets ?? {},
+  };
+};
+
+const validate = <T>(prepared: PreparedAssembly<T>, resolve: (target: T) => Assembly): void => {
+  const { handle: { name }, assembly: { entry, exit, stages, targets }, supplied } = prepared;
+  const ending = stages.at(-1)!;
   const external = new Map<string, boolean>();
   const available = new Map<string, boolean>();
   const consumed = new Set<string>();
@@ -106,25 +116,23 @@ const composeFor = <Space, S>() => <
   for (const stage of stages) {
     need(stage.name, stage.requestNeeds);
     if (stage.through) {
-      for (const key of stage.through.request.consumes.keys()) consumed.add(key);
+      for (const key of stage.through.request.consumes) consumed.add(key);
       apply(available, stage.through.request);
     }
   }
 
-  const targets = new Map<string, Target>();
-  const supplied = options.targets ?? {};
-  const into = ending.into ?? new Map<string, ParsedThrough>();
   for (const key of Object.keys(supplied)) {
-    if (!into.has(key)) throw new TypeError(`Ending "${ending.name}" has an undeclared target "${key}"`);
+    if (!ending.into?.has(key)) throw new TypeError(`Ending "${ending.name}" has an undeclared target "${key}"`);
   }
-  for (const declaration of into.values()) need(ending.name, declaration.request.needs);
-  for (const [key, declaration] of into) {
+  for (const declaration of ending.into?.values() ?? []) need(ending.name, declaration.request.needs);
+  for (const [key, declaration] of ending.into ?? []) {
     if (!Object.hasOwn(supplied, key)) throw new TypeError(`Ending "${ending.name}" has no target "${key}"`);
+    const target = resolve(supplied[key]);
     const after = new Map(available);
     apply(after, declaration.request);
-    const target = { declaration, resolve: supplied[key], available: after };
-    if (typeof target.resolve !== 'function') checkTarget(name, key, target, target.resolve);
-    targets.set(key, target);
+    requireGuaranteed(after, target.entry, `${name} into "${key}" request`);
+    requireGuaranteed(target.exit, declaration.response.needs, `${name} into "${key}" response`);
+    targets.set(key, { assembly: target, declaration });
   }
   match(entry, external, `${name} entry`);
 
@@ -137,44 +145,63 @@ const composeFor = <Space, S>() => <
       apply(response, declaration);
       paths.push(response);
     }
-    for (const declaration of stage.into?.values() ?? []) {
-      const provided = new Map(declaration.response.needs);
-      apply(provided, declaration.response);
-      paths.push(provided);
+    if (stage === ending) {
+      for (const target of targets.values()) {
+        const after = new Map(target.assembly.exit);
+        apply(after, target.declaration.response);
+        paths.push(after);
+      }
     }
     if (stage.answer) paths.push(stage.answer);
     response = join(paths);
   }
   match(exit, response, `${name} exit`);
-
-  const pipeline = Object.freeze({
-    name,
-    entry: Object.freeze([...options.entry]),
-    exit: Object.freeze([...options.exit]),
-  }) as Pipeline<FactShape<Space, Entry[number]>, FactShape<Space, Exit[number]>, S>;
-  assemblies.set(pipeline, { entry, exit, stages, targets });
-  return pipeline;
 };
 
-export const linkTargets = (pipeline: AnyPipeline): void => {
-  const links = new Map<Assembly, Map<string, AnyPipeline>>();
-  const visit = (handle: AnyPipeline): void => {
-    const assembly = assemblyOf(handle);
-    if (assembly.linked || links.has(assembly)) return;
-    const linked = new Map<string, AnyPipeline>();
-    links.set(assembly, linked);
-    for (const [key, target] of assembly.targets) {
-      const pipeline = typeof target.resolve === 'function' ? target.resolve() : target.resolve;
-      checkTarget(handle.name, key, target, pipeline);
-      linked.set(key, pipeline);
-      visit(pipeline);
-    }
+export const composeFor = <Space, S>() => <
+  const Entry extends KeyList<FactKey<Space>>,
+  const Exit extends KeyList<FactKey<Space>>,
+>(
+  name: string,
+  options: ComposeOptions<FactKey<Space>, S, TargetPipeline<S>> & { readonly entry: Entry; readonly exit: Exit },
+): Pipeline<FactShape<Space, Entry[number]>, FactShape<Space, Exit[number]>, S> => {
+  const prepared = prepare(name, options);
+  validate(prepared, assemblyOf);
+  assemblies.set(prepared.handle, prepared.assembly);
+  return prepared.handle as Pipeline<FactShape<Space, Entry[number]>, FactShape<Space, Exit[number]>, S>;
+};
+
+type Members<Space, S> = Readonly<Record<string, ComposeOptions<FactKey<Space>, S, TargetPipeline<S> | string>>>;
+type LocalTargets<S, Group> = {
+  readonly [Name in keyof Group]: {
+    readonly targets?: Readonly<Record<string, TargetPipeline<S> | NoInfer<keyof Group & string>>>;
   };
-  visit(pipeline);
-  for (const [assembly, linked] of links) assembly.linked = linked;
+};
+type GroupPipelines<Space, S, Group extends Members<Space, S>> = {
+  readonly [Name in keyof Group]: Pipeline<
+    FactShape<Space, Group[Name]['entry'][number]>,
+    FactShape<Space, Group[Name]['exit'][number]>,
+    S
+  >;
 };
 
-export const factSpace = <Space, Services = {}>() => Object.freeze({
-  defineStage: defineStageFor<Space, Services>(),
-  compose: composeFor<Space, Services>(),
-});
+export const composeGroupFor = <Space, S>() => <const Group extends Members<Space, S>>(
+  members: Group & LocalTargets<S, Group>,
+): GroupPipelines<Space, S, Group> => {
+  const definitions: Members<Space, S> = members;
+  const prepared = Object.entries(definitions).map(([name, options]) => prepare(name, options));
+  const local = new Map(prepared.map(({ handle, assembly }) => [handle.name, assembly]));
+  for (const member of prepared) {
+    validate(member, target => {
+      if (typeof target !== 'string') return assemblyOf(target);
+      const assembly = local.get(target);
+      if (!assembly) throw new TypeError(`Pipeline "${member.handle.name}" targets unknown group member "${target}"`);
+      return assembly;
+    });
+  }
+  const handles = Object.fromEntries(prepared.map(({ handle, assembly }) => {
+    assemblies.set(handle, assembly);
+    return [handle.name, handle];
+  }));
+  return Object.freeze(handles) as GroupPipelines<Space, S, Group>;
+};

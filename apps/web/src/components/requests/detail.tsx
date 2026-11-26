@@ -1,30 +1,27 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 
-import type { RequestArchive } from './archive';
-import { downloadArchive } from './export';
-import { PipelineViewer } from './pipeline-viewer';
+import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { EmptyStateLine } from '../ui/empty-state';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
-import type { DecodedDump } from '@floway-dev/dump/browser';
+import type { DumpArchive } from '@floway-dev/dump/browser';
 
-export interface RequestDetail extends RequestArchive {
-  readonly dump: DecodedDump;
-}
+const PipelineViewer = lazy(() => import('./pipeline-viewer'));
+const { Spinner } = fluentComponents;
 
-export function RequestDetailPanel({ error, record, recordId, retainLastRecord }: {
+interface RequestDetailInput {
+  archive: DumpArchive | null;
   error: string | null;
-  record: RequestDetail | null;
   recordId: string | null;
   retainLastRecord: boolean;
-}) {
-  const [last, setLast] = useState({ error, record, recordId });
-  const shown = retainLastRecord && recordId === null ? last : { error, record, recordId };
-  if (last.record !== shown.record || last.error !== shown.error || last.recordId !== shown.recordId) setLast(shown);
+}
+
+export function RequestDetailPanel(input: RequestDetailInput) {
+  const [shown, setShown] = useState(input);
+  const incoming = input.retainLastRecord && input.recordId === null ? shown : input;
+  if (shown.archive !== incoming.archive || shown.error !== incoming.error || shown.recordId !== incoming.recordId) setShown(incoming);
   const { t } = useTranslation();
   if (!shown.recordId) return <EmptyStateLine className="p-4">{t('requests.selectPrompt')}</EmptyStateLine>;
   if (shown.error) return <OutcomeMessageBar className="!m-4">{shown.error}</OutcomeMessageBar>;
-  const detail = shown.record;
-  if (!detail) return null;
-  return <PipelineViewer key={detail.id} dump={detail.dump} onDownload={() => downloadArchive(detail)} />;
+  return shown.archive === null ? null : <Suspense fallback={<Spinner />}><PipelineViewer key={shown.recordId} archive={shown.archive} /></Suspense>;
 }

@@ -1,5 +1,14 @@
-export { createDumpDecoder, decodeDump, isDumpDeferredRef, isDumpRawJson, isDumpSecret, isDumpStreamRef } from './decoder.ts';
-export type { DecodedDump, DumpDeferred, DumpDeferredRef, DumpFacts, DumpRawJson, DumpSecret, DumpStage, DumpStream, DumpStreamRef } from './decoder.ts';
-export { diffFacts } from './diff.ts';
-export type { DumpDiff } from './diff.ts';
-export type { DumpEvent, DumpLog, DumpResult, EncodedValue, ObjectNode, SecretDescription } from './wire.ts';
+export {
+  DeferredReference,
+  isDumpArray,
+  isDumpFacts,
+  RawNumber,
+  SecretDescription,
+  StreamReference,
+  type DumpArchive,
+  type DumpFacts,
+  type DumpStage,
+  type DumpValue,
+} from './archive.ts';
+export { decodeDump } from './decoder.ts';
+export { diffRequestFacts } from './diff.ts';

@@ -1,4 +1,4 @@
-import type { ChatProtocol } from '../pipeline/topology.ts';
+import type { ChatOperation } from './pipeline.ts';
 import type { AnthropicMessagesAssistantContentBlock, AnthropicMessagesContentBlockDeltaEvent, AnthropicMessagesContentBlockStartEvent } from '@floway-dev/protocols/anthropic-messages';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPart, GeminiGenerateContentResult } from '@floway-dev/protocols/gemini-generate-content';
@@ -11,13 +11,13 @@ type FirstOutputTokenSignal =
 
 const decodeSignal = (hasOutput: boolean): FirstOutputTokenSignal | null => hasOutput ? { type: 'decode' } : null;
 
-export const firstOutputTokenSignal = <T>(frame: ProtocolFrame<T>, protocol: ChatProtocol): FirstOutputTokenSignal | null => {
+export const firstOutputTokenSignal = <T>(frame: ProtocolFrame<T>, targetApi: ChatOperation): FirstOutputTokenSignal | null => {
   if (frame.type === 'done') return null;
 
   const event = frame.event as Record<string, unknown>;
-  if (protocol === 'anthropicMessages') return anthropicMessagesTimingSignal(event);
-  if (protocol === 'geminiGenerateContent') return geminiGenerateContentTimingSignal(event);
-  if (protocol === 'openaiResponses') return responsesTimingSignal(event);
+  if (targetApi === 'anthropicMessages') return anthropicMessagesTimingSignal(event);
+  if (targetApi === 'geminiGenerateContent') return geminiGenerateContentTimingSignal(event);
+  if (targetApi === 'openaiResponses') return responsesTimingSignal(event);
   return decodeSignal(isOpenAIChatCompletionsOutputEvent(event));
 };
 

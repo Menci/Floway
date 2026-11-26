@@ -1,5 +1,5 @@
 import { defineCopilotStage } from '../facts.ts';
-import { move, transform } from '@floway-dev/pipeline';
+import { setHeader } from '@floway-dev/http';
 
 export const setIdentityHeaders = defineCopilotStage({
   name: 'copilot.setIdentityHeaders',
@@ -7,13 +7,9 @@ export const setIdentityHeaders = defineCopilotStage({
     request: { needs: ['request.http'], provides: ['request.http'], consumes: [] },
     response: { needs: [], provides: [], consumes: [] },
   },
-  execute: transform(scope => ({
-    request(facts) {
-      const request = facts['request.http'];
-      return {
-        ...facts,
-        'request.http': move({ ...request, headers: [...request.headers, ...scope.services.copilot.identityHeaders()] }),
-      };
-    },
-  })),
+  async execute(facts, scope) {
+    const http = facts['request.http'];
+    const headers = scope.services.copilot.identityHeaders().reduce((lines, [name, value]) => setHeader(lines, name, value), http.headers);
+    return await scope.next({ ...facts, 'request.http': { ...http, headers } });
+  },
 });

@@ -1,7 +1,4 @@
-import { openAIEmbeddingsPipeline } from './pipeline/index.ts';
-import type { AuthedContext } from '../../middleware/auth.ts';
-import { servePipeline } from '../pipeline/host.ts';
-import { createGatewayServices } from '../pipeline/services.ts';
+import { openaiEmbeddingsPipeline } from './pipeline.ts';
+import { serveHttp } from '../pipeline/http.ts';
 
-export const openaiEmbeddings = (c: AuthedContext): Promise<Response> =>
-  servePipeline(c, openAIEmbeddingsPipeline, createGatewayServices);
+export const openaiEmbeddings = serveHttp(openaiEmbeddingsPipeline);

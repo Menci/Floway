@@ -5,7 +5,7 @@ import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/open
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
 test('forced image generation cannot expose a surviving input-carried client tool', () => {
-  const request: CanonicalOpenAIResponsesPayload = {
+  const payload: CanonicalOpenAIResponsesPayload = {
     model: 'gpt-test',
     input: [{
       type: 'additional_tools', role: 'developer',
@@ -17,10 +17,10 @@ test('forced image generation cannot expose a surviving input-carried client too
     tool_choice: { type: 'image_generation' },
   };
 
-  const payload = stripImageGenerationFromPayload(request);
+  const stripped = stripImageGenerationFromPayload(payload);
 
-  assertEquals(payload.tool_choice, 'none');
-  const item = payload.input[0];
+  assertEquals(stripped.tool_choice, 'none');
+  const item = stripped.input[0];
   assert(item.type === 'additional_tools');
   assertEquals(item.tools, [{ type: 'function', name: 'lookup', parameters: {} }]);
 });
@@ -29,7 +29,7 @@ test('stripImageGenerationFromPayload preserves Copilot-accepted hosted and defe
   // Codex uses `tool_search` and `namespace` for client-executed deferred tool
   // discovery and Copilot accepts `web_search`; the Copilot OpenAI Responses target
   // must still see those entries even after image_generation is dropped.
-  const request = {
+  const payload = {
     model: 'gpt-test',
     input: [{ type: 'message', role: 'user', content: 'search the web' }],
     tools: [
@@ -47,14 +47,14 @@ test('stripImageGenerationFromPayload preserves Copilot-accepted hosted and defe
     tool_choice: 'auto',
   } as CanonicalOpenAIResponsesPayload;
 
-  const payload = stripImageGenerationFromPayload(request);
+  const stripped = stripImageGenerationFromPayload(payload);
 
-  assertEquals(payload.tools?.map(tool => tool.type), ['function', 'web_search', 'tool_search', 'namespace']);
-  assertEquals(payload.tool_choice, 'auto');
+  assertEquals(stripped.tools?.map(tool => tool.type), ['function', 'web_search', 'tool_search', 'namespace']);
+  assertEquals(stripped.tool_choice, 'auto');
 });
 
 test('removes filtered hosted selectors from allowed_tools without dropping client tools', () => {
-  const request: CanonicalOpenAIResponsesPayload = {
+  const payload: CanonicalOpenAIResponsesPayload = {
     model: 'gpt-test',
     input: [{
       type: 'additional_tools', role: 'developer',
@@ -69,13 +69,13 @@ test('removes filtered hosted selectors from allowed_tools without dropping clie
     },
   };
 
-  const payload = stripImageGenerationFromPayload(request);
+  const stripped = stripImageGenerationFromPayload(payload);
 
-  assertEquals(payload.tool_choice, { type: 'allowed_tools', mode: 'required', tools: [{ type: 'function', name: 'lookup' }] });
+  assertEquals(stripped.tool_choice, { type: 'allowed_tools', mode: 'required', tools: [{ type: 'function', name: 'lookup' }] });
 });
 
 test('auto allowed_tools cannot expose tools excluded by the original selector', () => {
-  const request: CanonicalOpenAIResponsesPayload = {
+  const payload: CanonicalOpenAIResponsesPayload = {
     model: 'gpt-test',
     input: [{
       type: 'additional_tools', role: 'developer',
@@ -87,10 +87,10 @@ test('auto allowed_tools cannot expose tools excluded by the original selector',
     tool_choice: { type: 'allowed_tools', mode: 'auto', tools: [{ type: 'image_generation' }] },
   };
 
-  const payload = stripImageGenerationFromPayload(request);
+  const stripped = stripImageGenerationFromPayload(payload);
 
-  assertEquals(payload.tool_choice, 'none');
-  const item = payload.input[0];
+  assertEquals(stripped.tool_choice, 'none');
+  const item = stripped.input[0];
   assert(item.type === 'additional_tools');
   assertEquals(item.tools, [{ type: 'function', name: 'lookup', parameters: {} }]);
 });
