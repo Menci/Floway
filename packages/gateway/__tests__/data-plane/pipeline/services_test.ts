@@ -1,74 +1,30 @@
 import { expect, test, vi } from 'vitest';
 
+import { createOpenAIResponsesWsSession } from '../../../src/data-plane/chat/openai-responses/items/store.ts';
 import { createGatewayServices } from '../../../src/data-plane/pipeline/services.ts';
-import { MODEL_CATALOG_REVISION } from '../../../src/data-plane/providers/models-cache.ts';
-import { initRepo } from '../../../src/repo/index.ts';
-import { modelsRefreshInputs } from '../../../src/repo/models-refresh-inputs.ts';
-import { generateServerSecret } from '../../../src/shared/server-secret.ts';
-import { InMemoryRepo } from '../../repo/memory.ts';
-import { stubProviderModel, withMockedFetch } from '@floway-dev/test-utils';
+import { setupAppTest } from '../../test-utils/app.ts';
 
-test.each(['catalog', 'fetcher'] as const)('uses the same upstream snapshot when an edit follows the %s lookup', async firstLookup => {
-  const repo = new InMemoryRepo();
-  initRepo(repo);
-  const createdAt = new Date().toISOString();
-  const original = {
-    id: 'old-upstream',
-    kind: 'custom' as const,
-    name: 'Old upstream',
-    createdAt,
-    updatedAt: createdAt,
-    config: { baseUrl: 'https://old.example.test', endpoints: { openaiEmbeddings: {} } },
-    enabled: true,
-    usageRefreshIntervalMinutes: 0,
-    state: null,
-    sortOrder: 1,
-    flagOverrides: {},
-    disabledPublicModelIds: [],
-    proxyFallbackList: [{ id: 'direct_fetch' }],
-    modelPrefix: null,
-    modelsCache: null,
-    hue: 210,
+test('shares the OpenAI Responses store across one turn and isolates separate turns', async () => {
+  const { apiKey } = await setupAppTest();
+  const session = createOpenAIResponsesWsSession();
+  const factory = vi.fn((startedAt: number, store: boolean | undefined) => session.createStore(apiKey, startedAt, store));
+  const options = {
+    apiKey,
+    subject: { id: apiKey.userId, isAdmin: false },
+    runtimeLocation: 'TEST',
+    dump: null,
+    openaiResponsesStore: factory,
   };
-  const inserted = await repo.upstreams.insertForModels(original);
-  if (inserted === null) throw new Error('Could not insert upstream fixture');
-  expect(await repo.upstreams.publishModelsRefresh({
-    id: original.id,
-    configVersion: inserted.configVersion,
-    cacheEpoch: 0,
-    refreshInputs: modelsRefreshInputs(inserted),
-    cache: {
-      revision: MODEL_CATALOG_REVISION,
-      fetchedAt: Date.now(),
-      models: [stubProviderModel({ id: 'vectors', kind: 'embedding', endpoints: { openaiEmbeddings: {} } })],
-    },
-  })).toBe(true);
+  const startedAt = Date.now();
+  const first = createGatewayServices(options);
+  const firstStore = first.openaiResponsesStore(startedAt, undefined);
+  expect(first.openaiResponsesStore(startedAt, true)).toBe(firstStore);
+  expect(() => first.openaiResponsesStore(startedAt, false)).toThrow('changed the client storage preferences');
+  expect(factory.mock.calls).toEqual([[startedAt, undefined]]);
 
-  const lookup = vi.spyOn(repo.upstreams, 'list');
-  const services = await createGatewayServices('TEST', { id: 'key', serverSecret: generateServerSecret(), openaiResponsesRetentionSeconds: 0 });
-  const catalog = async () => {
-    const result = await services.catalogCandidates({
-      subject: { id: 1, isAdmin: true },
-      upstreamIds: null,
-      randomizeUpstreams: false,
-      model: 'vectors',
-      kind: 'embedding',
-      runtimeLocation: 'TEST',
-      scheduler() {},
-    });
-    expect(result.candidates.map(item => item.provider.upstreamId)).toEqual([original.id]);
-  };
-  const fetcher = async () => {
-    const fetch = vi.fn(async () => Response.json({ from: 'old-upstream' }));
-    await withMockedFetch(fetch, async () => {
-      const { response } = await services.fetcher(original.id)('https://old.example.test/embeddings', { method: 'GET' });
-      expect(await response.json()).toEqual({ from: 'old-upstream' });
-    });
-    expect(fetch).toHaveBeenCalledOnce();
-  };
-  await (firstLookup === 'catalog' ? catalog() : fetcher());
-  await repo.upstreams.deleteAll();
-  await repo.upstreams.insertForModels({ ...original, id: 'new-upstream', name: 'New upstream' });
-  await (firstLookup === 'catalog' ? fetcher() : catalog());
-  expect(lookup).toHaveBeenCalledOnce();
+  const second = createGatewayServices(options);
+  const secondStore = second.openaiResponsesStore(startedAt + 1, false);
+  expect(second.openaiResponsesStore(startedAt + 1, false)).toBe(secondStore);
+  expect(secondStore).not.toBe(firstStore);
+  expect(factory.mock.calls).toEqual([[startedAt, undefined], [startedAt + 1, false]]);
 });

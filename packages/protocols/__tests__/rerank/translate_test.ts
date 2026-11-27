@@ -1,30 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
-import { parseRerankRequest, parseRerankResponse, parseRerankUsage, renderCrossDialectRerankResponse, renderRerankResponse, RerankRequestValidationError, RerankResponseValidationError, serializeRerankRequest } from '../../src/rerank/index.ts';
+import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
+import { decodeRerankResponse, parseRerankRequest, parseRerankResponse, parseRerankUsage, renderRerankResponse, RerankResponseValidationError, serializeRerankRequest } from '../../src/rerank/index.ts';
 
 describe('rerank request ingress', () => {
-  test.each([
-    ['cohere-v1', null],
-    ['cohere-v1', { model: 'm', query: 'q', documents: [{ text: 4 }] }],
-    ['cohere-v2', { model: 'm', query: 'q', documents: ['one'], top_n: 0 }],
-    ['cohere-v2', { model: 'm', query: 'q', documents: ['one'], return_documents: true }],
-    ['jina-v1', { model: 'm', query: 'q', documents: [{ image: 3 }] }],
-    ['voyage-v1', { model: 'm', query: 'q', documents: ['one'], truncation: 'false' }],
-  ] as const)('uses the request validation error for malformed %s input', (protocol, value) => {
-    expect(() => parseRerankRequest(protocol, value)).toThrow(RerankRequestValidationError);
-  });
-
-  test('preserves unexpected rerank request exceptions by identity', () => {
-    const failure = new TypeError('unexpected document accessor failure');
-    const value = { model: 'm', query: 'q', get documents() { throw failure; } };
-    let caught: unknown;
-    try {
-      parseRerankRequest('cohere-v2', value);
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBe(failure);
-  });
 
   test('Cohere v2 admits only its string-document contract', () => {
     const parsed = parseRerankRequest('cohere-v2', {
@@ -132,29 +111,34 @@ describe('rerank request egress', () => {
 });
 
 describe('rerank response translation', () => {
-  test.each([
-    ['body', 'cohere-v2', null],
-    ['result list', 'cohere-v2', { results: {} }],
-    ['result item', 'cohere-v2', { results: [null] }],
-    ['index', 'cohere-v2', { results: [{ index: -1, relevance_score: 1 }] }],
-    ['relevance', 'cohere-v2', { results: [{ index: 0, relevance_score: Infinity }] }],
-    ['embedding', 'cohere-v2', { results: [{ index: 0, relevance_score: 1, embedding: [1, '2'] }] }],
-    ['output', 'dashscope-native', { request_id: 'valid', output: [] }],
-    ['request ID', 'dashscope-native', { output: { results: [] } }],
-    ['usage', 'cohere-v2', { results: [], meta: { tokens: { input_tokens: '1' } } }],
-  ] as const)('uses the dedicated error for malformed response %s', (_field, protocol, body) => {
-    expect(() => parseRerankResponse(protocol, body)).toThrow(RerankResponseValidationError);
+
+  test('returns a validation failure when a Cohere results envelope arrives from a Voyage target', () => {
+    const body = { object: 'list', model: 'voyage', results: [{ index: 0, relevance_score: 0.7 }] };
+    const decoded = decodeRerankResponse('voyage-v1', body);
+    expect(decoded).toEqual({ ok: false, error: new RerankResponseValidationError('data must be an array') });
+    expect(() => parseRerankResponse('voyage-v1', body)).toThrow('data must be an array');
   });
 
-  test('keeps request validation and unexpected response exceptions outside the response wire error class', () => {
-    const parseRequest = () => parseRerankRequest('cohere-v2', { model: 4, query: 'query', documents: ['one'] });
-    expect(parseRequest).toThrow(RerankRequestValidationError);
-    expect(parseRequest).not.toThrow(RerankResponseValidationError);
+  test('uses preserved number tokens to decode a rerank response', () => {
+    const text = '{"object":"list","model":"voyage","data":[{"index":0.0,"relevance_score":0.70,"embedding":[1e0]}],"usage":{"total_tokens":1e1}}';
+    const body = parseJSONWithRawNumbers(text);
+    const decoded = decodeRerankResponse('voyage-v1', body);
+    expect(decoded).toEqual({
+      ok: true,
+      value: { raw: body, model: 'voyage', results: [{ index: 0, relevanceScore: 0.7, embedding: [1] }], totalTokens: 10 },
+    });
+    if (decoded.ok) expect(JSON.stringify(decoded.value.raw)).toBe(text);
+  });
 
-    const body = { get results() { throw new TypeError('unexpected accessor failure'); } };
-    const parseResponse = () => parseRerankResponse('cohere-v2', body);
-    expect(parseResponse).toThrow(TypeError);
-    expect(parseResponse).not.toThrow(RerankResponseValidationError);
+  test('propagates unexpected response access failures', () => {
+    const failure = new Error('injected access failure');
+    let thrown: unknown;
+    try {
+      decodeRerankResponse('cohere-v2', { get results() { throw failure; } });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(failure);
   });
 
   test('Cohere usage accepts omitted and null optional objects but rejects malformed present objects', () => {
@@ -209,12 +193,10 @@ describe('rerank response translation', () => {
     const canonical = parseRerankResponse('cohere-v2', {
       id: 'request', results: [{ index: 1, relevance_score: 0.9 }], meta: { billed_units: { search_units: 1 } },
     });
-    const rendered = {
+    expect(renderRerankResponse('voyage-v1', 'cohere-v2', canonical, request)).toEqual({
       object: 'list',
       model: 'public',
       data: [{ index: 1, relevance_score: 0.9, document: 'two' }],
-    };
-    expect(renderCrossDialectRerankResponse(request, canonical)).toEqual(rendered);
-    expect(renderRerankResponse('voyage-v1', 'cohere-v2', canonical, request)).toEqual(rendered);
+    });
   });
 });

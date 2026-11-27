@@ -2,8 +2,9 @@ import net from 'node:net';
 import { Duplex } from 'node:stream';
 import tls from 'node:tls';
 
-import { socketToReadable, socketToWritable } from './node-socket-streams.ts';
-import { isCausedBy, markTransportFailure, trackReadableFailure, transportReadable, type DuplexStream } from '@floway-dev/http';
+import { isNodeConnectFailure } from './network-failure.ts';
+import { bindSocketAbort, socketFailure, socketToReadable, socketToWritable } from './node-socket-streams.ts';
+import { isCausedBy, trackReadableFailure, type DuplexStream } from '@floway-dev/http';
 import { normalizeDialHost, throwAbort, type TlsUpgradeOptions } from '@floway-dev/platform';
 
 // Serialize the transport's Web-Streams duplex as a Node duplex so
@@ -18,12 +19,14 @@ const transportToDuplex = (transport: DuplexStream) => {
     try { await operation; } finally { writer.releaseLock(); }
   };
   const output = new WritableStream<Uint8Array>({
-    write(chunk) {
-      return writer.write(chunk).catch((cause: unknown) => {
+    async write(chunk) {
+      try {
+        await writer.write(chunk);
+      } catch (cause) {
         writeFailure = { cause };
         writer.releaseLock();
         throw cause;
-      });
+      }
     },
     close: () => finish(writer.close()),
     abort: reason => finish(writer.abort(reason)),
@@ -49,9 +52,6 @@ const makeIdentityCheck = (identity: string) =>
   (_servername: string, peer: tls.PeerCertificate): Error | undefined =>
     tls.checkServerIdentity(identity, peer);
 
-// `signal` is honoured at two layers: a pre-upgrade short-circuit, and the
-// abort wiring `tls.connect` installs on the socket for its whole lifetime —
-// handshake and streaming alike.
 export const startNodeTls = async (
   transport: DuplexStream,
   opts: TlsUpgradeOptions,
@@ -62,33 +62,36 @@ export const startNodeTls = async (
   const signal = opts.signal;
 
   const { duplex, isForwardedFailure } = transportToDuplex(transport);
+  const identify = (cause: unknown) => isForwardedFailure(cause) ? cause : socketFailure(cause, signal, isNodeConnectFailure);
 
   // Bytes that have to precede the ClientHello — a proxy request header the
   // peer reads before it starts relaying TLS — go out first, so the handshake
   // flight queues behind them instead of racing them.
   if (opts.prefix !== undefined && opts.prefix.byteLength > 0) {
     const prefix = opts.prefix;
+    bindSocketAbort(duplex, signal);
     await new Promise<void>((resolve, reject) => {
-      duplex.write(prefix, error => (error ? reject(error) : resolve()));
+      duplex.write(prefix, error => (error ? reject(duplex.errored ?? error) : resolve()));
     });
   }
 
-  // `tls.connect` honours `signal` at runtime, but @types/node has not
-  // surfaced it on ConnectionOptions. @ts-expect-error keeps the type lag
-  // visible — the line starts failing the day the type lands, which is the
-  // signal to drop the suppression rather than let a cast absorb it.
-  // @ts-expect-error – see comment above
-  const socket = tls.connect({
-    socket: duplex,
-    // `host` doubles as the default identity, so it has to be the reference
-    // identity; an IP literal never goes into `server_name` (RFC 6066 §3).
-    host: identity,
-    ...(net.isIP(servername) === 0 ? { servername } : {}),
-    ALPNProtocols: opts.alpn,
-    rejectUnauthorized: !opts.insecure,
-    ...(opts.insecure ? {} : { checkServerIdentity: makeIdentityCheck(identity) }),
-    signal,
-  });
+  let socket: tls.TLSSocket;
+  try {
+    if (signal?.aborted) throwAbort(signal);
+    socket = tls.connect({
+      socket: duplex,
+      // `host` doubles as the default identity; an IP literal never goes
+      // into `server_name` (RFC 6066 §3).
+      host: identity,
+      ...(net.isIP(servername) === 0 ? { servername } : {}),
+      ALPNProtocols: opts.alpn,
+      rejectUnauthorized: !opts.insecure,
+      ...(opts.insecure ? {} : { checkServerIdentity: makeIdentityCheck(identity) }),
+    });
+  } catch (cause) {
+    duplex.destroy();
+    throw cause;
+  }
 
   await new Promise<void>((resolve, reject) => {
     const onReady = (): void => {
@@ -97,14 +100,15 @@ export const startNodeTls = async (
     };
     const onError = (err: Error): void => {
       socket.off('secureConnect', onReady);
-      reject(isForwardedFailure(err) ? err : markTransportFailure(err, signal));
+      reject(identify(err));
     };
     socket.once('secureConnect', onReady);
     socket.once('error', onError);
+    bindSocketAbort(socket, signal);
   });
 
-  const readable = transportReadable(socketToReadable(socket), signal, isForwardedFailure);
-  const writable = socketToWritable(socket, signal);
+  const readable = socketToReadable(socket, identify);
+  const writable = socketToWritable(socket, identify);
 
   // Without a permanent listener, any post-handshake socket error escalates
   // to uncaughtException and crashes the process. The streams carry the error

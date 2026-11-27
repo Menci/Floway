@@ -13,7 +13,7 @@ import { UpstreamWorkspace, type ModelsYamlDraft } from '../../../src/components
 import { i18n } from '../../../src/i18n';
 import { upstreamRecord } from '../../api/upstream-fixture';
 import { renderInApp } from '../../render';
-import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/provider/browser';
+import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream/browser';
 
 vi.mock('../../../src/components/upstream-editor/models-yaml-editor', () => ({
   default: ({ onChange, value }: { onChange: (value: string) => void; value: string }) => (
@@ -21,7 +21,8 @@ vi.mock('../../../src/components/upstream-editor/models-yaml-editor', () => ({
   ),
 }));
 
-vi.mock('../../../src/components/ui/scroll-area', () => ({
+vi.mock(import('../../../src/components/ui/scroll-area'), async importOriginal => ({
+  ...await importOriginal(),
   ScrollArea: forwardRef<HTMLDivElement, PropsWithChildren>(({ children }, ref) => <div ref={ref}>{children}</div>),
 }));
 
@@ -43,8 +44,8 @@ const record = upstreamRecord('up_test', {
     endpoints: { openaiResponses: {} },
     ingressHeadersRules: [],
     modelsFetch: { enabled: false, authStyle: 'bearer' },
-    models: [model('model-a'), model('model-b')],
   },
+  manual_models: [model('model-a'), model('model-b')],
   state: null,
 });
 if (record.kind !== 'custom') throw new Error('test fixture must be a custom upstream');
@@ -149,10 +150,33 @@ describe('upstream model workspace field-array transitions', () => {
     }));
   });
 
+  it('switches a custom model to speech with its audio endpoint and no token limits', async () => {
+    renderInApp(<Harness source={{
+      ...record,
+      manual_models: [{ ...model('model-a'), limits: { max_context_window_tokens: 32_000 } }],
+    }} />);
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('models.editor.editNamed', { name: 'model-a' }) }));
+    fireEvent.click(screen.getByRole('combobox', { name: models('kind') }));
+    fireEvent.click(screen.getByRole('option', { name: models('kindValue.speech') }));
+
+    expect(screen.queryByRole('heading', { name: models('capabilities') })).toBe(null);
+    fireEvent.click(screen.getByRole('button', { name: models('back') }));
+    fireEvent.click(screen.getByRole('button', { name: models('editAsYaml') }));
+    const yaml = (await screen.findByLabelText('YAML models') as HTMLTextAreaElement).value;
+    expect(parse(yaml)).toEqual([{
+      upstreamModelId: 'model-a',
+      publicModelId: 'model-a',
+      display_name: 'model-a',
+      kind: 'speech',
+      endpoints: { openaiAudioSpeech: {} },
+    }]);
+  });
+
   it('initializes, preserves, and clears original-detail support with image input', () => {
     const withChat = (chat: UpstreamChatModelConfig): UpstreamRecord => ({
       ...record,
-      config: { ...record.config, models: [model('model-a', chat)] },
+      manual_models: [model('model-a', chat)],
     });
 
     const first = renderInApp(<Harness />);

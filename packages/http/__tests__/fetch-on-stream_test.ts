@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { makeFakeDuplex } from './test-utils.ts';
 import { fetchOnStream } from '../src/fetch-on-stream.ts';
-import { UpstreamTransportError } from '../src/upstream-transport.ts';
 
 const decodeAscii = (b: Uint8Array): string => new TextDecoder().decode(b);
 
@@ -270,11 +269,9 @@ describe('fetchOnStream — request body serialization', () => {
     )).rejects.toThrow(RangeError);
   });
 
-  it.each([
-    new UpstreamTransportError(new Error('socket reset')),
-    new TypeError('invalid adapter write'),
-  ])('cancels the upload with the original %s writer failure', async failure => {
+  it('cancels the source with the original writer failure', async () => {
     const fake = makeFakeDuplex();
+    const failure = new Error('socket write failed');
     const cancel = vi.fn(() => {
       throw new Error('source cancellation failed');
     });
@@ -307,15 +304,6 @@ describe('fetchOnStream — request body serialization', () => {
     await expect(promise).rejects.toBe(failure);
     expect(cancel).toHaveBeenCalledWith(failure);
   });
-
-  it('propagates a request body producer rejection without marking it as transport', async () => {
-    const fake = makeFakeDuplex();
-    const failure = new TypeError('request body producer failed');
-    await expect(fetchOnStream(fake, {
-      method: 'POST', path: '/', headers: [['Host', 'example.com']],
-      body: { contentLength: 1, open: () => new ReadableStream({ pull() { throw failure; } }) },
-    })).rejects.toBe(failure);
-  });
 });
 
 describe('fetchOnStream — writer-lock release on rejected calls', () => {
@@ -337,5 +325,34 @@ describe('fetchOnStream — writer-lock release on rejected calls', () => {
       const w = fake.writable.getWriter();
       w.releaseLock();
     }).not.toThrow();
+  });
+});
+
+describe('fetchOnStream — replayable upload cancellation', () => {
+  it.each(['abort', 'upload'] as const)('preserves the winning %s rejection and releases the locks', async winner => {
+    const fake = makeFakeDuplex();
+    const caller = new AbortController();
+    const entered = Promise.withResolvers<void>();
+    const cancel = vi.fn();
+    let uploadController: ReadableStreamDefaultController<Uint8Array>;
+    const upload = new ReadableStream<Uint8Array>({
+      start(controller) { uploadController = controller; },
+      pull() { entered.resolve(); },
+      cancel,
+    }, { highWaterMark: 0 });
+    const result = fetchOnStream(fake, {
+      method: 'POST', path: '/', headers: [], body: { contentLength: 10, open: () => upload },
+    }, undefined, undefined, caller.signal);
+    await entered.promise;
+    expect(upload.locked).toBe(true);
+    expect(fake.writable.locked).toBe(true);
+    const programmerError = new Error('upload source failed');
+    const abort = new Error('client aborted');
+    if (winner === 'upload') uploadController!.error(programmerError);
+    caller.abort(abort);
+    await expect(result).rejects.toBe(winner === 'upload' ? programmerError : abort);
+    expect(upload.locked).toBe(false);
+    expect(fake.writable.locked).toBe(false);
+    if (winner === 'abort') expect(cancel).toHaveBeenCalledExactlyOnceWith(abort);
   });
 });

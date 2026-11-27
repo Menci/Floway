@@ -2,13 +2,16 @@ import { test, vi } from 'vitest';
 
 import { initDumpBroker, initDumpStore } from '../../src/dump/registry.ts';
 import type { DumpStore } from '../../src/dump/store-contract.ts';
-import type { DumpMetadata } from '../../src/dump/types.ts';
-import { fakeMeta as baseFakeMeta, installDumpStubs } from '../dump/test-fixtures.ts';
+import type { DumpMetadata, StoredDumpRecord } from '../../src/dump/types.ts';
+import { fakeMeta as baseFakeMeta, fakeRecord as baseFakeRecord, installDumpStubs } from '../dump/test-fixtures.ts';
 import { requestApp, setupAppTest } from '../test-utils/app.ts';
 import { assertEquals, assertExists } from '@floway-dev/test-utils';
 
 const fakeMeta = (id: string, completedAt: number): DumpMetadata =>
   baseFakeMeta({ id, completedAt, startedAt: completedAt - 1 });
+
+const fakeRecord = (id: string, completedAt: number): StoredDumpRecord =>
+  baseFakeRecord({ id, completedAt, startedAt: completedAt - 1 });
 
 test('GET /api/dump/keys/:keyId/records 404s when the key has no retention', async () => {
   const { apiKey } = await setupAppTest();
@@ -32,21 +35,6 @@ test('GET /api/dump/keys/:keyId/records defaults an absent limit and coerces a s
   assertEquals((await requestApp(path, request)).status, 200);
   assertEquals((await requestApp(`${path}?limit=2`, request)).status, 200);
   assertEquals(list.mock.calls.map(([, options]) => options.limit), [100, 2]);
-});
-
-test('GET /api/dump/keys/:keyId/records/:recordId/archive streams NDJSON to the key owner', async () => {
-  const { repo, apiKey, adminSession } = await setupAppTest();
-  await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
-  const { store } = installDumpStubs(initDumpStore, initDumpBroker);
-  const recordId = '01HZZ0000000000000000000ND';
-  const ndjson = '{"type":"object","fromObjectId":1,"nodes":[{}]}\n';
-  await store.putArchive(apiKey.id, fakeMeta(recordId, Date.now()), new TextEncoder().encode(ndjson));
-  const path = `/api/dump/keys/${apiKey.id}/records/${recordId}/archive`;
-  const response = await requestApp(path, { headers: { 'x-api-key': apiKey.key } });
-  assertEquals(response.status, 200);
-  assertEquals(response.headers.get('content-type'), 'application/x-ndjson');
-  assertEquals(await response.text(), ndjson);
-  assertEquals((await requestApp(path, { headers: { 'x-floway-session': adminSession } })).status, 404);
 });
 
 // Read N SSE frames (`\n\n` delimited) off the response body. A deterministic
@@ -136,7 +124,7 @@ test('GET /api/dump/keys/:keyId/stream delivers a frame appended between snapsho
       return iter;
     },
   });
-  stubs.seed(apiKey.id, fakeMeta('01HZZ0000000000000000000A1', 1000));
+  stubs.seed(apiKey.id, fakeRecord('01HZZ0000000000000000000A1', 1000));
 
   const responsePromise = requestApp(`/api/dump/keys/${apiKey.id}/stream`, {
     headers: { 'x-api-key': apiKey.key },

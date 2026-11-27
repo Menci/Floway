@@ -1,23 +1,10 @@
 import { expect, test } from 'vitest';
 
 import { analyzeGeminiGenerateContentAffinity } from '../../../../../src/data-plane/chat/gemini-generate-content/affinity/ingress.ts';
-import { AffinityCodec, type AffinityIdentity } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
-import type { Candidate } from '../../../../../src/data-plane/pipeline/facts.ts';
-import { acceptedAffinityEvaluation, stubChatCandidate } from '../../shared/affinity/helpers.ts';
+import { AffinityCodec } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
+import { acceptedAffinityEvaluation, affinityCandidate as candidate, affinityTargetFor as targetFor } from '../../shared/affinity/helpers.ts';
 
 const codec = new AffinityCodec('22'.repeat(32));
-
-const candidate = (upstream: string): Candidate => stubChatCandidate({
-  upstream: { id: upstream },
-  model: { id: 'model', upstreamModelId: 'model' },
-});
-
-const targetFor = (value: Candidate): AffinityIdentity => ({
-  upstreamId: value.upstream.id,
-  modelId: value.model.id,
-  ...(value.rules !== undefined ? { rules: value.rules } : {}),
-  opaqueBlobCompatibilityIdentity: { upstreamId: value.upstream.id, key: value.model.id },
-});
 
 const candidateA = candidate('upstream-a');
 const candidateB = candidate('upstream-b');

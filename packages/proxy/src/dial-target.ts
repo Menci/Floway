@@ -1,6 +1,6 @@
 import { ProxyDialError } from './dial-error.ts';
 import type { DialedSocket, SocketDial, SocketDialOptions } from './types.ts';
-import { UpstreamTransportError } from '@floway-dev/http';
+import { HttpTransportError, isCausedBy } from '@floway-dev/http';
 
 /**
  * Reject a port outside the 1..65535 range used by TCP. Port 0 is
@@ -64,8 +64,7 @@ export const assertValidTargetHost = (
 };
 
 /**
- * Open a TCP socket and attribute a confirmed transport failure to the
- * `tcp-connect` stage for proxy fallback.
+ * Attribute native transport failures to the TCP stage for fallback.
  */
 export const connectOrDialError = async (
   socketDial: SocketDial,
@@ -76,7 +75,9 @@ export const connectOrDialError = async (
   try {
     return await socketDial.connect(host, port, opts);
   } catch (cause) {
-    if (cause instanceof UpstreamTransportError) throw new ProxyDialError(`tcp connect to ${host}:${port} failed`, 'tcp-connect', { cause });
+    if (cause instanceof HttpTransportError && !isCausedBy(cause, opts?.signal?.reason)) {
+      throw new ProxyDialError(`tcp connect to ${host}:${port} failed`, 'tcp-connect', { cause });
+    }
     throw cause;
   }
 };

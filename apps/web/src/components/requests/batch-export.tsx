@@ -1,11 +1,12 @@
 import { useState } from 'react';
 
-import { downloadRecords, type ArchiveExport } from './export';
-import { api, requestResponse } from '../../api/client';
+import { downloadRecords } from './export';
+import { api, callApi } from '../../api/client';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { Checkbox } from '../ui/fluent-form-controls';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
+import type { DumpRecord } from '@floway-dev/gateway/browser';
 
 const { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } = fluentComponents;
 
@@ -17,11 +18,11 @@ export function BatchExport({ keyId, selected, loadedIds, onChange }: { keyId: s
     setBusy(true);
     setError(false);
     try {
-      const records: ArchiveExport[] = [];
+      const records: DumpRecord[] = [];
       for (const recordId of selected) {
-        const result = await requestResponse(() => api.api.dump.keys[':keyId'].records[':recordId'].archive.$get({ param: { keyId, recordId } }));
+        const result = await callApi(() => api.api.dump.keys[':keyId'].records[':recordId'].$get({ param: { keyId, recordId } }));
         if (result.error) throw result.error;
-        records.push({ id: recordId, archive: await result.data.text() });
+        records.push(result.data);
       }
       downloadRecords(records, separate);
     } catch {

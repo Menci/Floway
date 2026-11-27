@@ -1,21 +1,19 @@
 import type { ParsedRerankRequest, CanonicalRerankRequest, CanonicalRerankResponse, CanonicalRerankResult, RerankInput } from './index.ts';
+import { isFiniteJsonNumber } from '../common/json.ts';
 import type { RerankProtocol, RerankSourceProtocol } from '../common/models.ts';
-
-export class RerankRequestValidationError extends Error {
-  override readonly name = 'RerankRequestValidationError';
-}
+import type { Result } from '@floway-dev/pipeline';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const requiredString = (value: unknown, field: string, Invalid: new (message: string) => Error = RerankRequestValidationError): string => {
+const requiredString = (value: unknown, field: string, Invalid: new (message: string) => Error = Error): string => {
   if (typeof value !== 'string' || value.length === 0) throw new Invalid(`${field} must be a non-empty string`);
   return value;
 };
 
 const optionalBoolean = (value: unknown, field: string): boolean | undefined => {
   if (value === undefined) return undefined;
-  if (typeof value !== 'boolean') throw new RerankRequestValidationError(`${field} must be a boolean`);
+  if (typeof value !== 'boolean') throw new Error(`${field} must be a boolean`);
   return value;
 };
 
@@ -24,13 +22,13 @@ const optionalNullableBoolean = (value: unknown, field: string): boolean | undef
 
 const optionalFiniteNumber = (value: unknown, field: string): number | undefined => {
   if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new RerankRequestValidationError(`${field} must be a finite number`);
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${field} must be a finite number`);
   return value;
 };
 
 const optionalPositiveInteger = (value: unknown, field: string): number | undefined => {
   const number = optionalFiniteNumber(value, field);
-  if (number !== undefined && (!Number.isInteger(number) || number < 1)) throw new RerankRequestValidationError(`${field} must be a positive integer`);
+  if (number !== undefined && (!Number.isInteger(number) || number < 1)) throw new Error(`${field} must be a positive integer`);
   return number;
 };
 
@@ -39,39 +37,39 @@ const optionalNullablePositiveInteger = (value: unknown, field: string): number 
 
 const optionalInteger = (value: unknown, field: string): number | undefined => {
   const number = optionalFiniteNumber(value, field);
-  if (number !== undefined && !Number.isInteger(number)) throw new RerankRequestValidationError(`${field} must be an integer`);
+  if (number !== undefined && !Number.isInteger(number)) throw new Error(`${field} must be an integer`);
   return number;
 };
 
 const stringArray = (value: unknown, field: string): string[] => {
   if (!Array.isArray(value) || value.length === 0 || value.some(item => typeof item !== 'string')) {
-    throw new RerankRequestValidationError(`${field} must be a non-empty array of strings`);
+    throw new Error(`${field} must be a non-empty array of strings`);
   }
   return value as string[];
 };
 
 const stringRecord = (value: unknown, field: string): Record<string, string> => {
   if (!isRecord(value) || Object.values(value).some(item => typeof item !== 'string')) {
-    throw new RerankRequestValidationError(`${field} must be a string or an object whose values are strings`);
+    throw new Error(`${field} must be a string or an object whose values are strings`);
   }
   return value as Record<string, string>;
 };
 
 const cohereV1Documents = (value: unknown): RerankInput[] => {
-  if (!Array.isArray(value) || value.length === 0) throw new RerankRequestValidationError('documents must be a non-empty array');
+  if (!Array.isArray(value) || value.length === 0) throw new Error('documents must be a non-empty array');
   return value.map((document, index) => typeof document === 'string' ? document : stringRecord(document, `documents[${index}]`));
 };
 
 const jinaStructuredInput = (value: unknown, field: string, keys: readonly ('text' | 'image')[]): RerankInput => {
   if (typeof value === 'string') return value;
   if (!isRecord(value) || !keys.some(key => typeof value[key] === 'string')) {
-    throw new RerankRequestValidationError(`${field} must be a string or an object with a string ${keys.join(' or ')} field`);
+    throw new Error(`${field} must be a string or an object with a string ${keys.join(' or ')} field`);
   }
   return value;
 };
 
 const jinaDocuments = (value: unknown): RerankInput[] => {
-  if (!Array.isArray(value) || value.length === 0) throw new RerankRequestValidationError('documents must be a non-empty array');
+  if (!Array.isArray(value) || value.length === 0) throw new Error('documents must be a non-empty array');
   return value.map((document, index) => jinaStructuredInput(document, `documents[${index}]`, ['text', 'image']));
 };
 
@@ -82,11 +80,11 @@ const baseRequest = (body: Record<string, unknown>, sourceProtocol: RerankSource
 
 const rejectFields = (body: Record<string, unknown>, protocol: RerankSourceProtocol, fields: readonly string[]): void => {
   const unsupported = fields.filter(field => body[field] !== undefined);
-  if (unsupported.length > 0) throw new RerankRequestValidationError(`${protocol} does not support ${unsupported.join(', ')}`);
+  if (unsupported.length > 0) throw new Error(`${protocol} does not support ${unsupported.join(', ')}`);
 };
 
 export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknown): ParsedRerankRequest => {
-  if (!isRecord(value)) throw new RerankRequestValidationError('Rerank request body must be an object');
+  if (!isRecord(value)) throw new Error('Rerank request body must be an object');
   const model = requiredString(value.model, 'model');
   switch (protocol) {
   case 'cohere-v1': {
@@ -279,12 +277,19 @@ export class RerankResponseValidationError extends Error {
   override readonly name = 'RerankResponseValidationError';
 }
 
+const asFiniteNumber = (value: unknown): number | undefined => {
+  if (!isFiniteJsonNumber(value)) return undefined;
+  return typeof value === 'number' ? value : Number(value.rawJSON);
+};
+
 const optionalEmbedding = (value: unknown, field: string): number[] | undefined => {
   if (value === undefined || value === null) return undefined;
-  if (!Array.isArray(value) || !value.every((item): item is number => typeof item === 'number' && Number.isFinite(item))) {
+  if (!Array.isArray(value)) throw new RerankResponseValidationError(`${field} must be an array of finite numbers`);
+  const embedding = value.map(asFiniteNumber);
+  if (!embedding.every((item): item is number => item !== undefined)) {
     throw new RerankResponseValidationError(`${field} must be an array of finite numbers`);
   }
-  return value;
+  return embedding;
 };
 
 const resultDocument = (value: unknown, field: string): RerankInput => {
@@ -294,12 +299,14 @@ const resultDocument = (value: unknown, field: string): RerankInput => {
 
 const resultItem = (value: unknown, field: string): CanonicalRerankResult => {
   if (!isRecord(value)) throw new RerankResponseValidationError(`${field} must be an object`);
-  if (typeof value.index !== 'number' || !Number.isInteger(value.index) || value.index < 0) throw new RerankResponseValidationError(`${field}.index must be a non-negative integer`);
-  if (typeof value.relevance_score !== 'number' || !Number.isFinite(value.relevance_score)) throw new RerankResponseValidationError(`${field}.relevance_score must be a finite number`);
+  const index = asFiniteNumber(value.index);
+  if (index === undefined || !Number.isInteger(index) || index < 0) throw new RerankResponseValidationError(`${field}.index must be a non-negative integer`);
+  const relevanceScore = asFiniteNumber(value.relevance_score);
+  if (relevanceScore === undefined) throw new RerankResponseValidationError(`${field}.relevance_score must be a finite number`);
   const embedding = optionalEmbedding(value.embedding, `${field}.embedding`);
   return {
-    index: value.index,
-    relevanceScore: value.relevance_score,
+    index,
+    relevanceScore,
     ...(value.document === undefined || value.document === null ? {} : { document: resultDocument(value.document, `${field}.document`) }),
     ...(embedding === undefined ? {} : { embedding }),
   };
@@ -311,10 +318,8 @@ const resultsArray = (value: unknown, field: string): CanonicalRerankResult[] =>
 };
 
 const requiredTotalTokensFrom = (value: unknown): number => {
-  if (!isRecord(value) || typeof value.total_tokens !== 'number' || !Number.isFinite(value.total_tokens)) {
-    throw new RerankResponseValidationError('usage.total_tokens must be a finite number');
-  }
-  const totalTokens = value.total_tokens;
+  const totalTokens = isRecord(value) ? asFiniteNumber(value.total_tokens) : undefined;
+  if (totalTokens === undefined) throw new RerankResponseValidationError('usage.total_tokens must be a finite number');
   if (totalTokens < 0) throw new RerankResponseValidationError('usage.total_tokens must not be negative');
   return totalTokens;
 };
@@ -336,10 +341,11 @@ const optionalRecord = (value: unknown, field: string): Record<string, unknown> 
   return value;
 };
 
-const optionalNullableFiniteNumber = (value: unknown, field: string): number | undefined => {
+const optionalNullableResponseNumber = (value: unknown, field: string): number | undefined => {
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new RerankResponseValidationError(`${field} must be a finite number`);
-  return value;
+  const number = asFiniteNumber(value);
+  if (number === undefined) throw new RerankResponseValidationError(`${field} must be a finite number`);
+  return number;
 };
 
 const cohereUsage = (meta: unknown): Pick<CanonicalRerankResponse, 'totalTokens' | 'searchUnits'> => {
@@ -347,8 +353,8 @@ const cohereUsage = (meta: unknown): Pick<CanonicalRerankResponse, 'totalTokens'
   if (metadata === undefined) return {};
   const billedUnits = optionalRecord(metadata.billed_units, 'meta.billed_units');
   const tokens = optionalRecord(metadata.tokens, 'meta.tokens');
-  const searchUnits = optionalNullableFiniteNumber(billedUnits?.search_units, 'meta.billed_units.search_units');
-  const inputTokens = optionalNullableFiniteNumber(tokens?.input_tokens, 'meta.tokens.input_tokens');
+  const searchUnits = optionalNullableResponseNumber(billedUnits?.search_units, 'meta.billed_units.search_units');
+  const inputTokens = optionalNullableResponseNumber(tokens?.input_tokens, 'meta.tokens.input_tokens');
   if (searchUnits !== undefined && searchUnits < 0) throw new RerankResponseValidationError('meta.billed_units.search_units must not be negative');
   if (inputTokens !== undefined && inputTokens < 0) throw new RerankResponseValidationError('meta.tokens.input_tokens must not be negative');
   return {
@@ -423,6 +429,16 @@ export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): C
       ...usage,
     };
   }
+  default: protocol satisfies never; throw new Error(`Unhandled rerank protocol: ${protocol as string}`);
+  }
+};
+
+export const decodeRerankResponse = (protocol: RerankProtocol, body: unknown): Result<CanonicalRerankResponse, RerankResponseValidationError> => {
+  try {
+    return { ok: true, value: parseRerankResponse(protocol, body) };
+  } catch (error) {
+    if (!(error instanceof RerankResponseValidationError)) throw error;
+    return { ok: false, error };
   }
 };
 
@@ -445,11 +461,13 @@ const renderedCohereMeta = (response: CanonicalRerankResponse): Record<string, u
         },
       };
 
-const renderForSourceProtocol = (
+export const renderRerankResponse = (
   sourceProtocol: RerankSourceProtocol,
+  targetProtocol: RerankProtocol,
   response: CanonicalRerankResponse,
   request: CanonicalRerankRequest,
 ): Record<string, unknown> => {
+  if (sourceProtocol === targetProtocol) return response.raw;
   switch (sourceProtocol) {
   case 'cohere-v1':
     return {
@@ -492,15 +510,3 @@ const renderForSourceProtocol = (
     };
   }
 };
-
-export const renderCrossDialectRerankResponse = (
-  request: CanonicalRerankRequest,
-  response: CanonicalRerankResponse,
-): Record<string, unknown> => renderForSourceProtocol(request.sourceProtocol, response, request);
-
-export const renderRerankResponse = (
-  sourceProtocol: RerankSourceProtocol,
-  targetProtocol: RerankProtocol,
-  response: CanonicalRerankResponse,
-  request: CanonicalRerankRequest,
-): Record<string, unknown> => sourceProtocol === targetProtocol ? response.raw : renderForSourceProtocol(sourceProtocol, response, request);

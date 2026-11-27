@@ -1,15 +1,15 @@
-import { composeFor, composeGroupFor } from './compose.ts';
+import { composeFor } from './compose.ts';
 import { defineStageFor } from './stage.ts';
 
-export type { Pipeline } from './compose.ts';
-export type { RunEvent } from './events.ts';
+export { asEntry } from './compose.ts';
+export type { Entry, Pipeline } from './compose.ts';
 export { run } from './run.ts';
-export { Secret } from './secret.ts';
+export { secret } from './secret.ts';
+export type { Secret } from './secret.ts';
 export { transform } from './stage.ts';
 export type { Deferred, Facts, ManagedStream, Result } from './values.ts';
 
-export const factSpace = <Space, Services = {}>() => Object.freeze({
-  defineStage: defineStageFor<Space, Services>(),
-  compose: composeFor<Space, Services>(),
-  composeGroup: composeGroupFor<Space, Services>(),
+export const factSpace = <Request extends object, Response extends object, Services extends object = object>() => Object.freeze({
+  defineStage: defineStageFor<Request, Response, Services>(),
+  compose: composeFor<Request, Response, Services>(),
 });

@@ -21,14 +21,11 @@ patchedDependencies:
   '@fluentui/react-utilities@9.26.5':
     hash: 938bc7d176d213a5598e7ef6f42e8902f70b3854001f07c64494d25696cf1b0d
     path: patches/@fluentui__react-utilities@9.26.5.patch
-  '@guiiai/logg@1.2.12':
-    hash: de522858bc944cae0a37c85fe1e78c56e51365946d5d3d5bad36efde98de4846
-    path: patches/@guiiai__logg@1.2.12.patch
   '@hono/node-server@2.0.4':
     hash: d2d7dd723760eafc47699c25680db2e507c1fcc890db0a16cdac5ee44a0b8b39
     path: patches/@hono__node-server@2.0.4.patch
   '@reclaimprotocol/tls@0.1.5':
-    hash: 8beada9b0865137be36d4dabde8d2f1f8911ba02a227e85f2128fe74ea3b5f52
+    hash: fd75b05b0a643883395d9f7204121ee76c22bb1532313f14e27b1e06fe4af70e
     path: patches/@reclaimprotocol__tls@0.1.5.patch
   cbor-x@1.6.6:
     hash: fe60080adce8d75e0431840c40fc8086df2ac5625589179e5ddab432216c33a7
@@ -169,36 +166,33 @@ importers:
       '@floway-dev/agent-setup':
         specifier: workspace:*
         version: link:../../packages/agent-setup
-      '@floway-dev/dump':
-        specifier: workspace:*
-        version: link:../../packages/dump
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../../packages/protocols
-      '@floway-dev/provider':
-        specifier: workspace:*
-        version: link:../../packages/provider
-      '@floway-dev/provider-chatgpt':
-        specifier: workspace:*
-        version: link:../../packages/provider-chatgpt
-      '@floway-dev/provider-claude-code':
-        specifier: workspace:*
-        version: link:../../packages/provider-claude-code
-      '@floway-dev/provider-copilot':
-        specifier: workspace:*
-        version: link:../../packages/provider-copilot
-      '@floway-dev/provider-custom':
-        specifier: workspace:*
-        version: link:../../packages/provider-custom
-      '@floway-dev/provider-kimi-code':
-        specifier: workspace:*
-        version: link:../../packages/provider-kimi-code
-      '@floway-dev/provider-ollama':
-        specifier: workspace:*
-        version: link:../../packages/provider-ollama
       '@floway-dev/proxy':
         specifier: workspace:*
         version: link:../../packages/proxy
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../packages/upstream
+      '@floway-dev/upstream-chatgpt':
+        specifier: workspace:*
+        version: link:../../packages/upstream-chatgpt
+      '@floway-dev/upstream-claude-code':
+        specifier: workspace:*
+        version: link:../../packages/upstream-claude-code
+      '@floway-dev/upstream-copilot':
+        specifier: workspace:*
+        version: link:../../packages/upstream-copilot
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../../packages/upstream-custom
+      '@floway-dev/upstream-kimi-code':
+        specifier: workspace:*
+        version: link:../../packages/upstream-kimi-code
+      '@floway-dev/upstream-ollama':
+        specifier: workspace:*
+        version: link:../../packages/upstream-ollama
       '@fluentui/react-charts':
         specifier: ^9.3.22
         version: 9.3.22(patch_hash=417a079919ce252b1c003999de6ff7a4279810d4a351e194b20141bc13b0bcba)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(scheduler@0.27.0)
@@ -379,23 +373,11 @@ importers:
         specifier: ^22
         version: 22.19.19
 
-  packages/dump:
-    dependencies:
-      '@floway-dev/pipeline':
-        specifier: workspace:*
-        version: link:../pipeline
-      '@scure/base':
-        specifier: ^2.2.0
-        version: 2.2.0
-
   packages/gateway:
     dependencies:
       '@floway-dev/agent-setup':
         specifier: workspace:*
         version: link:../agent-setup
-      '@floway-dev/dump':
-        specifier: workspace:*
-        version: link:../dump
       '@floway-dev/http':
         specifier: workspace:*
         version: link:../http
@@ -408,36 +390,36 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
-      '@floway-dev/provider':
-        specifier: workspace:*
-        version: link:../provider
-      '@floway-dev/provider-azure':
-        specifier: workspace:*
-        version: link:../provider-azure
-      '@floway-dev/provider-chatgpt':
-        specifier: workspace:*
-        version: link:../provider-chatgpt
-      '@floway-dev/provider-claude-code':
-        specifier: workspace:*
-        version: link:../provider-claude-code
-      '@floway-dev/provider-copilot':
-        specifier: workspace:*
-        version: link:../provider-copilot
-      '@floway-dev/provider-custom':
-        specifier: workspace:*
-        version: link:../provider-custom
-      '@floway-dev/provider-kimi-code':
-        specifier: workspace:*
-        version: link:../provider-kimi-code
-      '@floway-dev/provider-ollama':
-        specifier: workspace:*
-        version: link:../provider-ollama
       '@floway-dev/proxy':
         specifier: workspace:*
         version: link:../proxy
       '@floway-dev/translate':
         specifier: workspace:*
         version: link:../translate
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../upstream
+      '@floway-dev/upstream-azure':
+        specifier: workspace:*
+        version: link:../upstream-azure
+      '@floway-dev/upstream-chatgpt':
+        specifier: workspace:*
+        version: link:../upstream-chatgpt
+      '@floway-dev/upstream-claude-code':
+        specifier: workspace:*
+        version: link:../upstream-claude-code
+      '@floway-dev/upstream-copilot':
+        specifier: workspace:*
+        version: link:../upstream-copilot
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../upstream-custom
+      '@floway-dev/upstream-kimi-code':
+        specifier: workspace:*
+        version: link:../upstream-kimi-code
+      '@floway-dev/upstream-ollama':
+        specifier: workspace:*
+        version: link:../upstream-ollama
       '@hono/zod-validator':
         specifier: ^0.8.0
         version: 0.8.0(hono@4.13.21)(zod@4.4.3)
@@ -492,7 +474,7 @@ importers:
         version: 2.2.0
       '@reclaimprotocol/tls':
         specifier: 0.1.5
-        version: 0.1.5(patch_hash=8beada9b0865137be36d4dabde8d2f1f8911ba02a227e85f2128fe74ea3b5f52)
+        version: 0.1.5(patch_hash=fd75b05b0a643883395d9f7204121ee76c22bb1532313f14e27b1e06fe4af70e)
       '@scure/base':
         specifier: ^2.2.0
         version: 2.2.0
@@ -505,10 +487,7 @@ importers:
     dependencies:
       '@guiiai/logg':
         specifier: ^1.2.12
-        version: 1.2.12(patch_hash=de522858bc944cae0a37c85fe1e78c56e51365946d5d3d5bad36efde98de4846)
-      '@noble/hashes':
-        specifier: ^2.2.0
-        version: 2.2.0
+        version: 1.2.12
 
   packages/platform:
     dependencies:
@@ -551,7 +530,47 @@ importers:
         specifier: ^7.0.0
         version: 7.0.0
 
-  packages/provider:
+  packages/proxy:
+    dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
+      '@noble/ciphers':
+        specifier: ^2.2.0
+        version: 2.2.0
+      '@noble/hashes':
+        specifier: ^2.2.0
+        version: 2.2.0
+      '@reclaimprotocol/tls':
+        specifier: 0.1.5
+        version: 0.1.5(patch_hash=fd75b05b0a643883395d9f7204121ee76c22bb1532313f14e27b1e06fe4af70e)
+      '@scure/base':
+        specifier: ^2.2.0
+        version: 2.2.0
+      ipaddr.js:
+        specifier: 2.5.0
+        version: 2.5.0
+
+  packages/test-utils:
+    dependencies:
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../upstream
+
+  packages/translate:
+    dependencies:
+      '@floway-dev/protocols':
+        specifier: workspace:*
+        version: link:../protocols
+      klona:
+        specifier: 2.0.6
+        version: 2.0.6(patch_hash=86c99277c7bbba3650a877ecb839518955a3fdb068579ba6ec957d107e310dd2)
+    devDependencies:
+      '@floway-dev/test-utils':
+        specifier: workspace:*
+        version: link:../test-utils
+
+  packages/upstream:
     dependencies:
       '@discoveryjs/json-ext':
         specifier: 1.1.0
@@ -576,7 +595,7 @@ importers:
         specifier: workspace:*
         version: link:../test-utils
 
-  packages/provider-azure:
+  packages/upstream-azure:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
@@ -587,15 +606,15 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
-      '@floway-dev/provider':
+      '@floway-dev/upstream':
         specifier: workspace:*
-        version: link:../provider
+        version: link:../upstream
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../test-utils
 
-  packages/provider-chatgpt:
+  packages/upstream-chatgpt:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
@@ -606,9 +625,9 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
-      '@floway-dev/provider':
+      '@floway-dev/upstream':
         specifier: workspace:*
-        version: link:../provider
+        version: link:../upstream
       uuid:
         specifier: ^14.0.1
         version: 14.0.1
@@ -617,7 +636,7 @@ importers:
         specifier: workspace:*
         version: link:../test-utils
 
-  packages/provider-claude-code:
+  packages/upstream-claude-code:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
@@ -628,12 +647,9 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
-      '@floway-dev/provider':
+      '@floway-dev/upstream':
         specifier: workspace:*
-        version: link:../provider
-      '@guiiai/logg':
-        specifier: ^1.2.12
-        version: 1.2.12(patch_hash=de522858bc944cae0a37c85fe1e78c56e51365946d5d3d5bad36efde98de4846)
+        version: link:../upstream
       '@noble/hashes':
         specifier: ^2.2.0
         version: 2.2.0
@@ -645,7 +661,7 @@ importers:
         specifier: workspace:*
         version: link:../test-utils
 
-  packages/provider-copilot:
+  packages/upstream-copilot:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
@@ -659,9 +675,9 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
-      '@floway-dev/provider':
+      '@floway-dev/upstream':
         specifier: workspace:*
-        version: link:../provider
+        version: link:../upstream
       oauth4webapi:
         specifier: ^3.8.6
         version: 3.8.6
@@ -676,7 +692,7 @@ importers:
         specifier: workspace:*
         version: link:../test-utils
 
-  packages/provider-custom:
+  packages/upstream-custom:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
@@ -687,15 +703,15 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
-      '@floway-dev/provider':
+      '@floway-dev/upstream':
         specifier: workspace:*
-        version: link:../provider
+        version: link:../upstream
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../test-utils
 
-  packages/provider-kimi-code:
+  packages/upstream-kimi-code:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
@@ -706,15 +722,15 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
-      '@floway-dev/provider':
+      '@floway-dev/upstream':
         specifier: workspace:*
-        version: link:../provider
+        version: link:../upstream
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../test-utils
 
-  packages/provider-ollama:
+  packages/upstream-ollama:
     dependencies:
       '@floway-dev/http':
         specifier: workspace:*
@@ -725,49 +741,9 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
-      '@floway-dev/provider':
+      '@floway-dev/upstream':
         specifier: workspace:*
-        version: link:../provider
-    devDependencies:
-      '@floway-dev/test-utils':
-        specifier: workspace:*
-        version: link:../test-utils
-
-  packages/proxy:
-    dependencies:
-      '@floway-dev/http':
-        specifier: workspace:*
-        version: link:../http
-      '@noble/ciphers':
-        specifier: ^2.2.0
-        version: 2.2.0
-      '@noble/hashes':
-        specifier: ^2.2.0
-        version: 2.2.0
-      '@reclaimprotocol/tls':
-        specifier: 0.1.5
-        version: 0.1.5(patch_hash=8beada9b0865137be36d4dabde8d2f1f8911ba02a227e85f2128fe74ea3b5f52)
-      '@scure/base':
-        specifier: ^2.2.0
-        version: 2.2.0
-      ipaddr.js:
-        specifier: 2.5.0
-        version: 2.5.0
-
-  packages/test-utils:
-    dependencies:
-      '@floway-dev/provider':
-        specifier: workspace:*
-        version: link:../provider
-
-  packages/translate:
-    dependencies:
-      '@floway-dev/protocols':
-        specifier: workspace:*
-        version: link:../protocols
-      klona:
-        specifier: 2.0.6
-        version: 2.0.6(patch_hash=86c99277c7bbba3650a877ecb839518955a3fdb068579ba6ec957d107e310dd2)
+        version: link:../upstream
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
@@ -781,24 +757,24 @@ importers:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../packages/protocols
-      '@floway-dev/provider':
+      '@floway-dev/upstream':
         specifier: workspace:*
-        version: link:../packages/provider
-      '@floway-dev/provider-chatgpt':
+        version: link:../packages/upstream
+      '@floway-dev/upstream-chatgpt':
         specifier: workspace:*
-        version: link:../packages/provider-chatgpt
-      '@floway-dev/provider-claude-code':
+        version: link:../packages/upstream-chatgpt
+      '@floway-dev/upstream-claude-code':
         specifier: workspace:*
-        version: link:../packages/provider-claude-code
-      '@floway-dev/provider-copilot':
+        version: link:../packages/upstream-claude-code
+      '@floway-dev/upstream-copilot':
         specifier: workspace:*
-        version: link:../packages/provider-copilot
-      '@floway-dev/provider-kimi-code':
+        version: link:../packages/upstream-copilot
+      '@floway-dev/upstream-kimi-code':
         specifier: workspace:*
-        version: link:../packages/provider-kimi-code
-      '@floway-dev/provider-ollama':
+        version: link:../packages/upstream-kimi-code
+      '@floway-dev/upstream-ollama':
         specifier: workspace:*
-        version: link:../packages/provider-ollama
+        version: link:../packages/upstream-ollama
       fflate:
         specifier: ^0.8.3
         version: 0.8.3
@@ -7744,7 +7720,7 @@ snapshots:
     dependencies:
       csstype: 3.2.3
 
-  '@guiiai/logg@1.2.12(patch_hash=de522858bc944cae0a37c85fe1e78c56e51365946d5d3d5bad36efde98de4846)':
+  '@guiiai/logg@1.2.12':
     dependencies:
       error-stack-parser: 2.1.4
       pathe: 2.0.3
@@ -8288,7 +8264,7 @@ snapshots:
     optionalDependencies:
       typescript: 5.9.3
 
-  '@reclaimprotocol/tls@0.1.5(patch_hash=8beada9b0865137be36d4dabde8d2f1f8911ba02a227e85f2128fe74ea3b5f52)':
+  '@reclaimprotocol/tls@0.1.5(patch_hash=fd75b05b0a643883395d9f7204121ee76c22bb1532313f14e27b1e06fe4af70e)':
     dependencies:
       '@noble/ciphers': 1.3.0
       '@noble/curves': 1.9.7

@@ -9,12 +9,17 @@ import type { UpstreamEditorValues } from '../../../src/components/upstream-edit
 import { UpstreamEditorPage } from '../../../src/components/upstream-editor/page';
 import { i18n } from '../../../src/i18n';
 import { upstreamRecord } from '../../api/upstream-fixture';
+import { stubMatchMedia } from '../../match-media-stub';
 import { renderInApp } from '../../render';
 
-const apiMocks = vi.hoisted(() => ({ create: vi.fn(), patch: vi.fn() }));
+// The two-column editor. happy-dom measures width queries against its 1024px
+// window, which is the single-column layout page-sectioned_test.tsx covers.
+stubMatchMedia(() => false);
+
+const apiMocks = vi.hoisted(() => ({ create: vi.fn(), patch: vi.fn(), listModels: vi.fn() }));
 
 vi.mock('../../../src/api/client', () => ({
-  api: { api: { upstreams: { $post: apiMocks.create, ':id': { $patch: apiMocks.patch } } } },
+  api: { api: { upstreams: { $post: apiMocks.create, ':id': { $patch: apiMocks.patch, 'list-models': { $post: apiMocks.listModels } } } } },
   callApi: (operation: () => unknown) => operation(),
 }));
 
@@ -66,6 +71,7 @@ const renderPage = (record: UpstreamRecord, mode: 'create' | 'edit') => {
 beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.create.mockResolvedValue({ data: { ...blueprint, id: 'up_chatgpt', ...imported }, error: null });
+  apiMocks.listModels.mockResolvedValue({ data: { kind: 'chatgpt', data: [], modelsCache: blueprint.modelsCache }, error: null });
 });
 
 test('creating a ChatGPT upstream saves the imported credential', async () => {

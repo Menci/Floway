@@ -57,9 +57,9 @@ test('stateless client egress retains terminal-only output without applying a pr
     yield eventFrame({ type: 'response.completed', response });
   };
   const frames: ProtocolFrame<OpenAIResponsesStreamEventEx>[] = [];
-  for await (const frame of wrapOpenAIResponsesClientOutput(events(), {
-    store: createOpenAIResponsesHttpStore(testOpenAIResponsesStatePolicy(), Date.now(), false), responseId: 'resp_public',
-  })) frames.push(frame);
+  memoryOutputHarness();
+  const store = createOpenAIResponsesHttpStore(testOpenAIResponsesStatePolicy(), Date.now(), false);
+  for await (const frame of wrapOpenAIResponsesClientOutput(events(), { store, responseId: 'resp_public' })) frames.push(frame);
   const terminal = frames.at(-1);
   if (terminal?.type !== 'event' || terminal.event.type !== 'response.completed') throw new Error('expected completed response');
   expect(terminal.event.response.output).toHaveLength(2);

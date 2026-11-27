@@ -6,9 +6,8 @@ export const decodeOpenAIAudioTranscriptionsResult = <Buffer extends ArrayBuffer
   mediaType: string | null | undefined,
 ): Result<Uint8Array<Buffer>, SyntaxError> => {
   if (isJsonMediaType(mediaType)) {
-    const text = new TextDecoder().decode(bytes);
     try {
-      JSON.parse(text);
+      JSON.parse(new TextDecoder().decode(bytes));
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
       return { ok: false, error };

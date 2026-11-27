@@ -1,18 +1,21 @@
 import { resolveControlPlaneFetcher } from './proxy-resolution.ts';
 import { upstreamErrorMessage as errorMessage } from './shared.ts';
 import { fullUpstreamActionError } from '../../access-control/upstream-edit.ts';
-import { getProviderServices } from '../../data-plane/pipeline/services.ts';
 import { userFromContext } from '../../middleware/auth.ts';
 import type { CtxWithJson } from '../../middleware/zod-validator.ts';
 import { getRepo } from '../../repo/index.ts';
+import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { chatgptImportExchangeBody, chatgptImportPreviewBody, chatgptOAuthAuthorizeUrlBody, chatgptOAuthRefreshBody, chatgptRateLimitResetConsumeBody, chatgptRateLimitResetCreditsBody } from '../schemas.ts';
 import { saveUpstream } from '../shared/save-upstreams.ts';
-import type { Fetcher, UpstreamRecord } from '@floway-dev/provider';
+import type { Fetcher, UpstreamRecord } from '@floway-dev/upstream';
 import {
   buildChatGPTAuthorizeUrl,
   ChatGPTRateLimitResetRequestError,
   assertChatGPTUpstreamRecord,
+  clearChatGPTQuota,
+  consumeChatGPTRateLimitResetCredit,
+  fetchChatGPTRateLimitResetCredits,
   invalidateChatGPTAccessToken,
   type ChatGPTUpstreamConfig,
   type ChatGPTUpstreamState,
@@ -27,7 +30,7 @@ import {
   persistChatGPTRefreshFailure,
   persistChatGPTRefreshTokenRotation,
   previewChatGPTJson,
-} from '@floway-dev/provider-chatgpt';
+} from '@floway-dev/upstream-chatgpt';
 
 class ChatGPTActionError extends Error {
   constructor(readonly status: 400 | 404 | 502, message: string, options?: ErrorOptions) {
@@ -47,7 +50,6 @@ const ensureChatGPTControlPlaneAccessToken = async (opts: {
 
   try {
     const access = await ensureChatGPTAccessToken(
-      getProviderServices().chatgpt,
       opts.upstreamId,
       opts.accountId,
       refreshToken => mintChatGPTAccessToken(refreshToken, opts.fetcher, persistRotation),
@@ -193,7 +195,14 @@ export const chatgptImportExchange = async (c: CtxWithJson<typeof chatgptImportE
       state: ingestion.state,
       updatedAt: new Date().toISOString(),
     };
-    await saveUpstream({ previous: dbRecord, next });
+    await saveUpstream({
+      previous: dbRecord,
+      next,
+      refreshContext: {
+        runtimeLocation: getRuntimeLocation(c.req.raw),
+        scheduler: backgroundSchedulerFromContext(c),
+      },
+    });
   }
 
   return c.json({
@@ -243,7 +252,7 @@ export const chatgptOAuthRefresh = async (c: CtxWithJson<typeof chatgptOAuthRefr
   };
 
   try {
-    await ensureChatGPTAccessToken(getProviderServices().chatgpt, record.id, account.chatgptAccountId,
+    await ensureChatGPTAccessToken(record.id, account.chatgptAccountId,
       refreshToken => mintChatGPTAccessToken(refreshToken, fetcher, persistRefreshTokenRotation),
       true);
   } catch (err) {
@@ -276,7 +285,7 @@ export const chatgptRateLimitResetCredits = async (c: CtxWithJson<typeof chatgpt
     const resetCredits = await withChatGPTResetAccess({
       upstreamId: record.id,
       access,
-      operation: accessToken => getProviderServices().chatgpt.listRateLimitResetCredits({
+      operation: accessToken => fetchChatGPTRateLimitResetCredits({
         accessToken,
         accountId: access.accountId,
         fetcher: access.fetcher,
@@ -307,7 +316,7 @@ export const chatgptRateLimitResetConsume = async (c: CtxWithJson<typeof chatgpt
     outcome = await withChatGPTResetAccess({
       upstreamId: record.id,
       access,
-      operation: accessToken => getProviderServices().chatgpt.consumeRateLimitResetCredit({
+      operation: accessToken => consumeChatGPTRateLimitResetCredit({
         accessToken,
         accountId: access.accountId,
         creditId,
@@ -328,7 +337,7 @@ export const chatgptRateLimitResetConsume = async (c: CtxWithJson<typeof chatgpt
   let resetCredits = null;
   if (outcome.code === 'reset' || outcome.code === 'already_redeemed') {
     try {
-      await getProviderServices().chatgpt.clearQuota(record.id, access.accountId);
+      await clearChatGPTQuota(record.id, access.accountId);
     } catch (error) {
       refreshErrors.push(errorMessage(error));
     }
@@ -337,7 +346,7 @@ export const chatgptRateLimitResetConsume = async (c: CtxWithJson<typeof chatgpt
     resetCredits = await withChatGPTResetAccess({
       upstreamId: record.id,
       access,
-      operation: accessToken => getProviderServices().chatgpt.listRateLimitResetCredits({
+      operation: accessToken => fetchChatGPTRateLimitResetCredits({
         accessToken,
         accountId: access.accountId,
         fetcher: access.fetcher,

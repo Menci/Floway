@@ -1,39 +1,34 @@
-import { defineStage, type OperationEvent } from '../../../src/data-plane/pipeline/facts.ts';
-import { toProviderModelFact, type ProtocolStreamError } from '@floway-dev/provider';
-import { stubProviderModel } from '@floway-dev/test-utils';
+import type { Candidate } from '../../../src/data-plane/pipeline/facts.ts';
 
-export const meteredStream = ({ failure, release }: { failure?: ProtocolStreamError; release?: Promise<void> } = {}) => defineStage({
-  name: 'streaming-completions-fixture',
-  request: { needs: [] },
-  return: { provides: ['response.http', 'response.openaiCompletions', 'response.usageModelKey'] },
-  async execute(_facts, scope) {
-    const stream = scope.createStream<OperationEvent<'openaiCompletions'>, ProtocolStreamError>(async function* () {
-      yield {
-        ok: true,
-        value: { id: 'generated', object: 'text_completion', created: 0, model: 'native', choices: [{ index: 0, text: 'output' }] },
-      };
-      await release;
-      if (failure) yield { ok: false, error: failure };
-    });
-    return {
-      'response.http': { status: 200, statusText: '', body: null, headers: [], startedAt: performance.now() - 20 },
-      'response.openaiCompletions': { kind: 'stream', stream },
-      'response.usageModelKey': 'native-fast-variant',
-    };
+export const candidateFor = (id: string): Candidate => ({
+  upstream: { id, name: id, kind: 'custom', config: {} },
+  model: {
+    id: 'public-model',
+    upstreamModelId: 'wire-model',
+    kind: 'chat',
+    endpoints: { openaiChatCompletions: {} },
+    enabledFlags: [],
+    limits: {},
+    opaqueBlobCompatibilityScope: { bindToUpstream: true },
   },
 });
 
-export const testCandidate = defineStage({
-  name: 'streaming-completions-candidate',
-  through: {
-    request: { needs: [], provides: ['provider.upstream', 'provider.model'], consumes: [] },
-    response: { needs: [], provides: [], consumes: [] },
-  },
-  async execute(facts, scope) {
-    return await scope.next({
-      ...facts,
-      'provider.upstream': { id: 'upstream', name: 'Upstream', kind: 'custom', config: {} },
-      'provider.model': toProviderModelFact(stubProviderModel()),
-    });
-  },
-});
+export const hostFor = <Services>(services: Services) => {
+  const controller = new AbortController();
+  const pending: Promise<void>[] = [];
+  const errors: unknown[] = [];
+  return {
+    controller,
+    errors,
+    options: {
+      services,
+      signal: controller.signal,
+      waitUntil(work: Promise<unknown>) {
+        pending.push(work.then(() => undefined, error => { errors.push(error); }));
+      },
+    },
+    async settle() {
+      for (const work of pending) await work;
+    },
+  };
+};

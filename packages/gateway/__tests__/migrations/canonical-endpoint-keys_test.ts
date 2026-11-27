@@ -2,11 +2,12 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { pickChatTarget } from '../../src/data-plane/chat/shared/translate.ts';
-import { decodeUpstreamConfig } from '../../src/repo/upstream-codecs.ts';
+import { pickChatTarget } from '../../src/data-plane/chat/pipeline/attempt-targets.ts';
+import { decodeUpstreamConfig, decodeUpstreamManualModel } from '../../src/repo/upstream-codecs.ts';
+import { candidateFor } from '../data-plane/pipeline/fixtures.ts';
 import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
-import type { UpstreamRecord } from '@floway-dev/provider';
-import { assertCustomUpstreamRecord } from '@floway-dev/provider-custom';
+import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
+import { assertCustomUpstreamRecord, validateCustomManualModels } from '@floway-dev/upstream-custom';
 
 const MIGRATION = '0083_canonical_protocol_names.sql';
 
@@ -40,7 +41,7 @@ const LEGACY_CONFIGS = {
   },
 };
 
-const migratedConfigs = (): Record<string, unknown> => {
+const migratedConfigs = (): Record<string, { config: unknown; manualModels: UpstreamModelConfig[] }> => {
   const db = new DatabaseSync(':memory:');
   for (const [filename, sql] of migrationSqlByFilename) {
     if (filename === MIGRATION) {
@@ -54,17 +55,28 @@ const migratedConfigs = (): Record<string, unknown> => {
     db.exec(sql);
   }
   const rows = db.prepare('SELECT id, config_json AS config FROM upstreams').all() as { id: string; config: string }[];
+  const manualRows = db.prepare('SELECT upstream_id, config_json FROM upstream_manual_models ORDER BY upstream_id, position').all() as { upstream_id: string; config_json: string }[];
   db.close();
-  return Object.fromEntries(rows.map(row => [row.id, decodeUpstreamConfig(row.config, row.id)]));
+  const manualByUpstream = new Map<string, UpstreamModelConfig[]>();
+  for (const row of manualRows) {
+    const list = manualByUpstream.get(row.upstream_id) ?? [];
+    list.push(decodeUpstreamManualModel(row.config_json, row.upstream_id));
+    manualByUpstream.set(row.upstream_id, list);
+  }
+  return Object.fromEntries(rows.map(row => [row.id, {
+    config: decodeUpstreamConfig(row.config, row.id),
+    manualModels: manualByUpstream.get(row.id) ?? [],
+  }]));
 };
 
 // The capability, read the way the provider reads it, rather than the JSON
 // shape: that is where a stale key stops being an endpoint at all.
-const servedEndpoints = (id: string, config: unknown): { upstream: string[]; models: Record<string, string[]> } => {
-  const record = assertCustomUpstreamRecord({ id, kind: 'custom', config } as unknown as UpstreamRecord);
+const servedEndpoints = (id: string, entry: { config: unknown; manualModels: UpstreamModelConfig[] }): { upstream: string[]; models: Record<string, string[]> } => {
+  const record = assertCustomUpstreamRecord({ id, kind: 'custom', config: entry.config } as unknown as UpstreamRecord);
+  const manualModels = validateCustomManualModels(entry.manualModels);
   return {
-    upstream: Object.keys(record.config.endpoints),
-    models: Object.fromEntries(record.config.models.map(model => [model.upstreamModelId, Object.keys(model.endpoints)])),
+    upstream: Object.keys(record.config.endpoints).toSorted(),
+    models: Object.fromEntries(manualModels.map(model => [model.upstreamModelId, Object.keys(model.endpoints).toSorted()])),
   };
 };
 
@@ -83,10 +95,15 @@ test('the canonical endpoint-key migration keeps every configured endpoint routa
   expect(media.upstream).toEqual(['openaiAudioTranscriptions']);
   expect(media.models).toEqual({
     'wire-d': ['openaiEmbeddings'],
-    'wire-e': ['openaiImagesGenerations', 'openaiImagesEdits'],
+    'wire-e': ['openaiImagesEdits', 'openaiImagesGenerations'],
     'wire-f': ['openaiAudioTranscriptions'],
     'wire-g': ['rerank'],
   });
 
-  expect(pickChatTarget('openaiResponses', { openaiResponses: {} })).toBe('openaiResponses');
+  const candidate = candidateFor('up_legacy_chat');
+  const [responsesModel] = configs.up_legacy_chat.manualModels;
+  expect(pickChatTarget('openaiResponses', {
+    ...candidate,
+    model: { ...candidate.model, endpoints: responsesModel.endpoints },
+  })).toBe('openaiResponses');
 });

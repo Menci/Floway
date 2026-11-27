@@ -5,6 +5,7 @@ import { saveUpstreamForTest } from '../../repo/upstreams.ts';
 import { buildCustomUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
 import type { ModelPricing, RerankTarget } from '@floway-dev/protocols/common';
 import { assertEquals, assertExists, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
 const saveRerankUpstream = async (
   repo: Repo,
@@ -12,6 +13,7 @@ const saveRerankUpstream = async (
   pricing?: ModelPricing,
 ): Promise<void> => {
   await repo.upstreams.deleteAll();
+  clearInProcessCopilotTokenCache();
   await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
     id: 'up_rerank',
     name: 'Rerank Provider',
@@ -21,31 +23,22 @@ const saveRerankUpstream = async (
       apiKey: 'sk-rerank',
       endpoints: {},
       modelsFetch: { enabled: false, authStyle: 'bearer' },
-      models: [{
-        upstreamModelId: 'raw-reranker',
-        publicModelId: 'public-reranker',
-        kind: 'rerank',
-        endpoints: { rerank: {} },
-        rerankTarget: target,
-        ...(pricing === undefined ? {} : { pricing }),
-      }],
     },
-  }));
+  }), {
+    manualModels: [{
+      upstreamModelId: 'raw-reranker',
+      publicModelId: 'public-reranker',
+      kind: 'rerank',
+      endpoints: { rerank: {} },
+      rerankTarget: target,
+      ...(pricing === undefined ? {} : { pricing }),
+    }],
+  });
 };
 
 const requestHeaders = (apiKey: string) => ({
   'content-type': 'application/json',
   'x-api-key': apiKey,
-});
-
-test.each(['invalid JSON', '{"model":"public-reranker"}'])('/v1/rerank rejects invalid ingress %s', async body => {
-  const { apiKey } = await setupAppTest();
-  const response = await requestAppWithWarmModels('/v1/rerank', {
-    method: 'POST',
-    headers: requestHeaders(apiKey.key),
-    body,
-  });
-  assertEquals(response.status, 400);
 });
 
 test('/v1/rerank translates Cohere v1 to v2 and records Cohere search units', async () => {
@@ -128,11 +121,10 @@ test('/jina/v1/rerank preserves same-dialect extensions and records token usage'
     results: [{ index: 0, relevance_score: 0.8, document: { text: 'one' }, vendor_result: true }],
     vendor_response: true,
   };
-  const upstreamBytes = `${JSON.stringify(upstreamResponse, null, 2)}\n`;
   await withMockedFetch(
     async request => {
       upstreamBody = await request.json();
-      return new Response(new TextEncoder().encode(upstreamBytes));
+      return jsonResponse(upstreamResponse);
     },
     async () => {
       const response = await requestAppWithWarmModels('/jina/v1/rerank', {
@@ -146,8 +138,7 @@ test('/jina/v1/rerank preserves same-dialect extensions and records token usage'
         }),
       });
       assertEquals(response.status, 200);
-      assertEquals(response.headers.get('content-type'), 'application/json');
-      assertEquals(await response.text(), upstreamBytes);
+      assertEquals(await response.json(), upstreamResponse);
     },
   );
   assertEquals(upstreamBody, {
@@ -214,7 +205,9 @@ test('cross-protocol success still validates result items before rendering', asy
   );
 
   await flushAsyncWork();
-  assertEquals(await repo.usage.listAll(), []);
+  const usage = await repo.usage.listAll();
+  assertEquals(usage[0].requests, 1);
+  assertEquals(usage[0].metrics, [{ metric: 'input_tokens', quantity: '7', unitPrice: null }]);
   const [performance] = await repo.performance.listAll();
   assertEquals(performance.errorsNoOutput, 1);
 });

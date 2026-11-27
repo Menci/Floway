@@ -1,23 +1,22 @@
 import parseHttpDate from 'http-dates';
 
-import { defineOperationStage, type Candidate, type GatewayPipelineFacts } from './facts.ts';
+import type { MeteredOutcome } from './compute-usage.ts';
+import type { Candidate, SelectedCandidate } from './facts.ts';
 import { getHeader, type HttpResponseFact } from '@floway-dev/http';
-import type { Deferred, Facts, ManagedStream } from '@floway-dev/pipeline';
-import type { ProviderOperation } from '@floway-dev/provider';
+import type { Facts } from '@floway-dev/pipeline';
 
-type Handle = Deferred<unknown> | ManagedStream<unknown, unknown>;
+interface CandidateScope {
+  readonly signal: AbortSignal;
+  abort(call: Promise<unknown>): void;
+  discard(answer: Facts): void;
+}
 
-interface FailedAttempt {
-  call: Promise<Facts>;
-  answer: Facts;
+interface CandidateFailure<Answer> {
+  call: Promise<Answer>;
+  answer: Answer;
   candidate: Candidate;
   retryAt: number | null;
 }
-
-const selectedAnswer = (answer: Facts, { upstream, model }: Candidate) => ({
-  ...answer,
-  'response.candidate': { upstreamId: upstream.id, model: model.id },
-});
 
 // https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3
 const retryAt = (http: HttpResponseFact | null): number | null => {
@@ -33,81 +32,47 @@ const retryAt = (http: HttpResponseFact | null): number | null => {
   try {
     return Math.max(now, parseHttpDate(value).getTime());
   } catch {
-    // http-dates throws for an invalid upstream header.
+    // http-dates signals a malformed upstream header by throwing.
     return null;
   }
 };
 
-export const failover = <Op extends ProviderOperation>(
-  operation: Op,
-  losingHandles?: (answer: Facts) => readonly Handle[],
-  options?: { attemptTargets: true },
-) => {
-  const outcome: string = `response.${operation}`;
-  const payload = `request.${operation}`;
-  const requestProvides: readonly string[] = ['provider.upstream', 'provider.model', 'request.aliasRules?', ...(options ? [payload] : [])];
-  const responseNeeds: readonly string[] = ['response.http', outcome, 'response.usage?', 'response.performance?'];
-  return defineOperationStage({
-    name: `${operation}.failover`,
-    through: {
-      request: {
-        needs: ['request.candidates'],
-        provides: requestProvides,
-        consumes: ['request.candidates'],
-      },
-      response: { needs: responseNeeds, provides: ['response.candidate'], consumes: [] },
-    },
-    async execute(facts, scope) {
-      const { 'request.candidates': source, ...request } = facts;
-      const candidates = source as readonly Candidate[];
-      let selected: FailedAttempt | undefined;
+const identifyCandidate = ({ upstream, model }: Candidate): SelectedCandidate => ({
+  upstreamId: upstream.id,
+  model: model.id,
+});
 
-      const discard = ({ call, answer }: FailedAttempt): void => {
-        scope.abort(call);
-        const body = (answer['response.http'] as HttpResponseFact | null)?.body;
-        const usage = answer['response.usage'] as GatewayPipelineFacts['response.usage'] | undefined;
-        const performance = answer['response.performance'] as GatewayPipelineFacts['response.performance'] | undefined;
-        const handles = new Set(losingHandles?.(answer));
-        if (body && !(body instanceof Uint8Array)) handles.add(body);
-        if (usage) handles.add(usage);
-        if (performance) handles.add(performance);
-        for (const handle of handles) scope.discard(handle);
-      };
+export const selectCandidate = async <Target extends Candidate, Answer extends Facts & { http: HttpResponseFact | null }>(
+  candidates: readonly Target[],
+  scope: CandidateScope,
+  start: (candidate: Target) => Promise<Answer>,
+  outcome: (answer: Answer) => Pick<MeteredOutcome, 'kind'>,
+): Promise<Answer & { candidate: SelectedCandidate }> => {
+  let retained: CandidateFailure<Answer> | undefined;
+  const discard = ({ call, answer }: CandidateFailure<Answer>): void => {
+    scope.abort(call);
+    scope.discard(answer);
+  };
+  try {
+    for (const candidate of candidates) {
+      if (retained !== undefined && scope.signal.aborted) break;
+      const call = start(candidate);
+      const answer = await call;
+      if (outcome(answer).kind !== 'error') return { ...answer, candidate: identifyCandidate(candidate) };
 
-      try {
-        for (const candidate of candidates) {
-          if (selected && scope.signal.aborted) break;
-          if (selected?.retryAt === null) {
-            discard(selected);
-            selected = undefined;
-          }
-          const { upstream, model, rules } = candidate;
-          if (options && !('payload' in candidate)) throw new Error(`The ${operation} candidate has no attempt payload`);
-          const call = scope.next({
-            ...request,
-            'provider.upstream': upstream,
-            'provider.model': model,
-            ...(rules === undefined ? {} : { 'request.aliasRules': rules }),
-            ...(options && 'payload' in candidate ? { [payload]: candidate.payload } : {}),
-          });
-          const answer = await call;
-          if ((answer[outcome] as GatewayPipelineFacts[`response.${Op}`]).kind !== 'error') return selectedAnswer(answer, candidate);
-
-          const failed = { call, answer, candidate, retryAt: retryAt(answer['response.http'] as HttpResponseFact | null) };
-          if (selected?.retryAt != null && (failed.retryAt === null || selected.retryAt <= failed.retryAt)) {
-            discard(failed);
-          } else {
-            if (selected) discard(selected);
-            selected = failed;
-          }
-        }
-        if (!selected) throw new Error('Failover requires at least one candidate');
-        const answer = selectedAnswer(selected.answer, selected.candidate);
-        selected = undefined;
-        return answer;
-      } finally {
-        if (selected) discard(selected);
+      const failure = { call, answer, candidate, retryAt: retryAt(answer.http) };
+      if (retained?.retryAt != null && (failure.retryAt === null || retained.retryAt <= failure.retryAt)) {
+        discard(failure);
+      } else {
+        if (retained !== undefined) discard(retained);
+        retained = failure;
       }
-    },
-  });
+    }
+    if (retained === undefined) throw new Error('Failover requires at least one candidate');
+    const { answer, candidate } = retained;
+    retained = undefined;
+    return { ...answer, candidate: identifyCandidate(candidate) };
+  } finally {
+    if (retained !== undefined) discard(retained);
+  }
 };

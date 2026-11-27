@@ -1,31 +1,19 @@
-import type { run, RunEvent } from '../src/index.ts';
-
-type Observer = NonNullable<Parameters<typeof run>[2]['events']>;
-
-export const host = <S>(services: S, observe?: Observer) => {
+export const hostFor = <S>(services: S) => {
   const controller = new AbortController();
-  const events: RunEvent[] = [];
-  const workers: Promise<unknown>[] = [];
-  const rootLeft = Promise.withResolvers<RunEvent>();
-  const observer: Observer = (event, idOf) => {
-    events.push(event);
-    if (event.type === 'stage.leaved' && event.stageId === 1) rootLeft.resolve(event);
-    observe?.(event, idOf);
+  const background: Promise<void>[] = [];
+  const errors: unknown[] = [];
+  const waitUntil = (work: Promise<unknown>): void => {
+    background.push(work.then(() => undefined, error => { errors.push(error); }));
   };
   return {
     controller,
-    events,
-    workers,
-    rootLeft: rootLeft.promise,
-    options: {
-      services,
-      signal: controller.signal,
-      waitUntil: (work: Promise<unknown>): void => { workers.push(work); },
-      events: observer,
+    background,
+    errors,
+    options: { services, signal: controller.signal, waitUntil },
+    settle: async (): Promise<void> => {
+      for (const work of background) await work;
     },
   };
 };
 
-export const aborted = (signal: AbortSignal): Promise<void> => signal.aborted
-  ? Promise.resolve()
-  : new Promise(resolve => { signal.addEventListener('abort', () => { resolve(); }, { once: true }); });
+export const emptySide = { needs: [], provides: [], consumes: [] } as const;

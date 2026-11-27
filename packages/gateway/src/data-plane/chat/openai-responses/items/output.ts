@@ -2,12 +2,7 @@ import { hashOpenAIResponsesItem, openaiResponsesItemId } from './identity.ts';
 import type { OpenAIResponsesStatefulStore } from './store.ts';
 import type { StoredOpenAIResponsesItem } from '../../../../repo/types.ts';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import { isOpenAIResponsesCompactionItem, isOpenAIResponsesTerminalEvent, openaiResponsesResultToEvents, type OpenAIResponsesCompactionResultEx, type OpenAIResponsesOutputItemEx, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-
-interface OpenAIResponsesOutput {
-  readonly store: OpenAIResponsesStatefulStore;
-  readonly responseId: string;
-}
+import { isOpenAIResponsesCompactionItem, openaiResponsesResultToEvents, type OpenAIResponsesCompactionResultEx, type OpenAIResponsesOutputItemEx, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 // Complete output items become reusable at their first done frame, so each row
 // commits before that frame is yielded. Later done frames remain
@@ -19,7 +14,14 @@ interface OpenAIResponsesOutput {
 // runtime. The caller mints its envelope id once, and this wrapper applies it
 // to every queued/created/in-progress and terminal response envelope without
 // changing any output item.
-export const openAIResponsesClientEvent = ({ store, responseId }: OpenAIResponsesOutput) => {
+export const wrapOpenAIResponsesClientOutput = async function* (
+  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
+  args: {
+    readonly store: OpenAIResponsesStatefulStore;
+    readonly responseId: string;
+  },
+): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
+  const { store, responseId } = args;
   const finalizedOutputIds = new Map<number, string>();
   let sawCompactionItem = false;
 
@@ -54,14 +56,22 @@ export const openAIResponsesClientEvent = ({ store, responseId }: OpenAIResponse
     id: responseId,
   });
 
-  return async (event: OpenAIResponsesStreamEventEx): Promise<OpenAIResponsesStreamEventEx> => {
+  for await (const frame of frames) {
+    if (frame.type !== 'event') {
+      yield frame;
+      continue;
+    }
+    const event = frame.event;
+
     if (event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress') {
-      return { ...event, response: clientEnvelope(event.response) };
+      yield eventFrame({ ...event, response: clientEnvelope(event.response) });
+      continue;
     }
 
     if (event.type === 'response.output_item.added') {
       requireMessageId(event.item);
-      return event;
+      yield frame;
+      continue;
     }
 
     if (event.type === 'response.output_item.done') {
@@ -70,7 +80,8 @@ export const openAIResponsesClientEvent = ({ store, responseId }: OpenAIResponse
         if (isOpenAIResponsesCompactionItem(event.item)) sawCompactionItem = true;
         await persistFinalizedItem(event.item, event.output_index);
       }
-      return event;
+      yield frame;
+      continue;
     }
 
     if (event.type === 'response.completed' || event.type === 'response.incomplete') {
@@ -90,29 +101,15 @@ export const openAIResponsesClientEvent = ({ store, responseId }: OpenAIResponse
           .map(([, id]) => id);
         await store.commitSnapshot(responseId, sawCompactionItem ? 'replace' : 'append', orderedOutputIds);
       }
-      return { ...event, response: clientEnvelope(event.response) };
+      yield eventFrame({ ...event, response: clientEnvelope(event.response) });
+      return;
     }
 
     if (event.type === 'response.failed') {
-      return { ...event, response: clientEnvelope(event.response) };
+      yield eventFrame({ ...event, response: clientEnvelope(event.response) });
+      return;
     }
-    return event;
-  };
-};
-
-export const wrapOpenAIResponsesClientOutput = async function* (
-  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
-  args: OpenAIResponsesOutput,
-): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
-  const toClient = openAIResponsesClientEvent(args);
-  for await (const frame of frames) {
-    if (frame.type !== 'event') {
-      yield frame;
-      continue;
-    }
-    const event = await toClient(frame.event);
-    yield event === frame.event ? frame : eventFrame(event);
-    if (isOpenAIResponsesTerminalEvent(event)) return;
+    yield frame;
   }
 };
 

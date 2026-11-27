@@ -1,9 +1,7 @@
-import { readFile } from 'node:fs/promises';
-
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { createSqliteTestDb, mapRunChangeCount } from './test-sqlite.ts';
-import type { DumpMetadata } from '../../src/dump/types.ts';
+import type { DumpWriteRecord } from '../../src/dump/types.ts';
 import { FileDumpStore } from '../../src/repo/dump-store.ts';
 import { initRepo } from '../../src/repo/index.ts';
 import { SqlRepo } from '../../src/repo/sql.ts';
@@ -32,69 +30,51 @@ const openDb = async (): Promise<SqlDatabase> => {
 
 const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s);
 
-const archiveMeta = (id: string, completedAt: number): DumpMetadata => ({
-  id, startedAt: completedAt - 1, completedAt, method: 'POST', path: '/v1/x', status: 200,
-  upstream: null, model: 'm', inputTokens: 1, outputTokens: 2,
-  requestBytes: 3, responseBytes: 4, durationMs: 1, error: null,
+const requestBody = utf8('{"hello":"world"}');
+
+const baseRecord = (id: string, completedAt: number): DumpWriteRecord => ({
+  meta: {
+    id, startedAt: completedAt - 1, completedAt, method: 'POST', path: '/v1/x', status: 200,
+    upstream: null, model: 'm', inputTokens: 1, outputTokens: 2,
+    requestBytes: 3, responseBytes: 4, durationMs: 1, error: null,
+  },
+  request: {
+    method: 'POST', path: '/v1/x',
+    headers: [['content-type', 'application/json']],
+    body: { encoding: 'identity', bytes: requestBody, decodedByteLength: requestBody.byteLength },
+  },
+  response: {
+    status: 200,
+    headers: [['content-type', 'application/json']],
+    body: { type: 'bytes', body: utf8('{"id":"abc"}') },
+  },
 });
 
-test('FileDumpStore streams the completed archive bytes and retires the adopted file when retention expires', async () => {
+test('FileDumpStore prepares request gzip before terminal persistence', async () => {
   const db = await openDb();
-  const repo = new SqlRepo(db);
-  initRepo(repo);
   const files = new MemoryFileStore();
-  initFileStore(files);
   const store = new FileDumpStore(db, files);
-  const now = Date.now();
-  const meta = archiveMeta('01HZZ0000000000000000000ND', now - 2_000);
-  const ndjson = '{"type":"object","fromObjectId":1,"nodes":[{}]}\n{"type":"stage.entered","stageId":1,"name":"parse","facts":{"$":1}}\n{"type":"stage.leaved","stageId":1,"facts":{"$":1}}\n';
-  await store.putArchive('key_x', meta, utf8(ndjson));
-  const archive = await store.getArchive('key_x', meta.id);
-  assertExists(archive);
-  expect(await new Response(archive).text()).toBe(ndjson);
-  const owned = await db.prepare("SELECT file_key FROM spilled_files WHERE state = 'owned' AND owner_kind = 'dump-response'").first<{ file_key: string }>();
-  assertExists(owned);
-  expect(await files.get(owned.file_key)).not.toBeNull();
-  await repo.apiKeys.update('key_x', { dumpRetentionSeconds: 1 });
-  expect(await store.getArchive('key_x', meta.id)).toBeNull();
-  expect(await store.deleteExpiredBatch('key_x', now, 10)).toBe(1);
-  await collectSpilledFiles(now + 60 * 60 * 1000);
-  expect(await files.get(owned.file_key)).toBeNull();
-});
+  const raw = utf8(`{"content":"${'repeatable '.repeat(4096)}"}`);
+  const prepared = await store.prepareRequestBody(raw);
+  const base = baseRecord('01HZZ0000000000000000000P1', Date.UTC(2026, 5, 1, 12, 0, 0));
+  const record: DumpWriteRecord = {
+    ...base,
+    meta: { ...base.meta, requestBytes: raw.byteLength },
+    request: {
+      method: 'POST',
+      path: '/v1/x',
+      headers: [['content-type', 'application/json']],
+      body: prepared,
+    },
+  };
 
-test('the archive migration retires legacy files and preserves files referenced by retained archives', async () => {
-  const db = await openDb();
-  initRepo(new SqlRepo(db));
-  const files = new MemoryFileStore();
-  initFileStore(files);
-  const store = new FileDumpStore(db, files);
-  const now = Date.now();
-  const archive = archiveMeta('archive', now);
-  const archiveData = utf8('{"type":"object","fromObjectId":1,"nodes":[{}]}\n');
-  await store.putArchive('key_x', archive, archiveData);
-  const archiveFile = await db.prepare("SELECT file_key FROM spilled_files WHERE owner_kind = 'dump-response'").first<{ file_key: string }>();
-  assertExists(archiveFile);
-  const legacyFile = 'dumps/v1/key_x/legacy.req.gz';
-  await files.put(legacyFile, utf8('historical bytes'));
-  await db.prepare(
-    `INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after)
-     VALUES (?, 'dump-request', json_array('key_x', 'legacy'), 'staged', ?)`,
-  ).bind(legacyFile, now).run();
-  await db.prepare(
-    `INSERT INTO dump_records (key_id, id, created_at, meta_json, request_headers_json, request_body_descriptor)
-     VALUES ('key_x', 'legacy', ?, '{}', '[]', json_object('key', ?, 'type', 'bytes'))`,
-  ).bind(now, legacyFile).run();
-  await db.prepare("UPDATE dump_records SET response_body_descriptor = json_object('key', ?, 'type', 'bytes') WHERE id = 'legacy'")
-    .bind(archiveFile.file_key).run();
-  await expect(store.list('key_x', { limit: 10 })).rejects.toThrow('Invalid dump record legacy archive descriptor');
-  await expect(store.getArchive('key_x', 'legacy')).rejects.toThrow('Invalid dump record legacy archive descriptor');
-  await db.exec(await readFile(new URL('../../migrations/0102_dump_archives.sql', import.meta.url), 'utf8'));
-  expect((await store.list('key_x', { limit: 10 })).map(meta => meta.id)).toEqual(['archive']);
-  await collectSpilledFiles(now + 1);
-  expect(await files.get(legacyFile)).toBeNull();
-  const retained = await store.getArchive('key_x', archive.id);
-  assertExists(retained);
-  expect(await new Response(retained).text()).toBe(new TextDecoder().decode(archiveData));
+  assertEquals(prepared.encoding, 'gzip');
+  assertEquals(prepared.decodedByteLength, raw.byteLength);
+  assertEquals(prepared.bytes.byteLength < raw.byteLength, true);
+  await store.put('key_x', record);
+  const fetched = await store.get('key_x', record.meta.id);
+  assertExists(fetched);
+  assertEquals(Array.from(fetched.request.body), Array.from(raw));
 });
 
 test('FileDumpStore applies retention immediately and retires exact expired files', async () => {
@@ -106,8 +86,8 @@ test('FileDumpStore applies retention immediately and retires exact expired file
   const store = new FileDumpStore(db, files);
   const now = Date.UTC(2026, 5, 1, 12, 0, 0);
   // Old bucket 9:xx, current bucket 12:xx.
-  await store.putArchive('key_x', archiveMeta('01HZZ0000000000000000000A1', Date.UTC(2026, 5, 1, 9, 0, 0)), utf8('archive A1'));
-  await store.putArchive('key_x', archiveMeta('01HZZ0000000000000000000A2', now), utf8('archive A2'));
+  await store.put('key_x', baseRecord('01HZZ0000000000000000000A1', Date.UTC(2026, 5, 1, 9, 0, 0)));
+  await store.put('key_x', baseRecord('01HZZ0000000000000000000A2', now));
   await repo.apiKeys.update('key_x', { dumpRetentionSeconds: 2 * 3600 });
   const originalNow = Date.now;
   Date.now = () => now + 1;
@@ -116,7 +96,19 @@ test('FileDumpStore applies retention immediately and retires exact expired file
     assertEquals(left.map(m => m.id), ['01HZZ0000000000000000000A2']);
     const afterExpiredCursor = await store.list('key_x', { limit: 10, before: '01HZZ0000000000000000000A1' });
     assertEquals(afterExpiredCursor, []);
+    const prepare = vi.spyOn(db, 'prepare');
     assertEquals(await store.deleteExpiredBatch('key_x', now + 1, 100), 1);
+    const fallbackSql = prepare.mock.calls.at(-1)?.[0];
+    prepare.mockRestore();
+    assertExists(fallbackSql);
+    const { results: fallbackPlan } = await db
+      .prepare(`EXPLAIN QUERY PLAN ${fallbackSql}`)
+      .bind('key_x', 'key_x', 99)
+      .all<{ detail: string }>();
+    expect(fallbackPlan.map(row => row.detail)).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^SCALAR SUBQUERY\b/),
+      expect.stringContaining('SEARCH records USING COVERING INDEX idx_dump_records_key_created'),
+    ]));
     const afterDeletedCursor = await store.list('key_x', { limit: 10, before: '01HZZ0000000000000000000A1' });
     assertEquals(afterDeletedCursor, []);
     await collectSpilledFiles(now + 1);
@@ -135,8 +127,8 @@ test('FileDumpStore counts returned dump rows instead of trigger-amplified chang
   const repo = new SqlRepo(db);
   const files = new MemoryFileStore();
   const store = new FileDumpStore(db, files);
-  await store.putArchive('key_x', archiveMeta('01HZZ0000000000000000000C1', Date.UTC(2026, 5, 1, 9)), utf8('archive C1'));
-  await store.putArchive('key_x', archiveMeta('01HZZ0000000000000000000C2', Date.UTC(2026, 5, 1, 10)), utf8('archive C2'));
+  await store.put('key_x', baseRecord('01HZZ0000000000000000000C1', Date.UTC(2026, 5, 1, 9)));
+  await store.put('key_x', baseRecord('01HZZ0000000000000000000C2', Date.UTC(2026, 5, 1, 10)));
   await repo.apiKeys.update('key_x', { dumpRetentionSeconds: null });
 
   const d1LikeStore = new FileDumpStore(mapRunChangeCount(db, changes => changes * 3), files);
@@ -151,19 +143,37 @@ test('a record-ID race leaves only the losing write\'s uniquely keyed files coll
   const files = new MemoryFileStore();
   initFileStore(files);
   const store = new FileDumpStore(db, files);
-  const record = archiveMeta('01HZZ0000000000000000000A3', Date.now());
-  await store.putArchive('key_x', record, utf8('winning archive'));
+  const record = baseRecord('01HZZ0000000000000000000A3', Date.now());
+  await store.put('key_x', record);
 
-  await expect(store.putArchive('key_x', record, utf8('losing archive'))).rejects.toThrow();
-  expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'owned'").first<{ count: number }>())?.count).toBe(1);
-  expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'staged'").first<{ count: number }>())?.count).toBe(1);
+  await expect(store.put('key_x', record)).rejects.toThrow();
+  expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'owned'").first<{ count: number }>())?.count).toBe(2);
+  expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'staged'").first<{ count: number }>())?.count).toBe(2);
 
   await collectSpilledFiles(Date.now() + 60 * 60 * 1000 + 1);
   expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'staged'").first<{ count: number }>())?.count).toBe(0);
-  expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'owned'").first<{ count: number }>())?.count).toBe(1);
-  const surviving = await store.getArchive('key_x', record.id);
-  assertExists(surviving);
-  expect(await new Response(surviving).text()).toBe('winning archive');
+  expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'owned'").first<{ count: number }>())?.count).toBe(2);
+  assertExists(await store.get('key_x', record.meta.id));
+});
+
+test('FileDumpStore round-trips raw exchanges and parsed events in one owned spill', async () => {
+  const db = await openDb();
+  const files = new MemoryFileStore();
+  const store = new FileDumpStore(db, files);
+  const record = baseRecord('raw-exchange', Date.now());
+  record.capture = {
+    exchanges: [{ upstreamId: 'u', request: { url: 'https://u.test', method: 'POST', headers: [], body: { encoding: 'utf8', data: '{"model":"upstream"}' } }, response: { status: 200, headers: [['content-type', 'text/event-stream']], body: { encoding: 'utf8', data: 'data: {broken\n' }, complete: false, error: 'socket reset' }, error: null }],
+    response: { body: { encoding: 'utf8', data: 'downstream' }, complete: true, error: null },
+  };
+  record.response = { ...record.response, upstream: { status: 200, headers: [['x-trace', 'upstream']], body: { type: 'stream', events: [{ ts: 0, frame: { type: 'done' } }] } } };
+  await store.put('key_x', record);
+  const stored = await store.get('key_x', record.meta.id);
+  expect(stored?.capture).toEqual(record.capture);
+  expect(stored?.response.upstream).toEqual(record.response.upstream);
+  const spill = await db.prepare("SELECT file_key, state FROM spilled_files WHERE owner_kind = 'dump-response-upstream'").first<{ file_key: string; state: string }>();
+  expect(spill?.state).toBe('owned');
+  await db.prepare('DELETE FROM dump_records WHERE id = ?').bind(record.meta.id).run();
+  expect((await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(spill!.file_key).first<{ state: string }>())?.state).toBe('retired');
 });
 
 test('FileDumpStore filters all retained history before applying the page limit', async () => {
@@ -171,10 +181,10 @@ test('FileDumpStore filters all retained history before applying the page limit'
   const store = new FileDumpStore(db, new MemoryFileStore());
   const now = Date.now();
   for (let i = 0; i < 5; i++) {
-    const record = archiveMeta(`filter-${i}`, now - i);
-    record.model = i === 4 ? 'needle-model' : 'other';
-    record.error = i === 4 ? { kind: 'failed', reason: 'socket reset' } : null;
-    await store.putArchive('key_x', record, utf8('archive'));
+    const record = baseRecord(`filter-${i}`, now - i);
+    record.meta.model = i === 4 ? 'needle-model' : 'other';
+    record.meta.error = i === 4 ? { kind: 'failed', reason: 'socket reset' } : null;
+    await store.put('key_x', record);
   }
   expect((await store.list('key_x', { q: 'needle', limit: 1 })).map(meta => meta.id)).toEqual(['filter-4']);
   expect((await store.list('key_x', { q: 'SOCKET', failures: true, limit: 1 })).map(meta => meta.id)).toEqual(['filter-4']);

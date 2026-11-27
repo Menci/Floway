@@ -1,4 +1,4 @@
-import { createAccessResolver } from './resolution.ts';
+import { createAccessResolver, type AccessResolver } from './resolution.ts';
 import { permissionsForScope } from './types.ts';
 import type { AccessCheck, AccessRequirement, AccessTarget } from './types.ts';
 import { getRepo } from '../repo/index.ts';
@@ -9,8 +9,16 @@ const assertCompatible = (target: AccessTarget, requirement: AccessRequirement):
   if (!compatible) throw new Error(`${requirement.permission} is not valid for ${target.kind}`);
 };
 
+export const loadSubjectAccessResolver = async (subject: User): Promise<AccessResolver> => {
+  const repo = getRepo();
+  const subjectGroupIds = await repo.groups.listIdsByUserId(subject.id);
+  const principals = [{ kind: 'user' as const, id: subject.id }, ...subjectGroupIds.map(id => ({ kind: 'group' as const, id }))];
+  const records = await repo.accessRecords.listByPrincipals(principals);
+  return createAccessResolver(records);
+};
+
 export const checkMany = async (
-  subject: Pick<User, 'id' | 'isAdmin'>,
+  subject: User,
   checks: readonly AccessCheck[],
 ): Promise<boolean[]> => {
   for (const check of checks) assertCompatible(check.target, check.requirement);

@@ -1,25 +1,84 @@
 import { parseKeys } from './declarations.ts';
-import type { FactKey, FactShape, KeyList, Keys, ParsedSide, ParsedThrough } from './declarations.ts';
+import type { FactKey, FactShape, KeyList, Keys, ParsedSide, ParsedThrough, Unmarked } from './declarations.ts';
 import { definitionOf } from './stage.ts';
-import type { Stage, StageDefinition } from './stage.ts';
+import type { IntoUses, Stage, StageDefinition } from './stage.ts';
 
-declare const pipelineTypes: unique symbol;
+declare const pipelineType: unique symbol;
+declare const entryType: unique symbol;
 
-export interface Pipeline<in I, out O, in S = {}> {
+interface PipelineReference<in S> {
   readonly name: string;
-  readonly [pipelineTypes]: (input: I, services: S) => O;
+  readonly [pipelineType]: { readonly services: (services: S) => void };
 }
 
-export type AnyPipeline = Pipeline<never, unknown, never>;
-type TargetPipeline<S> = Pipeline<never, unknown, S>;
-
-interface ComposeOptions<K extends string, S, T> {
-  readonly entry: KeyList<K>;
-  readonly exit: KeyList<K>;
-  readonly stages: readonly Stage<S>[];
-  readonly ending: Stage<S>;
-  readonly targets?: Readonly<Record<string, T>>;
+interface PipelineContract<in I, out O, in S, in out IK, in out OK> extends PipelineReference<S> {
+  readonly [pipelineType]: PipelineReference<S>[typeof pipelineType] & {
+    readonly invoke: (facts: I) => O;
+    readonly keys: (input: IK, output: OK) => [IK, OK];
+  };
 }
+
+export type Pipeline<I, O, S = object> = PipelineContract<I, O, S, keyof I, keyof O>;
+
+export interface Entry<I, O, in S = object> extends Pipeline<I, O, S> {
+  readonly [entryType]: true;
+}
+
+type TargetSource<S> = PipelineReference<S> | (() => PipelineReference<S>);
+type Targets<S> = Readonly<Record<string, TargetSource<S>>>;
+
+type Reads<Space, Used> = [keyof Used] extends [keyof Space]
+  ? [Pick<Required<Space>, keyof Used & keyof Space>] extends [Used] ? true : false
+  : false;
+type Writes<Space, Used> = [keyof Used] extends [keyof Space]
+  ? [Used] extends [Pick<Required<Space>, keyof Used & keyof Space>] ? true : false
+  : false;
+
+type CheckStage<Rq, Rs, T> = T extends Stage<never, infer Used>
+  ? false extends Reads<Rq, Used['requestNeeds']> | Writes<Rq, Used['requestProvides']>
+    | Reads<Rs, Used['responseNeeds']> | Writes<Rs, Used['responseProvides']> ? never : T
+  : never;
+
+type StageList<Rq, Rs, L extends readonly Stage<never>[]> = { [K in keyof L]: CheckStage<Rq, Rs, L[K]> };
+
+type RequiredProperties<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T];
+type Satisfies<Have, Need, Shared extends keyof Have & keyof Need = keyof Have & keyof Need> =
+  [Pick<Have, Shared>] extends [Pick<Need, RequiredProperties<Need> | Shared>] ? true : false;
+
+type KnownKeys<K> = string extends K ? never : K;
+type RequestProvides<T> = T extends Stage<never, infer U> ? keyof U['requestProvides'] : never;
+type AfterRequest<T, K> = T extends Stage<never, infer U>
+  ? Exclude<K, KnownKeys<U['requestConsumes']>> | RequestProvides<T>
+  : K;
+type TargetRequestKeys<L extends readonly unknown[], K> = L extends readonly [infer H, ...infer T]
+  ? TargetRequestKeys<T, AfterRequest<H, K>>
+  : K | RequestProvides<L[number]>;
+
+type ResponseNeeds<T> = T extends Stage<never, infer U> ? keyof U['responseNeeds'] : never;
+type BeforeResponse<T, K> = T extends Stage<never, infer U>
+  ? Exclude<K, KnownKeys<U['responseReplaces']>> | ResponseNeeds<T>
+  : K;
+
+// Every returned value needed below a stage is either supplied there or checked further upstream.
+type TargetResponseNeeds<L extends readonly unknown[], K> = L extends readonly [infer H, ...infer T]
+  ? TargetResponseNeeds<T, BeforeResponse<H, K>>
+  : K | ResponseNeeds<L[number]>;
+
+type Resolved<T> = T extends () => infer P ? P : T;
+type CheckInput<Rq, I, K> = [Exclude<keyof I, K>] extends [keyof Rq]
+  ? Satisfies<Pick<Required<Rq>, Exclude<keyof I, K> & keyof Rq>, I>
+  : false;
+type CheckOutput<Rs, O, K, U extends IntoUses> = false extends
+  Satisfies<O, U['needs']> | Writes<Rs, Pick<Required<O>, keyof O & Exclude<K, KnownKeys<U['replaces']>>>> ? false : true;
+type EdgeRequestAbsence<A, U extends IntoUses> = KnownKeys<U['requestConsumes']> | Exclude<A, U['requestProvides']>;
+type CheckTarget<Rq, Rs, A, K, T, U extends IntoUses> = Resolved<T> extends PipelineContract<infer I, infer O, never, infer _IK, infer _OK>
+  ? false extends CheckInput<Rq, I, EdgeRequestAbsence<A, U>> | CheckOutput<Rs, O, K, U> ? never : T
+  : never;
+
+type TargetsUsed<E> = E extends Stage<never, infer Used> ? Used['into'] : never;
+type CheckTargets<Rq, Rs, Absent, Need, E, T> = {
+  [K in keyof T]: K extends keyof TargetsUsed<E> ? CheckTarget<Rq, Rs, Absent, Need, T[K], TargetsUsed<E>[K]> : never;
+};
 
 interface Target {
   readonly assembly: Assembly;
@@ -27,23 +86,26 @@ interface Target {
 }
 
 export interface Assembly {
+  readonly name: string;
   readonly entry: Keys;
   readonly exit: Keys;
   readonly stages: readonly StageDefinition[];
   readonly targets: ReadonlyMap<string, Target>;
 }
 
-interface PreparedAssembly<T> {
-  readonly handle: AnyPipeline;
-  readonly assembly: Assembly & { readonly targets: Map<string, Target> };
-  readonly supplied: Readonly<Record<string, T>>;
-}
+type Definition = Omit<Assembly, 'targets'> & {
+  readonly supplied: ReadonlyMap<string, TargetSource<never>>;
+  readonly available: Keys;
+  readonly consumed: ReadonlySet<string>;
+};
 
-const assemblies = new WeakMap<AnyPipeline, Assembly>();
+const definitions = new WeakMap<object, Definition>();
+const assemblies = new WeakMap<Definition, Assembly>();
+const entries = new WeakMap<object, Assembly>();
 
-export const assemblyOf = (pipeline: AnyPipeline): Assembly => {
-  const assembly = assemblies.get(pipeline);
-  if (!assembly) throw new TypeError(`Expected a composed pipeline "${pipeline.name}"`);
+export const entryAssembly = (entry: PipelineReference<never> & { readonly [entryType]: true }): Assembly => {
+  const assembly = entries.get(entry);
+  if (!assembly) throw new TypeError(`Expected a checked entry for pipeline "${entry.name}"`);
   return assembly;
 };
 
@@ -61,10 +123,8 @@ const requireGuaranteed = (available: Keys, needs: Keys, where: string): void =>
 };
 
 const join = (paths: readonly Keys[]): Map<string, boolean> => {
-  const result = new Map<string, boolean>();
   const keys = new Set(paths.flatMap(path => [...path.keys()]));
-  for (const key of keys) result.set(key, paths.every(path => path.get(key) === true));
-  return result;
+  return new Map([...keys].map(key => [key, paths.every(path => path.get(key) === true)]));
 };
 
 const match = (declared: Keys, derived: Keys, where: string): void => {
@@ -73,43 +133,19 @@ const match = (declared: Keys, derived: Keys, where: string): void => {
   }
 };
 
-const prepare = <T>(name: string, options: ComposeOptions<string, never, T>): PreparedAssembly<T> => {
-  const stages = options.stages.map(definitionOf);
-  for (const stage of stages) {
-    if (stage.into) throw new TypeError(`Stage "${stage.name}" declares into outside ending`);
-    if (!stage.through) throw new TypeError(`Stage "${stage.name}" has no continuation before ending`);
-  }
-  const ending = definitionOf(options.ending);
-  if (ending.through) throw new TypeError(`Ending "${ending.name}" declares through`);
-  stages.push(ending);
-
-  const handle = Object.freeze({ name }) as AnyPipeline;
-  return {
-    handle,
-    assembly: {
-      entry: parseKeys(options.entry, `${name} entry`),
-      exit: parseKeys(options.exit, `${name} exit`),
-      stages,
-      targets: new Map(),
-    },
-    supplied: options.targets ?? {},
-  };
-};
-
-const validate = <T>(prepared: PreparedAssembly<T>, resolve: (target: T) => Assembly): void => {
-  const { handle: { name }, assembly: { entry, exit, stages, targets }, supplied } = prepared;
-  const ending = stages.at(-1)!;
+const validateRequest = (name: string, entry: Keys, stages: readonly StageDefinition[]) => {
   const external = new Map<string, boolean>();
   const available = new Map<string, boolean>();
   const consumed = new Set<string>();
   const need = (where: string, needs: Keys): void => {
     for (const [key, required] of needs) {
-      if (available.get(key) === true || (!required && available.has(key))) continue;
+      const typedOptional = !required && available.has(key) && (external.has(key) || consumed.has(key));
+      if (available.get(key) === true || typedOptional) continue;
       if (consumed.has(key)) {
         if (required) throw new TypeError(`${where} requires "${key}" after it was consumed`);
         continue;
       }
-      external.set(key, required || external.get(key) === true);
+      external.set(key, required);
       available.set(key, required);
     }
   };
@@ -119,23 +155,17 @@ const validate = <T>(prepared: PreparedAssembly<T>, resolve: (target: T) => Asse
       for (const key of stage.through.request.consumes) consumed.add(key);
       apply(available, stage.through.request);
     }
-  }
-
-  for (const key of Object.keys(supplied)) {
-    if (!ending.into?.has(key)) throw new TypeError(`Ending "${ending.name}" has an undeclared target "${key}"`);
-  }
-  for (const declaration of ending.into?.values() ?? []) need(ending.name, declaration.request.needs);
-  for (const [key, declaration] of ending.into ?? []) {
-    if (!Object.hasOwn(supplied, key)) throw new TypeError(`Ending "${ending.name}" has no target "${key}"`);
-    const target = resolve(supplied[key]);
-    const after = new Map(available);
-    apply(after, declaration.request);
-    requireGuaranteed(after, target.entry, `${name} into "${key}" request`);
-    requireGuaranteed(target.exit, declaration.response.needs, `${name} into "${key}" response`);
-    targets.set(key, { assembly: target, declaration });
+    if (stage.into) {
+      for (const declaration of stage.into.values()) need(stage.name, declaration.request.needs);
+    }
   }
   match(entry, external, `${name} entry`);
+  return { available, consumed };
+};
 
+const validateResponse = (assembly: Assembly): void => {
+  const { name, exit, stages, targets } = assembly;
+  const ending = stages.at(-1)!;
   let response = new Map<string, boolean>();
   for (const stage of stages.toReversed()) {
     const paths: Keys[] = [];
@@ -158,50 +188,83 @@ const validate = <T>(prepared: PreparedAssembly<T>, resolve: (target: T) => Asse
   match(exit, response, `${name} exit`);
 };
 
-export const composeFor = <Space, S>() => <
-  const Entry extends KeyList<FactKey<Space>>,
-  const Exit extends KeyList<FactKey<Space>>,
->(
-  name: string,
-  options: ComposeOptions<FactKey<Space>, S, TargetPipeline<S>> & { readonly entry: Entry; readonly exit: Exit },
-): Pipeline<FactShape<Space, Entry[number]>, FactShape<Space, Exit[number]>, S> => {
-  const prepared = prepare(name, options);
-  validate(prepared, assemblyOf);
-  assemblies.set(prepared.handle, prepared.assembly);
-  return prepared.handle as Pipeline<FactShape<Space, Entry[number]>, FactShape<Space, Exit[number]>, S>;
-};
-
-type Members<Space, S> = Readonly<Record<string, ComposeOptions<FactKey<Space>, S, TargetPipeline<S> | string>>>;
-type LocalTargets<S, Group> = {
-  readonly [Name in keyof Group]: {
-    readonly targets?: Readonly<Record<string, TargetPipeline<S> | NoInfer<keyof Group & string>>>;
-  };
-};
-type GroupPipelines<Space, S, Group extends Members<Space, S>> = {
-  readonly [Name in keyof Group]: Pipeline<
-    FactShape<Space, Group[Name]['entry'][number]>,
-    FactShape<Space, Group[Name]['exit'][number]>,
-    S
+export const composeFor = <Rq, Rs, S>() => <
+  const I extends KeyList<FactKey<Rq>>,
+  const O extends KeyList<FactKey<Rs>>,
+  const L extends readonly Stage<S>[],
+  const E extends Stage<S>,
+  const T extends Targets<S> = Record<never, never>,
+>(name: string, options: {
+  readonly entry: I;
+  readonly exit: O;
+  readonly stages: L & StageList<Rq, Rs, NoInfer<L>>;
+  readonly ending: E & CheckStage<Rq, Rs, NoInfer<E>>;
+  readonly targets?: T & CheckTargets<
+    Rq,
+    Rs,
+    Exclude<keyof Rq, TargetRequestKeys<NoInfer<L>, keyof Rq>>,
+    TargetResponseNeeds<NoInfer<L>, Unmarked<NoInfer<O[number]>>>,
+    NoInfer<E>,
+    NoInfer<T>
   >;
+}): Pipeline<FactShape<Rq, I[number]>, FactShape<Rs, O[number]>, S> => {
+  const stages = options.stages.map(definitionOf);
+  for (const stage of stages) {
+    if (!stage.through) throw new TypeError(`Stage "${stage.name}" requires through before ending`);
+  }
+  const ending = definitionOf(options.ending);
+  if (ending.through) throw new TypeError(`Ending "${ending.name}" declares through`);
+  stages.push(ending);
+
+  const entry = parseKeys(options.entry, `${name} entry`);
+  const exit = parseKeys(options.exit, `${name} exit`);
+  const supplied = new Map(Object.entries(options.targets ?? {}));
+  for (const key of supplied.keys()) {
+    if (!ending.into?.has(key)) throw new TypeError(`Ending "${ending.name}" has an undeclared target "${key}"`);
+  }
+  for (const key of ending.into?.keys() ?? []) {
+    if (!supplied.has(key)) throw new TypeError(`Ending "${ending.name}" has no target "${key}"`);
+  }
+  const { available, consumed } = validateRequest(name, entry, stages);
+  if (!ending.into) validateResponse({ name, entry, exit, stages, targets: new Map() });
+
+  const pipeline = Object.freeze({ name }) as Pipeline<FactShape<Rq, I[number]>, FactShape<Rs, O[number]>, S>;
+  definitions.set(pipeline, { name, entry, exit, stages, supplied, available, consumed });
+  return pipeline;
 };
 
-export const composeGroupFor = <Space, S>() => <const Group extends Members<Space, S>>(
-  members: Group & LocalTargets<S, Group>,
-): GroupPipelines<Space, S, Group> => {
-  const definitions: Members<Space, S> = members;
-  const prepared = Object.entries(definitions).map(([name, options]) => prepare(name, options));
-  const local = new Map(prepared.map(({ handle, assembly }) => [handle.name, assembly]));
-  for (const member of prepared) {
-    validate(member, target => {
-      if (typeof target !== 'string') return assemblyOf(target);
-      const assembly = local.get(target);
-      if (!assembly) throw new TypeError(`Pipeline "${member.handle.name}" targets unknown group member "${target}"`);
-      return assembly;
-    });
-  }
-  const handles = Object.fromEntries(prepared.map(({ handle, assembly }) => {
-    assemblies.set(handle, assembly);
-    return [handle.name, handle];
-  }));
-  return Object.freeze(handles) as GroupPipelines<Space, S, Group>;
+export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> => {
+  const pending = new Map<Definition, Assembly>();
+  const visit = (target: PipelineReference<never>): Assembly => {
+    const definition = definitions.get(target);
+    if (!definition) throw new TypeError(`Expected a composed pipeline "${target.name}"`);
+    const resolved = assemblies.get(definition) ?? pending.get(definition);
+    if (resolved) return resolved;
+
+    const { name, entry, exit, stages, supplied, available, consumed } = definition;
+    const targets = new Map<string, Target>();
+    const assembly = { name, entry, exit, stages, targets };
+    pending.set(definition, assembly);
+    for (const [key, declaration] of stages.at(-1)!.into ?? []) {
+      const source = supplied.get(key)!;
+      const linked = visit(typeof source === 'function' ? source() : source);
+      const after = new Map(available);
+      apply(after, declaration.request);
+      const request = `${name} into "${key}" request`;
+      requireGuaranteed(after, linked.entry, request);
+      for (const [fact, required] of linked.entry) {
+        if (!required && after.get(fact) !== true && !entry.has(fact) && !consumed.has(fact) && !declaration.request.consumes.has(fact)) {
+          throw new TypeError(`${request} does not declare a typed source for optional target key "${fact}"`);
+        }
+      }
+      requireGuaranteed(linked.exit, declaration.response.needs, `${name} into "${key}" response`);
+      targets.set(key, { assembly: linked, declaration });
+    }
+    validateResponse(assembly);
+    return assembly;
+  };
+  const assembly = visit(pipeline);
+  for (const [definition, linked] of pending) assemblies.set(definition, linked);
+  entries.set(pipeline, assembly);
+  return pipeline as Entry<I, O, S>;
 };

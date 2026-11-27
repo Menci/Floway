@@ -1,6 +1,7 @@
-import { localResponseHead } from '../../pipeline/encode.ts';
+import { localChatAnswer } from '../pipeline/local-answer.ts';
+import { inputErrorFields, type ChatRoutingFailure, type InputErrorDetails } from '../shared/errors.ts';
 import { geminiGenerateContentStatusForHttpStatus, type GeminiGenerateContentErrorResponse } from '@floway-dev/protocols/gemini-generate-content';
-import { internalDebugErrorFields, type InternalDebugError } from '@floway-dev/provider';
+import { internalDebugErrorFields, type InternalDebugError } from '@floway-dev/upstream';
 
 // Google RPC Status envelope, used by Gemini's `error` channel everywhere
 // (HTTP body, SSE-tunnelled error event).
@@ -38,6 +39,35 @@ export const geminiGenerateContentInternalErrorPayload = (status: number, error:
   };
 };
 
+// ProtoJSON Any wraps a Struct's arbitrary JSON in value.
+// https://protobuf.dev/programming-guides/json/#any
+const geminiGenerateContentRpcError = (
+  status: number,
+  message: string,
+  extension?: Record<string, unknown>,
+) => localChatAnswer(status, {
+  error: {
+    code: status,
+    message,
+    status: gatewayErrorStatus(status),
+    ...(extension === undefined ? {} : { details: [{ '@type': 'type.googleapis.com/google.protobuf.Struct', value: extension }] }),
+  },
+});
+
+export const geminiGenerateContentInputError = (error: InputErrorDetails) =>
+  geminiGenerateContentRpcError(400, error.message, inputErrorFields(error));
+
+export const geminiGenerateContentRoutingError = (failure: ChatRoutingFailure) => {
+  switch (failure.kind) {
+  case 'routing-unavailable':
+    return geminiGenerateContentRpcError(400, failure.message);
+  case 'model-missing':
+    return geminiGenerateContentRpcError(404, `Model ${failure.model} is not available on any configured upstream.`);
+  case 'model-unsupported':
+    return geminiGenerateContentRpcError(400, `Model ${failure.model} does not support the Gemini generateContent endpoint.`);
+  }
+};
+
 export const googleRpcHttpStatusCode = (status: number): number => (Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500);
 
 export const geminiGenerateContentRpcErrorPayload = (status: number, message: string): GeminiGenerateContentErrorResponse => {
@@ -46,24 +76,6 @@ export const geminiGenerateContentRpcErrorPayload = (status: number, message: st
     error: { code, message, status: gatewayErrorStatus(code) },
   };
 };
-
-// ProtoJSON Any wraps a Struct's arbitrary JSON in value.
-// https://protobuf.dev/programming-guides/json/#any
-export const geminiGenerateContentLocalError = (status: number, message: string, extension?: Record<string, unknown>) => ({
-  http: { ...localResponseHead(status), body: null },
-  outcome: {
-    kind: 'error' as const,
-    source: 'local' as const,
-    error: {
-      error: {
-        code: status,
-        message,
-        status: gatewayErrorStatus(status),
-        ...(extension === undefined ? {} : { details: [{ '@type': 'type.googleapis.com/google.protobuf.Struct', value: extension }] }),
-      },
-    },
-  },
-});
 
 export const isGeminiGenerateContentErrorResponse = (value: unknown): value is GeminiGenerateContentErrorResponse => {
   if (!value || typeof value !== 'object' || !('error' in value)) return false;

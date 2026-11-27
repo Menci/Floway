@@ -1,28 +1,26 @@
 import { openaiResponsesItemId } from './identity.ts';
 import type { OpenAIResponsesStatefulStore } from './store.ts';
-import { throwChatServeFailure } from '../../shared/errors.ts';
-import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
+import type { CanonicalOpenAIResponsesPayload, CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
+
+export class OpenAIResponsesItemNotFoundError extends Error {
+  constructor(readonly itemId: string) {
+    super(`Item with id '${itemId}' not found.`);
+    this.name = 'OpenAIResponsesItemNotFoundError';
+  }
+}
 
 const hydrateItem = (item: CanonicalOpenAIResponsesInputItem, store: OpenAIResponsesStatefulStore): CanonicalOpenAIResponsesInputItem => {
   const id = openaiResponsesItemId(item);
   if (id === null) return item;
   const stored = store.getItemById(id);
   if (stored === undefined) {
-    if (item.type === 'item_reference') throwChatServeFailure({ kind: 'item-not-found', itemId: id });
+    if (item.type === 'item_reference') throw new OpenAIResponsesItemNotFoundError(id);
     return item;
   }
   return stored.payload.item as CanonicalOpenAIResponsesInputItem;
 };
 
-export const hydrateOpenAIResponsesPayload = <Payload extends { input: CanonicalOpenAIResponsesInputItem[] }>(
-  payload: Payload,
+export const hydrateOpenAIResponsesPayload = (
+  payload: CanonicalOpenAIResponsesPayload,
   store: OpenAIResponsesStatefulStore,
-): Payload => {
-  let changed = false;
-  const input = payload.input.map(item => {
-    const hydrated = hydrateItem(item, store);
-    changed ||= hydrated !== item;
-    return hydrated;
-  });
-  return changed ? { ...payload, input } : payload;
-};
+): CanonicalOpenAIResponsesPayload => ({ ...payload, input: payload.input.map(item => hydrateItem(item, store)) });

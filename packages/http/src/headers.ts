@@ -1,22 +1,22 @@
-import type { HttpHeaderEntry, HttpHeaders } from './facts.ts';
+import type { HttpHeader, HttpHeaders, HttpHeaderValue } from './facts.ts';
 import type { FetchResponse } from './types.ts';
 
-export const getHeader = (headers: readonly HttpHeaderEntry[], name: string): HttpHeaderEntry[1] | undefined => {
+export const getHeader = (headers: readonly HttpHeader[], name: string): HttpHeaderValue | undefined => {
   const lowercase = name.toLowerCase();
   return headers.find(([key]) => key.toLowerCase() === lowercase)?.[1];
 };
 
-export const getHeaders = (headers: readonly HttpHeaderEntry[], name: string): HttpHeaderEntry[1][] => {
+export const getHeaders = (headers: readonly HttpHeader[], name: string): HttpHeaderValue[] => {
   const lowercase = name.toLowerCase();
   return headers.filter(([key]) => key.toLowerCase() === lowercase).map(([, value]) => value);
 };
 
-export const hasHeader = (headers: readonly HttpHeaderEntry[], name: string): boolean => getHeader(headers, name) !== undefined;
+export const hasHeader = (headers: readonly HttpHeader[], name: string): boolean => getHeader(headers, name) !== undefined;
 
-export const appendHeader = (headers: readonly HttpHeaderEntry[], name: string, value: HttpHeaderEntry[1]): HttpHeaders =>
+export const appendHeader = (headers: readonly HttpHeader[], name: string, value: HttpHeaderValue): HttpHeaders =>
   [...headers, [name, value]];
 
-export const setHeader = (headers: readonly HttpHeaderEntry[], name: string, value: HttpHeaderEntry[1]): HttpHeaders => {
+export const setHeader = (headers: readonly HttpHeader[], name: string, value: HttpHeaderValue): HttpHeaders => {
   const lowercase = name.toLowerCase();
   const updated: HttpHeaders = [];
   let replaced = false;
@@ -32,10 +32,10 @@ export const setHeader = (headers: readonly HttpHeaderEntry[], name: string, val
   return updated;
 };
 
-export const filterHeaders = (headers: readonly HttpHeaderEntry[], keep: (lowercaseName: string) => boolean): HttpHeaders =>
+export const filterHeaders = (headers: readonly HttpHeader[], keep: (lowercaseName: string) => boolean): HttpHeaders =>
   headers.filter(([name]) => keep(name.toLowerCase()));
 
-export const deleteHeader = (headers: readonly HttpHeaderEntry[], name: string): HttpHeaders => {
+export const deleteHeader = (headers: readonly HttpHeader[], name: string): HttpHeaders => {
   const lowercase = name.toLowerCase();
   return filterHeaders(headers, key => key !== lowercase);
 };

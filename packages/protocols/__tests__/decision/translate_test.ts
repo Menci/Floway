@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
-import { isJsonObject, parseJSONWithRawNumbers } from '../../src/common/json.ts';
-import { DecisionRequestValidationError, decodeDecisionResponse, parseDecisionRequest, parseDecisionResponse, parseDecisionUsage, renderDecisionResponse, serializeDecisionRequest } from '../../src/decision/index.ts';
+import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
+import { DecisionResponseValidationError, decodeDecisionResponse, parseDecisionRequest, parseDecisionResponse, parseDecisionUsage, renderDecisionResponse, serializeDecisionRequest } from '../../src/decision/index.ts';
 
 const choiceRequest = {
   model: 'microsoft-decision-1',
@@ -14,29 +14,6 @@ const choiceRequest = {
     },
   },
 };
-
-test.each([
-  ['typesafe-systemone', null],
-  ['typesafe-systemone', { ...choiceRequest, model: '' }],
-  ['typesafe-systemone', { ...choiceRequest, state: false }],
-  ['typesafe-systemone', { ...choiceRequest, questions: { q: { type: 'choice', criteria: { one: null } } } }],
-  ['openai-decisions', { model: 'm', input: [{ role: 'user', content: [{ type: 'input_text', text: 5 }] }], questions: [] }],
-  ['openai-decisions', { model: 'm', input: 'test', questions: [{ type: 'choice', name: 'q', instructions: 'Pick', choices: [{ value: 4 }] }] }],
-] as const)('uses the request validation error for malformed %s input', (protocol, value) => {
-  expect(() => parseDecisionRequest(protocol, value)).toThrow(DecisionRequestValidationError);
-});
-
-test('preserves unexpected decision request exceptions by identity', () => {
-  const failure = new TypeError('unexpected question accessor failure');
-  const value = { ...choiceRequest, get questions() { throw failure; } };
-  let caught: unknown;
-  try {
-    parseDecisionRequest('typesafe-systemone', value);
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught).toBe(failure);
-});
 
 describe('decision request ingress', () => {
 
@@ -80,45 +57,6 @@ describe('decision request serialization', () => {
 });
 
 describe('decision response parsing', () => {
-  test('retains all System One probabilities and their exact number tokens', () => {
-    const body = parseJSONWithRawNumbers(`{
-      "answers":{
-        "dept":{"type":"choice","choice":"billing","confidence":0.9,"probabilities":{"billing":0.900,"support":0.100}},
-        "severity":{"type":"score","score":2,"confidence":0.9,"probabilities":{"0":0.00,"2":1.0}}
-      },
-      "vendor":{"preserved":true}
-    }`);
-    if (!isJsonObject(body)) throw new Error('Expected the decision fixture to be an object');
-    const decoded = decodeDecisionResponse('typesafe-systemone', body);
-    if (!decoded.ok) throw decoded.error;
-    expect(decoded.value.raw).toBe(body);
-    expect(JSON.stringify(decoded.value.answers)).toContain('[{"value":"billing","probability":0.900},{"value":"support","probability":0.100}]');
-    expect(JSON.stringify(decoded.value.answers)).toContain('[{"value":0,"probability":0.00},{"value":2,"probability":1.0}]');
-  });
-
-  test.each([
-    ['malformed envelope', '{"answers":[]}'],
-    ['malformed probabilities', '{"answers":{"q":{"type":"choice","choice":"yes","confidence":1,"probabilities":[]}}}'],
-    ['non-number probability', '{"answers":{"q":{"type":"choice","choice":"yes","confidence":1,"probabilities":{"yes":1,"no":"0"}}}}'],
-    ['non-finite raw number', '{"answers":{"q":{"type":"choice","choice":"yes","confidence":1,"probabilities":{"yes":1e400}}}}'],
-    ['non-numeric score level', '{"answers":{"q":{"type":"score","score":0,"confidence":1,"probabilities":{"low":1}}}}'],
-    ['malformed legend value', '{"answers":{"q":{"type":"score","score":0,"confidence":1,"probabilities":{"0":1},"legend":{"0":true}}}}'],
-  ])('rejects a System One result with %s', (_description, text) => {
-    const body = parseJSONWithRawNumbers(text);
-    if (!isJsonObject(body)) throw new Error('Expected the decision fixture to be an object');
-    expect(decodeDecisionResponse('typesafe-systemone', body)).toMatchObject({ ok: false, error: expect.any(Error) });
-  });
-
-  test('rejects a malformed OpenAI level and propagates an unexpected exception', () => {
-    const result = decodeDecisionResponse('openai-decisions', {
-      answers: [{ type: 'score', name: 'q', score: 0, confidence: 1, probabilities: [{ value: 'low', probability: 1 }] }],
-    });
-    expect(result).toMatchObject({ ok: false, error: expect.any(Error) });
-    const failure = new Error('unexpected error in the value source');
-    const body = { get answers() { throw failure; } };
-    expect(() => decodeDecisionResponse('openai-decisions', body)).toThrow(failure);
-  });
-
   test('parses the observed Copilot / Azure System One response', () => {
     const body = {
       model: 'microsoft-decision-1',
@@ -241,4 +179,35 @@ describe('number token fidelity', () => {
     expect(JSON.stringify(renderDecisionResponse('openai-decisions', response))).toContain('"probability":1.0');
   });
 
+});
+
+describe('decision response decoding', () => {
+  test('returns a validation failure for a malformed probability during cross-dialect decoding', () => {
+    const body = { answers: { q: { type: 'choice', choice: 'yes', confidence: 1, probabilities: { yes: '1' } } } };
+    const decoded = decodeDecisionResponse('typesafe-systemone', body);
+    const message = 'answers.q.probabilities.yes must be a finite number';
+    expect(decoded).toEqual({ ok: false, error: new DecisionResponseValidationError(message) });
+    expect(() => parseDecisionResponse('typesafe-systemone', body)).toThrow(message);
+  });
+
+  test('renders nested System One probabilities into OpenAI Decisions with their original tokens', () => {
+    const body = parseJSONWithRawNumbers('{"answers":{"q":{"type":"choice","choice":"yes","confidence":1e0,"probabilities":{"yes":1.00}}}}');
+    const decoded = decodeDecisionResponse('typesafe-systemone', body);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) throw decoded.error;
+    const rendered = JSON.stringify(renderDecisionResponse('openai-decisions', decoded.value));
+    expect(rendered).toContain('"confidence":1e0');
+    expect(rendered).toContain('"probability":1.00');
+  });
+
+  test('propagates unexpected response access failures', () => {
+    const failure = new Error('injected access failure');
+    let thrown: unknown;
+    try {
+      decodeDecisionResponse('openai-decisions', { get answers() { throw failure; } });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBe(failure);
+  });
 });

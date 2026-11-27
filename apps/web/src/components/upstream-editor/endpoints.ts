@@ -1,5 +1,5 @@
 import type { DecisionTarget, ModelEndpoints, ModelKind, RerankTarget } from '@floway-dev/protocols/browser';
-import type { UpstreamProviderKind } from '@floway-dev/provider/browser';
+import type { UpstreamKind } from '@floway-dev/upstream/browser';
 
 // Every override the custom provider accepts, in the order the editor lists it:
 // the key the config stores it under, the protocol name shown beside it, and
@@ -23,8 +23,8 @@ export const CHAT_ENDPOINT_KEYS = ['openaiCompletions', 'openaiChatCompletions',
 export const IMAGE_ENDPOINT_KEYS = ['openaiImagesGenerations', 'openaiImagesEdits'] as const satisfies readonly (keyof ModelEndpoints)[];
 
 // The endpoints the editor lets an operator pick. Rerank and decision rows
-// carry their wire on the target instead, and embeddings and audio
-// transcription and speech have one endpoint each.
+// carry their wire on the target, and embeddings, transcription, and speech
+// have one endpoint each.
 type SelectableEndpointKey = (typeof CHAT_ENDPOINT_KEYS)[number] | (typeof IMAGE_ENDPOINT_KEYS)[number];
 
 // How the editor names an endpoint.
@@ -80,18 +80,23 @@ export const configuredEndpoints = (configured: ModelEndpoints): ModelEndpoints 
 export const shapeForKind = (
   kind: ModelKind,
   current: { endpoints: ModelEndpoints; rerankTarget?: RerankTarget; decisionTarget?: DecisionTarget },
-  providerKind: UpstreamProviderKind,
+  upstreamKind: UpstreamKind,
 ): { endpoints: ModelEndpoints; rerankTarget?: RerankTarget; decisionTarget?: DecisionTarget } => {
-  if (kind === 'embedding') return { endpoints: { openaiEmbeddings: {} } };
-  if (kind === 'transcription') return { endpoints: { openaiAudioTranscriptions: {} } };
-  if (kind === 'speech') return { endpoints: { openaiAudioSpeech: {} } };
-  if (kind === 'rerank') return { endpoints: { rerank: {} }, rerankTarget: current.rerankTarget ?? INITIAL_RERANK_TARGET };
-  if (kind === 'decision') return providerKind === 'custom'
+  switch (kind) {
+  case 'embedding': return { endpoints: { openaiEmbeddings: {} } };
+  case 'transcription': return { endpoints: { openaiAudioTranscriptions: {} } };
+  case 'speech': return { endpoints: { openaiAudioSpeech: {} } };
+  case 'rerank': return { endpoints: { rerank: {} }, rerankTarget: current.rerankTarget ?? INITIAL_RERANK_TARGET };
+  case 'decision': return upstreamKind === 'custom'
     ? { endpoints: { decision: {} }, decisionTarget: current.decisionTarget ?? INITIAL_DECISION_TARGET }
     : { endpoints: { decision: {} } };
-  const family = kind === 'image' ? IMAGE_ENDPOINT_KEYS : CHAT_ENDPOINT_KEYS;
-  const kept: ModelEndpoints = {};
-  for (const key of family) if (current.endpoints[key]) kept[key] = current.endpoints[key];
-  if (Object.keys(kept).length) return { endpoints: kept };
-  return { endpoints: kind === 'image' ? { openaiImagesGenerations: {}, openaiImagesEdits: {} } : { openaiChatCompletions: {} } };
+  case 'chat':
+  case 'image': {
+    const family = kind === 'image' ? IMAGE_ENDPOINT_KEYS : CHAT_ENDPOINT_KEYS;
+    const kept: ModelEndpoints = {};
+    for (const key of family) if (current.endpoints[key]) kept[key] = current.endpoints[key];
+    if (Object.keys(kept).length) return { endpoints: kept };
+    return { endpoints: kind === 'image' ? { openaiImagesGenerations: {}, openaiImagesEdits: {} } : { openaiChatCompletions: {} } };
+  }
+  }
 };

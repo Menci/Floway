@@ -1,8 +1,18 @@
 import { isOpenAIAudioTranscriptionDoneEvent, type OpenAIAudioSpeechStreamEvent, type OpenAIAudioTranscriptionStreamEvent, type OpenAIAudioTranscriptionStreamItem } from './index.ts';
-import { decodeOpenAISseEvents, decodeOpenAISseWireEvents, type ProtocolByteStream, type ProtocolEventStream } from '../common/decode-sse-events.ts';
+import { decodeOpenAISseWireEvents, decodeOpenAISseWireEventsWithType, type ProtocolByteStream, type ProtocolEventStream } from '../common/decode-sse-events.ts';
 
-export const decodeOpenAIAudioSpeechStream = <Failure>(body: ProtocolByteStream<Failure>) =>
-  decodeOpenAISseEvents<OpenAIAudioSpeechStreamEvent, Failure>(body, 'OpenAI Audio Speech');
+export const decodeOpenAIAudioSpeechStream = async function* <Failure>(
+  body: ProtocolByteStream<Failure>,
+): ProtocolEventStream<OpenAIAudioSpeechStreamEvent, Failure> {
+  for await (const item of decodeOpenAISseWireEventsWithType(body, 'OpenAI Audio Speech')) {
+    if (!item.ok) {
+      yield item;
+      return;
+    }
+    const { data, eventName } = item.value;
+    yield { ok: true, value: data.type === undefined && eventName !== undefined ? { ...data, type: eventName } : data };
+  }
+};
 
 export const decodeOpenAIAudioTranscriptionsStream = <Failure>(
   body: ProtocolByteStream<Failure>,

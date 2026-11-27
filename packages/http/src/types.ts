@@ -1,6 +1,6 @@
 // Portable runtime-fetch and HTTP/1.1-over-stream request contracts.
 
-import type { UpstreamTransportError } from './upstream-transport.ts';
+import type { HttpStreamError } from './facts.ts';
 
 /**
  * A duplex byte transport. Both halves are owned by the caller; the
@@ -25,19 +25,21 @@ export type FetchInit = Omit<RequestInit, 'body' | 'signal'> & {
   signal?: AbortSignal | null | undefined;
 };
 
-export type FetchResponse = Response & { readonly headerLines?: HttpHeaderLines };
+/** Additional information available from the transport that produced a Fetch response. */
+export type FetchResponse = Response & {
+  readonly headerLines?: HttpHeaderLines;
+  readonly classifyBodyFailure?: (cause: unknown) => HttpStreamError | undefined;
+};
 
 export type Fetcher = (url: string, init: FetchInit) => Promise<FetchResponse>;
 
-export interface ProviderFetchResult {
-  readonly response: FetchResponse;
-  readonly identifyBodyTransportFailure?: (cause: unknown) => UpstreamTransportError | undefined;
-}
-
-export type ProviderFetcher = (url: string, init: FetchInit) => Promise<ProviderFetchResult>;
+/** A codec can identify rejection causes produced by invalid encoded input. */
+export type HttpContentDecoder = ReadableWritablePair<Uint8Array, Uint8Array> & {
+  readonly isDataError?: (cause: unknown) => boolean;
+};
 
 /** Runtime codecs supplementing the portable gzip/deflate response decoders. */
-export type HttpContentDecoders = ReadonlyMap<string, () => ReadableWritablePair<Uint8Array, Uint8Array>>;
+export type HttpContentDecoders = ReadonlyMap<string, () => HttpContentDecoder>;
 
 /**
  * Request header block in wire order. A name may repeat, because a repeated
@@ -47,8 +49,6 @@ export type HttpContentDecoders = ReadonlyMap<string, () => ReadableWritablePair
  * https://www.rfc-editor.org/rfc/rfc9110.html#section-5.3
  */
 export type HttpHeaderLines = readonly (readonly [name: string, value: string])[];
-
-export type SocketHttpResponse = Response & { readonly headerLines: HttpHeaderLines };
 
 /**
  * HTTP/1.1 request shape, transport-agnostic. The caller has already
@@ -77,7 +77,9 @@ export interface HttpRequest {
  * Wire-faithful parse of an HTTP/1.1 response head + framed body. This is
  * the raw shape returned by `parseHttpResponse`. The Web `Response`
  * constructor refuses status codes outside 200..599 and refuses a non-null
- * body for 204, 205, or 304. Use `toWebResponse` for the standard bridge.
+ * body for 204/304 — both legal on the wire — so the parser hands back
+ * this struct and lets the caller decide how to bridge to a Response (or
+ * not). Use `toWebResponse` for the standard bridge.
  */
 export interface RawHttpResponse {
   /** 3-digit HTTP status code, exactly as parsed from the status-line. */

@@ -41,13 +41,12 @@ export interface ParsedRerankRequest {
 
 export { DEFAULT_RERANK_PATHS } from './default-paths.ts';
 export {
-  RerankRequestValidationError,
+  decodeRerankResponse,
   parseRerankRequest,
   parseRerankResponse,
   parseRerankUsage,
   rerankRequestIncompatibility,
-  renderCrossDialectRerankResponse,
-  renderRerankResponse,
   RerankResponseValidationError,
+  renderRerankResponse,
   serializeRerankRequest,
 } from './translate.ts';

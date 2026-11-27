@@ -1,8 +1,8 @@
 import type { Logger } from '@guiiai/logg';
 
-import type { Pipeline } from './compose.ts';
+import type { Entry } from './compose.ts';
 import { parseKeys, parseThrough } from './declarations.ts';
-import type { FactKey, FactShape, Handoff, KeyList, Keys, ParsedThrough, Return, Through } from './declarations.ts';
+import type { FactKey, FactShape, Handoff, KeyList, Keys, ParsedThrough, Return, Side, Through, Unmarked } from './declarations.ts';
 import type { Deferred, Facts, Handle, ManagedStream, Read, Result } from './values.ts';
 
 type Next<Down, Up> = <Actual extends Down>(facts: Actual) => Promise<Up>;
@@ -15,15 +15,15 @@ interface WorkerScope<S> {
 interface CommonScope<S> extends WorkerScope<S> {
   readonly signal: AbortSignal;
   readonly abort: (promise: Promise<unknown>) => void;
-  readonly run: <I, O>(pipeline: Pipeline<I, O, S>, facts: NoInfer<I>) => Promise<O>;
+  readonly run: <I, O>(entry: Entry<I, O, S>, facts: NoInfer<I>) => Promise<O>;
   readonly read: Read;
-  readonly discard: (handle: Handle) => void;
+  readonly discard: (value: Handle | Facts) => void;
   readonly detach: (worker: (scope: WorkerScope<S>) => Promise<unknown>) => void;
 }
 
 interface ProducerMethods<Self> {
-  readonly createStream: <T, E>(factory: (scope: Self) => AsyncGenerator<Result<T, E>, void, unknown>) => ManagedStream<T, E>;
-  readonly wrapStream: <T, E, U, F>(
+  readonly createStream: <T, E = never>(factory: (scope: Self) => AsyncGenerator<Result<T, E>, void, unknown>) => ManagedStream<T, E>;
+  readonly wrapStream: <T, E, U, F = never>(
     inner: ManagedStream<T, E>,
     factory: (inner: ManagedStream<T, E>, scope: Self) => AsyncGenerator<Result<U, F>, void, unknown>,
   ) => ManagedStream<U, F>;
@@ -41,38 +41,76 @@ interface IntoScope<Calls, S> extends CommonScope<S>, ProducerMethods<IntoScope<
   readonly into: Calls;
 }
 
-type IntoDeclarations<K extends string> = Readonly<Record<string, Through<K>>>;
-type IntoCalls<Space, D extends IntoDeclarations<string>> = {
-  readonly [K in keyof D]: Next<Handoff<Space, D[K]['request']>, FactShape<Space, D[K]['response']['needs'][number]>>;
+type IntoDeclarations<Rq extends string = string, Rs extends string = string> = Readonly<Record<string, Through<Rq, Rs>>>;
+type IntoCalls<Rq, Rs, D extends IntoDeclarations> = {
+  readonly [K in keyof D]: Next<Handoff<Rq, D[K]['request']>, FactShape<Rs, D[K]['response']['needs'][number]>>;
 };
 
-type ReturnFacts<Space, R> = R extends Return ? FactShape<Space, R['provides'][number]> : never;
-type ThroughAnswers<Space, D extends Through> = FactShape<Space, D['response']['needs'][number]>;
+type ReturnKeys<R> = R extends Return ? R['provides'][number] : never;
+type ReturnFacts<Rs, R> = R extends Return ? FactShape<Rs, ReturnKeys<R>> : never;
 type RequestNeeds<K extends string> = { readonly needs: KeyList<K> };
 
-declare const stageServices: unique symbol;
+type Values<Space, K> = Pick<Required<Space>, Unmarked<K> & keyof Space>;
+type RequiredProvides<D extends Return> = Exclude<D['provides'][number], `${string}?`>;
+type MissingProvide<D, K> = D extends Return ? Exclude<K, RequiredProvides<D>> : never;
+type MissingConsume<D, K> = D extends Side ? Exclude<K, D['consumes'][number]> : never;
 
-export interface Stage<in S> {
-  readonly name: string;
-  readonly [stageServices]: (services: S) => void;
+type Replaced<D extends Side, R> =
+  | Exclude<RequiredProvides<D>, MissingProvide<D | R, RequiredProvides<D>>>
+  | Exclude<D['consumes'][number], MissingConsume<D, D['consumes'][number]> | Unmarked<ReturnKeys<R>>>;
+
+export interface IntoUses {
+  readonly requestConsumes: string;
+  readonly requestProvides: string;
+  readonly needs: unknown;
+  readonly replaces: string;
 }
 
-interface DefineStage<Space, S> {
-  <const D extends Through<FactKey<Space>>, const R extends Return<FactKey<Space>> | undefined = undefined>(options: {
+export interface StageUses {
+  readonly requestNeeds: unknown;
+  readonly requestProvides: unknown;
+  readonly requestConsumes: string;
+  readonly responseNeeds: unknown;
+  readonly responseProvides: unknown;
+  readonly responseReplaces: string;
+  readonly into: Readonly<Record<string, IntoUses>>;
+}
+
+type Uses<Rq, Rs, N, D extends Through, R, I = Record<never, never>> = {
+  readonly requestNeeds: Values<Rq, N | D['request']['needs'][number]>;
+  readonly requestProvides: Values<Rq, D['request']['provides'][number]>;
+  readonly requestConsumes: D['request']['consumes'][number];
+  readonly responseNeeds: Values<Rs, D['response']['needs'][number]>;
+  readonly responseProvides: Values<Rs, D['response']['provides'][number] | ReturnKeys<R>>;
+  readonly responseReplaces: Replaced<D['response'], R>;
+  readonly into: I;
+};
+
+type NoContinuation = Through<never, never>;
+
+declare const stageType: unique symbol;
+
+export interface Stage<in S, out Used extends StageUses = StageUses> {
+  readonly name: string;
+  readonly [stageType]: { readonly services: (services: S) => void; readonly used: Used };
+}
+
+interface DefineStage<Rq, Rs, S> {
+  <const D extends Through<FactKey<Rq>, FactKey<Rs>>, const R extends Return<FactKey<Rs>> | undefined = undefined>(options: {
     readonly name: string;
     readonly through: D;
     readonly request?: never;
     readonly into?: never;
     readonly return?: R;
     readonly execute: (
-      facts: FactShape<Space, D['request']['needs'][number]>,
-      scope: ThroughScope<Handoff<Space, D['request']>, ThroughAnswers<Space, D>, S>,
-    ) => Promise<Handoff<Space, D['response']> | ReturnFacts<Space, R>>;
-  }): Stage<S>;
+      facts: FactShape<Rq, D['request']['needs'][number]>,
+      scope: ThroughScope<Handoff<Rq, D['request']>, FactShape<Rs, D['response']['needs'][number]>, S>,
+    ) => Promise<Handoff<Rs, D['response']> | ReturnFacts<Rs, R>>;
+  }): Stage<S, Uses<Rq, Rs, never, D, R>>;
   <
-    const N extends RequestNeeds<FactKey<Space>>,
-    const D extends IntoDeclarations<FactKey<Space>>,
-    const R extends Return<FactKey<Space>> | undefined = undefined,
+    const N extends RequestNeeds<FactKey<Rq>>,
+    const D extends IntoDeclarations<FactKey<Rq>, FactKey<Rs>>,
+    const R extends Return<FactKey<Rs>> | undefined = undefined,
   >(options: {
     readonly name: string;
     readonly request: N;
@@ -80,18 +118,25 @@ interface DefineStage<Space, S> {
     readonly through?: never;
     readonly return?: R;
     readonly execute: (
-      facts: FactShape<Space, N['needs'][number]>,
-      scope: IntoScope<IntoCalls<Space, D>, S>,
-    ) => Promise<{ [K in keyof D]: Handoff<Space, D[K]['response']> }[keyof D] | ReturnFacts<Space, R>>;
-  }): Stage<S>;
-  <const N extends RequestNeeds<FactKey<Space>>, const R extends Return<FactKey<Space>>>(options: {
+      facts: FactShape<Rq, N['needs'][number]>,
+      scope: IntoScope<IntoCalls<Rq, Rs, D>, S>,
+    ) => Promise<{ [K in keyof D]: Handoff<Rs, D[K]['response']> }[keyof D] | ReturnFacts<Rs, R>>;
+  }): Stage<S, Uses<Rq, Rs, N['needs'][number], D[keyof D], R, {
+    readonly [K in keyof D]: {
+      readonly requestConsumes: D[K]['request']['consumes'][number];
+      readonly requestProvides: Unmarked<D[K]['request']['provides'][number]>;
+      readonly needs: FactShape<Rs, D[K]['response']['needs'][number]>;
+      readonly replaces: Replaced<D[keyof D]['response'], R>;
+    };
+  }>>;
+  <const N extends RequestNeeds<FactKey<Rq>>, const R extends Return<FactKey<Rs>>>(options: {
     readonly name: string;
     readonly request: N;
     readonly through?: never;
     readonly into?: never;
     readonly return: R;
-    readonly execute: (facts: FactShape<Space, N['needs'][number]>, scope: Scope<S>) => Promise<ReturnFacts<Space, R>>;
-  }): Stage<S>;
+    readonly execute: (facts: FactShape<Rq, N['needs'][number]>, scope: Scope<S>) => Promise<ReturnFacts<Rs, R>>;
+  }): Stage<S, Uses<Rq, Rs, N['needs'][number], NoContinuation, R>>;
 }
 
 export interface StageDefinition {
@@ -115,12 +160,12 @@ interface StageOptions {
   readonly name: string;
   readonly request?: RequestNeeds<string>;
   readonly through?: Through;
-  readonly into?: IntoDeclarations<string>;
+  readonly into?: IntoDeclarations;
   readonly return?: Return;
   readonly execute: StageDefinition['execute'];
 }
 
-export const defineStageFor = <Space, S>(): DefineStage<Space, S> => ((options: StageOptions) => {
+export const defineStageFor = <Rq, Rs, S>(): DefineStage<Rq, Rs, S> => ((options: StageOptions) => {
   const { name, execute } = options;
   const through = options.through && parseThrough(options.through, name);
   const into = options.into && new Map(Object.entries(options.into)
@@ -130,7 +175,7 @@ export const defineStageFor = <Space, S>(): DefineStage<Space, S> => ((options: 
     throw new TypeError(`Stage "${name}" has an invalid continuation or return declaration`);
   }
   const request = through?.request.needs ?? parseKeys(options.request!.needs, `${name} request needs`);
-  const stage = Object.freeze({ name }) as Stage<S>;
+  const stage = Object.freeze({ name }) as Stage<S, never>;
   definitions.set(stage, {
     name,
     execute,
@@ -140,7 +185,7 @@ export const defineStageFor = <Space, S>(): DefineStage<Space, S> => ((options: 
     ...(answer && { answer }),
   });
   return stage;
-}) as DefineStage<Space, S>;
+}) as DefineStage<Rq, Rs, S>;
 
 type TransformSide<I, O> = (facts: I) => O | Promise<O>;
 type TransformSides<Rq, Down, Up, Rs> = (

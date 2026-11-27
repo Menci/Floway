@@ -1,44 +1,47 @@
 import { Resource } from './custody.ts';
 import type { Custody } from './custody.ts';
-import type { Emit } from './events.ts';
 import { freeze } from './facts.ts';
-import type { ProducerExit } from './stream.ts';
 import type { Deferred } from './values.ts';
 
 export class DeferredResource extends Resource<Deferred<unknown>> {
-  readonly #value = Promise.withResolvers<unknown>();
+  #value: Promise<unknown> | undefined;
 
-  constructor(id: number, holder: Custody, readonly emit: Emit, readonly exit: ProducerExit) {
-    super('deferred', id, holder);
-    void this.#value.promise.catch(() => undefined);
-  }
-
-  start(work: Promise<unknown>): void {
-    void this.#produce(work).then(value => {
-      this.#value.resolve(value);
-      this.resolve();
-      this.emit({ type: 'deferred.settled', deferredId: this.id, value });
+  constructor(holder: Custody, work: Promise<unknown>, exit: (normal: boolean) => void, finish: () => void) {
+    super('deferred', holder);
+    this.#value = work.then(value => {
+      try {
+        freeze(value);
+        exit(true);
+        return value;
+      } catch (error) {
+        exit(false);
+        throw error;
+      }
     }, error => {
-      this.exit(false);
-      this.#value.reject(error);
-      this.reject(error);
-      this.emit({ type: 'deferred.settled', deferredId: this.id, error });
+      exit(false);
+      throw error;
+    }).finally(() => {
+      this.settle();
+      finish();
     });
+    // A producer can settle before the holder opens, transfers or discards it.
+    void this.#value.catch(() => undefined);
   }
 
   read(holder: Custody): Promise<unknown> {
     this.open(holder);
     this.release();
-    return this.#value.promise;
+    return this.#takeValue();
   }
 
-  async drain(): Promise<void> {
-    await this.done.catch(() => undefined);
+  protected async drain(): Promise<void> {
+    await this.#takeValue();
   }
 
-  async #produce(work: Promise<unknown>): Promise<unknown> {
-    const value = freeze(await work);
-    this.exit(true);
+  #takeValue(): Promise<unknown> {
+    const value = this.#value;
+    if (!value) throw new Error('The deferred value was already released');
+    this.#value = undefined;
     return value;
   }
 }

@@ -1,27 +1,29 @@
 import { resolveControlPlaneFetcher } from './proxy-resolution.ts';
 import { upstreamErrorMessage as errorMessage } from './shared.ts';
 import { fullUpstreamActionError } from '../../access-control/upstream-edit.ts';
-import { getProviderServices } from '../../data-plane/pipeline/services.ts';
 import { userFromContext } from '../../middleware/auth.ts';
 import type { CtxWithJson } from '../../middleware/zod-validator.ts';
 import { getRepo } from '../../repo/index.ts';
+import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { claudeCodeOAuthAuthorizeUrlBody, claudeCodeOAuthExchangeBody, claudeCodeOAuthRefreshBody, claudeCodeProbeBody, claudeCodeSetupTokenAuthorizeUrlBody, claudeCodeSetupTokenExchangeBody } from '../schemas.ts';
 import { saveUpstream } from '../shared/save-upstreams.ts';
-import type { Fetcher, UpstreamRecord } from '@floway-dev/provider';
+import type { Fetcher, UpstreamRecord } from '@floway-dev/upstream';
 import {
   type ClaudeCodeUpstreamConfig,
   type ClaudeCodeUpstreamState,
   ClaudeCodeOAuthSessionTerminatedError,
   buildClaudeCodeAuthorizeUrl,
+  ensureClaudeCodeAccessToken,
   fetchClaudeCodeUsageProbe,
   mergeClaudeCodeUsageProbe,
   persistClaudeCodeUsageProbe,
   importClaudeCodeFromCallback,
   importClaudeCodeFromCredentialsJson,
   importClaudeCodeFromSetupTokenCallback,
+  logInfo,
   readClaudeCodeUpstreamState,
-} from '@floway-dev/provider-claude-code';
+} from '@floway-dev/upstream-claude-code';
 
 // Claude Code OAuth + setup-token + probe endpoints under the unified
 // record-body contract. Create and edit share one endpoint each: the
@@ -85,7 +87,14 @@ export const claudeCodeOAuthExchange = async (c: CtxWithJson<typeof claudeCodeOA
       state: ingestion.state,
       updatedAt: new Date().toISOString(),
     };
-    await saveUpstream({ previous: dbRecord, next });
+    await saveUpstream({
+      previous: dbRecord,
+      next,
+      refreshContext: {
+        runtimeLocation: getRuntimeLocation(c.req.raw),
+        scheduler: backgroundSchedulerFromContext(c),
+      },
+    });
   }
 
   return c.json({ patch: { config: ingestion.config, state: ingestion.state } });
@@ -130,7 +139,14 @@ export const claudeCodeSetupTokenExchange = async (c: CtxWithJson<typeof claudeC
       state: ingestion.state,
       updatedAt: new Date().toISOString(),
     };
-    await saveUpstream({ previous: dbRecord, next });
+    await saveUpstream({
+      previous: dbRecord,
+      next,
+      refreshContext: {
+        runtimeLocation: getRuntimeLocation(c.req.raw),
+        scheduler: backgroundSchedulerFromContext(c),
+      },
+    });
   }
 
   return c.json({ patch: { config: ingestion.config, state: ingestion.state } });
@@ -174,7 +190,7 @@ export const claudeCodeOAuthRefresh = async (c: CtxWithJson<typeof claudeCodeOAu
     // CAS-write the rotated refresh_token alongside the fresh access
     // token, and flip the row to refresh_failed on a terminal OAuth
     // error. All this handler contributes is the HTTP framing.
-    await getProviderServices().claudeCode.ensureAccessToken({ upstreamId: record.id, fetcher, force: true });
+    await ensureClaudeCodeAccessToken({ upstreamId: record.id, repo: getRepo().upstreams, fetcher, force: true });
   } catch (err) {
     if (err instanceof ClaudeCodeOAuthSessionTerminatedError) {
       return c.json({ error: `Claude Code refresh failed: ${err.upstreamMessage}. Re-run OAuth exchange to recover.` }, 400);
@@ -214,8 +230,9 @@ export const claudeCodeProbe = async (c: CtxWithJson<typeof claudeCodeProbeBody>
   let accessToken: string;
   try {
     if (record.id !== '') {
-      const access = await getProviderServices().claudeCode.ensureAccessToken({
+      const access = await ensureClaudeCodeAccessToken({
         upstreamId: record.id,
+        repo: getRepo().upstreams,
         fetcher,
       });
       accessToken = access.entry.token;
@@ -228,7 +245,7 @@ export const claudeCodeProbe = async (c: CtxWithJson<typeof claudeCodeProbeBody>
       accessToken = account.accessToken.token;
     }
   } catch (err) {
-    console.info('Claude Code admin quota probe failed', { upstreamId: record.id, actor, error: errorMessage(err) });
+    logInfo('claude_code_admin_action', { upstream_id: record.id, action: 'quota_probe', actor, outcome: 'error', error: errorMessage(err) });
     if (err instanceof ClaudeCodeOAuthSessionTerminatedError) {
       return c.json({ error: `Claude Code refresh failed: ${err.upstreamMessage}` }, 503);
     }
@@ -239,14 +256,14 @@ export const claudeCodeProbe = async (c: CtxWithJson<typeof claudeCodeProbeBody>
   try {
     probe = await fetchClaudeCodeUsageProbe(accessToken, fetcher);
   } catch (err) {
-    console.info('Claude Code admin quota probe failed', { upstreamId: record.id, actor, error: errorMessage(err) });
+    logInfo('claude_code_admin_action', { upstream_id: record.id, action: 'quota_probe', actor, outcome: 'error', error: errorMessage(err) });
     return c.json({ error: errorMessage(err) }, 502);
   }
 
   const merged = mergeClaudeCodeUsageProbe(readClaudeCodeUpstreamState(record.state), probe);
-  if (record.id !== '') await persistClaudeCodeUsageProbe(record.id, probe, getProviderServices().providerRepo);
+  if (record.id !== '') await persistClaudeCodeUsageProbe(record.id, probe);
 
-  console.info('Claude Code admin quota probe completed', { upstreamId: record.id, actor });
+  logInfo('claude_code_admin_action', { upstream_id: record.id, action: 'quota_probe', actor, outcome: 'ok' });
   return c.json({
     fetched_at: probe.fetched_at,
     body: probe.body,

@@ -1,37 +1,37 @@
-import { defineStage } from './facts.ts';
-import { recordUsage } from '../shared/telemetry/usage.ts';
-import type { TelemetryModelIdentity } from '@floway-dev/provider';
+import type { GatewayRequestFacts, GatewayResponseFacts } from './facts.ts';
+import type { GatewayServices } from './services.ts';
+import { factSpace } from '@floway-dev/pipeline';
+
+const { defineStage } = factSpace<
+  Pick<GatewayRequestFacts, 'model' | 'upstream'>,
+  Pick<GatewayResponseFacts, 'usage'>,
+  Pick<GatewayServices, 'recordUsage'>
+>();
 
 export const storeUsage = defineStage({
   name: 'store-usage',
   through: {
-    request: { needs: ['request.auth.apiKeyId', 'provider.upstream', 'provider.model'], provides: [], consumes: [] },
-    response: { needs: ['response.usage'], provides: ['response.usage'], consumes: [] },
+    request: { needs: ['model', 'upstream'], provides: [], consumes: [] },
+    response: { needs: ['usage'], provides: ['usage'], consumes: [] },
   },
   async execute(facts, scope) {
-    const model = facts['provider.model'];
     const answer = await scope.next(facts);
-    const usage = scope.wrapDeferred(answer['response.usage'], async (inner, producer) => {
-      const observation = await producer.read(inner);
-      if (observation.kind === 'observed' && 'modelKey' in observation) {
-        const identity: TelemetryModelIdentity = {
+    const { model, upstream } = facts;
+    const usage = scope.wrapDeferred(answer.usage, async (source, producer) => {
+      const observed = await producer.read(source);
+      if (observed.kind === 'observed' && 'modelKey' in observed) {
+        const identity = {
           model: model.id,
-          upstream: facts['provider.upstream'].id,
-          modelKey: observation.modelKey,
+          upstream: upstream.id,
+          modelKey: observed.modelKey,
           pricing: model.pricing ?? null,
         };
-        for (const entry of observation.usage) {
-          producer.detach(async ({ log }) => {
-            try {
-              await recordUsage(facts['request.auth.apiKeyId'], identity, entry.quantities, entry.pricingFacts);
-            } catch (error) {
-              log.withError(error).error('Floway failed to record upstream usage');
-            }
-          });
+        for (const entry of observed.usage) {
+          producer.detach(async ({ services }) => await services.recordUsage(identity, entry));
         }
       }
-      return observation;
+      return observed;
     });
-    return { ...answer, 'response.usage': usage };
+    return { ...answer, usage };
   },
 });

@@ -3,11 +3,10 @@ import { createReplayableRequest, type ReplayableRequest } from './replayable-re
 import { isUpstreamTransportError } from './transport-error.ts';
 import { DIRECT_CONNECT_ID, DIRECT_FETCH_ID, entryMatchesColo, isDirectFallbackId } from '../repo/proxy-fallback-list.ts';
 import type { Repo } from '../repo/types.ts';
-import { isCausedBy, UpstreamTransportError, type HttpContentDecoders, type HttpRequest, type ProviderFetcher, type ProviderFetchResult } from '@floway-dev/http';
+import { HttpTransportError, isCausedBy, type FetchResponse, type HttpContentDecoders, type HttpRequest } from '@floway-dev/http';
 import type { SocketDial } from '@floway-dev/platform';
-import type { Fetcher, FetchInit, ProxyFallbackEntry } from '@floway-dev/provider';
-import { isAbortError } from '@floway-dev/provider';
 import { ProxyDialError, type ProxyConfig, type ProxyRequestTarget, type RunDirectConnectRequestOptions, type RunProxiedRequestOptions } from '@floway-dev/proxy';
+import type { Fetcher, FetchInit, ProxyFallbackEntry } from '@floway-dev/upstream';
 
 interface CreateFetcherInput {
   repo: Pick<Repo, 'proxyBackoffs'>;
@@ -28,7 +27,7 @@ interface CreateFetcherInput {
     target: ProxyRequestTarget,
     request: HttpRequest,
     options: RunProxiedRequestOptions,
-  ) => Promise<Response>;
+  ) => Promise<FetchResponse>;
   // Per-request indirection for the runtime-native fetch sentinel.
   runDirectFetch: Fetcher;
   // Runtime-agnostic raw TCP + userspace-TLS request runner.
@@ -36,7 +35,7 @@ interface CreateFetcherInput {
     target: ProxyRequestTarget,
     request: HttpRequest,
     options: RunDirectConnectRequestOptions,
-  ) => Promise<Response>;
+  ) => Promise<FetchResponse>;
   /**
    * Platform-injected byte-stream dial, threaded into runProxied. Each dialer
    * asks through `SocketDialOptions` for either a raw connection or one
@@ -48,16 +47,6 @@ interface CreateFetcherInput {
   socketDial: () => SocketDial;
   contentDecoders?: () => HttpContentDecoders;
 }
-
-type CreateProviderFetcherInput = Omit<CreateFetcherInput, 'runDirectFetch'> & { runDirectFetch: ProviderFetcher };
-
-export const createFetcher = ({ runDirectFetch, ...input }: CreateFetcherInput): Fetcher => {
-  const fetch = createProviderFetcher({
-    ...input,
-    runDirectFetch: async (url, init) => ({ response: await runDirectFetch(url, init) }),
-  });
-  return async (url, init) => (await fetch(url, init)).response;
-};
 
 // Two-pass dial strategy. First pass walks the fallback list skipping any
 // entry whose (proxy, upstream) backoff row is still active, so a flaky
@@ -71,7 +60,7 @@ export const createFetcher = ({ runDirectFetch, ...input }: CreateFetcherInput):
 // Body buffering is deferred until a proxy or direct-connect candidate needs
 // it; the direct-fetch-only fast path passes `init` straight to runtime `fetch`,
 // which is how non-buffered shapes like FormData stay supported.
-export const createProviderFetcher = (input: CreateProviderFetcherInput): ProviderFetcher => {
+export const createFetcher = (input: CreateFetcherInput): Fetcher => {
   // An unset policy means direct egress, and direct egress defaults to raw TCP
   // rather than the runtime's `fetch`, because both runtimes' `fetch` abandon a
   // response whose body goes quiet for long enough. Cloudflare routes a Worker
@@ -122,13 +111,13 @@ export const createProviderFetcher = (input: CreateProviderFetcherInput): Provid
 };
 
 const runFallbacks = async (
-  input: CreateProviderFetcherInput,
+  input: CreateFetcherInput,
   list: readonly string[],
   url: string,
   request: ReplayableRequest,
   directFetchBeforeDialTransport: boolean,
   hasDirectFetch: boolean,
-): Promise<ProviderFetchResult> => {
+): Promise<FetchResponse> => {
   // A direct-fetch attempt before a dial transport can consume native
   // Blob/FormData bodies. Prepare the dial request first so those bodies are
   // buffered while replayable factories remain reusable by every attempt.
@@ -153,6 +142,7 @@ const runFallbacks = async (
   // every real failure.
   const triedThisCall = new Set<string>();
   for (const id of list) {
+    if (errors.length > 0 && request.signal?.aborted) break;
     if (skip.has(id)) continue;
     triedThisCall.add(id);
     const result = await tryOne(id, input, request, url, errors, hasDirectFetch);
@@ -160,24 +150,26 @@ const runFallbacks = async (
   }
 
   for (const id of list) {
+    if (errors.length > 0 && request.signal?.aborted) break;
     if (triedThisCall.has(id)) continue;
     const result = await tryOne(id, input, request, url, errors, hasDirectFetch);
     if (result) return result;
   }
 
   const failure = errors.length === 1 ? errors[0] : new AggregateError(errors, 'all proxies failed at the dial layer');
-  if (!(failure instanceof UpstreamTransportError) && isUpstreamTransportError(failure)) throw new UpstreamTransportError(failure);
-  throw failure;
+  if (failure instanceof HttpTransportError || !isUpstreamTransportError(failure)) throw failure;
+  throw new HttpTransportError(failure);
 };
 
 const tryOne = async (
   id: string,
-  input: CreateProviderFetcherInput,
+  input: CreateFetcherInput,
   request: ReplayableRequest,
   url: string,
   errors: unknown[],
   hasDirectFetch: boolean,
-): Promise<ProviderFetchResult | null> => {
+): Promise<FetchResponse | null> => {
+  request.signal?.throwIfAborted();
   const { upstreamId } = input;
   let directSocketDial: SocketDial | undefined;
   try {
@@ -192,12 +184,11 @@ const tryOne = async (
       const socketDial = input.socketDial();
       directSocketDial = socketDial;
       const options = { socketDial, signal: request.signal, contentDecoders: input.contentDecoders?.() };
-      const response = await input.runDirectConnect(
+      return await input.runDirectConnect(
         prepared.target,
         prepared.request,
         options,
       );
-      return { response };
     }
     const config = input.proxyById.get(id);
     if (!config) {
@@ -239,16 +230,16 @@ const tryOne = async (
         console.warn(`failed to clear proxy backoff for ${id}/${upstreamId}:`, recordErr);
       }
     }
-    return { response };
+    return response;
   } catch (err) {
     // Caller-driven cancellation must propagate up immediately. Without
     // this, a client disconnect would let the dial chain continue burning
     // the deadline budget against every other entry in the list.
-    if (isCausedBy(err, request.signal?.reason) || isAbortError(err)) {
+    if (isCausedBy(err, request.signal?.reason)) {
       throw err;
     }
     if (id === DIRECT_FETCH_ID) {
-      if (!(err instanceof UpstreamTransportError)) throw err;
+      if (!(err instanceof HttpTransportError)) throw err;
       errors.push(err);
       return null;
     }
@@ -256,7 +247,7 @@ const tryOne = async (
       if (err instanceof ProxyDialError) {
         // The Cloudflare socket adapter tags only a rejected socket.opened.
         // Fetch owns the outcome here, including an HTTP error or rejection.
-        if (!hasDirectFetch && err.stage === 'tcp-connect' && directSocketDial?.shouldConnectErrorFallbackToFetch?.(err.cause)) {
+        if (!hasDirectFetch && !request.signal?.aborted && err.stage === 'tcp-connect' && directSocketDial?.shouldConnectErrorFallbackToFetch?.(err.cause)) {
           const init = request.fetchInit();
           return await input.runDirectFetch(url, init);
         }

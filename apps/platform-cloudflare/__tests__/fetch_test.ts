@@ -1,7 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { cloudflareFetch, cloudflareProviderFetch } from '../src/fetch.ts';
-import { sendHttpRequest, UpstreamTransportError } from '@floway-dev/http';
+import { cloudflareFetch } from '../src/fetch.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -64,19 +63,34 @@ test('returns an early response when the upstream stops consuming the upload', a
   await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith(stopped));
 });
 
-test.each(['disconnect', 'unmarked', 'type error'] as const)('checks the exact workerd disconnect shape for %s', async kind => {
-  const failure = kind === 'type error' ? new TypeError('Network connection lost.') : new Error('Network connection lost.');
-  if (kind !== 'unmarked') Object.assign(failure, { retryable: true });
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({
-    pull(controller) { controller.error(failure); },
-  }))));
-  const result = await sendHttpRequest(cloudflareProviderFetch, { url: 'https://example.com', method: 'GET', headers: [], body: null }, new AbortController().signal);
-  if (!result.ok || result.value.body === null) throw new Error('Expected HTTP response bytes');
-  const pending = result.value.body.next();
-  if (kind === 'disconnect') {
-    await expect(pending).resolves.toMatchObject({ done: false, value: { ok: false, error: { kind: 'transport', cause: expect.any(UpstreamTransportError) } } });
-    await expect(result.value.body.next()).resolves.toMatchObject({ done: true });
-  } else {
-    await expect(pending).rejects.toBe(failure);
-  }
+test('tags the Workers network failure and preserves an upload-origin error with the same shape', async () => {
+  const native = Object.assign(new Error('Network connection lost.'), { retryable: true });
+  vi.stubGlobal('fetch', vi.fn(async () => { throw native; }));
+  await expect(cloudflareFetch('https://example.com', {})).rejects.toMatchObject({ name: 'HttpTransportError', cause: native });
+
+  const bug = Object.assign(new Error('Network connection lost.'), { retryable: true });
+  const body = new ReadableStream<Uint8Array>({ start(controller) { controller.error(bug); } });
+  vi.stubGlobal('fetch', vi.fn(async (_url, init: RequestInit) => {
+    await (init.body as ReadableStream<Uint8Array>).getReader().read();
+    throw new Error('unreachable');
+  }));
+  await expect(cloudflareFetch('https://example.com', { method: 'POST', body })).rejects.toBe(bug);
+});
+
+test('reports tagged body loss through the original Response after a later abort', async () => {
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  const nativeResponse = new Response(new ReadableStream({ start(controller) { source = controller; } }));
+  vi.stubGlobal('fetch', vi.fn(async () => nativeResponse));
+  const caller = new AbortController();
+  const response = await cloudflareFetch('https://example.com', { signal: caller.signal });
+  expect(response).toBe(nativeResponse);
+  const reader = response.body!.getReader();
+  const failure = Object.assign(new Error('Network connection lost.'), { retryable: true });
+  source.error(failure);
+  await expect(reader.closed).rejects.toBe(failure);
+  const reason = new Error('late cancellation');
+  caller.abort(reason);
+  await expect(reader.read()).rejects.toBe(failure);
+  expect(response.classifyBodyFailure?.(failure)).toEqual({ kind: 'transport', cause: failure });
+  expect(response.classifyBodyFailure?.(reason)).toBeUndefined();
 });

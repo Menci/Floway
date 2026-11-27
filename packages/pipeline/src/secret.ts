@@ -1,41 +1,36 @@
-import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-
-const inspect = Symbol.for('nodejs.util.inspect.custom');
 declare const secretType: unique symbol;
-const values = new WeakMap<Secret<string>, string>();
+const values = new WeakMap<object, unknown>();
+const redacted = '[secret]';
+const inspect = Symbol.for('nodejs.util.inspect.custom');
 
-export class Secret<out T extends string> {
-  declare readonly [secretType]: T;
-
-  private constructor(value: T) {
-    values.set(this, value);
-  }
-
-  static from<T extends string>(value: T): Secret<T> {
-    return new Secret(value);
-  }
-
-  map<U extends string>(project: (value: T) => U): Secret<U> {
-    return Secret.from(project(revealSecret(this)));
-  }
-
-  describe() {
-    const value = revealSecret(this);
-    const { length } = value;
-    return Object.freeze({
-      length,
-      redacted: '*'.repeat(Math.min(length, 64)),
-      hash: `0x${bytesToHex(sha256(utf8ToBytes(value))).slice(0, 16)}`,
-    });
-  }
-
-  toJSON() { return this.describe(); }
-  [inspect]() { return this.describe(); }
+export interface Secret<out T> {
+  readonly [secretType]: T;
+  map<U>(project: (value: T) => U): Secret<U>;
 }
 
-export const revealSecret = <T extends string>(secret: Secret<T>): T => {
-  const value = values.get(secret);
-  if (value === undefined) throw new TypeError('Expected a pipeline secret');
-  return value as T;
+class MarkedSecret<T> implements Secret<T> {
+  declare readonly [secretType]: T;
+
+  constructor(value: T) {
+    values.set(this, value);
+    Object.freeze(this);
+  }
+
+  map<U>(project: (value: T) => U): Secret<U> {
+    return secret(project(revealSecret(this)));
+  }
+
+  toJSON(): string { return redacted; }
+  toString(): string { return redacted; }
+  [Symbol.toPrimitive](): string { return redacted; }
+  [inspect](): string { return redacted; }
+}
+
+export const secret = <T>(value: T): Secret<T> => new MarkedSecret(value);
+
+export const revealSecret = <T>(value: Secret<T>): T => {
+  if (!values.has(value)) throw new TypeError('Expected a pipeline secret');
+  return values.get(value) as T;
 };
+
+export const secretValue = (object: object): unknown => values.get(object);

@@ -1,3 +1,4 @@
+import { secretValue } from './secret.ts';
 import type { Facts } from './values.ts';
 
 const frozen = new WeakSet<object>();
@@ -6,9 +7,11 @@ export const isObject = (value: unknown): value is object =>
   (typeof value === 'object' && value !== null) || typeof value === 'function';
 
 export const objectChildren = function* (object: object): Generator<object> {
+  const marked = secretValue(object);
+  if (isObject(marked)) yield marked;
   for (const key of Reflect.ownKeys(object)) {
-    const descriptor = Object.getOwnPropertyDescriptor(object, key)!;
-    if ('value' in descriptor && isObject(descriptor.value)) yield descriptor.value;
+    const descriptor = Object.getOwnPropertyDescriptor(object, key);
+    if (descriptor && 'value' in descriptor && isObject(descriptor.value)) yield descriptor.value;
   }
   if (object instanceof Map) {
     for (const [key, value] of object as Map<unknown, unknown>) {
@@ -22,15 +25,15 @@ export const objectChildren = function* (object: object): Generator<object> {
   }
 };
 
-const isNonemptyTypedArray = (object: object): boolean =>
+export const isNonemptyTypedArray = (object: object): boolean =>
   ArrayBuffer.isView(object) && !(object instanceof DataView) && object.byteLength > 0;
 
 export const freeze = <T>(value: T): T => {
   if (!isObject(value) || frozen.has(value)) return value;
+
   const seen = new Set<object>();
   const pending: object[] = [value];
-  while (pending.length > 0) {
-    const current = pending.pop()!;
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
     if (seen.has(current) || frozen.has(current)) continue;
     seen.add(current);
     if (isNonemptyTypedArray(current)) continue;

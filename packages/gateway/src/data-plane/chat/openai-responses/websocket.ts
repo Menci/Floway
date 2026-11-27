@@ -1,28 +1,26 @@
 import type { Context } from 'hono';
 
-import { openAIResponsesStreamFailure } from './collect.ts';
-import { OpenAIResponsesInterruption } from './interruption.ts';
 import { createOpenAIResponsesWsSession } from './items/store.ts';
-import { openAIResponsesWebSocketPayload, parseOpenAIResponsesJson } from './parse.ts';
+import { openaiResponsesWebSocketEntry } from './pipeline/ingress.ts';
+import { OpenAIResponsesInterruption } from './pipeline/interruption.ts';
 import { OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE } from './response-headers.ts';
 import { createOpenAIResponsesResponseId } from './response-id.ts';
-import { openAIResponsesFailureEvents } from './stream-error.ts';
+import { openDumpAccumulator, type DumpAccumulator } from '../../../dump/accumulator.ts';
+import { recordSelectedDumpMetadata } from '../../../dump/selected-usage.ts';
 import { apiKeyFromContext, authenticateApiKey, userFromContext, type AuthedContext } from '../../../middleware/auth.ts';
 import { backgroundSchedulerFromContext } from '../../../runtime/background.ts';
 import { getRuntimeLocation } from '../../../runtime/runtime-info.ts';
-import { openRequestArchive } from '../../pipeline/archive.ts';
 import type { UsageObservation } from '../../pipeline/compute-usage.ts';
-import type { GatewayPipelineFacts, ResponseOutcome } from '../../pipeline/facts.ts';
-import { httpRequestFact } from '../../pipeline/http.ts';
+import type { SelectedCandidate } from '../../pipeline/facts.ts';
 import { createGatewayServices } from '../../pipeline/services.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../shared/sse.ts';
-import { openAIResponsesWebSocketIngress } from '../pipeline.ts';
+import { openAIResponsesFailureEvents } from '../pipeline/stream-error.ts';
 import { getHeader } from '@floway-dev/http';
 import { run, type Result } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import { isJsonObject } from '@floway-dev/protocols/common';
-import { isOpenAIResponsesTerminalEvent, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { internalDebugErrorFields, toInternalDebugError, type ProtocolStreamError } from '@floway-dev/provider';
+import { eventFrame, isJsonObject } from '@floway-dev/protocols/common';
+import { isOpenAIResponsesTerminalEvent, OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE, openaiResponsesResultToEvents, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
+import { internalDebugErrorFields, toInternalDebugError, type ProtocolStreamError } from '@floway-dev/upstream';
 
 interface WorkerWebSocket extends WebSocket {
   accept(): void;
@@ -73,11 +71,20 @@ declare const WebSocketPair: {
   };
 };
 
-interface Turn {
-  responseId: string;
-  controller: AbortController;
+interface InterruptMessage {
+  readonly event_id?: unknown;
+  readonly response_id?: unknown;
+  readonly mode?: unknown;
+}
+
+interface ActiveOpenAIResponsesWebSocketTurn {
+  readonly responseId: string;
+  readonly abortController: AbortController;
+  created: boolean;
+  interrupted: boolean;
   terminal: boolean;
-  interrupt?(eventId: string | undefined): void;
+  interruptWaitWarning?: ReturnType<typeof setTimeout> | undefined;
+  requestInterrupt?: ((eventId: string | undefined) => void) | undefined;
 }
 
 export const openaiResponsesWebSocket = async (c: AuthedContext): Promise<Response> => {
@@ -104,226 +111,278 @@ export const openaiResponsesWebSocket = async (c: AuthedContext): Promise<Respon
 };
 
 const createOpenAIResponsesWebSocketEvents = (c: AuthedContext): OpenAIResponsesWebSocketHandlers => {
-  const credential = apiKeyFromContext(c).key;
+  // The upgrade authenticates the connection, but every response.create is a
+  // separate data-plane request. Codex deliberately reuses one socket across
+  // turns, so retain the presented credential and resolve it again before each
+  // turn rather than freezing key/user policy at upgrade time.
+  const authenticatedRawKey = apiKeyFromContext(c).key;
   const session = createOpenAIResponsesWsSession();
-  const terminalIds = new Set<string>();
-  const pendingWork = new Set<Promise<unknown>>();
-  const sessionClosed = Promise.withResolvers<void>();
   let closed = false;
-  let active: Turn | undefined;
+  let activeAbortController: AbortController | undefined;
+  let activeTurn: ActiveOpenAIResponsesWebSocketTurn | undefined;
+  const terminalResponseIds = new Set<string>();
   let queue = Promise.resolve();
 
-  const waitUntil: BackgroundScheduler = promise => {
+  // A Workers message callback cannot extend the completed upgrade fetch.
+  // Register one lifetime promise while the upgrade can still call waitUntil.
+  // Track the queue itself so close cannot finish the lifetime before the last
+  // turn has handed off its dump and runtime drain tasks.
+  const pendingWork = new Set<Promise<unknown>>();
+  let sessionClosedResolve: (() => void) | undefined;
+  const sessionClosed = new Promise<void>(resolve => { sessionClosedResolve = resolve; });
+  const sessionScheduler: BackgroundScheduler = promise => {
     const tracked: Promise<unknown> = Promise.resolve(promise)
-      .catch(error => console.error('Floway Responses WebSocket background task failed', error))
+      .catch(err => console.error('[ws-background]', err))
       .finally(() => { pendingWork.delete(tracked); });
     pendingWork.add(tracked);
   };
-  // Cloudflare accepts waitUntil during the upgrade fetch. Track message and
-  // archive work through one upgrade-lifetime promise, including late tasks.
   backgroundSchedulerFromContext(c)((async () => {
-    await sessionClosed.promise;
-    while (pendingWork.size > 0) await Promise.allSettled([...pendingWork]);
+    await sessionClosed;
+    while (pendingWork.size > 0) {
+      await Promise.allSettled([...pendingWork]);
+    }
   })());
 
-  const close = (): void => {
+  const closeActiveRequest = (): void => {
     closed = true;
-    active?.controller.abort(new Error('Responses WebSocket disconnected'));
-    sessionClosed.resolve();
+    activeAbortController?.abort();
+    sessionClosedResolve?.();
   };
+
   return {
-    onClose: close,
-    onError: close,
-    onMessage: ({ data }, socket) => {
-      const bytes = typeof data === 'string' ? UTF8_ENCODER.encode(data)
-        : data instanceof ArrayBuffer ? new Uint8Array(data)
-          : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
-      const parsed = parseOpenAIResponsesJson(bytes);
-      const message = 'value' in parsed && isJsonObject(parsed.value) ? parsed.value : undefined;
-      const eventId = typeof message?.event_id === 'string' ? message.event_id : undefined;
-      if (message?.type === 'response.interrupt') {
-        waitUntil((async () => {
-          if (!await authenticateApiKey(c, credential)) {
-            sendJson(socket, websocketError(401, { type: 'authentication_error', code: 'invalid_api_key', message: 'Invalid API key.' }), eventId);
-            return;
-          }
-          const id = message.response_id;
-          if (typeof id !== 'string' || id.length === 0 || message.mode !== 'discard_partial_items') {
-            sendJson(socket, websocketError(400, { message: "response.interrupt requires response_id and mode='discard_partial_items'." }), eventId);
-          } else if (terminalIds.has(id) || (active?.responseId === id && active.terminal)) {
-            return;
-          } else if (active?.responseId === id && active.interrupt !== undefined) {
-            active.interrupt(eventId);
-          } else {
-            sendJson(socket, websocketError(400, { code: 'response_not_found', message: 'The response to interrupt is not active on this connection.' }), eventId);
-          }
-        })());
+    onClose: closeActiveRequest,
+    onError: closeActiveRequest,
+    onMessage: (event, socket) => {
+      const control = parseControlMessage(event.data);
+      if (control !== undefined) {
+        const handled = handleInterruptMessage(control, socket, activeTurn, terminalResponseIds, c, authenticatedRawKey);
+        sessionScheduler(handled);
         return;
       }
-
-      queue = queue.then(async () => {
-        if (closed) return;
-        const turn: Turn = { responseId: createOpenAIResponsesResponseId(), controller: new AbortController(), terminal: false };
-        active = turn;
-        try {
-          await handleWebSocketTurn({ c, socket, session, credential, bytes, message, eventId, turn, waitUntil, isClosed: () => closed });
-        } finally {
-          if (turn.terminal) terminalIds.add(turn.responseId);
-          active = undefined;
-        }
-      }).catch(error => {
-        if (!closed) sendJson(socket, websocketError(500, serverErrorEnvelope(error)), eventId);
-      });
-      waitUntil(queue);
+      queue = queue
+        .then(async () => {
+          if (closed) return;
+          const abortController = new AbortController();
+          const turn: ActiveOpenAIResponsesWebSocketTurn = {
+            responseId: createOpenAIResponsesResponseId(),
+            abortController,
+            created: false,
+            interrupted: false,
+            terminal: false,
+          };
+          activeAbortController = abortController;
+          activeTurn = turn;
+          try {
+            await handleClientMessage(c, socket, session, event.data, authenticatedRawKey, turn, () => closed, sessionScheduler);
+          } finally {
+            abortController.abort();
+            if (activeAbortController === abortController) activeAbortController = undefined;
+            if (activeTurn === turn) activeTurn = undefined;
+            if (turn.terminal) terminalResponseIds.add(turn.responseId);
+          }
+        })
+        // WS-specific top-level: Hono's onError never runs for callbacks fired off
+        // an open socket, so we serialize the error inline as the spec's
+        // WebSocket error envelope. (HTTP entries let onError handle the same case.)
+        .catch(error => {
+          if (!closed) sendError(socket, 500, serverErrorEnvelope(error));
+        });
+      sessionScheduler(queue);
     },
   };
 };
 
-interface TurnOptions {
-  c: AuthedContext;
-  socket: OpenAIResponsesWebSocketSocket;
-  session: ReturnType<typeof createOpenAIResponsesWsSession>;
-  credential: string;
-  bytes: Uint8Array | null;
-  message: Record<string, unknown> | undefined;
-  eventId: string | undefined;
-  turn: Turn;
-  waitUntil: BackgroundScheduler;
-  isClosed(): boolean;
-}
-
-const handleWebSocketTurn = async ({ c, socket, session, credential, bytes, message, eventId, turn, waitUntil, isClosed }: TurnOptions): Promise<void> => {
-  if (!await authenticateApiKey(c, credential)) {
-    sendJson(socket, websocketError(401, { type: 'authentication_error', code: 'invalid_api_key', message: 'Invalid API key.' }));
-    return;
-  }
-  if (bytes === null) {
-    sendJson(socket, websocketError(400, { message: 'Unsupported WebSocket message data.' }), eventId);
-    return;
-  }
-
-  const startedAt = Date.now();
-  const apiKey = apiKeyFromContext(c);
-  const user = userFromContext(c);
-  const runtimeLocation = getRuntimeLocation(c.req.raw);
-  const request = message === undefined ? undefined : openAIResponsesWebSocketPayload(message);
-  const previous = request?.previous_response_id;
-  // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L127
-  const evict = (): void => {
-    if (typeof previous === 'string') session.evictSnapshot(apiKey.id, previous);
-  };
-  const entry = { ...await httpRequestFact(c.req.raw), body: bytes };
-  const archive = apiKey.dumpRetentionSeconds === null
-    ? undefined
-    : openRequestArchive(apiKey.id, { ...entry, method: 'WS' }, startedAt, waitUntil);
-  let candidate: GatewayPipelineFacts['response.candidate'] | undefined;
-  let requestedModel: string | undefined;
-  let verdict: ResponseOutcome | undefined;
-  let usage: Promise<UsageObservation | undefined> = Promise.resolve(undefined);
-  let performance: Promise<{ ttftMs: number | null } | undefined> = Promise.resolve(undefined);
-  let responseBytes = 0;
-  let status = 200;
-  let failure: unknown;
-  const stop = (): void => {
-    status = 499;
-    failure = new Error('Responses WebSocket stopped reading the turn');
-    turn.controller.abort(failure);
-  };
-  const send = (payload: unknown, id = eventId): boolean => {
-    const sent = sendJson(socket, payload, id);
-    if (sent === undefined) return false;
-    responseBytes += sent;
-    return true;
-  };
-
-  let interruptWarning: ReturnType<typeof setTimeout> | undefined;
+const parseControlMessage = (data: unknown): InterruptMessage | undefined => {
   try {
-    const services = await createGatewayServices(runtimeLocation, apiKey);
-    const running = run(openAIResponsesWebSocketIngress, {
-      'request.http': entry,
-      'request.auth.apiKeyId': apiKey.id,
-      'request.auth.userId': user.id,
-      'request.auth.isAdmin': user.isAdmin,
-      'request.auth.upstreamIds': apiKey.upstreamIds,
-      'request.auth.randomizeUpstreams': apiKey.randomizeUpstreams,
-      'request.ws.responseId': turn.responseId,
-      'serve.startedAt': startedAt,
-      'serve.runtimeLocation': runtimeLocation,
-    }, {
-      services: { ...services, openaiResponsesStore: (at, store) => session.createStore(apiKey, at, store) },
-      signal: turn.controller.signal,
-      waitUntil: archive?.waitUntil ?? waitUntil,
-      ...(archive === undefined ? {} : { events: archive.events }),
-    });
-    archive?.finish(running.done);
-    const answer = await running.result;
-    candidate = answer['response.candidate'];
-    requestedModel = answer['response.requestedModel'];
-    const observed = answer['response.usage'];
-    if (observed) {
-      usage = running.read(observed);
-      void usage.catch(() => undefined);
-    }
-    const measured = answer['response.performance'];
-    if (measured) {
-      performance = running.read(measured);
-      void performance.catch(() => undefined);
-    }
+    const message: unknown = JSON.parse(new TextDecoder().decode(wsDataToBytes(data)));
+    return isJsonObject(message) && message.type === 'response.interrupt' ? message : undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof WebSocketClientMessageError) return undefined;
+    throw error;
+  }
+};
 
-    const http = answer['response.http'];
-    const body = http?.body;
-    if (body && !(body instanceof Uint8Array)) running.discard(body);
-    const outcome = answer['response.openaiResponses'];
-    if (outcome.kind === 'error') {
-      verdict = outcome.source;
-      turn.controller.abort();
-      await running.done;
-      status = http?.status ?? (outcome.source === 'local' ? 499 : 502);
-      if (status >= 400) evict();
-      const retryAfter = http && getHeader(http.headers, 'retry-after');
-      if (!isClosed()) send(websocketError(status, outcome.error, typeof retryAfter === 'string' ? retryAfter : undefined));
+// Codex sends this control frame only after `response.created`, targeting the
+// observed response ID and requesting `discard_partial_items`.
+// https://github.com/openai/codex/blob/12de0e395d3313bc564190d983cb4f5acf0be713/codex-rs/codex-api/src/endpoint/responses_websocket.rs#L688-L704
+const handleInterruptMessage = async (
+  message: InterruptMessage,
+  socket: OpenAIResponsesWebSocketSocket,
+  activeTurn: ActiveOpenAIResponsesWebSocketTurn | undefined,
+  terminalResponseIds: ReadonlySet<string>,
+  c: AuthedContext,
+  authenticatedRawKey: string,
+): Promise<void> => {
+  const eventId = typeof message.event_id === 'string' ? message.event_id : undefined;
+  if (!(await authenticateApiKey(c, authenticatedRawKey))) {
+    sendError(socket, 401, {
+      type: 'authentication_error',
+      code: 'invalid_api_key',
+      message: 'Invalid API key.',
+    }, eventId);
+    return;
+  }
+  if (typeof message.response_id !== 'string' || message.response_id.length === 0 || message.mode !== 'discard_partial_items') {
+    sendError(socket, 400, {
+      type: 'invalid_request_error',
+      code: 'invalid_request_error',
+      message: "response.interrupt requires response_id and mode='discard_partial_items'.",
+    }, eventId);
+    return;
+  }
+  if (terminalResponseIds.has(message.response_id)) return;
+  if (activeTurn?.responseId === message.response_id && (activeTurn.interrupted || activeTurn.terminal)) return;
+  if (activeTurn === undefined || activeTurn.responseId !== message.response_id || !activeTurn.created || activeTurn.requestInterrupt === undefined) {
+    sendError(socket, 400, {
+      type: 'invalid_request_error',
+      code: 'response_not_found',
+      message: 'The response to interrupt is not active on this connection.',
+    }, eventId);
+    return;
+  }
+  activeTurn.requestInterrupt(eventId);
+};
+
+const handleClientMessage = async (
+  c: AuthedContext,
+  socket: OpenAIResponsesWebSocketSocket,
+  session: ReturnType<typeof createOpenAIResponsesWsSession>,
+  data: unknown,
+  authenticatedRawKey: string,
+  turn: ActiveOpenAIResponsesWebSocketTurn,
+  isClosed: () => boolean,
+  sessionScheduler: BackgroundScheduler,
+): Promise<void> => {
+  const controller = turn.abortController;
+  const signal = controller.signal;
+  let eventId: string | undefined;
+  let dump: DumpAccumulator | null = null;
+  let evict = (): void => {};
+  let status = 500;
+  let candidate: SelectedCandidate | undefined;
+  let usage: Promise<UsageObservation> | undefined;
+  const fail = (failureStatus: number, error: Record<string, unknown>, retryAfter?: string): void => {
+    status = failureStatus;
+    evict();
+    sendError(socket, status, error, eventId, dump, retryAfter);
+  };
+
+  try {
+    const bytes = wsDataToBytes(data);
+    if (!await authenticateApiKey(c, authenticatedRawKey)) {
+      fail(401, { type: 'authentication_error', code: 'invalid_api_key', message: 'Invalid API key.' });
       return;
     }
-    if (outcome.kind !== 'stream') throw new TypeError('OpenAI Responses WebSocket generation returned a scalar success');
+    if (isClosed()) return;
 
-    const sequence = createDownstreamSequence();
-    const cursor = running.read(outcome.stream);
-    let sourceEnded = false;
-    let streamed = false;
-    let terminal: OpenAIResponsesStreamEventEx | undefined;
+    const message = parseClientMessage(bytes);
+    eventId = typeof message.event_id === 'string' ? message.event_id : undefined;
+    const source = isJsonObject(message.response) ? message.response : message;
+    const previous = source.previous_response_id;
+    const apiKey = apiKeyFromContext(c);
+    // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L127
+    evict = () => {
+      if (message.type === 'response.create' && typeof previous === 'string') session.evictSnapshot(apiKey.id, previous);
+    };
+
+    const startedAt = Date.now();
+    const request = c.req.raw;
+    dump = openDumpAccumulator(c, 'WS', apiKey, { bytes, streamError: null }, sessionScheduler, true);
+    const services = createGatewayServices({
+      apiKey,
+      subject: userFromContext(c),
+      runtimeLocation: getRuntimeLocation(request),
+      dump,
+      openaiResponsesStore: (at, store) => session.createStore(apiKey, at, store),
+    });
+    const running = run(openaiResponsesWebSocketEntry, {
+      http: { url: request.url, method: request.method, headers: [...request.headers], body: bytes },
+      'serve.startedAt': startedAt,
+      'ws.message': message,
+      ...(eventId === undefined ? {} : { 'ws.eventId': eventId }),
+      'ws.responseId': turn.responseId,
+    }, { services, signal, waitUntil: sessionScheduler });
+    let answer: Awaited<typeof running.result> | undefined;
+    let abortReason: unknown;
+
     try {
+      answer = await running.result;
+      candidate = answer.candidate;
+      if (dump !== null && candidate !== undefined && answer.usage !== undefined) {
+        usage = running.read(answer.usage);
+        // The archive awaits the original dependency after delivery.
+        void usage.catch(() => undefined);
+      }
+      if (isClosed()) {
+        status = 499;
+        dump?.failed('Responses WebSocket closed before delivery');
+        return;
+      }
+
+      const outcome = answer.openaiResponses;
+      if (outcome.kind === 'error') {
+        const http = answer.http;
+        const failureStatus = http?.status ?? (outcome.source === 'local' ? 499 : 502);
+        const retryAfter = http === null ? undefined : getHeader(http.headers, 'retry-after');
+        fail(failureStatus, normalizeErrorBody(outcome.error, failureStatus), typeof retryAfter === 'string' ? retryAfter : undefined);
+        return;
+      }
+      if (outcome.kind !== 'stream') throw new TypeError('OpenAI Responses WebSocket generation returned a scalar success');
+
+      const cursor = running.read(outcome.stream);
+      const sequence = createDownstreamSequence();
+      const failures = createFailedTurnDelivery();
+      const send = (event: OpenAIResponsesStreamEventEx): boolean => sendJson(socket, sequence.renumber(event), eventId, dump);
+      let streamed = false;
+      let terminal: OpenAIResponsesStreamEventEx | undefined;
+      turn.requestInterrupt = (interruptEventId): void => {
+        if (turn.interrupted || turn.terminal || !turn.created) return;
+        turn.interrupted = true;
+        sendJson(socket, {
+          type: 'response.interrupt.accepted',
+          response_id: turn.responseId,
+          sequence_number: sequence.take(),
+        }, interruptEventId, dump);
+        const interruptRequestedAt = Date.now();
+        turn.interruptWaitWarning = setTimeout(() => {
+          console.warn('Floway: Responses WebSocket interrupt is still waiting for the upstream stream to stop after abort', {
+            responseId: turn.responseId,
+            model: source.model,
+            waitedMs: Date.now() - interruptRequestedAt,
+          });
+        }, INTERRUPT_UPSTREAM_ABORT_WARNING_MS);
+        controller.abort(new OpenAIResponsesInterruption());
+      };
+
       while (!isClosed()) {
         const next = await nextWebSocketFrame(cursor.next(), () =>
-          !isClosed() && (!streamed || send({ type: KEEP_ALIVE_EVENT_TYPE, sequence_number: sequence.take() })));
+          !isClosed() && (!streamed || sendJson(socket, { type: KEEP_ALIVE_EVENT_TYPE, sequence_number: sequence.take() }, eventId, dump)));
+        if (next.type === 'next-error') throw next.error;
         if (next.type === 'disconnected' || isClosed()) break;
-        if (next.type === 'next-error') {
-          sourceEnded = true;
-          throw next.error;
-        }
+
         const item = next.result;
         if (item.done) {
-          verdict = 'success';
-          sourceEnded = true;
-          turn.controller.abort();
-          await running.done;
-          if (terminal === undefined) throw new Error('OpenAI Responses WebSocket stream ended without a terminal response');
-          if (!send(sequence.renumber(terminal))) stop();
+          if (terminal === undefined) throw new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
+          if (!send(terminal)) break;
           turn.terminal = true;
+          status = 200;
           return;
         }
         if (!item.value.ok) {
           const error = item.value.error;
-          verdict = error.kind === 'abort' ? 'local' : 'upstream';
-          turn.controller.abort();
-          await cursor.next();
-          sourceEnded = true;
-          await running.done;
-          status = openAIResponsesStreamFailure(error).status;
+          abortReason = error.cause;
+          status = error.kind === 'abort' ? 499 : 500;
           evict();
-          const { notification, failed } = openAIResponsesFailureEvents(error);
-          if (notification) send(sequence.renumber(notification));
-          if (failed) send(sequence.renumber(failed));
-          if (!notification && !failed && !isClosed()) send(websocketError(status, serverErrorEnvelope(error.cause)));
+          if (error.kind !== 'abort') {
+            const delivered = failures.frames(error);
+            if (delivered.length === 0) fail(status, serverErrorEnvelope(error.cause));
+            for (const { event, synthetic } of delivered) {
+              if (!send(event)) break;
+              if (synthetic) dump?.frame(eventFrame(event));
+            }
+          } else {
+            dump?.failed(error.cause);
+          }
           turn.terminal = true;
           return;
         }
@@ -333,46 +392,63 @@ const handleWebSocketTurn = async ({ c, socket, session, credential, bytes, mess
           turn.terminal = true;
           continue;
         }
-        if (terminal !== undefined || !send(sequence.renumber(event))) break;
+        if (terminal !== undefined || !send(event)) break;
         streamed = true;
-        if (event.type === 'response.created') {
-          turn.interrupt = id => {
-            if (turn.controller.signal.aborted || turn.terminal) return;
-            send({ type: 'response.interrupt.accepted', response_id: turn.responseId, sequence_number: sequence.take() }, id);
-            interruptWarning = setTimeout(() => {
-              console.warn('Floway Responses WebSocket interrupt is waiting for its upstream stream to stop', { responseId: turn.responseId });
-            }, INTERRUPT_UPSTREAM_ABORT_WARNING_MS);
-            turn.controller.abort(new OpenAIResponsesInterruption());
-          };
-        }
+        failures.observe(event);
+        if (event.type === 'response.created') turn.created = true;
       }
 
-      stop();
+      status = 499;
+      evict();
+      dump?.failed('Responses WebSocket closed before delivery');
+    } catch (error) {
+      abortReason = error;
+      throw error;
     } finally {
-      if (!sourceEnded) {
-        turn.controller.abort();
-        running.discard(outcome.stream);
-      }
+      controller.abort(abortReason);
+      if (answer !== undefined) running.discard(answer);
     }
   } catch (error) {
-    status = 500;
-    failure = error;
-    turn.controller.abort(error);
-    evict();
-    if (!isClosed()) send(websocketError(status, serverErrorEnvelope(error)));
+    if (error instanceof WebSocketClientMessageError) {
+      fail(400, { type: 'invalid_request_error', code: 'invalid_request_error', message: error.message });
+      return;
+    }
+    dump?.failed(error);
+    if (isClosed()) {
+      evict();
+      console.error('[ws-turn]', error);
+    } else {
+      fail(500, serverErrorEnvelope(error));
+    }
   } finally {
-    if (interruptWarning !== undefined) clearTimeout(interruptWarning);
-    archive?.complete({
-      status,
-      responseBytes,
-      candidate,
-      requestedModel,
-      usage,
-      performance,
-      ...(verdict === undefined ? {} : { outcome: Promise.resolve(verdict) }),
-      ...(failure === undefined ? {} : { error: failure }),
-    });
+    turn.requestInterrupt = undefined;
+    if (turn.interruptWaitWarning !== undefined) {
+      clearTimeout(turn.interruptWaitWarning);
+      turn.interruptWaitWarning = undefined;
+    }
+    if (dump !== null) dump.finalize(status, [], candidate === undefined ? undefined : recordSelectedDumpMetadata(dump, candidate, usage));
   }
+};
+
+class WebSocketClientMessageError extends Error {}
+
+const wsDataToBytes = (data: unknown): Uint8Array => {
+  if (typeof data === 'string') return UTF8_ENCODER.encode(data);
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  throw new WebSocketClientMessageError(`Unsupported WebSocket message data: ${typeof data}`);
+};
+
+const parseClientMessage = (bytes: Uint8Array): Record<string, unknown> => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(bytes));
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new WebSocketClientMessageError(`WebSocket message must be valid JSON: ${error.message}`, { cause: error });
+  }
+  if (!isJsonObject(parsed)) throw new WebSocketClientMessageError('WebSocket message must be a JSON object with a string type.');
+  return parsed;
 };
 
 type WebSocketFrame =
@@ -380,14 +456,6 @@ type WebSocketFrame =
   | { type: 'next-error'; error: unknown }
   | { type: 'disconnected' };
 
-// The interval is the one already shared with SSE rather than a WebSocket
-// constant of its own. Widening the gap between server data frames on a
-// dropping path put the boundary between 400 s, which still held the socket
-// open, and 500 s, which did not, so 15 s is far more frequent than the
-// mechanism needs. It is kept because widening it buys nothing: a keep-alive
-// is ~70 bytes, and the earliest unprotected idle teardown seen on that same
-// path was 215.8 s, so an interval chosen for economy would spend a real
-// margin against a stochastic teardown to save nothing.
 const nextWebSocketFrame = async (
   read: Promise<IteratorResult<Result<OpenAIResponsesStreamEventEx, ProtocolStreamError>>>,
   keepAlive: () => boolean,
@@ -408,6 +476,9 @@ const nextWebSocketFrame = async (
       };
     });
     wake = undefined;
+    // Cloudflare can close idle connections. This extension follows the
+    // session's first delivered event and takes one slot in its sequence.
+    // https://developers.cloudflare.com/network/websockets/#idle-timeout
     if (value === undefined && !keepAlive()) return { type: 'disconnected' };
   }
   return value;
@@ -434,7 +505,8 @@ const createDownstreamSequence = (): DownstreamSequence => {
   let next = 0;
   return {
     renumber: event => {
-      const sequenceNumber = Math.max(next, (event.sequence_number ?? next - shift) + shift);
+      if (event.sequence_number === undefined) return event;
+      const sequenceNumber = event.sequence_number + shift;
       next = sequenceNumber + 1;
       return { ...event, sequence_number: sequenceNumber };
     },
@@ -447,38 +519,94 @@ const createDownstreamSequence = (): DownstreamSequence => {
   };
 };
 
-const serverErrorEnvelope = (cause: unknown): Record<string, unknown> => {
-  const error = toInternalDebugError(cause);
-  return { type: error.type, code: error.type, message: error.message, provider_specific_fields: internalDebugErrorFields(error) };
-};
+const isResponseLifecycle = (event: OpenAIResponsesStreamEventEx): boolean =>
+  event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress';
 
-// https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L166
-const websocketError = (status: number, body: unknown, retryAfter?: string) => {
-  const value = isJsonObject(body) ? body : {};
-  const error = isJsonObject(value.error) ? value.error : value;
-  const type = typeof error.type === 'string' ? error.type : status >= 500 ? 'server_error' : 'invalid_request_error';
+const createFailedTurnDelivery = () => {
+  const lifecycle = new Set<OpenAIResponsesStreamEventEx['type']>();
+  let structured = false;
+  let next = 0;
+  const number = (event: OpenAIResponsesStreamEventEx, sequenceNumber = event.sequence_number ?? next): OpenAIResponsesStreamEventEx => {
+    next = Math.max(next, sequenceNumber + 1);
+    return sequenceNumber === event.sequence_number ? event : { ...event, sequence_number: sequenceNumber };
+  };
   return {
-    type: 'error',
-    status,
-    error: {
-      ...error,
-      type,
-      code: typeof error.code === 'string' ? error.code : type,
-      message: typeof error.message === 'string' ? error.message : `OpenAI Responses request failed with status ${status}.`,
+    observe(event: OpenAIResponsesStreamEventEx) {
+      if (event.sequence_number !== undefined) next = Math.max(next, event.sequence_number + 1);
+      if (isResponseLifecycle(event)) lifecycle.add(event.type);
+      else if (event.type !== 'error') structured = true;
     },
-    // https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/codex-api/src/endpoint/responses_websocket.rs#L756-L768
-    ...(retryAfter === undefined ? {} : { headers: { 'retry-after': retryAfter } }),
+    frames(error: ProtocolStreamError): { event: OpenAIResponsesStreamEventEx; synthetic: boolean }[] {
+      const frames: { event: OpenAIResponsesStreamEventEx; synthetic: boolean }[] = [];
+      const { notification, failed } = openAIResponsesFailureEvents(error);
+      if (notification !== undefined) frames.push({ event: number(notification), synthetic: false });
+      if (failed === undefined) return frames;
+
+      // Short Responses streams can carry the rest of the lifecycle only in
+      // their terminal resource. The error notification comes before expansion.
+      if (structured || !isJsonObject(failed.response) || !Array.isArray(failed.response.output)) {
+        frames.push({ event: number(failed), synthetic: false });
+        return frames;
+      }
+      for (const { event } of openaiResponsesResultToEvents(failed.response, { terminal: 'response.failed' })) {
+        if (lifecycle.has(event.type)) continue;
+        frames.push({ event: number(event, next), synthetic: event.type !== 'response.failed' });
+      }
+      return frames;
+    },
   };
 };
 
-const sendJson = (socket: OpenAIResponsesWebSocketSocket, value: unknown, eventId?: string): number | undefined => {
-  if (socket.readyState !== 1) return undefined;
-  const payload = eventId === undefined || !value || typeof value !== 'object' ? value : { ...value, event_id: eventId };
-  const text = JSON.stringify(payload);
+const serverErrorEnvelope = (error: unknown): Record<string, unknown> => {
+  const debug = toInternalDebugError(error);
+  return { type: debug.type, code: debug.type, message: debug.message, provider_specific_fields: internalDebugErrorFields(debug) };
+};
+
+const normalizeErrorBody = (body: unknown, status: number): Record<string, unknown> => {
+  const source = isJsonObject(body) ? isJsonObject(body.error) ? body.error : body : {};
+  const type = typeof source.type === 'string' ? source.type : status >= 500 ? 'server_error' : 'invalid_request_error';
+  const message = typeof source.message === 'string' ? source.message
+    : typeof body === 'string' ? body : `OpenAI Responses request failed with status ${status}.`;
+  return { ...source, type, code: typeof source.code === 'string' ? source.code : type, message };
+};
+
+// "WebSocket failures MUST be sent as a JSON `error` envelope with a `status`
+// code and an `error.code`."
+// https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L166
+// The `WebSocketErrorEvent` schema requires `type`, `status`, and `error` and
+// leaves the top level open, so `sendJson` may add `event_id` beside them.
+// https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/schema/components/schemas/WebSocketErrorEvent.json#L47
+const sendError = (
+  socket: OpenAIResponsesWebSocketSocket,
+  status: number,
+  error: Record<string, unknown>,
+  eventId?: string,
+  dump?: DumpAccumulator | null,
+  retryAfter?: string,
+): void => {
+  // Codex reads retry hints from the WS envelope after the HTTP upgrade.
+  // https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/codex-api/src/endpoint/responses_websocket.rs#L756-L768
+  const headers = retryAfter === undefined ? undefined : { 'retry-after': retryAfter };
+  sendJson(socket, { type: 'error', status, error, headers }, eventId, dump);
+};
+
+const sendJson = (
+  socket: OpenAIResponsesWebSocketSocket,
+  value: unknown,
+  eventId?: string,
+  dump?: DumpAccumulator | null,
+): boolean => {
+  if (socket.readyState !== 1) return false;
+  const payload = eventId === undefined || !value || typeof value !== 'object'
+    ? value
+    : { ...value, event_id: eventId };
+  let text: string;
   try {
+    text = JSON.stringify(payload);
     socket.send(text);
   } catch {
-    return undefined;
+    return false;
   }
-  return UTF8_ENCODER.encode(text).byteLength;
+  dump?.recordSentPayloadBytes(UTF8_ENCODER.encode(text).byteLength);
+  return true;
 };

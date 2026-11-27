@@ -1,69 +1,61 @@
 import { Resource } from './custody.ts';
 import type { Custody } from './custody.ts';
-import type { Emit } from './events.ts';
 import { freeze } from './facts.ts';
 import type { ManagedStream, Result } from './values.ts';
 
 type Frame = Result<unknown, unknown>;
 export type StreamGenerator = AsyncGenerator<Frame, void, unknown>;
-export type ProducerExit = (normal: boolean) => void;
 
 const done = (): IteratorReturnResult<void> => ({ done: true, value: undefined });
 
+interface Producer {
+  readonly generator: StreamGenerator;
+  readonly exit: (normal: boolean) => void;
+  readonly finish: () => void;
+  readonly waitUntil: (work: Promise<unknown>) => void;
+}
+
 export class StreamResource extends Resource<ManagedStream<unknown, unknown>> {
-  #generator: StreamGenerator | undefined;
+  #producer: Producer | undefined;
   #pending: Promise<void> = Promise.resolve();
   #yieldedError = false;
 
-  constructor(
-    id: number,
-    holder: Custody,
-    readonly emit: Emit,
-    readonly exit: ProducerExit,
-    readonly track: (work: Promise<void>) => void,
-  ) {
-    super('stream', id, holder);
-  }
-
-  start(generator: StreamGenerator): void {
-    this.#generator = generator;
+  constructor(holder: Custody, producer: Producer) {
+    super('stream', holder);
+    this.#producer = producer;
   }
 
   read(holder: Custody): AsyncIterableIterator<Frame> {
     this.open(holder);
-    let closed = false;
+    let finished = false;
     return {
       [Symbol.asyncIterator]() { return this; },
-      next: () => this.#schedule(async () => {
-        if (closed) return done();
-        this.checkHolder(holder);
-        try {
-          const item = await this.#pull();
-          closed = item.done === true;
-          return item;
-        } catch (error) {
-          closed = true;
-          throw error;
-        }
-      }),
+      next: async () => {
+        // Check custody at submission so discard only revokes future reads.
+        if (this.discarded || !finished) this.checkHolder(holder);
+        if (finished) return done();
+        return await this.#schedule(async () => {
+          try {
+            const item = await this.#pull();
+            finished = item.done === true;
+            return item;
+          } catch (error) {
+            finished = true;
+            throw error;
+          }
+        });
+      },
       return: async () => {
-        if (!closed && this.holder === holder) {
-          throw new Error('A pipeline stream reader left before native done');
-        }
-        closed = true;
+        if (this.heldBy(holder)) throw new Error('A pipeline stream reader left before native done');
         return done();
       },
     };
   }
 
-  async drain(): Promise<void> {
-    await this.#schedule(async () => {
-      try {
-        while (!(await this.#pull()).done) {
-          // A discarded stream still runs its producer and records every frame.
-        }
-      } catch {
-        // Discard absorbs this dependency's panic. The producer recorded it.
+  protected drain(): Promise<void> {
+    return this.#schedule(async () => {
+      while (!(await this.#pull()).done) {
+        // Discard drives the producer through its terminal work.
       }
     });
   }
@@ -75,47 +67,53 @@ export class StreamResource extends Resource<ManagedStream<unknown, unknown>> {
   }
 
   async #pull(): Promise<IteratorResult<Frame, void>> {
-    if (this.settled) return done();
-    const generator = this.#generator!;
-    let item: IteratorResult<Frame, void> | undefined;
+    const producer = this.#producer;
+    if (!producer) return done();
+
+    let item: IteratorResult<Frame, void>;
     try {
-      item = await generator.next();
-      if (item.done) {
-        this.exit(true);
-      } else {
-        if (this.#yieldedError) throw new Error('A pipeline stream yielded after Err');
-        this.#yieldedError = !item.value.ok;
-        freeze(item.value);
-        this.emit({ type: 'stream.frame', streamId: this.id, item: item.value });
-        return item;
-      }
+      item = await producer.generator.next();
     } catch (error) {
-      if (item && !item.done) {
-        this.track(this.#schedule(async () => { await this.#drainPanicked(generator); }));
-      } else {
-        this.exit(false);
-      }
-      this.release();
-      this.reject(error);
-      this.emit({ type: 'stream.end', streamId: this.id, error });
+      this.#end(producer, false);
       throw error;
     }
-
-    this.release();
-    this.resolve();
-    this.emit({ type: 'stream.end', streamId: this.id });
-    return item;
+    if (item.done) {
+      this.#end(producer, true);
+      return item;
+    }
+    try {
+      if (this.#yieldedError) throw new Error('A pipeline stream yielded after Err');
+      this.#yieldedError = !item.value.ok;
+      freeze(item.value);
+      return item;
+    } catch (error) {
+      this.#producer = undefined;
+      this.release();
+      producer.waitUntil(this.#finishPanickedProducer(producer));
+      throw error;
+    }
   }
 
-  async #drainPanicked(generator: StreamGenerator): Promise<void> {
+  #end(producer: Producer, normal: boolean): void {
+    this.#producer = undefined;
+    this.release();
     try {
-      while (!(await generator.next()).done) {
-        // The entity's panic has already been published.
-      }
-    } catch {
-      // The first panic remains the stream's outcome.
+      producer.exit(normal);
     } finally {
-      this.exit(false);
+      this.settle();
+      producer.finish();
+    }
+  }
+
+  async #finishPanickedProducer(producer: Producer): Promise<void> {
+    const { generator } = producer;
+    try {
+      // Enter finally from the rejected yield, then resume a suspended finally if it yields.
+      for (let closing = await generator.return(undefined); !closing.done; closing = await generator.next()) {
+        // The reader has already received the validation panic.
+      }
+    } finally {
+      this.#end(producer, false);
     }
   }
 }

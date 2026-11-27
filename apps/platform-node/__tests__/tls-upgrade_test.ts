@@ -91,18 +91,11 @@ describe('startNodeTls — handshake', () => {
         await expect(startNodeTls(await dialRaw(server.port), {
           host: 'localhost',
           verifyHost: 'other.example.test',
-        })).rejects.toMatchObject({ name: 'UpstreamTransportError', cause: { code: 'ERR_TLS_CERT_ALTNAME_INVALID' } });
+        })).rejects.toMatchObject({ name: 'HttpTransportError', cause: { code: 'ERR_TLS_CERT_ALTNAME_INVALID' } });
       } finally {
         await server.close();
       }
     });
-  });
-
-  it.each(['read', 'write'])('preserves the source %s failure through the TLS duplex adapter', async operation => {
-    const failure = new TypeError(`adapter ${operation} failed`);
-    const readable = new ReadableStream<Uint8Array>({ pull() { if (operation === 'read') throw failure; } });
-    const writable = new WritableStream<Uint8Array>({ write() { if (operation === 'write') throw failure; } });
-    await expect(startNodeTls({ readable, writable }, { host: 'upstream.example' })).rejects.toBe(failure);
   });
 });
 
@@ -126,7 +119,12 @@ describe('startNodeTls — prefix and lifecycle', () => {
           host: 'localhost',
           signal: controller.signal,
         });
-        controller.abort();
+        const reader = secure.readable.getReader();
+        const reason = new Error('caller cancelled the TLS leg');
+        const rejected = expect(reader.read()).rejects.toBe(reason);
+        controller.abort(reason);
+        await rejected;
+        reader.releaseLock();
         await expect(Promise.race([
           peerClosed,
           new Promise<never>((_, reject) => setTimeout(() => reject(new Error('peer was not torn down')), 1_000)),

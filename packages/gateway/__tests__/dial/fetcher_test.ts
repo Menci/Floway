@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFetcher, createProviderFetcher } from '../../src/dial/fetcher.ts';
+import { createFetcher } from '../../src/dial/fetcher.ts';
 import type { ProxyEntry } from '../../src/dial/proxy-catalog.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
 import { buildCustomUpstreamRecord } from '../test-utils/app.ts';
-import { UpstreamTransportError } from '@floway-dev/http';
-import { isReplayableBody, type ReplayableBody } from '@floway-dev/provider';
+import { HttpTransportError } from '@floway-dev/http';
 import { ProxyDialError, type ProxyConfig, type SocketDial } from '@floway-dev/proxy';
+import { isReplayableBody, type ReplayableBody } from '@floway-dev/upstream';
 
 const stubSocketDial: SocketDial = {
   connect: async () => {
@@ -93,60 +93,20 @@ describe('createFetcher', () => {
 
   it('non-ProxyDialError errors propagate immediately and do not update backoff', async () => {
     const repo = await seededRepo();
+    const failure = new TypeError('upstream request construction failed');
     const fetcher = createFetcher({
       repo,
       upstreamId: 'u',
       fallbackList: [{ id: 'a' }],
       runtimeLocation: 'TEST',
       proxyById: new Map([['a', proxyA]]),
-      runProxied: async () => { throw new Error('upstream 500'); },
+      runProxied: async () => { throw failure; },
       runDirectFetch: async () => new Response('ok'),
       runDirectConnect: async () => new Response('direct connect'),
       socketDial: () => stubSocketDial,
     });
-    await expect(fetcher('https://api.openai.com', { method: 'GET' })).rejects.toThrow('upstream 500');
+    await expect(fetcher('https://api.openai.com', { method: 'GET' })).rejects.toBe(failure);
     expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
-  });
-
-  it('only advances a native-fetch fallback after a marked transport rejection', async () => {
-    const repo = await seededRepo();
-    const direct = vi.fn(async () => new Response('fallback'));
-    const bug = new TypeError('invalid fetch input');
-    const fetch = (cause: unknown) => createFetcher({
-      repo,
-      upstreamId: 'u',
-      fallbackList: [{ id: 'direct_fetch' }, { id: 'direct_connect' }],
-      runtimeLocation: 'TEST',
-      proxyById: new Map(),
-      runProxied: async () => { throw new Error('unreachable'); },
-      runDirectFetch: async () => { throw cause; },
-      runDirectConnect: direct,
-      socketDial: () => stubSocketDial,
-    });
-    await expect(fetch(bug)('https://api.openai.com', { method: 'GET' })).rejects.toBe(bug);
-    expect(direct).not.toHaveBeenCalled();
-    expect(await (await fetch(new UpstreamTransportError(new Error('connection reset')))('https://api.openai.com', { method: 'GET' })).text()).toBe('fallback');
-    expect(direct).toHaveBeenCalledTimes(1);
-  });
-
-  it('returns the native body classifier only when the native attempt wins', async () => {
-    const repo = await seededRepo();
-    const native = { response: new Response('native'), identifyBodyTransportFailure: () => undefined };
-    const socket = new Response('socket');
-    const options = {
-      repo,
-      upstreamId: 'u',
-      fallbackList: [{ id: 'direct_fetch' }, { id: 'direct_connect' }],
-      runtimeLocation: 'TEST',
-      proxyById: new Map<string, ProxyEntry>(),
-      runProxied: async () => { throw new Error('unreachable'); },
-      runDirectConnect: async () => socket,
-      socketDial: () => stubSocketDial,
-    };
-    const direct = createProviderFetcher({ ...options, runDirectFetch: async () => native });
-    expect(await direct('https://example.com', { method: 'GET' })).toBe(native);
-    const fallback = createProviderFetcher({ ...options, runDirectFetch: async () => { throw new UpstreamTransportError(new Error('network failed')); } });
-    expect(await fallback('https://example.com', { method: 'GET' })).toEqual({ response: socket });
   });
 
   it('uses one implicit fetch for a Cloudflare CONNECT rejection when the current colo has no fetch entry', async () => {
@@ -204,15 +164,17 @@ describe('createFetcher', () => {
     });
     const cloudflareDial = { ...stubSocketDial, shouldConnectErrorFallbackToFetch: (error: unknown) => error === blocked };
 
-    await expect(run('inner-tls', blocked, cloudflareDial)('https://example.com', { method: 'GET' })).rejects.toBeInstanceOf(UpstreamTransportError);
-    await expect(run('tcp-connect', new Error('connection refused'), cloudflareDial)('https://example.com', { method: 'GET' })).rejects.toBeInstanceOf(UpstreamTransportError);
-    await expect(run('tcp-connect', blocked, stubSocketDial)('https://example.com', { method: 'GET' })).rejects.toBeInstanceOf(UpstreamTransportError);
+    await expect(run('inner-tls', blocked, cloudflareDial)('https://example.com', { method: 'GET' })).rejects.toMatchObject({ cause: { stage: 'inner-tls', cause: blocked } });
+    await expect(run('tcp-connect', new Error('connection refused'), cloudflareDial)('https://example.com', { method: 'GET' })).rejects.toMatchObject({ cause: { stage: 'tcp-connect' } });
+    await expect(run('tcp-connect', blocked, stubSocketDial)('https://example.com', { method: 'GET' })).rejects.toMatchObject({ cause: { stage: 'tcp-connect', cause: blocked } });
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('rethrows AbortError without continuing the chain', async () => {
+  it('rethrows the caller cancellation without continuing the chain', async () => {
     const repo = await seededRepo();
     const calls: string[] = [];
+    const controller = new AbortController();
+    const reason = new Error('client gone');
     const fetcher = createFetcher({
       repo,
       upstreamId: 'u',
@@ -225,16 +187,42 @@ describe('createFetcher', () => {
       },
       runDirectFetch: async () => {
         calls.push('direct');
-        throw new DOMException('client gone', 'AbortError');
+        controller.abort(reason);
+        throw reason;
       },
       runDirectConnect: async () => new Response('direct connect'),
       socketDial: () => stubSocketDial,
     });
-    await expect(fetcher('https://api.openai.com', { method: 'GET' }))
-      .rejects.toMatchObject({ name: 'AbortError' });
+    await expect(fetcher('https://api.openai.com', { method: 'GET', signal: controller.signal })).rejects.toBe(reason);
     expect(calls).toEqual(['direct']);
     // No proxy was attempted, so backoff stays empty.
     expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
+  });
+
+  it.each([false, true])('advances after a rejected direct fetch only with transport evidence (marked=%s)', async marked => {
+    const failure = new TypeError('native fetch failed');
+    const next = new Response('fallback');
+    const runDirectConnect = vi.fn(async () => next);
+    const fetcher = createFetcher({
+      repo: new InMemoryRepo(),
+      upstreamId: null,
+      runtimeLocation: 'TEST',
+      proxyById: new Map(),
+      fallbackList: [{ id: 'direct_fetch' }, { id: 'direct_connect' }],
+      runProxied: async () => { throw new Error('unexpected proxy'); },
+      runDirectFetch: async () => { throw marked ? new HttpTransportError(failure) : failure; },
+      runDirectConnect,
+      socketDial: () => stubSocketDial,
+    });
+
+    const pending = fetcher('https://upstream.test', { method: 'GET' });
+    if (marked) {
+      await expect(pending).resolves.toBe(next);
+      expect(runDirectConnect).toHaveBeenCalledOnce();
+    } else {
+      await expect(pending).rejects.toBe(failure);
+      expect(runDirectConnect).not.toHaveBeenCalled();
+    }
   });
 
   it('opens a fresh replayable body stream for each fallback attempt', async () => {

@@ -15,10 +15,12 @@ export interface GeminiGenerateContentPayload {
   store?: boolean;
 }
 export interface GeminiGenerateContentRequest extends GeminiGenerateContentPayload { model: string }
-export interface GeminiCountTokensPayload {
+export interface GeminiGenerateContentCountTokensPayload {
   contents?: GeminiGenerateContentContent[];
   generateContentRequest?: GeminiGenerateContentRequest;
 }
+export type GeminiCountTokensPayload = GeminiGenerateContentCountTokensPayload;
+
 export interface GeminiGenerateContentContent { role?: 'user' | 'model' | (string & {}); parts?: GeminiGenerateContentPart[] }
 export interface GeminiGenerateContentPartMetadata {
   thought?: boolean;

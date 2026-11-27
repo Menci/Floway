@@ -15,14 +15,14 @@ import { fluentComponents } from '../../fluent';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { applyFieldPatch, type FieldPatch } from '../../lib/field-patch';
 import { ModelInputFields } from '../models/input-modalities';
-import { pruneLimitsForKind } from '../models/limits';
+import { limitKeysForKind, pruneLimitsForKind } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
 import { ChoiceGroup } from '../ui/choice-group';
 import { Checkbox, Dropdown, Input, Switch } from '../ui/fluent-form-controls';
 import { CHECKBOX_LIST_CLASS, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS } from '../ui/layout';
 import { MultiselectCombobox, valuesAsOptions } from '../ui/multiselect-combobox';
 import { SectionHeader } from '../ui/section-header';
-import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/provider/browser';
+import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream/browser';
 
 const {
   Button,
@@ -152,10 +152,7 @@ export function ModelDetail({
                 <Option value="image">{t('models.editor.kindValue.image')}</Option>
                 <Option value="transcription">{t('models.editor.kindValue.transcription')}</Option>
                 {record.kind === 'custom' && <Option value="speech">{t('models.editor.kindValue.speech')}</Option>}
-                {/* The gateway only accepts a rerank target on a custom upstream, so the kind is offered only where it can be saved. */}
                 {record.kind === 'custom' && <Option value="rerank">{t('models.editor.kindValue.rerank')}</Option>}
-                {/* Decision models are first-class on custom, Azure, Ollama, Copilot, and
-                    every other upstream that serves a decision dialect. */}
                 <Option value="decision">{t('models.editor.kindValue.decision')}</Option>
               </Dropdown>
             </Field>
@@ -178,7 +175,9 @@ export function ModelDetail({
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
             <Input
               aria-label={t('models.editor.opaqueBlobCompatibilityKey')}
-              className="min-w-[220px] flex-1 font-mono"
+              // `!`: Fluent's Input states its own min-width from a sheet injected
+              // after the utility sheet, and without this floor the row never wraps.
+              className="!min-w-[220px] flex-1 font-mono"
               placeholder={row.config.upstreamModelId}
               readOnly={fieldsReadOnly}
               value={opaqueBlobCompatibilityScope?.key ?? ''}
@@ -218,7 +217,7 @@ export function ModelDetail({
           <DecisionTargetEditor readOnly={fieldsReadOnly} value={row.config.decisionTarget ?? { protocol: 'typesafe-systemone' }} onChange={decisionTarget => patch({ decisionTarget })} />
         </EditorSection>}
 
-        {row.config.kind !== 'image' && <EditorSection level={3} title={t('models.editor.capabilities')}>
+        {limitKeysForKind(row.config.kind).length > 0 && <EditorSection level={3} title={t('models.editor.capabilities')}>
           <ModelLimitsFields
             columnGapClass="gap-4"
             kind={row.config.kind}

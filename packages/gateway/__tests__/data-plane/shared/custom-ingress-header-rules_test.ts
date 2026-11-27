@@ -3,10 +3,13 @@ import { test } from 'vitest';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
 import { buildCustomUpstreamRecord, requestAppWithWarmModels, setupAppTest, sseOpenAIChatCompletionsResponse, sseAnthropicMessagesResponse } from '../../test-utils/app.ts';
 import { assertEquals, assertExists, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
-// One upstream applies the same policy across native and translated requests.
-// Each field witnesses a different rule: pass through and append, configure
-// without forwarding the client value, or discard.
+// One instance, one rule set, one route per attempt path that hands inbound
+// headers to the provider (the passthrough endpoints share one attempt, so
+// embeddings stands for all of them). `x-route` is passed through and
+// extended, `x-configured` is supplied entirely by the operator, and
+// `x-dropped` carries no rule at all.
 const INGRESS_HEADERS_RULES = [
   { key: 'x-route', value: null },
   { key: 'x-route', value: 'appended' },
@@ -16,6 +19,7 @@ const INGRESS_HEADERS_RULES = [
 
 const registerUpstream = async (repo: Awaited<ReturnType<typeof setupAppTest>>['repo']): Promise<void> => {
   await repo.upstreams.deleteAll();
+  clearInProcessCopilotTokenCache();
   await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
     id: 'up_rules',
     config: {
@@ -24,14 +28,15 @@ const registerUpstream = async (repo: Awaited<ReturnType<typeof setupAppTest>>['
       endpoints: {},
       ingressHeadersRules: INGRESS_HEADERS_RULES,
       modelsFetch: { enabled: false, authStyle: 'bearer' },
-      models: [
-        { upstreamModelId: 'chat-model', endpoints: { openaiChatCompletions: {} } },
-        { upstreamModelId: 'messages-model', endpoints: { anthropicMessages: {} } },
-        { upstreamModelId: 'embedding-model', endpoints: { openaiEmbeddings: {} } },
-        { upstreamModelId: 'rerank-model', kind: 'rerank', endpoints: { rerank: {} }, rerankTarget: { protocol: 'cohere-v2' } },
-      ],
     },
-  }));
+  }), {
+    manualModels: [
+      { upstreamModelId: 'chat-model', kind: 'chat', endpoints: { openaiChatCompletions: {} } },
+      { upstreamModelId: 'messages-model', kind: 'chat', endpoints: { anthropicMessages: {} } },
+      { upstreamModelId: 'embedding-model', kind: 'embedding', endpoints: { openaiEmbeddings: {} } },
+      { upstreamModelId: 'rerank-model', kind: 'rerank', endpoints: { rerank: {} }, rerankTarget: { protocol: 'cohere-v2' } },
+    ],
+  });
 };
 
 // A client that repeats `x-route`, sends its own `x-configured`, and sends a

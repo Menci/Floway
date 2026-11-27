@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
-import { stubChatCandidate } from './helpers.ts';
+import { affinityCandidate as candidate, affinityTargetFor as targetFor } from './helpers.ts';
 import {
+  type AffinityCandidate,
   type AffinityRequestAnalysis,
   type AffinityIdentity,
   candidateSatisfiesAffinityIdentity,
@@ -9,31 +10,16 @@ import {
   defineAffinityRequest,
   projectOptionalAffinityBlob,
   projectRequiredAffinityBlob,
-  selectAffinityTargets,
+  selectAffinityCandidates,
 } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
-import type { Candidate } from '../../../../../src/data-plane/pipeline/facts.ts';
-import type { AliasRules } from '@floway-dev/protocols/common';
-
-const candidate = (upstreamId: string, model: string, rules?: AliasRules) => stubChatCandidate({
-  upstream: { id: upstreamId },
-  model: { id: model, upstreamModelId: model },
-  rules,
-});
 
 const candidateWithScope = (
   upstreamId: string,
   model: string,
-  scope: { bindToUpstream: boolean; key?: string },
-) => stubChatCandidate({
-  upstream: { id: upstreamId },
+  scope: AffinityCandidate['model']['opaqueBlobCompatibilityScope'],
+): AffinityCandidate => ({
+  upstream: { upstreamId },
   model: { id: model, upstreamModelId: model, opaqueBlobCompatibilityScope: scope },
-});
-
-const targetFor = (value: ReturnType<typeof candidate>): AffinityIdentity => ({
-  upstreamId: value.upstream.id,
-  modelId: value.model.id,
-  ...(value.rules !== undefined ? { rules: value.rules } : {}),
-  opaqueBlobCompatibilityIdentity: { upstreamId: value.upstream.id, key: value.model.id },
 });
 
 const ownedBlob = (
@@ -52,7 +38,7 @@ const ownedBlob = (
 
 const affinity = (
   requiredTargets: readonly AffinityIdentity[] = [],
-  degrading: readonly Candidate[] = [],
+  degrading: readonly AffinityCandidate[] = [],
 ): AffinityRequestAnalysis<undefined> => defineAffinityRequest(requiredTargets, candidate => {
   const unsatisfiedTargets = requiredTargets.filter(target => !candidateSatisfiesAffinityIdentity(candidate, target));
   return unsatisfiedTargets.length > 0
@@ -61,16 +47,16 @@ const affinity = (
 });
 
 const selectedCandidates = (
-  candidates: readonly Candidate[],
+  candidates: readonly AffinityCandidate[],
   analysis: AffinityRequestAnalysis<undefined>,
-): readonly Candidate[] => {
-  const selection = selectAffinityTargets(candidates, analysis);
-  if (selection.kind !== 'selected') throw new Error(`Expected affinity selection, received ${selection.kind}`);
-  return selection.targets.map(target => target.candidate);
+): readonly AffinityCandidate[] => {
+  const selection = selectAffinityCandidates(candidates, analysis);
+  if ('kind' in selection) throw new Error(`Expected affinity selection, received ${selection.kind}`);
+  return selection.candidates;
 };
 
 describe('client-carried affinity candidate selection', () => {
-  test('materializes the projected payload while building each eligible attempt target', () => {
+  test('evaluates requirement eligibility and degradation before materializing selected payloads', () => {
     const required = candidate('up-a', 'model');
     const sameTargetAlias = candidate('up-a', 'model', { reasoning: { effort: 'low' } });
     const rejected = candidate('up-b', 'model');
@@ -89,15 +75,14 @@ describe('client-carried affinity candidate selection', () => {
       };
     });
 
-    const selection = selectAffinityTargets([required, sameTargetAlias, rejected], analysis);
-    expect(selection).toEqual({
-      kind: 'selected',
-      targets: [
-        { candidate: sameTargetAlias, payload: 'model' },
-        { candidate: required, payload: 'model' },
-      ],
-    });
-    expect(materializations).toBe(2);
+    const selection = selectAffinityCandidates([required, sameTargetAlias, rejected], analysis);
+    if ('kind' in selection) throw new Error(`Expected affinity selection, received ${selection.kind}`);
+    expect(selection.candidates).toEqual([sameTargetAlias, required]);
+    expect(materializations).toBe(0);
+    expect(selection.payloadFor(sameTargetAlias)).toBe('model');
+    expect(selection.payloadFor(sameTargetAlias)).toBe('model');
+    expect(materializations).toBe(1);
+    expect(() => selection.payloadFor(rejected)).toThrow();
   });
 
   test('required state matches upstream and model while degradation orders rule variants', () => {
@@ -119,8 +104,8 @@ describe('client-carried affinity candidate selection', () => {
     const first = candidate('up-a', 'model');
     const second = candidate('up-b', 'model');
 
-    expect(selectAffinityTargets([first], affinity([targetFor(second)]))).toMatchObject({ kind: 'routing-unavailable' });
-    expect(selectAffinityTargets(
+    expect(selectAffinityCandidates([first], affinity([targetFor(second)]))).toMatchObject({ kind: 'routing-unavailable' });
+    expect(selectAffinityCandidates(
       [first, second],
       affinity([targetFor(first), targetFor(second)]),
     )).toMatchObject({ kind: 'routing-unavailable' });

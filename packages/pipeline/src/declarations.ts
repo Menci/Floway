@@ -1,9 +1,9 @@
 import type { Facts } from './values.ts';
 
 export type FactKey<Space> = (keyof Space & string) | `${keyof Space & string}?`;
-type Unmarked<K> = K extends `${infer Key}?` ? Key : K;
+export type Unmarked<K> = K extends `${infer Key}?` ? Key : K;
 type RequiredKeys<K> = Exclude<K, `${string}?`>;
-type Without<K, Removed> = K extends string ? Unmarked<K> extends Removed ? never : K : never;
+type Retained<K, Consumed> = K extends string ? Unmarked<K> extends Consumed ? never : K : never;
 
 export type FactShape<Space, K> = {
   [Key in RequiredKeys<K> & keyof Space]-?: Required<Space>[Key];
@@ -16,12 +16,12 @@ export type KeyList<K extends string = string> = readonly K[];
 export interface Side<K extends string = string> {
   readonly needs: KeyList<K>;
   readonly provides: KeyList<K>;
-  readonly consumes: KeyList<Exclude<K, `${string}?`>>;
+  readonly consumes: KeyList<RequiredKeys<K>>;
 }
 
-export interface Through<K extends string = string> {
-  readonly request: Side<K>;
-  readonly response: Side<K>;
+export interface Through<Rq extends string = string, Rs extends string = string> {
+  readonly request: Side<Rq>;
+  readonly response: Side<Rs>;
 }
 
 export interface Return<K extends string = string> {
@@ -29,7 +29,7 @@ export interface Return<K extends string = string> {
 }
 
 export type Handoff<Space, D extends Side> = FactShape<Space,
-  D['provides'][number] | Without<D['needs'][number], D['consumes'][number]>
+  D['provides'][number] | Retained<D['needs'][number], D['consumes'][number]>
 > & { [K in D['consumes'][number]]?: never };
 
 export type Keys = ReadonlyMap<string, boolean>;
@@ -62,8 +62,8 @@ const parseSide = (side: Side, where: string): ParsedSide => {
   const needs = parseKeys(side.needs, `${where} needs`);
   const provides = parseKeys(side.provides, `${where} provides`);
   const consumed = parseKeys(side.consumes, `${where} consumes`);
-  for (const [key, unmarked] of consumed) {
-    if (!unmarked) throw new TypeError(`${where} marks consumed key "${key}" as optional`);
+  for (const [key, required] of consumed) {
+    if (!required) throw new TypeError(`${where} marks consumed key "${key}" as optional`);
     if (provides.has(key)) throw new TypeError(`${where} both consumes and provides "${key}"`);
   }
   return { needs, provides, consumes: new Set(consumed.keys()) };
@@ -80,6 +80,13 @@ export const requireKeys = (facts: Facts, keys: Keys, where: string): void => {
   }
 };
 
+export const checkExit = (facts: Facts, keys: Keys, where: string): void => {
+  requireKeys(facts, keys, where);
+  for (const key of Object.getOwnPropertyNames(facts)) {
+    if (!keys.has(key)) throw new TypeError(`${where} returned undeclared "${key}"`);
+  }
+};
+
 const checkWrites = (after: Facts, declaration: ParsedSide, where: string): void => {
   requireKeys(after, declaration.provides, where);
   for (const key of declaration.consumes) {
@@ -89,23 +96,16 @@ const checkWrites = (after: Facts, declaration: ParsedSide, where: string): void
 
 export const checkHandoff = (before: Facts, after: Facts, declaration: ParsedSide, where: string): void => {
   checkWrites(after, declaration, where);
-  for (const key of Object.keys(before)) {
+  for (const key of Object.getOwnPropertyNames(before)) {
     if (declaration.consumes.has(key)) continue;
     if (!Object.hasOwn(after, key) || (!declaration.provides.has(key) && !Object.is(before[key], after[key]))) {
       throw new TypeError(`${where} removed or changed undeclared "${key}"`);
     }
   }
-  for (const key of Object.keys(after)) {
+  for (const key of Object.getOwnPropertyNames(after)) {
     if (!Object.hasOwn(before, key) && !declaration.provides.has(key)) {
       throw new TypeError(`${where} added undeclared "${key}"`);
     }
-  }
-};
-
-export const checkReturn = (facts: Facts, provides: Keys, where: string): void => {
-  requireKeys(facts, provides, where);
-  for (const key of Object.keys(facts)) {
-    if (!provides.has(key)) throw new TypeError(`${where} returned undeclared "${key}"`);
   }
 };
 
@@ -114,38 +114,30 @@ export interface ContinuationAnswer {
   readonly declaration: ParsedSide;
 }
 
-export const checkContinuation = (answer: Facts, calls: readonly ContinuationAnswer[], where: string): void => {
-  const [first] = calls;
-  if (!first) throw new TypeError(`${where} returned without a child answer`);
-  if (calls.length === 1) {
-    checkHandoff(first.facts, answer, first.declaration, where);
-    return;
-  }
-  const childKeys = new Set(calls.flatMap(call => Object.keys(call.facts)));
-  const declarations = new Set(calls.map(call => call.declaration));
-  for (const declaration of declarations) {
-    if ([...declaration.provides].some(([key, required]) => required && !Object.hasOwn(answer, key))) continue;
-    if ([...declaration.consumes].some(key => Object.hasOwn(answer, key))) continue;
-    if ([...declaration.needs].some(([key, required]) =>
-      required && !declaration.consumes.has(key) && !Object.hasOwn(answer, key))) continue;
-    if (Object.keys(answer).every(key => declaration.provides.has(key) || childKeys.has(key))) return;
-  }
-  throw new TypeError(`${where} returned facts outside its declarations and child answers`);
-};
-
 export const checkResponse = (
   answer: Facts,
   inPlace: Keys | undefined,
   calls: readonly ContinuationAnswer[],
   where: string,
 ): void => {
-  if (inPlace) {
-    try {
-      checkReturn(answer, inPlace, where);
-      return;
-    } catch (error) {
-      if (calls.length === 0) throw error;
-    }
+  const keys = Object.getOwnPropertyNames(answer);
+  if (inPlace && keys.every(key => inPlace.has(key)) && [...inPlace].every(([key, required]) =>
+    !required || Object.hasOwn(answer, key))) return;
+
+  const [first] = calls;
+  if (!first) throw new TypeError(`${where} does not match an in-place return or an answered continuation`);
+  if (calls.length === 1) {
+    checkHandoff(first.facts, answer, first.declaration, where);
+    return;
   }
-  checkContinuation(answer, calls, where);
+
+  const childKeys = new Set(calls.flatMap(call => Object.getOwnPropertyNames(call.facts)));
+  for (const declaration of new Set(calls.map(call => call.declaration))) {
+    if ([...declaration.provides].some(([key, required]) => required && !Object.hasOwn(answer, key))) continue;
+    if ([...declaration.consumes].some(key => Object.hasOwn(answer, key))) continue;
+    if ([...declaration.needs].some(([key, required]) =>
+      required && !declaration.consumes.has(key) && !Object.hasOwn(answer, key))) continue;
+    if (keys.every(key => declaration.provides.has(key) || childKeys.has(key))) return;
+  }
+  throw new TypeError(`${where} returned facts outside its declarations and child answers`);
 };

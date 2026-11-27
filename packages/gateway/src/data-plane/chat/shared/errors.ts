@@ -1,24 +1,21 @@
+export type ChatRoutingFailure =
+  | { readonly kind: 'model-missing'; readonly model: string }
+  | { readonly kind: 'model-unsupported'; readonly model: string }
+  | { readonly kind: 'routing-unavailable'; readonly message: string };
+
 export interface InputErrorDetails {
   readonly message: string;
   readonly param?: string;
   readonly code?: string;
 }
 
-class ChatServeFailureError<TFailure extends { readonly kind: string }> extends Error {
-  readonly failure: TFailure;
-
-  constructor(failure: TFailure) {
-    super(`ChatServeFailure: ${failure.kind}`);
-    this.failure = failure;
-  }
-}
-
-export const throwChatServeFailure = <TFailure extends { readonly kind: string }>(failure: TFailure): never => {
-  throw new ChatServeFailureError(failure);
-};
-
-export const tryCatchChatServeFailure = <TFailure extends { readonly kind: string }>(error: unknown): TFailure | null =>
-  error instanceof ChatServeFailureError ? error.failure as TFailure : null;
+export const noViableCandidateFailure = (
+  sawModel: boolean,
+  model: string,
+): ChatRoutingFailure =>
+  sawModel
+    ? { kind: 'model-unsupported', model }
+    : { kind: 'model-missing', model };
 
 export const inputErrorFields = (error: InputErrorDetails): Record<string, unknown> | undefined => {
   const fields = {

@@ -56,13 +56,8 @@ export interface ModelEndpoints {
 // addressed by identity rather than as a presence map.
 export type ModelEndpointKey = keyof ModelEndpoints;
 
-// Derive the high-level model kind from the supported endpoints.
-// `openaiEmbeddings` implies embedding,
-// `openaiImagesGenerations`/`openaiImagesEdits` implies image, `rerank`
-// implies rerank, `openaiAudioTranscriptions` implies transcription,
-// `openaiAudioSpeech` implies speech, `decision` implies decision, and chat
-// generation protocols imply chat. Mixed endpoint sets use this first-match
-// order for the single kind while dispatch narrows on each endpoint's presence.
+// Mixed endpoint sets use first-match order for their model kind. Dispatch
+// checks each endpoint's presence independently.
 export const kindForEndpoints = (endpoints: ModelEndpoints): ModelKind => {
   if (endpoints.openaiEmbeddings) return 'embedding';
   if (endpoints.openaiImagesGenerations || endpoints.openaiImagesEdits) return 'image';

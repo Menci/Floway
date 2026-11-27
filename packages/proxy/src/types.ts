@@ -101,7 +101,7 @@ export interface DialedSocket {
   readable: ReadableStream<Uint8Array>;
   writable: WritableStream<Uint8Array>;
   /** Idempotent close. */
-  close(reason?: Error): Promise<void>;
+  close(): Promise<void>;
 }
 
 // Structurally identical to @floway-dev/platform's SocketDialOptions;

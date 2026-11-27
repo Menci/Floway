@@ -9,14 +9,17 @@ import type { DialTarget } from '../types.ts';
 import type { DuplexStream } from '@floway-dev/http';
 
 export const vlessFrameOverStream = async (
-  transport: { readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> },
+  transport: DuplexStream,
   uuid: string,
   target: DialTarget,
 ): Promise<DuplexStream> => {
   const header = buildVlessHeader(uuid, target);
   const writer = transport.writable.getWriter();
-  await writer.write(header);
-  writer.releaseLock();
+  try {
+    await writer.write(header);
+  } finally {
+    writer.releaseLock();
+  }
 
   const stripped = stripVlessReplyPrefix(transport.readable);
 

@@ -1,7 +1,7 @@
 import { isOpenAIResponsesTerminalEvent, type OpenAIResponsesResultEx, openaiResponsesResultToEvents, type OpenAIResponsesStreamEventEx } from './index.ts';
-import { decodeSseEvents, protocolDecodeError, type ProtocolByteStream, type ProtocolEventStream } from '../common/decode-sse-events.ts';
+import { decodeSseEvents, type ProtocolByteStream, type ProtocolEventStream } from '../common/decode-sse-events.ts';
 import { isJsonObject, type JsonObject } from '../common/json.ts';
-import { parseTargetStreamFrames } from '../common/parse-events.ts';
+import { parseTargetStreamFrames, protocolDecodeError } from '../common/parse-events.ts';
 import { parseSSEStream } from '../common/parse-sse.ts';
 import { doneFrame, eventFrame, type ProtocolFrame } from '../common/sse.ts';
 
@@ -56,6 +56,7 @@ const normalizeEvents = () => {
   let sawStructured = false;
   const sentWrapperTypes = new Set<OpenAIResponsesStreamEventEx['type']>();
   const { stamp, stampNext } = sequencer();
+
   return function* (data: OpenAIResponsesStreamEventEx, eventName: string | undefined) {
     // A keep-alive `ping` is neither a delta event nor a state-machine event,
     // so the OpenAI Responses event union admits no such member. Drop it off the raw
@@ -117,25 +118,39 @@ export type OpenAIResponsesSseFailureEvent =
   | { notification: JsonObject; failed?: JsonObject }
   | { notification?: JsonObject; failed: JsonObject };
 
-const responsesSseFailure = (event: OpenAIResponsesSseFailureEvent, cause?: unknown) => {
+const responsesSseFailure = (event: OpenAIResponsesSseFailureEvent, eventName?: string) => {
   const resource = event.failed?.response;
   const failedError = isJsonObject(resource) && isJsonObject(resource.error) ? resource.error : undefined;
   const notificationError = isJsonObject(event.notification?.error) ? event.notification.error : event.notification;
   const message = failedError?.message ?? notificationError?.message;
-  return protocolDecodeError(`Upstream OpenAI Responses SSE error${typeof message === 'string' ? `: ${message}` : ''}`, cause, event);
+  return protocolDecodeError(`Upstream OpenAI Responses SSE error${typeof message === 'string' ? `: ${message}` : ''}`, undefined, event, eventName);
 };
+
+const requiredObjects = new Map([
+  ['response.queued', 'response'],
+  ['response.created', 'response'],
+  ['response.in_progress', 'response'],
+  ['response.output_item.added', 'item'],
+  ['response.output_item.done', 'item'],
+  ['response.content_part.added', 'part'],
+  ['response.content_part.done', 'part'],
+  ['response.reasoning_summary_part.added', 'part'],
+  ['response.reasoning_summary_part.done', 'part'],
+]);
 
 export const decodeOpenAIResponsesStream = async function* <Failure>(
   body: ProtocolByteStream<Failure>,
 ): ProtocolEventStream<OpenAIResponsesStreamEventEx, Failure> {
   const normalize = normalizeEvents();
   let ended = false;
-  let notification: JsonObject | undefined;
+  let notification: { data: JsonObject; eventName?: string } | undefined;
   for await (const item of decodeSseEvents<OpenAIResponsesStreamEventEx, Failure>(body, {
-    protocol: 'OpenAI Responses', malformedJsonEventName: 'response', ignoreEvents: () => ended,
+    protocol: 'OpenAI Responses',
+    malformedJsonEventName: 'response',
+    ignoreEvents: () => ended,
   })) {
     if (!item.ok) {
-      yield notification === undefined ? item : responsesSseFailure({ notification }, item.error);
+      yield item;
       return;
     }
     const { data, eventName } = item.value;
@@ -144,44 +159,43 @@ export const decodeOpenAIResponsesStream = async function* <Failure>(
       ? wire.type
       : wire.type === undefined ? eventName ?? (isJsonObject(wire.error) ? 'error' : undefined) : undefined;
     if (type === undefined) {
-      yield notification === undefined
-        ? protocolDecodeError('Expected an OpenAI Responses SSE event type', data)
-        : responsesSseFailure({ notification }, data);
+      yield protocolDecodeError('Expected an OpenAI Responses SSE event type', undefined, data, eventName);
       return;
     }
     if (type === 'error') {
-      notification ??= wire.type === undefined ? { ...wire, type } : wire;
+      notification ??= { ...item.value, data: wire.type === undefined ? { ...wire, type } : wire };
       continue;
+    }
+    if (type === 'response.failed') {
+      const failed = wire.type === undefined ? { ...wire, type } : wire;
+      yield responsesSseFailure(notification === undefined ? { failed } : { notification: notification.data, failed }, eventName);
+      return;
     }
     const projected = projectSseJsonEvent(data, type);
     if (isOpenAIResponsesTerminalEvent(projected)) {
+      if (notification !== undefined) {
+        yield responsesSseFailure({ notification: notification.data }, notification.eventName);
+        return;
+      }
       const { response } = projected as { response?: unknown };
       if (!isJsonObject(response) || !Array.isArray(response.output) || !response.output.every(isExpandableOutputItem)
-        || (response.status !== 'completed' && response.status !== 'incomplete' && response.status !== 'failed')) {
-        yield notification === undefined
-          ? protocolDecodeError('Invalid terminal response resource in OpenAI Responses SSE', projected)
-          : responsesSseFailure({ notification }, projected);
-        return;
-      }
-      // The native protocol treats every failed resource as a failure. Translation owns the content-filter projection.
-      // https://github.com/Menci/Floway/blob/844908d7813c92b59e836e5b4cec772a156e53c4/packages/gateway/src/data-plane/chat/openai-responses/respond.ts#L190-L191
-      if (type === 'response.failed') {
-        const failed = wire.type === undefined ? { ...wire, type } : wire;
-        yield responsesSseFailure(notification === undefined ? { failed } : { notification, failed });
-        return;
-      }
-      if (notification !== undefined) {
-        yield responsesSseFailure({ notification });
+        || (response.status !== 'completed' && response.status !== 'incomplete')) {
+        yield protocolDecodeError('Invalid terminal response resource in OpenAI Responses SSE', undefined, projected, eventName);
         return;
       }
     }
     if (notification !== undefined) continue;
-    for (const event of normalize(data, eventName)) {
+    const field = requiredObjects.get(type);
+    if (field !== undefined && !isJsonObject(wire[field])) {
+      yield protocolDecodeError(`Expected OpenAI Responses SSE ${type}.${field} to be an object`, wire[field], wire, eventName);
+      return;
+    }
+    for (const event of normalize(projected, eventName)) {
       ended ||= isOpenAIResponsesTerminalEvent(event);
       yield { ok: true, value: event };
     }
   }
-  if (notification !== undefined) yield responsesSseFailure({ notification });
+  if (notification !== undefined) yield responsesSseFailure({ notification: notification.data }, notification.eventName);
   else if (!ended) yield protocolDecodeError('OpenAI Responses stream ended without a terminal response event');
 };
 

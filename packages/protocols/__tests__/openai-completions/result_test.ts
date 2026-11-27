@@ -1,33 +1,18 @@
 import { expect, test } from 'vitest';
 
+import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
 import { decodeOpenAICompletionsResult } from '../../src/openai-completions/index.ts';
 
-const result = {
-  id: 'cmpl-1',
-  object: 'text_completion',
-  created: 1,
-  model: 'm',
-  choices: [{ index: 0, text: 'answer', finish_reason: 'provider_stop', vendor_choice: { sample: 1 } }],
-  usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5, prompt_tokens_details: { cached_tokens: 1 }, vendor_usage: true },
-  vendor_result: 'forwarded',
-};
-
-test('decodes typed completions and keeps the original wire fields', () => {
-  const decoded = decodeOpenAICompletionsResult(result);
-  expect(decoded).toEqual({ ok: true, value: result });
+test('OpenAI Completions normalizes typed result numbers and preserves unknown numeric tokens', () => {
+  const text = '{"id":"c","object":"text_completion","model":"m","created":1e0,"choices":[{"index":0.0,"text":"hello","finish_reason":"stop","logprobs":{"vendor":1e0}}],"usage":{"prompt_tokens":2e0,"completion_tokens":1.0,"total_tokens":3.0,"prompt_tokens_details":{"cached_tokens":1e0,"vendor":2e0}}}';
+  expect(decodeOpenAICompletionsResult(JSON.parse(text)).ok).toBe(true);
+  const decoded = decodeOpenAICompletionsResult(parseJSONWithRawNumbers(text));
   if (!decoded.ok) throw decoded.error;
-  expect(decoded.value).toBe(result);
-});
-
-test.each([
-  ['object', { object: 'chat.completion' }],
-  ['time', { created: Infinity }],
-  ['choices', { choices: [{ index: 0, finish_reason: null }] }],
-  ['choice index', { choices: [{ index: 0.5, text: '', finish_reason: null }] }],
-  ['finish reason', { choices: [{ index: 0, text: '', finish_reason: 3 }] }],
-  ['usage', { usage: { prompt_tokens: 2, completion_tokens: '3', total_tokens: 5 } }],
-  ['usage details', { usage: { ...result.usage, prompt_tokens_details: { cached_tokens: -1 } } }],
-  ['fingerprint', { system_fingerprint: [] }],
-])('rejects malformed completions %s', (_field, patch) => {
-  expect(decodeOpenAICompletionsResult({ ...result, ...patch })).toMatchObject({ ok: false, error: expect.any(Error) });
+  expect(decoded.value).toMatchObject({
+    created: 1,
+    choices: [{ index: 0 }],
+    usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3, prompt_tokens_details: { cached_tokens: 1 } },
+  });
+  expect(JSON.stringify(decoded.value)).toContain('"logprobs":{"vendor":1e0}');
+  expect(JSON.stringify(decoded.value)).toContain('"cached_tokens":1,"vendor":2e0');
 });

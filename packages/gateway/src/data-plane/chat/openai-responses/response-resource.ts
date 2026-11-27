@@ -12,36 +12,11 @@ import type {
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
-// ── The policy boundary ──
-//
-// Interior stages never state a value they did not observe. The egress stage is
-// the only place Floway states one, and only where the wire schema forbids both
-// omission and `null`.
-//
-// The other half of that rule lives in the server-tool shim, which shipped
-// "absent-echo (no tools synthesized when upstream omits it)" in 44322150d
-// (#125) and whose synthesis paths throw on an absent `upstreamResponseSnapshot`
-// rather than fabricate a resource never captured. The two rules do not conflict
-// on any key, because they answer different questions:
-//
-// - The shim's snapshot is interior. Its output re-enters Floway: it becomes
-//   the prologue and terminal resource of a stitched multi-call turn, later
-//   shim logic reads it, and its items are persisted. A value invented there is
-//   indistinguishable from an observed one for every later reader.
-// - This boundary completes client resource fields after per-call metering,
-//   affinity projection, and item persistence. The schema defaults reach
-//   client delivery without changing the observations or stored items.
-//
-// #125's "no tools synthesized when upstream omits it" therefore still holds:
-// the interior resource carries no `tools`, and egress states `[]` on the way
-// out. `ResponseResource` declares twenty of its thirty-one required keys
-// non-nullable. Thirteen of those — `tools`, `tool_choice`, `truncation`,
-// `temperature`, `service_tier` among them — are ones no interior stage is
-// guaranteed to have observed, and the schema offers no way to say "the backend
-// decided", so the choice is between a stated default and a body that fails
-// validation. Two more, `created_at` and `store`, are answered from gateway
-// state below rather than from any default; the remaining five ride through
-// from the upstream.
+// Responses resources are completed at the client boundary. Hosted tools,
+// item persistence, affinity, and usage observe the resource before that step.
+// The wire schema requires defaults such as `tools: []` for missing non-nullable
+// fields. Missing nullable fields render as null, and `created_at` and `store`
+// can come from the gateway's own state.
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L2691-L2723
 
 // A required slot with no `null` alternative: `null` and `undefined` both mean
@@ -193,24 +168,12 @@ export const completeResponseResource = (
   };
 };
 
-export const completeOpenAIResponsesEvent = (
-  event: OpenAIResponsesStreamEventEx,
-  sources: ResponseResourceSources,
-): ClientOpenAIResponsesStreamEvent => {
-  switch (event.type) {
-  case 'response.queued':
-  case 'response.created':
-  case 'response.in_progress':
-    return { ...event, response: completeResponseResource(event.response, sources, false) };
-  case 'response.completed':
-  case 'response.incomplete':
-  case 'response.failed':
-    return { ...event, response: completeResponseResource(event.response, sources, true) };
-  default:
-    return event;
-  }
-};
-
+// The client-facing egress stage: every resource-bearing event carries the
+// complete resource, so a streamed response validates frame by frame and the
+// non-streaming body — which is the terminal frame's resource verbatim —
+// validates too. The narrowed yield type propagates the guarantee, so a stage
+// inserted between this one and a client-facing exit must preserve it or fail
+// to compile.
 export const wrapResponseResourceCompletion = async function* (
   frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
   sources: ResponseResourceSources,
@@ -220,6 +183,20 @@ export const wrapResponseResourceCompletion = async function* (
       yield frame;
       continue;
     }
-    yield eventFrame(completeOpenAIResponsesEvent(frame.event, sources));
+    const event = frame.event;
+    switch (event.type) {
+    case 'response.queued':
+    case 'response.created':
+    case 'response.in_progress':
+      yield eventFrame({ ...event, response: completeResponseResource(event.response, sources, false) });
+      continue;
+    case 'response.completed':
+    case 'response.incomplete':
+    case 'response.failed':
+      yield eventFrame({ ...event, response: completeResponseResource(event.response, sources, true) });
+      continue;
+    default:
+      yield eventFrame(event);
+    }
   }
 };

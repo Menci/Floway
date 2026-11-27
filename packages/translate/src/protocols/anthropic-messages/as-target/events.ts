@@ -1,4 +1,5 @@
 import type { AnthropicMessagesInputAssistantTurnState } from './assistant-turn.ts';
+import { unwrapToolArguments } from './tool-schema-envelope.ts';
 import { type AnthropicMessagesInputCounts, usageToIR } from './usage.ts';
 import type { ToolNameContext } from '../../../composition/request/tool-names.ts';
 import { createIRBuilder, type IRItemHandle, type IRPartHandle } from '../../../ir/output/builder.ts';
@@ -8,7 +9,6 @@ import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, type ReadFieldState, type ReadFieldStates } from '../../../round-trip/reference/reference-builder.ts';
 import { unwrapCustomToolInput } from '../../../shared/custom-tool.ts';
 import { requireJSONObject } from '../../../shared/json/object.ts';
-import type { TranslationFrame } from '../../../types.ts';
 import {
   type AnthropicMessagesAssistantContentBlock,
   type AnthropicMessagesStreamEventEx,
@@ -16,6 +16,7 @@ import {
   type AnthropicMessagesUsageDeltaEx,
   createAnthropicMessagesEventAccumulator,
 } from '@floway-dev/protocols/anthropic-messages';
+import type { ProtocolFrame } from '@floway-dev/protocols/common';
 
 const messagesCitationToIR = (citation: AnthropicMessagesTextCitation): IROutputSourceCitation | undefined => {
   const isSearchLocation = citation.type === 'web_search_result_location' || citation.type === 'search_result_location';
@@ -54,7 +55,7 @@ type MessagesBlockFieldState = NonNullable<NonNullable<AnthropicMessagesInputAss
 interface MessagesBlockState {
   readonly item: IRItemHandle | undefined;
   readonly part: IRPartHandle | undefined;
-  readonly tool: 'function' | 'custom' | undefined;
+  readonly tool: 'function' | 'enveloped' | 'custom' | undefined;
   annotationCount: number | undefined;
   textField: ReadFieldState<'text'> | undefined;
   jsonField?: ReadFieldState<'json'>;
@@ -63,8 +64,9 @@ interface MessagesBlockState {
 }
 
 export const readAnthropicMessagesEvents = async function* (
-  frames: AsyncIterable<TranslationFrame<AnthropicMessagesStreamEventEx>>,
+  frames: AsyncIterable<ProtocolFrame<AnthropicMessagesStreamEventEx>>,
   options: Partial<ToolNameContext> & {
+    envelopedFunctionToolNames?: ReadonlySet<string>;
     roundTrip: RoundTripReader<'anthropicMessages'>;
   },
 ): AsyncGenerator<IRRecord> {
@@ -111,7 +113,8 @@ export const readAnthropicMessagesEvents = async function* (
         item.append(['summary', 0], block.thinking, [appendReadField(options.roundTrip.builder, textField, block.thinking)]);
       }
     } else if (block.type === 'tool_use') {
-      tool = options.customToolNames?.has(block.name) === true ? 'custom' : 'function';
+      tool = options.customToolNames?.has(block.name) === true ? 'custom'
+        : options.envelopedFunctionToolNames?.has(block.name) === true ? 'enveloped' : 'function';
       // Restore allocated names, including bare names renamed to avoid collisions.
       const identity = options.originalToolNames?.get(block.name);
       const naming = identity ?? { name: block.name };
@@ -130,14 +133,6 @@ export const readAnthropicMessagesEvents = async function* (
   };
 
   for await (const frame of frames) {
-    if ('ok' in frame) {
-      const { event } = frame;
-      if (event !== undefined && event.type !== 'error') throw new TypeError('Messages stream failure must carry a native error event');
-      const error = event === undefined ? { message: frame.error instanceof Error ? frame.error.message : String(frame.error) } : event.error;
-      ir.event({ type: 'error', error });
-      yield* ir.drain();
-      return;
-    }
     if (frame.type === 'done') throw new Error('Messages done arrived without message_stop');
     const e = frame.event;
     if (e.type !== 'error') nativeAccumulator.accept(e);
@@ -184,15 +179,16 @@ export const readAnthropicMessagesEvents = async function* (
         break;
       case 'signature_delta': break;
       case 'input_json_delta':
-        if (d.partial_json !== '') {
-          if (block.jsonField === undefined) {
-            block.jsonField = createReadFieldState('json');
-            block.fieldState = { input: block.jsonField };
-          }
-          const partId = appendReadField(options.roundTrip.builder, block.jsonField, d.partial_json);
-          if (block.tool === 'custom') block.wrappedInput += d.partial_json;
-          else block.item.append('arguments', d.partial_json, [partId]);
+        if (d.partial_json === '') break;
+        if (block.tool === 'custom' || block.tool === 'enveloped') {
+          block.wrappedInput += d.partial_json;
+          break;
         }
+        if (block.jsonField === undefined) {
+          block.jsonField = createReadFieldState('json');
+          block.fieldState = { input: block.jsonField };
+        }
+        block.item.append('arguments', d.partial_json, [appendReadField(options.roundTrip.builder, block.jsonField, d.partial_json)]);
         break;
       case 'citations_delta': {
         if (block.part === undefined) throw new TypeError('Messages citation requires a text block');
@@ -219,11 +215,26 @@ export const readAnthropicMessagesEvents = async function* (
         if (block.tool === 'custom') {
           const input = unwrapCustomToolInput(block.wrappedInput);
           if (input !== '') block.item.append('input', input);
-        } else if (block.tool === 'function' && block.jsonField === undefined) {
-          // With no JSON fragments, the native block retains its initial input object.
-          const nativeBlock = nativeAccumulator.contentBlock(e.index);
-          if (nativeBlock?.type !== 'tool_use') throw new TypeError('Expected a Messages tool_use block');
-          block.item.append('arguments', JSON.stringify(requireJSONObject(nativeBlock.input)));
+        } else if (block.tool === 'enveloped' || (block.tool === 'function' && block.jsonField === undefined)) {
+          let input = block.wrappedInput;
+          if (input === '') {
+            const nativeBlock = nativeAccumulator.contentBlock(e.index);
+            if (nativeBlock?.type !== 'tool_use') throw new TypeError('Expected a Messages tool_use block');
+            input = JSON.stringify(requireJSONObject(nativeBlock.input));
+          }
+          if (block.tool === 'enveloped') {
+            const { json, objectArgument } = unwrapToolArguments(input);
+            if (objectArgument) {
+              // Only the inner object appears in the source turn and can be referenced on replay.
+              const field = createReadFieldState('json');
+              block.fieldState = { input: { arguments: field } };
+              block.item.append('arguments', json, [appendReadField(options.roundTrip.builder, field, json)]);
+            } else {
+              block.item.append('arguments', json);
+            }
+          } else {
+            block.item.append('arguments', input);
+          }
         }
         block.item.end();
       }

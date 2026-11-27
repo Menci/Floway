@@ -1,17 +1,16 @@
-import type { InputErrorDetails } from '../shared/errors.ts';
-import type { HttpResponseFact } from '@floway-dev/http';
-import type { ProtocolError } from '@floway-dev/provider';
+import { openAIChatError } from '../pipeline/local-answer.ts';
+import type { ChatRoutingFailure, InputErrorDetails } from '../shared/errors.ts';
 
-export const openAIResponsesLocalError = (
-  status: number,
-  message: string,
-  fields: { type?: string; param?: string | null; code?: string | null } = {},
-): { http: HttpResponseFact; outcome: ProtocolError } => ({
-  http: { status, statusText: '', headers: [['content-type', 'application/json']], body: null },
-  outcome: { kind: 'error', source: 'local', error: { error: { message, type: 'invalid_request_error', ...fields } } },
-});
+export const invalidOpenAIResponsesRequest = (error: InputErrorDetails) =>
+  openAIChatError(400, error.message, { param: error.param ?? 'input', code: error.code ?? null });
 
-export const openAIResponsesInputError = (error: InputErrorDetails) => {
-  const { http, outcome } = openAIResponsesLocalError(400, error.message, { param: error.param ?? 'input', code: error.code ?? null });
-  return { 'response.http': http, 'response.openaiResponses': outcome };
+export const renderOpenAIResponsesFailure = (failure: ChatRoutingFailure) => {
+  switch (failure.kind) {
+  case 'routing-unavailable':
+    return openAIChatError(400, failure.message, { param: 'input', code: 'responses_item_routing_unavailable' });
+  case 'model-missing':
+    return openAIChatError(404, `Model ${failure.model} is not available on any configured upstream.`);
+  case 'model-unsupported':
+    return openAIChatError(400, `Model ${failure.model} does not support the /responses endpoint.`);
+  }
 };

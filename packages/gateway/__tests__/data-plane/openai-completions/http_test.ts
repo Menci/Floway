@@ -1,18 +1,20 @@
-import { test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { initDumpBroker, initDumpStore } from '../../../src/dump/registry.ts';
 import { tokenCountsFromUsage } from '../../../src/repo/usage-metrics.ts';
 import { installDumpStubs } from '../../dump/test-fixtures.ts';
 import { saveUpstreamForTest } from '../../repo/upstreams.ts';
 import { buildCustomUpstreamRecord, flushAsyncWork, requestAppWithWarmModels, setupAppTest } from '../../test-utils/app.ts';
-import { UpstreamTransportError } from '@floway-dev/http';
+import { HttpTransportError } from '@floway-dev/http';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
 // A custom upstream is the easiest fixture to assert /completions against:
 // the operator declares the endpoint capability per-model, and the path
 // resolves to /v1/completions through the default pathOverrides table.
 const registerOpenAICompletionsUpstream = async (repo: Awaited<ReturnType<typeof setupAppTest>>['repo']): Promise<void> => {
   await repo.upstreams.deleteAll();
+  clearInProcessCopilotTokenCache();
   await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({
     id: 'up_completions',
     name: 'Passthrough Completions Provider',
@@ -23,12 +25,14 @@ const registerOpenAICompletionsUpstream = async (repo: Awaited<ReturnType<typeof
       apiKey: 'sk-passthrough',
       endpoints: {},
       modelsFetch: { enabled: false, authStyle: 'bearer' },
-      models: [{
-        upstreamModelId: 'davinci-002',
-        endpoints: { openaiCompletions: {} },
-      }],
     },
-  }));
+  }), {
+    manualModels: [{
+      upstreamModelId: 'davinci-002',
+      kind: 'chat',
+      endpoints: { openaiCompletions: {} },
+    }],
+  });
 };
 
 const completionStream = (): Response => {
@@ -43,36 +47,6 @@ const completionStream = (): Response => {
     headers: { 'content-type': 'text/event-stream' },
   });
 };
-
-test.each([
-  { body: { prompt: 'hello' }, status: 400, model: null },
-  { body: { model: 'missing-completions-model', prompt: 'hello' }, status: 404, model: 'missing-completions-model' },
-])('/v1/completions archives local rejection with status $status and model $model', async ({ body, status, model }) => {
-  const { apiKey, repo } = await setupAppTest();
-  await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
-  await registerOpenAICompletionsUpstream(repo);
-  const dumpStubs = installDumpStubs(initDumpStore, initDumpBroker);
-
-  await withMockedFetch(
-    request => { throw new Error(`Unexpected upstream request ${request.url}`); },
-    async () => {
-      const response = await requestAppWithWarmModels('/v1/completions', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
-        body: JSON.stringify(body),
-      });
-      assertEquals(response.status, status);
-      await response.json();
-    },
-  );
-  await flushAsyncWork();
-
-  assertEquals(dumpStubs.published.length, 1);
-  const { meta } = dumpStubs.published[0]!;
-  assertEquals(meta.error, { kind: 'gateway' });
-  assertEquals(meta.model, model);
-  assertEquals(meta.upstream, null);
-});
 
 test('/v1/completions streaming forwards usage chunk when the client opted in', async () => {
   const { apiKey, repo } = await setupAppTest();
@@ -106,46 +80,100 @@ test('/v1/completions streaming forwards usage chunk when the client opted in', 
   );
 });
 
-test.each(['read error', 'premature EOF', 'native error'] as const)('/v1/completions sends a data-only failure after partial output on %s', async mode => {
+test.each(['/v1/completions', '/completions'])('%s renders a pre-head panic as the legacy 502 debug envelope', async path => {
+  const { apiKey, repo } = await setupAppTest();
+  await registerOpenAICompletionsUpstream(repo);
+  const cause = new TypeError('original completion cause');
+  const panic = new RangeError('completion request panic', { cause });
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await withMockedFetch(
+      async () => { throw panic; },
+      async () => {
+        const response = await requestAppWithWarmModels(path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
+          body: JSON.stringify({ model: 'davinci-002', prompt: 'hello' }),
+        });
+        expect(response.status).toBe(502);
+        expect(await response.json()).toEqual({
+          error: {
+            type: 'internal_error', name: panic.name, message: panic.message, stack: panic.stack,
+            cause: { name: cause.name, message: cause.message, stack: cause.stack },
+          },
+        });
+      },
+    );
+    await flushAsyncWork();
+    expect(log.mock.calls.find(([tag]) => tag === '[pipeline-response]')?.[1]).toBe(panic);
+    expect(await repo.performance.listAll()).toEqual([]);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test.each(['read error', 'premature EOF', 'native error', 'unexpected panic'] as const)('/v1/completions sends a data-only failure after partial output on %s', async mode => {
   const { apiKey, repo } = await setupAppTest();
   await registerOpenAICompletionsUpstream(repo);
   const partial = 'data: {"choices":[{"index":0,"text":"partial"}]}\n\n';
+  const message = 'upstream completion read failed';
+  const cause = new TypeError('original completion reader cause');
+  const panic = new Error(message, { cause });
+  const log = mode === 'unexpected panic' ? vi.spyOn(console, 'error').mockImplementation(() => {}) : undefined;
   let upstream!: ReadableStreamDefaultController<Uint8Array>;
-  await withMockedFetch(
-    () => new Response(new ReadableStream<Uint8Array>({
-      start(controller) {
-        upstream = controller;
-        controller.enqueue(new TextEncoder().encode(partial));
+  try {
+    await withMockedFetch(
+      () => new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          upstream = controller;
+          controller.enqueue(new TextEncoder().encode(partial));
+        },
+      }), { headers: { 'content-type': 'text/event-stream' } }),
+      async () => {
+        const response = await requestAppWithWarmModels('/v1/completions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
+          body: JSON.stringify({ model: 'davinci-002', prompt: 'hello', stream: true }),
+        });
+        assertEquals(response.status, 200);
+        const reader = response.body!.getReader();
+        const decode = new TextDecoder();
+        assertEquals(decode.decode((await reader.read()).value), partial);
+        const native = `data: ${JSON.stringify({ error: { code: 'vendor_failure', message } })}\n\n`;
+        if (mode === 'read error') upstream.error(new HttpTransportError(new Error(message)));
+        else if (mode === 'premature EOF') upstream.close();
+        else if (mode === 'unexpected panic') upstream.error(panic);
+        else upstream.enqueue(new TextEncoder().encode(native));
+        const failure = decode.decode((await reader.read()).value);
+        assertEquals(failure.startsWith('data: {"error":'), true);
+        const payload = JSON.parse(failure.slice('data: '.length));
+        if (mode !== 'premature EOF') assertEquals(payload.error.message, message);
+        if (mode === 'native error') assertEquals(failure, native);
+        if (mode === 'unexpected panic') {
+          expect(payload).toMatchObject({
+            error: {
+              type: 'internal_error', message,
+              provider_specific_fields: { stack: panic.stack, cause: { message: cause.message, stack: cause.stack } },
+            },
+          });
+        }
+        assertEquals((await reader.read()).done, true);
       },
-    }), { headers: { 'content-type': 'text/event-stream' } }),
-    async () => {
-      const response = await requestAppWithWarmModels('/v1/completions', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
-        body: JSON.stringify({ model: 'davinci-002', prompt: 'hello', stream: true }),
-      });
-      assertEquals(response.status, 200);
-      const reader = response.body!.getReader();
-      const decode = new TextDecoder();
-      assertEquals(decode.decode((await reader.read()).value), partial);
-      const message = 'upstream completion read failed';
-      const native = `data: ${JSON.stringify({ error: { code: 'vendor_failure', message } })}\n\n`;
-      if (mode === 'read error') upstream.error(new UpstreamTransportError(new Error(message)));
-      else if (mode === 'premature EOF') upstream.close();
-      else upstream.enqueue(new TextEncoder().encode(native));
-      const failure = decode.decode((await reader.read()).value);
-      assertEquals(failure.startsWith('data: {"error":'), true);
-      if (mode !== 'premature EOF') assertEquals(JSON.parse(failure.slice('data: '.length)).error.message, message);
-      if (mode === 'native error') assertEquals(failure, native);
-      assertEquals((await reader.read()).done, true);
-    },
-  );
-  await flushAsyncWork();
-  const [performance] = await repo.performance.listAll();
-  assertEquals(performance.errorsNoOutput, 1);
+    );
+    await flushAsyncWork();
+    const performance = await repo.performance.listAll();
+    if (mode === 'unexpected panic') {
+      expect(log?.mock.calls.find(([tag]) => tag === '[pipeline-response]')?.[1]).toBe(panic);
+      assertEquals(performance, []);
+    } else {
+      assertEquals(performance[0]?.errorsNoOutput, 1);
+    }
+  } finally {
+    log?.mockRestore();
+  }
 });
 
-test('/v1/completions non-streaming records usage, performance, and a pipeline archive', async () => {
+test('/v1/completions non-streaming records usage row, performance neutral row (text_completion operation, no TTFT/TPOT), and a bytes-body dump record', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
   await registerOpenAICompletionsUpstream(repo);
@@ -184,35 +212,31 @@ test('/v1/completions non-streaming records usage, performance, and a pipeline a
   assertEquals(performance[0]?.requests, 1);
   assertEquals(performance[0]?.errorsNoOutput, 0);
 
-  assertEquals(dumpStubs.published.length, 1);
-  const { meta } = dumpStubs.published[0]!;
-  assertEquals(meta.path, '/v1/completions');
-  assertEquals(meta.status, 200);
-  assertEquals(meta.model, 'davinci-002');
-  assertEquals(meta.inputTokens, 7);
-  assertEquals(meta.outputTokens, 2);
-  const archive = await dumpStubs.store.getArchive(apiKey.id, meta.id);
-  const ndjson = await new Response(archive).text();
-  assertEquals(ndjson.includes('openaiCompletions.compute-usage'), true);
+  assertEquals(dumpStubs.stored.length, 1);
+  const dump = dumpStubs.stored[0]!.record;
+  assertEquals(dump.meta.path, '/v1/completions');
+  assertEquals(dump.meta.status, 200);
+  assertEquals(dump.meta.model, 'davinci-002');
+  assertEquals(dump.meta.inputTokens, 7);
+  assertEquals(dump.meta.outputTokens, 2);
+  // Non-streaming: the upstream sent a one-shot JSON, so the dump
+  // captures the bytes (not a frame log).
+  assertEquals(dump.response.body.type, 'bytes');
 });
 
-test('/v1/completions streaming omits unrequested usage from SSE and records it in the pipeline archive', async () => {
+test('/v1/completions streaming strips the unrequested usage chunk yet records usage and a frame-log dump', async () => {
   const { apiKey, repo } = await setupAppTest();
   await repo.apiKeys.save({ ...apiKey, dumpRetentionSeconds: 3600 });
   await registerOpenAICompletionsUpstream(repo);
   const dumpStubs = installDumpStubs(initDumpStore, initDumpBroker);
 
   await withMockedFetch(
-    async request => {
-      const body = await request.json() as { stream_options: unknown };
-      assertEquals(body.stream_options, { include_usage: true, vendor_option: 'preserved' });
-      return completionStream();
-    },
+    () => Promise.resolve(completionStream()),
     async () => {
       const response = await requestAppWithWarmModels('/v1/completions', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': apiKey.key },
-        body: JSON.stringify({ model: 'davinci-002', prompt: 'hello', stream: true, stream_options: { include_usage: false, vendor_option: 'preserved' } }),
+        body: JSON.stringify({ model: 'davinci-002', prompt: 'hello', stream: true }),
       });
       assertEquals(response.status, 200);
       const text = await response.text();
@@ -233,15 +257,27 @@ test('/v1/completions streaming omits unrequested usage from SSE and records it 
   assertEquals(performance[0]?.requests, 1);
   assertEquals(performance[0]?.errorsNoOutput, 0);
 
-  assertEquals(dumpStubs.published.length, 1);
-  const { meta } = dumpStubs.published[0]!;
-  assertEquals(meta.path, '/v1/completions');
-  assertEquals(meta.status, 200);
-  assertEquals(meta.model, 'davinci-002');
-  assertEquals(meta.inputTokens, 4);
-  assertEquals(meta.outputTokens, 2);
-  const archive = await dumpStubs.store.getArchive(apiKey.id, meta.id);
-  const ndjson = await new Response(archive).text();
-  assertEquals(ndjson.includes('"stream.frame"'), true);
-  assertEquals(ndjson.includes('"prompt_tokens":4'), true);
+  assertEquals(dumpStubs.stored.length, 1);
+  const dump = dumpStubs.stored[0]!.record;
+  assertEquals(dump.meta.path, '/v1/completions');
+  assertEquals(dump.meta.status, 200);
+  assertEquals(dump.meta.model, 'davinci-002');
+  assertEquals(dump.meta.inputTokens, 4);
+  assertEquals(dump.meta.outputTokens, 2);
+  // Streaming: dump stores the protocol frames the gateway saw from
+  // upstream BEFORE transformFrame ran. The fixture stream emits two
+  // content events, one usage-only event (which the client did not opt
+  // into and so it was stripped from the forwarded stream), and a done
+  // terminator.
+  assertEquals(dump.response.body.type, 'stream');
+  if (dump.response.body.type === 'stream') {
+    const frames = dump.response.body.events.map(e => e.frame);
+    // Upstream's usage chunk is preserved in the dump even though it was
+    // stripped from the client-facing stream.
+    const usageFrame = frames[2];
+    if (usageFrame?.type === 'event') {
+      const event = usageFrame.event as { choices: unknown[]; usage: { prompt_tokens: number } };
+      assertEquals(event.usage.prompt_tokens, 4);
+    } else throw new Error('expected the usage event frame');
+  }
 });

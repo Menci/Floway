@@ -1,136 +1,122 @@
-import { isCausedBy, signalAbortReason } from './abort.ts';
-import { UnsupportedContentEncodingError } from './errors.ts';
-import type { HttpBodyError, HttpRequestFact, HttpResponseFact, HttpStreamError } from './facts.ts';
+import { bindHttpAbort, isCausedBy } from './abort.ts';
+import { HttpResponseError, HttpTransportError } from './errors.ts';
+import type { HttpRequestFact, HttpResponseFact, HttpStreamError } from './facts.ts';
 import { responseHeaderEntries } from './headers.ts';
-import type { ProviderFetcher, ProviderFetchResult } from './types.ts';
-import { UpstreamTransportError } from './upstream-transport.ts';
+import type { Fetcher, FetchResponse } from './types.ts';
 import type { Result } from '@floway-dev/pipeline';
 import { revealSecret } from '@floway-dev/pipeline/transport';
 
-type HttpByteStream = AsyncGenerator<Result<Uint8Array, HttpBodyError>, void, unknown>;
-type HttpResponseSource = Omit<HttpResponseFact, 'body'> & { body: HttpByteStream | null };
+export type SerializedHttpRequest = Omit<HttpRequestFact, 'body'> & { body: string | Uint8Array | null };
 
-const bindAbort = (parent: AbortSignal) => {
-  const controller = new AbortController();
-  const onAbort = () => controller.abort(new Error('HTTP request cancelled', { cause: signalAbortReason(parent) }));
-  let bound = true;
-  parent.addEventListener('abort', onAbort, { once: true });
-  return {
-    signal: controller.signal,
-    release: () => {
-      if (!bound) return;
-      bound = false;
-      parent.removeEventListener('abort', onAbort);
-    },
-  };
-};
+type HttpByteStream = AsyncGenerator<Result<Uint8Array, HttpStreamError>, void, unknown>;
 
-const ioFailure = (cause: unknown, signal: AbortSignal): HttpStreamError | undefined => {
-  if (isCausedBy(cause, signal.reason)) return { kind: 'abort', cause };
-  if (cause instanceof UpstreamTransportError) return { kind: 'transport', cause };
-};
+export type HttpResponseSource = Omit<HttpResponseFact, 'body'> & { body: HttpByteStream | null };
 
-const settleFetch = <T>(pending: Promise<T>, signal: AbortSignal): Promise<Result<T, HttpStreamError>> => pending.then(
-  value => ({ ok: true, value }),
-  (cause: unknown) => {
-    const failure = ioFailure(cause, signal);
-    if (failure !== undefined) return { ok: false, error: failure };
-    throw cause;
-  },
-);
-
-const settleRead = <T>(
-  pending: Promise<T>,
+const httpFailure = (
+  cause: unknown,
   signal: AbortSignal,
-  identify: ProviderFetchResult['identifyBodyTransportFailure'],
-): Promise<Result<T, HttpBodyError>> => pending.then(
-  value => ({ ok: true, value }),
-  (cause: unknown) => {
-    const failure = ioFailure(cause, signal);
-    if (failure !== undefined) return { ok: false, error: failure };
-    if (cause instanceof UnsupportedContentEncodingError) return { ok: false, error: { kind: 'protocol', cause } };
-    const transport = identify?.(cause);
-    if (transport !== undefined) return { ok: false, error: { kind: 'transport', cause: transport } };
-    throw cause;
-  },
-);
+  classifyBodyFailure?: FetchResponse['classifyBodyFailure'],
+): HttpStreamError => {
+  if (isCausedBy(cause, signal.reason)) return { kind: 'abort', cause };
+  if (cause instanceof HttpTransportError || cause instanceof HttpResponseError) {
+    return { kind: 'transport', cause };
+  }
+  const classified = classifyBodyFailure?.(cause);
+  if (classified !== undefined) return classified;
+  throw cause;
+};
 
-const readHttpResponseBody = (
+const readBody = (
   body: ReadableStream<Uint8Array>,
-  { signal, release }: ReturnType<typeof bindAbort>,
-  identify: ProviderFetchResult['identifyBodyTransportFailure'],
+  classifyBodyFailure: FetchResponse['classifyBodyFailure'],
+  { signal, release }: ReturnType<typeof bindHttpAbort>,
 ): HttpByteStream => {
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let closed = false;
-  const finish = (): void => {
-    if (closed) return;
-    closed = true;
-    reader?.releaseLock();
-    release();
+  let started = false;
+  let abandoned = false;
+  const cancel = async (target: Pick<ReadableStream<Uint8Array>, 'cancel'>): Promise<void> => {
+    try {
+      await target.cancel();
+    } catch (cause) {
+      if (!abandoned) throw cause;
+      // An errored stream rejects cancellation with its stored failure. The
+      // caller has relinquished expected results on this remainder.
+      httpFailure(cause, signal, classifyBodyFailure);
+    }
   };
-  const items = (async function* (): HttpByteStream {
-    let failure: HttpBodyError | undefined;
+  const stream = (async function* (): HttpByteStream {
+    started = true;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let terminal = false;
+    let failure: HttpStreamError;
     try {
       reader = body.getReader();
       while (true) {
-        // Check cancellation before starting the next read, while there is no pending I/O to classify.
-        if (signal.aborted) {
-          const cancellation = await settleRead(reader.cancel(signal.reason), signal, undefined);
-          failure = cancellation.ok ? { kind: 'abort', cause: signal.reason } : cancellation.error;
+        let item: ReadableStreamReadResult<Uint8Array>;
+        try {
+          item = await reader.read();
+        } catch (cause) {
+          terminal = true;
+          failure = httpFailure(cause, signal, classifyBodyFailure);
           break;
         }
-        const item = await settleRead(reader.read(), signal, identify);
-        if (!item.ok) {
-          failure = item.error;
-          break;
+        if (item.done) {
+          terminal = true;
+          return;
         }
-        if (item.value.done) return;
-        yield { ok: true, value: item.value.value };
+        yield { ok: true, value: item.value };
       }
     } finally {
-      finish();
+      release();
+      try {
+        if (reader !== undefined && !terminal) await cancel(reader);
+      } finally {
+        reader?.releaseLock();
+      }
     }
     yield { ok: false, error: failure };
   })();
-  const end = items.return.bind(items);
-  let closing: ReturnType<HttpByteStream['return']> | undefined;
-  items.return = value => closing ??= (async () => {
-    if (!closed) {
-      release();
-      try { await (reader === undefined ? body.cancel() : reader.cancel()); } finally { finish(); }
-    }
-    return await end(value);
-  })();
-  return items;
+
+  // Native generator return skips its finally block before the first next.
+  // The HTTP source already owns the response stream at that point.
+  const end = stream.return.bind(stream);
+  stream.return = value => {
+    abandoned = true;
+    if (started) return end(value);
+    started = true;
+    release();
+    const closed = end(value);
+    return cancel(body).then(() => closed);
+  };
+  return stream;
 };
 
 export const sendHttpRequest = async (
-  fetcher: ProviderFetcher,
-  request: HttpRequestFact,
+  fetcher: Fetcher,
+  request: SerializedHttpRequest,
   signal: AbortSignal,
 ): Promise<Result<HttpResponseSource, HttpStreamError>> => {
-  if (signal.aborted) return { ok: false, error: { kind: 'abort', cause: signalAbortReason(signal) } };
+  if (signal.aborted) return { ok: false, error: { kind: 'abort', cause: signal.reason } };
+  const { url, method, body } = request;
   const headers: [string, string][] = request.headers.map(([name, value]) => [name, typeof value === 'string' ? value : revealSecret(value)]);
-  const body = request.body === null || request.body.buffer instanceof ArrayBuffer
-    ? request.body as Uint8Array<ArrayBuffer> | null
-    : new Uint8Array(request.body);
-  const binding = bindAbort(signal);
-  let readingBody = false;
+  const wireBody = body instanceof Uint8Array
+    ? body.buffer instanceof ArrayBuffer ? body as Uint8Array<ArrayBuffer> : new Uint8Array(body)
+    : body;
+  const binding = bindHttpAbort(signal);
+  let transferred = false;
   try {
-    const { url, method } = request;
-    const init = { method, headers, body, signal: binding.signal };
+    let response: FetchResponse;
     const startedAt = performance.now();
-    const result = await settleFetch(fetcher(url, init), binding.signal);
-    if (!result.ok) return result;
-    const { response, identifyBodyTransportFailure } = result.value;
-    const { status, statusText, body: readable } = response;
+    try {
+      response = await fetcher(url, { method, headers, body: wireBody, signal: binding.signal });
+    } catch (cause) {
+      return { ok: false, error: httpFailure(cause, binding.signal) };
+    }
+    const { status, statusText, body: readable, classifyBodyFailure } = response;
     const responseHeaders = responseHeaderEntries(response);
-    readingBody = readable !== null;
-    return {
-      ok: true,
-      value: { status, statusText, headers: responseHeaders, body: readable === null ? null : readHttpResponseBody(readable, binding, identifyBodyTransportFailure), startedAt },
-    };
+    const source = readable === null ? null : readBody(readable, classifyBodyFailure, binding);
+    transferred = source !== null;
+    return { ok: true, value: { status, statusText, headers: responseHeaders, body: source, startedAt } };
   } finally {
-    if (!readingBody) binding.release();
+    if (!transferred) binding.release();
   }
 };

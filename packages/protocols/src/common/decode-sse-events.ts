@@ -1,24 +1,10 @@
 import { isJsonObject, type JsonObject } from './json.ts';
+import { parseTargetStreamFrame, protocolDecodeError, type ParseTargetStreamFramesOptions, type ProtocolDecodeError } from './parse-events.ts';
 import { parseSseFrames } from './parse-sse.ts';
 import type { Result } from '@floway-dev/pipeline';
 
-export interface ProtocolDecodeError {
-  kind: 'protocol';
-  cause: unknown;
-  event?: JsonObject;
-  eventName?: string;
-}
-
 export type ProtocolByteStream<Failure> = AsyncIterable<Result<Uint8Array, Failure>>;
 export type ProtocolEventStream<Event, Failure> = AsyncGenerator<Result<Event, Failure | ProtocolDecodeError>, void, unknown>;
-
-export const protocolDecodeError = (message: string, cause?: unknown, event?: JsonObject, eventName?: string): Result<never, ProtocolDecodeError> => ({
-  ok: false,
-  error: {
-    kind: 'protocol', cause: new Error(message, { cause }),
-    ...(event === undefined ? {} : { event }), ...(eventName === undefined ? {} : { eventName }),
-  },
-});
 
 export const protocolSseError = (protocol: string, event: JsonObject, eventName?: string): Result<never, ProtocolDecodeError> => {
   const details = isJsonObject(event.error) ? event.error : event;
@@ -26,50 +12,48 @@ export const protocolSseError = (protocol: string, event: JsonObject, eventName?
   return protocolDecodeError(`Upstream ${protocol} SSE error${message}`, undefined, event, eventName);
 };
 
-interface DecodeSseEventsOptions {
-  protocol: string;
-  malformedJsonEventName?: string;
-  onRawFrame?: boolean;
+interface DecodeSseEventsOptions extends ParseTargetStreamFramesOptions {
   onDone?: () => void;
   ignoreEvents?: () => boolean;
 }
 
+export interface OpenAISseWireEvent<Event> {
+  data: Event;
+  eventName?: string;
+}
+
 export const decodeSseEvents = async function* <Event, Failure>(
   body: ProtocolByteStream<Failure>,
-  { protocol, malformedJsonEventName, onRawFrame, onDone, ignoreEvents }: DecodeSseEventsOptions,
-): ProtocolEventStream<{ data: Event & JsonObject; eventName: string | undefined }, Failure> {
+  options: DecodeSseEventsOptions,
+): ProtocolEventStream<OpenAISseWireEvent<Event & JsonObject>, Failure> {
   let ended = false;
   for await (const item of parseSseFrames(body)) {
     if (!item.ok) {
       yield item;
       return;
     }
-    if (ended || ignoreEvents?.()) continue;
-    const frame = item.value;
-    if (frame.type === 'sse-raw' && onRawFrame !== true) continue;
-    const text = frame.data.trim();
-    if (text.length === 0) continue;
-    if (text === '[DONE]') {
+    // Keep reading through transport EOF to observe a late read failure.
+    if (ended || options.ignoreEvents?.()) continue;
+    const parsed = parseTargetStreamFrame(item.value, options);
+    if (!parsed.ok) {
+      yield parsed;
+      return;
+    }
+    const frame = parsed.value;
+    if (frame === null) continue;
+    if (frame.type === 'done') {
       ended = true;
-      onDone?.();
+      options.onDone?.();
       continue;
     }
-    const eventName = frame.type === 'sse' ? frame.event : undefined;
-    const context = eventName ?? malformedJsonEventName;
-    const description = context ? `${protocol} SSE event "${context}"` : `${protocol} SSE event`;
-    let data: unknown;
-    try {
-      data = JSON.parse(text) as unknown;
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      yield protocolDecodeError(`Malformed upstream ${description} JSON: ${text}`, error);
+    const eventName = frame.type === 'sse-json' ? frame.frame.event : undefined;
+    if (!isJsonObject(frame.data)) {
+      const name = eventName ?? options.malformedJsonEventName;
+      const description = name ? `event "${name}"` : 'event';
+      yield protocolDecodeError(`Expected a JSON object in upstream ${options.protocol} SSE ${description}`, frame.data, undefined, eventName);
       return;
     }
-    if (!isJsonObject(data)) {
-      yield protocolDecodeError(`Expected a JSON object in upstream ${description}`, data);
-      return;
-    }
-    yield { ok: true, value: { data: data as Event & JsonObject, eventName } };
+    yield { ok: true, value: { data: frame.data as Event & JsonObject, ...(eventName === undefined ? {} : { eventName }) } };
   }
 };
 
@@ -77,11 +61,6 @@ interface OpenAISseCompletion<Event> {
   missing: string;
   done?: true;
   event?: (event: Event) => boolean;
-}
-
-export interface OpenAISseWireEvent<Event> {
-  data: Event;
-  eventName?: string;
 }
 
 export const decodeOpenAISseWireEvents = async function* <Event, Failure>(
@@ -102,7 +81,7 @@ export const decodeOpenAISseWireEvents = async function* <Event, Failure>(
       return;
     }
     ended = completion?.event?.(data) === true;
-    yield { ok: true, value: { data, ...(eventName === undefined ? {} : { eventName }) } };
+    yield item;
   }
   if (completion !== undefined && !ended) yield protocolDecodeError(completion.missing);
 };
@@ -114,5 +93,24 @@ export const decodeOpenAISseEvents = async function* <Event, Failure>(
 ): ProtocolEventStream<Event, Failure> {
   for await (const item of decodeOpenAISseWireEvents(body, protocol, completion)) {
     yield item.ok ? { ok: true, value: item.value.data } : item;
+  }
+};
+
+export const decodeOpenAISseWireEventsWithType = async function* <Failure>(
+  body: ProtocolByteStream<Failure>,
+  protocol: string,
+): ProtocolEventStream<OpenAISseWireEvent<JsonObject & { type?: string }>, Failure> {
+  for await (const item of decodeOpenAISseWireEvents<JsonObject & { type?: string }, Failure>(body, protocol)) {
+    if (!item.ok) {
+      yield item;
+      return;
+    }
+    const { data, eventName } = item.value;
+    const { type } = data;
+    if (type !== undefined && typeof type !== 'string') {
+      yield protocolDecodeError(`Expected upstream ${protocol} SSE type to be a string`, type, data, eventName);
+      return;
+    }
+    yield item;
   }
 };

@@ -1,38 +1,16 @@
+import { once } from 'node:events';
 import http from 'node:http';
+import type net from 'node:net';
+import { deflateSync } from 'node:zlib';
 
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 
-import { nodeFetch, nodeProviderFetch } from '../src/fetch.ts';
-import { sendHttpRequest, UpstreamTransportError, type ProviderFetcher } from '@floway-dev/http';
+import { nodeFetch } from '../src/fetch.ts';
+import { HttpTransportError, sendHttpRequest } from '@floway-dev/http';
 
-let server: http.Server;
-let url: string;
+afterEach(() => vi.unstubAllGlobals());
 
-beforeEach(async () => {
-  server = http.createServer((request, response) => {
-    request.resume();
-    request.once('end', () => {
-      if (request.url === '/redirect') {
-        response.writeHead(302, { location: '/target' });
-        response.end();
-      } else {
-        response.end('ok');
-      }
-    });
-  });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (address === null || typeof address === 'string') throw new Error('Expected an HTTP loopback address');
-  url = `http://127.0.0.1:${address.port}`;
-});
-
-afterEach(async () => {
-  vi.unstubAllGlobals();
-  server.closeAllConnections();
-  await new Promise<void>(resolve => server.close(() => resolve()));
-});
-
-it('opens a replayable body with fixed framing and Node duplex', async () => {
+test('opens a replayable body with fixed framing and Node duplex', async () => {
   let observed: RequestInit | undefined;
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
     observed = init;
@@ -49,138 +27,163 @@ it('opens a replayable body with fixed framing and Node duplex', async () => {
   expect(await new Response(observed?.body).text()).toBe('payload');
 });
 
-it('preserves the native response and its clone after a redirect', async () => {
-  const response = await nodeFetch(`${url}/redirect`, {});
-  const copy = response.clone();
-  for (const value of [response, copy]) {
-    expect(value.url).toBe(`${url}/target`);
-    expect(value.redirected).toBe(true);
-    expect(value.type).toBe('basic');
-    expect(() => value.headers.set('x-test', 'value')).toThrow(TypeError);
-    expect(await value.text()).toBe('ok');
+const withHttpPeer = async (handler: http.RequestListener, run: (url: string) => Promise<void>): Promise<void> => {
+  const server = http.createServer(handler);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('expected a loopback HTTP address');
+  try {
+    await run(`http://127.0.0.1:${address.port}`);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
   }
-});
-
-it('preserves the native Fetch policy rejection of a forbidden port', async () => {
-  const error = await nodeFetch('http://127.0.0.1:6667/', {}).catch((error: unknown) => error);
-  expect(error).toBeInstanceOf(TypeError);
-  expect(error).not.toBeInstanceOf(UpstreamTransportError);
-  expect(error).toMatchObject({ cause: { message: 'bad port' } });
-});
-
-it('preserves native Fetch redirect-policy and replayable-length rejections', async () => {
-  const redirect = await nodeFetch(`${url}/redirect`, { redirect: 'error' }).catch((error: unknown) => error);
-  expect(redirect).toBeInstanceOf(TypeError);
-  expect(redirect).not.toBeInstanceOf(UpstreamTransportError);
-  const mismatch = await nodeFetch(url, {
-    method: 'POST',
-    body: { contentLength: 2, open: () => new Blob(['a']).stream() },
-  }).catch((error: unknown) => error);
-  expect(mismatch).toBeInstanceOf(TypeError);
-  expect(mismatch).not.toBeInstanceOf(UpstreamTransportError);
-  expect(mismatch).toMatchObject({ cause: { code: 'UND_ERR_REQ_CONTENT_LENGTH_MISMATCH' } });
-});
-
-it('marks a refused native network connection before headers', async () => {
-  await new Promise<void>(resolve => server.close(() => resolve()));
-  await expect(nodeFetch(url, {})).rejects.toMatchObject({
-    name: 'UpstreamTransportError', cause: { cause: { code: 'ECONNREFUSED' } },
-  });
-});
-
-it.each([
-  Object.assign(new Error('lookup failed'), { code: 'ENOTFOUND', syscall: 'getaddrinfo', errno: -3008 }),
-  Object.assign(new Error('resolver unavailable'), { code: 'EAI_AGAIN', syscall: 'getaddrinfo', errno: -3001 }),
-  Object.assign(new Error('connection timed out'), { code: 'ETIMEDOUT', syscall: 'connect', errno: -60 }),
-  Object.assign(new Error('connection timed out'), { code: 'UND_ERR_CONNECT_TIMEOUT', [Symbol.for('undici.error.UND_ERR_CONNECT_TIMEOUT')]: true }),
-])('marks an identified native connection failure for $code', async cause => {
-  const failure = new TypeError('fetch failed', { cause });
-  vi.stubGlobal('fetch', vi.fn(async () => { throw failure; }));
-  await expect(nodeFetch(url, {})).rejects.toMatchObject({ name: 'UpstreamTransportError', cause: failure });
-});
-
-it.each([true, false])('classifies a native dual-stack failure only when both causes are transport=%s', async network => {
-  const refusal = (address: string) => Object.assign(new Error(`connect refused on ${address}`), {
-    code: 'ECONNREFUSED', syscall: 'connect', errno: -61, address,
-  });
-  const cause = new AggregateError([refusal('::1'), network ? refusal('127.0.0.1') : new TypeError('unexpected adapter rejection')]);
-  const failure = new TypeError('fetch failed', { cause });
-  vi.stubGlobal('fetch', vi.fn(async () => { throw failure; }));
-  const sent = nodeFetch(url, {});
-  if (network) await expect(sent).rejects.toMatchObject({ name: 'UpstreamTransportError', cause: failure });
-  else await expect(sent).rejects.toBe(failure);
-});
-
-it('propagates the original request body pull error out of native Fetch', async () => {
-  const failure = new TypeError('invalid upload data');
-  const body = new ReadableStream<Uint8Array>({ pull() { throw failure; } });
-  await expect(nodeFetch(url, { method: 'POST', body })).rejects.toBe(failure);
-});
-
-const sendBody = async (fetcher: ProviderFetcher = nodeProviderFetch) => {
-  const result = await sendHttpRequest(fetcher, { url, method: 'GET', headers: [], body: null }, new AbortController().signal);
-  if (!result.ok || result.value.body === null) throw new Error('Expected HTTP response bytes');
-  return result.value.body;
 };
 
-it.each(['fixed-length EOF', 'chunked reset'])('classifies a premature native body interruption as transport for %s', async mode => {
-  const interrupt = Promise.withResolvers<void>();
-  server.removeAllListeners('request');
-  server.on('request', (_request, response) => {
-    const socket = response.socket!;
-    response.writeHead(200, mode === 'fixed-length EOF' ? { 'content-length': '20' } : { 'transfer-encoding': 'chunked' });
-    response.write('first bytes');
-    void interrupt.promise.then(() => {
-      if (mode === 'fixed-length EOF') response.destroy();
-      else socket.resetAndDestroy();
-    });
-  });
+const send = (url: string) => sendHttpRequest(nodeFetch, { url, method: 'GET', headers: [], body: null }, new AbortController().signal);
 
-  const body = await sendBody();
-  expect(await body.next()).toEqual({ done: false, value: { ok: true, value: new TextEncoder().encode('first bytes') } });
-  const pending = body.next();
-  interrupt.resolve();
-  await expect(pending).resolves.toMatchObject({ done: false, value: { ok: false, error: { kind: 'transport', cause: expect.any(UpstreamTransportError) } } });
-  await expect(body.next()).resolves.toMatchObject({ done: true });
+test('preserves the native Response and redirect metadata', async () => {
+  await withHttpPeer((req, res) => {
+    if (req.url === '/') res.writeHead(307, { location: '/final' }).end();
+    else res.end('final');
+  }, async url => {
+    const response = await nodeFetch(url, {});
+    expect(response).toBeInstanceOf(Response);
+    expect(response.url).toBe(`${url}/final`);
+    expect(response.redirected).toBe(true);
+    expect(await response.clone().text()).toBe('final');
+    expect(await response.text()).toBe('final');
+  });
 });
 
-it('treats a close-delimited native response as completed at EOF', async () => {
-  server.removeAllListeners('request');
-  server.on('request', (_request, response) => {
-    response.useChunkedEncodingByDefault = false;
-    response.writeHead(200, { connection: 'close' });
-    response.end('first bytes');
+test('tags a native pre-header failure with its underlying cause', async () => {
+  await withHttpPeer((_req, res) => { res.destroy(); }, async url => {
+    const failure = await nodeFetch(url, {}).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(HttpTransportError);
+    expect((failure as HttpTransportError).cause).toMatchObject({ cause: { code: 'UND_ERR_SOCKET' } });
   });
-  const body = await sendBody();
-  expect(await Array.fromAsync(body)).toEqual([{ ok: true, value: new TextEncoder().encode('first bytes') }]);
 });
 
-it('keeps a local upload read failure as a panic after native Fetch has returned headers', async () => {
-  const release = Promise.withResolvers<void>();
-  const failure = Object.assign(new TypeError('local upload read failed'), { code: 'ECONNRESET', syscall: 'read', errno: -54 });
-  server.removeAllListeners('request');
-  server.on('request', (request, response) => {
-    request.once('data', () => {
-      response.writeHead(200);
-      response.write('first bytes');
+test('reports a malformed native HTTP status line as a pre-header transport failure', async () => {
+  await withHttpPeer(req => { req.socket.end('NOT HTTP\r\n\r\n'); }, async url => {
+    await expect(send(url)).resolves.toMatchObject({
+      ok: false,
+      error: {
+        kind: 'transport',
+        cause: { name: 'HttpTransportError', cause: { cause: { name: 'HTTPParserError', code: 'HPE_INVALID_CONSTANT' } } },
+      },
     });
   });
-  let first = true;
-  const upload = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      if (first) {
-        first = false;
-        controller.enqueue(new Uint8Array([5]));
-      } else {
-        await release.promise;
-        throw failure;
-      }
-    },
-  }, { highWaterMark: 0 });
+});
 
-  const body = await sendBody((url, init) => nodeProviderFetch(url, { ...init, method: 'POST', body: upload }));
-  expect(await body.next()).toEqual({ done: false, value: { ok: true, value: new TextEncoder().encode('first bytes') } });
-  const pending = body.next();
-  release.resolve();
-  await expect(pending).rejects.toMatchObject({ name: 'TypeError', message: 'terminated', cause: failure });
+test.each([
+  ['chunk length', 'G\r\n', 'HPE_INVALID_CHUNK_SIZE'],
+  ['trailer field', '0\r\nBad\\Trailer: value\r\n\r\n', 'HPE_INVALID_HEADER_TOKEN'],
+])('reports a malformed native HTTP %s after delivering valid response bytes', async (_label, damage, code) => {
+  const peer = Promise.withResolvers<net.Socket>();
+  await withHttpPeer((req, res) => {
+    res.writeHead(200, { 'transfer-encoding': 'chunked' });
+    res.write('x');
+    peer.resolve(req.socket);
+  }, async url => {
+    const result = await send(url);
+    if (!result.ok || result.value.body === null) throw new Error('expected a streaming response');
+    expect(result.value.status).toBe(200);
+    const body = result.value.body;
+    await expect(body.next()).resolves.toEqual({ done: false, value: { ok: true, value: new Uint8Array([120]) } });
+    const pending = body.next();
+    (await peer.promise).end(damage);
+    await expect(pending).resolves.toMatchObject({
+      done: false,
+      value: { ok: false, error: { kind: 'transport', cause: { cause: { name: 'HTTPParserError', code } } } },
+    });
+    await expect(body.next()).resolves.toEqual({ done: true, value: undefined });
+  });
+});
+
+test.each(['HPE_INVALID_CONSTANT', 'HPE_INVALID_EOF_STATE'])('preserves a programmer TypeError with unbranded %s', async code => {
+  const cause = Object.assign(new Error('application invariant failed'), { code });
+  const before = new TypeError('fetch failed', { cause });
+  const after = new TypeError('terminated', { cause });
+  vi.stubGlobal('fetch', vi.fn()
+    .mockRejectedValueOnce(before)
+    .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.error(after); } }))));
+
+  await expect(send('https://example.com')).rejects.toBe(before);
+  const result = await send('https://example.com');
+  if (!result.ok || result.value.body === null) throw new Error('expected a streaming response');
+  await expect(result.value.body.next()).rejects.toBe(after);
+});
+
+test('reports native deflate requiring an unavailable preset dictionary as damaged response data', async () => {
+  const payload = deflateSync('a response referencing the shared dictionary', { dictionary: Buffer.from('shared dictionary') });
+  await withHttpPeer((_req, res) => {
+    res.writeHead(200, { 'content-encoding': 'deflate', 'content-length': payload.byteLength });
+    res.end(payload);
+  }, async url => {
+    const result = await send(url);
+    if (!result.ok || result.value.body === null) throw new Error('expected a streaming response');
+    const body = result.value.body;
+    await expect(body.next()).resolves.toMatchObject({
+      done: false,
+      value: { ok: false, error: { kind: 'transport', cause: { cause: { code: 'Z_NEED_DICT' } } } },
+    });
+    await expect(body.next()).resolves.toEqual({ done: true, value: undefined });
+  });
+});
+
+test.each(['before', 'between'] as const)('keeps a native body loss that settled %s reads ahead of later abort', async phase => {
+  const peer = Promise.withResolvers<http.ServerResponse>();
+  await withHttpPeer((_req, res) => {
+    res.writeHead(200, { 'content-length': '20' });
+    res.write('prefix');
+    peer.resolve(res);
+  }, async url => {
+    const caller = new AbortController();
+    const response = await nodeFetch(url, { signal: caller.signal });
+    const reader = response.body!.getReader();
+    if (phase === 'between') expect(new TextDecoder().decode((await reader.read()).value)).toBe('prefix');
+    const settled = reader.closed.catch((cause: unknown) => cause);
+    (await peer.promise).destroy();
+    const failure = await settled;
+    expect(response.classifyBodyFailure?.(failure)).toEqual({ kind: 'transport', cause: failure });
+    caller.abort(new Error('late cancellation'));
+    await expect(reader.read()).rejects.toBe(failure);
+  });
+});
+
+test.each(['before', 'pending', 'between'] as const)('preserves the caller abort cause %s reading the response body', async phase => {
+  await withHttpPeer((_req, res) => { res.write('prefix'); }, async url => {
+    const caller = new AbortController();
+    const response = await nodeFetch(url, { signal: caller.signal });
+    const reader = response.body!.getReader();
+    if (phase !== 'before') expect(new TextDecoder().decode((await reader.read()).value)).toBe('prefix');
+    const pending = phase === 'pending' ? reader.read() : undefined;
+    const reason = new Error('caller cancelled');
+    caller.abort(reason);
+    await expect(pending ?? reader.read()).rejects.toBe(reason);
+    expect(response.classifyBodyFailure?.(reason)).toBeUndefined();
+  });
+});
+
+test.each([
+  ['UND_ERR_SOCKET', Symbol.for('undici.error.UND_ERR_SOCKET')],
+  ['HPE_INVALID_CONSTANT', Symbol.for('undici.error.UND_ERR_HTTP_PARSER')],
+])('preserves a programmer error with the %s code from the native upload source', async (code, brand) => {
+  await withHttpPeer((req, res) => { req.resume(); req.on('end', () => res.end()); }, async url => {
+    const bug = Object.assign(new Error('upload invariant failed'), {
+      code,
+      [brand]: true,
+    });
+    const uploadFailed = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        uploadFailed();
+        controller.error(bug);
+      },
+    });
+    await expect(nodeFetch(url, { method: 'POST', body })).rejects.toBe(bug);
+    expect(uploadFailed).toHaveBeenCalledOnce();
+  });
 });

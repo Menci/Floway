@@ -1,9 +1,8 @@
 import { expect, test } from 'vitest';
 
 import { analyzeOpenAIResponsesAffinity } from '../../../../../src/data-plane/chat/openai-responses/affinity/ingress.ts';
-import { AffinityCodec, type AffinityIdentity, type AffinityRequestAnalysis, compatibilityIdentityForCandidate, selectAffinityTargets } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
-import type { Candidate } from '../../../../../src/data-plane/pipeline/facts.ts';
-import { acceptedAffinityEvaluation, stubChatCandidate } from '../../shared/affinity/helpers.ts';
+import { type AffinityCandidate, AffinityCodec, type AffinityIdentity, type AffinityRequestAnalysis, compatibilityIdentityForCandidate, selectAffinityCandidates } from '../../../../../src/data-plane/chat/shared/affinity/index.ts';
+import { acceptedAffinityEvaluation } from '../../shared/affinity/helpers.ts';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 
 const codec = new AffinityCodec('22'.repeat(32));
@@ -14,12 +13,13 @@ const candidate = (
   upstream: string,
   model = 'model',
   scope: { bindToUpstream: boolean; key?: string } = { bindToUpstream: true },
-): Candidate => {
-  return stubChatCandidate({ upstream: { id: upstream }, model: { id: model, upstreamModelId: model, opaqueBlobCompatibilityScope: scope } });
-};
+): AffinityCandidate => ({
+  upstream: { upstreamId: upstream },
+  model: { id: model, upstreamModelId: model, opaqueBlobCompatibilityScope: scope },
+});
 
-const targetFor = (value: Candidate): AffinityIdentity => ({
-  upstreamId: value.upstream.id,
+const targetFor = (value: AffinityCandidate): AffinityIdentity => ({
+  upstreamId: value.upstream.upstreamId,
   modelId: value.model.id,
   ...(value.rules !== undefined ? { rules: value.rules } : {}),
   opaqueBlobCompatibilityIdentity: compatibilityIdentityForCandidate(value),
@@ -29,11 +29,11 @@ const candidateA = candidate('upstream-a');
 const candidateB = candidate('upstream-b');
 
 const select = (
-  candidates: readonly Candidate[],
-  analysis: AffinityRequestAnalysis<CanonicalOpenAIResponsesPayload>,
+  candidates: readonly AffinityCandidate[],
+  analysis: AffinityRequestAnalysis<CanonicalOpenAIResponsesPayload, AffinityCandidate>,
 ) => {
-  const selection = selectAffinityTargets(candidates, analysis);
-  if (selection.kind !== 'selected') throw new Error(`Expected affinity selection, received ${selection.kind}`);
+  const selection = selectAffinityCandidates(candidates, analysis);
+  if ('kind' in selection) throw new Error(`Expected affinity selection, received ${selection.kind}`);
   return selection;
 };
 
@@ -64,7 +64,7 @@ test('restores an owned blob within its compatibility scope and still prefers it
   expect(projectionA.degrades).toBe(false);
   expect(projectionB.degrades).toBe(true);
   expect(mismatchedProjection.degrades).toBe(false);
-  expect(select([candidateB, mismatchedRules, compatibleModel, candidateA], prepared).targets.map(({ candidate }) => candidate)).toEqual([
+  expect(select([candidateB, mismatchedRules, compatibleModel, candidateA], prepared).candidates).toEqual([
     candidateA, mismatchedRules, compatibleModel, candidateB,
   ]);
 });
@@ -192,13 +192,13 @@ test('derives force routing from blob-less program state after the turn carrier'
   expect(prepared.requiredTargets).toEqual([targetFor(lastRoutedVariant)]);
   expect(prepared.evaluateCandidate(candidateB)).toEqual({ kind: 'rejected' });
   const selection = select([firstVariant, lastRoutedVariant, candidateB], prepared);
-  expect(selection.targets.map(({ candidate }) => candidate)).toEqual([
+  expect(selection.candidates).toEqual([
     firstVariant,
     lastRoutedVariant,
   ]);
   const firstEvaluation = acceptedAffinityEvaluation(prepared, firstVariant);
   expect(firstEvaluation.degrades).toBe(false);
-  expect(selection.targets.find(({ candidate }) => candidate === firstVariant)?.payload.input).toEqual([{
+  expect(selection.payloadFor(firstVariant).input).toEqual([{
     type: 'program_output',
     id: 'prog_out_client',
     call_id: 'call_1',
