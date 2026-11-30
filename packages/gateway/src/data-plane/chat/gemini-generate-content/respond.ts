@@ -10,7 +10,7 @@ import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
 import { forwardBufferedUpstreamResponse } from '../../shared/upstream-response.ts';
 import { affinityEgressOptions } from '../shared/affinity/index.ts';
 import { eventResultMetadata, jsonResponseInit, observeChatFrames, settleChatSse } from '../shared/respond.ts';
-import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { eventFrame, type ProtocolFrame, sseRawFrame } from '@floway-dev/protocols/common';
 import { geminiGenerateContentProtocolFrameToSSEFrame, GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE, createGeminiGenerateContentCandidateCompletion, isGeminiGenerateContentErrorEvent, isGeminiGenerateContentTerminalEvent, collectGeminiGenerateContentProtocolEventsToResult } from '@floway-dev/protocols/gemini-generate-content';
 import type { GeminiGenerateContentErrorResponse, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 import { type ExecuteResult, type PlainResult, toInternalDebugError } from '@floway-dev/upstream';
@@ -83,6 +83,13 @@ export const respondGeminiGenerateContent = async (
   return serveSse(c, {
     http: result.http,
     events: wrapGeminiGenerateContentAffinityEgress(upstream, affinity),
+    // GenerateContent defines no keep-alive event, and Google's Go SDK rejects
+    // SSE comments: every `\n\n`-delimited block must start with `data:`,
+    // except an empty one, which it skips. A whole empty event is the only
+    // idle write that every official SDK accepts.
+    // https://github.com/googleapis/go-genai/blob/14c58404fc12605053e7f2fab4986cb442c2a6c6/api_client.go#L494-L553
+    // https://github.com/googleapis/go-genai/blob/14c58404fc12605053e7f2fab4986cb442c2a6c6/api_client.go#L660-L663
+    keepAlive: sseRawFrame('\n\n'),
     downstreamAbortController: ctx.downstreamAbortController,
     protocol: {
       encode: frame => {

@@ -5,7 +5,7 @@ import { serializeSseFrame, serveSse } from '../shared/sse.ts';
 import { recordFailedRequest } from '../shared/telemetry/performance.ts';
 import { recordSseOutcome, settle } from '../shared/telemetry/settle.ts';
 import { forwardUpstreamHeaders, forwardUpstreamResponse } from '../shared/upstream-response.ts';
-import { doneFrame, eventFrame, parseSSEStream, parseTargetStreamFrames, type ProtocolFrame, sseFrame } from '@floway-dev/protocols/common';
+import { doneFrame, eventFrame, parseSSEStream, parseTargetStreamFrames, type ProtocolFrame, sseCommentFrame, sseFrame } from '@floway-dev/protocols/common';
 
 export const respondOpenAICompletionsSse = (
   { c, ctx, sourceApi, response, performance, identity }: PassthroughResponseStrategyContext,
@@ -31,6 +31,7 @@ export const respondOpenAICompletionsSse = (
   return serveSse(c, {
     http: response,
     events,
+    keepAlive: sseCommentFrame('keepalive'),
     downstreamAbortController: ctx.downstreamAbortController,
     protocol: {
       encode: parsed => {

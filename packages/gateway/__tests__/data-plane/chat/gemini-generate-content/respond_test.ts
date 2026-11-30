@@ -2,9 +2,11 @@ import { Hono } from 'hono';
 import { beforeEach, expect, test } from 'vitest';
 
 import { respondGeminiGenerateContent } from '../../../../src/data-plane/chat/gemini-generate-content/respond.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../src/data-plane/shared/sse.ts';
 import type { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import { initRepo } from '../../../../src/repo/index.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
+import { FakeTime } from '../../../test-time.ts';
 import { mockChatGatewayCtx } from '../../../test-utils/gateway-ctx.ts';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import { doneFrame, eventFrame } from '@floway-dev/protocols/common';
@@ -30,6 +32,36 @@ const requestGeminiGenerateContentResponse = async (result: ExecuteResult<Protoc
   app.get('/', async c => await respondGeminiGenerateContent(c, result, false, ctx()));
   return await app.request('/');
 };
+
+test('Gemini SSE keeps an idle stream alive with empty events', async () => {
+  const time = new FakeTime();
+  const release = Promise.withResolvers<void>();
+  const events = (async function* () {
+    await release.promise;
+    yield eventFrame<GeminiGenerateContentStreamEvent>({
+      candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'done' }] }, finishReason: 'STOP' }],
+    });
+  })();
+  const app = new Hono().get('/', c => respondGeminiGenerateContent(c, {
+    type: 'events', events, modelIdentity: testTelemetryModelIdentity,
+  }, true, ctx()));
+
+  try {
+    const reader = (await app.request('/')).body!.getReader();
+    const keepAlive = reader.read();
+    await time.tickAsync(DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
+    assertEquals(new TextDecoder().decode((await keepAlive).value), '\n\n');
+
+    release.resolve();
+    let rest = '';
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      rest += new TextDecoder().decode(chunk.value);
+    }
+    expect(rest).toMatch(/^data: \{"candidates":.*"finishReason":"STOP"\}\]\}\n\n$/);
+  } finally {
+    time.restore();
+  }
+});
 
 test.each([
   {
