@@ -9,13 +9,46 @@
 // de-dated form (`claude-sonnet-4-5-20250929` → `claude-sonnet-4-5`).
 // 4.6+ and Fable 5+ return with the alias already (no date),
 // so the alias derivation is the identity. The catalog id we publish is
-// always the alias; the original /v1/models id rides on
-// `upstreamData.upstreamModelId` so the wire fetch in `fetch.ts` and the
-// pricing table key by the per-revision id.
+// always the alias; the original /v1/models id rides on `model.upstreamModelId`
+// so the Messages dial stage and the pricing table key by the per-revision id.
 
+import { ensureClaudeCodeAccessTokenInternal, type ClaudeCodeInFlightEnsures } from './access-token.ts';
+import { assertClaudeCodeUpstreamRecord } from './config.ts';
+import { CLAUDE_CODE_DEFAULT_FLAGS } from './defaults.ts';
 import { CLAUDE_CODE_HEADERS_SONNET_OPUS } from './headers.ts';
 import { pricingForClaudeCodeModelKey } from './pricing.ts';
-import { UpstreamModelsUnavailableError, type Fetcher, type FlagId, type UpstreamModel, type UpstreamChatModelConfig } from '@floway-dev/upstream';
+import { assertClaudeCodeUpstreamState } from './state.ts';
+import {
+  getUpstreamRuntimeRepo,
+  isRecord,
+  resolveEffectiveFlags,
+  UpstreamModelsUnavailableError,
+  type Fetcher,
+  type FlagId,
+  type UpstreamChatModelConfig,
+  type UpstreamModel,
+  type UpstreamRecord,
+  type UpstreamRuntimeRepo,
+} from '@floway-dev/upstream';
+
+export const getClaudeCodeModels = async (
+  record: UpstreamRecord,
+  fetcher: Fetcher,
+  resolveRepo: () => UpstreamRuntimeRepo = getUpstreamRuntimeRepo,
+  inFlight?: ClaudeCodeInFlightEnsures,
+): Promise<readonly UpstreamModel[]> => {
+  assertClaudeCodeUpstreamRecord(record);
+  assertClaudeCodeUpstreamState(record.state);
+  const enabledFlags = resolveEffectiveFlags([CLAUDE_CODE_DEFAULT_FLAGS, record.flagOverrides]);
+  const { entry } = await ensureClaudeCodeAccessTokenInternal({
+    upstreamId: record.id,
+    repo: resolveRepo().upstreams,
+    fetcher,
+    ...(inFlight === undefined ? {} : { inFlight }),
+  });
+  const apiModels = await fetchClaudeCodeModelsList(entry.token, fetcher);
+  return buildClaudeCodeCatalog(apiModels, enabledFlags);
+};
 
 export interface ClaudeCodeUpstreamData {
   readonly upstreamModelId: string;
@@ -69,14 +102,16 @@ export const fetchClaudeCodeModelsList = async (
   if (!response.ok) {
     throw new UpstreamModelsUnavailableError({ status: response.status, headers: new Headers(response.headers), body: await response.text() });
   }
-  const parsed = await response.json() as { data?: unknown };
-  if (!Array.isArray(parsed.data)) throw new Error('Claude Code /v1/models response missing data array');
+  const parsed: unknown = await response.json();
+  if (!isRecord(parsed) || !Array.isArray(parsed.data)) {
+    throw new Error('Claude Code /v1/models response missing data array');
+  }
   return parsed.data.map(assertApiModel);
 };
 
 const assertApiModel = (value: unknown): ClaudeCodeApiModel => {
-  if (typeof value !== 'object' || value === null) throw new TypeError('Claude Code /v1/models entry is not an object');
-  const { id, display_name, max_input_tokens, capabilities: rawCapabilities } = value as Record<string, unknown>;
+  if (!isRecord(value)) throw new TypeError('Claude Code /v1/models entry is not an object');
+  const { id, display_name, max_input_tokens, capabilities: rawCapabilities } = value;
   if (typeof id !== 'string') throw new TypeError('Claude Code /v1/models entry missing id');
   if (typeof display_name !== 'string') throw new TypeError(`Claude Code /v1/models entry ${id} missing display_name`);
   if (typeof max_input_tokens !== 'number') throw new TypeError(`Claude Code /v1/models entry ${id} missing max_input_tokens`);
@@ -93,28 +128,22 @@ const assertApiModel = (value: unknown): ClaudeCodeApiModel => {
 // Unknown sub-fields are silently skipped — Anthropic adds capabilities
 // forward-compatibly, and we'd rather miss a future field than fail the catalog refresh.
 const parseCapabilities = (raw: unknown): ClaudeCodeApiModel['capabilities'] => {
-  if (typeof raw !== 'object' || raw === null) return undefined;
-  const cap = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return undefined;
   const out: NonNullable<ClaudeCodeApiModel['capabilities']> = {};
 
-  if (typeof cap.image_input === 'object' && cap.image_input !== null) {
-    const ii = cap.image_input as Record<string, unknown>;
-    if (typeof ii.supported === 'boolean') out.image_input = { supported: ii.supported };
+  if (isRecord(raw.image_input) && typeof raw.image_input.supported === 'boolean') {
+    out.image_input = { supported: raw.image_input.supported };
   }
 
-  if (typeof cap.thinking === 'object' && cap.thinking !== null) {
-    const th = cap.thinking as Record<string, unknown>;
+  if (isRecord(raw.thinking)) {
     const thinking: NonNullable<ClaudeCodeApiModel['capabilities']>['thinking'] = {};
-    if (typeof th.types === 'object' && th.types !== null) {
-      const types = th.types as Record<string, unknown>;
+    if (isRecord(raw.thinking.types)) {
       const parsedTypes: NonNullable<typeof thinking.types> = {};
-      if (typeof types.enabled === 'object' && types.enabled !== null) {
-        const en = types.enabled as Record<string, unknown>;
-        if (typeof en.supported === 'boolean') parsedTypes.enabled = { supported: en.supported };
+      if (isRecord(raw.thinking.types.enabled) && typeof raw.thinking.types.enabled.supported === 'boolean') {
+        parsedTypes.enabled = { supported: raw.thinking.types.enabled.supported };
       }
-      if (typeof types.adaptive === 'object' && types.adaptive !== null) {
-        const ad = types.adaptive as Record<string, unknown>;
-        if (typeof ad.supported === 'boolean') parsedTypes.adaptive = { supported: ad.supported };
+      if (isRecord(raw.thinking.types.adaptive) && typeof raw.thinking.types.adaptive.supported === 'boolean') {
+        parsedTypes.adaptive = { supported: raw.thinking.types.adaptive.supported };
       }
       if (parsedTypes.enabled !== undefined || parsedTypes.adaptive !== undefined) thinking.types = parsedTypes;
     }
@@ -122,19 +151,15 @@ const parseCapabilities = (raw: unknown): ClaudeCodeApiModel['capabilities'] => 
   }
 
   // `effort.supported` is required to interpret the block; skip otherwise.
-  if (typeof cap.effort === 'object' && cap.effort !== null) {
-    const eff = cap.effort as Record<string, unknown>;
-    if (typeof eff.supported === 'boolean') {
-      const effort: NonNullable<ClaudeCodeApiModel['capabilities']>['effort'] = { supported: eff.supported };
-      for (const [level, levelVal] of Object.entries(eff)) {
-        if (level === 'supported') continue;
-        if (typeof levelVal === 'object' && levelVal !== null) {
-          const lv = levelVal as Record<string, unknown>;
-          if (typeof lv.supported === 'boolean') effort[level] = { supported: lv.supported };
-        }
+  if (isRecord(raw.effort) && typeof raw.effort.supported === 'boolean') {
+    const effort: NonNullable<ClaudeCodeApiModel['capabilities']>['effort'] = { supported: raw.effort.supported };
+    for (const [level, levelVal] of Object.entries(raw.effort)) {
+      if (level === 'supported') continue;
+      if (isRecord(levelVal) && typeof levelVal.supported === 'boolean') {
+        effort[level] = { supported: levelVal.supported };
       }
-      out.effort = effort;
     }
+    out.effort = effort;
   }
 
   return Object.keys(out).length > 0 ? out : undefined;
@@ -142,10 +167,7 @@ const parseCapabilities = (raw: unknown): ClaudeCodeApiModel['capabilities'] => 
 
 // Pre-4.6 models return as `claude-<family>-<digits>-<digits>-YYYYMMDD`;
 // the public alias is the de-dated form. Newer ids (`claude-opus-4-7`,
-// `claude-fable-5-1`) have no date suffix and pass through unchanged. The
-// pattern is intentionally generic over the family slug — anchoring to
-// `claude-(haiku|opus|sonnet)` would silently drop a future family the
-// upstream exposes before we hard-code its name.
+// `claude-fable-5-1`) have no date suffix and pass through unchanged.
 export const aliasFromApiId = (apiId: string): string => apiId.replace(/-\d{8}$/, '');
 
 // Derives the `chat` metadata from a model's capabilities block.
@@ -167,7 +189,7 @@ export const chatFromCapabilities = (
   const eff = capabilities.effort;
   if (eff?.supported === true) {
     const supportedLevels = Object.entries(eff)
-      .filter(([key, val]) => key !== 'supported' && typeof val === 'object' && val !== null && (val as { supported: boolean }).supported === true)
+      .filter(([key, val]) => key !== 'supported' && typeof val === 'object' && val !== null && val.supported === true)
       .map(([key]) => key);
     if (supportedLevels.length > 0) {
       const defaultLevel = supportedLevels.includes('medium') ? 'medium' : supportedLevels[0]!;

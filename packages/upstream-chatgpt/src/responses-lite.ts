@@ -1,8 +1,8 @@
 import { v5 as uuidV5 } from 'uuid';
 
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesPromptCacheOptions,
   OpenAIResponsesInputAdditionalToolsItem,
   CanonicalOpenAIResponsesInputItem,
   OpenAIResponsesInputMessage,
@@ -10,10 +10,13 @@ import type {
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
-export type ChatGPTResponsesBody = Omit<CanonicalOpenAIResponsesPayload, 'model'>;
+type CacheOptions = OpenAIResponsesPromptCacheOptions | null;
 
-export interface ChatGPTResponsesLiteRequest {
-  body: ChatGPTResponsesBody;
+export type ChatGPTResponsesBody<Cache extends CacheOptions = OpenAIResponsesPromptCacheOptions> =
+  Omit<CanonicalOpenAIResponsesPayload, 'model' | 'prompt_cache_options'> & { prompt_cache_options?: Cache };
+
+export interface ChatGPTResponsesLiteRequest<Cache extends CacheOptions = OpenAIResponsesPromptCacheOptions> {
+  body: ChatGPTResponsesBody<Cache>;
   movedFields: {
     tools?: OpenAIResponsesTool[];
     instructions?: string;
@@ -120,7 +123,7 @@ const makeBaseInstructionsMessage = (
 const removeInputImageDetail = <T extends { type: string }>(part: T): T => {
   if (part.type !== 'input_image' || !('detail' in part)) return part;
   const next = { ...part };
-  delete (next as { detail?: unknown }).detail;
+  Reflect.deleteProperty(next, 'detail');
   return next;
 };
 
@@ -131,10 +134,12 @@ const removeInputImageDetails = <T extends { type: string }>(parts: T[]): T[] =>
 
 const removeLiteImageDetail = (item: CanonicalOpenAIResponsesInputItem): CanonicalOpenAIResponsesInputItem => {
   if (item.type === 'message' && Array.isArray(item.content)) {
+    if (item.role === 'assistant') {
+      const content = removeInputImageDetails(item.content);
+      return content === item.content ? item : { ...item, content };
+    }
     const content = removeInputImageDetails(item.content);
-    // The role conditions `content`'s shape, so an assistant turn keeps its
-    // refusal arm while a client role cannot gain one here.
-    return content === item.content ? item : { ...item, content } as CanonicalOpenAIResponsesInputItem;
+    return content === item.content ? item : { ...item, content };
   }
   if ((item.type === 'function_call_output' || item.type === 'custom_tool_call_output') && Array.isArray(item.output)) {
     const output = removeInputImageDetails(item.output);
@@ -143,11 +148,11 @@ const removeLiteImageDetail = (item: CanonicalOpenAIResponsesInputItem): Canonic
   return item;
 };
 
-export const encodeChatGPTResponsesLiteRequest = (
-  body: ChatGPTResponsesBody,
+export const encodeChatGPTResponsesLiteRequest = <Cache extends CacheOptions>(
+  body: ChatGPTResponsesBody<Cache>,
   threadId: string,
-): ChatGPTResponsesLiteRequest => {
-  const next: ChatGPTResponsesBody = { ...body };
+): ChatGPTResponsesLiteRequest<Cache> => {
+  const next: ChatGPTResponsesBody<Cache> = { ...body };
   const topLevelTools = Array.isArray(body.tools) ? body.tools : [];
   const input: CanonicalOpenAIResponsesInputItem[] = [...body.input];
   const threadNamespace = uuidV5(threadId, UUID_NAMESPACE_OID);
@@ -189,19 +194,12 @@ export const encodeChatGPTResponsesLiteRequest = (
 // those fields in its response resource; preserve output items, event families,
 // and all other response fields. Positional Lite callers move no top-level
 // fields and bypass this projection entirely.
-export const projectMovedChatGPTResponsesFields = async function* (
-  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
+export const projectMovedChatGPTResponsesEventFields = (
+  event: OpenAIResponsesStreamEventEx,
   movedFields: ChatGPTResponsesLiteRequest['movedFields'],
-): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
-  for await (const frame of frames) {
-    if (frame.type !== 'event') {
-      yield frame;
-      continue;
-    }
-    const event = frame.event;
-    if (event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress'
-      || event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed') {
-      yield { ...frame, event: { ...event, response: { ...event.response, ...movedFields } } };
-    } else yield frame;
+): OpenAIResponsesStreamEventEx => {
+  if ('response' in event && Object.keys(movedFields).length > 0) {
+    return { ...event, response: { ...event.response, ...movedFields } };
   }
+  return event;
 };

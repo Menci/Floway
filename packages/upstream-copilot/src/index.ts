@@ -1,11 +1,5 @@
-import { COPILOT_DEFAULT_FLAGS } from './defaults.ts';
-import { createCopilotUpstream } from './upstream.ts';
-import type { UpstreamModule } from '@floway-dev/upstream';
-
-export const copilotUpstreamModule: UpstreamModule = {
-  create: createCopilotUpstream,
-  defaultFlags: COPILOT_DEFAULT_FLAGS,
-};
+export { copilotUpstreamModule, createCopilotPlugin } from './plugin.ts';
+export type { CopilotPluginOptions } from './runtime.ts';
 
 export {
   clearInProcessCopilotTokenCache,

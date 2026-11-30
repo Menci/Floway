@@ -1,7 +1,7 @@
 import { isUnsafeObjectKey } from './auth/guards.ts';
 import { findChatGPTAccountIndex, readChatGPTUpstreamState, replaceChatGPTAccount, type ChatGPTQuotaSnapshot, type ChatGPTQuotaSnapshotMap } from './state.ts';
 import { chatgptMetrics } from './upstream-metrics.ts';
-import { recordUpstreamMetrics, getUpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { getUpstreamRuntimeRepo, normalizeUpstreamMetricIdentity, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 export const CHATGPT_QUOTA_UNKNOWN_ACTIVE_LIMIT = 'unknown';
 
@@ -39,33 +39,36 @@ interface ParseChatGPTQuotaOptions {
   isRateLimited: boolean;
 }
 
+const readHeaderString = (headers: Headers, header: string): string | undefined => {
+  const v = headers.get(header);
+  if (v === null) return undefined;
+  const trimmed = v.trim();
+  return trimmed === '' ? undefined : trimmed;
+};
+
+const readHeaderNumber = (headers: Headers, header: string): number | undefined => {
+  const v = headers.get(header);
+  if (v === null) return undefined;
+  // Blank rather than absent is how this backend reports a field that does
+  // not apply -- a plan with no secondary window, an account with no credit
+  // balance -- and `Number('')` is 0, which would render as a confident zero.
+  if (v.trim() === '') return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+};
+
+const readHeaderBool = (headers: Headers, header: string): boolean | undefined => {
+  const v = headers.get(header);
+  if (v === null) return undefined;
+  const lower = v.toLowerCase();
+  if (lower === 'true') return true;
+  if (lower === 'false') return false;
+  return undefined;
+};
+
 export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPTQuotaOptions): ChatGPTQuotaSnapshot => {
   const snapshot: ChatGPTQuotaSnapshot = { observed_at: options.now.toISOString() };
-  const assign = snapshot as unknown as Record<string, unknown>;
 
-  const setString = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
-    const v = headers.get(header);
-    if (v === null) return;
-    const trimmed = v.trim();
-    if (trimmed !== '') assign[key] = trimmed;
-  };
-  const setNumber = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
-    const v = headers.get(header);
-    if (v === null) return;
-    // Blank rather than absent is how this backend reports a field that does
-    // not apply -- a plan with no secondary window, an account with no credit
-    // balance -- and `Number('')` is 0, which would render as a confident zero.
-    if (v.trim() === '') return;
-    const n = Number(v);
-    if (Number.isFinite(n)) assign[key] = n;
-  };
-  const setBool = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
-    const v = headers.get(header);
-    if (v === null) return;
-    const lower = v.toLowerCase();
-    if (lower === 'true') assign[key] = true;
-    else if (lower === 'false') assign[key] = false;
-  };
   // Upstream renamed this reading on 2025-10-17: `-reset-at` states the instant
   // outright, where `-reset-after-seconds` states the offset from receipt. Both
   // are still sent, and a capture from 2025-09 carries only the offset, so the
@@ -94,21 +97,26 @@ export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPT
     return new Date(options.now.getTime() + seconds * 1000).toISOString();
   };
 
-  const setReset = (key: keyof ChatGPTQuotaSnapshot, prefix: string): void => {
-    const instant = resetInstant(prefix);
-    if (instant !== undefined) assign[key] = instant;
-  };
-
-  setString('active_limit', 'x-codex-active-limit');
-  setString('plan_type', 'x-codex-plan-type');
-  setNumber('primary_used_percent', 'x-codex-primary-used-percent');
-  setNumber('primary_window_minutes', 'x-codex-primary-window-minutes');
-  setReset('primary_reset_after_at', 'x-codex-primary');
-  setNumber('secondary_used_percent', 'x-codex-secondary-used-percent');
-  setNumber('secondary_window_minutes', 'x-codex-secondary-window-minutes');
-  setReset('secondary_reset_after_at', 'x-codex-secondary');
-  setBool('credits_has_credits', 'x-codex-credits-has-credits');
-  setNumber('credits_balance', 'x-codex-credits-balance');
+  const activeLimit = readHeaderString(headers, 'x-codex-active-limit');
+  if (activeLimit !== undefined) snapshot.active_limit = activeLimit;
+  const planType = readHeaderString(headers, 'x-codex-plan-type');
+  if (planType !== undefined) snapshot.plan_type = planType;
+  const primaryUsed = readHeaderNumber(headers, 'x-codex-primary-used-percent');
+  if (primaryUsed !== undefined) snapshot.primary_used_percent = primaryUsed;
+  const primaryWindow = readHeaderNumber(headers, 'x-codex-primary-window-minutes');
+  if (primaryWindow !== undefined) snapshot.primary_window_minutes = primaryWindow;
+  const primaryReset = resetInstant('x-codex-primary');
+  if (primaryReset !== undefined) snapshot.primary_reset_after_at = primaryReset;
+  const secondaryUsed = readHeaderNumber(headers, 'x-codex-secondary-used-percent');
+  if (secondaryUsed !== undefined) snapshot.secondary_used_percent = secondaryUsed;
+  const secondaryWindow = readHeaderNumber(headers, 'x-codex-secondary-window-minutes');
+  if (secondaryWindow !== undefined) snapshot.secondary_window_minutes = secondaryWindow;
+  const secondaryReset = resetInstant('x-codex-secondary');
+  if (secondaryReset !== undefined) snapshot.secondary_reset_after_at = secondaryReset;
+  const hasCredits = readHeaderBool(headers, 'x-codex-credits-has-credits');
+  if (hasCredits !== undefined) snapshot.credits_has_credits = hasCredits;
+  const creditsBalance = readHeaderNumber(headers, 'x-codex-credits-balance');
+  if (creditsBalance !== undefined) snapshot.credits_balance = creditsBalance;
 
   if (options.isRateLimited) {
     const until = chatgptQuotaRestrictionUntil(snapshot);
@@ -133,8 +141,9 @@ export const hasChatGPTQuotaReading = (snapshot: ChatGPTQuotaSnapshot): boolean 
 export const getChatGPTQuota = async (
   upstreamId: string,
   accountId: string | null,
+  resolveRepo: () => UpstreamRuntimeRepo = getUpstreamRuntimeRepo,
 ): Promise<ChatGPTQuotaSnapshotMap | null> => {
-  const fresh = await getUpstreamRuntimeRepo().upstreams.getById(upstreamId);
+  const fresh = await resolveRepo().upstreams.getById(upstreamId);
   if (!fresh) return null;
   const state = readChatGPTUpstreamState(fresh.state);
   const account = state.accounts.find(a => a.chatgptAccountId === accountId);
@@ -147,9 +156,11 @@ export const putChatGPTQuota = async (
   upstreamId: string,
   accountId: string | null,
   snapshot: ChatGPTQuotaSnapshot,
+  resolveRepo: () => UpstreamRuntimeRepo = getUpstreamRuntimeRepo,
 ): Promise<void> => {
   const fetchedAt = Date.parse(snapshot.observed_at);
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+  const repo = resolveRepo();
+  await repo.upstreams.saveState(upstreamId, current => {
     const state = readChatGPTUpstreamState(current);
     const idx = findChatGPTAccountIndex(state, accountId);
     if (idx < 0) throw new Error(`putChatGPTQuota: ChatGPT account ${accountId} not found in upstream ${upstreamId}`);
@@ -158,7 +169,10 @@ export const putChatGPTQuota = async (
       quotaSnapshot: { ...account.quotaSnapshot ?? {}, [chatgptQuotaActiveLimitKey(snapshot)]: { fetchedAt, data: snapshot } },
     }));
   });
-  await recordUpstreamMetrics(upstreamId, chatgptMetrics(snapshot), fetchedAt);
+  await Promise.all(chatgptMetrics(snapshot).map(metric => {
+    const identity = normalizeUpstreamMetricIdentity(metric.name, metric.labels);
+    return repo.recordUpstreamMetric(upstreamId, identity.name, identity.labels, metric.value, fetchedAt);
+  }));
 };
 
 // A successful earned reset invalidates every locally observed window. Do not
@@ -168,8 +182,9 @@ export const putChatGPTQuota = async (
 export const clearChatGPTQuota = async (
   upstreamId: string,
   accountId: string | null,
+  resolveRepo: () => UpstreamRuntimeRepo = getUpstreamRuntimeRepo,
 ): Promise<void> => {
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+  await resolveRepo().upstreams.saveState(upstreamId, current => {
     const state = readChatGPTUpstreamState(current);
     const idx = findChatGPTAccountIndex(state, accountId);
     if (idx < 0) throw new Error(`clearChatGPTQuota: ChatGPT account ${accountId} not found in upstream ${upstreamId}`);

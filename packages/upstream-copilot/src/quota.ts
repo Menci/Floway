@@ -31,7 +31,13 @@ import { githubApiOrigin } from './github-host.ts';
 import { resolveCopilotQuotaUnlimited } from './quota-entitlement.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
 import { copilotMetrics } from './upstream-metrics.ts';
-import { recordUpstreamMetrics, getUpstreamRuntimeRepo, type Fetcher } from '@floway-dev/upstream';
+import {
+  getUpstreamRuntimeRepo,
+  normalizeUpstreamMetricIdentity,
+  type Fetcher,
+  type UpstreamMetrics,
+  type UpstreamRuntimeRepo,
+} from '@floway-dev/upstream';
 
 // One quota bucket. A seat reports three kinds of bucket and both sources spell
 // them differently, so nothing but the pair below is safe to read:
@@ -148,25 +154,6 @@ export const parseCopilotQuotaHeaders = (headers: Headers, now: Date): CopilotQu
 // optionality; it is a generated declaration file rather than a runtime schema,
 // and the interfaces are marked `@experimental`.
 //
-// The interface declares only what we project, but the body carries a good deal
-// more, and the rest is enumerated here so the next feature that wants one of
-// these can see it is already on the wire. From the 2026-07-08 capture linked
-// below, at the top level: `access_type_sku` and `copilot_plan` (the seat's SKU
-// and plan), `token_based_billing` (the AI-Credits vs. premium-interactions
-// discriminator), `quota_reset_date` (the date-only form of
-// `quota_reset_date_utc`), `endpoints` (the same per-tier host map the token
-// exchange returns), the seat's identity and org metadata (`login`,
-// `assigned_date`, `analytics_tracking_id`, `is_staff`, `organization_list`,
-// `organization_login_list`), and the entitlement flags (`chat_enabled`,
-// `cli_enabled`, `cli_remote_control_enabled`, `cloud_session_storage_enabled`,
-// `copilotignore_enabled`, `editor_preview_features_enabled`, `is_mcp_enabled`,
-// `can_upgrade_plan`, `can_signup_for_limited`, `restricted_telemetry`,
-// `copilot_app_enabled`, `te`). Inside
-// each bucket: `quota_id`, `remaining` (the integer form of `quota_remaining`),
-// `quota_reset_at`, `timestamp_utc` (per bucket rather than per snapshot), and
-// a per-bucket `token_based_billing`. `has_quota` is also there and is the one
-// omission with a reason of its own — see `CopilotQuotaDetail` above.
-//
 // Two further per-bucket fields arrived after the captures linked below:
 // `overage_entitlement` (the overage cap, which VS Code reads only off
 // `premium_interactions`) and `credits_used` (AI-Credits consumed). Both are
@@ -174,27 +161,7 @@ export const parseCopilotQuotaHeaders = (headers: Headers, now: Date): CopilotQu
 // endpoint, and both were observed on a live enterprise seat's
 // `premium_interactions` on 2026-08-09.
 // https://github.com/microsoft/vscode/blob/9afe2783a7239c915d5fc6d1bd9c842f9ca06c2e/src/vs/base/common/defaultAccount.ts#L8-L20
-// `overage_entitlement` landed 2026-06-11 (microsoft/vscode#321023) and
-// `credits_used` on 2026-07-08 at 19:59Z (microsoft/vscode#325002) — the capture
-// below was taken that same day at 12:01Z, hours early, which is why it carries
-// neither. Neither appears in `@github/copilot-sdk@1.0.8`, which conversely
-// declares a `codex_agent_enabled` no capture carries: both of our secondary
-// sources for this endpoint lag the wire, in opposite directions.
 //
-// Nothing consumes the rest yet, and the header path cannot supply any of it,
-// so projecting one into the quota snapshot would mean a field that silently
-// blanks out whenever the passive path wins the race — which is why the two
-// this file does project have a slot of their own. Widen this interface and
-// `projectCopilotUsageResponse` together when something needs the others.
-//
-// Two body shapes are live at once, split by GitHub's 2026-06-01 AI-Credits
-// change. A seat on the current shape reports `quota_snapshots` whatever its
-// plan, including free (captured 2026-07-08 on a `free_limited_copilot` seat:
-// `chat` 200, `completions` 2000, `premium_interactions` entitlement 0 with
-// `has_quota: false`). A seat on the legacy shape reports through
-// `limited_user_quotas` (remaining) + `monthly_quotas` (entitlement) and leaves
-// `quota_snapshots` empty or absent — we do not read those, so such a body
-// projects to "nothing observed" and the header path is what fills the slot.
 // Captured current and legacy bodies for the same free SKU, in that order:
 // https://github.com/TopiCsarno/yapcap/blob/152ea67c3abd44776268627d58533003099da951/fixtures/copilot/copilot_user_response.json
 // https://github.com/bugwz/AIMeter/blob/b93c15558863c3eb3fe1a0e71197c233343c9400/docs/providers/copliot/demo.free.json
@@ -281,23 +248,69 @@ export const projectCopilotSeat = (body: CopilotUsageResponse, now: Date): Copil
   return { observed_at: now.toISOString(), plan, sku };
 };
 
-export const putCopilotSeat = async (upstreamId: string, seat: CopilotSeat): Promise<void> => {
+export const putCopilotSeatWithRepo = async (
+  repo: UpstreamRuntimeRepo,
+  upstreamId: string,
+  seat: CopilotSeat,
+): Promise<void> => {
   const fetchedAt = Date.now();
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => ({
+  await repo.upstreams.saveState(upstreamId, current => ({
     ...readCopilotUpstreamState(current),
     seat: { fetchedAt, data: seat },
   } satisfies CopilotUpstreamState));
 };
 
+export const putCopilotSeat = async (upstreamId: string, seat: CopilotSeat): Promise<void> => {
+  await putCopilotSeatWithRepo(getUpstreamRuntimeRepo(), upstreamId, seat);
+};
+
 export const fetchCopilotUsage = (githubHost: string, githubToken: string, fetcher: Fetcher): Promise<Response> =>
   fetcher(`${githubApiOrigin(githubHost)}/copilot_internal/user`, { headers: githubHeaders(githubToken) });
 
-export const putCopilotQuota = async (upstreamId: string, snapshot: CopilotQuotaSnapshot): Promise<void> => {
+const recordMetricsWithRepo = async (
+  repo: UpstreamRuntimeRepo,
+  upstreamId: string,
+  metrics: UpstreamMetrics,
+  timestamp: number,
+): Promise<void> => {
+  await Promise.all(metrics.map(metric => {
+    const identity = normalizeUpstreamMetricIdentity(metric.name, metric.labels);
+    return repo.recordUpstreamMetric(upstreamId, identity.name, identity.labels, metric.value, timestamp);
+  }));
+};
+
+const persistCopilotQuota = async (
+  repo: UpstreamRuntimeRepo,
+  upstreamId: string,
+  snapshot: CopilotQuotaSnapshot,
+  expectedVersion?: number,
+): Promise<void> => {
+  const { upstreams } = repo;
+  if (expectedVersion !== undefined && (await upstreams.getById(upstreamId))?.version !== expectedVersion) return;
   const fetchedAt = Date.parse(snapshot.observed_at);
   const metrics = copilotMetrics(snapshot);
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => ({
-    ...readCopilotUpstreamState(current),
-    quotaSnapshot: { fetchedAt, data: snapshot },
-  } satisfies CopilotUpstreamState));
-  await recordUpstreamMetrics(upstreamId, metrics, fetchedAt);
+  await upstreams.saveState(upstreamId, (current, version) => expectedVersion === undefined || version === expectedVersion
+    ? {
+      ...readCopilotUpstreamState(current),
+      quotaSnapshot: { fetchedAt, data: snapshot },
+    } satisfies CopilotUpstreamState
+    : current);
+  if (expectedVersion !== undefined && (await upstreams.getById(upstreamId))?.version !== expectedVersion) return;
+  await recordMetricsWithRepo(repo, upstreamId, metrics, fetchedAt);
 };
+
+export const putCopilotQuota = (upstreamId: string, snapshot: CopilotQuotaSnapshot): Promise<void> =>
+  persistCopilotQuota(getUpstreamRuntimeRepo(), upstreamId, snapshot);
+
+export const putCopilotQuotaWithRepo = (
+  repo: UpstreamRuntimeRepo,
+  upstreamId: string,
+  snapshot: CopilotQuotaSnapshot,
+): Promise<void> => persistCopilotQuota(repo, upstreamId, snapshot);
+
+export const putCopilotQuotaAtVersion = (
+  repo: UpstreamRuntimeRepo,
+  upstreamId: string,
+  snapshot: CopilotQuotaSnapshot,
+  expectedVersion: number,
+): Promise<void> => persistCopilotQuota(repo, upstreamId, snapshot, expectedVersion);

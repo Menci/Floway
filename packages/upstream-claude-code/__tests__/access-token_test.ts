@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import {
+  createClaudeCodeInFlightEnsures,
   ensureClaudeCodeAccessToken,
+  ensureClaudeCodeAccessTokenInternal,
   type ClaudeCodeAccessTokenEntry,
 } from '../src/access-token.ts';
-import { ClaudeCodeOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
+import { ClaudeCodeOAuthRefreshError, ClaudeCodeOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ClaudeCodeUpstreamConfig } from '../src/config.ts';
 import type { ClaudeCodeQuotaSnapshotEntry, ClaudeCodeUpstreamState } from '../src/state.ts';
-import { directFetcher, UpstreamGoneError, type UpstreamRecord, type UpstreamsRepoSlim } from '@floway-dev/upstream';
+import { directFetcher, UpstreamGoneError, type Fetcher, type UpstreamRecord, type UpstreamsRepoSlim } from '@floway-dev/upstream';
 
 const accountUuid = 'acc-uuid-1';
 const upstreamId = 'up-claude-1';
@@ -159,20 +161,23 @@ describe('ensureClaudeCodeAccessToken', () => {
     expect(persisted.accounts[0].accessToken).toBeNull();
   });
 
-  test('invalid_grant with a sibling rotation in flight → returns the sibling-minted access token, no terminal flip', async () => {
+  test('invalid_grant with a sibling rotation in flight → returns the sibling-minted access token, no terminal flip, and logs zero refresh token substrings', async () => {
     // Simulate the race: between our pre-refresh getById and the upstream
     // rejecting our refresh_token, a sibling worker won the rotation and
     // CAS-wrote rt_v2 + at_sibling. Re-read on recovery observes the new
     // pair; we should return it as a non-freshly-minted entry instead of
     // destroying a working credential.
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
       error: 'invalid_grant', error_description: 'Refresh token revoked',
     }), { status: 400, headers: { 'content-type': 'application/json' } }));
-    const siblingEntry: ClaudeCodeAccessTokenEntry = { token: 'at_sibling', expiresAt: farFutureMs, refreshedAt: 'sibling' };
+    const siblingRefreshToken = 'rt_secret_rotated_value_123456';
+    const siblingEntry: ClaudeCodeAccessTokenEntry = { token: 'at_sibling_secret', expiresAt: farFutureMs, refreshedAt: 'sibling' };
     getByIdSpy.mockImplementationOnce(async () => current).mockImplementationOnce(async () => {
       // Mutate the shared `current` so subsequent reads also see the rotation,
       // matching the live D1 repo's read-after-write semantics.
-      current = makeRecord({ accounts: [{ ...baseAccount, refreshToken: 'rt_v2', accessToken: siblingEntry }] });
+      current = makeRecord({ accounts: [{ ...baseAccount, refreshToken: siblingRefreshToken, accessToken: siblingEntry }] });
       return current;
     });
 
@@ -181,6 +186,11 @@ describe('ensureClaudeCodeAccessToken', () => {
     expect(out.freshlyMinted).toBe(false);
     // No terminal-state persist — the recovery path must not touch state.
     expect(saveStateSpy).not.toHaveBeenCalled();
+    const logged = [...infoSpy.mock.calls, ...warnSpy.mock.calls].flat().map(part => String(part)).join(' ');
+    expect(logged).toContain('claude_code_refresh_race_recovered');
+    expect(logged).not.toContain('rotated_refresh_token_prefix');
+    expect(logged).not.toContain(siblingRefreshToken.slice(0, 6));
+    expect(logged).not.toContain(siblingEntry.token);
   });
 
   test('app_session_terminated never attempts race recovery — always flips to terminal', async () => {
@@ -230,6 +240,114 @@ describe('ensureClaudeCodeAccessToken (within-isolate herd coalescing)', () => {
     // all ten observe `freshlyMinted: true`.
     const minted = results.filter(r => r.freshlyMinted).length;
     expect(minted).toBe(10);
+  });
+
+  test('aborting one coalesced caller cancels only that caller while the remaining sibling finishes the refresh', async () => {
+    const release = Promise.withResolvers<Response>();
+    let refreshSignal: AbortSignal | null | undefined;
+    const fetcher: Fetcher = async (_url, init) => {
+      refreshSignal = init.signal;
+      return await release.promise;
+    };
+
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const first = ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher, signal: firstController.signal });
+    const second = ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher, signal: secondController.signal });
+
+    await vi.waitFor(() => { expect(refreshSignal).toBeDefined(); });
+    firstController.abort(new Error('first cancelled'));
+    await expect(first).rejects.toBeInstanceOf(ClaudeCodeOAuthRefreshError);
+    expect(refreshSignal?.aborted).toBe(false);
+
+    release.resolve(new Response(JSON.stringify({
+      access_token: 'at_shared', token_type: 'Bearer', expires_in: 3600, refresh_token: 'rt_v2', scope: 'user:inference',
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    const result = await second;
+    expect(result.entry.token).toBe('at_shared');
+    expect(result.freshlyMinted).toBe(true);
+  });
+
+  test('aborting the sole waiter cancels the in-flight refresh signal immediately', async () => {
+    const started = Promise.withResolvers<AbortSignal>();
+    const fetcher: Fetcher = async (_url, init) => {
+      started.resolve(init.signal!);
+      return await new Promise<Response>((_resolve, reject) => {
+        init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+      });
+    };
+
+    const controller = new AbortController();
+    const pending = ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher, signal: controller.signal });
+    const refreshSignal = await started.promise;
+    controller.abort(new Error('sole waiter cancelled'));
+
+    expect(refreshSignal.aborted).toBe(true);
+    await expect(pending).rejects.toMatchObject({ name: 'ClaudeCodeOAuthRefreshError', kind: 'abort' });
+  });
+
+  test('sole-waiter abort during post-rotation saveState retains inFlight until commit and hands persistence to onOrphanedPersistence', async () => {
+    const inFlight = createClaudeCodeInFlightEnsures();
+    const saveStarted = Promise.withResolvers<void>();
+    const releaseSave = Promise.withResolvers<void>();
+    let oauthCalls = 0;
+
+    const fetcher: Fetcher = async () => {
+      oauthCalls += 1;
+      return new Response(JSON.stringify({
+        access_token: 'at_rotated_post_abort',
+        token_type: 'Bearer',
+        expires_in: 3600,
+        refresh_token: 'rt_v2_rotated',
+        scope: 'user:inference',
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+
+    const blockingRepo: UpstreamsRepoSlim = {
+      getById: repo.getById,
+      saveState: async (id, mutate) => {
+        saveStarted.resolve();
+        await releaseSave.promise;
+        await repo.saveState(id, mutate);
+      },
+    };
+
+    const orphaned: Promise<void>[] = [];
+    const controller = new AbortController();
+    const first = ensureClaudeCodeAccessTokenInternal({
+      upstreamId,
+      repo: blockingRepo,
+      fetcher,
+      signal: controller.signal,
+      inFlight,
+      onOrphanedPersistence: persistence => { orphaned.push(persistence); },
+    });
+
+    await saveStarted.promise;
+    controller.abort(new Error('client disconnected during saveState'));
+    await expect(first).rejects.toMatchObject({ name: 'ClaudeCodeOAuthRefreshError', kind: 'abort' });
+    expect(orphaned).toHaveLength(1);
+    expect(inFlight.size).toBe(1);
+
+    // A second caller arriving before saveState commits coalesces onto the committing
+    // rotation instead of re-reading stale rt_v1 and firing a duplicate /v1/oauth/token call.
+    const second = ensureClaudeCodeAccessTokenInternal({
+      upstreamId,
+      repo: blockingRepo,
+      fetcher,
+      inFlight,
+    });
+
+    releaseSave.resolve();
+    const [secondResult] = await Promise.all([second, ...orphaned]);
+
+    expect(oauthCalls).toBe(1);
+    expect(secondResult.entry.token).toBe('at_rotated_post_abort');
+    expect(secondResult.freshlyMinted).toBe(true);
+    expect(inFlight.size).toBe(0);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.accounts[0]!.refreshToken).toBe('rt_v2_rotated');
   });
 });
 

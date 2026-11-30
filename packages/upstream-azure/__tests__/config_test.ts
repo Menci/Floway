@@ -1,8 +1,7 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
-import { assertAzureUpstreamRecord, validateAzureManualModels } from '../src/config.ts';
-import { assertThrows } from '@floway-dev/test-utils';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import { assertAzureUpstreamRecord, readAzureUpstreamConfig, validateAzureManualModels } from '../src/config.ts';
+import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 
 const baseRecord: UpstreamRecord = {
   id: 'up_azure',
@@ -26,61 +25,59 @@ const baseRecord: UpstreamRecord = {
 };
 
 test('assertAzureUpstreamRecord validates Azure opaque config strictly', () => {
-  assertThrows(
-    () =>
-      assertAzureUpstreamRecord({
-        ...baseRecord,
-        kind: 'custom',
-      }),
-    Error,
-  );
+  expect(assertAzureUpstreamRecord(baseRecord).config).toEqual({
+    endpoint: 'https://example.openai.azure.com',
+    apiKey: 'az-key',
+  });
 
-  assertThrows(
-    () =>
-      assertAzureUpstreamRecord({
-        ...baseRecord,
-        config: {
-          ...(baseRecord.config as Record<string, unknown>),
-          endpoint: 'https://example.openai.azure.com?tenant=a',
-        },
-      }),
-    Error,
-  );
+  expect(readAzureUpstreamConfig(toUpstreamSnapshot(baseRecord))).toEqual({
+    endpoint: 'https://example.openai.azure.com',
+    apiKey: 'az-key',
+  });
 
-  assertThrows(
-    () =>
-      assertAzureUpstreamRecord({
-        ...baseRecord,
-        config: {
-          ...(baseRecord.config as Record<string, unknown>),
-          endpoint: 'https://example.inference.ai.azure.com/openai/v1',
-        },
-      }),
-    Error,
-  );
+  expect(() => assertAzureUpstreamRecord({ ...baseRecord, kind: 'custom' })).toThrow(Error);
 
-  assertThrows(
-    () =>
-      assertAzureUpstreamRecord({
-        ...baseRecord,
-        config: {
-          ...(baseRecord.config as Record<string, unknown>),
-          endpoint: 'https://example.openai.azure.com/openai',
-        },
-      }),
-    Error,
-  );
+  expect(() => assertAzureUpstreamRecord({
+    ...baseRecord,
+    config: { endpoint: 'https://example.openai.azure.com?tenant=a', apiKey: 'az-key' },
+  })).toThrow(Error);
 
+  expect(() => assertAzureUpstreamRecord({
+    ...baseRecord,
+    config: { endpoint: 'https://example.inference.ai.azure.com/openai/v1', apiKey: 'az-key' },
+  })).toThrow(Error);
+
+  expect(() => assertAzureUpstreamRecord({
+    ...baseRecord,
+    config: { endpoint: 'https://example.openai.azure.com/openai', apiKey: 'az-key' },
+  })).toThrow(Error);
+
+  expect(() => assertAzureUpstreamRecord({
+    ...baseRecord,
+    config: { endpoint: 'https://example.openai.azure.com', apiKey: '' },
+  })).toThrow(Error);
 });
 
-test('validateAzureManualModels rejects rerank models', () => {
-  assertThrows(
-    () => validateAzureManualModels([{
-      upstreamModelId: 'reranker',
-      kind: 'rerank',
-      endpoints: { rerank: {} },
-      rerankTarget: { protocol: 'cohere-v2' },
-    }]),
-    Error,
-  );
+test('validateAzureManualModels enforces non-empty list, rejects rerank, and forbids decisionTarget', () => {
+  expect(() => validateAzureManualModels([])).toThrow('models must be a non-empty array');
+
+  expect(() => validateAzureManualModels([{
+    upstreamModelId: 'reranker',
+    kind: 'rerank',
+    endpoints: { rerank: {} },
+    rerankTarget: { protocol: 'cohere-v2' },
+  }])).toThrow('rerank models require a custom upstream');
+
+  expect(() => validateAzureManualModels([{
+    upstreamModelId: 'decision-1',
+    kind: 'decision',
+    endpoints: { decision: {} },
+    decisionTarget: { protocol: 'typesafe-systemone' },
+  }])).toThrow('decision target is not configurable on this upstream');
+
+  expect(validateAzureManualModels([{
+    upstreamModelId: 'decision-1',
+    kind: 'decision',
+    endpoints: { decision: {} },
+  }])).toHaveLength(1);
 });

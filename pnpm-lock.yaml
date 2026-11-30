@@ -110,6 +110,30 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../packages/platform
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../packages/upstream
+      '@floway-dev/upstream-azure':
+        specifier: workspace:*
+        version: link:../../packages/upstream-azure
+      '@floway-dev/upstream-chatgpt':
+        specifier: workspace:*
+        version: link:../../packages/upstream-chatgpt
+      '@floway-dev/upstream-claude-code':
+        specifier: workspace:*
+        version: link:../../packages/upstream-claude-code
+      '@floway-dev/upstream-copilot':
+        specifier: workspace:*
+        version: link:../../packages/upstream-copilot
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../../packages/upstream-custom
+      '@floway-dev/upstream-kimi-code':
+        specifier: workspace:*
+        version: link:../../packages/upstream-kimi-code
+      '@floway-dev/upstream-ollama':
+        specifier: workspace:*
+        version: link:../../packages/upstream-ollama
       hono:
         specifier: ^4.13.20
         version: 4.13.21
@@ -129,6 +153,30 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../packages/platform
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../../packages/upstream
+      '@floway-dev/upstream-azure':
+        specifier: workspace:*
+        version: link:../../packages/upstream-azure
+      '@floway-dev/upstream-chatgpt':
+        specifier: workspace:*
+        version: link:../../packages/upstream-chatgpt
+      '@floway-dev/upstream-claude-code':
+        specifier: workspace:*
+        version: link:../../packages/upstream-claude-code
+      '@floway-dev/upstream-copilot':
+        specifier: workspace:*
+        version: link:../../packages/upstream-copilot
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../../packages/upstream-custom
+      '@floway-dev/upstream-kimi-code':
+        specifier: workspace:*
+        version: link:../../packages/upstream-kimi-code
+      '@floway-dev/upstream-ollama':
+        specifier: workspace:*
+        version: link:../../packages/upstream-ollama
       '@hono/node-server':
         specifier: ^2.0.4
         version: 2.0.4(patch_hash=d2d7dd723760eafc47699c25680db2e507c1fcc890db0a16cdac5ee44a0b8b39)(hono@4.13.21)
@@ -384,6 +432,9 @@ importers:
       '@floway-dev/interceptor':
         specifier: workspace:*
         version: link:../interceptor
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../platform
@@ -603,9 +654,12 @@ importers:
 
   packages/upstream-azure:
     dependencies:
-      '@floway-dev/interceptor':
+      '@floway-dev/http':
         specifier: workspace:*
-        version: link:../interceptor
+        version: link:../http
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
@@ -619,9 +673,12 @@ importers:
 
   packages/upstream-chatgpt:
     dependencies:
-      '@floway-dev/interceptor':
+      '@floway-dev/http':
         specifier: workspace:*
-        version: link:../interceptor
+        version: link:../http
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
@@ -638,9 +695,12 @@ importers:
 
   packages/upstream-claude-code:
     dependencies:
-      '@floway-dev/interceptor':
+      '@floway-dev/http':
         specifier: workspace:*
-        version: link:../interceptor
+        version: link:../http
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
@@ -660,9 +720,12 @@ importers:
 
   packages/upstream-copilot:
     dependencies:
-      '@floway-dev/interceptor':
+      '@floway-dev/http':
         specifier: workspace:*
-        version: link:../interceptor
+        version: link:../http
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../platform
@@ -688,6 +751,12 @@ importers:
 
   packages/upstream-custom:
     dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
@@ -701,6 +770,12 @@ importers:
 
   packages/upstream-kimi-code:
     dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
@@ -714,9 +789,12 @@ importers:
 
   packages/upstream-ollama:
     dependencies:
-      '@floway-dev/interceptor':
+      '@floway-dev/http':
         specifier: workspace:*
-        version: link:../interceptor
+        version: link:../http
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols

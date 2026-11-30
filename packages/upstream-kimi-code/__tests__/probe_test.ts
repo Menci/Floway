@@ -1,22 +1,29 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { config, profile, recentState, record, usage } from './fixtures.ts';
-import { refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask, scheduleKimiCodeProbes } from '../src/probe.ts';
+import { MAX_KIMI_CODE_PROBE_BODY_BYTES } from '../src/fetch.ts';
+import { createKimiCodeService, refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask } from '../src/probe.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
 import { testFetcher, withMockedFetch } from '@floway-dev/test-utils';
-import { initUpstreamRuntimeRepo, type Fetcher } from '@floway-dev/upstream';
+import { initUpstreamRuntimeRepo, type Fetcher, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
-const setupRepo = (initial: unknown = null) => {
+const createMemoryRepo = (initial: unknown = null, overrides: Partial<ReturnType<typeof record>> = {}) => {
   let state = initial;
   const metrics: Array<{ name: string; value: number }> = [];
-  initUpstreamRuntimeRepo(() => ({
+  const repo: UpstreamRuntimeRepo = {
     recordUpstreamMetric: async (_id, name, _labels, value) => { metrics.push({ name, value }); },
     upstreams: {
-      getById: async () => ({ ...record({ state }), version: 1 }),
+      getById: async () => ({ ...record({ state, ...overrides }), version: 1 }),
       saveState: async (_id, update) => { state = update(state, 1); },
     },
-  }));
-  return { read: () => readKimiCodeUpstreamState(state), metrics };
+  };
+  return { repo, read: () => readKimiCodeUpstreamState(state), metrics };
+};
+
+const setupRepo = (initial: unknown = null) => {
+  const memory = createMemoryRepo(initial);
+  initUpstreamRuntimeRepo(() => memory.repo);
+  return memory;
 };
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -77,22 +84,64 @@ test('scheduled quota refresh succeeds even when the optional account endpoint f
   expect(repo.read().accountProbe?.error).toContain('profile unavailable');
 });
 
-test('request-time debounce, opt-out and scheduled intervals issue only due reads', async () => {
-  setupRepo();
+test('active service debounce, force refresh, deduplication, and scheduled intervals issue only due reads', async () => {
+  const recent = createMemoryRepo(recentState());
+  const recentService = createKimiCodeService(() => recent.repo);
   const calls: string[] = [];
   const fetcher: Fetcher = async url => { calls.push(url); return Response.json(url.endsWith('/usages') ? usage() : profile); };
-  const background: Promise<unknown>[] = [];
-  scheduleKimiCodeProbes(record(), config, fetcher, promise => { background.push(promise); }, false);
-  expect(background).toHaveLength(0);
-  scheduleKimiCodeProbes(record({ state: null }), config, fetcher, promise => { background.push(promise); }, false);
-  await Promise.all(background);
+
+  await recentService.refreshProbes('up_kimi_code', config, fetcher, false);
+  expect(calls).toHaveLength(0);
+
+  await recentService.refreshProbes('up_kimi_code', config, fetcher, true);
+  expect(calls.map(url => new URL(url).pathname)).toEqual(['/coding/v1/usages']);
+  calls.length = 0;
+
+  const empty = createMemoryRepo(null);
+  const emptyService = createKimiCodeService(() => empty.repo);
+  let resolveUsage!: (response: Response) => void;
+  let usageRequests = 0;
+  const gatedFetcher: Fetcher = url => {
+    calls.push(url);
+    if (url.endsWith('/usages')) {
+      usageRequests++;
+      return new Promise(resolve => { resolveUsage = resolve; });
+    }
+    return Promise.resolve(Response.json(profile));
+  };
+  const first = emptyService.refreshProbes('up_kimi_code', config, gatedFetcher, false);
+  const second = emptyService.refreshProbes('up_kimi_code', config, gatedFetcher, false);
+  await vi.waitFor(() => expect(resolveUsage).toBeTypeOf('function'));
+  resolveUsage(Response.json(usage()));
+  await Promise.all([first, second]);
+  expect(usageRequests).toBe(1);
   expect(calls.map(url => new URL(url).pathname).sort()).toEqual(['/coding/v1/me', '/coding/v1/usages']);
   calls.length = 0;
+
+  setupRepo();
   await runKimiCodeScheduledTask(record({ state: null, usageRefreshIntervalMinutes: 0 }), { fetcher: async () => fetcher });
   await runKimiCodeScheduledTask(record({ enabled: false, state: null, usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher });
   await runKimiCodeScheduledTask(record({ usageRefreshIntervalMinutes: 5 }), { fetcher: async () => fetcher });
   await runKimiCodeScheduledTask(record({ state: null, usageRefreshIntervalMinutes: 5 }), { fetcher: async () => null });
   expect(calls).toHaveLength(0);
+});
+
+test('active service ignores rotated credentials and empty upstream ids', async () => {
+  const rotated = createMemoryRepo(null, { config: { ...config, apiKey: 'sk-kimi-rotated-key' } });
+  const service = createKimiCodeService(() => rotated.repo);
+  let fetched = 0;
+  const fetcher: Fetcher = async () => { fetched++; return Response.json(usage()); };
+  await service.refreshProbes('up_kimi_code', config, fetcher, true);
+  await service.refreshProbes('', config, fetcher, true);
+  expect(fetched).toBe(0);
+});
+
+test('probe responses exceeding the body bound reject with RangeError', async () => {
+  const memory = createMemoryRepo(null);
+  const service = createKimiCodeService(() => memory.repo);
+  const oversized: Fetcher = async () => new Response(new Uint8Array(MAX_KIMI_CODE_PROBE_BODY_BYTES + 1));
+  await expect(service.refreshProbes('up_kimi_code', config, oversized, true)).rejects.toThrow(AggregateError);
+  expect(memory.read().usageProbe?.error).toContain(`exceeds ${MAX_KIMI_CODE_PROBE_BODY_BYTES} bytes`);
 });
 
 test('probe errors preserve the network error and any persistence failure', async () => {

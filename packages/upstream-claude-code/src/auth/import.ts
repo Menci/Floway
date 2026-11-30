@@ -2,7 +2,7 @@ import type { ClaudeCodeUpstreamConfig } from '../config.ts';
 import type { ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../state.ts';
 import { fetchClaudeCodeIdentity, type ClaudeCodeIdentity } from './identity.ts';
 import { exchangeClaudeCodeAuthorizationCode } from './oauth.ts';
-import { directFetcher, type Fetcher } from '@floway-dev/upstream';
+import { directFetcher, isRecord, type Fetcher } from '@floway-dev/upstream';
 
 export interface ClaudeCodeImportResult {
   config: ClaudeCodeUpstreamConfig;
@@ -143,19 +143,17 @@ export const importClaudeCodeFromCredentialsJson = async (
   } catch (cause) {
     throw new Error('credentials.json is not valid JSON', { cause });
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+  if (!isRecord(parsed)) {
     throw new TypeError('credentials.json must be a JSON object');
   }
-  const obj = parsed as Record<string, unknown>;
-  const wrapper = obj.claudeAiOauth;
-  if (typeof wrapper !== 'object' || wrapper === null || Array.isArray(wrapper)) {
+  const wrapper = parsed.claudeAiOauth;
+  if (!isRecord(wrapper)) {
     throw new TypeError('credentials.json missing `claudeAiOauth` object');
   }
-  const w = wrapper as Record<string, unknown>;
 
-  const accessToken = pickNonEmptyString(w, 'accessToken', 'credentials.json.claudeAiOauth');
-  const refreshToken = pickNonEmptyString(w, 'refreshToken', 'credentials.json.claudeAiOauth');
-  const expiresAtRaw = w.expiresAt;
+  const accessToken = pickNonEmptyString(wrapper, 'accessToken', 'credentials.json.claudeAiOauth');
+  const refreshToken = pickNonEmptyString(wrapper, 'refreshToken', 'credentials.json.claudeAiOauth');
+  const expiresAtRaw = wrapper.expiresAt;
   if (typeof expiresAtRaw !== 'number' || !Number.isFinite(expiresAtRaw)) {
     throw new TypeError('credentials.json.claudeAiOauth.expiresAt must be a finite number (unix ms)');
   }
@@ -169,11 +167,11 @@ export const importClaudeCodeFromCredentialsJson = async (
   // sibling fields. Take both verbatim when present; unknown
   // subscriptionType values fall back to the derived one rather than
   // breaking ingest.
-  const persistedSubscriptionType = (w.subscriptionType === 'pro' || w.subscriptionType === 'max' || w.subscriptionType === 'team' || w.subscriptionType === 'enterprise')
-    ? w.subscriptionType
+  const persistedSubscriptionType = (wrapper.subscriptionType === 'pro' || wrapper.subscriptionType === 'max' || wrapper.subscriptionType === 'team' || wrapper.subscriptionType === 'enterprise')
+    ? wrapper.subscriptionType
     : null;
-  const persistedRateLimitTier = typeof w.rateLimitTier === 'string' && w.rateLimitTier !== ''
-    ? w.rateLimitTier
+  const persistedRateLimitTier = typeof wrapper.rateLimitTier === 'string' && wrapper.rateLimitTier !== ''
+    ? wrapper.rateLimitTier
     : null;
 
   const identity = await fetchClaudeCodeIdentity(accessToken, fetcher);

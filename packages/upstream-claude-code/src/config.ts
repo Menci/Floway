@@ -1,4 +1,4 @@
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import { isRecord, type UpstreamRecord } from '@floway-dev/upstream';
 
 // One Claude account's operator-managed identity, derived from /v1/oauth/profile
 // at import time. Mutating credentials (refreshToken, accessToken, credential
@@ -40,45 +40,43 @@ export type ClaudeCodeUpstreamRecord = UpstreamRecord & {
 };
 
 function assertClaudeCodeAccountIdentity(value: unknown, where: string): asserts value is ClaudeCodeAccountIdentity {
-  const allowed = new Set(['email', 'accountUuid', 'organizationUuid', 'subscriptionType', 'rateLimitTier'] as const);
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  const allowed: ReadonlySet<string> = new Set(['email', 'accountUuid', 'organizationUuid', 'subscriptionType', 'rateLimitTier']);
+  if (!isRecord(value)) {
     throw new TypeError(`${where} must be a plain object`);
   }
-  const obj = value as Record<string, unknown>;
-  for (const key of Object.keys(obj)) {
-    if (!allowed.has(key as never)) {
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) {
       throw new TypeError(`${where} has unexpected key '${key}'`);
     }
   }
-  if (obj.email !== null && (typeof obj.email !== 'string' || obj.email === '')) {
+  if (value.email !== null && (typeof value.email !== 'string' || value.email === '')) {
     throw new TypeError(`${where}.email must be null or a non-empty string`);
   }
-  if (typeof obj.accountUuid !== 'string' || obj.accountUuid === '') {
+  if (typeof value.accountUuid !== 'string' || value.accountUuid === '') {
     throw new TypeError(`${where}.accountUuid must be a non-empty string`);
   }
-  if (obj.organizationUuid !== null && (typeof obj.organizationUuid !== 'string' || obj.organizationUuid === '')) {
+  if (value.organizationUuid !== null && (typeof value.organizationUuid !== 'string' || value.organizationUuid === '')) {
     throw new TypeError(`${where}.organizationUuid must be null or a non-empty string`);
   }
-  if (obj.subscriptionType !== null && obj.subscriptionType !== 'pro' && obj.subscriptionType !== 'max' && obj.subscriptionType !== 'team' && obj.subscriptionType !== 'enterprise') {
-    throw new TypeError(`${where}.subscriptionType must be null or one of 'pro' | 'max' | 'team' | 'enterprise', got ${String(obj.subscriptionType)}`);
+  if (value.subscriptionType !== null && value.subscriptionType !== 'pro' && value.subscriptionType !== 'max' && value.subscriptionType !== 'team' && value.subscriptionType !== 'enterprise') {
+    throw new TypeError(`${where}.subscriptionType must be null or one of 'pro' | 'max' | 'team' | 'enterprise', got ${String(value.subscriptionType)}`);
   }
-  if (obj.rateLimitTier !== null && (typeof obj.rateLimitTier !== 'string' || obj.rateLimitTier === '')) {
+  if (value.rateLimitTier !== null && (typeof value.rateLimitTier !== 'string' || value.rateLimitTier === '')) {
     throw new TypeError(`${where}.rateLimitTier must be null or a non-empty string`);
   }
 }
 
 function assertClaudeCodeUpstreamConfig(value: unknown): asserts value is ClaudeCodeUpstreamConfig {
-  const allowed = new Set(['accounts'] as const);
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  const allowed: ReadonlySet<string> = new Set(['accounts']);
+  if (!isRecord(value)) {
     throw new TypeError('ClaudeCodeUpstreamConfig must be a plain object');
   }
-  const obj = value as Record<string, unknown>;
-  for (const key of Object.keys(obj)) {
-    if (!allowed.has(key as never)) {
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) {
       throw new TypeError(`ClaudeCodeUpstreamConfig has unexpected key '${key}'`);
     }
   }
-  const accounts = obj.accounts;
+  const accounts = value.accounts;
   if (!Array.isArray(accounts)) {
     throw new TypeError('ClaudeCodeUpstreamConfig.accounts must be an array');
   }
