@@ -1,35 +1,5 @@
-export type {
-  OpenAIChatCompletionsInvocation,
-  GeminiGenerateContentInvocation,
-  ChatTargetApi,
-  AnthropicMessagesInvocation,
-  ModelCandidate,
-  OpenAIResponsesInvocation,
-} from './invocation.ts';
-
 export type { InternalDebugError } from './error.ts';
-export { internalDebugErrorFields, toInternalDebugError } from './error.ts';
-
-export type {
-  ApiErrorResult,
-  BufferedHttpResult,
-  EventResult,
-  EventResultMetadata,
-  ExecuteResult,
-  HttpHead,
-  InternalErrorResult,
-  PlainResult,
-} from './result.ts';
-export {
-  bufferedResultToResponse,
-  decodeResponseBody,
-  discardUpstreamResponse,
-  eventResult,
-  internalErrorResult,
-  plainResult,
-  readResponseBody,
-  readUpstreamApiError,
-} from './result.ts';
+export { internalDebugErrorFields, protocolErrorDebugFields, toInternalDebugError } from './error.ts';
 
 export type {
   InternalAliasedFrom,
@@ -47,28 +17,46 @@ export { parsePerformanceOperation, PERFORMANCE_OPERATIONS } from './telemetry.t
 export type { AddressableForm, ModelPrefixConfig } from './model-prefix.ts';
 export { MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, normalizeModelPrefix } from './model-prefix.ts';
 
+export type { UpstreamModule, UpstreamOperationPipelines, UpstreamPlugin } from './module.ts';
+export { serializeMultipartBody, uploadFile } from './multipart.ts';
+export { serializeOpenAIImagesEditsBody, serializeOpenAIImagesEditsJsonPayload } from './images.ts';
+export type { OpenAIAudioTranscriptionsModelField } from './audio.ts';
+export { serializeOpenAIAudioTranscriptionsBody } from './audio.ts';
+
+export { httpTerminal } from './http-terminal.ts';
+export type { UpstreamHttpRequestFacts, UpstreamHttpResponseFacts } from './http-terminal.ts';
+export {
+  httpDialError,
+  parseJsonBody,
+  parseJsonBodyWithRawNumbers,
+  parseUpstreamResult,
+  parseUpstreamStream,
+  readUpstreamBody,
+} from './parse-response.ts';
+export type { FormatProtocolError, ParsedResponse, ProtocolStreamDecoder } from './parse-response.ts';
+export { toUpstreamModelSnapshot, toUpstreamSnapshot, upstreamFactsFor } from './pipeline-facts.ts';
 export type {
-  Upstream,
-  InboundHeaderMatcher,
-  UpstreamInstance,
-  UpstreamCallResult,
-  UpstreamCompactionResult,
-  UpstreamRerankCallResult,
-  UpstreamDecisionCallResult,
-  UpstreamModule,
-  AnthropicMessagesUpstreamCallOptions,
-  UpstreamOpenAIResponsesResult,
-  UpstreamStreamResult,
-  OpenAIResponsesAction,
-  UpstreamCallOptions,
-} from './upstream.ts';
-export { headersForAnthropicMessagesCall } from './anthropic-messages.ts';
-export type { OpenAIImagesEditsRequest, OpenAIImagesEditsSource } from './images.ts';
-export { serializeOpenAIImagesEditsJsonPayload, serializeOpenAIImagesEditsRequest } from './images.ts';
-export type { OpenAIAudioTranscriptionFormEntry, OpenAIAudioTranscriptionRequest } from './audio.ts';
-export { serializeModelFieldOpenAIAudioTranscriptionRequest, serializeModelPathOpenAIAudioTranscriptionRequest } from './audio.ts';
-export type { UpstreamStreamParser } from './streaming.ts';
-export { streamingUpstreamCall } from './streaming.ts';
+  ChatTargetApi,
+  ProtocolError,
+  ProtocolOutcome,
+  ProtocolResult,
+  ProtocolStream,
+  ProtocolStreamError,
+  UpstreamEntryFacts,
+  UpstreamEvent,
+  UpstreamExitFacts,
+  UpstreamFactSpace,
+  UpstreamModelSnapshot,
+  UpstreamOperation,
+  UpstreamOutcome,
+  UpstreamPayload,
+  UpstreamPipeline,
+  UpstreamRequestFacts,
+  UpstreamResponseFacts,
+  UpstreamResult,
+  UpstreamServices,
+  UpstreamSnapshot,
+} from './pipeline-facts.ts';
 
 export { formatUpstreamMetricIdentity, groupUpstreamMetricSamples, quotaPercentDisplay, recordUpstreamMetric, recordUpstreamMetrics, resolveUpstreamMetricDisplaySeries, upstreamMetricAxisPriority } from './upstream-metrics.ts';
 export type { GroupedUpstreamMetricSamples, UpstreamMetrics, UpstreamMetricDisplay, UpstreamMetricDisplayOptions, UpstreamMetricDisplaySeries, UpstreamMetricLabelKey, UpstreamMetricObservation, UpstreamMetricSample, UpstreamMetricUnit } from './upstream-metrics.ts';
@@ -112,12 +100,11 @@ export {
 export type { ValidatePathErr, ValidatePathOk } from './join.ts';
 export { joinBaseAndPath, validateUpstreamPath } from './join.ts';
 
-export type { Fetcher, FetchInit, HttpHeaderLines, ReplayableBody, UpstreamFetchOptions } from './options.ts';
-export { directFetcher, dispatchUpstreamFetch, identityWrapUpstreamCall, isReplayableBody, toRequestInit } from './options.ts';
+export type { Fetcher, FetchInit, HttpHeaderLines, ReplayableBody } from './options.ts';
+export { directFetcher, isReplayableBody, toRequestInit } from './options.ts';
 
 export { isAbortError } from './abort.ts';
 
-export { jsonRequestBody } from './json-request.ts';
 export { sha256Json, sha256JsonHex } from './json-hash.ts';
 
 export {

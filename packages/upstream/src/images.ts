@@ -1,36 +1,10 @@
 import { base64ToBytes, bytesToBase64, parseBase64ImageDataUrl } from './image-helpers.ts';
-import { jsonRequestBody } from './json-request.ts';
-import type { ReplayableBody } from './options.ts';
-import type { OpenAIImageEditReference } from '@floway-dev/protocols/openai-images';
+import { serializeMultipartBody, uploadFile } from './multipart.ts';
+import type { JsonObject } from '@floway-dev/protocols/common';
+import type { OpenAIImageEditReference, OpenAIImagesEditsInput, OpenAIImagesEditsPayload } from '@floway-dev/protocols/openai-images';
 
-// Each source stores one authoritative representation. Multipart requires
-// upload-like sources with no extra reference fields plus scalar parameters;
-// every other request uses JSON and encodes File uploads as data URLs.
-interface UploadedOpenAIImagesEditsSource {
-  type: 'upload';
-  file: File;
-}
-
-interface InlineOpenAIImagesEditsSource {
-  type: 'inline';
-  reference: OpenAIImageEditReference & { image_url: string };
-}
-
-interface ReferencedOpenAIImagesEditsSource {
-  type: 'reference';
-  reference: OpenAIImageEditReference;
-}
-
-export type OpenAIImagesEditsSource = UploadedOpenAIImagesEditsSource | InlineOpenAIImagesEditsSource | ReferencedOpenAIImagesEditsSource;
-
-export interface OpenAIImagesEditsRequest {
-  images: OpenAIImagesEditsSource[];
-  mask?: OpenAIImagesEditsSource;
-  parameters: Record<string, unknown>;
-}
-
-const uploadedFile = (source: OpenAIImagesEditsSource, index: number): File | null => {
-  if (source.type === 'upload') return source.file;
+const uploadedFile = (source: OpenAIImagesEditsInput, index: number): File | null => {
+  if (source.type === 'upload') return uploadFile(source.file);
   if (source.type === 'reference') return null;
   const parsed = parseBase64ImageDataUrl(source.reference.image_url);
   if (parsed === null) return null;
@@ -43,28 +17,24 @@ const uploadedFile = (source: OpenAIImagesEditsSource, index: number): File | nu
   return new File([bytes], `image-${index}`, { type: parsed.mimeType });
 };
 
-const jsonReference = async (source: OpenAIImagesEditsSource): Promise<OpenAIImageEditReference> => {
+const jsonReference = (source: OpenAIImagesEditsInput): OpenAIImageEditReference => {
   if (source.type === 'inline' || source.type === 'reference') return source.reference;
-  const bytes = new Uint8Array(await source.file.arrayBuffer());
-  return { image_url: `data:${source.file.type};base64,${bytesToBase64(bytes)}` };
+  return { image_url: `data:${source.file.mediaType};base64,${bytesToBase64(source.file.bytes)}` };
 };
 
-const jsonBody = async (request: OpenAIImagesEditsRequest): Promise<Record<string, unknown>> => {
-  const images = await Promise.all(request.images.map(jsonReference));
-  const mask = request.mask === undefined ? undefined : await jsonReference(request.mask);
-  return {
-    ...request.parameters,
-    images,
-    ...(mask === undefined ? {} : { mask }),
-  };
-};
-
-export const serializeOpenAIImagesEditsJsonPayload = async (
-  request: OpenAIImagesEditsRequest,
+export const serializeOpenAIImagesEditsJsonPayload = (
+  request: OpenAIImagesEditsPayload,
   model: string,
-): Promise<Record<string, unknown>> => ({ ...await jsonBody(request), model });
+): JsonObject => ({
+  ...request.parameters,
+  images: request.images.map(jsonReference),
+  ...(request.mask === undefined ? {} : { mask: jsonReference(request.mask) }),
+  model,
+});
 
-const multipartBody = (request: OpenAIImagesEditsRequest, model: string): FormData | null => {
+// Multipart requires upload-like sources with no extra reference fields plus
+// scalar parameters; every other request uses JSON and encodes uploads as data URLs.
+const multipartBody = (request: OpenAIImagesEditsPayload, model: string): FormData | null => {
   const sources = [...request.images, ...(request.mask === undefined ? [] : [request.mask])];
   const compatibleSources = sources.every(source =>
     source.type === 'upload'
@@ -91,8 +61,14 @@ const multipartBody = (request: OpenAIImagesEditsRequest, model: string): FormDa
   return form;
 };
 
-export const serializeOpenAIImagesEditsRequest = async (request: OpenAIImagesEditsRequest, model: string): Promise<FormData | ReplayableBody> => {
+export const serializeOpenAIImagesEditsBody = async (
+  request: OpenAIImagesEditsPayload,
+  model: string,
+): Promise<{ body: Uint8Array<ArrayBuffer>; contentType: string }> => {
   const multipart = multipartBody(request, model);
-  if (multipart !== null) return multipart;
-  return jsonRequestBody(await serializeOpenAIImagesEditsJsonPayload(request, model));
+  if (multipart !== null) return await serializeMultipartBody(multipart);
+  return {
+    body: new TextEncoder().encode(JSON.stringify(serializeOpenAIImagesEditsJsonPayload(request, model))),
+    contentType: 'application/json',
+  };
 };
