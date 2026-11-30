@@ -89,7 +89,7 @@ export const respondGeminiGenerateContent = async (
     // idle write that every official SDK accepts.
     // https://github.com/googleapis/go-genai/blob/14c58404fc12605053e7f2fab4986cb442c2a6c6/api_client.go#L494-L553
     // https://github.com/googleapis/go-genai/blob/14c58404fc12605053e7f2fab4986cb442c2a6c6/api_client.go#L660-L663
-    keepAlive: { frame: sseRawFrame('\n\n') },
+    keepAlive: sseRawFrame('\n\n'),
     downstreamAbortController: ctx.downstreamAbortController,
     protocol: {
       encode: frame => {
