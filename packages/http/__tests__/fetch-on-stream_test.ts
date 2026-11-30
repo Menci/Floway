@@ -327,3 +327,103 @@ describe('fetchOnStream — writer-lock release on rejected calls', () => {
     }).not.toThrow();
   });
 });
+
+describe('fetchOnStream — replayable upload cancellation', () => {
+  it.each(['abort', 'upload'] as const)('preserves the winning %s rejection and releases the locks', async winner => {
+    const fake = makeFakeDuplex();
+    const caller = new AbortController();
+    const entered = Promise.withResolvers<void>();
+    const cancel = vi.fn();
+    let uploadController: ReadableStreamDefaultController<Uint8Array>;
+    const upload = new ReadableStream<Uint8Array>({
+      start(controller) { uploadController = controller; },
+      pull() { entered.resolve(); },
+      cancel,
+    }, { highWaterMark: 0 });
+    const result = fetchOnStream(fake, {
+      method: 'POST', path: '/', headers: [], body: { contentLength: 10, open: () => upload },
+    }, undefined, undefined, caller.signal);
+    await entered.promise;
+    expect(upload.locked).toBe(true);
+    expect(fake.writable.locked).toBe(true);
+    const programmerError = new Error('upload source failed');
+    const abort = new Error('client aborted');
+    if (winner === 'upload') uploadController!.error(programmerError);
+    caller.abort(abort);
+    await expect(result).rejects.toBe(winner === 'upload' ? programmerError : abort);
+    expect(upload.locked).toBe(false);
+    expect(fake.writable.locked).toBe(false);
+    if (winner === 'abort') expect(cancel).toHaveBeenCalledExactlyOnceWith(abort);
+  });
+
+  it('cancels the response body and unlocks readable when response construction throws', async () => {
+    const fake = makeFakeDuplex();
+    fake.respond('HTTP/1.1 700 Out Of Range\r\nContent-Length: 4\r\n\r\nbody');
+    await expect(fetchOnStream(fake, { method: 'GET', path: '/', headers: [['Host', 'h']] })).rejects.toMatchObject({
+      name: 'HttpProtocolError',
+      code: 'BAD_STATUS_LINE',
+    });
+    expect(fake.readable.locked).toBe(false);
+  });
+
+  it('rejects before taking the writer lock when signal is already aborted', async () => {
+    const fake = makeFakeDuplex();
+    const ac = new AbortController();
+    const reason = new Error('pre-aborted');
+    ac.abort(reason);
+    await expect(
+      fetchOnStream(fake, { method: 'GET', path: '/', headers: [['Host', 'h']] }, undefined, undefined, ac.signal),
+    ).rejects.toBe(reason);
+    expect(fake.written()).toHaveLength(0);
+    expect(fake.writable.locked).toBe(false);
+    expect(fake.readable.locked).toBe(false);
+  });
+
+  it('aborts between 16 KiB chunks when writing a Uint8Array body', async () => {
+    const fake = makeFakeDuplex();
+    const ac = new AbortController();
+    const reason = new Error('aborted mid-body');
+    let writes = 0;
+    const writable = new WritableStream<Uint8Array>({
+      write() {
+        writes += 1;
+        // Write 1 is request head; write 2 is the first 16 KiB chunk of the 32 KiB body.
+        if (writes === 2) ac.abort(reason);
+      },
+    });
+    await expect(
+      fetchOnStream(
+        { readable: fake.readable, writable },
+        { method: 'POST', path: '/', headers: [['Host', 'h']], body: new Uint8Array(32 * 1024) },
+        undefined,
+        undefined,
+        ac.signal,
+      ),
+    ).rejects.toBe(reason);
+    expect(writes).toBe(2);
+    expect(writable.locked).toBe(false);
+    expect(fake.readable.locked).toBe(false);
+  });
+
+  it('aborts before parsing the response when signal aborts during the request write', async () => {
+    const ac = new AbortController();
+    const reason = new Error('aborted before response');
+    const pull = vi.fn();
+    const readable = new ReadableStream<Uint8Array>({ pull }, { highWaterMark: 0 });
+    const writable = new WritableStream<Uint8Array>({
+      write() { ac.abort(reason); },
+    });
+    await expect(
+      fetchOnStream(
+        { readable, writable },
+        { method: 'GET', path: '/', headers: [['Host', 'h']] },
+        undefined,
+        undefined,
+        ac.signal,
+      ),
+    ).rejects.toBe(reason);
+    expect(pull).not.toHaveBeenCalled();
+    expect(writable.locked).toBe(false);
+    expect(readable.locked).toBe(false);
+  });
+});

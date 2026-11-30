@@ -24,7 +24,7 @@ import { assertValidTargetHost, assertValidTargetPort, connectOrDialError } from
 import { utf8Bytes } from '../encoding.ts';
 import type { TrojanProxyConfig } from '../proxy-config.ts';
 import type { DialOptions, DialResult, DialedSocket, DialTarget } from '../types.ts';
-import type { DuplexStream } from '@floway-dev/http';
+import { HttpTransportError, isCausedBy, type DuplexStream } from '@floway-dev/http';
 
 export const dialTrojan = async (
   config: TrojanProxyConfig,
@@ -33,10 +33,11 @@ export const dialTrojan = async (
 ): Promise<DialResult> => {
   assertValidTargetPort(target.port, 'Trojan');
   assertValidTargetHost(target.host, 'Trojan', { maxBytes: 255 });
+  const prefix = buildTrojanRequestHeader(config.password, target);
   const socket = await connectOrDialError(options.socketDial, config.host, config.port, { signal: options.signal });
 
   try {
-    return await dialTrojanInner(socket, config, target, options);
+    return await dialTrojanInner(socket, config, prefix, options);
   } catch (err) {
     void socket.close().catch(() => {});
     throw err;
@@ -46,7 +47,7 @@ export const dialTrojan = async (
 const dialTrojanInner = async (
   socket: DialedSocket,
   config: TrojanProxyConfig,
-  target: DialTarget,
+  prefix: Uint8Array,
   options: DialOptions,
 ): Promise<DialResult> => {
   let outerTls: DuplexStream;
@@ -60,13 +61,17 @@ const dialTrojanInner = async (
       signal: options.signal,
     });
   } catch (cause) {
-    throw new ProxyDialError('outer tls handshake to trojan server failed', 'outer-tls', { cause });
+    if (cause instanceof HttpTransportError && !isCausedBy(cause, options.signal?.reason)) {
+      throw new ProxyDialError('outer tls handshake to trojan server failed', 'outer-tls', { cause });
+    }
+    throw cause;
   }
 
   return {
     readable: outerTls.readable,
     writable: outerTls.writable,
-    prefix: buildTrojanRequestHeader(config.password, target),
+    close: () => socket.close(),
+    prefix,
   };
 };
 

@@ -17,7 +17,7 @@ import { concat, encodeAtypAddress, randomBytes } from '../bytes.ts';
 import { ProxyDialError } from '../dial-error.ts';
 import { assertValidTargetHost, assertValidTargetPort, connectOrDialError } from '../dial-target.ts';
 import { base64DecodeBytes, utf8Bytes } from '../encoding.ts';
-import { makeExactReader } from '../exact-reader.ts';
+import { ExactReadEof, makeExactReader } from '../exact-reader.ts';
 import type { Shadowsocks2022ProxyConfig, Ss2022Method } from '../proxy-config.ts';
 import type { DialOptions, DialResult, DialTarget, DialedSocket } from '../types.ts';
 import { type Aead, leNonce, makeAead } from './shadowsocks-aead.ts';
@@ -86,10 +86,6 @@ const dialShadowsocks2022Inner = async (
   let recvCipher: Aead | null = null;
   let recvNonce = 0n;
 
-  const writer = socket.writable.getWriter();
-  const reader = socket.readable.getReader();
-  const readN = makeExactReader(reader, 'SS2022');
-
   // Build the request:
   //   - sendSalt
   //   - fixed header AEAD: [type=0x00 | timestamp(u64be) | len(u16be)] + tag
@@ -108,15 +104,37 @@ const dialShadowsocks2022Inner = async (
   initialOut.set(sendSalt, 0);
   initialOut.set(fixedSealed, sendSalt.byteLength);
   initialOut.set(variableSealed, sendSalt.byteLength + fixedSealed.byteLength);
-  await writer.write(initialOut);
-  writer.releaseLock();
 
-  // AEAD auth failure on the very first frame is overwhelmingly a wrong-
-  // password / wrong-cipher misconfig, so tag it as `proxy-handshake`
-  // rather than letting a raw decrypt error surface.
-  let recvBootstrapped = false;
+  const writer = socket.writable.getWriter();
+  try {
+    await writer.write(initialOut);
+  } finally {
+    writer.releaseLock();
+  }
+
+  const reader = socket.readable.getReader();
+  const readN = makeExactReader(reader, 'SS2022');
+  let cancelled = false;
+  let released = false;
+  const releaseReader = (): void => {
+    if (released) return;
+    released = true;
+    reader.releaseLock();
+  };
+  const closeReader = async (reason?: unknown): Promise<void> => {
+    if (released) return;
+    try {
+      await reader.cancel(reason);
+    } catch {
+      // Underlying transport may already be closed or errored.
+    } finally {
+      releaseReader();
+    }
+  };
+
   const ssReadable = new ReadableStream<Uint8Array>({
     async pull(controller) {
+      let readingLength = false;
       try {
         if (!recvCipher) {
           const recvSalt = await readN(keyLen);
@@ -134,8 +152,8 @@ const dialShadowsocks2022Inner = async (
           // outside the spec's 30-second window). Skipping the window
           // would weaken our SIP022 connection to AEAD-2018-like strength.
           //
-          // The window is symmetric — the spec says "Anthropic Messages with over
-          // 30 seconds of time difference MUST be treated as replay" —
+          // The window is symmetric — the spec says messages with over
+          // 30 seconds of time difference MUST be treated as replay —
           // and shadowsocks-rust enforces it via `now.abs_diff(ts) > 30`
           // (crates/shadowsocks/src/relay/tcprelay/aead_2022.rs and
           // SERVER_STREAM_TIMESTAMP_MAX_DIFF=30 in proxy_stream/protocol/v2.rs).
@@ -155,29 +173,36 @@ const dialShadowsocks2022Inner = async (
           const firstLen = (respFixedPlain[1 + 8 + keyLen]! << 8) | respFixedPlain[1 + 8 + keyLen + 1]!;
           const firstSealed = await readN(firstLen + TAG);
           const firstPlain = recvCipher.decrypt(leNonce(recvNonce++), firstSealed);
-          recvBootstrapped = true;
-          if (firstPlain.byteLength) controller.enqueue(firstPlain as Uint8Array<ArrayBuffer>);
+          if (!cancelled && firstPlain.byteLength) controller.enqueue(firstPlain as Uint8Array<ArrayBuffer>);
           return;
         }
+        readingLength = true;
         const lenSealed = await readN(2 + TAG);
+        readingLength = false;
         const lenPlain = recvCipher.decrypt(leNonce(recvNonce++), lenSealed);
         const len = (lenPlain[0]! << 8) | lenPlain[1]!;
         if (len === 0) {
-          controller.error(new ProxyDialError('SS2022: zero-length payload', 'proxy-handshake'));
-          return;
+          throw new ProxyDialError('SS2022: zero-length payload', 'proxy-handshake');
         }
         const ptSealed = await readN(len + TAG);
         const pt = recvCipher.decrypt(leNonce(recvNonce++), ptSealed);
-        controller.enqueue(pt as Uint8Array<ArrayBuffer>);
-      } catch (e) {
-        if (!recvBootstrapped && !(e instanceof ProxyDialError)) {
-          controller.error(new ProxyDialError(`SS2022 handshake decrypt failed: ${e instanceof Error ? e.message : String(e)}`, 'proxy-handshake', { cause: e }));
+        if (!cancelled) controller.enqueue(pt as Uint8Array<ArrayBuffer>);
+      } catch (cause) {
+        if (cancelled) return;
+        if (readingLength && cause instanceof ExactReadEof && cause.received === 0) {
+          releaseReader();
+          controller.close();
           return;
         }
-        controller.error(e);
+        if (cause instanceof ProxyDialError) await closeReader(cause);
+        else releaseReader();
+        if (!cancelled) controller.error(cause);
       }
     },
-    cancel(reason) { reader.cancel(reason).catch(() => {}); },
+    async cancel(reason) {
+      cancelled = true;
+      await closeReader(reason);
+    },
   });
 
   const ssWritable = new WritableStream<Uint8Array>({
@@ -197,11 +222,28 @@ const dialShadowsocks2022Inner = async (
         w.releaseLock();
       }
     },
-    async close() { try { await socket.close(); } catch { /* socket already closed */ } },
-    async abort() { try { await socket.close(); } catch { /* socket already closed */ } },
+    async close() {
+      const w = socket.writable.getWriter();
+      try {
+        await w.close();
+      } finally {
+        w.releaseLock();
+      }
+    },
+    async abort(reason) {
+      const w = socket.writable.getWriter();
+      try {
+        await w.abort(reason);
+      } catch {
+        /* underlying writable may already be closed or errored */
+      } finally {
+        w.releaseLock();
+      }
+      try { await socket.close(); } catch { /* socket already closed */ }
+    },
   });
 
-  return { readable: ssReadable, writable: ssWritable };
+  return { readable: ssReadable, writable: ssWritable, close: () => socket.close() };
 };
 
 /**

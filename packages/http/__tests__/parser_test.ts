@@ -296,4 +296,41 @@ describe('parseHttpResponse — reader-lock release on error', () => {
     expect(readable.locked).toBe(false);
     await expect(readable.cancel()).resolves.toBeUndefined();
   });
+
+  it('cancels and unlocks the reader on Content-Length completion, trailing bytes, EOF, and cancel', async () => {
+    const doneSource = respondAndEnd('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+    const okResp = await parseHttpResponse(doneSource);
+    expect(new TextDecoder().decode(await collectBodyBytes(okResp))).toBe('ok');
+    expect(doneSource.locked).toBe(false);
+
+    const trailingSource = respondAndEnd('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokEXTRA');
+    const trailingResp = await parseHttpResponse(trailingSource);
+    await expect(collectBodyBytes(trailingResp)).rejects.toMatchObject({ code: 'TRAILING_BODY_BYTES' });
+    expect(trailingSource.locked).toBe(false);
+
+    const eofSource = respondAndEnd('HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort');
+    const eofResp = await parseHttpResponse(eofSource);
+    await expect(collectBodyBytes(eofResp)).rejects.toMatchObject({ code: 'EOF' });
+    expect(eofSource.locked).toBe(false);
+
+    const cancel = vi.fn();
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhi')); },
+      cancel,
+    });
+    const stalledResp = await parseHttpResponse(stalled);
+    const reason = new Error('consumer stopped');
+    await stalledResp.body.cancel(reason);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(reason);
+    expect(stalled.locked).toBe(false);
+  });
+
+  it('cancels raw body when toWebResponse rejects an out-of-range status', () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    expect(() => toWebResponse({
+      status: 700, statusText: 'Out of Range', headers: new Headers(), headerLines: [], body,
+    })).toThrow(/outside the Web Response constructible range/);
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
 });

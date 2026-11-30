@@ -1,3 +1,11 @@
+import type { OpenAISseWireEvent } from '../common/decode-sse-events.ts';
+import { isJsonObject } from '../common/json.ts';
+import type { MultipartFile } from '../common/multipart.ts';
+
+export interface OpenAIAudioTranscriptionsPayload {
+  readonly entries: readonly { readonly name: string; readonly value: string | MultipartFile }[];
+}
+
 // OpenAI-compatible audio transcription stream terminal. The wire remains open
 // so provider additions pass through unchanged while the gateway observes only
 // the terminal event it needs.
@@ -8,13 +16,17 @@ export interface OpenAIAudioTranscriptionStreamEvent {
   [key: string]: unknown;
 }
 
+export type OpenAIAudioTranscriptionStreamItem = OpenAISseWireEvent<OpenAIAudioTranscriptionStreamEvent>;
+
 export interface OpenAIAudioTranscriptionDoneEvent extends OpenAIAudioTranscriptionStreamEvent {
   type: 'transcript.text.done';
   text: string;
 }
 
 export const isOpenAIAudioTranscriptionDoneEvent = (event: unknown): event is OpenAIAudioTranscriptionDoneEvent =>
-  typeof event === 'object'
-  && event !== null
-  && (event as { type?: unknown }).type === 'transcript.text.done'
-  && typeof (event as { text?: unknown }).text === 'string';
+  isJsonObject(event)
+  && event.type === 'transcript.text.done'
+  && typeof event.text === 'string';
+
+export { decodeOpenAIAudioTranscriptionsStream } from './stream.ts';
+export { decodeOpenAIAudioTranscriptionsResult } from './transcriptions-result.ts';

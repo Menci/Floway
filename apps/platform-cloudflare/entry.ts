@@ -13,7 +13,12 @@ import {
 // target resolve the class by its Worker-module export name.
 export { ExecutionDO } from './src/execution-do.ts';
 
-initBackgroundSchedulerResolver(c => promise => c.executionCtx.waitUntil(promise));
+const observeBackground = (promise: Promise<unknown>, tag: string): Promise<void> =>
+  promise.then(() => undefined, error => console.error(tag, error));
+
+initBackgroundSchedulerResolver(c => promise => {
+  c.executionCtx.waitUntil(observeBackground(promise, '[background]'));
+});
 
 export default {
   fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {
@@ -24,6 +29,9 @@ export default {
   scheduled(_controller: unknown, env: CloudflareEnv, ctx: ExecutionContext) {
     const { db } = bootstrapCloudflarePlatform(env);
     initRepo(new SqlRepo(db));
-    ctx.waitUntil(runScheduledMaintenance(null, promise => ctx.waitUntil(promise)));
+    ctx.waitUntil(observeBackground(
+      runScheduledMaintenance(null, promise => ctx.waitUntil(observeBackground(promise, '[scheduled-maintenance background]'))),
+      '[scheduled-maintenance]',
+    ));
   },
 };

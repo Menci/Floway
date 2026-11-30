@@ -1,10 +1,11 @@
 import net from 'node:net';
 import tls from 'node:tls';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createTestCertificateChain, type TestCertificateChain } from './test-utils/certificates.ts';
 import { startNodeTls } from '../src/tls-upgrade.ts';
+import { HttpTransportError } from '@floway-dev/http';
 
 // A leaf that covers every identity the tests dial.
 const makeChain = async (): Promise<TestCertificateChain> => await createTestCertificateChain({
@@ -91,7 +92,7 @@ describe('startNodeTls — handshake', () => {
         await expect(startNodeTls(await dialRaw(server.port), {
           host: 'localhost',
           verifyHost: 'other.example.test',
-        })).rejects.toMatchObject({ code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
+        })).rejects.toMatchObject({ name: 'HttpTransportError', cause: { code: 'ERR_TLS_CERT_ALTNAME_INVALID' } });
       } finally {
         await server.close();
       }
@@ -100,6 +101,27 @@ describe('startNodeTls — handshake', () => {
 });
 
 describe('startNodeTls — prefix and lifecycle', () => {
+  it('destroys the duplex and releases transport locks when prefix write fails', async () => {
+    const cancel = vi.fn();
+    const failure = new HttpTransportError(new Error('prefix write failed'));
+    const readable = new ReadableStream<Uint8Array>({ cancel });
+    const writable = new WritableStream<Uint8Array>({
+      write() { return Promise.reject(failure); },
+    });
+    const controller = new AbortController();
+
+    await expect(startNodeTls({ readable, writable }, {
+      host: 'localhost',
+      prefix: new Uint8Array([1, 2, 3]),
+      signal: controller.signal,
+    })).rejects.toBe(failure);
+
+    await vi.waitFor(() => {
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(readable.locked).toBe(false);
+    });
+  });
+
   it('tears the peer connection down when the caller aborts after the handshake', async () => {
     const chain = await makeChain();
     await withTrustedCa(chain.ca, async () => {
@@ -119,7 +141,12 @@ describe('startNodeTls — prefix and lifecycle', () => {
           host: 'localhost',
           signal: controller.signal,
         });
-        controller.abort();
+        const reader = secure.readable.getReader();
+        const reason = new Error('caller cancelled the TLS leg');
+        const rejected = expect(reader.read()).rejects.toBe(reason);
+        controller.abort(reason);
+        await rejected;
+        reader.releaseLock();
         await expect(Promise.race([
           peerClosed,
           new Promise<never>((_, reject) => setTimeout(() => reject(new Error('peer was not torn down')), 1_000)),

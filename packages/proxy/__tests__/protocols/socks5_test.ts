@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { dialSocks5 } from '../../src/protocols/socks5.ts';
 import type { Socks5ProxyConfig } from '../../src/proxy-config.ts';
-import type { DialOptions, DialTarget } from '../../src/types.ts';
+import type { DialOptions, DialTarget, SocketDial } from '../../src/types.ts';
 import { makeFakeSocketDial } from '../test-utils/fake-socket-dial.ts';
 
 const target: DialTarget = { host: 'api.openai.com', port: 443 };
@@ -44,14 +44,12 @@ describe('dialSocks5 — RFC 1928 no-auth happy path', () => {
     const port = await srv.read(2);
     expectEqualBytes(port, [0x01, 0xbb]);
 
-    // 3) Reply: success with IPv4 BND.ADDR.
-    srv.respond(arr(0x05, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00));
+    // Reply and the first upstream bytes can arrive in the same read.
+    srv.respond(arr(0x05, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xde, 0xad, 0xbe, 0xef));
 
     const result = await promise;
     expect(result.readable).toBeInstanceOf(ReadableStream);
 
-    // 4) Post-handshake bytes flow through transparently.
-    srv.respond(arr(0xde, 0xad, 0xbe, 0xef));
     const reader = result.readable.getReader();
     const { value } = await reader.read();
     expectEqualBytes(value!, [0xde, 0xad, 0xbe, 0xef]);
@@ -139,17 +137,15 @@ describe('dialSocks5 — RFC 1928 method-select negotiation', () => {
 describe('dialSocks5 — RFC 1929 user/pass length boundaries', () => {
   it('rejects a 256-byte password before any I/O', async () => {
     const fake = makeFakeSocketDial();
-    const promise = dialSocks5(
+    await expect(dialSocks5(
       socks5Config({ username: 'u', password: 'p'.repeat(256) }),
       target,
       { socketDial: fake.socketDial },
-    );
-    const srv = await fake.awaitConnect();
-    await srv.read(4);
-    srv.respond(arr(0x05, 0x02));
-    await expect(promise).rejects.toMatchObject({
+    )).rejects.toMatchObject({
       name: 'ProxyDialError',
+      stage: 'config',
     });
+    expect(fake.connectCount()).toBe(0);
   });
 });
 
@@ -175,4 +171,58 @@ describe('dialSocks5 — RFC 1928 §6 reply field codes', () => {
       });
     });
   }
+});
+
+describe('dialSocks5 — stream and lock cleanup', () => {
+  it('releases reader and writer locks when the handshake fails', async () => {
+    const cancel = vi.fn();
+    const close = vi.fn(async () => {});
+    const readable = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(arr(0x05, 0xff)); },
+      cancel,
+    });
+    const writable = new WritableStream<Uint8Array>();
+    const socketDial: SocketDial = {
+      connect: async () => ({ readable, writable, close }),
+      startTls: async () => { throw new Error('unused'); },
+    };
+    await expect(dialSocks5(socks5Config(), target, { socketDial })).rejects.toMatchObject({
+      name: 'ProxyDialError',
+      stage: 'proxy-handshake',
+    });
+    expect(readable.locked).toBe(false);
+    expect(writable.locked).toBe(false);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels the underlying reader and closes the socket when the post-handshake stream is cancelled', async () => {
+    const cancel = vi.fn();
+    const close = vi.fn(async () => {});
+    let readableController!: ReadableStreamDefaultController<Uint8Array>;
+    const readable = new ReadableStream<Uint8Array>({
+      start(controller) {
+        readableController = controller;
+        controller.enqueue(arr(0x05, 0x00));
+      },
+      cancel,
+    });
+    let writes = 0;
+    const writable = new WritableStream<Uint8Array>({
+      write() {
+        writes += 1;
+        if (writes === 2) readableController.enqueue(arr(0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0));
+      },
+    });
+    const socketDial: SocketDial = {
+      connect: async () => ({ readable, writable, close }),
+      startTls: async () => { throw new Error('unused'); },
+    };
+    const result = await dialSocks5(socks5Config(), target, { socketDial });
+    const reason = new Error('consumer abandoned');
+    await result.readable.cancel(reason);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(reason);
+    expect(readable.locked).toBe(false);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
 });

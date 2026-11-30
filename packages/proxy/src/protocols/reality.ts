@@ -52,8 +52,8 @@ import { assertValidTargetHost, assertValidTargetPort, connectOrDialError } from
 import { base64UrlDecodeBytes, utf8Bytes, hexDecode } from '../encoding.ts';
 import type { RealityProxyConfig } from '../proxy-config.ts';
 import type { DialOptions, DialResult, DialTarget, DialedSocket } from '../types.ts';
-import { vlessFrameOverStream } from './vless-core.ts';
-import { signalAbortReason } from '@floway-dev/http';
+import { parseUuid, vlessFrameOverStream } from './vless-core.ts';
+import { HttpTransportError, isCausedBy, signalAbortReason, type DuplexStream } from '@floway-dev/http';
 
 let cryptoInstalled = false;
 const ensureCrypto = (): void => {
@@ -78,6 +78,7 @@ export const dialReality = async (
 ): Promise<DialResult> => {
   assertValidTargetPort(target.port, 'REALITY');
   assertValidTargetHost(target.host, 'REALITY', { maxBytes: 255 });
+  parseUuid(config.uuid);
   ensureCrypto();
   let serverPub: Uint8Array<ArrayBuffer>;
   try {
@@ -96,10 +97,12 @@ export const dialReality = async (
   // Plain TCP — userspace TLS will do the entire handshake.
   const socket = await connectOrDialError(options.socketDial, config.host, config.port, { signal: options.signal });
 
+  let post: DuplexStream | undefined;
   try {
-    const post = await runRealityHandshake(socket, config, serverPub, shortId, options.signal);
-    return await vlessFrameOverStream(post, config.uuid, target);
+    post = await runRealityHandshake(socket, config, serverPub, shortId, options.signal);
+    return { ...await vlessFrameOverStream(post, config.uuid, target), close: () => socket.close() };
   } catch (err) {
+    if (post !== undefined) await post.readable.cancel(err).catch(() => {});
     void socket.close().catch(() => {});
     throw err;
   }
@@ -112,6 +115,8 @@ const runRealityHandshake = async (
   shortId: Uint8Array<ArrayBuffer>,
   signal: AbortSignal | undefined,
 ): Promise<{ readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> }> => {
+  if (signal?.aborted) throw signalAbortReason(signal);
+
   const sessionIdPlain = buildRealitySessionId(XRAY_VERSION, Math.floor(Date.now() / 1000), shortId);
 
   // Pre-generate the client random so we know it before packClientHello uses it
@@ -135,11 +140,43 @@ const runRealityHandshake = async (
   // which fires synchronously the moment the constructor runs.
   let plainController!: ReadableStreamDefaultController<Uint8Array>;
   let plainClosed = false;
-  let detachAbortListener: (() => void) | null = null;
+  let plainCloseError: unknown;
   let handshakeOk = false;
+  let transportFailure: { cause: unknown } | undefined;
+  let callbackBug: { cause: unknown } | undefined;
+  let abortedReason: Error | undefined;
 
   const writer = socket.writable.getWriter();
   const reader = socket.readable.getReader();
+
+  let detachAbortListener: (() => void) | null = null;
+  const cleanupSignal = (): void => {
+    detachAbortListener?.();
+    detachAbortListener = null;
+  };
+  const releaseWriter = (): void => {
+    try { writer.releaseLock(); } catch { /* lock already released */ }
+  };
+
+  const matchesTracked = (cause: unknown, tracked: { cause: unknown } | undefined): boolean =>
+    tracked !== undefined && (cause === tracked.cause || isCausedBy(cause, tracked.cause));
+
+  const isAbortCause = (cause: unknown): boolean =>
+    (abortedReason !== undefined && (cause === abortedReason || isCausedBy(cause, abortedReason)))
+    || isCausedBy(cause, signal?.reason);
+
+  const classifyPostHandshakeFailure = (cause: unknown): unknown => {
+    if (
+      cause instanceof ProxyDialError
+      || cause instanceof HttpTransportError
+      || isAbortCause(cause)
+      || matchesTracked(cause, transportFailure)
+      || matchesTracked(cause, callbackBug)
+    ) {
+      return cause;
+    }
+    return new HttpTransportError(cause);
+  };
 
   let handshakeResolve!: () => void;
   let handshakeReject!: (e: unknown) => void;
@@ -160,14 +197,15 @@ const runRealityHandshake = async (
   const closePlain = (error?: unknown): void => {
     if (plainClosed) return;
     plainClosed = true;
-    detachAbortListener?.();
-    detachAbortListener = null;
+    plainCloseError = error;
+    cleanupSignal();
     try {
-      if (error) plainController.error(error);
+      if (error !== undefined) plainController.error(error);
       else plainController.close();
     } catch { /* already closed/errored */ }
-    if (error) void writer.abort(error).catch(() => {});
-    else void writer.close().catch(() => {});
+    void reader.cancel(error).catch(() => {});
+    const finishWrite = error !== undefined ? writer.abort(error) : writer.close();
+    void finishWrite.catch(() => {}).finally(releaseWriter);
   };
 
   const tlsClient = makeTLSClient(({
@@ -179,6 +217,7 @@ const runRealityHandshake = async (
       out.set(header, 0);
       out.set(content, header.byteLength);
       writer.write(out).catch(e => {
+        transportFailure ??= { cause: e };
         if (!handshakeOk) handshakeReject(e);
         else closePlain(e);
       });
@@ -200,14 +239,25 @@ const runRealityHandshake = async (
     },
     onTlsEnd(error) {
       if (!handshakeOk) {
-        handshakeReject(error ?? new Error('TLS ended before handshake'));
+        if (error === undefined) {
+          handshakeReject(
+            abortedReason ?? new ProxyDialError('REALITY peer closed before the TLS handshake finished', 'outer-tls'),
+          );
+          return;
+        }
+        handshakeReject(error);
         return;
       }
-      closePlain(error);
+      closePlain(error === undefined ? undefined : classifyPostHandshakeFailure(error));
     },
     onKeyPairGenerated(keyType: string, keyPair: { privKey: CryptoKey; pubKey: CryptoKey }) {
-      if (keyType === 'X25519') {
-        tlsX25519Priv = keyPair.privKey;
+      try {
+        if (keyType === 'X25519') {
+          tlsX25519Priv = keyPair.privKey;
+        }
+      } catch (bug) {
+        callbackBug ??= { cause: bug };
+        throw bug;
       }
     },
     async onClientHelloPack(clientHelloBytes: Uint8Array) {
@@ -215,7 +265,11 @@ const runRealityHandshake = async (
       // keypair as the TLS keyshare extension (the server runs
       // X25519(serverPriv, clientKeysharePub) and never sees a separate
       // ephemeral key — all auth flows from the keyshare's private key).
-      if (!tlsX25519Priv) throw new Error('REALITY: X25519 privKey not captured');
+      if (!tlsX25519Priv) {
+        const bug = new Error('REALITY: X25519 privKey not captured');
+        callbackBug ??= { cause: bug };
+        throw bug;
+      }
       // importKey + deriveBits reject an off-curve / mistyped pbk with
       // OperationError (DOMException). That's operator-supplied bad
       // input, not a programmer bug, so wrap it as a config-stage dial
@@ -238,24 +292,29 @@ const runRealityHandshake = async (
           { cause },
         );
       }
-      // Xray runs HKDF-SHA256 over the shared secret in place (writing 32
-      // output bytes back into the 32-byte input buffer). We just call hkdf
-      // for 32 bytes.
-      authKey = hkdf(sha256, sharedSecret, clientRandom.subarray(0, 20), utf8Bytes('REALITY'), 32);
+      try {
+        // Xray runs HKDF-SHA256 over the shared secret in place (writing 32
+        // output bytes back into the 32-byte input buffer). We just call hkdf
+        // for 32 bytes.
+        authKey = hkdf(sha256, sharedSecret, clientRandom.subarray(0, 20), utf8Bytes('REALITY'), 32);
 
-      const sidStart = 39;
-      for (let i = 0; i < 32; i++) {
-        if (clientHelloBytes[sidStart + i] !== sessionIdPlain[i]) {
-          throw new Error(`REALITY: session_id placeholder mismatch at byte ${i}`);
+        const sidStart = 39;
+        for (let i = 0; i < 32; i++) {
+          if (clientHelloBytes[sidStart + i] !== sessionIdPlain[i]) {
+            throw new Error(`REALITY: session_id placeholder mismatch at byte ${i}`);
+          }
         }
+        const aad = buildRealityAad(clientHelloBytes);
+        const sealed = gcm(authKey, sealNonce, aad).encrypt(sessionIdPlain.subarray(0, 16));
+        if (sealed.byteLength !== 32) throw new Error(`REALITY: sealed length ${sealed.byteLength}`);
+        const out = new Uint8Array(clientHelloBytes.byteLength);
+        out.set(clientHelloBytes);
+        out.set(sealed, sidStart);
+        return out;
+      } catch (bug) {
+        callbackBug ??= { cause: bug };
+        throw bug;
       }
-      const aad = buildRealityAad(clientHelloBytes);
-      const sealed = gcm(authKey, sealNonce, aad).encrypt(sessionIdPlain.subarray(0, 16));
-      if (sealed.byteLength !== 32) throw new Error(`REALITY: sealed length ${sealed.byteLength}`);
-      const out = new Uint8Array(clientHelloBytes.byteLength);
-      out.set(clientHelloBytes);
-      out.set(sealed, sidStart);
-      return out;
     },
     onRecvCertificateVerify(args: {
       certificates: Array<{
@@ -267,10 +326,19 @@ const runRealityHandshake = async (
       // signature over the transcript, but REALITY auth is a separate HMAC
       // tag the server stamps into the leaf cert's signatureValue field
       // — we ignore the transcript signature here and verify the cert tag.
-      if (!authKey) throw new ProxyDialError('REALITY: authKey not derived before CertificateVerify', 'proxy-handshake');
+      if (!authKey) {
+        const bug = new Error('REALITY: authKey not derived before CertificateVerify');
+        callbackBug ??= { cause: bug };
+        throw bug;
+      }
       const leaf = args.certificates[0];
       if (!leaf) throw new ProxyDialError('REALITY: no leaf certificate', 'proxy-handshake');
-      verifyRealityLeaf(authKey, new Uint8Array(leaf.internal.rawData), leaf.getPublicKey().buffer);
+      try {
+        verifyRealityLeaf(authKey, new Uint8Array(leaf.internal.rawData), leaf.getPublicKey().buffer);
+      } catch (err) {
+        if (!(err instanceof ProxyDialError)) callbackBug ??= { cause: err };
+        throw err;
+      }
       return false;
     },
   }) as Parameters<typeof makeTLSClient>[0]);
@@ -282,33 +350,40 @@ const runRealityHandshake = async (
     start(c) { plainController = c; },
     cancel(reason) {
       plainClosed = true;
-      detachAbortListener?.();
-      detachAbortListener = null;
+      cleanupSignal();
       void tlsClient.end().catch(() => {});
       void reader.cancel(reason).catch(() => {});
       // A non-Error reason is a clean consumer cancel — emit a polite
       // FIN; an Error reason means the consumer hit a failure mid-body,
       // so RST the writer rather than graceful-end a half whose readable
       // just errored.
-      if (reason instanceof Error) void writer.abort(reason).catch(() => {});
-      else void writer.close().catch(() => {});
+      const finishWrite = reason instanceof Error ? writer.abort(reason) : writer.close();
+      void finishWrite.catch(() => {}).finally(releaseWriter);
     },
   });
 
   const plainWritable = new WritableStream<Uint8Array>({
     async write(chunk) {
-      await tlsClient.write(chunk);
+      if (plainCloseError !== undefined) throw plainCloseError;
+      if (plainClosed) throw new HttpTransportError(new Error('TLS stream is closed'));
+      try {
+        await tlsClient.write(chunk);
+      } catch (err) {
+        if (plainCloseError !== undefined) throw plainCloseError;
+        if (plainClosed) throw new HttpTransportError(err);
+        throw classifyPostHandshakeFailure(err);
+      }
     },
     async close() {
       // End the TLS layer and close the underlying transport writer here so
       // the socket's write half is shut explicitly rather than waiting on
       // the outer dial catch to close the whole socket on error.
       try { await tlsClient.end(); } catch { /* TLS already ended */ }
-      try { await writer.close(); } catch { /* transport already closed */ }
+      try { await writer.close(); } catch { /* transport already closed */ } finally { releaseWriter(); }
     },
     async abort(reason) {
       try { await tlsClient.end(); } catch { /* TLS already ended */ }
-      try { await writer.abort(reason); } catch { /* transport already aborted */ }
+      try { await writer.abort(reason); } catch { /* transport already aborted */ } finally { releaseWriter(); }
     },
   });
 
@@ -318,8 +393,17 @@ const runRealityHandshake = async (
   void (async () => {
     try {
       while (true) {
-        const { value, done } = await reader.read();
+        const { value, done } = await reader.read().catch((cause: unknown) => {
+          transportFailure ??= { cause };
+          throw cause;
+        });
         if (done) {
+          if (!handshakeOk) {
+            handshakeReject(
+              abortedReason ?? new ProxyDialError('REALITY peer closed before the TLS handshake finished', 'outer-tls'),
+            );
+            return;
+          }
           await tlsClient.end().catch(() => {});
           // Reclaim's onTlsEnd usually fires for a clean close-notify, but a
           // raw transport EOF without an alert wouldn't trigger it. Drive
@@ -332,26 +416,23 @@ const runRealityHandshake = async (
       }
     } catch (e) {
       if (!handshakeOk) handshakeReject(e);
-      else closePlain(e);
+      else closePlain(classifyPostHandshakeFailure(e));
     } finally {
       try { reader.releaseLock(); } catch { /* lock already released */ }
     }
   })();
 
-  if (signal) {
-    const captured = signal;
+  if (signal !== undefined) {
     const onAbort = (): void => {
-      const reason = signalAbortReason(captured);
+      const reason = signalAbortReason(signal);
+      abortedReason ??= reason;
       if (!handshakeOk) handshakeReject(reason);
       else closePlain(reason);
       void reader.cancel(reason).catch(() => {});
     };
-    captured.addEventListener('abort', onAbort, { once: true });
-    detachAbortListener = (): void => captured.removeEventListener('abort', onAbort);
-    // addEventListener('abort') on an already-aborted signal does not fire;
-    // drive onAbort synchronously so an abort that lands between dial()'s
-    // upstream pre-check and this listener install isn't lost.
-    if (captured.aborted) onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    detachAbortListener = (): void => signal.removeEventListener('abort', onAbort);
+    if (signal.aborted) onAbort();
   }
 
   // Trigger the handshake with our pre-built sessionId and random.
@@ -361,23 +442,39 @@ const runRealityHandshake = async (
   // ProxyDialError (proxy-handshake stage) on HMAC mismatch or wrong leaf
   // cert type. Both must surface with their original stage tag instead of
   // being rewrapped as 'outer-tls', since callers branch on stage to
-  // distinguish auth-shaped rejections from transport-shaped ones. For
-  // anything else we can't tell whether the server rejected the seal or the
-  // TLS handshake itself failed, so we tag the whole leg as outer-tls.
+  // distinguish auth-shaped rejections from transport-shaped ones. Local
+  // invariant/callback failures and caller aborts propagate directly. For
+  // peer TLS failures we tag the leg as outer-tls.
   try {
-    await tlsClient.startHandshake(({ sessionId: sessionIdPlain, random: clientRandom }) as Parameters<typeof tlsClient['startHandshake']>[0]);
-    await handshakeDone;
+    if (abortedReason !== undefined) throw abortedReason;
+    await Promise.all([
+      tlsClient.startHandshake(
+        ({ sessionId: sessionIdPlain, random: clientRandom }) as Parameters<typeof tlsClient['startHandshake']>[0],
+      ).catch((cause: unknown) => {
+        if (!(cause instanceof ProxyDialError)) callbackBug ??= { cause };
+        throw cause;
+      }),
+      handshakeDone,
+    ]);
   } catch (cause) {
-    detachAbortListener?.();
-    detachAbortListener = null;
-    void reader.cancel(cause).catch(() => {});
-    try { writer.releaseLock(); } catch { /* lock already released */ }
-    if (cause instanceof ProxyDialError) throw cause;
+    cleanupSignal();
+    await reader.cancel(cause).catch(() => {});
+    releaseWriter();
+    if (abortedReason !== undefined && isAbortCause(cause)) {
+      throw cause instanceof Error ? cause : abortedReason;
+    }
+    if (
+      cause instanceof ProxyDialError
+      || isAbortCause(cause)
+      || matchesTracked(cause, callbackBug)
+    ) {
+      throw cause;
+    }
+    if (matchesTracked(cause, transportFailure) && !(cause instanceof HttpTransportError)) {
+      throw cause;
+    }
     throw new ProxyDialError('REALITY outer tls handshake failed', 'outer-tls', { cause });
   }
-  // Leave the abort listener live for the streaming session so a caller-
-  // driven abort still tears down the established stream; closePlain detaches
-  // it on the next teardown event.
 
   return { readable: plainReadable, writable: plainWritable };
 };
