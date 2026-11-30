@@ -19,6 +19,7 @@ export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
   'openai-responses-null-unresolved-function-call-namespace': true,
   'rewrite-mid-conv-system-to-user': false,
   'rewrite-disallowed-mid-conv-system-to-user': false,
+  'rewrite-all-system-to-user': false,
   'rewrite-developer-to-system': false,
   // Codex's OpenAI Responses Lite wire carries base instructions as leading developer
   // messages. Use the same representation for system-role input.

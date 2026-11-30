@@ -1,4 +1,4 @@
-import { test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { geminiGenerateContentAttempt } from '../../../../src/data-plane/chat/gemini-generate-content/attempt.ts';
 import { initRepo } from '../../../../src/repo/index.ts';
@@ -28,6 +28,7 @@ const makeCandidate = (overrides: {
   upstream?: string;
   endpoints?: ModelEndpoints;
   rules?: ModelCandidate['rules'];
+  enabledFlags?: ModelCandidate['model']['enabledFlags'];
   callAnthropicMessagesCountTokens?: (model: unknown, body: unknown, signal?: AbortSignal, opts?: AnthropicMessagesUpstreamCallOptions) => Promise<UpstreamCallResult>;
   callGeminiGenerateContentCountTokens?: (model: unknown, body: unknown, signal?: AbortSignal, opts?: UpstreamCallOptions) => Promise<UpstreamCallResult>;
 } = {}): ModelCandidate => {
@@ -41,11 +42,57 @@ const makeCandidate = (overrides: {
       upstreamId: upstream, kind: 'custom', name: upstream, inboundHeaderAllowlist: [],
       instance,
     },
-    model: stubUpstreamModel(overrides.endpoints ? { endpoints: overrides.endpoints } : {}),
+    model: stubUpstreamModel({
+      ...(overrides.endpoints ? { endpoints: overrides.endpoints } : {}),
+      ...(overrides.enabledFlags ? { enabledFlags: overrides.enabledFlags } : {}),
+    }),
     ...(overrides.rules === undefined ? {} : { rules: overrides.rules }),
     fetcher: directFetcher,
   };
 };
+
+test.each([true, false])('native countTokens rewrites Gemini system instructions to user when present (%s)', async hasSystemInstruction => {
+  installRepo();
+  const systemInstruction = { parts: [{ text: 'base rules' }] };
+  const user = hasSystemInstruction ? { role: 'user', parts: [{ text: 'hello' }] } : { parts: [{ text: 'hello' }] };
+  const inline = { role: 'system', parts: [{ text: 'inline rules' }] };
+  const developer = { role: 'developer', parts: [{ text: 'more rules' }, { inlineData: { mimeType: 'image/png', data: 'AA==' } }] };
+  const toolResult = { role: 'user', parts: [{ functionResponse: { name: 'lookup', response: { ok: true } } }] };
+  const payload = makePayload({
+    ...(hasSystemInstruction ? { systemInstruction } : {}),
+    contents: [user, inline, developer, toolResult],
+  });
+  const callGeminiGenerateContentCountTokens = vi.fn(async (_model: unknown, _body: unknown) => ({
+    http: Response.json({ totalTokens: 1 }),
+    modelKey: 'k',
+  }));
+  await geminiGenerateContentAttempt.countTokens({
+    payload,
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate({
+      endpoints: { geminiGenerateContent: {} },
+      enabledFlags: new Set(['rewrite-all-system-to-user']),
+      callGeminiGenerateContentCountTokens,
+    }),
+    headers: new Headers(),
+  });
+  expect(callGeminiGenerateContentCountTokens.mock.calls[0]?.[1]).toEqual({
+    ...(hasSystemInstruction ? { systemInstruction: { parts: [{ text: expect.stringContaining('<system_instruction>') }] } } : {}),
+    contents: [
+      ...(hasSystemInstruction ? [{
+        role: 'user', parts: [
+          { text: '<system_instruction>' },
+          ...systemInstruction.parts,
+          { text: '</system_instruction>' },
+        ],
+      }] : []),
+      user,
+      { role: 'user', parts: [{ text: '<system_instruction>' }, ...inline.parts, { text: '</system_instruction>' }] },
+      { role: 'user', parts: [{ text: '<developer_instruction>' }, ...developer.parts, { text: '</developer_instruction>' }] },
+      toolResult,
+    ],
+  });
+});
 
 test('countTokens translates Gemini generateContent to Anthropic Messages count_tokens and reshapes to totalTokens envelope', async () => {
   installRepo();

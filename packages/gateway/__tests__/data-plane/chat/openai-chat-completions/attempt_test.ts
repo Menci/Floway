@@ -1,4 +1,4 @@
-import { test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { openaiChatCompletionsAttempt } from '../../../../src/data-plane/chat/openai-chat-completions/attempt.ts';
 import { initRepo } from '../../../../src/repo/index.ts';
@@ -208,4 +208,37 @@ test('generate preserves translated instructions before rewriting inline system 
   assertEquals(input[0], { type: 'message', role: 'developer', content: 'base instructions' });
   assertEquals(input[1], { type: 'message', role: 'user', content: 'hello' });
   assertEquals(input[2], { type: 'message', role: 'developer', content: 'inline instructions' });
+});
+
+test('generate rewrites all system roles to user once on the translated Responses target', async () => {
+  installRepo();
+  const callOpenAIResponses = vi.fn(async (_model: unknown, _body: unknown): Promise<UpstreamOpenAIResponsesResult> => ({
+    action: 'generate',
+    ok: false,
+    http: Response.json({ error: { message: 'upstream error' } }, { status: 400 }),
+    modelKey: 'k',
+  }));
+  await openaiChatCompletionsAttempt.generate({
+    payload: makePayload({
+      messages: [
+        { role: 'system', content: 'base instructions' },
+        { role: 'user', content: 'hello' },
+        { role: 'system', content: 'inline instructions' },
+      ],
+    }),
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate({
+      callOpenAIResponses,
+      endpoints: { openaiResponses: {} },
+      enabledFlags: new Set(['rewrite-all-system-to-user']),
+    }),
+    headers: new Headers(),
+  });
+  const body = callOpenAIResponses.mock.calls[0]?.[1] as Omit<OpenAIResponsesPayloadEx, 'model'>;
+  expect(body?.instructions).toContain('<system_instruction>');
+  assertEquals(body?.input, [
+    { type: 'message', role: 'user', content: '<system_instruction>base instructions</system_instruction>' },
+    { type: 'message', role: 'user', content: 'hello' },
+    { type: 'message', role: 'user', content: '<system_instruction>inline instructions</system_instruction>' },
+  ]);
 });

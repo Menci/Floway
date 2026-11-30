@@ -37,10 +37,10 @@ import { withAnthropicMessagesWebSearchRequestPrepared, withAnthropicMessagesWeb
 //     `empty-tools-tool-choice-none`. Makes an explicitly empty tool list use
 //     Messages' native `{ type: 'none' }` choice.
 //   - withRoleCompatibilityApplied: applies the selected model's role fallbacks
-//     after Anthropic Messages is selected as the final target. Models without
-//     inline-system support rewrite every inline system message; Anthropic
-//     models that support the role rewrite only content-bearing system groups
-//     outside the placement rules documented by the API.
+//     after Anthropic Messages is selected as the final target.
+//     `rewrite-all-system-to-user` also covers the top-level system instruction.
+//     Otherwise, the inline fallbacks rewrite all system messages or only
+//     content-bearing groups outside the placement rules documented by the API.
 //
 // The remaining three entries mutate only the request payload and are shared
 // with count_tokens in the same order. Token counting therefore observes the

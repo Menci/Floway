@@ -56,7 +56,8 @@ import { withVendorQwenOpenAIResponsesNormalize } from './vendor-qwen-normalize.
 //   - withEmptyToolsToolChoiceNormalized: gated by
 //     `empty-tools-tool-choice-none`. Runs inside the server-tool shim so a
 //     tool injected by that shim prevents the empty-list rewrite.
-//   - withRoleCompatibilityApplied: applies role flags in the fixed order
+//   - withRoleCompatibilityApplied: `rewrite-all-system-to-user` takes precedence.
+//     Otherwise, applies role flags in the fixed order
 //     `system → developer → system → user`; later rewrites are authoritative
 //     when flags overlap, and the final step affects only mid-conversation system.
 //   - withPromptCacheKeyStripped: gated by `strip-prompt-cache-key`. Drops

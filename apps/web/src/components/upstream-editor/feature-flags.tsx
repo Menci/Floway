@@ -30,6 +30,7 @@ const flagGroupById = {
   'openai-responses-null-unresolved-function-call-namespace': 'apiCompatibility',
   'rewrite-mid-conv-system-to-user': 'apiCompatibility',
   'rewrite-disallowed-mid-conv-system-to-user': 'apiCompatibility',
+  'rewrite-all-system-to-user': 'apiCompatibility',
   'rewrite-developer-to-system': 'apiCompatibility',
   'rewrite-system-to-developer': 'apiCompatibility',
   'usage-exclusive-cached-tokens': 'apiCompatibility',

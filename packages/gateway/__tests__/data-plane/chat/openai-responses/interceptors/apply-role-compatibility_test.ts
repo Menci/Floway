@@ -1,4 +1,4 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { withRoleCompatibilityApplied } from '../../../../../src/data-plane/chat/openai-responses/interceptors/apply-role-compatibility.ts';
 import type { OpenAIResponsesInvocation } from '../../../../../src/data-plane/chat/openai-responses/interceptors/types.ts';
@@ -10,22 +10,77 @@ import { eventResult, type FlagId } from '@floway-dev/upstream';
 
 const gatewayCtx = mockChatGatewayCtx();
 const okEvents = () => Promise.resolve(eventResult((async function* () { yield doneFrame(); })(), testTelemetryModelIdentity));
+const rewriteAllSystemToUserFlag: FlagId = 'rewrite-all-system-to-user';
 
-const applyRoles = async (
-  input: CanonicalOpenAIResponsesInputItem[],
+const applyInvokedRoles = async (
+  payload: OpenAIResponsesInvocation['payload'],
   enabledFlags: ReadonlySet<FlagId>,
   targetApi: OpenAIResponsesInvocation['targetApi'] = 'openaiResponses',
-): Promise<CanonicalOpenAIResponsesInputItem[]> => {
+): Promise<OpenAIResponsesInvocation['payload']> => {
   const invocation: OpenAIResponsesInvocation = {
-    payload: { model: 'test-model', input },
+    payload,
     candidate: stubModelCandidate({ enabledFlags }),
     targetApi,
     headers: new Headers(),
     action: 'generate',
   };
   await withRoleCompatibilityApplied(invocation, gatewayCtx, okEvents);
-  return invocation.payload.input;
+  return invocation.payload;
 };
+
+const applyRoles = async (input: CanonicalOpenAIResponsesInputItem[], enabledFlags: ReadonlySet<FlagId>) =>
+  (await applyInvokedRoles({ model: 'test-model', input }, enabledFlags)).input;
+
+test('rewrites Responses instructions and inline system and developer roles to user', async () => {
+  const reasoning = { type: 'reasoning' as const, id: 'rs_1', summary: [] };
+  const toolResult = { type: 'function_call_output' as const, call_id: 'call_1', output: 'result' };
+  const developerContent = [
+    { type: 'input_text' as const, text: 'more rules' },
+    { type: 'input_image' as const, detail: 'auto' as const, image_url: 'https://example.com/rules.png' },
+  ];
+  expect(await applyInvokedRoles({
+    model: 'test-model',
+    instructions: 'base rules',
+    input: [
+      { type: 'message', role: 'user', content: 'hello' },
+      reasoning,
+      { type: 'message', role: 'system', content: 'inline rules' },
+      { type: 'message', role: 'developer', content: developerContent },
+      toolResult,
+    ],
+  }, new Set([rewriteAllSystemToUserFlag]))).toEqual({
+    model: 'test-model',
+    instructions: expect.stringContaining('<system_instruction>'),
+    input: [
+      { type: 'message', role: 'user', content: '<system_instruction>base rules</system_instruction>' },
+      { type: 'message', role: 'user', content: 'hello' },
+      reasoning,
+      { type: 'message', role: 'user', content: '<system_instruction>inline rules</system_instruction>' },
+      {
+        type: 'message', role: 'user', content: [
+          { type: 'input_text', text: '<developer_instruction>' },
+          ...developerContent,
+          { type: 'input_text', text: '</developer_instruction>' },
+        ],
+      },
+      toolResult,
+    ],
+  });
+});
+
+test('only injects Responses instructions when the first input is not a user message', async () => {
+  const user = { type: 'message' as const, role: 'user' as const, content: 'hello' };
+  const reasoning = { type: 'reasoning' as const, id: 'rs_1', summary: [] };
+  const system = { type: 'message' as const, role: 'system' as const, content: 'rules' };
+  for (const [first, instructions] of [
+    [user, undefined],
+    [reasoning, expect.stringContaining('<system_instruction>')],
+  ] as const) {
+    const rewritten = await applyInvokedRoles({ model: 'test-model', input: [first, system] }, new Set([rewriteAllSystemToUserFlag]));
+    expect(rewritten.instructions).toEqual(instructions);
+    assertEquals(rewritten.input, [first, { ...system, role: 'user', content: '<system_instruction>rules</system_instruction>' }]);
+  }
+});
 
 test('uses non-message items as the boundary before rewriting later system', async () => {
   assertEquals(

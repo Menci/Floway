@@ -1,4 +1,4 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { withRoleCompatibilityApplied } from '../../../../../src/data-plane/chat/anthropic-messages/interceptors/apply-role-compatibility.ts';
 import type { AnthropicMessagesInvocation } from '../../../../../src/data-plane/chat/anthropic-messages/interceptors/types.ts';
@@ -11,13 +11,13 @@ import { type ExecuteResult, eventResult, type FlagId } from '@floway-dev/upstre
 const gatewayCtx = mockChatGatewayCtx();
 const okEvents = (): Promise<ExecuteResult<ProtocolFrame<AnthropicMessagesStreamEventEx>>> =>
   Promise.resolve(eventResult((async function* (): AsyncGenerator<ProtocolFrame<AnthropicMessagesStreamEventEx>> {})(), testTelemetryModelIdentity));
+const rewriteAllSystemToUserFlag: FlagId = 'rewrite-all-system-to-user';
 
-const applyRoles = async (
-  messages: AnthropicMessagesMessage[],
+const applyInvokedRoles = async (
+  payload: AnthropicMessagesPayload,
   enabledFlags: ReadonlySet<FlagId>,
   targetApi: AnthropicMessagesInvocation['targetApi'] = 'anthropicMessages',
-): Promise<AnthropicMessagesMessage[]> => {
-  const payload: AnthropicMessagesPayload = { model: 'test-model', max_tokens: 1, messages };
+): Promise<AnthropicMessagesPayload> => {
   const invocation: AnthropicMessagesInvocation = {
     payload,
     candidate: stubModelCandidate({ enabledFlags }),
@@ -26,8 +26,51 @@ const applyRoles = async (
     anthropicBeta: [],
   };
   await withRoleCompatibilityApplied(invocation, gatewayCtx, okEvents);
-  return invocation.payload.messages;
+  return invocation.payload;
 };
+
+const applyRoles = async (messages: AnthropicMessagesMessage[], enabledFlags: ReadonlySet<FlagId>, targetApi?: AnthropicMessagesInvocation['targetApi']) =>
+  (await applyInvokedRoles({ model: 'test-model', max_tokens: 1, messages }, enabledFlags, targetApi)).messages;
+
+test('rewrites Anthropic system blocks and inline system roles to user', async () => {
+  const user = { role: 'user' as const, content: 'hello' };
+  const system = [{ type: 'text' as const, text: 'base rules', cache_control: { type: 'ephemeral' as const }, citations: null }];
+  const toolResult = { role: 'user' as const, content: [{ type: 'tool_result' as const, tool_use_id: 'toolu_1', content: 'result' }] };
+  const payload: AnthropicMessagesPayload = {
+    model: 'test-model',
+    max_tokens: 1,
+    system,
+    messages: [user, { role: 'system', content: 'inline rules' }, toolResult],
+  };
+  expect(await applyInvokedRoles(payload, new Set([rewriteAllSystemToUserFlag]))).toEqual({
+    ...payload,
+    system: expect.stringContaining('<system_instruction>'),
+    messages: [
+      {
+        role: 'user', content: [
+          { type: 'text', text: '<system_instruction>' },
+          ...system,
+          { type: 'text', text: '</system_instruction>' },
+        ],
+      },
+      user,
+      { role: 'user', content: '<system_instruction>inline rules</system_instruction>' },
+      toolResult,
+    ],
+  });
+});
+
+test('keeps an Anthropic user-first conversation without a system prefix', async () => {
+  const payload: AnthropicMessagesPayload = {
+    model: 'test-model',
+    max_tokens: 1,
+    messages: [{ role: 'user', content: 'hello' }, { role: 'system', content: 'inline rules' }],
+  };
+  assertEquals(await applyInvokedRoles(payload, new Set([rewriteAllSystemToUserFlag])), {
+    ...payload,
+    messages: [{ role: 'user', content: 'hello' }, { role: 'user', content: '<system_instruction>inline rules</system_instruction>' }],
+  });
+});
 
 test('rewrites only content-bearing system messages in disallowed Anthropic positions', async () => {
   const directive = { role: 'system' as const, content: [], output_config: { effort: 'high' as const } };
