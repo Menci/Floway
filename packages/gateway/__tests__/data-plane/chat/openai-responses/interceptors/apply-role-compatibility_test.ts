@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { test } from 'vitest';
 
 import { withRoleCompatibilityApplied } from '../../../../../src/data-plane/chat/openai-responses/interceptors/apply-role-compatibility.ts';
 import type { OpenAIResponsesInvocation } from '../../../../../src/data-plane/chat/openai-responses/interceptors/types.ts';
@@ -38,7 +38,7 @@ test('rewrites Responses instructions and inline system and developer roles to u
     { type: 'input_text' as const, text: 'more rules' },
     { type: 'input_image' as const, detail: 'auto' as const, image_url: 'https://example.com/rules.png' },
   ];
-  expect(await applyInvokedRoles({
+  assertEquals(await applyInvokedRoles({
     model: 'test-model',
     instructions: 'base rules',
     input: [
@@ -48,37 +48,31 @@ test('rewrites Responses instructions and inline system and developer roles to u
       { type: 'message', role: 'developer', content: developerContent },
       toolResult,
     ],
-  }, new Set([rewriteAllSystemToUserFlag]))).toEqual({
+  }, new Set([rewriteAllSystemToUserFlag])), {
     model: 'test-model',
-    instructions: expect.stringContaining('<system_instruction>'),
+    instructions: '',
     input: [
-      { type: 'message', role: 'user', content: '<system_instruction>base rules</system_instruction>' },
+      { type: 'message', role: 'user', content: 'base rules' },
       { type: 'message', role: 'user', content: 'hello' },
       reasoning,
-      { type: 'message', role: 'user', content: '<system_instruction>inline rules</system_instruction>' },
-      {
-        type: 'message', role: 'user', content: [
-          { type: 'input_text', text: '<developer_instruction>' },
-          ...developerContent,
-          { type: 'input_text', text: '</developer_instruction>' },
-        ],
-      },
+      { type: 'message', role: 'user', content: 'inline rules' },
+      { type: 'message', role: 'user', content: developerContent },
       toolResult,
     ],
   });
 });
 
-test('only injects Responses instructions when the first input is not a user message', async () => {
+test('only adds empty Responses instructions when the first input is not a user message', async () => {
   const user = { type: 'message' as const, role: 'user' as const, content: 'hello' };
   const reasoning = { type: 'reasoning' as const, id: 'rs_1', summary: [] };
   const system = { type: 'message' as const, role: 'system' as const, content: 'rules' };
   for (const [first, instructions] of [
     [user, undefined],
-    [reasoning, expect.stringContaining('<system_instruction>')],
+    [reasoning, ''],
   ] as const) {
     const rewritten = await applyInvokedRoles({ model: 'test-model', input: [first, system] }, new Set([rewriteAllSystemToUserFlag]));
-    expect(rewritten.instructions).toEqual(instructions);
-    assertEquals(rewritten.input, [first, { ...system, role: 'user', content: '<system_instruction>rules</system_instruction>' }]);
+    assertEquals(rewritten.instructions, instructions);
+    assertEquals(rewritten.input, [first, { ...system, role: 'user' }]);
   }
 });
 

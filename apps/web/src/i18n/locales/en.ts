@@ -443,7 +443,7 @@ const en = {
             },
             'rewrite-all-system-to-user': {
               label: 'Rewrite All system Roles to user',
-              description: 'When this option is enabled, Floway rewrites all `system` and `developer` instructions as `user` messages and wraps their content in `<system_instruction>` or `<developer_instruction>` tags, respectively, before forwarding the request.\nIf the conversation does not already start with a `user` message, Floway adds a leading `system` instruction explaining what the tags mean.',
+              description: 'When this option is enabled, Floway rewrites all `system` and `developer` instructions as `user` messages before sending the request upstream. Non-empty top-level system instructions move to a leading `user` message. Floway sends an empty leading system instruction when it moves a top-level instruction or when the conversation did not originally start with a `user` message.',
             },
             'rewrite-developer-to-system': {
               label: 'Rewrite developer Roles to system',

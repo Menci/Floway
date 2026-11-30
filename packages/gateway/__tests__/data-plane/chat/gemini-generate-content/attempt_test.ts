@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { test, vi } from 'vitest';
 
 import { geminiGenerateContentAttempt } from '../../../../src/data-plane/chat/gemini-generate-content/attempt.ts';
 import { initRepo } from '../../../../src/repo/index.ts';
@@ -51,8 +51,9 @@ const makeCandidate = (overrides: {
   };
 };
 
-test.each([true, false])('native countTokens rewrites Gemini system instructions to user when present (%s)', async hasSystemInstruction => {
+test.each(['top-level', 'user-first', 'inline-first'] as const)('native countTokens rewrites Gemini system instructions (%s)', async scenario => {
   installRepo();
+  const hasSystemInstruction = scenario === 'top-level';
   const systemInstruction = { parts: [{ text: 'base rules' }] };
   const user = hasSystemInstruction ? { role: 'user', parts: [{ text: 'hello' }] } : { parts: [{ text: 'hello' }] };
   const inline = { role: 'system', parts: [{ text: 'inline rules' }] };
@@ -60,7 +61,7 @@ test.each([true, false])('native countTokens rewrites Gemini system instructions
   const toolResult = { role: 'user', parts: [{ functionResponse: { name: 'lookup', response: { ok: true } } }] };
   const payload = makePayload({
     ...(hasSystemInstruction ? { systemInstruction } : {}),
-    contents: [user, inline, developer, toolResult],
+    contents: scenario === 'inline-first' ? [inline, user, developer, toolResult] : [user, inline, developer, toolResult],
   });
   const callGeminiGenerateContentCountTokens = vi.fn(async (_model: unknown, _body: unknown) => ({
     http: Response.json({ totalTokens: 1 }),
@@ -76,19 +77,13 @@ test.each([true, false])('native countTokens rewrites Gemini system instructions
     }),
     headers: new Headers(),
   });
-  expect(callGeminiGenerateContentCountTokens.mock.calls[0]?.[1]).toEqual({
-    ...(hasSystemInstruction ? { systemInstruction: { parts: [{ text: expect.stringContaining('<system_instruction>') }] } } : {}),
+  const rewrittenInline = { ...inline, role: 'user' };
+  assertEquals(callGeminiGenerateContentCountTokens.mock.calls[0]?.[1], {
+    ...(scenario !== 'user-first' ? { systemInstruction: { parts: [{ text: '' }] } } : {}),
     contents: [
-      ...(hasSystemInstruction ? [{
-        role: 'user', parts: [
-          { text: '<system_instruction>' },
-          ...systemInstruction.parts,
-          { text: '</system_instruction>' },
-        ],
-      }] : []),
-      user,
-      { role: 'user', parts: [{ text: '<system_instruction>' }, ...inline.parts, { text: '</system_instruction>' }] },
-      { role: 'user', parts: [{ text: '<developer_instruction>' }, ...developer.parts, { text: '</developer_instruction>' }] },
+      ...(hasSystemInstruction ? [{ ...systemInstruction, role: 'user' }] : []),
+      ...(scenario === 'inline-first' ? [rewrittenInline, user] : [user, rewrittenInline]),
+      { ...developer, role: 'user' },
       toolResult,
     ],
   });

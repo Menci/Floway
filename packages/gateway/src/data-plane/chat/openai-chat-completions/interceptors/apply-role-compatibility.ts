@@ -1,5 +1,4 @@
 import type { OpenAIChatCompletionsInterceptor } from './types.ts';
-import { FIRST_USER_SYSTEM_INSTRUCTION, wrapRoleInstruction } from '../../shared/first-user-system-instruction.ts';
 import type { OpenAIChatCompletionsMessage } from '@floway-dev/protocols/openai-chat-completions';
 
 export const withRoleCompatibilityApplied: OpenAIChatCompletionsInterceptor = (ctx, _gatewayCtx, run) => {
@@ -13,13 +12,11 @@ export const withRoleCompatibilityApplied: OpenAIChatCompletionsInterceptor = (c
   if (!rewriteAllSystemToUser && !rewriteSystemToDeveloper && !rewriteDeveloperToSystem && !rewriteMidConvSystemToUser) return run();
 
   const { messages } = ctx.payload;
-  const prependSystemInstruction = rewriteAllSystemToUser && messages[0]?.role !== 'user';
+  const needsEmptySystem = rewriteAllSystemToUser && messages[0]?.role !== 'user';
   let crossedLeadingSystemRun = false;
   const rewritten = messages.map((message): OpenAIChatCompletionsMessage => {
     if (rewriteAllSystemToUser) {
-      return message.role === 'system' || message.role === 'developer'
-        ? { ...message, role: 'user', content: wrapRoleInstruction(message.role, message.content, text => ({ type: 'text', text })) }
-        : message;
+      return message.role === 'system' || message.role === 'developer' ? { ...message, role: 'user' } : message;
     }
     let mapped = message;
     if (rewriteSystemToDeveloper && mapped.role === 'system') mapped = { ...mapped, role: 'developer' };
@@ -31,7 +28,7 @@ export const withRoleCompatibilityApplied: OpenAIChatCompletionsInterceptor = (c
     return mapped;
   });
 
-  if (prependSystemInstruction) rewritten.unshift({ role: 'system', content: FIRST_USER_SYSTEM_INSTRUCTION });
+  if (needsEmptySystem) rewritten.unshift({ role: 'system', content: '' });
   ctx.payload = { ...ctx.payload, messages: rewritten };
   return run();
 };

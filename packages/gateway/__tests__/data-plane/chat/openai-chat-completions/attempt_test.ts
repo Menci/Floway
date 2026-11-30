@@ -238,11 +238,11 @@ test('generate rewrites all system roles to user once on the translated Response
     headers: new Headers(),
   });
   const body = callOpenAIResponses.mock.calls[0]?.[1] as Omit<OpenAIResponsesPayloadEx, 'model'>;
-  expect(body?.instructions).toContain('<system_instruction>');
+  expect(body?.instructions).toBe('');
   assertEquals(body?.input, [
-    { type: 'message', role: 'user', content: '<system_instruction>base instructions</system_instruction>' },
+    { type: 'message', role: 'user', content: 'base instructions' },
     { type: 'message', role: 'user', content: 'hello' },
-    { type: 'message', role: 'user', content: '<system_instruction>inline instructions</system_instruction>' },
+    { type: 'message', role: 'user', content: 'inline instructions' },
   ]);
 });
 
@@ -303,9 +303,9 @@ test('generate rewrites translated system instructions on the GenerateContent ta
     }),
     headers: new Headers(),
   });
-  expect(capturedBody?.systemInstruction?.parts?.[0]?.text).toContain('<system_instruction>');
+  assertEquals(capturedBody?.systemInstruction, { parts: [{ text: '' }] });
   assertEquals(capturedBody?.contents, [
-    { role: 'user', parts: [{ text: '<system_instruction>' }, { text: 'Be concise.' }, { text: '</system_instruction>' }] },
+    { role: 'user', parts: [{ text: 'Be concise.' }] },
     { role: 'user', parts: [{ text: 'Say hello' }] },
   ]);
 });

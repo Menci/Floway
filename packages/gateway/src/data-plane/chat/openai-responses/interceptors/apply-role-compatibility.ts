@@ -1,8 +1,5 @@
 import type { OpenAIResponsesInterceptor } from './types.ts';
-import { FIRST_USER_SYSTEM_INSTRUCTION, wrapRoleInstruction } from '../../shared/first-user-system-instruction.ts';
-import type { CanonicalOpenAIResponsesInputItem, OpenAIResponsesInputContent } from '@floway-dev/protocols/openai-responses';
-
-const inputText = (text: string): OpenAIResponsesInputContent => ({ type: 'input_text', text });
+import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
 export const withRoleCompatibilityApplied: OpenAIResponsesInterceptor = (ctx, _gatewayCtx, run) => {
   if (ctx.targetApi !== 'openaiResponses') return run();
@@ -16,7 +13,7 @@ export const withRoleCompatibilityApplied: OpenAIResponsesInterceptor = (ctx, _g
 
   const { instructions, input } = ctx.payload;
   const first = input[0];
-  const replaceInstructions = rewriteAllSystemToUser && (Boolean(instructions) || first?.type !== 'message' || first.role !== 'user');
+  const needsEmptyInstructions = rewriteAllSystemToUser && (Boolean(instructions) || first?.type !== 'message' || first.role !== 'user');
   let crossedLeadingSystemRun = false;
   const rewritten = input.map((item): CanonicalOpenAIResponsesInputItem => {
     if (item.type !== 'message') {
@@ -24,9 +21,7 @@ export const withRoleCompatibilityApplied: OpenAIResponsesInterceptor = (ctx, _g
       return item;
     }
     if (rewriteAllSystemToUser) {
-      return item.role === 'system' || item.role === 'developer'
-        ? { ...item, role: 'user', content: wrapRoleInstruction(item.role, item.content, inputText) }
-        : item;
+      return item.role === 'system' || item.role === 'developer' ? { ...item, role: 'user' } : item;
     }
     let mapped = item;
     if (rewriteSystemToDeveloper && mapped.role === 'system') mapped = { ...mapped, role: 'developer' };
@@ -38,13 +33,11 @@ export const withRoleCompatibilityApplied: OpenAIResponsesInterceptor = (ctx, _g
     return mapped;
   });
 
-  if (rewriteAllSystemToUser && instructions) {
-    rewritten.unshift({ type: 'message', role: 'user', content: wrapRoleInstruction('system', instructions, inputText) });
-  }
+  if (rewriteAllSystemToUser && instructions) rewritten.unshift({ type: 'message', role: 'user', content: instructions });
   ctx.payload = {
     ...ctx.payload,
     input: rewritten,
-    ...(replaceInstructions ? { instructions: FIRST_USER_SYSTEM_INSTRUCTION } : {}),
+    ...(needsEmptyInstructions ? { instructions: '' } : {}),
   };
 
   return run();

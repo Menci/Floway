@@ -434,7 +434,7 @@ const zhHansCN = {
             },
             'rewrite-all-system-to-user': {
               label: '改写所有 system 角色为 user',
-              description: '开启此开关后，Floway 会在转发请求前将所有 `system` 和 `developer` 指令改写为 `user` 消息，并分别用 `<system_instruction>` 和 `<developer_instruction>` 标签包裹其正文。\n如果对话原本不是以 `user` 消息开头，Floway 会在开头添加一条 `system` 指令来说明标签含义。',
+              description: '开启此开关后，Floway 会在转发请求前将所有 `system` 和 `developer` 指令改写为 `user` 消息。非空的顶层系统指令会移到开头的 `user` 消息。如果移动了顶层系统指令，或对话原本不以 `user` 消息开头，Floway 会在开头发送一条空的系统指令。',
             },
             'rewrite-developer-to-system': {
               label: '改写 developer 角色为 system',

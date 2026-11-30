@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { test } from 'vitest';
 
 import { withRoleCompatibilityApplied } from '../../../../../src/data-plane/chat/openai-chat-completions/interceptors/apply-role-compatibility.ts';
 import type { OpenAIChatCompletionsInvocation } from '../../../../../src/data-plane/chat/openai-chat-completions/interceptors/types.ts';
@@ -27,7 +27,7 @@ const applyRoles = async (
   return invocation.payload.messages;
 };
 
-test('rewrites all system and developer roles to user and prepends a system instruction', async () => {
+test('rewrites all system and developer roles to user and prepends an empty system message', async () => {
   const toolResult = { role: 'tool' as const, tool_call_id: 'call_1', content: 'result' };
   const messages: OpenAIChatCompletionsMessage[] = [
     { role: 'developer', content: 'base rules' },
@@ -36,20 +36,11 @@ test('rewrites all system and developer roles to user and prepends a system inst
     toolResult,
   ];
   assertEquals(await applyRoles(messages, new Set()), messages);
-  expect(await applyRoles(messages, new Set([rewriteAllSystemToUserFlag, 'rewrite-system-to-developer']))).toEqual([
-    {
-      role: 'system',
-      content: expect.stringMatching(/<system_instruction>[^<]*\bsystem instructions\b.*<developer_instruction>[^<]*\bdeveloper instructions\b/s),
-    },
-    { role: 'user', content: '<developer_instruction>base rules</developer_instruction>' },
+  assertEquals(await applyRoles(messages, new Set([rewriteAllSystemToUserFlag, 'rewrite-system-to-developer'])), [
+    { role: 'system', content: '' },
+    { role: 'user', content: 'base rules' },
     { role: 'user', content: 'hello' },
-    {
-      role: 'user', content: [
-        { type: 'text', text: '<system_instruction>' },
-        { type: 'text', text: 'inline rules' },
-        { type: 'text', text: '</system_instruction>' },
-      ],
-    },
+    { role: 'user', content: [{ type: 'text', text: 'inline rules' }] },
     toolResult,
   ]);
 });
@@ -61,8 +52,8 @@ test('does not prepend a system instruction to a user-first conversation', async
     { role: 'developer', content: 'more rules' },
   ], new Set([rewriteAllSystemToUserFlag])), [
     { role: 'user', content: 'hello' },
-    { role: 'user', content: '<system_instruction>inline rules</system_instruction>' },
-    { role: 'user', content: '<developer_instruction>more rules</developer_instruction>' },
+    { role: 'user', content: 'inline rules' },
+    { role: 'user', content: 'more rules' },
   ]);
 });
 

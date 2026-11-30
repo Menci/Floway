@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { test } from 'vitest';
 
 import { withRoleCompatibilityApplied } from '../../../../../src/data-plane/chat/anthropic-messages/interceptors/apply-role-compatibility.ts';
 import type { AnthropicMessagesInvocation } from '../../../../../src/data-plane/chat/anthropic-messages/interceptors/types.ts';
@@ -42,19 +42,13 @@ test('rewrites Anthropic system blocks and inline system roles to user', async (
     system,
     messages: [user, { role: 'system', content: 'inline rules' }, toolResult],
   };
-  expect(await applyInvokedRoles(payload, new Set([rewriteAllSystemToUserFlag]))).toEqual({
+  assertEquals(await applyInvokedRoles(payload, new Set([rewriteAllSystemToUserFlag])), {
     ...payload,
-    system: expect.stringContaining('<system_instruction>'),
+    system: '',
     messages: [
-      {
-        role: 'user', content: [
-          { type: 'text', text: '<system_instruction>' },
-          ...system,
-          { type: 'text', text: '</system_instruction>' },
-        ],
-      },
+      { role: 'user', content: system },
       user,
-      { role: 'user', content: '<system_instruction>inline rules</system_instruction>' },
+      { role: 'user', content: 'inline rules' },
       toolResult,
     ],
   });
@@ -68,7 +62,20 @@ test('keeps an Anthropic user-first conversation without a system prefix', async
   };
   assertEquals(await applyInvokedRoles(payload, new Set([rewriteAllSystemToUserFlag])), {
     ...payload,
-    messages: [{ role: 'user', content: 'hello' }, { role: 'user', content: '<system_instruction>inline rules</system_instruction>' }],
+    messages: [{ role: 'user', content: 'hello' }, { role: 'user', content: 'inline rules' }],
+  });
+});
+
+test('sends an empty Anthropic system field for a leading inline system message', async () => {
+  const payload: AnthropicMessagesPayload = {
+    model: 'test-model',
+    max_tokens: 1,
+    messages: [{ role: 'system', content: 'inline rules' }, { role: 'user', content: 'hello' }],
+  };
+  assertEquals(await applyInvokedRoles(payload, new Set([rewriteAllSystemToUserFlag])), {
+    ...payload,
+    system: '',
+    messages: [{ role: 'user', content: 'inline rules' }, { role: 'user', content: 'hello' }],
   });
 });
 
