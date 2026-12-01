@@ -653,4 +653,55 @@ describe('geminiGenerateContent pipeline', () => {
     await flushBackground();
     expect(errors).toEqual([]);
   });
+
+  test('parses relative Gemini GenerateContent URLs symmetrically with httpDispatch', async () => {
+    const plugin = createMockUpstreamPlugin('custom', {
+      geminiGenerateContent: createMockUpstreamPipeline('geminiGenerateContent', async ({ scope }) => ({
+        http: httpHead(200),
+        outcome: {
+          kind: 'stream',
+          stream: streamFromItems<GeminiGenerateContentStreamEvent>(scope, [
+            {
+              ok: true,
+              value: {
+                candidates: [
+                  { index: 0, content: { role: 'model', parts: [{ text: 'relative-ok' }] }, finishReason: 'STOP' },
+                ],
+              },
+            },
+          ]),
+        },
+      })),
+    });
+
+    const { repo, services } = createTestGatewayServices();
+    await seedChatModel(repo, {
+      upstreamId: 'up_custom',
+      modelId: 'gemini-2.5-flash',
+      endpoints: { geminiGenerateContent: {} },
+    });
+
+    const { geminiGenerateContentHttp } = assembleThreeChatPipelines({ plugins: [plugin] });
+
+    const { host, errors, flushBackground } = createTestHost();
+    const call = host.run(
+      geminiGenerateContentHttp,
+      {
+        'http.url': '/v1beta/models/gemini-2.5-flash:generateContent',
+        'http.method': 'POST',
+        'http.headers': [['content-type', 'application/json']],
+        'http.body': jsonBytes({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+        'serve.startedAt': Date.now(),
+      },
+      { services },
+    );
+    const result = await call;
+    expect(result.http?.status).toBe(200);
+    const body = JSON.parse(await readBodyText(host, result.http?.body ?? null)) as GeminiGenerateContentResult;
+    expect(body.candidates?.[0]?.content?.parts?.[0]?.text).toBe('relative-ok');
+    host.discard(call);
+    host.close();
+    await flushBackground();
+    expect(errors).toEqual([]);
+  });
 });

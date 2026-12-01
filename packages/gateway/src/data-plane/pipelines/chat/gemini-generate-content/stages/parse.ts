@@ -21,7 +21,7 @@ const isGeminiGenerateContentPayload = (value: unknown): value is GeminiGenerate
 const parseGeminiModelAction = (
   url: string,
 ): { readonly model: string; readonly stream: boolean } | { readonly error: string } => {
-  const raw = /^\/v1(?:beta)?\/models\/(.+)$/.exec(new URL(url).pathname)?.[1];
+  const raw = /^\/v1(?:beta)?\/models\/(.+)$/.exec(new URL(url, 'http://localhost').pathname)?.[1];
   if (raw === undefined) return { error: 'Missing Gemini model action.' };
   const modelAction = tryDecodeURIComponent(raw);
   const separator = modelAction.lastIndexOf(':');

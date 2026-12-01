@@ -588,4 +588,75 @@ describe('servePipelineHttp / executePipelineHttp', () => {
     expect(stubs.stored[0]!.record.meta.status).toBe(502);
     expect(stubs.stored[0]!.record.meta.error?.kind).toBe('failed');
   });
+
+  test('renders panicResponse and preserves panic reason in dump even when signal is already aborted', async () => {
+    const repo = new InMemoryRepo();
+    initRepo(repo);
+    const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+    const waitTasks: Promise<unknown>[] = [];
+
+    const route = matchDataPlaneHttpRoute('POST', 'https://gateway.test/v1beta/models/gemini-2.5-pro:generateContent')!;
+
+    // 1. Pre-header panic thrown after client abort.
+    const dumpPre = createDump(repo, waitTasks);
+    const preAbort = new AbortController();
+    preAbort.abort(new Error('client cancelled'));
+    const prePanicEntry = makeEntry(async () => {
+      throw new Error('bug thrown after abort');
+    });
+
+    const preResponse = await executePipelineHttp({
+      entry: prePanicEntry,
+      facts: baseFacts(),
+      services: {},
+      signal: preAbort.signal,
+      waitUntil: work => { waitTasks.push(Promise.resolve(work)); },
+      dump: dumpPre,
+      panicResponse: route.panicResponse,
+    });
+
+    expect(preResponse.status).toBe(500);
+    const prePayload = await preResponse.json() as { error: { code: number; status: string; message: string } };
+    expect(prePayload.error.status).toBe('INTERNAL');
+    expect(prePayload.error.message).toBe('bug thrown after abort');
+
+    // 2. Post-answer pre-header panic (e.g. Secret response header) after client abort.
+    const dumpPost = createDump(repo, waitTasks);
+    const postAbort = new AbortController();
+    postAbort.abort(new Error('client cancelled'));
+    const postPanicEntry = makeEntry(async () => ({
+      http: {
+        status: 200,
+        statusText: 'OK',
+        headers: [['x-leaked', secret('secret-after-abort')]],
+        body: encoder.encode('{}'),
+      },
+    }));
+
+    const postResponse = await executePipelineHttp({
+      entry: postPanicEntry,
+      facts: baseFacts(),
+      services: {},
+      signal: postAbort.signal,
+      waitUntil: work => { waitTasks.push(Promise.resolve(work)); },
+      dump: dumpPost,
+      panicResponse: route.panicResponse,
+    });
+
+    expect(postResponse.status).toBe(500);
+    const postPayload = await postResponse.json() as { error: { code: number; status: string; message: string } };
+    expect(postPayload.error.status).toBe('INTERNAL');
+    expect(postPayload.error.message).toContain('Secret');
+
+    await Promise.all(waitTasks);
+    expect(stubs.stored).toHaveLength(2);
+    expect(stubs.stored[0]!.record.meta.error).toEqual({
+      kind: 'failed',
+      reason: 'bug thrown after abort',
+    });
+    expect(stubs.stored[1]!.record.meta.error).toEqual({
+      kind: 'failed',
+      reason: 'HTTP response header x-leaked contains a Secret',
+    });
+  });
 });

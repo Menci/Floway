@@ -60,11 +60,6 @@ export const executePipelineHttp = async <I, O extends HttpResponseExit, S exten
     signal.removeEventListener('abort', onExternalAbort);
     host.close();
     console.error('[pipeline-response]', error);
-    if (controller.signal.aborted) {
-      dump?.failed(controller.signal.reason);
-      dump?.finalize(499, []);
-      return new Response(null, { status: 499 });
-    }
     dump?.failed(error);
     const response = panicResponse(error);
     return dump === null ? response : dump.finalize(response);
@@ -195,21 +190,14 @@ export const executePipelineHttp = async <I, O extends HttpResponseExit, S exten
     return response;
   } catch (error) {
     if (handedOffToStream) throw error;
-    const aborted = controller.signal.aborted;
-    const abortReason = aborted ? controller.signal.reason : undefined;
     if (cleanupStream !== undefined) {
-      cleanupStream(aborted ? abortReason : error);
+      cleanupStream(error);
     } else {
       signal.removeEventListener('abort', onExternalAbort);
-      host.abort(call, aborted ? abortReason : error).discard();
+      host.abort(call, error).discard();
       host.close();
     }
     console.error('[pipeline-response]', error);
-    if (aborted) {
-      dump?.failed(abortReason);
-      dump?.finalize(499, [], metadata);
-      return new Response(null, { status: 499 });
-    }
     dump?.failed(error);
     const response = panicResponse(error);
     return dump === null ? response : dump.finalize(response, metadata);
