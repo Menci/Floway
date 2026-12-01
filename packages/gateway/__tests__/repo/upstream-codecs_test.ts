@@ -14,7 +14,7 @@ test('stored model codec round-trips a decision target and enabledFlags Set', ()
     limits: {},
     endpoints: { decision: {} },
     opaqueBlobCompatibilityScope: { bindToUpstream: true },
-    enabledFlags: new Set(['vendor-kimi'] as const),
+    enabledFlags: new Set(['vendor-qwen'] as const),
     decisionTarget: { protocol: 'typesafe-systemone', path: '/providers/microsoft/v1/systemone' },
   };
   expect(decodeUpstreamModel(encodeUpstreamModel(model), 'up_azure')).toEqual(model);
@@ -44,13 +44,13 @@ test('encodeUpstreamModel is byte-deterministic across property/Set orders and p
       reasoning: { effort: { default: 'medium', supported: ['low', 'medium', 'high'] } },
     },
     opaqueBlobCompatibilityScope: { key: 'shared', bindToUpstream: false },
-    enabledFlags: new Set(['vendor-kimi', 'vendor-deepseek', 'serialize-stream-items'] as const),
+    enabledFlags: new Set(['vendor-qwen', 'vendor-deepseek', 'serialize-stream-items'] as const),
     upstreamData: protoDataA,
   };
 
   const modelB: UpstreamModel = {
     upstreamData: protoDataB,
-    enabledFlags: new Set(['serialize-stream-items', 'vendor-deepseek', 'vendor-kimi'] as const),
+    enabledFlags: new Set(['serialize-stream-items', 'vendor-deepseek', 'vendor-qwen'] as const),
     opaqueBlobCompatibilityScope: { bindToUpstream: false, key: 'shared' },
     chat: {
       reasoning: { effort: { supported: ['low', 'medium', 'high'], default: 'medium' } },
@@ -68,7 +68,7 @@ test('encodeUpstreamModel is byte-deterministic across property/Set orders and p
   expect(encodedA).toBe(encodedB);
 
   const decoded = decodeUpstreamModel(encodedA, 'up_test');
-  expect(decoded.enabledFlags).toEqual(new Set(['serialize-stream-items', 'vendor-deepseek', 'vendor-kimi']));
+  expect(decoded.enabledFlags).toEqual(new Set(['serialize-stream-items', 'vendor-deepseek', 'vendor-qwen']));
   const upstreamData = decoded.upstreamData as Record<string, unknown>;
   expect(Object.hasOwn(upstreamData, '__proto__')).toBe(true);
   expect(upstreamData['__proto__']).toEqual({ nestedA: 2, nestedZ: 1 });

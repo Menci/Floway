@@ -4,7 +4,7 @@ import type { OpenAIChatCompletionsInvocation } from '../../../../../src/data-pl
 import { withVendorDeepSeekOpenAIChatCompletionsNormalize } from '../../../../../src/data-plane/chat/openai-chat-completions/interceptors/vendor-deepseek-normalize.ts';
 import { mockChatGatewayCtx } from '../../../../test-utils/gateway-ctx.ts';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import type { OpenAIChatCompletionsAssistantMessageEx, OpenAIChatCompletionsUsageEx, OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import type { OpenAIChatCompletionsAssistantMessageEx, OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { assertEquals, stubModelCandidate, testTelemetryModelIdentity } from '@floway-dev/test-utils';
 import { type ExecuteResult, eventResult, type FlagId } from '@floway-dev/upstream';
 
@@ -46,8 +46,6 @@ const collectFrames = async (result: ExecuteResult<ProtocolFrame<OpenAIChatCompl
   for await (const frame of result.events) out.push(frame);
   return out;
 };
-
-const usageRecord = (usage: OpenAIChatCompletionsUsageEx): Record<string, unknown> => usage as unknown as Record<string, unknown>;
 
 const okEvents = () => Promise.resolve(eventResult((async function* () {})(), testTelemetryModelIdentity));
 
@@ -162,41 +160,4 @@ test('renames inbound protocol reasoning_content deltas to reasoning_text', asyn
   const delta = frame.event.choices[0].delta as Record<string, unknown>;
   assertEquals(delta.reasoning_text, 'thinking...');
   assertEquals('reasoning_content' in delta, false);
-});
-
-// ── Inbound: usage cache-token field rewrite ──
-
-test('rewrites prompt_cache_hit_tokens/prompt_cache_miss_tokens into prompt_tokens_details.cached_tokens', async () => {
-  const ctx = invocation(baseRequest());
-  const result = await withVendorDeepSeekOpenAIChatCompletionsNormalize(ctx, stubCtx, () =>
-    Promise.resolve(eventResult(
-      (async function* () {
-        yield eventFrame({
-          id: 'x',
-          object: 'chat.completion.chunk',
-          created: 0,
-          model: 'deepseek-test',
-          choices: [],
-          usage: {
-            prompt_tokens: 100,
-            completion_tokens: 20,
-            total_tokens: 120,
-            prompt_cache_hit_tokens: 70,
-            prompt_cache_miss_tokens: 30,
-            prompt_tokens_details: { upstream_metric: 'preserved' },
-          } as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']>,
-        });
-      })(),
-      testTelemetryModelIdentity,
-    )));
-
-  const frames = await collectFrames(result);
-  assertEquals(frames.length, 1);
-  const frame = frames[0];
-  if (frame.type !== 'event') throw new Error('expected event frame');
-  const usage = usageRecord(frame.event.usage!);
-  assertEquals(usage.prompt_tokens, 100);
-  assertEquals(usage.prompt_tokens_details, { upstream_metric: 'preserved', cached_tokens: 70 });
-  assertEquals('prompt_cache_hit_tokens' in usage, false);
-  assertEquals('prompt_cache_miss_tokens' in usage, false);
 });

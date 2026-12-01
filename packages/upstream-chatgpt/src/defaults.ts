@@ -3,7 +3,6 @@ import type { FlagDefaults } from '@floway-dev/upstream';
 export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': false,
   'vendor-qwen': false,
-  'vendor-kimi': false,
   'vendor-mistral': false,
   'anthropic-messages-web-search-shim': false,
   'openai-responses-web-search-shim': false,
