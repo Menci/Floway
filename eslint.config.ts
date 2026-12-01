@@ -36,7 +36,7 @@ const UI_PRIMITIVE_FORBIDDEN_SOURCES = [
   './apps/web/src/components/usage',
 ];
 
-const RESTRICTED_IMPORT_PATTERNS = [
+const BASE_RESTRICTED_IMPORT_PATTERNS = [
   {
     group: ['@floway-dev/*/src/**'],
     message: 'Cross-package deep imports are forbidden. Use the package\'s public exports map.',
@@ -49,6 +49,14 @@ const RESTRICTED_IMPORT_PATTERNS = [
       '@floway-dev/platform-node/*',
     ],
     message: 'Platform implementations are deployment-target apps, not libraries. They are reachable only from their own entry.ts via relative imports.',
+  },
+];
+
+const RESTRICTED_IMPORT_PATTERNS = [
+  ...BASE_RESTRICTED_IMPORT_PATTERNS,
+  {
+    group: ['@floway-dev/pipeline/transport'],
+    message: '@floway-dev/pipeline/transport exposes secret unwrapping and is restricted to packages/pipeline and packages/http.',
   },
 ];
 
@@ -70,6 +78,7 @@ const projectList = [
   './packages/gateway/tsconfig.json',
   './packages/http/tsconfig.json',
   './packages/interceptor/tsconfig.json',
+  './packages/pipeline/tsconfig.json',
   './packages/platform/tsconfig.json',
   './packages/protocols/tsconfig.json',
   './packages/proxy/tsconfig.json',
@@ -231,6 +240,14 @@ const config: Linter.Config[] = [
       ecmaVersion: 'latest',
       sourceType: 'module',
       parserOptions,
+    },
+  },
+  {
+    // `@floway-dev/pipeline/transport` is the secret-unwrapping boundary for
+    // transport implementations and the pipeline package's own tests.
+    files: ['packages/pipeline/**/*.ts', 'packages/http/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: BASE_RESTRICTED_IMPORT_PATTERNS }],
     },
   },
   {
