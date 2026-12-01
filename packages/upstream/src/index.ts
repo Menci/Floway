@@ -121,6 +121,31 @@ export { jsonRequestBody } from './json-request.ts';
 export { sha256Json, sha256JsonHex } from './json-hash.ts';
 
 export {
+  CLIENT_PROFILES,
+  CLIENT_PROFILE_DEFAULT_FLAGS,
+  isClientProfile,
+  type ClientProfile,
+  CLAUDE_CLI_VERSION,
+  CLAUDE_CODE_HEADERS_HAIKU,
+  CLAUDE_CODE_HEADERS_SONNET_OPUS,
+  CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST,
+  claudeCodeAnthropicMessagesBoundary,
+  isClaudeCodeShapedRequest,
+  parseMetadataUserID,
+  pickClaudeCodeHeaders,
+  runWithClaudeCodeAnthropicMessagesProfile,
+  IDENTITY_BLOCK,
+  DEFAULT_TEMPLATE_BLOCK,
+  buildBillingBlock,
+  computeCcVersionFingerprint,
+  type AnthropicMessagesBoundaryCtx,
+  type ClaudeCodeAnthropicMessagesProfileOptions,
+  type ClaudeCodeAnthropicMessagesShapedCall,
+  type ClaudeCodeShapedRequestInput,
+  type ParsedUserId,
+} from './client-profiles/index.ts';
+
+export {
   base64ToBytes,
   bytesToBase64,
   isBase64ImageDataUrl,

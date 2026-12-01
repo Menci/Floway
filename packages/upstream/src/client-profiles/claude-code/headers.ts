@@ -1,9 +1,27 @@
+import type { InboundHeaderMatcher } from '../../upstream.ts';
+
+// Inbound headers admitted for genuine Claude Code passthrough.
+// https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go#L421-L444
+export const CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST: readonly InboundHeaderMatcher[] = [
+  'accept',
+  /^x-stainless-(?:retry-count|timeout|lang|package-version|os|arch|runtime|runtime-version|helper-method)$/,
+  'anthropic-dangerous-direct-browser-access',
+  'anthropic-version',
+  'x-app',
+  'accept-language',
+  'sec-fetch-mode',
+  'user-agent',
+  'content-type',
+  'accept-encoding',
+  'x-claude-code-session-id',
+  'x-client-request-id',
+];
+
 // Pinned mimicry header surface for the Anthropic /v1/messages?beta=true call
-// on a Claude Code subscription OAuth bearer. Claude Code v2.1.280's CLI and
-// embedded SDK versions are verified from its
-// official Linux x64 package. The curated beta surface below remains grounded
-// in the last captured live request; bump each value only with evidence for
-// that surface.
+// on a Claude Code client profile. Claude Code v2.1.280's CLI and embedded SDK
+// versions are verified from its official Linux x64 package. The curated beta
+// surface below remains grounded in the last captured live request; bump each
+// value only with evidence for that surface.
 //
 // Anthropic's "third-party" detector keys on the full surface (UA, X-App,
 // X-Stainless-*, anthropic-beta, anthropic-version,
@@ -31,10 +49,9 @@ const STAINLESS_PACKAGE_VERSION = '0.112.1';
 // would emit different values, so re-capture on any platform bump.
 //
 // `X-Stainless-Helper-Method: stream` is always set: every /v1/messages
-// call we make to Anthropic is a streaming call (see `wireBody.stream =
-// true` in fetch.ts), so this matches real CC's wire output captured in
-// `@anthropic-ai/claude-code@2.1.10` cli.js and sub2api's pinned set
-// (gateway_service.go:7427-7429 / allowedHeaders list at :432).
+// call we make is a streaming call, so this matches real CC's wire output
+// captured in `@anthropic-ai/claude-code@2.1.10` cli.js and sub2api's pinned
+// set (gateway_service.go:7427-7429 / allowedHeaders list at :432).
 const STAINLESS_BASE = {
   'X-Stainless-Lang': 'js',
   'X-Stainless-Package-Version': STAINLESS_PACKAGE_VERSION,

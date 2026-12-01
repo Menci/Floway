@@ -309,6 +309,14 @@ const en = {
         auth: {
           bearer: 'Bearer Auth',
         },
+        clientProfile: {
+          label: 'Client profile',
+          description: 'Emulate a first-party client’s headers, system prompt, and metadata on non-matching requests while passing genuine client requests through untouched.',
+          options: {
+            none: 'None',
+            'claude-code': 'Claude Code',
+          },
+        },
         headers: {
           title: 'Upstream request headers',
           description: 'Each rule decides what one header carries to this upstream. Passthrough forwards the client’s value and is the only behavior that needs the client to send the header; an empty or typed value is written on every request.',

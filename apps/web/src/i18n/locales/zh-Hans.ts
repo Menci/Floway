@@ -301,6 +301,14 @@ const zhHansCN = {
         auth: {
           bearer: 'Bearer Auth',
         },
+        clientProfile: {
+          label: '客户端伪装预设',
+          description: '对非目标客户端请求自动补齐对应第一方客户端的标头、系统提示词与元数据；已是目标客户端形态的请求直接透传。',
+          options: {
+            none: '无',
+            'claude-code': 'Claude Code',
+          },
+        },
         headers: {
           title: '上游请求标头',
           description: '每条规则决定一个标头发往此上游时的取值。透传会转发客户端的值，也只有透传需要客户端发送该标头；空值或自定义值会写入每一个请求。',

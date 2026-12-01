@@ -193,6 +193,7 @@ const mergeConfigPatch = (kind: UpstreamKind, existing: unknown, patch: unknown)
 
   if (kind === 'custom') {
     if (patch.pathOverrides === null) delete next.pathOverrides;
+    if (patch.clientProfile === null) delete next.clientProfile;
   }
   return { ok: true, value: next };
 };

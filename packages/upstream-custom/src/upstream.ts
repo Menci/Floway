@@ -10,7 +10,8 @@ import { parseGeminiGenerateContentStream, type GeminiCountTokensPayload } from 
 import { parseOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
 import { parseOpenAIResponsesStream, type OpenAIResponsesCompactionResultEx, toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protocols/rerank';
-import { headersForAnthropicMessagesCall, jsonRequestBody, serializeModelFieldOpenAIAudioTranscriptionRequest, serializeOpenAIImagesEditsRequest, publicModelId, resolveEffectiveFlags, streamingUpstreamCall, type FetchInit, type FlagId, type HttpHeaderLines, type UpstreamInstance, type Upstream, type UpstreamCallResult, type UpstreamModel, type UpstreamStreamParser, type UpstreamCallOptions, type UpstreamFetchOptions, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { headersForAnthropicMessagesCall, jsonRequestBody, serializeModelFieldOpenAIAudioTranscriptionRequest, serializeOpenAIImagesEditsRequest, publicModelId, resolveEffectiveFlags, streamingUpstreamCall, type FetchInit, type FlagId, type FlagOverrides, type HttpHeaderLines, type InboundHeaderMatcher, type UpstreamInstance, type Upstream, type UpstreamCallResult, type UpstreamModel, type UpstreamStreamParser, type UpstreamCallOptions, type UpstreamFetchOptions, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST, CLIENT_PROFILE_DEFAULT_FLAGS, isClaudeCodeShapedRequest, pickClaudeCodeHeaders, runWithClaudeCodeAnthropicMessagesProfile } from '@floway-dev/upstream/client-profiles';
 
 const rawModelIdOf = (model: UpstreamModel): string => model.upstreamData as string;
 
@@ -77,13 +78,17 @@ const finalizeCustomModels = (
   return models;
 };
 
+const customProfileFlags = (config: CustomUpstreamConfig): FlagOverrides | undefined =>
+  config.clientProfile ? CLIENT_PROFILE_DEFAULT_FLAGS[config.clientProfile] : undefined;
+
 export const projectCustomManualModels = (
   record: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[],
 ): UpstreamModel[] => {
-  assertCustomUpstreamRecord(record);
+  const { config } = assertCustomUpstreamRecord(record);
+  const profileFlags = customProfileFlags(config);
   return manualModels.map(model => {
-    const enabledFlags = resolveEffectiveFlags([CUSTOM_DEFAULT_FLAGS, record.flagOverrides, model.flagOverrides]);
+    const enabledFlags = resolveEffectiveFlags([CUSTOM_DEFAULT_FLAGS, profileFlags, record.flagOverrides, model.flagOverrides]);
     const endpoints = model.endpoints;
     const kind = kindForEndpoints(endpoints);
     const internal: UpstreamModel = {
@@ -114,7 +119,7 @@ export const projectCustomModels = (
   const configuredEndpoints = config.endpoints;
   // Only the upstream layer applies to auto models (no per-model override
   // layer). Manual models layer their own flag overrides on top.
-  const upstreamFlags = resolveEffectiveFlags([CUSTOM_DEFAULT_FLAGS, record.flagOverrides]);
+  const upstreamFlags = resolveEffectiveFlags([CUSTOM_DEFAULT_FLAGS, customProfileFlags(config), record.flagOverrides]);
   const effectiveManualModels = projectCustomManualModels(record, manualModels);
 
   if (!config.modelsFetch.enabled || response === undefined) {
@@ -142,13 +147,16 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
     return byKey;
   }, new Map());
 
-  const headersForCall = (headers: Headers): HttpHeaderLines => {
+  const applyIngressHeaderRules = (
+    baseLines: readonly (readonly [string, string])[],
+    admittedHeaders: Headers,
+  ): HttpHeaderLines => {
     const resolved: [string, string][] = [];
-    for (const [name, value] of headers) {
+    for (const [name, value] of baseLines) {
       if (!valuesByKey.has(name.toLowerCase())) resolved.push([name, value]);
     }
     for (const [key, values] of valuesByKey) {
-      const admitted = headers.get(key);
+      const admitted = admittedHeaders.get(key);
       for (const value of values) {
         if (value !== null) resolved.push([key, value]);
         else if (admitted !== null) resolved.push([key, admitted]);
@@ -156,6 +164,12 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
     }
     return resolved;
   };
+
+  // When a client profile widens `inboundHeaderAllowlist`, non-Messages calls
+  // must not inherit headers admitted solely for profile passthrough; they
+  // receive only headers governed by `ingressHeadersRules`.
+  const headersForCall = (headers: Headers): HttpHeaderLines =>
+    applyIngressHeaderRules(config.clientProfile !== undefined ? [] : [...headers], headers);
   const call = (
     transport: (config: CustomUpstreamConfig, init: FetchInit, options: UpstreamFetchOptions) => Promise<Response>,
     model: UpstreamModel,
@@ -230,8 +244,43 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
         throw new Error(`Unhandled OpenAIResponsesAction: ${action as string}`);
       }
     },
-    callAnthropicMessages: (model, body, signal, opts) => callStreaming(customFetchAnthropicMessages, model, body, signal, headersForAnthropicMessagesCall(headersForCall(opts.headers), opts.anthropicBeta), parseAnthropicMessagesStream, opts),
-    callAnthropicMessagesCountTokens: (model, body, signal, opts) => call(customFetchAnthropicMessagesCountTokens, model, body, signal, headersForAnthropicMessagesCall(headersForCall(opts.headers), opts.anthropicBeta), opts),
+    callAnthropicMessages: (model, body, signal, opts) => {
+      if (config.clientProfile === 'claude-code') {
+        return runWithClaudeCodeAnthropicMessagesProfile(
+          {
+            upstreamId: record.id,
+            model,
+            body,
+            headers: opts.headers,
+            anthropicBeta: opts.anthropicBeta,
+          },
+          ({ body: wireBody, shaped }) => {
+            const rawModelId = rawModelIdOf(model);
+            const baseHeaders = shaped
+              ? headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta)
+              : Object.entries(pickClaudeCodeHeaders(rawModelId));
+            const headers = applyIngressHeaderRules(baseHeaders, opts.headers);
+            return callStreaming(customFetchAnthropicMessages, model, wireBody, signal, headers, parseAnthropicMessagesStream, opts);
+          },
+        );
+      }
+      return callStreaming(customFetchAnthropicMessages, model, body, signal, headersForAnthropicMessagesCall(headersForCall(opts.headers), opts.anthropicBeta), parseAnthropicMessagesStream, opts);
+    },
+    callAnthropicMessagesCountTokens: (model, body, signal, opts) => {
+      if (config.clientProfile === 'claude-code') {
+        const rawModelId = rawModelIdOf(model);
+        const shaped = isClaudeCodeShapedRequest({
+          headers: new Headers(headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta).map(([name, value]) => [name, value])),
+          body: { ...body, model: model.id },
+        });
+        const baseHeaders = shaped
+          ? headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta)
+          : Object.entries(pickClaudeCodeHeaders(rawModelId)).filter(([name]) => name.toLowerCase() !== 'x-stainless-helper-method');
+        const headers = applyIngressHeaderRules(baseHeaders, opts.headers);
+        return call(customFetchAnthropicMessagesCountTokens, model, body, signal, headers, opts);
+      }
+      return call(customFetchAnthropicMessagesCountTokens, model, body, signal, headersForAnthropicMessagesCall(headersForCall(opts.headers), opts.anthropicBeta), opts);
+    },
     callGeminiGenerateContent: (model, body, signal, opts) => {
       const modelId = geminiModelIdOf(model);
       return streamingUpstreamCall(
@@ -298,6 +347,11 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
     },
   };
 
+  const passthroughKeys = config.ingressHeadersRules.flatMap(rule => rule.value === null ? [rule.key] : []);
+  const inboundHeaderAllowlist: readonly InboundHeaderMatcher[] = config.clientProfile === 'claude-code'
+    ? [...CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST, ...passthroughKeys]
+    : passthroughKeys;
+
   return {
     upstreamId: record.id,
     kind: 'custom',
@@ -305,7 +359,9 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
     // Admission only has to carry the headers whose value comes from the
     // client. A rule with a configured value supplies its own value inside
     // this provider, so the client's copy is neither needed nor forwarded.
-    inboundHeaderAllowlist: config.ingressHeadersRules.flatMap(rule => rule.value === null ? [rule.key] : []),
+    // When `clientProfile === 'claude-code'`, genuine Claude Code headers are
+    // also admitted so CC-shaped Anthropic Messages requests pass through.
+    inboundHeaderAllowlist,
     instance,
   };
 };

@@ -1,6 +1,5 @@
 import { ensureClaudeCodeAccessToken, invalidateClaudeCodeAccessToken, type EnsuredAccessToken } from './access-token.ts';
 import { ClaudeCodeOAuthSessionTerminatedError } from './auth/oauth.ts';
-import { pickClaudeCodeHeaders } from './headers.ts';
 import { logWarn, logInfo } from './log.ts';
 import type { ClaudeCodeUpstreamData } from './models.ts';
 import { claudeCodeRateLimitedUntil, parseClaudeCodeQuotaHeaders, type ClaudeCodeQuotaSnapshot } from './quota.ts';
@@ -23,6 +22,7 @@ import {
   type UpstreamModel,
   type UpstreamStreamResult,
 } from '@floway-dev/upstream';
+import { pickClaudeCodeHeaders } from '@floway-dev/upstream/client-profiles';
 
 const ANTHROPIC_ANTHROPIC_MESSAGES_ENDPOINT = 'https://api.anthropic.com/v1/messages?beta=true';
 const STREAM_DIAGNOSTIC_FRAME_LIMIT = 3;

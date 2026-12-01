@@ -781,3 +781,33 @@ test('manual Ollama usage refresh commits activity and current balance together'
   });
   assertEquals(paths.toSorted(), ['/api/balance', '/api/me', '/api/usage']);
 });
+
+test('custom upstream routes persist clientProfile on create and clear it on patch with null', async () => {
+  const { adminSession } = await setupAppTest();
+  const created = await requestApp('/api/upstreams', authed(adminSession, createBody({
+    name: 'CC Relay',
+    config: {
+      ...customConfig,
+      clientProfile: 'claude-code',
+      modelsFetch: { enabled: false, authStyle: 'bearer' },
+    },
+  })));
+  assertEquals(created.status, 201);
+  const createdBody = await created.json() as JsonObject;
+  assertEquals(createdBody.config.clientProfile, 'claude-code');
+
+  const id = createdBody.id as string;
+  const patched = await requestApp(`/api/upstreams/${id}`, {
+    ...authed(adminSession, {
+      config: {
+        ...customConfig,
+        clientProfile: null,
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+      },
+    }),
+    method: 'PATCH',
+  });
+  assertEquals(patched.status, 200);
+  const patchedBody = await patched.json() as JsonObject;
+  assertEquals('clientProfile' in patchedBody.config, false);
+});
