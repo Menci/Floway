@@ -1,6 +1,5 @@
 import { ensureClaudeCodeAccessToken, invalidateClaudeCodeAccessToken, type EnsuredAccessToken } from './access-token.ts';
 import { ClaudeCodeOAuthSessionTerminatedError } from './auth/oauth.ts';
-import { pickClaudeCodeHeaders } from './headers.ts';
 import { logWarn, logInfo } from './log.ts';
 import type { ClaudeCodeUpstreamData } from './models.ts';
 import { claudeCodeRateLimitedUntil, parseClaudeCodeQuotaHeaders, type ClaudeCodeQuotaSnapshot } from './quota.ts';
@@ -23,6 +22,7 @@ import {
   type UpstreamModel,
   type UpstreamStreamResult,
 } from '@floway-dev/upstream';
+import { buildClaudeCodeReshapedHeaders } from '@floway-dev/upstream/client-profiles';
 
 const ANTHROPIC_ANTHROPIC_MESSAGES_ENDPOINT = 'https://api.anthropic.com/v1/messages?beta=true';
 const STREAM_DIAGNOSTIC_FRAME_LIMIT = 3;
@@ -416,7 +416,13 @@ const performUpstreamCall = async (
     if (!('content-type' in passthrough)) passthrough['content-type'] = 'application/json';
     headers = { ...passthrough, authorization: `Bearer ${accessToken.entry.token}` };
   } else {
-    headers = { ...pickClaudeCodeHeaders(upstreamModelId), authorization: `Bearer ${accessToken.entry.token}` };
+    headers = {
+      ...Object.fromEntries(buildClaudeCodeReshapedHeaders(upstreamModelId, {
+        anthropicBeta: opts.call.anthropicBeta,
+        stripBillingAttribution: opts.model.enabledFlags.has('strip-billing-attribution'),
+      })),
+      authorization: `Bearer ${accessToken.entry.token}`,
+    };
   }
 
   // Force stream:true regardless of caller intent. The streaming envelope is

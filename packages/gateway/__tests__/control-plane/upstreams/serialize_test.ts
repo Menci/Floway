@@ -108,3 +108,18 @@ test('upstreamRecordToJson exposes ChatGPT capability and bearer timing without 
   assertEquals(account.accessToken, { expiresAt: null, refreshedAt: timestamp });
   assertEquals(JSON.stringify(result).includes('bearer-secret'), false);
 });
+
+test('upstreamRecordToJson preserves optional custom clientProfile when set and omits it when absent', () => {
+  const withoutProfile = upstreamRecordToJson(custom);
+  assertEquals(withoutProfile.kind, 'custom');
+  if (withoutProfile.kind !== 'custom') throw new Error('Expected custom record');
+  assertEquals('clientProfile' in withoutProfile.config, false);
+
+  const withProfile = upstreamRecordToJson({
+    ...custom,
+    config: { ...(custom.config as Record<string, unknown>), clientProfile: 'claude-code' },
+  });
+  assertEquals(withProfile.kind, 'custom');
+  if (withProfile.kind !== 'custom') throw new Error('Expected custom record');
+  assertEquals(withProfile.config.clientProfile, 'claude-code');
+});

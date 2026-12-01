@@ -572,6 +572,9 @@ importers:
       '@floway-dev/http':
         specifier: workspace:*
         version: link:../http
+      '@floway-dev/interceptor':
+        specifier: workspace:*
+        version: link:../interceptor
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
@@ -581,6 +584,9 @@ importers:
       klona:
         specifier: 2.0.6
         version: 2.0.6(patch_hash=86c99277c7bbba3650a877ecb839518955a3fdb068579ba6ec957d107e310dd2)
+      uuid:
+        specifier: ^14.0.1
+        version: 14.0.1
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*
@@ -623,9 +629,6 @@ importers:
 
   packages/upstream-claude-code:
     dependencies:
-      '@floway-dev/interceptor':
-        specifier: workspace:*
-        version: link:../interceptor
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols
@@ -635,9 +638,6 @@ importers:
       '@noble/hashes':
         specifier: ^2.2.0
         version: 2.2.0
-      uuid:
-        specifier: ^14.0.1
-        version: 14.0.1
     devDependencies:
       '@floway-dev/test-utils':
         specifier: workspace:*

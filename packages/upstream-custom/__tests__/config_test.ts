@@ -92,5 +92,28 @@ test('assertCustomUpstreamRecord rejects malformed opaque config instead of drop
       }),
     Error,
   );
+});
 
+test('assertCustomUpstreamRecord validates optional clientProfile', () => {
+  const { config: withProfile } = assertCustomUpstreamRecord({
+    ...baseRecord,
+    config: { ...(baseRecord.config as Record<string, unknown>), clientProfile: 'claude-code' },
+  });
+  assertEquals(withProfile.clientProfile, 'claude-code');
+
+  const { config: withNull } = assertCustomUpstreamRecord({
+    ...baseRecord,
+    config: { ...(baseRecord.config as Record<string, unknown>), clientProfile: null },
+  });
+  assertEquals(withNull.clientProfile, undefined);
+
+  for (const invalid of ['unknown', '', 42, {}]) {
+    assertThrows(
+      () => assertCustomUpstreamRecord({
+        ...baseRecord,
+        config: { ...(baseRecord.config as Record<string, unknown>), clientProfile: invalid },
+      }),
+      Error,
+    );
+  }
 });

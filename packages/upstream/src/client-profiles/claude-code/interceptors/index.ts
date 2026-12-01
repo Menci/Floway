@@ -1,5 +1,5 @@
-// Claude Code re-mimicry chain. Runs only on the re-mimicry path (callAnthropicMessages
-// short-circuits to passthrough when the inbound request is already CC-shaped).
+// Claude Code re-mimicry chain. Runs only on the re-mimicry path (callers
+// short-circuit to passthrough when the inbound request is already CC-shaped).
 //
 // Order matters:
 //   1. backfill-required-fields         fills max_tokens and temperature when
@@ -26,11 +26,6 @@
 //   5. inject-identity-block            system[1]: canonical CC identity text.
 //   6. inject-default-template          system[2]: cached boilerplate template
 //                                       (carries cache_control:ephemeral).
-//
-// The on-wire `model` field is set in `fetch.ts` from
-// `opts.model.upstreamData.upstreamModelId` so the chain never has to rewrite
-// it — the catalog id is already Anthropic's public alias and the dated
-// upstream id is read straight off `opts.model.upstreamData`.
 
 import { backfillRequiredFields } from './backfill-required-fields.ts';
 import { hoistUserSystemToMessages } from './hoist-user-system-to-messages.ts';
@@ -40,12 +35,24 @@ import { injectIdentityBlock } from './inject-identity-block.ts';
 import { synthesizeMetadataUserId } from './synthesize-metadata-user-id.ts';
 import type { AnthropicMessagesBoundaryCtx } from './types.ts';
 import type { Interceptor } from '@floway-dev/interceptor';
-import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import type { UpstreamStreamResult } from '@floway-dev/upstream';
 
 export type { AnthropicMessagesBoundaryCtx } from './types.ts';
+export {
+  backfillRequiredFields,
+  hoistUserSystemToMessages,
+  injectBillingBlock,
+  injectDefaultTemplate,
+  injectIdentityBlock,
+  synthesizeMetadataUserId,
+};
+export {
+  buildBillingBlock,
+  computeCcVersionFingerprint,
+  DEFAULT_TEMPLATE_BLOCK,
+  IDENTITY_BLOCK,
+} from './system-blocks.ts';
 
-export const CLAUDE_CODE_ANTHROPIC_MESSAGES_BOUNDARY: readonly Interceptor<AnthropicMessagesBoundaryCtx, object, UpstreamStreamResult<AnthropicMessagesStreamEventEx>>[] = [
+export const claudeCodeAnthropicMessagesBoundary = <TResult>(): readonly Interceptor<AnthropicMessagesBoundaryCtx, object, TResult>[] => [
   backfillRequiredFields,
   synthesizeMetadataUserId,
   hoistUserSystemToMessages,
