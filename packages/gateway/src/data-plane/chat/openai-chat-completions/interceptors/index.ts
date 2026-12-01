@@ -1,13 +1,12 @@
 import { withRoleCompatibilityApplied } from './apply-role-compatibility.ts';
 import { withReasoningDisabledOnForcedToolChoice } from './disable-reasoning-on-forced-tool-choice.ts';
 import { withUsageStreamOptionsIncluded } from './include-usage-stream-options.ts';
+import { withBillableUsageMetered } from './meter-billable-usage.ts';
 import { withEmptyToolsToolChoiceNormalized } from './normalize-empty-tools-tool-choice.ts';
-import { withExclusiveCachedTokensNormalized } from './normalize-exclusive-cached-tokens.ts';
 import { withUsageNormalized } from './normalize-usage.ts';
 import { withPromptCacheKeyStripped } from './strip-prompt-cache-key.ts';
 import type { OpenAIChatCompletionsInterceptor } from './types.ts';
 import { withVendorDeepSeekOpenAIChatCompletionsNormalize } from './vendor-deepseek-normalize.ts';
-import { withVendorKimiOpenAIChatCompletionsNormalize } from './vendor-kimi-normalize.ts';
 import { withVendorMistralOpenAIChatCompletionsNormalize } from './vendor-mistral-normalize.ts';
 import { withVendorQwenOpenAIChatCompletionsNormalize } from './vendor-qwen-normalize.ts';
 
@@ -19,9 +18,8 @@ import { withVendorQwenOpenAIChatCompletionsNormalize } from './vendor-qwen-norm
 // compatibility entry therefore acts only when OpenAI Chat Completions is the final
 // target, after pairwise translation has finished.
 //
-//   - withUsageStreamOptionsIncluded, withUsageNormalized: unconditional.
-//     Both gate the gateway's usage-tracking pipeline. Turning either off
-//     would silently break per-key telemetry, so neither is surfaced as a flag.
+//   - withUsageStreamOptionsIncluded: unconditional. Forces
+//     `stream_options.include_usage: true` so the upstream emits usage frames.
 //   - withReasoningDisabledOnForcedToolChoice: gated by
 //     `disable-reasoning-on-forced-tool-choice`. Emits the gateway's canonical
 //     "no reasoning" sentinel only; vendor wire form is the vendor's job.
@@ -37,14 +35,15 @@ import { withVendorQwenOpenAIChatCompletionsNormalize } from './vendor-qwen-norm
 //     an unknown argument (e.g. Azure DeepSeek). Runs before vendor
 //     normalizers so vendor-specific translation sees the already-stripped
 //     canonical payload.
-//   - withExclusiveCachedTokensNormalized: unconditional on an OpenAI Chat Completions
-//     Completions target. Folds the cache buckets back into `prompt_tokens`
-//     whenever `total_tokens` witnesses that the upstream reports them
-//     alongside it, and consults `usage-exclusive-cached-tokens` for the
-//     responses whose totals witness nothing — so the flag is a declaration
-//     input rather than a gate. Registered before the vendor normalizers so
-//     that on the inbound path it runs after them, on usage whose cache fields
-//     already carry OpenAI's names.
+//   - withBillableUsageMetered: unconditional on an OpenAI Chat Completions
+//     target. Registered immediately before `withUsageNormalized` so that on
+//     the inbound path it runs right after usage normalization, billing the
+//     canonical OpenAI shape rather than raw upstream dialects.
+//   - withUsageNormalized: unconditional. Registered near the end of the chain
+//     (before the vendor normalizers) so on the inbound stream it runs first
+//     after vendor delta rewrites, normalizing flat cache/reasoning fields,
+//     exclusive cached-token accounting, and carrier-chunk placement before
+//     metering, translation, or client egress observes the events.
 //   - withVendor*OpenAIChatCompletionsNormalize: gated by `vendor-<X>`. Registered
 //     LAST so that on the outbound path each gets the final say on the wire
 //     body and on the inbound path each gets the first say on the upstream
@@ -54,14 +53,13 @@ import { withVendorQwenOpenAIChatCompletionsNormalize } from './vendor-qwen-norm
 //     enabled.
 export const openaiChatCompletionsInterceptors: readonly OpenAIChatCompletionsInterceptor[] = [
   withUsageStreamOptionsIncluded,
-  withUsageNormalized,
   withReasoningDisabledOnForcedToolChoice,
   withEmptyToolsToolChoiceNormalized,
   withRoleCompatibilityApplied,
   withPromptCacheKeyStripped,
-  withExclusiveCachedTokensNormalized,
+  withBillableUsageMetered,
+  withUsageNormalized,
   withVendorDeepSeekOpenAIChatCompletionsNormalize,
   withVendorQwenOpenAIChatCompletionsNormalize,
-  withVendorKimiOpenAIChatCompletionsNormalize,
   withVendorMistralOpenAIChatCompletionsNormalize,
 ];

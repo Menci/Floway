@@ -371,15 +371,11 @@ const en = {
           entries: {
             'vendor-deepseek': {
               label: 'DeepSeek Compatibility',
-              description: 'DeepSeek\'s “OpenAI-compatible API” uses non-standard formats for reasoning fields and structured outputs.\nEnable this option to translate requests and responses bidirectionally between the OpenAI canonical format and DeepSeek\'s non-standard format, including translating reasoning controls (`thinking`) and reasoning content (`reasoning_text`), normalizing cached-token usage, and downgrading the unsupported `json_schema` response format to `json_object`.\nEnable this when the upstream is the **DeepSeek Chat Completions API**.',
+              description: 'DeepSeek\'s “OpenAI-compatible API” uses non-standard formats for reasoning fields and structured outputs.\nEnable this option to translate requests and responses bidirectionally between the OpenAI canonical format and DeepSeek\'s non-standard format, including translating reasoning controls (`thinking`) and reasoning content (`reasoning_text`), and downgrading the unsupported `json_schema` response format to `json_object`.\nEnable this when the upstream is the **DeepSeek Chat Completions API**.',
             },
             'vendor-qwen': {
               label: 'Alibaba Cloud Model Studio Compatibility',
               description: 'Alibaba Cloud Model Studio\'s “OpenAI-compatible Chat API” uses a non-standard mechanism for disabling reasoning.\nEnable this option to translate the OpenAI canonical “disable reasoning” request (`reasoning_effort: "none"`) into Qwen\'s top-level field (`enable_thinking: false`).\nEnable this when the upstream is the **Alibaba Cloud Model Studio (Qwen) Chat Completions API**.',
-            },
-            'vendor-kimi': {
-              label: 'Kimi Compatibility',
-              description: 'Kimi\'s API uses a non-standard format for cached-token usage statistics.\nEnable this option to normalize the flat cached-token field (`cached_tokens`) in Kimi responses to the OpenAI canonical format (`prompt_tokens_details.cached_tokens`).\nEnable this when the upstream is the **Kimi (Moonshot AI) Chat Completions API**.',
             },
             'vendor-mistral': {
               label: 'Mistral Compatibility',

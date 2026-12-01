@@ -1,6 +1,7 @@
 import { answerClaudeCodeProbe } from './answer-claude-code-probe.ts';
 import { withRoleCompatibilityApplied } from './apply-role-compatibility.ts';
 import { withReasoningDisabledOnForcedToolChoice } from './disable-reasoning-on-forced-tool-choice.ts';
+import { withBillableUsageMetered } from './meter-billable-usage.ts';
 import { withEmptyToolsToolChoiceNormalized } from './normalize-empty-tools-tool-choice.ts';
 import { stripBillingAttribution } from './strip-billing-attribution.ts';
 import type { AnthropicMessagesCountTokensInterceptor, AnthropicMessagesInterceptor, AnthropicMessagesPayloadInterceptor } from './types.ts';
@@ -41,8 +42,11 @@ import { withAnthropicMessagesWebSearchRequestPrepared, withAnthropicMessagesWeb
 //     `rewrite-all-system-to-user` also covers the top-level system instruction.
 //     Otherwise, the inline fallbacks rewrite all system messages or only
 //     content-bearing groups outside the placement rules documented by the API.
+//   - withBillableUsageMetered: unconditional on an Anthropic Messages target.
+//     Positioned below the probe and web-search shim so turns that never dialed
+//     stay unbilled and each upstream turn is metered on its own.
 //
-// The remaining four entries mutate only the request payload and are shared
+// The four payload entries mutate only the request payload and are shared
 // with count_tokens in the same order. Token counting therefore observes the
 // same gateway-level billing-attribution, reasoning, tool-choice, and role
 // shape as generation.
@@ -57,6 +61,7 @@ export const anthropicMessagesInterceptors: readonly AnthropicMessagesIntercepto
   answerClaudeCodeProbe,
   withAnthropicMessagesWebSearchShim,
   ...anthropicMessagesPayloadInterceptors,
+  withBillableUsageMetered,
 ];
 
 export const anthropicMessagesCountTokensInterceptors: readonly AnthropicMessagesCountTokensInterceptor[] = [

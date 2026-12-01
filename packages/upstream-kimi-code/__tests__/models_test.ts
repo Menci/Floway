@@ -23,7 +23,7 @@ test('the live catalog owns model capabilities, context, thinking requirement an
       endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
       chat: { modalities: { input: ['text', 'image'], output: ['text'] }, reasoning: { mandatory: true, effort: { supported: ['low', 'high', 'max'], default: 'high' } } },
     });
-    expect(models[0].enabledFlags.has('vendor-kimi')).toBe(true);
+    expect(models[0].enabledFlags.has('openai-responses-agent-message-shim')).toBe(true);
     expect(models[1].chat?.reasoning).toEqual({ mandatory: false });
     expect(models[1].chat?.modalities?.input).toEqual(['text']);
     expect(models[2].chat?.reasoning).toBeUndefined();
@@ -44,11 +44,11 @@ test('catalog failures preserve their HTTP evidence and do not synthesize models
 });
 
 test('overseas region uses the overseas coding service and operator flag overrides', async () => {
-  const provider = createKimiCodeUpstream(record({ config: { ...config, region: 'overseas' }, flagOverrides: { 'vendor-kimi': false } }));
+  const provider = createKimiCodeUpstream(record({ config: { ...config, region: 'overseas' }, flagOverrides: { 'openai-responses-agent-message-shim': false } }));
   await withMockedFetch(request => {
     expect(request.url).toBe('https://api.kimi.ai/coding/v1/models');
     return Response.json({ data: [rawModel()] });
-  }, async () => expect((await provider.instance.getModels(testFetcher))[0].enabledFlags.has('vendor-kimi')).toBe(false));
+  }, async () => expect((await provider.instance.getModels(testFetcher))[0].enabledFlags.has('openai-responses-agent-message-shim')).toBe(false));
 });
 
 test.each([false, true])('the published catalog labels grouped families while preserving raw identities (reversed: %s)', async reversed => {

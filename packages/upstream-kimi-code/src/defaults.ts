@@ -3,7 +3,6 @@ import type { FlagDefaults } from '@floway-dev/upstream';
 export const KIMI_CODE_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': false,
   'vendor-qwen': false,
-  'vendor-kimi': true,
   'vendor-mistral': false,
   'anthropic-messages-web-search-shim': true,
   'openai-responses-web-search-shim': true,

@@ -16,7 +16,7 @@ import { reshapeTranslatedCountTokens } from '../shared/translated-count-tokens.
 import { upstreamStreamResultToExecuteResult } from '../shared/upstream-stream-result.ts';
 import { runInterceptors } from '@floway-dev/interceptor';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
-import { billableUsageFromGeminiGenerateContentEvent, type GeminiGenerateContentPayload, type GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
+import type { GeminiGenerateContentPayload, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 import { routeGeminiGenerateContentViaAnthropicMessages, routeGeminiGenerateContentViaOpenAIChatCompletions, routeGeminiGenerateContentViaOpenAIResponses, type TranslateInputError } from '@floway-dev/translate';
 import { type ModelCandidate, type ApiErrorResult, type ExecuteResult, type GeminiGenerateContentInvocation, type InternalErrorResult, type PlainResult } from '@floway-dev/upstream';
 
@@ -113,7 +113,7 @@ const dispatchGeminiGenerateContent = async (
       ctx.abortSignal,
       buildUpstreamCallOptions(candidate, ctx, invocation.headers),
     );
-    return await upstreamStreamResultToExecuteResult(upstreamResult, candidate, targetApi, ctx, billableUsageFromGeminiGenerateContentEvent);
+    return await upstreamStreamResultToExecuteResult(upstreamResult, candidate, targetApi, ctx);
   }
   // The model comes from the URL and is folded into the translation request.
   const request = { ...invocation.payload, model: candidate.model.id };

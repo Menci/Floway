@@ -63,7 +63,7 @@ export const respondAnthropicMessages = async (
   return serveSse(c, {
     http: result.http,
     events: frames,
-    keepAlive: { frame: sseFrame(JSON.stringify({ type: 'ping' }), 'ping') },
+    keepAlive: sseFrame(JSON.stringify({ type: 'ping' }), 'ping'),
     downstreamAbortController: ctx.downstreamAbortController,
     protocol: {
       encode: frame => {

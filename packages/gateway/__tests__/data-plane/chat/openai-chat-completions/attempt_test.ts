@@ -309,3 +309,79 @@ test('generate rewrites translated system instructions on the GenerateContent ta
     { role: 'user', parts: [{ text: 'Say hello' }] },
   ]);
 });
+
+const makeUsageChunk = (usage: Record<string, unknown>, choices: OpenAIChatCompletionsStreamEvent['choices'] = []): OpenAIChatCompletionsStreamEvent => ({
+  id: 'chatcmpl_test', object: 'chat.completion.chunk', created: 0, model: 'test-model',
+  choices,
+  usage: usage as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']>,
+});
+
+const generateWithUsage = async (usage: Record<string, unknown>, enabledFlags: readonly FlagId[] = []) => {
+  installRepo();
+  const callOpenAIChatCompletions = vi.fn(async (): Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>> => ({
+    ok: true,
+    events: makeProtocolFrames([...makeOpenAIChatCompletionsEvents(), makeUsageChunk(usage)]),
+    modelKey: 'k',
+    http: { status: 200, headers: new Headers() },
+  }));
+  const result = await openaiChatCompletionsAttempt.generate({
+    payload: makePayload(),
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate({ callOpenAIChatCompletions, endpoints: { openaiChatCompletions: {} }, enabledFlags: new Set(enabledFlags) }),
+    headers: new Headers(),
+  });
+  if (result.type !== 'events') throw new Error('unreachable');
+  const events = await collectEvents(result.events);
+  return { events, metadata: await result.finalMetadata };
+};
+
+test('generate bills a declared exclusive-cache upstream from its folded usage', async () => {
+  const { metadata } = await generateWithUsage({
+    prompt_tokens: 50,
+    completion_tokens: 7,
+    prompt_tokens_details: { cached_tokens: 5450 },
+  }, ['usage-exclusive-cached-tokens']);
+  assertEquals(metadata?.billableUsage, { input: 50, cacheRead: 5450, cacheWrite: 0, cacheWrite1h: 0, output: 7 });
+});
+
+test('generate bills from the folded usage when total_tokens witnesses the exclusive convention', async () => {
+  const { metadata } = await generateWithUsage({
+    prompt_tokens: 479,
+    completion_tokens: 373,
+    total_tokens: 14164,
+    prompt_tokens_details: { cached_tokens: 13312 },
+  });
+  assertEquals(metadata?.billableUsage, { input: 479, cacheRead: 13312, cacheWrite: 0, cacheWrite1h: 0, output: 373 });
+});
+
+test('generate bills flat DeepSeek and Kimi cache-hit counts without requiring vendor flags', async () => {
+  const deepseek = await generateWithUsage({
+    prompt_tokens: 100,
+    completion_tokens: 5,
+    total_tokens: 105,
+    prompt_cache_hit_tokens: 60,
+    prompt_cache_miss_tokens: 40,
+  });
+  assertEquals(deepseek.metadata?.billableUsage, { input: 40, cacheRead: 60, cacheWrite: 0, cacheWrite1h: 0, output: 5 });
+
+  const kimi = await generateWithUsage({
+    prompt_tokens: 100,
+    completion_tokens: 5,
+    total_tokens: 105,
+    cached_tokens: 55,
+  });
+  assertEquals(kimi.metadata?.billableUsage, { input: 45, cacheRead: 55, cacheWrite: 0, cacheWrite1h: 0, output: 5 });
+});
+
+test('generate normalizes flat reasoning_tokens onto completion_tokens_details for native and translated clients', async () => {
+  const { events } = await generateWithUsage({
+    prompt_tokens: 96,
+    completion_tokens: 45,
+    total_tokens: 141,
+    prompt_tokens_details: { cached_tokens: 0 },
+    reasoning_tokens: 26,
+  });
+  const usageEvent = events.find(event => event.usage != null);
+  assertEquals(usageEvent?.usage?.completion_tokens_details, { reasoning_tokens: 26 });
+  assertEquals('reasoning_tokens' in (usageEvent?.usage as unknown as Record<string, unknown>), false);
+});

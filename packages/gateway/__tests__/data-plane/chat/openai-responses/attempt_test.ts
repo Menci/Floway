@@ -655,3 +655,91 @@ test('generate translates through GenerateContent, lowers agent_message, preserv
     expect.objectContaining({ type: 'compaction', encrypted_content: expect.any(String) }),
   ]);
 });
+
+test('generate bills a declared exclusive-cache upstream from its folded usage', async () => {
+  installRepo();
+  const callOpenAIResponses = vi.fn(async (): Promise<UpstreamOpenAIResponsesResult> => ({
+    action: 'generate',
+    ok: true,
+    events: makeProviderEvents([{
+      type: 'response.completed',
+      sequence_number: 0,
+      response: {
+        ...makeOpenAIResponsesResult(),
+        usage: {
+          input_tokens: 50,
+          output_tokens: 7,
+          total_tokens: 5500,
+          input_tokens_details: { cached_tokens: 5450 },
+        },
+      },
+    }]),
+    modelKey: 'test-model-key',
+    http: { status: 200, headers: new Headers() },
+  }));
+
+  const result = await openaiResponsesAttempt.generate({
+    payload: makePayload(),
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate(callOpenAIResponses, new Set<FlagId>(['usage-exclusive-cached-tokens'])),
+    headers: new Headers(),
+  });
+
+  assertEquals(result.type, 'events');
+  if (result.type !== 'events') throw new Error('unreachable');
+  await collectEvents(result.events);
+  assertEquals((await result.finalMetadata)?.billableUsage, {
+    input: 50, cacheRead: 5450, cacheWrite: 0, cacheWrite1h: 0, output: 7,
+  });
+});
+
+test('generate translates flat Chat Completions reasoning_tokens into OpenAI Responses output_tokens_details', async () => {
+  installRepo();
+  const endpoints = { openaiChatCompletions: {} };
+  const candidate: ModelCandidate = {
+    upstream: {
+      upstreamId: 'up_copilot', kind: 'custom', name: 'up_copilot', inboundHeaderAllowlist: [],
+      instance: stubUpstream({
+        callOpenAIChatCompletions: async (): Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>> => ({
+          ok: true,
+          modelKey: 'gemini-4-neon',
+          http: { status: 200, headers: new Headers() },
+          events: (async function* () {
+            yield eventFrame<OpenAIChatCompletionsStreamEvent>({
+              id: 'chatcmpl_gem', object: 'chat.completion.chunk', created: 0, model: 'gemini-4-neon',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: null }],
+            });
+            yield eventFrame<OpenAIChatCompletionsStreamEvent>({
+              id: 'chatcmpl_gem', object: 'chat.completion.chunk', created: 0, model: 'gemini-4-neon',
+              choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+              usage: {
+                prompt_tokens: 96,
+                completion_tokens: 45,
+                total_tokens: 141,
+                prompt_tokens_details: { cached_tokens: 0 },
+                reasoning_tokens: 26,
+              } as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']>,
+            });
+            yield doneFrame();
+          })(),
+        }),
+      }),
+    },
+    model: stubUpstreamModel({ endpoints }),
+    fetcher: directFetcher,
+  };
+
+  const result = await openaiResponsesAttempt.generate({
+    payload: makePayload(),
+    ctx: makeGatewayCtx(),
+    candidate,
+    headers: new Headers(),
+  });
+  assertEquals(result.type, 'events');
+  if (result.type !== 'events') throw new Error('unreachable');
+  const assembled = await collectOpenAIResponsesProtocolEventsToResult(result.events);
+  expect(assembled.usage?.output_tokens_details?.reasoning_tokens).toBe(26);
+  assertEquals((await result.finalMetadata)?.billableUsage, {
+    input: 96, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 45,
+  });
+});
