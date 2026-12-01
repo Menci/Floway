@@ -68,27 +68,55 @@ const REFRESH_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
   'access_denied',
 ]);
 
+export class ClaudeCodeOAuthRequestError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'ClaudeCodeOAuthRequestError';
+  }
+}
+
+export const isClaudeCodeOAuthRequestError = (error: unknown): boolean =>
+  error instanceof ClaudeCodeOAuthRequestError;
+
 const claudeCodeTokenRequest = async (
   body: Record<string, string | number>,
   terminalCodes: ReadonlySet<string>,
   fetcher: Fetcher,
+  options?: { readonly requireRefreshToken?: boolean },
 ): Promise<ClaudeCodeOAuthTokenResponse> => {
-  const response = await fetcher(CLAUDE_CODE_OAUTH_TOKEN_URL, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'user-agent': CLAUDE_CODE_OAUTH_USER_AGENT,
-      accept: 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
+  let response: Response;
+  try {
+    response = await fetcher(CLAUDE_CODE_OAUTH_TOKEN_URL, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'user-agent': CLAUDE_CODE_OAUTH_USER_AGENT,
+        accept: 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (cause) {
+    throw new ClaudeCodeOAuthRequestError(
+      `Claude Code OAuth /token request failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+  }
 
-  const rawText = await response.text();
+  let rawText: string;
+  try {
+    rawText = await response.text();
+  } catch (cause) {
+    throw new ClaudeCodeOAuthRequestError(
+      `Claude Code OAuth /token body read failed (${response.status}): ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+  }
+
   let parsed: unknown;
   try {
     parsed = rawText.length > 0 ? JSON.parse(rawText) : {};
   } catch (cause) {
-    throw new Error(
+    throw new ClaudeCodeOAuthRequestError(
       `Claude Code OAuth /token returned ${response.status} with non-JSON body: ${rawText.slice(0, 256)}`,
       { cause },
     );
@@ -119,21 +147,24 @@ const claudeCodeTokenRequest = async (
     if (code && terminalCodes.has(code)) {
       throw new ClaudeCodeOAuthSessionTerminatedError({ code, message });
     }
-    throw new Error(`Claude Code OAuth /token returned ${response.status}: ${message}`);
+    throw new ClaudeCodeOAuthRequestError(`Claude Code OAuth /token returned ${response.status}: ${message}`);
   }
 
-  if (root === null) throw new Error('Claude Code OAuth /token response is not an object');
+  if (root === null) throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response is not an object');
   if (typeof root.access_token !== 'string' || root.access_token === '') {
-    throw new Error('Claude Code OAuth /token response missing access_token');
+    throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response missing access_token');
   }
   if (typeof root.expires_in !== 'number' || !Number.isFinite(root.expires_in)) {
-    throw new Error('Claude Code OAuth /token response missing expires_in');
+    throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response missing expires_in');
   }
   if (root.refresh_token !== undefined && (typeof root.refresh_token !== 'string' || root.refresh_token === '')) {
-    throw new Error('Claude Code OAuth /token response carries non-string refresh_token');
+    throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response carries non-string refresh_token');
+  }
+  if (options?.requireRefreshToken && (typeof root.refresh_token !== 'string' || root.refresh_token === '')) {
+    throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response missing refresh_token');
   }
   if (typeof root.scope !== 'string') {
-    throw new Error('Claude Code OAuth /token response missing scope');
+    throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response missing scope');
   }
   return {
     access_token: root.access_token,
@@ -191,7 +222,7 @@ export const refreshClaudeCodeAccessToken = async (
     refresh_token: refreshToken,
     client_id: CLAUDE_CODE_CLIENT_ID,
   };
-  return await claudeCodeTokenRequest(body, REFRESH_TERMINAL_OAUTH_CODES, fetcher);
+  return await claudeCodeTokenRequest(body, REFRESH_TERMINAL_OAUTH_CODES, fetcher, { requireRefreshToken: true });
 };
 
 // The literal `code=true` query param matches what the real Claude Code CLI

@@ -7,7 +7,7 @@ import {
   putChatGPTQuota,
 } from '../src/quota.ts';
 import type { ChatGPTQuotaSnapshot, ChatGPTQuotaSnapshotEntryMap, ChatGPTUpstreamState } from '../src/state.ts';
-import { initUpstreamRuntimeRepo, type UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const accountId = 'acc_1';
 const upstreamId = 'up_a';
@@ -42,46 +42,49 @@ const baseAccount = {
 
 let current: UpstreamRecord | null;
 let repo: UpstreamStateRepoStub;
+let runtimeRepo: UpstreamRuntimeRepo;
 
 beforeEach(() => {
   current = makeRecord({ accounts: [{ ...baseAccount }] });
   repo = createUpstreamStateRepoStub(() => current, state => {
     current = { ...current!, state: state as ChatGPTUpstreamState };
   });
-  initUpstreamRuntimeRepo(() => ({ recordUpstreamMetric: async () => {}, upstreams: repo }));
+  runtimeRepo = { recordUpstreamMetric: async () => {}, upstreams: repo };
 });
 
 afterEach(() => vi.restoreAllMocks());
 
 describe('parseChatGPTQuotaHeaders', () => {
-  test('parses a 200 snapshot (no ratelimited_until)', () => {
-    const headers = new Headers({
-      'x-codex-active-limit': 'premium',
-      'x-codex-plan-type': 'plus',
-      'x-codex-primary-used-percent': '42',
-      'x-codex-primary-window-minutes': '300',
-      'x-codex-primary-reset-after-seconds': '18000',
-      'x-codex-secondary-used-percent': '94',
-      'x-codex-secondary-window-minutes': '10080',
-      'x-codex-secondary-reset-after-seconds': '486400',
-      'x-codex-credits-has-credits': 'False',
-      'x-codex-credits-balance': '0',
-    });
+  test('parses a 200 snapshot (no ratelimited_until) from both Headers and HttpHeaders', () => {
+    const entries: [string, string][] = [
+      ['x-codex-active-limit', 'premium'],
+      ['x-codex-plan-type', 'plus'],
+      ['x-codex-primary-used-percent', '42'],
+      ['x-codex-primary-window-minutes', '300'],
+      ['x-codex-primary-reset-after-seconds', '18000'],
+      ['x-codex-secondary-used-percent', '94'],
+      ['x-codex-secondary-window-minutes', '10080'],
+      ['x-codex-secondary-reset-after-seconds', '486400'],
+      ['x-codex-credits-has-credits', 'False'],
+      ['x-codex-credits-balance', '0'],
+    ];
     const observedAt = new Date('2026-06-05T00:00:00.000Z');
-    const snapshot = parseChatGPTQuotaHeaders(headers, { now: observedAt, isRateLimited: false });
-    expect(snapshot).toMatchObject({
-      observed_at: '2026-06-05T00:00:00.000Z',
-      active_limit: 'premium',
-      plan_type: 'plus',
-      primary_used_percent: 42,
-      primary_window_minutes: 300,
-      primary_reset_after_at: '2026-06-05T05:00:00.000Z',
-      secondary_used_percent: 94,
-      secondary_window_minutes: 10080,
-      credits_has_credits: false,
-      credits_balance: 0,
-    });
-    expect(snapshot.ratelimited_until).toBeUndefined();
+    for (const source of [new Headers(entries), entries]) {
+      const snapshot = parseChatGPTQuotaHeaders(source, { now: observedAt, isRateLimited: false });
+      expect(snapshot).toMatchObject({
+        observed_at: '2026-06-05T00:00:00.000Z',
+        active_limit: 'premium',
+        plan_type: 'plus',
+        primary_used_percent: 42,
+        primary_window_minutes: 300,
+        primary_reset_after_at: '2026-06-05T05:00:00.000Z',
+        secondary_used_percent: 94,
+        secondary_window_minutes: 10080,
+        credits_has_credits: false,
+        credits_balance: 0,
+      });
+      expect(snapshot.ratelimited_until).toBeUndefined();
+    }
   });
 
   // Upstream added `-reset-at` on 2025-10-17 and kept sending the offset it
@@ -169,7 +172,7 @@ describe('getChatGPTQuota', () => {
     const { ratelimited_until: _neitherUntil, ...neitherReading } = neither;
     const { ratelimited_until: _untimedUntil, ...untimedReading } = untimed;
     const { ratelimited_until: _invalidUntil, ...invalidReading } = invalid;
-    expect(await getChatGPTQuota(upstreamId, accountId)).toEqual({
+    expect(await getChatGPTQuota(repo, upstreamId, accountId)).toEqual({
       primary: { ...primary, ratelimited_until: primary.primary_reset_after_at },
       secondary,
       unknown: unknownReading,
@@ -182,7 +185,6 @@ describe('getChatGPTQuota', () => {
     expect(current).toEqual(stored);
     expect(repo.writes).toEqual([]);
   });
-
 });
 
 describe('putChatGPTQuota', () => {
@@ -190,13 +192,13 @@ describe('putChatGPTQuota', () => {
     const premium: ChatGPTQuotaSnapshot = { observed_at: '2026-06-05T00:00:00.000Z', active_limit: 'premium', primary_used_percent: 10 };
     current = makeRecord({ accounts: [{ ...baseAccount, quotaSnapshot: { premium: { fetchedAt: 1, data: premium } } }] });
     const bengalfox: ChatGPTQuotaSnapshot = { observed_at: '2026-06-05T01:00:00.000Z', active_limit: 'codex_bengalfox', primary_used_percent: 20 };
-    await putChatGPTQuota(upstreamId, accountId, bengalfox);
+    await putChatGPTQuota(runtimeRepo, upstreamId, accountId, bengalfox);
     let written = (current!.state as ChatGPTUpstreamState).accounts[0].quotaSnapshot;
     expect(written?.premium.data).toEqual(premium);
     expect(written?.codex_bengalfox.data).toEqual(bengalfox);
 
     const nextPremium: ChatGPTQuotaSnapshot = { observed_at: '2026-06-05T02:00:00.000Z', active_limit: 'premium', primary_used_percent: 30 };
-    await putChatGPTQuota(upstreamId, accountId, nextPremium);
+    await putChatGPTQuota(runtimeRepo, upstreamId, accountId, nextPremium);
     written = (current!.state as ChatGPTUpstreamState).accounts[0].quotaSnapshot;
     expect(Object.keys(written ?? {}).sort()).toEqual(['codex_bengalfox', 'premium']);
     expect(written?.premium.data).toEqual(nextPremium);
@@ -207,10 +209,10 @@ describe('putChatGPTQuota', () => {
 test('publishes self-contained usage observations with capture timestamps and retries failed delivery', async () => {
   const failure = new Error('Usage storage unavailable');
   const recordUpstreamMetric = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(undefined);
-  initUpstreamRuntimeRepo(() => ({ upstreams: repo, recordUpstreamMetric }));
+  runtimeRepo = { upstreams: repo, recordUpstreamMetric };
   const snapshot = { observed_at: '2026-06-05T00:00:00.000Z', active_limit: 'codex', primary_used_percent: 42, primary_window_minutes: 300 };
-  await expect(putChatGPTQuota(upstreamId, accountId, snapshot)).rejects.toBe(failure);
-  await putChatGPTQuota(upstreamId, accountId, snapshot);
+  await expect(putChatGPTQuota(runtimeRepo, upstreamId, accountId, snapshot)).rejects.toBe(failure);
+  await putChatGPTQuota(runtimeRepo, upstreamId, accountId, snapshot);
   expect(recordUpstreamMetric).toHaveBeenCalledTimes(2);
   expect(recordUpstreamMetric).toHaveBeenLastCalledWith(upstreamId, 'quota.window.used_percent', { limit: 'codex', window_seconds: 18_000 }, 42, Date.parse(snapshot.observed_at));
 });

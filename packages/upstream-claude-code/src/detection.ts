@@ -1,3 +1,4 @@
+import { getHeader, type HttpHeaders } from '@floway-dev/http';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 
 // Decide whether an inbound /v1/messages request is already shaped like a
@@ -142,22 +143,25 @@ const extractSystemTexts = (body: AnthropicMessagesPayload): string[] => {
   return system.flatMap(block => (typeof block.text === 'string' && block.text.length > 0 ? [block.text] : []));
 };
 
+const readHeader = (headers: Headers | HttpHeaders, name: string): string | null =>
+  headers instanceof Headers ? headers.get(name) : (getHeader(headers, name) ?? null);
+
 export interface ClaudeCodeShapedRequestInput {
-  headers: Headers;
+  headers: Headers | HttpHeaders;
   body: AnthropicMessagesPayload;
 }
 
 export const isClaudeCodeShapedRequest = (input: ClaudeCodeShapedRequestInput): boolean => {
-  const ua = input.headers.get('user-agent');
+  const ua = readHeader(input.headers, 'user-agent');
   if (!ua || !UA_PATTERN.test(ua)) return false;
 
   // Real CC's periodic Haiku connectivity probe sends max_tokens=1 with no
   // system; surface it as CC-shaped without further checks.
   if (detectHaikuProbe(input.body)) return true;
 
-  if (!input.headers.get('x-app')) return false;
-  if (!input.headers.get('anthropic-beta')) return false;
-  if (!input.headers.get('anthropic-version')) return false;
+  if (!readHeader(input.headers, 'x-app')) return false;
+  if (!readHeader(input.headers, 'anthropic-beta')) return false;
+  if (!readHeader(input.headers, 'anthropic-version')) return false;
 
   const systemTexts = extractSystemTexts(input.body);
   if (systemTexts.length === 0) return false;

@@ -1,7 +1,11 @@
 import { expect, test } from 'vitest';
 
-import { restoreChatGPTResponsesOutput } from '../src/responses-output.ts';
-import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import {
+  createChatGPTResponsesOutputRestorer,
+  type RestoreChatGPTResponsesOutputOptions,
+} from '../src/responses-output.ts';
+import type { Result } from '@floway-dev/pipeline';
+import type { ProtocolDecodeError } from '@floway-dev/protocols/common';
 import type { OpenAIResponsesOutputItemEx, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 const reasoning: OpenAIResponsesOutputItemEx = { type: 'reasoning', id: 'rs_0', summary: [], encrypted_content: 'reasoning' };
@@ -15,17 +19,25 @@ const response = (output: OpenAIResponsesOutputItemEx[], status: OpenAIResponses
   usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 },
 });
 
-const restore = async (events: OpenAIResponsesStreamEventEx[]): Promise<ProtocolFrame<OpenAIResponsesStreamEventEx>[]> => {
-  const source = async function* () {
-    for (const event of events) yield eventFrame(event);
-    yield doneFrame();
-  };
-  const frames: ProtocolFrame<OpenAIResponsesStreamEventEx>[] = [];
-  for await (const frame of restoreChatGPTResponsesOutput(source())) frames.push(frame);
+type RestoredFrame = Result<OpenAIResponsesStreamEventEx, ProtocolDecodeError>;
+
+const okFrame = (value: OpenAIResponsesStreamEventEx): RestoredFrame => ({ ok: true, value });
+
+const restore = (
+  events: readonly OpenAIResponsesStreamEventEx[],
+  options?: RestoreChatGPTResponsesOutputOptions,
+): RestoredFrame[] => {
+  const restorer = createChatGPTResponsesOutputRestorer(options);
+  const frames: RestoredFrame[] = [];
+  for (const event of events) {
+    const next = restorer.push(event);
+    frames.push(next);
+    if (!next.ok) break;
+  }
   return frames;
 };
 
-test('restores an empty Codex terminal in output_index order without changing item events or response metadata', async () => {
+test('restores an empty Codex terminal in output_index order without changing item events or response metadata', () => {
   const terminal = response([]);
   const events: OpenAIResponsesStreamEventEx[] = [
     { type: 'response.created', response: { ...terminal, status: 'in_progress' } },
@@ -33,17 +45,17 @@ test('restores an empty Codex terminal in output_index order without changing it
     { type: 'response.output_item.done', output_index: 0, item: reasoning },
     { type: 'response.completed', sequence_number: 12, response: terminal },
   ];
-  const frames = await restore(events);
-  expect(frames.slice(0, 3)).toEqual(events.slice(0, 3).map(eventFrame));
-  expect(frames[3]).toEqual(eventFrame({ ...events[3], response: { ...terminal, output: [reasoning, message] } } as OpenAIResponsesStreamEventEx));
+  const frames = restore(events);
+  expect(frames.slice(0, 3)).toEqual(events.slice(0, 3).map(okFrame));
+  expect(frames[3]).toEqual(okFrame({ ...events[3], response: { ...terminal, output: [reasoning, message] } } as OpenAIResponsesStreamEventEx));
   expect(terminal.output).toEqual([]);
-  expect(frames[4]).toEqual(doneFrame());
+  expect(frames).toHaveLength(4);
 });
 
 test.each([
   ['response.incomplete', 'incomplete'],
   ['response.failed', 'failed'],
-] as const)('preserves an unfinished snapshot item at its added index while repairing %s', async (type, status) => {
+] as const)('preserves an unfinished snapshot item at its added index while repairing %s', (type, status) => {
   const pending = { ...message, status: 'in_progress' };
   const terminalItem = { ...message, status: status === 'incomplete' ? 'incomplete' : 'in_progress' };
   const terminal = {
@@ -52,25 +64,57 @@ test.each([
       ? { incomplete_details: { reason: 'max_output_tokens' } }
       : { error: { type: 'server_error', message: 'upstream failed' } }),
   };
-  const frames = await restore([
+  const frames = restore([
     { type: 'response.output_item.done', output_index: 0, item: reasoning },
     { type: 'response.output_item.added', output_index: 1, item: pending },
     { type, response: terminal } as OpenAIResponsesStreamEventEx,
   ]);
-  expect(frames[2]).toEqual(eventFrame({ type, response: { ...terminal, output: [reasoning, terminalItem] } } as OpenAIResponsesStreamEventEx));
+  expect(frames[2]).toEqual(okFrame({ type, response: { ...terminal, output: [reasoning, terminalItem] } } as OpenAIResponsesStreamEventEx));
 });
 
-test('rejects a terminal-only item whose position cannot be determined during omission repair', async () => {
-  await expect(restore([
+test('emits a protocol Err frame for a terminal-only item whose position cannot be determined during omission repair', () => {
+  const frames = restore([
     { type: 'response.output_item.done', output_index: 0, item: reasoning },
     { type: 'response.completed', response: response([message]) },
-  ])).rejects.toThrow();
+  ]);
+  expect(frames).toHaveLength(2);
+  expect(frames[0]).toEqual(okFrame({ type: 'response.output_item.done', output_index: 0, item: reasoning }));
+  expect(frames[1]).toMatchObject({ ok: false, error: { kind: 'protocol' } });
 });
 
-test('rejects an item ID observed at conflicting output indices', async () => {
-  await expect(restore([
+test('emits a protocol Err frame for an item ID observed at conflicting output indices', () => {
+  const frames = restore([
     { type: 'response.output_item.added', output_index: 0, item: reasoning },
     { type: 'response.output_item.done', output_index: 1, item: reasoning },
     { type: 'response.completed', response: response([]) },
-  ])).rejects.toThrow();
+  ]);
+  expect(frames).toHaveLength(2);
+  expect(frames[1]).toMatchObject({ ok: false, error: { kind: 'protocol' } });
+});
+
+test('turns buffered output overflow into an ordinary protocol Err frame instead of throwing RangeError', () => {
+  const oversized: OpenAIResponsesOutputItemEx = {
+    type: 'message',
+    id: 'msg_big',
+    role: 'assistant',
+    status: 'completed',
+    content: [{ type: 'output_text', text: 'x'.repeat(512), annotations: [] }],
+  };
+  const frames = restore([
+    { type: 'response.output_item.done', output_index: 0, item: reasoning },
+    { type: 'response.output_item.done', output_index: 1, item: oversized },
+    { type: 'response.completed', response: response([]) },
+  ], { maxBytes: 256 });
+
+  expect(frames).toHaveLength(2);
+  expect(frames[0]).toEqual(okFrame({ type: 'response.output_item.done', output_index: 0, item: reasoning }));
+  expect(frames[1]).toMatchObject({ ok: false, error: { kind: 'protocol' } });
+  if (frames[1] && !frames[1].ok && frames[1].error.kind === 'protocol') {
+    expect(frames[1].error.cause).not.toBeInstanceOf(RangeError);
+    expect((frames[1].error.cause as Error).message).toContain('256 bytes');
+  }
+
+  const restorer = createChatGPTResponsesOutputRestorer({ maxBytes: 128 });
+  const overflow = restorer.push({ type: 'response.output_item.done', output_index: 0, item: oversized });
+  expect(overflow).toMatchObject({ ok: false, error: { kind: 'protocol' } });
 });

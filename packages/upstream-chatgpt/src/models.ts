@@ -220,10 +220,10 @@ export const chatgptModelUsesResponsesLite = (model: UpstreamModel): boolean => 
 // flat-fee subscription. Provider-owned models such as gpt-image-2 are added
 // separately and never pass through this mapper.
 //
-// `enabledFlags` is the upstream-resolved flag set (provider defaults
+// `enabledFlags` is the upstream-resolved flag list (provider defaults
 // merged with the row's `flagOverrides`); it propagates per-model so
-// downstream interceptors can read the effective set without re-resolving.
-export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, enabledFlags: ReadonlySet<FlagId>): UpstreamModel => {
+// downstream stages can read the effective flags without re-resolving.
+export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, enabledFlags: readonly FlagId[]): UpstreamModel => {
   const contextWindow = assertContextWindow(raw.context_window, raw.id, 'context_window');
   const maxContextWindow = raw.max_context_window === undefined
     ? undefined
@@ -290,7 +290,7 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, enabledFlags: Re
 export const chatgptPlanSupportsImages = (planType: string | undefined): boolean =>
   planType?.trim().toLowerCase() !== 'free';
 
-export const chatgptImageUpstreamModel = (enabledFlags: ReadonlySet<FlagId>): UpstreamModel => ({
+export const chatgptImageUpstreamModel = (enabledFlags: readonly FlagId[]): UpstreamModel => ({
   id: CHATGPT_IMAGE_MODEL_ID,
   upstreamModelId: CHATGPT_IMAGE_MODEL_ID,
   display_name: 'GPT-Image-2',
