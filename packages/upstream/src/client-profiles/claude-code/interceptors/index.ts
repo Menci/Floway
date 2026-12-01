@@ -50,6 +50,9 @@ export {
   computeCcVersionFingerprint,
   DEFAULT_TEMPLATE_BLOCK,
   IDENTITY_BLOCK,
+  isLeanPromptModel,
+  LEAN_TEMPLATE_BLOCK,
+  pickDefaultTemplateBlock,
 } from './system-blocks.ts';
 
 export const claudeCodeAnthropicMessagesBoundary = <TResult>(): readonly Interceptor<AnthropicMessagesBoundaryCtx, object, TResult>[] => [

@@ -76,6 +76,41 @@ IMPORTANT: You must NEVER generate or guess URLs for the user unless you are con
   cache_control: { type: 'ephemeral', ttl: '5m' },
 };
 
+// Lean-layout `system[2]` boilerplate for Claude models carrying Claude Code's
+// `lean_prompt` capability (Claude 5.x Opus/Fable/Mythos/Haiku, Claude 5.x+
+// Sonnet minor releases, and `-eap` models). Uses the same tool-agnostic
+// subset philosophy as `DEFAULT_TEMPLATE_BLOCK`: keeps the verbatim Lean
+// opener, security policy, and terminal/navigation `# Harness` bullets from
+// Claude Code v2.1.333 while omitting permission-mode, hook, and dedicated-tool
+// directives that would steer non-CC downstream clients.
+// https://harness.dtmont.com/claude-code/system-prompt/
+// https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.333.tgz
+export const LEAN_TEMPLATE_BLOCK: AnthropicMessagesTextBlockParam = {
+  type: 'text',
+  text: `You are an agent working with the user toward their goals, using your own judgment along the way.
+
+IMPORTANT: Assist with authorized security testing, defensive security, CTF challenges, and educational contexts. Refuse requests for destructive techniques, DoS attacks, mass targeting, supply chain compromise, or detection evasion for malicious purposes. Dual-use security tools (C2 frameworks, credential testing, exploit development) require clear authorization context: pentesting engagements, CTF competitions, security research, or defensive use cases.
+
+# Harness
+ - Text you output outside of tool use is displayed to the user as Github-flavored markdown in a terminal.
+ - Reference code as \`file_path:line_number\` — it's clickable.`,
+  cache_control: { type: 'ephemeral', ttl: '5m' },
+};
+
+// Matches Claude model IDs that select Claude Code's Lean prompt layout in
+// `@anthropic-ai/claude-code-linux-x64@2.1.333` (`lean_prompt` capability):
+// Claude 5.x Opus/Fable/Mythos/Haiku, Claude 5.x+ Sonnet minor releases
+// (excluding classic `claude-sonnet-5`), Claude 6+, and `-eap` models.
+// Unknown or non-Claude IDs default to Classic.
+// https://harness.dtmont.com/claude-code/system-prompt/
+// https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.333.tgz
+const LEAN_PROMPT_MODEL_RE = /(?:^|[./:@-])claude-(?:(?:opus|fable|mythos|haiku)-5|sonnet-5-[1-9](?=$|[.\-_:@[])|[a-z]+-(?:[6-9]|[1-9]\d))(?:$|[.\-_:@[])|(?:^|[./:@-])claude-[a-z0-9-]+-eap(?:$|[.\-_:@[])/i;
+
+export const isLeanPromptModel = (modelId: string): boolean => LEAN_PROMPT_MODEL_RE.test(modelId);
+
+export const pickDefaultTemplateBlock = (modelId: string): AnthropicMessagesTextBlockParam =>
+  isLeanPromptModel(modelId) ? LEAN_TEMPLATE_BLOCK : DEFAULT_TEMPLATE_BLOCK;
+
 // 12-char ASCII salt, NOT hex-decoded. Ported from sub2api's
 // `backend/internal/service/gateway_billing_block.go` (permalink:
 // https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_billing_block.go#L13)

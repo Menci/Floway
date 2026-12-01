@@ -1,4 +1,4 @@
-import { DEFAULT_TEMPLATE_BLOCK } from './system-blocks.ts';
+import { pickDefaultTemplateBlock } from './system-blocks.ts';
 import type { AnthropicMessagesBoundaryCtx } from './types.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 
@@ -68,9 +68,10 @@ export const injectDefaultTemplate = async <TResult>(
   const system = ctx.payload.system;
   const callerBreakpoints = countCacheBreakpoints(ctx.payload);
   const wouldOverflowBreakpointCap = callerBreakpoints >= ANTHROPIC_CACHE_BREAKPOINT_CAP;
+  const baseTemplate = pickDefaultTemplateBlock(ctx.payload.model);
   const templateBlock = wouldOverflowBreakpointCap
-    ? { type: 'text' as const, text: DEFAULT_TEMPLATE_BLOCK.text }
-    : DEFAULT_TEMPLATE_BLOCK;
+    ? { type: 'text' as const, text: baseTemplate.text }
+    : baseTemplate;
   ctx.payload = { ...ctx.payload, system: [...system, templateBlock] };
   return await run();
 };

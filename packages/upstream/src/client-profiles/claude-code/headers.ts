@@ -22,7 +22,7 @@ export const CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST: readonly InboundHeaderMatcher
 ];
 
 // Pinned mimicry header surface for the Anthropic /v1/messages?beta=true call
-// on a Claude Code client profile. Claude Code v2.1.280's CLI and embedded SDK
+// on a Claude Code client profile. Claude Code v2.1.333's CLI and embedded SDK
 // versions are verified from its official Linux x64 package. The curated beta
 // surface below remains grounded in the last captured live request; bump each
 // value only with evidence for that surface.
@@ -39,12 +39,12 @@ export const CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST: readonly InboundHeaderMatcher
 // and the `X-Stainless-*` family. Both Cloudflare Workers and
 // @hono/node-server preserve the casing we set on a `Headers` instance.
 
-export const CLAUDE_CLI_VERSION = '2.1.280';
+export const CLAUDE_CLI_VERSION = '2.1.333';
 
-// `@anthropic-ai/sdk` version bundled inside Claude Code v2.1.280; surfaces
+// `@anthropic-ai/sdk` version bundled inside Claude Code v2.1.333; surfaces
 // on the wire as `X-Stainless-Package-Version`.
-// https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.280.tgz
-const STAINLESS_PACKAGE_VERSION = '0.112.1';
+// https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.333.tgz
+const STAINLESS_PACKAGE_VERSION = '0.128.0';
 
 // Stable subset of `X-Stainless-*` headers shared across both model groups.
 // `X-Stainless-OS` keeps its uppercase 'Linux' value verbatim — the real CLI

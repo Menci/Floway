@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { injectDefaultTemplate } from '../../../../src/client-profiles/claude-code/interceptors/inject-default-template.ts';
-import { DEFAULT_TEMPLATE_BLOCK, IDENTITY_BLOCK } from '../../../../src/client-profiles/claude-code/interceptors/system-blocks.ts';
+import { DEFAULT_TEMPLATE_BLOCK, IDENTITY_BLOCK, LEAN_TEMPLATE_BLOCK } from '../../../../src/client-profiles/claude-code/interceptors/system-blocks.ts';
 import type { AnthropicMessagesBoundaryCtx } from '../../../../src/client-profiles/claude-code/interceptors/types.ts';
 import type { AnthropicMessagesClientTool, AnthropicMessagesPayload, AnthropicMessagesStreamEventEx, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals, stubUpstreamModel } from '@floway-dev/test-utils';
@@ -91,4 +91,41 @@ test('demotes our cache_control when caller already holds 4 breakpoints (would b
   const injected = ctx.payload.system[3]!;
   assertEquals(injected.text, DEFAULT_TEMPLATE_BLOCK.text);
   assertEquals(injected.cache_control, undefined);
+});
+
+test('injects Lean template with ephemeral cache_control for Claude 5.x lean models', async () => {
+  const ctx = invocation({
+    model: 'claude-opus-5-5',
+    max_tokens: 16,
+    messages: [{ role: 'user', content: 'hi' }],
+    system: [billingBlock, IDENTITY_BLOCK],
+  });
+
+  await injectDefaultTemplate(ctx, {}, okEvents);
+
+  if (!Array.isArray(ctx.payload.system)) throw new Error('expected system to be an array');
+  assertEquals(ctx.payload.system.length, 3);
+  assertEquals(ctx.payload.system[2], LEAN_TEMPLATE_BLOCK);
+  assertEquals(ctx.payload.system[2]!.cache_control, { type: 'ephemeral', ttl: '5m' });
+});
+
+test('demotes Lean template cache_control when caller already holds 4 breakpoints', async () => {
+  const cachedBlock: AnthropicMessagesTextBlockParam = {
+    type: 'text',
+    text: 'cached',
+    cache_control: { type: 'ephemeral' },
+  };
+  const ctx = invocation({
+    model: 'claude-fable-5-1',
+    max_tokens: 16,
+    messages: [{ role: 'user', content: [cachedBlock, cachedBlock, cachedBlock, cachedBlock] }],
+    system: [billingBlock, IDENTITY_BLOCK],
+  });
+
+  await injectDefaultTemplate(ctx, {}, okEvents);
+
+  if (!Array.isArray(ctx.payload.system)) throw new Error('expected system to be an array');
+  assertEquals(ctx.payload.system.length, 3);
+  assertEquals(ctx.payload.system[2]!.text, LEAN_TEMPLATE_BLOCK.text);
+  assertEquals(ctx.payload.system[2]!.cache_control, undefined);
 });
