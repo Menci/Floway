@@ -856,12 +856,12 @@ test('PATCH /api/upstreams recomputes cached auto model flags when clientProfile
 
   // Saving an unrelated flag override must preserve the profile's default flags.
   const updateFlag = await requestApp(`/api/upstreams/${created.id}`, {
-    ...authed(adminSession, { flag_overrides: { 'vendor-kimi': true } }),
+    ...authed(adminSession, { flag_overrides: { 'vendor-deepseek': true } }),
     method: 'PATCH',
   });
   assertEquals(updateFlag.status, 200);
   const afterFlag = await repo.upstreamModels.listByUpstream(created.id, { source: 'auto' });
   assertEquals(afterFlag[0]!.model.enabledFlags.has('strip-billing-attribution'), false);
   assertEquals(afterFlag[0]!.model.enabledFlags.has('rewrite-disallowed-mid-conv-system-to-user'), true);
-  assertEquals(afterFlag[0]!.model.enabledFlags.has('vendor-kimi'), true);
+  assertEquals(afterFlag[0]!.model.enabledFlags.has('vendor-deepseek'), true);
 });
