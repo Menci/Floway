@@ -1,20 +1,37 @@
 // Normalizes inbound OpenAI Responses usage on every response-carrying event
-// before billing, translation, or client egress reads it.
+// before billing, translation, or client egress reads it. Every event that
+// carries a response resource repeats the whole resource, so normalization
+// applies to each of them rather than to a single terminal frame.
 //
-// Two upstream quirks are collapsed here:
+// Two non-standard upstream wire shapes are repaired here:
 //
 // 1. `input_tokens_details.cache_creation_input_tokens` -> `cache_write_tokens`:
-//    Compatible gateways that front Anthropic sometimes surface Anthropic's
-//    field name inside `input_tokens_details`. Moving it onto OpenAI's
-//    `cache_write_tokens` key keeps billing and downstream translators reading
-//    one canonical name.
+//    OpenAI's official Responses `ResponseUsage.InputTokensDetails` names
+//    cache writes `cache_write_tokens`
+//    (https://github.com/openai/openai-node/blob/d77cf24d9f3885739c6cba76bc009abf0ab97428/src/resources/responses/responses.ts#L7266-L7271).
+//    Anthropic-fronting and OpenAI-compatible gateways (e.g. new-api's shared
+//    `InputTokenDetails` DTO, which carries `cache_creation_input_tokens`
+//    alongside `cache_write_tokens` for explicit cache writes:
+//    https://github.com/QuantumNous/new-api/blob/04dfcbb7128982d78b63a2ecb15f6d20c7305f44/relaykit/dto/openai_response.go#L262-L280)
+//    can emit Anthropic's field name inside `input_tokens_details`. Moving it
+//    onto `cache_write_tokens` (when `cache_write_tokens` is absent) and
+//    dropping the alias keeps billing (`billableUsageFromOpenAIResponsesResult`)
+//    and downstream translators reading one canonical key.
 //
 // 2. Exclusive cached-token accounting -> OpenAI inclusive `input_tokens`:
-//    The OpenAI Responses counterpart of Chat Completions' exclusive-cache
-//    fold. See `../../openai-chat-completions/interceptors/normalize-usage.ts`
-//    and `foldsExclusiveCacheTokens` for the evidence and decision rule.
-//    OpenAI Responses carries usage on `event.response.usage` and names the
-//    buckets `input_tokens` / `input_tokens_details.{cached_tokens, cache_write_tokens}`.
+//    OpenAI counts cached tokens inside `input_tokens`
+//    (https://github.com/openai/openai-openapi/blob/d4fb706e6e05d4cc9f1b33ca59b6e4f3e8edd439/openapi.yaml#L51043-L51049),
+//    whereas Anthropic counts cache reads and cache writes outside
+//    `input_tokens`
+//    (https://platform.claude.com/docs/en/docs/build-with-claude/prompt-caching).
+//    Gateways projecting Anthropic-shaped upstreams onto OpenAI Responses can
+//    leak the exclusive convention across the wire (same defect class observed
+//    in Portkey and Charm Hyper in Aug 2026 / #350; see
+//    `../../openai-chat-completions/interceptors/normalize-usage.ts` and
+//    `foldsExclusiveCacheTokens`). `foldsExclusiveCacheTokens` folds the cache
+//    buckets back into `input_tokens` when `total_tokens` witnesses the
+//    exclusive convention or `usage-exclusive-cached-tokens` is declared, and
+//    leaves `total_tokens` untouched.
 
 import type { OpenAIResponsesInterceptor } from './types.ts';
 import { asJsonObject, type JsonObject, readJsonNumber } from '../../../../shared/json-helpers.ts';
