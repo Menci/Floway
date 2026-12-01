@@ -811,3 +811,57 @@ test('custom upstream routes persist clientProfile on create and clear it on pat
   const patchedBody = await patched.json() as JsonObject;
   assertEquals('clientProfile' in patchedBody.config, false);
 });
+
+test('PATCH /api/upstreams recomputes cached auto model flags when clientProfile or flag_overrides change', async () => {
+  const { repo, adminSession } = await setupAppTest();
+  await repo.upstreams.deleteAll();
+
+  const createdRes = await withMockedFetch(
+    () => jsonResponse({ data: [{ id: 'claude-sonnet-4-6' }] }),
+    async () => {
+      const res = await requestApp('/api/upstreams', authed(adminSession, createBody({
+        name: 'Cached Custom',
+        flag_overrides: {},
+        config: {
+          ...customConfig,
+          modelsFetch: { enabled: true, authStyle: 'bearer' },
+        },
+      })));
+      await flushBackground();
+      return res;
+    },
+  );
+  assertEquals(createdRes.status, 201);
+  const created = await createdRes.json() as { id: string };
+
+  const initialAuto = await repo.upstreamModels.listByUpstream(created.id, { source: 'auto' });
+  assertEquals(initialAuto.length, 1);
+  assertEquals(initialAuto[0]!.model.enabledFlags.has('strip-billing-attribution'), true);
+
+  // Enabling clientProfile must immediately update cached auto models' flags.
+  const enableProfile = await requestApp(`/api/upstreams/${created.id}`, {
+    ...authed(adminSession, {
+      config: {
+        ...customConfig,
+        clientProfile: 'claude-code',
+        modelsFetch: { enabled: true, authStyle: 'bearer' },
+      },
+    }),
+    method: 'PATCH',
+  });
+  assertEquals(enableProfile.status, 200);
+  const afterProfile = await repo.upstreamModels.listByUpstream(created.id, { source: 'auto' });
+  assertEquals(afterProfile[0]!.model.enabledFlags.has('strip-billing-attribution'), false);
+  assertEquals(afterProfile[0]!.model.enabledFlags.has('rewrite-disallowed-mid-conv-system-to-user'), true);
+
+  // Saving an unrelated flag override must preserve the profile's default flags.
+  const updateFlag = await requestApp(`/api/upstreams/${created.id}`, {
+    ...authed(adminSession, { flag_overrides: { 'vendor-kimi': true } }),
+    method: 'PATCH',
+  });
+  assertEquals(updateFlag.status, 200);
+  const afterFlag = await repo.upstreamModels.listByUpstream(created.id, { source: 'auto' });
+  assertEquals(afterFlag[0]!.model.enabledFlags.has('strip-billing-attribution'), false);
+  assertEquals(afterFlag[0]!.model.enabledFlags.has('rewrite-disallowed-mid-conv-system-to-user'), true);
+  assertEquals(afterFlag[0]!.model.enabledFlags.has('vendor-kimi'), true);
+});
