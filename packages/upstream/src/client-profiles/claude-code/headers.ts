@@ -1,9 +1,31 @@
+import type { HttpHeaderLines } from '../../options.ts';
+import type { InboundHeaderMatcher } from '../../upstream.ts';
+
+// https://github.com/decolua/9router/issues/4739
+export const CLAUDE_CODE_BILLING_BETA = 'claude-code-20250219';
+
+// Inbound headers admitted for genuine Claude Code passthrough.
+// https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go#L421-L444
+export const CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST: readonly InboundHeaderMatcher[] = [
+  'accept',
+  /^x-stainless-(?:retry-count|timeout|lang|package-version|os|arch|runtime|runtime-version|helper-method)$/,
+  'anthropic-dangerous-direct-browser-access',
+  'anthropic-version',
+  'x-app',
+  'accept-language',
+  'sec-fetch-mode',
+  'user-agent',
+  'content-type',
+  'accept-encoding',
+  'x-claude-code-session-id',
+  'x-client-request-id',
+];
+
 // Pinned mimicry header surface for the Anthropic /v1/messages?beta=true call
-// on a Claude Code subscription OAuth bearer. Claude Code v2.1.280's CLI and
-// embedded SDK versions are verified from its
-// official Linux x64 package. The curated beta surface below remains grounded
-// in the last captured live request; bump each value only with evidence for
-// that surface.
+// on a Claude Code client profile. Claude Code v2.1.280's CLI and embedded SDK
+// versions are verified from its official Linux x64 package. The curated beta
+// surface below remains grounded in the last captured live request; bump each
+// value only with evidence for that surface.
 //
 // Anthropic's "third-party" detector keys on the full surface (UA, X-App,
 // X-Stainless-*, anthropic-beta, anthropic-version,
@@ -31,10 +53,9 @@ const STAINLESS_PACKAGE_VERSION = '0.112.1';
 // would emit different values, so re-capture on any platform bump.
 //
 // `X-Stainless-Helper-Method: stream` is always set: every /v1/messages
-// call we make to Anthropic is a streaming call (see `wireBody.stream =
-// true` in fetch.ts), so this matches real CC's wire output captured in
-// `@anthropic-ai/claude-code@2.1.10` cli.js and sub2api's pinned set
-// (gateway_service.go:7427-7429 / allowedHeaders list at :432).
+// call we make is a streaming call, so this matches real CC's wire output
+// captured in `@anthropic-ai/claude-code@2.1.10` cli.js and sub2api's pinned
+// set (gateway_service.go:7427-7429 / allowedHeaders list at :432).
 const STAINLESS_BASE = {
   'X-Stainless-Lang': 'js',
   'X-Stainless-Package-Version': STAINLESS_PACKAGE_VERSION,
@@ -110,3 +131,42 @@ export const CLAUDE_CODE_HEADERS_HAIKU: Record<string, string> = {
 
 export const pickClaudeCodeHeaders = (modelId: string): Record<string, string> =>
   modelId.includes('haiku') ? CLAUDE_CODE_HEADERS_HAIKU : CLAUDE_CODE_HEADERS_SONNET_OPUS;
+
+export interface ClaudeCodeReshapedHeadersOptions {
+  readonly anthropicBeta?: readonly string[];
+  readonly stripBillingAttribution?: boolean;
+  readonly stripHelperMethod?: boolean;
+}
+
+// Builds the wire header list for a reshaped Claude Code request: starts from
+// the pinned CC mimicry headers, merges any extra caller-requested
+// `anthropic-beta` opt-ins without duplicates, omits `claude-code-20250219`
+// when `stripBillingAttribution` is active, and optionally drops
+// `X-Stainless-Helper-Method` for non-streaming calls such as `count_tokens`.
+export const buildClaudeCodeReshapedHeaders = (
+  modelId: string,
+  options: ClaudeCodeReshapedHeadersOptions = {},
+): HttpHeaderLines => {
+  const { anthropicBeta = [], stripBillingAttribution = false, stripHelperMethod = false } = options;
+  const lines: [string, string][] = [];
+  for (const [name, value] of Object.entries(pickClaudeCodeHeaders(modelId))) {
+    const lower = name.toLowerCase();
+    if (stripHelperMethod && lower === 'x-stainless-helper-method') continue;
+    if (lower === 'anthropic-beta') {
+      const seen = new Set<string>();
+      const merged: string[] = [];
+      for (const token of [...value.split(','), ...anthropicBeta]) {
+        const trimmed = token.trim();
+        if (trimmed.length === 0) continue;
+        if (stripBillingAttribution && trimmed === CLAUDE_CODE_BILLING_BETA) continue;
+        if (seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        merged.push(trimmed);
+      }
+      if (merged.length > 0) lines.push([name, merged.join(',')]);
+      continue;
+    }
+    lines.push([name, value]);
+  }
+  return lines;
+};

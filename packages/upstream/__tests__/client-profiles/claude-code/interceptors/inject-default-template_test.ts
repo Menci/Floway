@@ -1,8 +1,8 @@
 import { test } from 'vitest';
 
-import { injectDefaultTemplate } from '../../../src/interceptors/anthropic-messages/inject-default-template.ts';
-import { DEFAULT_TEMPLATE_BLOCK, IDENTITY_BLOCK } from '../../../src/interceptors/anthropic-messages/system-blocks.ts';
-import type { AnthropicMessagesBoundaryCtx } from '../../../src/interceptors/anthropic-messages/types.ts';
+import { injectDefaultTemplate } from '../../../../src/client-profiles/claude-code/interceptors/inject-default-template.ts';
+import { DEFAULT_TEMPLATE_BLOCK, IDENTITY_BLOCK } from '../../../../src/client-profiles/claude-code/interceptors/system-blocks.ts';
+import type { AnthropicMessagesBoundaryCtx } from '../../../../src/client-profiles/claude-code/interceptors/types.ts';
 import type { AnthropicMessagesClientTool, AnthropicMessagesPayload, AnthropicMessagesStreamEventEx, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals, stubUpstreamModel } from '@floway-dev/test-utils';
 import type { UpstreamStreamResult } from '@floway-dev/upstream';

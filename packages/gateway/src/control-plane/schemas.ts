@@ -22,7 +22,7 @@ import { normalizeDisabledPublicModelIds } from '../repo/disabled-public-models.
 import { CUSTOM_API_KEY_MAX_LENGTH, KEY_SOURCES } from '../shared/api-key-tokens.ts';
 import { RETENTION_MAX_SECONDS, SECONDS_PER_DAY } from '../shared/retention.ts';
 import { isTelemetryBucketGranularity, kindForEndpoints, MODEL_KINDS, parseNonNegativeDecimalString, QUOTA_DISPLAYS, RERANK_PROTOCOLS, SUPPORTED_LANGUAGES, tokenUsageUnattributedUserId, type TelemetryBucketGranularity } from '@floway-dev/protocols/common';
-import { type FlagOverrides, MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, parseFlagOverridesWire, UPSTREAM_HUE_DEGREES } from '@floway-dev/upstream';
+import { CLIENT_PROFILES, type FlagOverrides, MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, parseFlagOverridesWire, UPSTREAM_HUE_DEGREES } from '@floway-dev/upstream';
 
 // --- shared atoms ---
 
@@ -189,9 +189,10 @@ const customConfigSchema = z.object({
   endpoints: modelEndpointsSchema,
   // Empty means anonymous upstream access.
   apiKey: z.string(),
-  // PATCH passes `null` to explicitly clear pathOverrides; nullable() keeps
-  // that escape hatch.
+  // PATCH passes `null` to explicitly clear pathOverrides or clientProfile;
+  // nullable() keeps that escape hatch.
   pathOverrides: z.record(z.string(), z.string()).nullable().exactOptional(),
+  clientProfile: z.enum(CLIENT_PROFILES).nullable().exactOptional(),
   ingressHeadersRules: z.array(z.object({
     key: z.string(),
     value: z.string().nullable(),

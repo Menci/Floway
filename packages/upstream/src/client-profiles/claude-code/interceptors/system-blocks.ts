@@ -3,8 +3,8 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
 
-// Three-block `system` array we send to Anthropic on the re-mimicry path,
-// plus the per-request fingerprint helper that feeds the billing block.
+// Three-block `system` array we send on the re-mimicry path, plus the
+// per-request fingerprint helper that feeds the billing block.
 //
 // `IDENTITY_BLOCK` is the byte-exact identity banner real CC sends as
 // `system[1]`; `DEFAULT_TEMPLATE_BLOCK` carries the cache-anchored

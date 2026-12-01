@@ -2,7 +2,7 @@ import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-m
 
 // Decide whether an inbound /v1/messages request is already shaped like a
 // real Claude Code session and can pass through unmodified, or whether it
-// must be re-mimicked into canonical CC shape before reaching Anthropic.
+// must be re-mimicked into canonical CC shape before reaching the upstream.
 //
 // Predicate strength is the benchmark — the implementation mirrors
 // sub2api's `backend/internal/service/claude_code_validator.go`:

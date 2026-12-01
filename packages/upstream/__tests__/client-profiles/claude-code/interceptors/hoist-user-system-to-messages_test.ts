@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
-import { hoistUserSystemToMessages } from '../../../src/interceptors/anthropic-messages/hoist-user-system-to-messages.ts';
-import type { AnthropicMessagesBoundaryCtx } from '../../../src/interceptors/anthropic-messages/types.ts';
+import { hoistUserSystemToMessages } from '../../../../src/client-profiles/claude-code/interceptors/hoist-user-system-to-messages.ts';
+import type { AnthropicMessagesBoundaryCtx } from '../../../../src/client-profiles/claude-code/interceptors/types.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals, stubUpstreamModel } from '@floway-dev/test-utils';
 import type { UpstreamStreamResult } from '@floway-dev/upstream';

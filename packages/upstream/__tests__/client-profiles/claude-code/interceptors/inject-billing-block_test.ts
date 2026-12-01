@@ -1,8 +1,8 @@
 import { test } from 'vitest';
 
-import { CLAUDE_CLI_VERSION } from '../../../src/headers.ts';
-import { injectBillingBlock } from '../../../src/interceptors/anthropic-messages/inject-billing-block.ts';
-import type { AnthropicMessagesBoundaryCtx } from '../../../src/interceptors/anthropic-messages/types.ts';
+import { CLAUDE_CLI_VERSION } from '../../../../src/client-profiles/claude-code/headers.ts';
+import { injectBillingBlock } from '../../../../src/client-profiles/claude-code/interceptors/inject-billing-block.ts';
+import type { AnthropicMessagesBoundaryCtx } from '../../../../src/client-profiles/claude-code/interceptors/types.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals, stubUpstreamModel } from '@floway-dev/test-utils';
 import type { UpstreamStreamResult } from '@floway-dev/upstream';

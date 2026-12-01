@@ -1,10 +1,10 @@
 import { parse, validate, version } from 'uuid';
 import { test } from 'vitest';
 
-import { parseMetadataUserID } from '../../../src/detection.ts';
-import { hoistUserSystemToMessages } from '../../../src/interceptors/anthropic-messages/hoist-user-system-to-messages.ts';
-import { synthesizeMetadataUserId } from '../../../src/interceptors/anthropic-messages/synthesize-metadata-user-id.ts';
-import type { AnthropicMessagesBoundaryCtx } from '../../../src/interceptors/anthropic-messages/types.ts';
+import { parseMetadataUserID } from '../../../../src/client-profiles/claude-code/detection.ts';
+import { hoistUserSystemToMessages } from '../../../../src/client-profiles/claude-code/interceptors/hoist-user-system-to-messages.ts';
+import { synthesizeMetadataUserId } from '../../../../src/client-profiles/claude-code/interceptors/synthesize-metadata-user-id.ts';
+import type { AnthropicMessagesBoundaryCtx } from '../../../../src/client-profiles/claude-code/interceptors/types.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals, stubUpstreamModel } from '@floway-dev/test-utils';
 import type { UpstreamStreamResult } from '@floway-dev/upstream';

@@ -22,7 +22,7 @@ import { Checkbox, Dropdown, Input, Switch } from '../ui/fluent-form-controls';
 import { CHECKBOX_LIST_CLASS, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS } from '../ui/layout';
 import { MultiselectCombobox, valuesAsOptions } from '../ui/multiselect-combobox';
 import { SectionHeader } from '../ui/section-header';
-import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream/browser';
+import type { FlagDefaults, UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream/browser';
 
 const {
   Button,
@@ -36,6 +36,7 @@ const {
 const reasoningPresets = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 export function ModelDetail({
+  flagDefaults,
   onChange,
   onDelete,
   onSourceChange,
@@ -47,6 +48,7 @@ export function ModelDetail({
   section,
   upstreamFlags,
 }: {
+  flagDefaults?: FlagDefaults;
   onChange: (value: UpstreamModelConfig) => void;
   onDelete: () => void;
   onSourceChange: (source: 'auto' | 'manual') => void;
@@ -130,7 +132,7 @@ export function ModelDetail({
       } />
 
       {section === 'flags' ? <FeatureFlagsEditor
-        defaults={record.flag_defaults}
+        defaults={flagDefaults ?? record.flag_defaults}
         inherited={upstreamFlags}
         readOnly={fieldsReadOnly}
         value={row.config.flagOverrides ?? {}}

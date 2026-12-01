@@ -21,8 +21,8 @@
 
 import { customIngressHeaderNameIssue, isCustomIngressHeaderValue } from './ingress-header-rules.ts';
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
-import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
-import { endpointsField, modelsField, validateUpstreamPath } from '@floway-dev/upstream';
+import type { ClientProfile, UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
+import { CLIENT_PROFILES, endpointsField, isClientProfile, modelsField, validateUpstreamPath } from '@floway-dev/upstream';
 
 // Logical endpoints the admin may override. Sub-paths (the messages
 // count-tokens endpoint, the responses compact endpoint) and the catalog
@@ -86,6 +86,7 @@ export interface CustomUpstreamConfig {
   baseUrl: string;
   endpoints: ModelEndpoints;
   pathOverrides?: Partial<Record<CustomPathOverrideKey, string>>;
+  clientProfile?: ClientProfile;
   ingressHeadersRules: CustomIngressHeaderRule[];
   modelsFetch: CustomModelsFetch;
 }
@@ -205,6 +206,13 @@ const modelsFetchField = (value: unknown): CustomModelsFetch => {
   return { enabled: value.enabled, authStyle, endpoint: validPath.value };
 };
 
+const clientProfileField = (value: unknown): ClientProfile => {
+  if (typeof value !== 'string' || !isClientProfile(value)) {
+    throw new Error(`Malformed custom upstream config: clientProfile must be one of ${CLIENT_PROFILES.join(', ')}`);
+  }
+  return value;
+};
+
 export const validateCustomManualModels = (value: unknown): UpstreamModelConfig[] =>
   modelsField(value ?? [], 'custom');
 
@@ -218,6 +226,7 @@ export const assertCustomUpstreamRecord = (record: UpstreamRecord): CustomUpstre
     baseUrl: baseUrlField(raw.baseUrl),
     endpoints: endpointsField(raw.endpoints, 'custom upstream config: endpoints', { allowEmpty: true }),
     ...(raw.pathOverrides !== undefined ? { pathOverrides: pathOverridesField(raw.pathOverrides) } : {}),
+    ...(raw.clientProfile !== undefined && raw.clientProfile !== null ? { clientProfile: clientProfileField(raw.clientProfile) } : {}),
     ingressHeadersRules: ingressHeadersRulesField(raw.ingressHeadersRules),
     modelsFetch: modelsFetchField(raw.modelsFetch),
   };

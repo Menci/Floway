@@ -1,6 +1,6 @@
 import { buildBillingBlock, computeCcVersionFingerprint } from './system-blocks.ts';
 import type { AnthropicMessagesBoundaryCtx } from './types.ts';
-import { CLAUDE_CLI_VERSION } from '../../headers.ts';
+import { CLAUDE_CLI_VERSION } from '../headers.ts';
 
 // Drops the per-request `cc_version=${VERSION}.${FP}` billing block at the
 // head of `system`. This must run BEFORE inject-identity-block /
@@ -21,6 +21,10 @@ export const injectBillingBlock = async <TResult>(
   _env: object,
   run: () => Promise<TResult>,
 ): Promise<TResult> => {
+  if (ctx.model.enabledFlags.has('strip-billing-attribution')) {
+    ctx.payload = { ...ctx.payload, system: [] };
+    return await run();
+  }
   const fingerprint = computeCcVersionFingerprint(CLAUDE_CLI_VERSION, ctx.payload);
   const block = buildBillingBlock(CLAUDE_CLI_VERSION, fingerprint);
   ctx.payload = { ...ctx.payload, system: [block] };

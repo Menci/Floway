@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": { "import": "./src/index.ts", "types": "./src/index.ts" },
+    "./client-profiles": { "import": "./src/client-profiles/index.ts", "types": "./src/client-profiles/index.ts" },
     "./flags": { "import": "./src/flags.ts", "types": "./src/flags.ts" },
     "./join": { "import": "./src/join.ts", "types": "./src/join.ts" },
     "./model": { "import": "./src/model.ts", "types": "./src/model.ts" },
@@ -18,9 +19,11 @@
   "dependencies": {
     "@discoveryjs/json-ext": "1.1.0",
     "@floway-dev/http": "workspace:*",
+    "@floway-dev/interceptor": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@noble/hashes": "^2.2.0",
-    "klona": "2.0.6"
+    "klona": "2.0.6",
+    "uuid": "^14.0.1"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*"
