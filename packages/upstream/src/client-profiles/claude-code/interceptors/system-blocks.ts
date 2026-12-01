@@ -170,31 +170,110 @@ export const computeCcVersionFingerprint = (version: string, body: AnthropicMess
 // at line 4581.
 export const ANTHROPIC_CACHE_BREAKPOINT_CAP = 4;
 
-// Counts `cache_control` markers already placed across tools, the `system`
-// array (when in block form), and each message's content blocks.
-export const countCacheBreakpoints = (payload: AnthropicMessagesPayload): number => {
-  let count = 0;
+type BreakpointSlot =
+  | { readonly kind: 'tool'; readonly index: number }
+  | { readonly kind: 'system'; readonly index: number }
+  | { readonly kind: 'message'; readonly messageIndex: number; readonly blockIndex: number };
+
+const stripCacheControl = <T extends object>(item: T): T => {
+  if (!('cache_control' in item)) return item;
+  const { cache_control: _dropped, ...rest } = item as T & { cache_control?: unknown };
+  return rest as T;
+};
+
+// Enforces Anthropic's 4-breakpoint cap while keeping our injected Claude Code
+// `system` breakpoints (`protectedSystemIndices`) intact. When caller-supplied
+// breakpoints exceed the remaining budget (`cap - protectedCount`), strips the
+// earliest caller breakpoints in Anthropic's prefix order (`tools` -> other
+// `system` -> `messages`) so the caller's LAST breakpoints are preserved.
+export const trimCallerCacheBreakpoints = (
+  payload: AnthropicMessagesPayload,
+  protectedSystemIndices: ReadonlySet<number>,
+): AnthropicMessagesPayload => {
+  let protectedCount = 0;
+  const callerSlots: BreakpointSlot[] = [];
 
   if (payload.tools) {
-    for (const tool of payload.tools) {
-      if ('cache_control' in tool && tool.cache_control) count++;
+    for (let i = 0; i < payload.tools.length; i++) {
+      const tool = payload.tools[i]!;
+      if ('cache_control' in tool && tool.cache_control) {
+        callerSlots.push({ kind: 'tool', index: i });
+      }
     }
   }
 
   if (Array.isArray(payload.system)) {
-    for (const block of payload.system) {
-      if (block.cache_control) count++;
+    for (let i = 0; i < payload.system.length; i++) {
+      const block = payload.system[i]!;
+      if (!block.cache_control) continue;
+      if (protectedSystemIndices.has(i)) {
+        protectedCount++;
+      } else {
+        callerSlots.push({ kind: 'system', index: i });
+      }
     }
   }
 
-  for (const message of payload.messages) {
+  for (let m = 0; m < payload.messages.length; m++) {
+    const message = payload.messages[m]!;
     if (typeof message.content === 'string') continue;
-    for (const block of message.content) {
-      if ('cache_control' in block && block.cache_control) count++;
+    for (let b = 0; b < message.content.length; b++) {
+      const block = message.content[b]!;
+      if ('cache_control' in block && block.cache_control) {
+        callerSlots.push({ kind: 'message', messageIndex: m, blockIndex: b });
+      }
     }
   }
 
-  return count;
+  const callerBudget = Math.max(0, ANTHROPIC_CACHE_BREAKPOINT_CAP - protectedCount);
+  const dropCount = callerSlots.length - callerBudget;
+  if (dropCount <= 0) return payload;
+
+  const toDrop = callerSlots.slice(0, dropCount);
+  const dropTools = new Set<number>();
+  const dropSystem = new Set<number>();
+  const dropMessageBlocks = new Map<number, Set<number>>();
+
+  for (const slot of toDrop) {
+    if (slot.kind === 'tool') {
+      dropTools.add(slot.index);
+    } else if (slot.kind === 'system') {
+      dropSystem.add(slot.index);
+    } else {
+      let blocks = dropMessageBlocks.get(slot.messageIndex);
+      if (!blocks) {
+        blocks = new Set<number>();
+        dropMessageBlocks.set(slot.messageIndex, blocks);
+      }
+      blocks.add(slot.blockIndex);
+    }
+  }
+
+  const tools = dropTools.size > 0 && payload.tools
+    ? payload.tools.map((tool, i) => (dropTools.has(i) ? stripCacheControl(tool) : tool))
+    : payload.tools;
+
+  const system = dropSystem.size > 0 && Array.isArray(payload.system)
+    ? payload.system.map((block, i) => (dropSystem.has(i) ? stripCacheControl(block) : block))
+    : payload.system;
+
+  const messages = dropMessageBlocks.size > 0
+    ? payload.messages.map((message, m) => {
+        const blocksToDrop = dropMessageBlocks.get(m);
+        if (!blocksToDrop || typeof message.content === 'string') return message;
+        return {
+          ...message,
+          content: message.content.map((block, b) => (blocksToDrop.has(b) ? stripCacheControl(block) : block)),
+        };
+      })
+    : payload.messages;
+
+  return {
+    ...payload,
+    ...(tools !== undefined ? { tools } : {}),
+    ...(system !== undefined ? { system } : {}),
+    messages,
+  };
 };
 
 // Billing-attribution block we drop at `system[0]` on the re-mimicry path.
