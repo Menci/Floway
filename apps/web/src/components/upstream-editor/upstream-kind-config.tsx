@@ -187,7 +187,7 @@ function CustomConfig({ readOnly }: { readOnly: boolean }) {
                 value={label}
                 onOptionSelect={(_, data) => {
                   if (readOnly || !data.optionValue) return;
-                  field.onChange(data.optionValue === 'none' ? undefined : data.optionValue as ClientProfile);
+                  field.onChange(data.optionValue === 'none' ? null : data.optionValue as ClientProfile);
                 }}
               >
                 <Option value="none">{t('upstreams.editor.clientProfile.options.none')}</Option>

@@ -9,6 +9,7 @@ import type {
 } from '../../api/types';
 import {
   CLIENT_PROFILE_DEFAULT_FLAGS,
+  type ClientProfile,
   type FlagDefaults,
   type UpstreamKind,
   type UpstreamModelConfig,
@@ -202,7 +203,7 @@ export const effectiveFlagDefaults = (
 ): FlagDefaults => {
   if (record.kind !== 'custom') return record.flag_defaults;
   const profile = (config as Extract<UpstreamRecord, { kind: 'custom' }>['config']).clientProfile;
-  if (!profile) return record.flag_defaults;
+  if (!profile || !(profile in CLIENT_PROFILE_DEFAULT_FLAGS)) return record.flag_defaults;
   return { ...record.flag_defaults, ...CLIENT_PROFILE_DEFAULT_FLAGS[profile] };
 };
 
@@ -212,7 +213,11 @@ export const valuesFromRecord = (record: UpstreamRecord): UpstreamEditorValues =
   // The input masks it; nothing about the stored record is withheld.
   const config: UpstreamRecord['config'] = record.kind === 'custom'
     ? {
-        ...withRegisteredKey('clientProfile', withApiKeyField(record.config)),
+        ...withApiKeyField(record.config),
+        // Seed null rather than undefined: react-hook-form treats
+        // `field.onChange(undefined)` as falling back to `defaultValues`, which
+        // would snap a cleared profile back to the previously saved value.
+        clientProfile: (record.config.clientProfile ?? null) as unknown as ClientProfile,
         // The override fields register the whole map, so the edited value
         // carries every listed path whether or not the stored config does.
         // Seeding the blanks keeps the saved state and the edited state the
