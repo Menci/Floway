@@ -116,8 +116,10 @@ describe('createClaudeCodeUpstream — callAnthropicMessages routes through chai
     expect(Array.isArray(body.system)).toBe(true);
     expect(body.system).toHaveLength(3);
     expect(body.system[0].text).toMatch(/^x-anthropic-billing-header:/);
+    expect(body.system[0].cache_control).toBeUndefined();
     expect(body.system[1].text).toMatch(/^You are Claude Code/);
-    expect(body.system[2].cache_control).toEqual({ type: 'ephemeral', ttl: '5m' });
+    expect(body.system[1].cache_control).toEqual({ type: 'ephemeral' });
+    expect(body.system[2].cache_control).toEqual({ type: 'ephemeral' });
     expect(typeof body.metadata.user_id).toBe('string');
     expect(body.metadata.user_id.startsWith('{')).toBe(true);
     const parsedUserId = JSON.parse(body.metadata.user_id) as { session_id: string };

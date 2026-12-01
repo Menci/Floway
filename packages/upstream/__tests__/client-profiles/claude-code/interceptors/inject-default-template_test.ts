@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
 import { injectDefaultTemplate } from '../../../../src/client-profiles/claude-code/interceptors/inject-default-template.ts';
+import { injectIdentityBlock } from '../../../../src/client-profiles/claude-code/interceptors/inject-identity-block.ts';
 import { DEFAULT_TEMPLATE_BLOCK, IDENTITY_BLOCK, LEAN_TEMPLATE_BLOCK } from '../../../../src/client-profiles/claude-code/interceptors/system-blocks.ts';
 import type { AnthropicMessagesBoundaryCtx } from '../../../../src/client-profiles/claude-code/interceptors/types.ts';
 import type { AnthropicMessagesClientTool, AnthropicMessagesPayload, AnthropicMessagesStreamEventEx, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
@@ -16,7 +17,8 @@ const invocation = (payload: AnthropicMessagesPayload): AnthropicMessagesBoundar
   upstreamId: 'up_test',
 });
 
-const billingBlock: AnthropicMessagesTextBlockParam = { type: 'text', text: 'x-anthropic-billing-header: cc_version=2.1.280.abc;' };
+const billingBlock: AnthropicMessagesTextBlockParam = { type: 'text', text: 'x-anthropic-billing-header: cc_version=2.1.333.abc;' };
+const uncachedIdentityBlock: AnthropicMessagesTextBlockParam = { type: 'text', text: IDENTITY_BLOCK.text };
 
 test('preserves ephemeral cache_control when caller already holds 3 breakpoints (total 4 = cap)', async () => {
   const cachedTool: AnthropicMessagesClientTool = {
@@ -40,7 +42,7 @@ test('preserves ephemeral cache_control when caller already holds 3 breakpoints 
     model: 'claude-sonnet-4-5-20250929',
     max_tokens: 16,
     messages: [{ role: 'user', content: [cachedUserBlock, { type: 'text', text: 'hi' }] }],
-    system: [billingBlock, IDENTITY_BLOCK, cachedSystemBlock],
+    system: [billingBlock, uncachedIdentityBlock, cachedSystemBlock],
     tools: [cachedTool],
   });
 
@@ -49,7 +51,7 @@ test('preserves ephemeral cache_control when caller already holds 3 breakpoints 
   if (!Array.isArray(ctx.payload.system)) throw new Error('expected system to be an array');
   assertEquals(ctx.payload.system.length, 4);
   assertEquals(ctx.payload.system[3], DEFAULT_TEMPLATE_BLOCK);
-  assertEquals(ctx.payload.system[3]!.cache_control, { type: 'ephemeral', ttl: '5m' });
+  assertEquals(ctx.payload.system[3]!.cache_control, { type: 'ephemeral' });
 });
 
 test('demotes our cache_control when caller already holds 4 breakpoints (would be 5)', async () => {
@@ -80,7 +82,7 @@ test('demotes our cache_control when caller already holds 4 breakpoints (would b
     model: 'claude-sonnet-4-5-20250929',
     max_tokens: 16,
     messages: [{ role: 'user', content: [cachedUserBlockA, cachedUserBlockB, { type: 'text', text: 'hi' }] }],
-    system: [billingBlock, IDENTITY_BLOCK, cachedSystemBlock],
+    system: [billingBlock, uncachedIdentityBlock, cachedSystemBlock],
     tools: [cachedTool],
   });
 
@@ -93,23 +95,49 @@ test('demotes our cache_control when caller already holds 4 breakpoints (would b
   assertEquals(injected.cache_control, undefined);
 });
 
-test('injects Lean template with ephemeral cache_control for Claude 5.x lean models', async () => {
+test('injects cached identity + Lean template with ephemeral cache_control for Claude 5.x lean models', async () => {
   const ctx = invocation({
     model: 'claude-opus-5-5',
     max_tokens: 16,
     messages: [{ role: 'user', content: 'hi' }],
-    system: [billingBlock, IDENTITY_BLOCK],
+    system: [billingBlock],
   });
 
-  await injectDefaultTemplate(ctx, {}, okEvents);
+  await injectIdentityBlock(ctx, {}, () => injectDefaultTemplate(ctx, {}, okEvents));
 
   if (!Array.isArray(ctx.payload.system)) throw new Error('expected system to be an array');
   assertEquals(ctx.payload.system.length, 3);
+  assertEquals(ctx.payload.system[0]!.cache_control, undefined);
+  assertEquals(ctx.payload.system[1], IDENTITY_BLOCK);
+  assertEquals(ctx.payload.system[1]!.cache_control, { type: 'ephemeral' });
   assertEquals(ctx.payload.system[2], LEAN_TEMPLATE_BLOCK);
-  assertEquals(ctx.payload.system[2]!.cache_control, { type: 'ephemeral', ttl: '5m' });
+  assertEquals(ctx.payload.system[2]!.cache_control, { type: 'ephemeral' });
 });
 
-test('demotes Lean template cache_control when caller already holds 4 breakpoints', async () => {
+test('prioritizes template breakpoint over identity breakpoint when caller already holds 3 breakpoints', async () => {
+  const cachedBlock: AnthropicMessagesTextBlockParam = {
+    type: 'text',
+    text: 'cached',
+    cache_control: { type: 'ephemeral' },
+  };
+  const ctx = invocation({
+    model: 'claude-opus-5-5',
+    max_tokens: 16,
+    messages: [{ role: 'user', content: [cachedBlock, cachedBlock, cachedBlock] }],
+    system: [billingBlock],
+  });
+
+  await injectIdentityBlock(ctx, {}, () => injectDefaultTemplate(ctx, {}, okEvents));
+
+  if (!Array.isArray(ctx.payload.system)) throw new Error('expected system to be an array');
+  assertEquals(ctx.payload.system.length, 3);
+  assertEquals(ctx.payload.system[1]!.text, IDENTITY_BLOCK.text);
+  assertEquals(ctx.payload.system[1]!.cache_control, undefined);
+  assertEquals(ctx.payload.system[2], LEAN_TEMPLATE_BLOCK);
+  assertEquals(ctx.payload.system[2]!.cache_control, { type: 'ephemeral' });
+});
+
+test('demotes both identity and Lean template cache_control when caller already holds 4 breakpoints', async () => {
   const cachedBlock: AnthropicMessagesTextBlockParam = {
     type: 'text',
     text: 'cached',
@@ -119,13 +147,15 @@ test('demotes Lean template cache_control when caller already holds 4 breakpoint
     model: 'claude-fable-5-1',
     max_tokens: 16,
     messages: [{ role: 'user', content: [cachedBlock, cachedBlock, cachedBlock, cachedBlock] }],
-    system: [billingBlock, IDENTITY_BLOCK],
+    system: [billingBlock],
   });
 
-  await injectDefaultTemplate(ctx, {}, okEvents);
+  await injectIdentityBlock(ctx, {}, () => injectDefaultTemplate(ctx, {}, okEvents));
 
   if (!Array.isArray(ctx.payload.system)) throw new Error('expected system to be an array');
   assertEquals(ctx.payload.system.length, 3);
+  assertEquals(ctx.payload.system[1]!.text, IDENTITY_BLOCK.text);
+  assertEquals(ctx.payload.system[1]!.cache_control, undefined);
   assertEquals(ctx.payload.system[2]!.text, LEAN_TEMPLATE_BLOCK.text);
   assertEquals(ctx.payload.system[2]!.cache_control, undefined);
 });

@@ -113,10 +113,13 @@ test('custom upstream with clientProfile claude-code reshapes non-CC Messages re
   assertEquals(beta.split(',').includes('oauth-2025-04-20'), false);
 
   const sent = capture.body;
-  const system = sent.system as Array<{ type: string; text: string }>;
+  const system = sent.system as Array<{ type: string; text: string; cache_control?: unknown }>;
   assertEquals(system.length, 3);
   assertEquals(system[0]!.text.startsWith('x-anthropic-billing-header: cc_version='), true);
+  assertEquals(system[0]!.cache_control, undefined);
   assertEquals(system[1]!.text, IDENTITY_BLOCK.text);
+  assertEquals(system[1]!.cache_control, { type: 'ephemeral' });
+  assertEquals(system[2]!.cache_control, { type: 'ephemeral' });
   assertEquals(sent.max_tokens, 32768);
   const metadata = sent.metadata as { user_id?: string };
   assertExists(metadata.user_id);
