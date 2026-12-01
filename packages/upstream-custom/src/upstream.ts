@@ -138,6 +138,7 @@ const CLAUDE_CODE_BILLING_BETA = 'claude-code-20250219';
 const claudeCodeReshapedHeaders = (
   rawModelId: string,
   model: UpstreamModel,
+  anthropicBeta: readonly string[],
   opts: { readonly stripHelperMethod?: boolean } = {},
 ): HttpHeaderLines => {
   const stripBilling = model.enabledFlags.has('strip-billing-attribution');
@@ -145,9 +146,18 @@ const claudeCodeReshapedHeaders = (
   for (const [name, value] of Object.entries(pickClaudeCodeHeaders(rawModelId))) {
     const lower = name.toLowerCase();
     if (opts.stripHelperMethod && lower === 'x-stainless-helper-method') continue;
-    if (stripBilling && lower === 'anthropic-beta') {
-      const filtered = value.split(',').map(token => token.trim()).filter(token => token.length > 0 && token !== CLAUDE_CODE_BILLING_BETA);
-      if (filtered.length > 0) lines.push([name, filtered.join(',')]);
+    if (lower === 'anthropic-beta') {
+      const seen = new Set<string>();
+      const merged: string[] = [];
+      for (const token of [...value.split(','), ...anthropicBeta]) {
+        const trimmed = token.trim();
+        if (trimmed.length === 0) continue;
+        if (stripBilling && trimmed === CLAUDE_CODE_BILLING_BETA) continue;
+        if (seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        merged.push(trimmed);
+      }
+      if (merged.length > 0) lines.push([name, merged.join(',')]);
       continue;
     }
     lines.push([name, value]);
@@ -280,7 +290,7 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
             const rawModelId = rawModelIdOf(model);
             const baseHeaders = shaped
               ? headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta)
-              : claudeCodeReshapedHeaders(rawModelId, model);
+              : claudeCodeReshapedHeaders(rawModelId, model, opts.anthropicBeta);
             const headers = applyIngressHeaderRules(baseHeaders, opts.headers);
             return callStreaming(customFetchAnthropicMessages, model, wireBody, signal, headers, parseAnthropicMessagesStream, opts);
           },
@@ -297,7 +307,7 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
         });
         const baseHeaders = shaped
           ? headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta)
-          : claudeCodeReshapedHeaders(rawModelId, model, { stripHelperMethod: true });
+          : claudeCodeReshapedHeaders(rawModelId, model, opts.anthropicBeta, { stripHelperMethod: true });
         const headers = applyIngressHeaderRules(baseHeaders, opts.headers);
         return call(customFetchAnthropicMessagesCountTokens, model, body, signal, headers, opts);
       }

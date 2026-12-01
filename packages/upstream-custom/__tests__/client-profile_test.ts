@@ -250,3 +250,26 @@ test('custom upstream honors strip-billing-attribution override on reshaped requ
   assertEquals(system[0]!.text, "You are Claude Code, Anthropic's official CLI for Claude.");
   assertEquals((capture.header('anthropic-beta') ?? '').includes('claude-code-20250219'), false);
 });
+
+test('custom upstream merges caller anthropicBeta tokens on reshaped requests', async () => {
+  const upstream = createCustomUpstream(makeRecord({ clientProfile: 'claude-code' }));
+  const capture = captureFetch();
+
+  const result = await upstream.instance.callAnthropicMessages(
+    claudeModel,
+    { max_tokens: 1024, messages: [{ role: 'user', content: 'hello' }] },
+    undefined,
+    {
+      headers: new Headers(),
+      anthropicBeta: ['context-1m-2025-08-07', 'claude-code-20250219'],
+      fetcher: capture.fetcher,
+      wrapUpstreamCall: fn => fn(),
+      waitUntil: () => {},
+    },
+  );
+  assertEquals(result.ok, true);
+  const betas = (capture.header('anthropic-beta') ?? '').split(',');
+  assertEquals(betas.includes('claude-code-20250219'), true);
+  assertEquals(betas.includes('context-1m-2025-08-07'), true);
+  assertEquals(betas.filter(b => b === 'claude-code-20250219').length, 1);
+});
