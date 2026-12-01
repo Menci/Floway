@@ -50,10 +50,10 @@ const azureRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord =>
 };
 
 test('createAzureUpstream projects configured models into upstream models', async () => {
-  const instance = createAzureUpstream(azureRecord({ flagOverrides: { 'vendor-kimi': true } }));
+  const instance = createAzureUpstream(azureRecord({ flagOverrides: { 'vendor-qwen': true } }));
   const models = await instance.instance.getModels(directFetcher, defaultAzureModels);
 
-  assertEquals(models[0]?.enabledFlags.has('vendor-kimi'), true);
+  assertEquals(models[0]?.enabledFlags.has('vendor-qwen'), true);
   assertEquals(
     models.map(model => ({ id: model.id, displayName: model.display_name, endpoints: model.endpoints, upstreamData: model.upstreamData })),
     [

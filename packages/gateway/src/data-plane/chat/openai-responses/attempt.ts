@@ -5,7 +5,7 @@ import { openaiResponsesInterceptors } from './interceptors/index.ts';
 import type { OpenAIResponsesAttemptResult, OpenAIResponsesInvocation } from './interceptors/types.ts';
 import { normalizeAssistantInputText } from './items/normalize-assistant-content.ts';
 import { syntheticEventsFromCompaction } from './items/output.ts';
-import { billableUsageFromOpenAIResponsesEvent, billableUsageFromOpenAIResponsesResult } from './usage.ts';
+import { billableUsageFromOpenAIResponsesResult } from './usage.ts';
 import { telemetryModelIdentity, upstreamPerformanceContext } from '../../shared/telemetry/attribution.ts';
 import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
 import { buildUpstreamCallOptions } from '../../shared/upstream-call-options.ts';
@@ -197,13 +197,7 @@ const upstreamOpenAIResponsesResultToExecuteResult = async (
   ctx: ChatGatewayCtx,
 ): Promise<ExecuteResult<ProtocolFrame<OpenAIResponsesStreamEventEx>>> => {
   if (upstreamResult.action === 'generate') {
-    return await upstreamStreamResultToExecuteResult(
-      upstreamResult,
-      candidate,
-      targetApi,
-      ctx,
-      billableUsageFromOpenAIResponsesEvent,
-    );
+    return await upstreamStreamResultToExecuteResult(upstreamResult, candidate, targetApi, ctx);
   }
   const context = upstreamPerformanceContext(ctx, candidate, 'chat');
   if (!upstreamResult.ok) {

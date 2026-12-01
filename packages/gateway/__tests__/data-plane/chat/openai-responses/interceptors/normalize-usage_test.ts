@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { withExclusiveCachedTokensNormalized } from '../../../../../src/data-plane/chat/openai-responses/interceptors/normalize-exclusive-cached-tokens.ts';
+import { withUsageNormalized } from '../../../../../src/data-plane/chat/openai-responses/interceptors/normalize-usage.ts';
 import type { OpenAIResponsesInvocation } from '../../../../../src/data-plane/chat/openai-responses/interceptors/types.ts';
 import { mockChatGatewayCtx } from '../../../../test-utils/gateway-ctx.ts';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
@@ -45,11 +45,11 @@ const completedEvent = (usage: NonNullable<OpenAIResponsesResultEx['usage']>): O
   },
 });
 
-const run = async (ctx: OpenAIResponsesInvocation, usage: NonNullable<OpenAIResponsesResultEx['usage']>): Promise<OpenAIResponsesResultEx> => {
-  const result: ExecuteResult<ProtocolFrame<OpenAIResponsesStreamEventEx>> = await withExclusiveCachedTokensNormalized(ctx, stubCtx, () =>
+const run = async (ctx: OpenAIResponsesInvocation, usage: Record<string, unknown>): Promise<OpenAIResponsesResultEx> => {
+  const result: ExecuteResult<ProtocolFrame<OpenAIResponsesStreamEventEx>> = await withUsageNormalized(ctx, stubCtx, () =>
     Promise.resolve(eventResult(
       (async function* () {
-        yield eventFrame(completedEvent(usage));
+        yield eventFrame(completedEvent(usage as unknown as NonNullable<OpenAIResponsesResultEx['usage']>));
       })(),
       testTelemetryModelIdentity,
     )));
@@ -63,17 +63,29 @@ const run = async (ctx: OpenAIResponsesInvocation, usage: NonNullable<OpenAIResp
   return frame.event.response;
 };
 
-const exclusiveUsageWithoutTotal = (): NonNullable<OpenAIResponsesResultEx['usage']> => {
+const exclusiveUsageWithoutTotal = (): Record<string, unknown> => {
   const { total_tokens: _withheld, ...rest } = exclusiveUsage();
-  return rest as NonNullable<OpenAIResponsesResultEx['usage']>;
+  return rest;
 };
+
+test('canonicalizes input_tokens_details.cache_creation_input_tokens into cache_write_tokens', async () => {
+  const response = await run(invocation(new Set()), {
+    input_tokens: 100,
+    output_tokens: 10,
+    total_tokens: 110,
+    input_tokens_details: { cached_tokens: 20, cache_creation_input_tokens: 30 },
+  });
+  const details = response.usage?.input_tokens_details as unknown as Record<string, unknown>;
+  assertEquals(details, { cached_tokens: 20, cache_write_tokens: 30 });
+  assertEquals('cache_creation_input_tokens' in details, false);
+});
 
 test('folds cache writes back as well', async () => {
   const response = await run(invocation(), {
     input_tokens: 100,
     output_tokens: 10,
     input_tokens_details: { cached_tokens: 120, cache_write_tokens: 80 },
-  } as unknown as NonNullable<OpenAIResponsesResultEx['usage']>);
+  });
   assertEquals(response.usage?.input_tokens, 300);
 });
 

@@ -1,6 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { billableUsageFromOpenAIResponsesEvent } from '../../../../src/data-plane/chat/openai-responses/usage.ts';
 import { upstreamStreamResultToExecuteResult } from '../../../../src/data-plane/chat/shared/upstream-stream-result.ts';
 import { recordPerformance } from '../../../../src/data-plane/shared/telemetry/performance.ts';
 import { initRepo } from '../../../../src/repo/index.ts';
@@ -8,7 +7,6 @@ import { InMemoryRepo } from '../../../repo/memory.ts';
 import { mockGatewayCtx } from '../../../test-utils/gateway-ctx.ts';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import { parseOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
-import { type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import { mockPerfTelemetryContext, stubModelCandidate } from '@floway-dev/test-utils';
 import type { UpstreamStreamResult } from '@floway-dev/upstream';
 
@@ -34,7 +32,7 @@ test('measures output when it becomes observable through the provider result', a
     yield done;
   })();
   const ctx = mockGatewayCtx();
-  const result = await upstreamStreamResultToExecuteResult(okStreamResult(events), stubModelCandidate(), 'openaiResponses', ctx, () => null);
+  const result = await upstreamStreamResultToExecuteResult(okStreamResult(events), stubModelCandidate(), 'openaiResponses', ctx);
   if (result.type !== 'events') throw new Error('Expected events');
   const iterator = result.events[Symbol.asyncIterator]();
   expect((await iterator.next()).value).toEqual(opener);
@@ -61,7 +59,7 @@ test.each([true, false])('preserves parser consumption timing under downstream b
   const role = encode({ role: 'assistant' });
   const text = encode({ content: 'hello' });
   const ctx = mockGatewayCtx();
-  const result = await upstreamStreamResultToExecuteResult(okStreamResult(parseOpenAIChatCompletionsStream(body)), stubModelCandidate(), 'openaiChatCompletions', ctx, () => null);
+  const result = await upstreamStreamResultToExecuteResult(okStreamResult(parseOpenAIChatCompletionsStream(body)), stubModelCandidate(), 'openaiChatCompletions', ctx);
   if (result.type !== 'events') throw new Error('Expected events');
   const iterator = result.events[Symbol.asyncIterator]();
   if (!sameChunk) {
@@ -99,7 +97,7 @@ test('an abandoned stream still settles its metadata instead of hanging the call
   const ctx = { ...mockGatewayCtx(), abortSignal: abort.signal };
   const frames: ProtocolFrame<unknown>[] = [{ type: 'event', event: { type: 'response.created' } }];
 
-  const result = await upstreamStreamResultToExecuteResult(okStreamResult(iter(frames)), stubModelCandidate(), 'openaiResponses', ctx, () => null);
+  const result = await upstreamStreamResultToExecuteResult(okStreamResult(iter(frames)), stubModelCandidate(), 'openaiResponses', ctx);
   expect(result.type).toBe('events');
   if (result.type !== 'events') return;
 
@@ -140,18 +138,14 @@ test('includes streamed reasoning in the generation interval', async () => {
       yield { type: 'event', event };
     }
   })();
-  const result = await upstreamStreamResultToExecuteResult(
-    okStreamResult(events), stubModelCandidate(), 'openaiResponses', ctx,
-    event => billableUsageFromOpenAIResponsesEvent(event as OpenAIResponsesStreamEventEx),
-  );
+  const result = await upstreamStreamResultToExecuteResult(okStreamResult(events), stubModelCandidate(), 'openaiResponses', ctx);
   if (result.type !== 'events') throw new Error(`expected events result, got ${result.type}`);
   const stamps: (number | null)[] = [];
   for await (const _ of result.events) stamps.push(ctx.attempt.timing.firstOutputTokenAt);
   expect(new Set(stamps.filter(stamp => stamp !== null))).toEqual(new Set([3596]));
   expect(ctx.attempt.timing.firstOutputTokenAt).toBe(3596);
-  const metadata = await result.finalMetadata!;
-  expect(metadata.billableUsage?.output).toBe(202);
-  recordPerformance(ctx, mockPerfTelemetryContext(), false, metadata.billableUsage!.output, 5408);
+  await result.finalMetadata!;
+  recordPerformance(ctx, mockPerfTelemetryContext(), false, 202, 5408);
   await Promise.all(pending);
   expect(recordSample).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ttftMs: 3281, tpotUs: 9015, success: true }));
   expect(await repo.performance.listAll()).toEqual([expect.objectContaining({ ttftSamplesOk: 1, tpotSamples: 1, neutral: 0 })]);
@@ -175,7 +169,7 @@ test.each([true, false])('starts timing at a runtime result only when no earlier
       yield { type: 'event', event };
     }
   })();
-  const result = await upstreamStreamResultToExecuteResult(okStreamResult(events), stubModelCandidate(), 'openaiResponses', ctx, () => null);
+  const result = await upstreamStreamResultToExecuteResult(okStreamResult(events), stubModelCandidate(), 'openaiResponses', ctx);
   if (result.type !== 'events') throw new Error(`expected events result, got ${result.type}`);
   const stamps: (number | null)[] = [];
   const forwarded: ProtocolFrame<unknown>[] = [];

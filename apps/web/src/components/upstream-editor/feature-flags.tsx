@@ -14,7 +14,6 @@ const flagGroupOrder: readonly FlagGroupId[] = ['vendor', 'shims', 'apiCompatibi
 const flagGroupById = {
   'vendor-deepseek': 'vendor',
   'vendor-qwen': 'vendor',
-  'vendor-kimi': 'vendor',
   'vendor-mistral': 'vendor',
   'anthropic-messages-web-search-shim': 'shims',
   'openai-responses-web-search-shim': 'shims',

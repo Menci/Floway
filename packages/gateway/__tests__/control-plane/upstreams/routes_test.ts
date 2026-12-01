@@ -73,7 +73,7 @@ test('POST /api/upstreams creates custom upstreams and redacts bearer tokens', a
         { key: 'X-Route', value: 'configured' },
       ],
     },
-    flag_overrides: { 'vendor-kimi': true },
+    flag_overrides: { 'vendor-qwen': true },
   })));
 
   assertEquals(resp.status, 201);
@@ -87,7 +87,7 @@ test('POST /api/upstreams creates custom upstreams and redacts bearer tokens', a
     { key: 'x-empty', value: '' },
     { key: 'x-route', value: 'configured' },
   ]);
-  assertEquals(created.flag_overrides, { 'vendor-kimi': true });
+  assertEquals(created.flag_overrides, { 'vendor-qwen': true });
 
   const stored = await repo.upstreams.getById(created.id);
   assertEquals((stored?.config as Record<string, unknown>).apiKey, 'sk-test');

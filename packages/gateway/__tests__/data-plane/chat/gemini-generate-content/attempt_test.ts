@@ -4,10 +4,11 @@ import { geminiGenerateContentAttempt } from '../../../../src/data-plane/chat/ge
 import { initRepo } from '../../../../src/repo/index.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
 import { mockChatGatewayCtx } from '../../../test-utils/gateway-ctx.ts';
-import { parseJSONWithRawNumbers, type ModelEndpoints } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import { doneFrame, eventFrame, parseJSONWithRawNumbers, type ModelEndpoints } from '@floway-dev/protocols/common';
+import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { assertEquals, stubUpstream, stubUpstreamModel } from '@floway-dev/test-utils';
-import { decodeResponseBody, type AnthropicMessagesUpstreamCallOptions, type ModelCandidate, directFetcher, type UpstreamCallResult, type UpstreamCallOptions } from '@floway-dev/upstream';
+import { decodeResponseBody, type AnthropicMessagesUpstreamCallOptions, type ModelCandidate, directFetcher, type UpstreamCallResult, type UpstreamCallOptions, type UpstreamStreamResult } from '@floway-dev/upstream';
 
 const API_KEY_ID = 'key_gemini_attempt_test';
 
@@ -30,11 +31,13 @@ const makeCandidate = (overrides: {
   rules?: ModelCandidate['rules'];
   callAnthropicMessagesCountTokens?: (model: unknown, body: unknown, signal?: AbortSignal, opts?: AnthropicMessagesUpstreamCallOptions) => Promise<UpstreamCallResult>;
   callGeminiGenerateContentCountTokens?: (model: unknown, body: unknown, signal?: AbortSignal, opts?: UpstreamCallOptions) => Promise<UpstreamCallResult>;
+  callOpenAIChatCompletions?: (model: unknown, body: unknown, signal?: AbortSignal, opts?: UpstreamCallOptions) => Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>>;
 } = {}): ModelCandidate => {
   const upstream = overrides.upstream ?? 'up_test';
   const instance = stubUpstream({
     callAnthropicMessagesCountTokens: overrides.callAnthropicMessagesCountTokens,
     callGeminiGenerateContentCountTokens: overrides.callGeminiGenerateContentCountTokens,
+    callOpenAIChatCompletions: overrides.callOpenAIChatCompletions,
   });
   return {
     upstream: {
@@ -223,5 +226,53 @@ test('translated countTokens uses trip.error for structured Anthropic upstream e
   assertEquals(plainTextResp.http.status, 503);
   assertEquals(JSON.parse(decodeResponseBody(plainTextResp.body)), {
     error: { code: 503, message: 'upstream unavailable', status: 'UNAVAILABLE' },
+  });
+});
+
+test('generate translates flat Chat Completions reasoning_tokens into thoughtsTokenCount and splits candidatesTokenCount', async () => {
+  installRepo();
+  const result = await geminiGenerateContentAttempt.generate({
+    payload: makePayload(),
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate({
+      endpoints: { openaiChatCompletions: {} },
+      callOpenAIChatCompletions: async () => ({
+        ok: true,
+        modelKey: 'gemini-4-neon',
+        http: { status: 200, headers: new Headers() },
+        events: (async function* () {
+          yield eventFrame<OpenAIChatCompletionsStreamEvent>({
+            id: 'chatcmpl_gem', object: 'chat.completion.chunk', created: 0, model: 'gemini-4-neon',
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: null }],
+          });
+          yield eventFrame<OpenAIChatCompletionsStreamEvent>({
+            id: 'chatcmpl_gem', object: 'chat.completion.chunk', created: 0, model: 'gemini-4-neon',
+            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+            usage: {
+              prompt_tokens: 96,
+              completion_tokens: 45,
+              total_tokens: 141,
+              prompt_tokens_details: { cached_tokens: 0 },
+              reasoning_tokens: 26,
+            } as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']>,
+          });
+          yield doneFrame();
+        })(),
+      }),
+    }),
+    headers: new Headers(),
+  });
+  assertEquals(result.type, 'events');
+  if (result.type !== 'events') throw new Error('unreachable');
+  const assembled = await collectGeminiGenerateContentProtocolEventsToResult(result.events);
+  assertEquals(assembled.usageMetadata, {
+    promptTokenCount: 96,
+    candidatesTokenCount: 19,
+    thoughtsTokenCount: 26,
+    totalTokenCount: 141,
+    cachedContentTokenCount: 0,
+  });
+  assertEquals((await result.finalMetadata)?.billableUsage, {
+    input: 96, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 45,
   });
 });
