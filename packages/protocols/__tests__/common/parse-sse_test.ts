@@ -1,6 +1,7 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
-import { parseSSEStream } from '../../src/common/parse-sse.ts';
+import { parseSseFrames, parseSSEStream } from '../../src/common/parse-sse.ts';
+import type { Result } from '@floway-dev/pipeline';
 import { assertEquals } from '@floway-dev/test-utils';
 
 interface Deferred<T> {
@@ -104,4 +105,31 @@ test('parseSSEStream keeps a pretty-printed bare JSON body as one raw frame', as
       { kind: 'sse-raw', data: error },
     ]);
   }
+});
+
+test('parseSseFrames flushes split multi-byte UTF-8 and a trailing event without a blank line', async () => {
+  const bytes = new TextEncoder().encode('event: delta\ndata: {"text":"你好😀"}');
+  const split = bytes.indexOf(0xf0) + 2;
+  const body = async function* (): AsyncGenerator<Result<Uint8Array, never>> {
+    yield { ok: true, value: bytes.subarray(0, split) };
+    yield { ok: true, value: bytes.subarray(split) };
+  };
+
+  expect(await Array.fromAsync(parseSseFrames(body()))).toEqual([
+    { ok: true, value: { type: 'sse', event: 'delta', data: '{"text":"你好😀"}' } },
+  ]);
+});
+
+test('parseSseFrames stops immediately on an upstream Err without flushing partial trailing bytes', async () => {
+  const failure = { kind: 'transport', cause: new Error('reset') };
+  const body = async function* (): AsyncGenerator<Result<Uint8Array, typeof failure>> {
+    yield { ok: true, value: new TextEncoder().encode('data: {"ok":1}\n\ndata: {"partial":') };
+    yield { ok: false, error: failure };
+  };
+
+  const frames = await Array.fromAsync(parseSseFrames(body()));
+  expect(frames).toEqual([
+    { ok: true, value: { type: 'sse', data: '{"ok":1}' } },
+    { ok: false, error: failure },
+  ]);
 });

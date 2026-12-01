@@ -1,11 +1,14 @@
+import { mergeAliasesIntoModels } from './lib/alias.ts';
 import { loadModelListingCatalog } from './load.ts';
 import { type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
 import { getRepo } from '../../repo/index.ts';
 import type { ModelAliasesRepo, User } from '../../repo/types.ts';
-import { gatewayErrorStatus } from '../chat/gemini-generate-content/errors.ts';
-import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
 import type { ModelPricing } from '@floway-dev/protocols/common';
+import { geminiGenerateContentStatusForHttpStatus } from '@floway-dev/protocols/gemini-generate-content';
 import type { InternalModel } from '@floway-dev/upstream';
+
+const gatewayErrorStatus = (status: number): string =>
+  geminiGenerateContentStatusForHttpStatus(status) ?? 'INTERNAL';
 
 type GeminiGenerationMethod = 'generateContent' | 'streamGenerateContent' | 'countTokens';
 

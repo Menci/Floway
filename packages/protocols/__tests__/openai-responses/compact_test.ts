@@ -36,6 +36,17 @@ test('OpenAI Responses Compact normalizes typed result numbers and preserves opa
   expect(JSON.stringify(decoded.value)).toContain('"reasoning_tokens":1,"vendor":2e0');
 });
 
+test('OpenAI Responses Compact rejects raw JSON tokens where objects are expected', () => {
+  expect(decodeOpenAIResponsesCompactionResult(parseJSONWithRawNumbers('1.0'))).toMatchObject({
+    ok: false,
+    error: expect.any(Error),
+  });
+  expect(decodeOpenAIResponsesCompactionResult(parseJSONWithRawNumbers('{"id":"c","object":"response.compaction","output":[],"usage":1.0}'))).toMatchObject({
+    ok: false,
+    error: expect.any(Error),
+  });
+});
+
 test('toCompactPayloadShape preserves explicit null cache options from a canonical compact request', () => {
   const payload: Omit<CanonicalOpenAIResponsesCompactPayload, 'model'> = {
     input: [{ type: 'message', role: 'user', content: 'hello' }],

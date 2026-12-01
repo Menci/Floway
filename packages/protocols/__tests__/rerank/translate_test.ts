@@ -130,6 +130,13 @@ describe('rerank response translation', () => {
     if (decoded.ok) expect(JSON.stringify(decoded.value.raw)).toBe(text);
   });
 
+  test('rejects JSON.rawJSON tokens where objects are expected', () => {
+    expect(decodeRerankResponse('cohere-v2', parseJSONWithRawNumbers('1.0'))).toEqual({
+      ok: false,
+      error: new RerankResponseValidationError('Rerank response body must be an object'),
+    });
+  });
+
   test('propagates unexpected response access failures', () => {
     const failure = new Error('injected access failure');
     let thrown: unknown;

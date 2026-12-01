@@ -1,3 +1,4 @@
+import type { CopilotCatalogTokenOptions } from './auth.ts';
 import { chatFromCopilotRaw } from './chat-from-raw.ts';
 import { assertCopilotUpstreamRecord } from './config.ts';
 import { COPILOT_DEFAULT_FLAGS, defaultFlagsForCopilotModel } from './defaults.ts';
@@ -9,12 +10,38 @@ import { copilotVariantIndex } from './model-variants.ts';
 import { pricingForCopilotPublicModelId } from './pricing.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
 import type { CopilotRawModel } from './types.ts';
-import { type DecisionProtocol, type DecisionTarget, type ModelEndpointKey, type ModelEndpoints, kindForEndpoints } from '@floway-dev/protocols/common';
-import { getUpstreamRuntimeRepo, resolveEffectiveFlags, type Fetcher, type FlagOverrides, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import {
+  isJsonObject,
+  kindForEndpoints,
+  type DecisionProtocol,
+  type DecisionTarget,
+  type ModelEndpointKey,
+  type ModelEndpoints,
+} from '@floway-dev/protocols/common';
+import {
+  getUpstreamRuntimeRepo,
+  resolveEffectiveFlags,
+  type Fetcher,
+  type FlagOverrides,
+  type UpstreamModel,
+  type UpstreamModelConfig,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
 export interface CopilotUpstreamData {
   rawModels: CopilotRawModel[];
 }
+
+const isCopilotRawModel = (value: unknown): value is CopilotRawModel =>
+  isJsonObject(value) && typeof value.id === 'string';
+
+export const readCopilotRawModels = (model: Pick<UpstreamModel, 'id' | 'upstreamData'>): readonly CopilotRawModel[] => {
+  const data = model.upstreamData;
+  if (!isJsonObject(data) || !Array.isArray(data.rawModels) || !data.rawModels.every(isCopilotRawModel)) {
+    throw new TypeError(`Copilot model "${model.id}" is missing valid rawModels metadata`);
+  }
+  return data.rawModels;
+};
 
 // Project Copilot's raw `/models` shape into the slim provider-neutral fields.
 // kind/endpoints/upstreamData/enabledFlags/flagOverrides are set by the caller
@@ -95,7 +122,7 @@ const copilotDecisionTarget = (variants: readonly CopilotRawModel[]): DecisionTa
       `Copilot decision model advertises ${protocols.length === 0 ? 'no decision path' : `multiple decision dialects (${protocols.join(', ')})`} in supported_endpoints ${JSON.stringify(advertised)}`,
     );
   }
-  return { protocol: protocols[0] };
+  return { protocol: protocols[0]! };
 };
 
 const rawModelSupportsEndpoint = (model: CopilotRawModel, endpoint: ModelEndpointKey): boolean => {
@@ -151,11 +178,11 @@ export const rawModelFor = (model: Pick<UpstreamModel, 'id' | 'upstreamData'>, e
   // Copilot exposes one canonical public Claude model id per family. Raw
   // variant selection is derived from request body fields and parsed Anthropic Messages
   // beta intent, not from the client's original model alias string.
-  const rawModels = (model.upstreamData as CopilotUpstreamData).rawModels.filter(rawModel => rawModelSupportsEndpoint(rawModel, endpoint));
+  const rawModels = readCopilotRawModels(model).filter(rawModel => rawModelSupportsEndpoint(rawModel, endpoint));
   if (rawModels.length === 0) {
     throw new Error(`Copilot upstream exposed ${endpoint} for ${model.id}, but no raw variant supports that endpoint`);
   }
-  return resolveCopilotRawModel({ object: 'list', data: rawModels }, model.id, hints) ?? rawModels[0];
+  return resolveCopilotRawModel({ object: 'list', data: rawModels }, model.id, hints) ?? rawModels[0]!;
 };
 
 const finalizeCopilotModels = (
@@ -205,13 +232,19 @@ const finalizeCopilotModels = (
   return models;
 };
 
-export const getCopilotModels = async (record: UpstreamRecord, fetcher: Fetcher, _manualModels?: readonly UpstreamModelConfig[]): Promise<UpstreamModel[]> => {
+export const getCopilotModels = async (
+  record: UpstreamRecord,
+  fetcher: Fetcher,
+  _manualModels?: readonly UpstreamModelConfig[],
+  options: CopilotCatalogTokenOptions = {},
+): Promise<UpstreamModel[]> => {
   const copilot = assertCopilotUpstreamRecord(record);
+  const repo = options.repo ?? getUpstreamRuntimeRepo();
   const upstreamConfig = { id: copilot.id, githubHost: copilot.config.githubHost, githubToken: copilot.config.githubToken };
-  const fresh = await getUpstreamRuntimeRepo().upstreams.getById(copilot.id);
+  const fresh = await repo.upstreams.getById(copilot.id);
   if (!fresh) throw new Error(`Copilot upstream ${copilot.id} disappeared mid-request`);
   const known = readCopilotUpstreamState(fresh.state).knownModels ?? emptyKnownModels();
-  const response = await fetchCopilotModels(upstreamConfig, fetcher);
+  const response = await fetchCopilotModels(upstreamConfig, fetcher, { ...options, repo });
   const now = Date.now();
   const merged = mergeKnownModels(known, response, now);
   // The accumulator merges into whatever is stored at write time, not into
@@ -221,7 +254,7 @@ export const getCopilotModels = async (record: UpstreamRecord, fetcher: Fetcher,
   // and a storage failure only costs the next call the entries this one
   // would have added.
   try {
-    await getUpstreamRuntimeRepo().upstreams.saveState(copilot.id, current => {
+    await repo.upstreams.saveState(copilot.id, current => {
       const state = readCopilotUpstreamState(current);
       return {
         ...state,

@@ -1,5 +1,6 @@
 import { joinBaseAndPath, nonEmptyStringField } from '@floway-dev/upstream';
 
+// https://learn.microsoft.com/en-us/azure/foundry/openai/reference
 const AZURE_ENDPOINT_HOST_SUFFIXES = ['.openai.azure.com', '.services.ai.azure.com'];
 
 const trimTrailingSlash = (value: string): string => value.replace(/\/+$/, '');
@@ -59,6 +60,7 @@ const azureOpenAIV1BaseUrl = (endpoint: string): string => {
   return trimTrailingSlash(url.href);
 };
 
+// https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-models-claude
 const azureAnthropicBaseUrl = (endpoint: string): string => {
   const url = new URL(trimTrailingSlash(endpoint));
   if (url.hostname.endsWith('.openai.azure.com')) {
@@ -77,6 +79,7 @@ export const azureOpenAIUrl = (endpoint: string, path: string): string =>
 export const azureAnthropicMessagesUrl = (endpoint: string, path: string): string =>
   joinBaseAndPath(azureAnthropicBaseUrl(endpoint), path);
 
+// gpt-image-2 and the gpt-image-1 family are exposed under Azure's preview lifecycle.
 // https://learn.microsoft.com/en-us/azure/foundry/openai/reference-preview-latest
 export const azureOpenAIImagesUrl = (endpoint: string, path: '/images/generations' | '/images/edits'): string => {
   const url = new URL(azureOpenAIUrl(endpoint, path));
@@ -84,7 +87,9 @@ export const azureOpenAIImagesUrl = (endpoint: string, path: '/images/generation
   return url.href;
 };
 
-// The path selects the deployment for Whisper and GPT transcription models.
+// Azure selects the transcription deployment in the operation path, so the
+// multipart body omits `model`. The 2025-04-01-preview route covers both
+// Whisper and GPT transcription deployments on the resource host.
 // https://github.com/Azure/azure-rest-api-specs/blob/b0a48bcbffead733affe03944ef09f5e8d12f8c8/specification/cognitiveservices/OpenAI.Inference/models/audio/audio_transcription.tsp#L119-L126
 // https://github.com/Azure/azure-rest-api-specs/blob/928047803788f7377fa003a26ba2bdc2e0fcccc0/specification/cognitiveservices/OpenAI.Inference/routes/audio_transcription.tsp#L19-L49
 export const azureOpenAIAudioTranscriptionUrl = (endpoint: string, deployment: string): string => {
@@ -96,11 +101,13 @@ export const azureOpenAIAudioTranscriptionUrl = (endpoint: string, deployment: s
   return url.href;
 };
 
+// Microsoft-Decision-1's decision endpoint lives on the resource host, not
+// under the OpenAI v1 base: <host>/providers/microsoft/v1/systemone.
 // https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision#call-the-decision-api
 const AZURE_DECISION_PATH = '/providers/microsoft/v1/systemone';
 
 export const azureDecisionUrl = (endpoint: string, path = AZURE_DECISION_PATH): string => {
-  const url = new URL(endpoint);
+  const url = new URL(trimTrailingSlash(endpoint));
   url.pathname = '';
-  return joinBaseAndPath(url.href, path);
+  return joinBaseAndPath(trimTrailingSlash(url.href), path);
 };

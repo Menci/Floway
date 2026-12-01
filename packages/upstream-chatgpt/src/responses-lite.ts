@@ -1,6 +1,5 @@
 import { v5 as uuidV5 } from 'uuid';
 
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesPromptCacheOptions,
@@ -124,7 +123,7 @@ const makeBaseInstructionsMessage = (
 const removeInputImageDetail = <T extends { type: string }>(part: T): T => {
   if (part.type !== 'input_image' || !('detail' in part)) return part;
   const next = { ...part };
-  delete (next as { detail?: unknown }).detail;
+  Reflect.deleteProperty(next, 'detail');
   return next;
 };
 
@@ -135,10 +134,12 @@ const removeInputImageDetails = <T extends { type: string }>(parts: T[]): T[] =>
 
 const removeLiteImageDetail = (item: CanonicalOpenAIResponsesInputItem): CanonicalOpenAIResponsesInputItem => {
   if (item.type === 'message' && Array.isArray(item.content)) {
+    if (item.role === 'assistant') {
+      const content = removeInputImageDetails(item.content);
+      return content === item.content ? item : { ...item, content };
+    }
     const content = removeInputImageDetails(item.content);
-    // The role conditions `content`'s shape, so an assistant turn keeps its
-    // refusal arm while a client role cannot gain one here.
-    return content === item.content ? item : { ...item, content } as CanonicalOpenAIResponsesInputItem;
+    return content === item.content ? item : { ...item, content };
   }
   if ((item.type === 'function_call_output' || item.type === 'custom_tool_call_output') && Array.isArray(item.output)) {
     const output = removeInputImageDetails(item.output);
@@ -201,17 +202,4 @@ export const projectMovedChatGPTResponsesEventFields = (
     return { ...event, response: { ...event.response, ...movedFields } };
   }
   return event;
-};
-
-export const projectMovedChatGPTResponsesFields = async function* (
-  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
-  movedFields: ChatGPTResponsesLiteRequest['movedFields'],
-): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
-  for await (const frame of frames) {
-    if (frame.type !== 'event') {
-      yield frame;
-      continue;
-    }
-    yield { ...frame, event: projectMovedChatGPTResponsesEventFields(frame.event, movedFields) };
-  }
 };

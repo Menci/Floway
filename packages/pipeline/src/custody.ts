@@ -7,6 +7,7 @@ const resources = new WeakMap<object, Resource>();
 export abstract class Resource<H extends Handle = Handle> {
   readonly handle = Object.freeze({}) as H;
   #holder: Custody | undefined;
+  #lastHolder: Custody | undefined;
   #opened = false;
   #discarded = false;
   #settled = false;
@@ -14,13 +15,16 @@ export abstract class Resource<H extends Handle = Handle> {
 
   protected constructor(readonly kind: 'stream' | 'deferred', holder: Custody) {
     this.#holder = holder;
+    this.#lastHolder = holder;
     resources.set(this.handle, this);
     holder.add(this);
   }
 
   get discarded(): boolean { return this.#discarded; }
+  get autoDrainOnExit(): boolean { return false; }
 
   heldBy(holder: Custody): boolean { return this.#holder === holder; }
+  releasedFrom(holder: Custody): boolean { return this.#holder === undefined && this.#lastHolder === holder; }
 
   checkHolder(holder: Custody): void {
     if (!this.heldBy(holder)) throw new Error(`Cannot access a ${this.kind} without custody`);
@@ -34,6 +38,7 @@ export abstract class Resource<H extends Handle = Handle> {
   transfer(to: Custody): void {
     this.release();
     this.#holder = to;
+    this.#lastHolder = to;
     to.add(this);
   }
 
@@ -96,16 +101,29 @@ export const resourcesIn = (facts: Facts): Set<Resource> => {
 
 export class Custody {
   readonly #held = new Set<Resource>();
-  readonly #answers = new WeakSet<Facts>();
 
   get size(): number { return this.#held.size; }
 
   add(resource: Resource): void { this.#held.add(resource); }
   remove(resource: Resource): void { this.#held.delete(resource); }
 
-  transfer(resources: ReadonlySet<Resource>, destination: Custody): void {
+  checkTransfer(resources: ReadonlySet<Resource>): void {
     for (const resource of resources) resource.checkTransfer(this);
+  }
+
+  transfer(resources: ReadonlySet<Resource>, destination: Custody): void {
+    this.checkTransfer(resources);
     for (const resource of resources) resource.transfer(destination);
+  }
+
+  unfulfilledCount(excluding?: ReadonlySet<Resource>): number {
+    let count = 0;
+    for (const resource of this.#held) {
+      if (excluding?.has(resource)) continue;
+      if (resource.autoDrainOnExit) continue;
+      count += 1;
+    }
+    return count;
   }
 
   discard(resource: Resource, waitUntil: (work: Promise<unknown>) => void, call?: Call): void {
@@ -113,16 +131,33 @@ export class Custody {
     waitUntil(call ? work.finally(call.retain()) : work);
   }
 
-  receive(answer: Facts): void { this.#answers.add(answer); }
+  discardHandle(resource: Resource, waitUntil: (work: Promise<unknown>) => void, call?: Call): void {
+    if (resource.heldBy(this)) {
+      this.discard(resource, waitUntil, call);
+      return;
+    }
+    if (resource.releasedFrom(this)) return;
+    resource.checkHolder(this);
+  }
 
-  discardAnswer(answer: Facts, waitUntil: (work: Promise<unknown>) => void, call?: Call): void {
-    if (!this.#answers.has(answer)) throw new TypeError('Expected an answer received by this holder');
-    for (const resource of resourcesIn(answer)) {
+  drainAutoDrainable(
+    waitUntil: (work: Promise<unknown>) => void,
+    call?: Call,
+    excluding?: ReadonlySet<Resource>,
+  ): void {
+    for (const resource of [...this.#held]) {
+      if (excluding?.has(resource)) continue;
+      if (resource.autoDrainOnExit) this.discard(resource, waitUntil, call);
+    }
+  }
+
+  discardResources(resources: Iterable<Resource>, waitUntil: (work: Promise<unknown>) => void, call?: Call): void {
+    for (const resource of resources) {
       if (resource.heldBy(this)) this.discard(resource, waitUntil, call);
     }
   }
 
-  discardHeld(waitUntil: (work: Promise<unknown>) => void, call: Call): void {
-    for (const resource of this.#held) this.discard(resource, waitUntil, call);
+  discardHeld(waitUntil: (work: Promise<unknown>) => void, call?: Call): void {
+    for (const resource of [...this.#held]) this.discard(resource, waitUntil, call);
   }
 }

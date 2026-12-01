@@ -4,7 +4,7 @@ import type { trackReadableFailure } from './readable.ts';
 import type { FetchResponse } from './types.ts';
 
 interface NativeFetchErrors {
-  upload?: ReturnType<typeof trackReadableFailure> | undefined;
+  upload?: Pick<ReturnType<typeof trackReadableFailure>, 'failure'> | undefined;
   isFetchTransportFailure: (cause: unknown) => boolean;
   classifyBodyFailure?: NonNullable<FetchResponse['classifyBodyFailure']>;
   restoreAbort?: (cause: unknown, signal: AbortSignal | null | undefined) => Error | undefined;
@@ -24,7 +24,7 @@ export const fetchWithTransportErrors = async (
     if (failure !== undefined && (cause === failure.cause || isCausedBy(cause, failure.cause))) throw failure.cause;
     const abort = restoreAbort?.(cause, signal);
     if (abort !== undefined) throw abort;
-    if (isCausedBy(cause, signal?.reason) || !isFetchTransportFailure(cause)) throw cause;
+    if (isCausedBy(cause, signal?.reason) || cause instanceof HttpTransportError || !isFetchTransportFailure(cause)) throw cause;
     throw new HttpTransportError(cause);
   });
   if (classifyBodyFailure === undefined && restoreAbort === undefined) return response;

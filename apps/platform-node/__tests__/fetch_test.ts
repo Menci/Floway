@@ -116,6 +116,42 @@ test.each(['HPE_INVALID_CONSTANT', 'HPE_INVALID_EOF_STATE'])('preserves a progra
   await expect(result.value.body.next()).rejects.toBe(after);
 });
 
+test('classifies branded Undici pool/header errors and mid-body TLS or Brotli errors as transport', async () => {
+  const closed = Object.assign(new Error('closed'), {
+    code: 'UND_ERR_CLOSED',
+    [Symbol.for('undici.error.UND_ERR_CLOSED')]: true,
+  });
+  const tlsAlert = new TypeError('terminated', {
+    cause: Object.assign(new Error('bad record mac'), { code: 'ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC' }),
+  });
+  const brotliBad = new TypeError('terminated', {
+    cause: Object.assign(new Error('brotli corrupt'), { code: 'ERR_BROTLI_DECOMPRESSION_FAILED' }),
+  });
+  vi.stubGlobal('fetch', vi.fn()
+    .mockRejectedValueOnce(new TypeError('fetch failed', { cause: closed }))
+    .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.error(tlsAlert); } })))
+    .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.error(brotliBad); } }))));
+
+  await expect(send('https://example.com')).resolves.toMatchObject({
+    ok: false,
+    error: { kind: 'transport', cause: { name: 'HttpTransportError' } },
+  });
+
+  const tlsRes = await send('https://example.com');
+  if (!tlsRes.ok || tlsRes.value.body === null) throw new Error('expected response');
+  await expect(tlsRes.value.body.next()).resolves.toEqual({
+    done: false,
+    value: { ok: false, error: { kind: 'transport', cause: tlsAlert } },
+  });
+
+  const brRes = await send('https://example.com');
+  if (!brRes.ok || brRes.value.body === null) throw new Error('expected response');
+  await expect(brRes.value.body.next()).resolves.toEqual({
+    done: false,
+    value: { ok: false, error: { kind: 'transport', cause: brotliBad } },
+  });
+});
+
 test('reports native deflate requiring an unavailable preset dictionary as damaged response data', async () => {
   const payload = deflateSync('a response referencing the shared dictionary', { dictionary: Buffer.from('shared dictionary') });
   await withHttpPeer((_req, res) => {

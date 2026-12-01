@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/upstream": "workspace:*"
   }
 }

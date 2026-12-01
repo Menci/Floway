@@ -64,19 +64,22 @@ export const startNodeTls = async (
   const { duplex, isForwardedFailure } = transportToDuplex(transport);
   const identify = (cause: unknown) => isForwardedFailure(cause) ? cause : socketFailure(cause, signal, isNodeConnectFailure);
 
-  // Bytes that have to precede the ClientHello — a proxy request header the
-  // peer reads before it starts relaying TLS — go out first, so the handshake
-  // flight queues behind them instead of racing them.
-  if (opts.prefix !== undefined && opts.prefix.byteLength > 0) {
-    const prefix = opts.prefix;
-    bindSocketAbort(duplex, signal);
-    await new Promise<void>((resolve, reject) => {
-      duplex.write(prefix, error => (error ? reject(duplex.errored ?? error) : resolve()));
-    });
-  }
-
   let socket: tls.TLSSocket;
+  let detachDuplexAbort: (() => void) | undefined;
   try {
+    // Bytes that have to precede the ClientHello — a proxy request header the
+    // peer reads before it starts relaying TLS — go out first, so the handshake
+    // flight queues behind them instead of racing them.
+    if (opts.prefix !== undefined && opts.prefix.byteLength > 0) {
+      const prefix = opts.prefix;
+      detachDuplexAbort = bindSocketAbort(duplex, signal);
+      await new Promise<void>((resolve, reject) => {
+        duplex.write(prefix, error => (error ? reject(duplex.errored ?? error) : resolve()));
+      });
+      detachDuplexAbort();
+      detachDuplexAbort = undefined;
+    }
+
     if (signal?.aborted) throwAbort(signal);
     socket = tls.connect({
       socket: duplex,
@@ -89,8 +92,9 @@ export const startNodeTls = async (
       ...(opts.insecure ? {} : { checkServerIdentity: makeIdentityCheck(identity) }),
     });
   } catch (cause) {
+    detachDuplexAbort?.();
     duplex.destroy();
-    throw cause;
+    throw identify(cause);
   }
 
   await new Promise<void>((resolve, reject) => {

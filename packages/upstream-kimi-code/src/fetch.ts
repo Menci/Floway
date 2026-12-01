@@ -1,5 +1,5 @@
 import type { KimiCodeUpstreamConfig } from './config.ts';
-import { type FetchInit, type Fetcher, joinBaseAndPath } from '@floway-dev/upstream';
+import { joinBaseAndPath, type Fetcher, type FetchInit } from '@floway-dev/upstream';
 
 // Coding subscription keys use the regional coding service, independently of
 // Moonshot Open Platform keys and billing.
@@ -9,7 +9,8 @@ const BASE_URLS = {
   overseas: 'https://api.kimi.ai/coding/v1',
 } as const;
 
-export const kimiCodeUrl = (region: KimiCodeUpstreamConfig['region'], path: string): string => joinBaseAndPath(BASE_URLS[region], path);
+export const kimiCodeUrl = (region: KimiCodeUpstreamConfig['region'], path: string): string =>
+  joinBaseAndPath(BASE_URLS[region], path);
 
 export const kimiCodeFetch = async (
   config: KimiCodeUpstreamConfig,
@@ -22,7 +23,7 @@ export const kimiCodeFetch = async (
   return await fetcher(kimiCodeUrl(config.region, path), { ...init, headers });
 };
 
-const MAX_KIMI_CODE_PROBE_BODY_BYTES = 1024 * 1024;
+export const MAX_KIMI_CODE_PROBE_BODY_BYTES = 1024 * 1024;
 
 const readProbeBody = async (body: ReadableStream<Uint8Array> | null, path: string): Promise<string> => {
   if (body === null) return '';

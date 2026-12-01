@@ -1,14 +1,21 @@
 import { projectAzureModels } from './catalog.ts';
+import { assertAzureUpstreamRecord } from './config.ts';
 import { AZURE_DEFAULT_FLAGS } from './defaults.ts';
-import type { UpstreamModule } from '@floway-dev/upstream';
+import { azurePipelines } from './pipelines/index.ts';
+import type { UpstreamModule, UpstreamPlugin } from '@floway-dev/upstream';
 
-export const azureUpstreamModule: UpstreamModule = {
+const plugin: UpstreamPlugin = {
+  kind: 'azure',
   defaultFlags: AZURE_DEFAULT_FLAGS,
-  async getModels(record, _fetcher, manualModels = []) {
-    return projectAzureModels(record, manualModels);
+  getModels: async (record, _fetcher, manualModels = []) => projectAzureModels(record, manualModels),
+  runScheduledTask: async record => {
+    assertAzureUpstreamRecord(record);
   },
-  async runScheduledTask() {},
+  pipelines: azurePipelines,
 };
+
+export const azurePlugin: UpstreamPlugin = Object.freeze(plugin);
+export const azureUpstreamModule: UpstreamModule = azurePlugin;
+
 export { assertAzureUpstreamRecord, validateAzureManualModels, type AzureUpstreamConfig } from './config.ts';
-export { projectAzureModels };
-export * from './pipelines/index.ts';
+export { projectAzureModels } from './catalog.ts';

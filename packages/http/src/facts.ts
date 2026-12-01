@@ -9,13 +9,6 @@ export interface HttpStreamError {
   cause: unknown;
 }
 
-export interface HttpRequestFact {
-  url: string;
-  method: string;
-  headers: HttpHeaders;
-  body: string | Uint8Array | object | null;
-}
-
 export interface HttpResponseFact {
   status: number;
   statusText: string;

@@ -1,5 +1,6 @@
 // Run an HTTP/1.1 request over an already-established duplex byte stream.
 
+import { signalAbortReason } from './abort.ts';
 import { concat, utf8Bytes } from './bytes.ts';
 import { HttpProtocolError } from './errors.ts';
 import { TCHAR, validateFieldValueBytes, validateRequestTargetBytes } from './grammar.ts';
@@ -15,9 +16,14 @@ const BODY_WRITE_CHUNK_SIZE = 16384;
 const bodyLength = (body: HttpRequest['body']): number =>
   body instanceof Uint8Array ? body.byteLength : body?.contentLength ?? 0;
 
-const writeBytes = async (writer: WritableStreamDefaultWriter<Uint8Array>, bytes: Uint8Array): Promise<void> => {
+const writeBytes = async (
+  writer: WritableStreamDefaultWriter<Uint8Array>,
+  bytes: Uint8Array,
+  signal: AbortSignal | undefined,
+): Promise<void> => {
   let offset = 0;
   while (offset < bytes.byteLength) {
+    if (signal?.aborted) throw signalAbortReason(signal);
     const chunk = bytes.subarray(offset, Math.min(offset + BODY_WRITE_CHUNK_SIZE, bytes.byteLength));
     await writer.write(chunk);
     offset += chunk.byteLength;
@@ -28,14 +34,14 @@ const readUploadChunk = (
   reader: ReadableStreamDefaultReader<Uint8Array>,
   signal: AbortSignal | undefined,
 ): Promise<ReadableStreamReadResult<Uint8Array>> => {
+  if (signal?.aborted) return Promise.reject(signalAbortReason(signal));
   const pending = reader.read();
   if (signal === undefined) return pending;
 
   // The socket cannot interrupt a pending read from the separate upload source.
   const abort = Promise.withResolvers<never>();
-  const onAbort = () => abort.reject(signal.reason);
+  const onAbort = () => abort.reject(signalAbortReason(signal));
   signal.addEventListener('abort', onAbort, { once: true });
-  if (signal.aborted) onAbort();
   return Promise.race([pending, abort.promise]).finally(() => signal.removeEventListener('abort', onAbort));
 };
 
@@ -53,7 +59,7 @@ const writeStreamBody = async (
       if (!(value instanceof Uint8Array)) throw new TypeError('HTTP request body stream yielded a non-Uint8Array chunk');
       written += value.byteLength;
       if (written > body.contentLength) throw new RangeError('HTTP request body stream exceeded its declared content length');
-      await writeBytes(writer, value);
+      await writeBytes(writer, value, signal);
     }
     if (written !== body.contentLength) throw new RangeError('HTTP request body stream ended before its declared content length');
   } catch (error) {
@@ -160,6 +166,8 @@ export const fetchOnStream = async (
   head += '\r\n';
   const headBytes = utf8Bytes(head);
 
+  if (signal?.aborted) throw signalAbortReason(signal);
+
   const writer = stream.writable.getWriter();
   try {
     if (prefix && prefix.byteLength > 0) {
@@ -168,7 +176,7 @@ export const fetchOnStream = async (
       await writer.write(headBytes);
     }
     if (request.body instanceof Uint8Array) {
-      await writeBytes(writer, request.body);
+      await writeBytes(writer, request.body, signal);
     } else if (request.body !== undefined) {
       await writeStreamBody(writer, request.body, signal);
     }
@@ -180,5 +188,12 @@ export const fetchOnStream = async (
     writer.releaseLock();
   }
 
-  return toSocketWebResponse(await parseHttpResponse(stream.readable), contentDecoders);
+  if (signal?.aborted) throw signalAbortReason(signal);
+  const raw = await parseHttpResponse(stream.readable);
+  try {
+    return toSocketWebResponse(raw, contentDecoders);
+  } catch (error) {
+    await raw.body.cancel(error).catch(() => {});
+    throw error;
+  }
 };

@@ -14,7 +14,6 @@ const DEFAULT_CUSTOM_PATHS: Readonly<Record<CustomPathOverrideKey, string>> = {
   '/alpha/search': '/v1/alpha/search',
   '/images/generations': '/v1/images/generations',
   '/images/edits': '/v1/images/edits',
-  '/audio/speech': '/v1/audio/speech',
   '/audio/transcriptions': '/v1/audio/transcriptions',
 };
 
@@ -23,7 +22,8 @@ export const pathOverrideFor = (config: CustomUpstreamConfig, key: CustomPathOve
 
 export const customActionUrl = (config: CustomUpstreamConfig, path: string, action: string): URL => {
   const url = new URL(joinBaseAndPath(config.baseUrl, path));
-  url.pathname += action;
+  const suffix = action.startsWith('/') ? action : `/${action}`;
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}${suffix}`;
   return url;
 };
 
@@ -35,7 +35,11 @@ export const bareGeminiModelId = (id: string): string => id.replace(/^models\//,
 // selects SSE with alt=sse.
 // https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent
 // https://ai.google.dev/api/tokens#method:-models.counttokens
-export const geminiGenerateContentUrl = (config: CustomUpstreamConfig, modelId: string, action: 'streamGenerateContent' | 'countTokens'): URL => {
+export const geminiGenerateContentUrl = (
+  config: CustomUpstreamConfig,
+  modelId: string,
+  action: 'streamGenerateContent' | 'countTokens',
+): URL => {
   const url = customActionUrl(config, pathOverrideFor(config, '/v1beta/models'), `/${encodeURIComponent(modelId)}:${action}`);
   if (action === 'streamGenerateContent') url.searchParams.set('alt', 'sse');
   return url;

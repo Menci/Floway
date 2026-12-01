@@ -1,4 +1,5 @@
-import type { Fetcher, FlagDefaults, UpstreamKind, UpstreamModel, UpstreamModelConfig, UpstreamModule, UpstreamRecord, UpstreamScheduledOptions } from '@floway-dev/upstream';
+import { findMountedUpstreamPlugin } from '../data-plane/pipelines/common/lib/plugins.ts';
+import type { FlagDefaults, UpstreamKind, UpstreamModule } from '@floway-dev/upstream';
 import { azureUpstreamModule } from '@floway-dev/upstream-azure';
 import { chatgptUpstreamModule } from '@floway-dev/upstream-chatgpt';
 import { claudeCodeUpstreamModule } from '@floway-dev/upstream-claude-code';
@@ -17,18 +18,8 @@ const upstreamsByKind: Record<UpstreamKind, UpstreamModule> = {
   ollama: ollamaUpstreamModule,
 };
 
+export const getUpstreamModule = (kind: UpstreamKind): UpstreamModule =>
+  findMountedUpstreamPlugin(kind) ?? upstreamsByKind[kind];
+
 export const flagDefaultsForKind = (kind: UpstreamKind): FlagDefaults =>
-  upstreamsByKind[kind].defaultFlags;
-
-export const getUpstreamModels = (
-  record: UpstreamRecord,
-  fetcher: Fetcher,
-  manualModels: readonly UpstreamModelConfig[],
-): Promise<readonly UpstreamModel[]> =>
-  upstreamsByKind[record.kind].getModels(record, fetcher, manualModels);
-
-export const runUpstreamScheduledTask = (
-  record: UpstreamRecord,
-  options: UpstreamScheduledOptions,
-): Promise<void> =>
-  upstreamsByKind[record.kind].runScheduledTask(record, options);
+  getUpstreamModule(kind).defaultFlags;

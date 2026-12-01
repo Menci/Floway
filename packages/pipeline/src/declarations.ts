@@ -1,36 +1,97 @@
 import type { Facts } from './values.ts';
 
-export type FactKey<Space> = (keyof Space & string) | `${keyof Space & string}?`;
-export type Unmarked<K> = K extends `${infer Key}?` ? Key : K;
-type RequiredKeys<K> = Exclude<K, `${string}?`>;
-type Retained<K, Consumed> = K extends string ? Unmarked<K> extends Consumed ? never : K : never;
+declare const slotBrand: unique symbol;
+declare const missingTypeArg: unique symbol;
 
-export type FactShape<Space, K> = {
-  [Key in RequiredKeys<K> & keyof Space]-?: Required<Space>[Key];
-} & {
-  [Key in Exclude<Unmarked<K>, RequiredKeys<K>> & keyof Space]?: Required<Space>[Key];
+type MissingTypeArg = { readonly [missingTypeArg]: 'Missing explicit type argument <T>' };
+
+export type ExactEqual<A, B> =
+  (<U>() => U extends A ? 1 : 2) extends (<U>() => U extends B ? 1 : 2) ? true : false;
+
+export interface RequiredSlot<T> {
+  readonly [slotBrand]: { readonly kind: 'required'; readonly type: (value: T) => T };
+}
+
+export interface OptionalSlot<T> {
+  readonly [slotBrand]: { readonly kind: 'optional'; readonly type: (value: T) => T };
+}
+
+export type FactSlot<T = unknown> = RequiredSlot<T> | OptionalSlot<T>;
+
+export type AnySlot =
+  | { readonly [slotBrand]: { readonly kind: 'required'; readonly type: (value: never) => unknown } }
+  | { readonly [slotBrand]: { readonly kind: 'optional'; readonly type: (value: never) => unknown } };
+
+const slotKinds = new WeakMap<object, boolean>();
+const requiredMarker = Object.freeze({});
+const optionalMarker = Object.freeze({});
+slotKinds.set(requiredMarker, true);
+slotKinds.set(optionalMarker, false);
+
+export const required = <T = MissingTypeArg>(): RequiredSlot<NoInfer<T>> =>
+  requiredMarker as unknown as RequiredSlot<NoInfer<T>>;
+
+export const optional = <T = MissingTypeArg>(): OptionalSlot<NoInfer<T>> =>
+  optionalMarker as unknown as OptionalSlot<NoInfer<T>>;
+
+export type KeyMap = Readonly<Record<string, AnySlot>>;
+
+export type SlotValue<S> = S extends { readonly [slotBrand]: { readonly type: (value: infer T) => infer _ } } ? T : never;
+
+export type CheckedKeyMap<Space, M> = {
+  readonly [K in keyof M]: K extends keyof Space
+    ? ExactEqual<SlotValue<M[K]>, Space[K]> extends true
+      ? FactSlot<Space[K]>
+      : ['Type argument mismatch with FactSpace', { readonly expected: Space[K]; readonly actual: SlotValue<M[K]> }]
+    : never;
 };
 
-export type KeyList<K extends string = string> = readonly K[];
+export type RequiredKeysOfMap<M> = {
+  [K in keyof M]-?: M[K] extends { readonly [slotBrand]: { readonly kind: 'required' } } ? K : never;
+}[keyof M] & string;
 
-export interface Side<K extends string = string> {
-  readonly needs: KeyList<K>;
-  readonly provides: KeyList<K>;
-  readonly consumes: KeyList<RequiredKeys<K>>;
+export type OptionalKeysOfMap<M> = {
+  [K in keyof M]-?: M[K] extends { readonly [slotBrand]: { readonly kind: 'optional' } } ? K : never;
+}[keyof M] & string;
+
+export type FactShapeFromMap<Space, M> = {
+  readonly [K in RequiredKeysOfMap<M> & keyof Space]-?: Space[K];
+} & {
+  readonly [K in OptionalKeysOfMap<M> & keyof Space]?: Space[K];
+};
+
+export type ValuesOfMap<Space, M> = {
+  readonly [K in keyof M & keyof Space]: Space[K];
+};
+
+export type RequiredValuesOfMap<Space, M> = {
+  readonly [K in RequiredKeysOfMap<M> & keyof Space]: Space[K];
+};
+
+export type OptionalValuesOfMap<Space, M> = {
+  readonly [K in OptionalKeysOfMap<M> & keyof Space]: Space[K];
+};
+
+export type EdgeHandoff<FromSpace, ToSpace, N, P, C extends string> = {
+  readonly [K in (RequiredKeysOfMap<P> | (OptionalKeysOfMap<P> & Exclude<RequiredKeysOfMap<N>, C>)) & keyof ToSpace]-?: ToSpace[K];
+} & {
+  readonly [K in Exclude<OptionalKeysOfMap<P>, Exclude<RequiredKeysOfMap<N>, C>> & keyof ToSpace]?: ToSpace[K];
+} & {
+  readonly [K in Exclude<RequiredKeysOfMap<N>, C | keyof P> & keyof FromSpace]-?: FromSpace[K];
+} & {
+  readonly [K in (Exclude<OptionalKeysOfMap<N>, C | keyof P> | C) & keyof FromSpace]?: K extends C ? never : FromSpace[K];
+};
+
+export interface RawSide {
+  readonly needs: KeyMap;
+  readonly provides: KeyMap;
+  readonly consumes: readonly string[];
 }
 
-export interface Through<Rq extends string = string, Rs extends string = string> {
-  readonly request: Side<Rq>;
-  readonly response: Side<Rs>;
+export interface RawThrough {
+  readonly request: RawSide;
+  readonly response: RawSide;
 }
-
-export interface Return<K extends string = string> {
-  readonly provides: KeyList<K>;
-}
-
-export type Handoff<Space, D extends Side> = FactShape<Space,
-  D['provides'][number] | Retained<D['needs'][number], D['consumes'][number]>
-> & { [K in D['consumes'][number]]?: never };
 
 export type Keys = ReadonlyMap<string, boolean>;
 
@@ -45,42 +106,78 @@ export interface ParsedThrough {
   readonly response: ParsedSide;
 }
 
-export const parseKeys = (keys: KeyList, where: string): Keys => {
+export const parseKeyMap = (map: KeyMap, where: string): Keys => {
+  if (typeof map !== 'object' || map === null || Array.isArray(map)) {
+    throw new TypeError(`${where} must be a key declaration map`);
+  }
+  if (Object.getOwnPropertySymbols(map).length > 0) {
+    throw new TypeError(`${where} must not contain symbol keys`);
+  }
   const parsed = new Map<string, boolean>();
-  for (const code of keys) {
-    const required = !code.endsWith('?');
-    const key = required ? code : code.slice(0, -1);
-    if (!key || key.endsWith('?') || parsed.has(key)) {
-      throw new TypeError(`${where} contains an invalid or repeated key "${code}"`);
+  for (const key of Object.getOwnPropertyNames(map)) {
+    if (!key) throw new TypeError(`${where} contains an empty key`);
+    const descriptor = Object.getOwnPropertyDescriptor(map, key);
+    if (!descriptor || !('value' in descriptor)) {
+      throw new TypeError(`${where} must not contain accessor property "${key}"`);
     }
-    parsed.set(key, required);
+    const slot: unknown = descriptor.value;
+    const isRequired = typeof slot === 'object' && slot !== null ? slotKinds.get(slot) : undefined;
+    if (isRequired === undefined) {
+      throw new TypeError(`${where} key "${key}" must use required<T>() or optional<T>()`);
+    }
+    parsed.set(key, isRequired);
   }
   return parsed;
 };
 
-const parseSide = (side: Side, where: string): ParsedSide => {
-  const needs = parseKeys(side.needs, `${where} needs`);
-  const provides = parseKeys(side.provides, `${where} provides`);
-  const consumed = parseKeys(side.consumes, `${where} consumes`);
-  for (const [key, required] of consumed) {
-    if (!required) throw new TypeError(`${where} marks consumed key "${key}" as optional`);
-    if (provides.has(key)) throw new TypeError(`${where} both consumes and provides "${key}"`);
+export const parseConsumes = (keys: readonly string[], where: string): ReadonlySet<string> => {
+  if (!Array.isArray(keys)) throw new TypeError(`${where} must be an array of key names`);
+  const parsed = new Set<string>();
+  for (const key of keys) {
+    if (typeof key !== 'string' || !key || parsed.has(key)) {
+      throw new TypeError(`${where} contains an invalid or repeated key "${String(key)}"`);
+    }
+    parsed.add(key);
   }
-  return { needs, provides, consumes: new Set(consumed.keys()) };
+  return parsed;
 };
 
-export const parseThrough = (declaration: Through, where: string): ParsedThrough => ({
+const parseSide = (side: RawSide, where: string): ParsedSide => {
+  const needs = parseKeyMap(side.needs, `${where} needs`);
+  const provides = parseKeyMap(side.provides, `${where} provides`);
+  const consumes = parseConsumes(side.consumes, `${where} consumes`);
+  for (const key of consumes) {
+    if (provides.has(key)) throw new TypeError(`${where} both consumes and provides "${key}"`);
+  }
+  return { needs, provides, consumes };
+};
+
+export const parseThrough = (declaration: RawThrough, where: string): ParsedThrough => ({
   request: parseSide(declaration.request, `${where} request`),
   response: parseSide(declaration.response, `${where} response`),
 });
 
 export const requireKeys = (facts: Facts, keys: Keys, where: string): void => {
-  for (const [key, required] of keys) {
-    if (required && !Object.hasOwn(facts, key)) throw new TypeError(`${where} is missing "${key}"`);
+  for (const [key, isRequired] of keys) {
+    if (isRequired && !Object.hasOwn(facts, key)) throw new TypeError(`${where} is missing "${key}"`);
+  }
+};
+
+export const checkEntry = (facts: Facts, keys: Keys, where: string): void => {
+  requireKeys(facts, keys, where);
+  for (const key of Object.getOwnPropertyNames(facts)) {
+    if (!keys.has(key)) throw new TypeError(`${where} received undeclared "${key}"`);
   }
 };
 
 export const checkExit = (facts: Facts, keys: Keys, where: string): void => {
+  requireKeys(facts, keys, where);
+  for (const key of Object.getOwnPropertyNames(facts)) {
+    if (!keys.has(key)) throw new TypeError(`${where} returned undeclared "${key}"`);
+  }
+};
+
+export const checkInPlace = (facts: Facts, keys: Keys, where: string): void => {
   requireKeys(facts, keys, where);
   for (const key of Object.getOwnPropertyNames(facts)) {
     if (!keys.has(key)) throw new TypeError(`${where} returned undeclared "${key}"`);
@@ -107,37 +204,4 @@ export const checkHandoff = (before: Facts, after: Facts, declaration: ParsedSid
       throw new TypeError(`${where} added undeclared "${key}"`);
     }
   }
-};
-
-export interface ContinuationAnswer {
-  readonly facts: Facts;
-  readonly declaration: ParsedSide;
-}
-
-export const checkResponse = (
-  answer: Facts,
-  inPlace: Keys | undefined,
-  calls: readonly ContinuationAnswer[],
-  where: string,
-): void => {
-  const keys = Object.getOwnPropertyNames(answer);
-  if (inPlace && keys.every(key => inPlace.has(key)) && [...inPlace].every(([key, required]) =>
-    !required || Object.hasOwn(answer, key))) return;
-
-  const [first] = calls;
-  if (!first) throw new TypeError(`${where} does not match an in-place return or an answered continuation`);
-  if (calls.length === 1) {
-    checkHandoff(first.facts, answer, first.declaration, where);
-    return;
-  }
-
-  const childKeys = new Set(calls.flatMap(call => Object.getOwnPropertyNames(call.facts)));
-  for (const declaration of new Set(calls.map(call => call.declaration))) {
-    if ([...declaration.provides].some(([key, required]) => required && !Object.hasOwn(answer, key))) continue;
-    if ([...declaration.consumes].some(key => Object.hasOwn(answer, key))) continue;
-    if ([...declaration.needs].some(([key, required]) =>
-      required && !declaration.consumes.has(key) && !Object.hasOwn(answer, key))) continue;
-    if (keys.every(key => declaration.provides.has(key) || childKeys.has(key))) return;
-  }
-  throw new TypeError(`${where} returned facts outside its declarations and child answers`);
 };

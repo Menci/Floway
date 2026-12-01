@@ -1,16 +1,5 @@
-import { getCopilotModels } from './catalog.ts';
-import { COPILOT_DEFAULT_FLAGS } from './defaults.ts';
-import { runCopilotScheduledTask } from './scheduled.ts';
-import type { UpstreamModule } from '@floway-dev/upstream';
-
-export const copilotUpstreamModule = {
-  defaultFlags: COPILOT_DEFAULT_FLAGS,
-  getModels: getCopilotModels,
-  runScheduledTask: runCopilotScheduledTask,
-} satisfies UpstreamModule;
-
-export { copilotPipelines } from './pipelines/index.ts';
-export { createCopilotServices, type CopilotService, type CopilotServices } from './service.ts';
+export { copilotUpstreamModule, createCopilotPlugin } from './plugin.ts';
+export type { CopilotPluginOptions } from './runtime.ts';
 
 export {
   clearInProcessCopilotTokenCache,

@@ -5,14 +5,20 @@ import { tagContentReferences, untagContentReferences } from './reference/conten
 import type { ContentReference } from './reference/types.ts';
 import type { RoundTripTurnDigest } from './turn-digest.ts';
 
-const ROUND_TRIP_SIDECAR_VERSION = 1;
+export const ROUND_TRIP_SIDECAR_VERSION = 3;
+const SUPPORTED_SIDECAR_VERSIONS = [1, 2, ROUND_TRIP_SIDECAR_VERSION] as const;
+export type RoundTripSidecarVersion = (typeof SUPPORTED_SIDECAR_VERSIONS)[number];
 
-// One wire version covers every translation subsystem. A field whose format can
-// change derives its own format version from this `v` (currently `v: 1` selects
-// the v1 turn-digest material) instead of carrying a second version member, so
-// advancing any subsystem advances this single `v`.
+export const isSupportedSidecarVersion = (value: unknown): value is RoundTripSidecarVersion =>
+  SUPPORTED_SIDECAR_VERSIONS.some(supported => supported === value);
+
+// One wire version covers every translation subsystem. Each subsystem derives
+// its format rules from this `v` (`v >= 2` selects the v2 Chat Completions
+// turn-digest material and `v >= 3` selects the v3 Responses turn-digest
+// material, while retaining older verification) without per-subsystem version
+// members, so advancing any subsystem advances this single `v`.
 export type RoundTripSidecar<Target extends AssistantTurnProtocol> = {
-  v: 1;
+  v: RoundTripSidecarVersion;
   source: AssistantTurnProtocol;
   target: Target;
   targetTurn: ReferenceableInputAssistantTurnFor<Target, ContentReference>;
@@ -41,7 +47,7 @@ const assertTargetTurnContainer = (target: AssistantTurnProtocol, value: unknown
 };
 
 function assertRoundTripEnvelope(value: Record<string, unknown>): asserts value is AnyRoundTripSidecar {
-  if (value.v !== ROUND_TRIP_SIDECAR_VERSION) throw new TypeError('Assistant-turn sidecar version is unsupported');
+  if (!isSupportedSidecarVersion(value.v)) throw new TypeError('Assistant-turn sidecar version is unsupported');
   if (!isAssistantTurnProtocol(value.source)) throw new TypeError('Assistant-turn sidecar source is invalid');
   if (!isAssistantTurnProtocol(value.target)) throw new TypeError('Assistant-turn sidecar target is invalid');
   assertTargetTurnContainer(value.target, value.targetTurn);

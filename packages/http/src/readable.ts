@@ -4,6 +4,11 @@ export const mapReadableFailure = (
 ): ReadableStream<Uint8Array> => {
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let cancelled = false;
+  const releaseReader = (): void => {
+    const current = reader;
+    reader = undefined;
+    current?.releaseLock();
+  };
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       const current = reader ??= source.getReader();
@@ -12,12 +17,12 @@ export const mapReadableFailure = (
         item = await current.read();
       } catch (cause) {
         if (cancelled) return;
-        current.releaseLock();
+        releaseReader();
         throw map(cause);
       }
       if (cancelled) return;
       if (item.done) {
-        current.releaseLock();
+        releaseReader();
         controller.close();
       } else {
         controller.enqueue(item.value);
@@ -25,14 +30,15 @@ export const mapReadableFailure = (
     },
     async cancel(reason) {
       cancelled = true;
-      if (reader === undefined) {
+      const current = reader;
+      if (current === undefined) {
         await source.cancel(reason);
         return;
       }
       try {
-        await reader.cancel(reason);
+        await current.cancel(reason);
       } finally {
-        reader.releaseLock();
+        releaseReader();
       }
     },
   }, { highWaterMark: 0 });

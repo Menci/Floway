@@ -1,24 +1,27 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
-import { serializeOpenAIImagesEditsBody, serializeOpenAIImagesEditsRequest } from '../src/images.ts';
-import { assertEquals } from '@floway-dev/test-utils';
+import { serializeOpenAIImagesEditsBody, serializeOpenAIImagesEditsJsonPayload } from '../src/images.ts';
 
-const parseJsonBody = async (body: Awaited<ReturnType<typeof serializeOpenAIImagesEditsRequest>>): Promise<unknown> => {
-  if (body instanceof FormData) throw new Error('expected a JSON image-edit body');
-  return await new Response(body.open()).json();
+const parseMultipart = async (
+  serialized: Awaited<ReturnType<typeof serializeOpenAIImagesEditsBody>>,
+): Promise<FormData> => {
+  expect(serialized.body).toBeInstanceOf(Uint8Array);
+  expect(serialized.contentType.startsWith('multipart/form-data; boundary=')).toBe(true);
+  return await new Response(serialized.body, {
+    headers: { 'content-type': serialized.contentType },
+  }).formData();
 };
 
-test('serializeOpenAIImagesEditsRequest preserves reference fields and encodes mixed uploads from their bytes', async () => {
-  const serialized = await serializeOpenAIImagesEditsRequest({
+test('serializeOpenAIImagesEditsJsonPayload and JSON body preserve reference fields and encode uploads as data URLs', async () => {
+  const request = {
     images: [
-      { type: 'reference', reference: { image_url: 'https://example.test/image.png', detail: 'future-field' } },
-      { type: 'upload', file: new File(['inline'], 'inline.png', { type: 'image/png' }) },
+      { type: 'reference' as const, reference: { image_url: 'https://example.test/image.png', detail: 'future-field' } },
+      { type: 'upload' as const, file: { name: 'inline.png', mediaType: 'image/png', bytes: new TextEncoder().encode('inline') } },
     ],
-    mask: { type: 'reference', reference: { file_id: 'file-mask' } },
+    mask: { type: 'reference' as const, reference: { file_id: 'file-mask' } },
     parameters: { prompt: 'edit', background: null },
-  }, 'gpt-image');
-  const body = await parseJsonBody(serialized);
-  assertEquals(body, {
+  };
+  const expected = {
     prompt: 'edit',
     background: null,
     images: [
@@ -27,48 +30,53 @@ test('serializeOpenAIImagesEditsRequest preserves reference fields and encodes m
     ],
     mask: { file_id: 'file-mask' },
     model: 'gpt-image',
-  });
+  };
+
+  expect(serializeOpenAIImagesEditsJsonPayload(request, 'gpt-image')).toEqual(expected);
+
+  const serialized = await serializeOpenAIImagesEditsBody(request, 'gpt-image');
+  expect(serialized.contentType).toBe('application/json');
+  expect(serialized.body).toBeInstanceOf(Uint8Array);
+  expect(JSON.parse(new TextDecoder().decode(serialized.body))).toEqual(expected);
 });
 
-test('serializeOpenAIImagesEditsRequest uses the singular field for one upload and the array field for many', async () => {
-  const first = new File(['first'], 'first.png', { type: 'image/png' });
-  const second = new File(['second'], 'second.png', { type: 'image/png' });
-  const single = await serializeOpenAIImagesEditsRequest({
+test('serializeOpenAIImagesEditsBody uses the singular field for one upload and the array field for many', async () => {
+  const first = { name: 'first.png', mediaType: 'image/png', bytes: new TextEncoder().encode('first') };
+  const second = { name: 'second.png', mediaType: 'image/png', bytes: new TextEncoder().encode('second') };
+  const mask = { name: 'mask.png', mediaType: 'image/png', bytes: new TextEncoder().encode('mask') };
+
+  const single = await parseMultipart(await serializeOpenAIImagesEditsBody({
     images: [{ type: 'upload', file: first }],
     parameters: { prompt: 'single' },
-  }, 'gpt-image');
-  assertEquals(single instanceof FormData, true);
-  const singleForm = single as FormData;
-  assertEquals(singleForm.get('image'), first);
-  assertEquals(singleForm.getAll('image[]'), []);
+  }, 'gpt-image'));
+  const singleImage = single.get('image');
+  expect(singleImage).toBeInstanceOf(File);
+  if (!(singleImage instanceof File)) throw new Error('Expected a File for image');
+  expect(singleImage.name).toBe('first.png');
+  expect(singleImage.type).toBe('image/png');
+  expect(await singleImage.text()).toBe('first');
+  expect(single.getAll('image[]')).toEqual([]);
+  expect(single.get('model')).toBe('gpt-image');
 
-  const multiple = await serializeOpenAIImagesEditsRequest({
+  const multiple = await parseMultipart(await serializeOpenAIImagesEditsBody({
     images: [{ type: 'upload', file: first }, { type: 'upload', file: second }],
-    parameters: { prompt: 'multiple' },
-  }, 'gpt-image');
-  assertEquals(multiple instanceof FormData, true);
-  const multipleForm = multiple as FormData;
-  assertEquals(multipleForm.getAll('image[]'), [first, second]);
-  assertEquals(multipleForm.get('image'), null);
-  assertEquals(multipleForm.get('model'), 'gpt-image');
-});
-
-test('serializeOpenAIImagesEditsBody renders byte files as multipart uploads and JSON data URLs', async () => {
-  const upload = { type: 'upload', file: { name: 'source.png', mediaType: 'image/png', bytes: new Uint8Array([1, 2, 3]) } } as const;
-  const multipart = await serializeOpenAIImagesEditsBody({ images: [upload], parameters: { prompt: 'edit' } }, 'image-model');
-  const form = await new Response(multipart.body, { headers: { 'content-type': multipart.contentType } }).formData();
-  const file = form.get('image');
-  if (!(file instanceof File)) throw new Error('Expected the image edit file');
-  assertEquals(file.name, 'source.png');
-  assertEquals(file.type, 'image/png');
-  assertEquals(new Uint8Array(await file.arrayBuffer()), new Uint8Array([1, 2, 3]));
-
-  const json = await serializeOpenAIImagesEditsBody({
-    images: [upload, { type: 'reference', reference: { file_id: 'image-id' } }],
-    parameters: { prompt: 'edit' },
-  }, 'image-model');
-  assertEquals(json.contentType, 'application/json');
-  assertEquals(await new Response(json.body).json(), {
-    prompt: 'edit', images: [{ image_url: 'data:image/png;base64,AQID' }, { file_id: 'image-id' }], model: 'image-model',
-  });
+    mask: { type: 'upload', file: mask },
+    parameters: { prompt: 'multiple', n: 2 },
+  }, 'gpt-image'));
+  const uploadedImages = multiple.getAll('image[]');
+  expect(uploadedImages).toHaveLength(2);
+  expect(await Promise.all(uploadedImages.map(async entry => {
+    if (!(entry instanceof File)) throw new Error('Expected File entries');
+    return { name: entry.name, type: entry.type, text: await entry.text() };
+  }))).toEqual([
+    { name: 'first.png', type: 'image/png', text: 'first' },
+    { name: 'second.png', type: 'image/png', text: 'second' },
+  ]);
+  const uploadedMask = multiple.get('mask');
+  expect(uploadedMask).toBeInstanceOf(File);
+  if (!(uploadedMask instanceof File)) throw new Error('Expected File for mask');
+  expect(await uploadedMask.text()).toBe('mask');
+  expect(multiple.get('image')).toBeNull();
+  expect(multiple.get('n')).toBe('2');
+  expect(multiple.get('model')).toBe('gpt-image');
 });

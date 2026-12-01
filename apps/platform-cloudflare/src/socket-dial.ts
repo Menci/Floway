@@ -1,6 +1,6 @@
 import { connect } from 'cloudflare:sockets';
 
-import { isCloudflareNetworkFailure } from './network-failure.ts';
+import { isCloudflareSocketOpenFailure } from './network-failure.ts';
 import { cloudflareSocketReadable, cloudflareSocketWritable } from './socket-streams.ts';
 import { HttpTransportError, isCausedBy, signalAbortReason, userspaceTls } from '@floway-dev/http';
 import { normalizeDialHost, throwAbort, type DialedSocket, type SocketDial } from '@floway-dev/platform';
@@ -53,21 +53,38 @@ export const cloudflareSocketDial: SocketDial = {
     const signal = opts?.signal;
     const opening = Promise.withResolvers<void>();
     void socket.opened.then(() => opening.resolve(), opening.reject);
-    const read = cloudflareSocketReadable(socket.readable);
-    const write = cloudflareSocketWritable(socket.writable);
+    const streams: {
+      read?: ReturnType<typeof cloudflareSocketReadable>;
+      write?: ReturnType<typeof cloudflareSocketWritable>;
+    } = {};
     let closePromise: Promise<void> | undefined;
-    let abortRead: Promise<void> | undefined;
-    const close = (): Promise<void> => closePromise ??= Promise.all([safeClose(), abortRead])
-      .then(() => undefined).finally(removeAbortListener);
+    let abortPending: Promise<void> | undefined;
     const removeAbortListener = (): void => signal?.removeEventListener('abort', abortListener);
+    const close = (): Promise<void> => {
+      removeAbortListener();
+      return closePromise ??= (async () => {
+        await Promise.all([safeClose(), abortPending]);
+        streams.write?.close();
+        await streams.read?.close();
+      })();
+    };
     const abortListener = (): void => {
       const reason = signalAbortReason(signal!);
-      // Native results already settled in this turn keep their original cause.
-      queueMicrotask(() => {
-        opening.reject(reason);
-        abortRead = read.abort(reason).catch(() => { /* the socket may already have closed */ });
-        write.abort(reason);
-        void close();
+      // Assign synchronously before deferring so a concurrent close() awaits
+      // the deferred abort teardown rather than resolving ahead of it.
+      abortPending = new Promise<void>(resolve => {
+        // Native results already settled in this turn keep their original cause.
+        queueMicrotask(() => {
+          opening.reject(reason);
+          const teardown = streams.read === undefined
+            ? Promise.resolve()
+            : streams.read.abort(reason).catch(() => { /* the socket may already have closed */ });
+          streams.write?.abort(reason);
+          void teardown.finally(() => {
+            resolve();
+            void close();
+          });
+        });
       });
     };
     signal?.addEventListener('abort', abortListener, { once: true });
@@ -81,7 +98,7 @@ export const cloudflareSocketDial: SocketDial = {
       await close();
       if (isCausedBy(cause, signal?.reason)) throw cause;
       if (cause instanceof Error && cause.message.startsWith(PROXY_CONNECT_REJECTION)) throw new ProxyConnectRejection(host, port, cause);
-      if (isCloudflareNetworkFailure(cause)) throw new HttpTransportError(cause);
+      if (isCloudflareSocketOpenFailure(cause)) throw new HttpTransportError(cause);
       throw cause;
     }
 
@@ -89,6 +106,12 @@ export const cloudflareSocketDial: SocketDial = {
       await close();
       throwAbort(signal);
     }
+
+    // Lock the underlying socket streams only once the connection has opened.
+    const read = cloudflareSocketReadable(socket.readable);
+    const write = cloudflareSocketWritable(socket.writable);
+    streams.read = read;
+    streams.write = write;
 
     return {
       readable: read.readable,

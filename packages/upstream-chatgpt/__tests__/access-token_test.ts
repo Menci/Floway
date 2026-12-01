@@ -7,7 +7,7 @@ import {
   putChatGPTAccessToken,
   type ChatGPTAccessTokenEntry,
 } from '../src/access-token.ts';
-import { ChatGPTOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
+import { ChatGPTOAuthRequestError, ChatGPTOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ChatGPTUpstreamState } from '../src/state.ts';
 import { directFetcher, initUpstreamRuntimeRepo, type UpstreamRecord } from '@floway-dev/upstream';
 
@@ -178,6 +178,31 @@ describe('ensureChatGPTAccessToken', () => {
     const mint = vi.fn().mockRejectedValue(new ChatGPTOAuthSessionTerminatedError({ code: 'invalid_grant', message: 'revoked' }));
     await expect(ensureChatGPTAccessToken(upstreamId, accountId, mint)).rejects.toBeInstanceOf(ChatGPTOAuthSessionTerminatedError);
     expect(repo.writes).toEqual([]);
+  });
+
+  test('aborting during initial repo read skips mint and lets a subsequent live caller refresh cleanly', async () => {
+    const controller = new AbortController();
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>(resolve => { releaseRead = resolve; });
+    const baseGetById = repo.getById.getMockImplementation()!;
+    repo.getById.mockImplementationOnce(async id => {
+      await readGate;
+      return await baseGetById(id);
+    });
+
+    const abortedMint = vi.fn();
+    const pendingAbort = ensureChatGPTAccessToken(upstreamId, accountId, abortedMint, false, { signal: controller.signal });
+    controller.abort(new Error('cancelled during getById'));
+    await expect(pendingAbort).rejects.toBeInstanceOf(ChatGPTOAuthRequestError);
+
+    const liveMinted: ChatGPTAccessTokenEntry = { token: 'at_live', expiresAt: farFutureMs, refreshedAt: 'now' };
+    const liveMint = vi.fn().mockResolvedValue(liveMinted);
+    const pendingLive = ensureChatGPTAccessToken(upstreamId, accountId, liveMint);
+    releaseRead();
+
+    await expect(pendingLive).resolves.toEqual(liveMinted);
+    expect(abortedMint).not.toHaveBeenCalled();
+    expect(liveMint).toHaveBeenCalledOnce();
   });
 });
 

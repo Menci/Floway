@@ -2,8 +2,6 @@ import { z } from 'zod';
 
 import { accessRecordInputSchema } from '../../access-control/schemas.ts';
 import type { AccessRecordInput } from '../../access-control/types.ts';
-import { parseWebSearchConfigStrict } from '../../data-plane/tools/web-search/config.ts';
-import type { WebSearchConfig } from '../../data-plane/tools/web-search/types.ts';
 import { parseDisabledPublicModelIdsWire } from '../../repo/disabled-public-models.ts';
 import { isOpenAIResponsesRetentionSeconds, OPENAI_RESPONSES_RETENTION_MAX_SECONDS, OPENAI_RESPONSES_RETENTION_MIN_SECONDS } from '../../repo/openai-responses-retention.ts';
 import { isDirectFallbackId, normalizeProxyFallbackList } from '../../repo/proxy-fallback-list.ts';
@@ -13,6 +11,8 @@ import { PASSWORD_HASH_SCHEME } from '../../shared/passwords.ts';
 import { RETENTION_MAX_SECONDS } from '../../shared/retention.ts';
 import { parseServerSecret } from '../../shared/server-secret.ts';
 import { isWebSearchBackendName } from '../../shared/web-search-backends.ts';
+import { parseWebSearchConfigStrict } from '../../tools/web-search/config.ts';
+import type { WebSearchConfig } from '../../tools/web-search/types.ts';
 import { supportsManualModels } from '../../upstreams/models-refresh.ts';
 import { USERNAME_PATTERN } from '../schemas.ts';
 import { isRecord } from '../shared/field-validators.ts';

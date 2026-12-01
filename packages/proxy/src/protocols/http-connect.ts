@@ -73,6 +73,12 @@ const dialHttpConnectInner = async (
 
   const HEADER_BUFFER_CAP = 64 * 1024;
   const reader = socket.readable.getReader();
+  let released = false;
+  const releaseReader = (): void => {
+    if (released) return;
+    released = true;
+    reader.releaseLock();
+  };
   let buf = new Uint8Array(0);
   let idx = -1;
   try {
@@ -96,7 +102,9 @@ const dialHttpConnectInner = async (
       throw new ProxyDialError(`CONNECT replied ${match[1]} ${match[2]!}`.trimEnd(), 'proxy-handshake');
     }
   } catch (cause) {
-    reader.releaseLock();
+    try { await reader.cancel(cause); } catch { /* stream may already be errored */ } finally {
+      releaseReader();
+    }
     throw cause;
   }
 
@@ -113,21 +121,21 @@ const dialHttpConnectInner = async (
         const item = await reader.read();
         if (cancelled) return;
         if (item.done) {
-          reader.releaseLock();
+          releaseReader();
           controller.close();
         } else {
           controller.enqueue(item.value);
         }
       } catch (cause) {
         if (cancelled) return;
-        reader.releaseLock();
+        releaseReader();
         controller.error(cause);
       }
     },
     async cancel(reason) {
       cancelled = true;
       try { await reader.cancel(reason); } finally {
-        reader.releaseLock();
+        releaseReader();
         await socket.close();
       }
     },

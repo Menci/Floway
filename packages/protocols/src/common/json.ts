@@ -12,19 +12,23 @@ export type JsonNumber = number | { readonly rawJSON: string };
 
 const jsonWithRawCheck = JSON as typeof JSON & { isRawJSON?: (value: unknown) => boolean };
 
-export const isRawNumber = (value: unknown): boolean => jsonWithRawCheck.isRawJSON?.(value) === true;
+const isRawJson = (value: unknown): value is { readonly rawJSON: string } =>
+  jsonWithRawCheck.isRawJSON?.(value) === true;
+
+export const isRawNumber = (value: unknown): boolean => isRawJson(value);
 
 export const isFiniteJsonNumber = (value: unknown): value is JsonNumber =>
   typeof value === 'number'
     ? Number.isFinite(value)
-    : isRawNumber(value) && Number.isFinite(Number((value as { rawJSON: string }).rawJSON));
+    : isRawJson(value) && Number.isFinite(Number(value.rawJSON));
 
 export const finiteJsonNumberValue = (value: unknown): number | undefined =>
   isFiniteJsonNumber(value) ? (typeof value === 'number' ? value : Number(value.rawJSON)) : undefined;
 
 export const nonNegativeJsonInteger = (value: unknown): number | undefined => {
   const number = finiteJsonNumberValue(value);
-  return number !== undefined && Number.isSafeInteger(number) && number >= 0 ? number : undefined;
+  if (number === undefined || !Number.isSafeInteger(number) || number < 0) return undefined;
+  return number === 0 ? 0 : number;
 };
 
 // Read a numeric answer field, keeping an exact source token when the parser
@@ -230,4 +234,4 @@ export const jsonInteger = (value: bigint): number | { readonly rawJSON: string 
 };
 
 export const isJsonObject = (value: unknown): value is JsonObject =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+  typeof value === 'object' && value !== null && !Array.isArray(value) && !isRawJson(value);

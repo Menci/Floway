@@ -1,5 +1,4 @@
 import type { Result } from '@floway-dev/pipeline';
-import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { OpenAIResponsesOutputItemEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 const MAX_INDEXED_OUTPUT_ITEMS = 16_384;
@@ -35,9 +34,13 @@ export const createChatGPTResponsesOutputRestorer = (): (
           return invalidOutput(`ChatGPT output_index ${event.output_index} has conflicting item IDs ${previousId} and ${event.item.id}`);
         }
         if (previousIndex === undefined) {
-          if (itemIndices.size >= MAX_INDEXED_OUTPUT_ITEMS) throw new RangeError('ChatGPT Responses output item index exceeds 16384 items');
+          if (itemIndices.size >= MAX_INDEXED_OUTPUT_ITEMS) {
+            throw new RangeError('ChatGPT Responses output item index exceeds 16384 items');
+          }
           retainedIdBytes += encoder.encode(event.item.id).length;
-          if (retainedIdBytes + retainedBytes > MAX_RESTORED_OUTPUT_BYTES) throw new RangeError('ChatGPT Responses output restoration exceeds 64 MiB');
+          if (retainedIdBytes + retainedBytes > MAX_RESTORED_OUTPUT_BYTES) {
+            throw new RangeError('ChatGPT Responses output restoration exceeds 64 MiB');
+          }
         }
         itemIndices.set(event.item.id, event.output_index);
         indexedIds.set(event.output_index, event.item.id);
@@ -45,10 +48,14 @@ export const createChatGPTResponsesOutputRestorer = (): (
     }
     if (event.type === 'response.output_item.done') {
       const previous = closedItems.get(event.output_index);
-      if (previous === undefined && closedItems.size >= MAX_INDEXED_OUTPUT_ITEMS) throw new RangeError('ChatGPT Responses closed output exceeds 16384 items');
+      if (previous === undefined && closedItems.size >= MAX_INDEXED_OUTPUT_ITEMS) {
+        throw new RangeError('ChatGPT Responses closed output exceeds 16384 items');
+      }
       const size = encoder.encode(JSON.stringify(event.item)).length;
       retainedBytes += size - (previous?.size ?? 0);
-      if (retainedIdBytes + retainedBytes > MAX_RESTORED_OUTPUT_BYTES) throw new RangeError('ChatGPT Responses output restoration exceeds 64 MiB');
+      if (retainedIdBytes + retainedBytes > MAX_RESTORED_OUTPUT_BYTES) {
+        throw new RangeError('ChatGPT Responses output restoration exceeds 64 MiB');
+      }
       closedItems.set(event.output_index, { item: event.item, size });
     }
     if (event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed') {
@@ -65,13 +72,17 @@ export const createChatGPTResponsesOutputRestorer = (): (
           if (outputIndex === undefined) {
             return invalidOutput(`ChatGPT terminal output item ${item.id ?? item.type} has no observed output_index; cannot restore omitted output`);
           }
-          if (statedIndices.has(outputIndex)) return invalidOutput(`ChatGPT terminal output repeats output_index ${outputIndex}`);
+          if (statedIndices.has(outputIndex)) {
+            return invalidOutput(`ChatGPT terminal output repeats output_index ${outputIndex}`);
+          }
           statedIndices.add(outputIndex);
           indexedOutput.set(outputIndex, item);
         }
         const output: OpenAIResponsesOutputItemEx[] = [];
         for (const [outputIndex, item] of [...indexedOutput].sort(([left], [right]) => left - right)) {
-          if (outputIndex !== output.length) return invalidOutput(`ChatGPT terminal output is missing output_index ${output.length}`);
+          if (outputIndex !== output.length) {
+            return invalidOutput(`ChatGPT terminal output is missing output_index ${output.length}`);
+          }
           output.push(item);
         }
         return { ok: true, value: { ...event, response: { ...event.response, output } } };
@@ -79,19 +90,4 @@ export const createChatGPTResponsesOutputRestorer = (): (
     }
     return { ok: true, value: event };
   };
-};
-
-export const restoreChatGPTResponsesOutput = async function* (
-  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
-): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
-  const restore = createChatGPTResponsesOutputRestorer();
-  for await (const frame of frames) {
-    if (frame.type !== 'event') {
-      yield frame;
-      continue;
-    }
-    const restored = restore(frame.event);
-    if (!restored.ok) throw restored.error;
-    yield eventFrame(restored.value);
-  }
 };

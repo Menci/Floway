@@ -1,9 +1,13 @@
-import type { UpstreamRequestFacts } from './pipeline-facts.ts';
-import { sendHttpRequest, type Fetcher, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
-import { factSpace } from '@floway-dev/pipeline';
+import type { UpstreamServices, UpstreamSnapshot } from './pipeline-facts.ts';
+import { sendHttpRequest, type HttpHeaders, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
+import { defineFacts, optional, required } from '@floway-dev/pipeline';
 
-export interface UpstreamHttpServices {
-  fetcher(upstreamId: string): Fetcher;
+export interface UpstreamHttpRequestFacts {
+  'http.headers': HttpHeaders;
+  'http.url': string;
+  'http.method': string;
+  'http.body': Uint8Array | null;
+  upstream: UpstreamSnapshot;
 }
 
 export interface UpstreamHttpResponseFacts {
@@ -11,18 +15,36 @@ export interface UpstreamHttpResponseFacts {
   'http.error': HttpStreamError;
 }
 
-const { defineStage } = factSpace<Pick<UpstreamRequestFacts, 'http' | 'upstream'>, UpstreamHttpResponseFacts, UpstreamHttpServices>();
+const { defineStage } = defineFacts<UpstreamHttpRequestFacts, UpstreamHttpResponseFacts, UpstreamServices>();
 
 export const httpTerminal = defineStage({
   name: 'http',
-  request: { needs: ['http', 'upstream'] },
-  return: { provides: ['http', 'http.error?'] },
-  async execute({ http, upstream }, scope) {
-    const { body, ...request } = http;
-    if (body !== null && typeof body !== 'string' && !(body instanceof Uint8Array)) {
-      throw new TypeError('The upstream dial stage must serialize the HTTP request body');
+  request: {
+    needs: {
+      'http.url': required<string>(),
+      'http.method': required<string>(),
+      'http.headers': required<HttpHeaders>(),
+      'http.body': required<Uint8Array | null>(),
+      upstream: required<UpstreamSnapshot>(),
+    },
+  },
+  return: {
+    provides: {
+      http: required<HttpResponseFact | null>(),
+      'http.error': optional<HttpStreamError>(),
+    },
+  },
+  async execute(facts, scope) {
+    if (scope.signal.aborted) {
+      return { http: null, 'http.error': { kind: 'abort', cause: scope.signal.reason } };
     }
-    const sent = await sendHttpRequest(scope.services.fetcher(upstream.id), { ...request, body }, scope.signal);
+    const fetcher = await scope.services.fetcher(facts.upstream);
+    const sent = await sendHttpRequest(fetcher, {
+      url: facts['http.url'],
+      method: facts['http.method'],
+      headers: facts['http.headers'],
+      body: facts['http.body'],
+    }, scope.signal);
     if (!sent.ok) return { http: null, 'http.error': sent.error };
 
     const { body: source, ...response } = sent.value;

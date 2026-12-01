@@ -4,14 +4,19 @@ import { PassThrough, pipeline, Readable, type Duplex } from 'node:stream';
 import { isNodeSocketFailure } from './network-failure.ts';
 import { HttpTransportError, isCausedBy, mapReadableFailure, signalAbortReason } from '@floway-dev/http';
 
-export const bindSocketAbort = (socket: Duplex, signal: AbortSignal | undefined): void => {
-  if (signal === undefined) return;
+export const bindSocketAbort = (socket: Duplex, signal: AbortSignal | undefined): () => void => {
+  if (signal === undefined) return () => {};
   const abort = (): void => {
     if (!socket.destroyed) socket.destroy(signalAbortReason(signal));
   };
+  const detach = (): void => {
+    signal.removeEventListener('abort', abort);
+    socket.off('close', detach);
+  };
   signal.addEventListener('abort', abort, { once: true });
-  socket.once('close', () => signal.removeEventListener('abort', abort));
+  socket.once('close', detach);
   if (signal.aborted) abort();
+  return detach;
 };
 
 export const socketFailure = (

@@ -26,8 +26,11 @@ class HttpAbortReason extends Error {
 export const bindHttpAbort = (parent: AbortSignal) => {
   const controller = new AbortController();
   const abort = () => controller.abort(new HttpAbortReason(parent.reason));
+  if (parent.aborted) {
+    abort();
+    return { signal: controller.signal, release: () => {} };
+  }
   parent.addEventListener('abort', abort, { once: true });
-  if (parent.aborted) abort();
   return { signal: controller.signal, release: () => parent.removeEventListener('abort', abort) };
 };
 

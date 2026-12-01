@@ -8,14 +8,25 @@ import { hashRoundTripContent } from '../../src/round-trip/hash.ts';
 import type { AssistantTurnProtocol, InputAssistantTurnFor } from '../../src/round-trip/input-assistant-turn.ts';
 import type { ReferenceableInputAssistantTurnFor } from '../../src/round-trip/reference/assistant-turn-types.ts';
 import { ContentReference } from '../../src/round-trip/reference/types.ts';
-import { encodeRoundTripSidecar } from '../../src/round-trip/sidecar.ts';
+import { ROUND_TRIP_SIDECAR_VERSION, encodeRoundTripSidecar } from '../../src/round-trip/sidecar.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { expectTrip } from '../trip.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsAssistantMessageEx, OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
-import { routeAnthropicMessagesViaOpenAIChatCompletions, routeAnthropicMessagesViaOpenAIResponses, routeGeminiGenerateContentViaAnthropicMessages, routeGeminiGenerateContentViaOpenAIChatCompletions, routeGeminiGenerateContentViaOpenAIResponses, routeOpenAIChatCompletionsViaAnthropicMessages, routeOpenAIChatCompletionsViaOpenAIResponses, routeOpenAIResponsesViaAnthropicMessages, routeOpenAIResponsesViaOpenAIChatCompletions } from '@floway-dev/translate';
+import {
+  routeAnthropicMessagesViaOpenAIChatCompletions,
+  routeAnthropicMessagesViaOpenAIResponses,
+  routeGeminiGenerateContentViaAnthropicMessages,
+  routeGeminiGenerateContentViaOpenAIChatCompletions,
+  routeGeminiGenerateContentViaOpenAIResponses,
+  routeOpenAIChatCompletionsViaAnthropicMessages,
+  routeOpenAIChatCompletionsViaGeminiGenerateContent,
+  routeOpenAIChatCompletionsViaOpenAIResponses,
+  routeOpenAIResponsesViaAnthropicMessages,
+  routeOpenAIResponsesViaOpenAIChatCompletions,
+} from '@floway-dev/translate';
 
 const context = { sidecarCodec: createTestSidecarCodec('test-codec-scope'), fallbackMaxOutputTokens: undefined };
 const chat = (carrier: string, text = 'answer'): OpenAIChatCompletionsPayloadEx => {
@@ -34,16 +45,18 @@ const turnDigest = async (source: AssistantTurnProtocol) => source === 'openaiCh
       ? await computeOpenAIResponsesTurnDigest([{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answer' }] }])
       : await computeGeminiGenerateContentTurnDigest([{ role: 'model', parts: [{ text: 'answer' }] }]);
 
-type NativeProtocol = 'anthropicMessages' | 'openaiChatCompletions' | 'openaiResponses';
-const nativeTurn = (target: NativeProtocol, text = 'restored'): InputAssistantTurnFor<NativeProtocol> => target === 'openaiChatCompletions'
+const nativeTurn = (target: AssistantTurnProtocol, text = 'restored'): InputAssistantTurnFor<AssistantTurnProtocol> => target === 'openaiChatCompletions'
   ? { role: 'assistant', content: text }
   : target === 'anthropicMessages'
     ? { role: 'assistant', content: [{ type: 'text', text, citations: [] }] }
-    : [{ type: 'message', role: 'assistant', content: text }];
+    : target === 'openaiResponses'
+      ? [{ type: 'message', role: 'assistant', content: text }]
+      : [{ role: 'model', parts: [{ text }] }];
 
 const cases = [
   { source: 'openaiChatCompletions', target: 'anthropicMessages', run: (carrier: string) => routeOpenAIChatCompletionsViaAnthropicMessages(chat(carrier), context) },
   { source: 'openaiChatCompletions', target: 'openaiResponses', run: (carrier: string) => routeOpenAIChatCompletionsViaOpenAIResponses(chat(carrier), context) },
+  { source: 'openaiChatCompletions', target: 'geminiGenerateContent', run: (carrier: string) => routeOpenAIChatCompletionsViaGeminiGenerateContent(chat(carrier), context) },
   { source: 'anthropicMessages', target: 'openaiChatCompletions', run: (carrier: string) => routeAnthropicMessagesViaOpenAIChatCompletions(messages(carrier), context) },
   { source: 'anthropicMessages', target: 'openaiResponses', run: (carrier: string) => routeAnthropicMessagesViaOpenAIResponses(messages(carrier), context) },
   { source: 'openaiResponses', target: 'anthropicMessages', run: (carrier: string) => routeOpenAIResponsesViaAnthropicMessages(responses(carrier), context) },
@@ -52,29 +65,36 @@ const cases = [
   { source: 'geminiGenerateContent', target: 'openaiChatCompletions', run: (carrier: string) => routeGeminiGenerateContentViaOpenAIChatCompletions(gemini(carrier), context) },
   { source: 'geminiGenerateContent', target: 'openaiResponses', run: (carrier: string) => routeGeminiGenerateContentViaOpenAIResponses(gemini(carrier), context) },
 ] as const;
-// Reference hydration does not depend on the protocol pair, so one source spanning every target covers it.
-const geminiCases = cases.filter(({ source }) => source === 'geminiGenerateContent');
+// Reference hydration does not depend on the source/target pair, so one case per target protocol covers all four targets.
+const hydrationCases = [
+  ...cases.filter(({ source }) => source === 'geminiGenerateContent'),
+  cases.find(({ source, target }) => source === 'openaiChatCompletions' && target === 'geminiGenerateContent')!,
+];
 
 test.each(cases)('receives recognized $source history via $target', async ({ source, target, run }) => {
   const native = nativeTurn(target);
   const carrier = await encodeRoundTripSidecar(createTestSidecarCodec(), { v: 1, source, target, targetTurn: native, sourceTurnDigest: await turnDigest(source) });
   const trip = expectTrip(await run(carrier));
-  expect('input' in trip.target ? trip.target.input : trip.target.messages).toEqual(target === 'openaiResponses' ? native : [native]);
+  expect('input' in trip.target ? trip.target.input : 'contents' in trip.target ? trip.target.contents : trip.target.messages)
+    .toEqual(target === 'openaiResponses' || target === 'geminiGenerateContent' ? native : [native]);
 });
 
-test.each(geminiCases)('hydrates $source text references before restoring $target history', async ({ source, target, run }) => {
+test.each(hydrationCases)('hydrates $source text references before restoring $target history', async ({ source, target, run }) => {
   const reference = new ContentReference('text', [[0, 0, 3]]);
-  const targetTurn: ReferenceableInputAssistantTurnFor<NativeProtocol, ContentReference> = target === 'openaiChatCompletions'
+  const targetTurn: ReferenceableInputAssistantTurnFor<AssistantTurnProtocol, ContentReference> = target === 'openaiChatCompletions'
     ? { role: 'assistant', content: reference }
     : target === 'anthropicMessages'
       ? { role: 'assistant', content: [{ type: 'text', text: reference, citations: [] }] }
-      : [{ type: 'message', role: 'assistant', content: reference }];
+      : target === 'openaiResponses'
+        ? [{ type: 'message', role: 'assistant', content: reference }]
+        : [{ role: 'model', parts: [{ text: reference }] }];
   const carrier = await encodeRoundTripSidecar(createTestSidecarCodec(), {
     v: 1, source, target, targetTurn, referencedContentHashes: [await hashRoundTripContent('answer')], sourceTurnDigest: await turnDigest(source),
   });
   const trip = expectTrip(await run(carrier));
   const native = nativeTurn(target, 'ans');
-  expect('input' in trip.target ? trip.target.input : trip.target.messages).toEqual(target === 'openaiResponses' ? native : [native]);
+  expect('input' in trip.target ? trip.target.input : 'contents' in trip.target ? trip.target.contents : trip.target.messages)
+    .toEqual(target === 'openaiResponses' || target === 'geminiGenerateContent' ? native : [native]);
 });
 
 test('hydrates a native JSON field from a replayed GenerateContent argument candidate', async () => {
@@ -131,4 +151,40 @@ test('preserves ordinary GenerateContent null-argument handling', async () => {
   expect(messagesTrip.target.messages).toMatchObject([
     { role: 'assistant', content: [{ type: 'tool_use', name: 'lookup', input: null }] },
   ]);
+});
+
+test('restores a v2 Chat Completions tool-call turn when the client omits null fields on replay', async () => {
+  const toolCalls = [{ id: 'call_1', type: 'function' as const, function: { name: 'lookup', arguments: '{"x":1}' } }];
+  const native: InputAssistantTurnFor<'anthropicMessages'> = {
+    role: 'assistant',
+    content: [
+      { type: 'thinking', thinking: 'plan', signature: 'native-sig' },
+      { type: 'tool_use', id: 'call_1', name: 'lookup', input: { x: 1 } },
+    ],
+  };
+  const digest = await computeOpenAIChatCompletionsTurnDigest({
+    role: 'assistant',
+    content: null,
+    refusal: null,
+    function_call: null,
+    tool_calls: toolCalls,
+  });
+  const carrier = await encodeRoundTripSidecar(createTestSidecarCodec(), {
+    v: ROUND_TRIP_SIDECAR_VERSION,
+    source: 'openaiChatCompletions',
+    target: 'anthropicMessages',
+    targetTurn: native,
+    sourceTurnDigest: digest,
+  });
+  const replayedAssistant: OpenAIChatCompletionsAssistantMessageEx = {
+    role: 'assistant',
+    tool_calls: toolCalls,
+    reasoning_details: [{ type: 'reasoning.encrypted', data: carrier }],
+  };
+  const trip = expectTrip(await routeOpenAIChatCompletionsViaAnthropicMessages({
+    model: 'source',
+    stream: true,
+    messages: [replayedAssistant, { role: 'tool', tool_call_id: 'call_1', content: 'done' }],
+  }, context));
+  expect(trip.target.messages[0]).toEqual(native);
 });

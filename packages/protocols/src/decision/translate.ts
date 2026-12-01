@@ -15,12 +15,11 @@ import type {
   DecisionState,
   ParsedDecisionRequest,
 } from './index.ts';
-import { isFiniteJsonNumber, type JsonNumber } from '../common/json.ts';
+import { isFiniteJsonNumber, isJsonObject, type JsonNumber } from '../common/json.ts';
 import type { DecisionProtocol } from '../common/models.ts';
 import type { Result } from '@floway-dev/pipeline';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = isJsonObject;
 
 const requiredString = (value: unknown, field: string, Invalid: new (message: string) => Error = Error): string => {
   if (typeof value !== 'string' || value.length === 0) throw new Invalid(`${field} must be a non-empty string`);

@@ -1,5 +1,5 @@
 import type { OpenAICompletionsChoice, OpenAICompletionsResult, OpenAICompletionsUsage } from './index.ts';
-import { finiteJsonNumberValue, isJsonObject, isRawNumber, nonNegativeJsonInteger } from '../common/json.ts';
+import { finiteJsonNumberValue, isJsonObject, nonNegativeJsonInteger } from '../common/json.ts';
 import type { Result } from '@floway-dev/pipeline';
 
 const normalizeChoice = (choice: unknown): OpenAICompletionsChoice | undefined => {
@@ -21,7 +21,7 @@ const normalizeUsage = (usage: unknown): OpenAICompletionsUsage | undefined => {
   };
   const details = usage.prompt_tokens_details;
   if (details === undefined) return normalized;
-  if (!isJsonObject(details) || isRawNumber(details)) return undefined;
+  if (!isJsonObject(details)) return undefined;
   const cachedTokens = nonNegativeJsonInteger(details.cached_tokens);
   if (details.cached_tokens !== undefined && cachedTokens === undefined) return undefined;
   return {

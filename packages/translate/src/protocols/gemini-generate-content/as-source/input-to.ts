@@ -19,6 +19,7 @@ import type {
   IRInputToolResultContentPart,
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
+import { generateContentServiceTierToIR } from '../service-tier.ts';
 import { geminiGenerateContentPartKind } from '@floway-dev/protocols/gemini-generate-content';
 import type { GeminiGenerateContentThinkingConfig, GeminiGenerateContentContent, GeminiGenerateContentPart, GeminiGenerateContentPayload, GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
 
@@ -220,6 +221,19 @@ const toolsToIR = (payload: GeminiGenerateContentPayload): Pick<IRInputRequestHe
   };
 };
 
+const geminiGenerateContentCallIds = (turn: GeminiGenerateContentSourceAssistantTurn): readonly (string | undefined)[] => {
+  const callIds: (string | undefined)[] = [];
+  for (const content of turn) {
+    for (const part of content.parts ?? []) {
+      if (part.functionCall !== undefined) {
+        const id = part.functionCall.id;
+        callIds.push(id === undefined || id === '' ? undefined : id);
+      }
+    }
+  }
+  return callIds;
+};
+
 export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentRequest): SourceReading<GeminiGenerateContentSourceAssistantTurn> => {
   let contentIndex = 0;
   const instruction = geminiGenerateContentSystemToIR(payload.systemInstruction);
@@ -229,7 +243,7 @@ export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentR
     contentIndex += turn.items.length;
     const toIRInputTurns = () => turnToIRTurns(turn, at);
     if (turn.role !== 'assistant') return { kind: 'client', toIRInputTurns };
-    return { kind: 'assistant', assistantTurn: turn.items, toIRInputTurns };
+    return { kind: 'assistant', assistantTurn: turn.items, toIRInputTurns, callIds: () => geminiGenerateContentCallIds(turn.items) };
   };
 
   return {
@@ -264,6 +278,7 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentRequest
   const outputFormat: IRInputOutputFormat | undefined = schema !== undefined
     ? { type: 'json_schema', schema: klona(schema), name: 'gemini_response' }
     : config?.responseMimeType === 'application/json' ? { type: 'json_object' } : undefined;
+  const serviceTier = generateContentServiceTierToIR(payload.serviceTier);
 
   return {
     model: payload.model,
@@ -275,6 +290,7 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentRequest
     ...(config?.seed == null ? {} : { seed: config.seed }),
     ...(config?.maxOutputTokens == null ? {} : { max_output_tokens: config.maxOutputTokens }),
     ...(outputFormat === undefined ? {} : { output_format: outputFormat }),
+    ...(serviceTier === undefined ? {} : { service_tier: serviceTier }),
     ...(config?.candidateCount == null ? {} : { choice_count: config.candidateCount }),
     ...(config?.presencePenalty == null ? {} : { presence_penalty: config.presencePenalty }),
     ...(config?.frequencyPenalty == null ? {} : { frequency_penalty: config.frequencyPenalty }),

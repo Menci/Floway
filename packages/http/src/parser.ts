@@ -25,11 +25,13 @@ export const toWebResponse = (
   contentDecoders?: HttpContentDecoders,
 ): FetchResponse => {
   if (raw.status < 200 || raw.status > 599) {
-    throw new HttpResponseError(
+    const error = new HttpResponseError(
       `status ${raw.status} is outside the Web Response constructible range 200..599`,
       'BAD_STATUS_LINE',
       { rfc: 'WHATWG Fetch §response-class' },
     );
+    void raw.body.cancel(error).catch(() => {});
+    throw error;
   }
   const { status } = raw;
   // The parsed status is final. Fetch requires a null body on 204, 205, and 304.
@@ -373,6 +375,31 @@ const finalizeResponse = (
   return { status, statusText, headers, headerLines: lines, body };
 };
 
+const makeReaderGuard = (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+  let released = false;
+  let closing: Promise<void> | undefined;
+  const release = (): void => {
+    if (released) return;
+    released = true;
+    reader.releaseLock();
+  };
+  const close = (reason?: unknown): Promise<void> => {
+    if (closing !== undefined) return closing;
+    if (released) return Promise.resolve();
+    closing = (async () => {
+      try {
+        await reader.cancel(reason);
+      } catch {
+        // Underlying transport may already be closed or errored.
+      } finally {
+        release();
+      }
+    })();
+    return closing;
+  };
+  return { release, close };
+};
+
 // Body framing — Content-Length. Frames the body to exactly `total` bytes:
 // surfaces TRAILING_BODY_BYTES if the transport delivers more (the next
 // message of a keep-alive connection in our non-keep-alive world means the
@@ -383,14 +410,17 @@ const lengthBody = (
   total: number,
 ): ReadableStream<Uint8Array> => {
   let consumed = 0;
+  let cancelled = false;
+  const guard = makeReaderGuard(reader);
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       if (head.byteLength > total) {
-        controller.error(new HttpResponseError(
+        const error = new HttpResponseError(
           `trailing bytes after Content-Length boundary (${head.byteLength - total} extra in head)`,
           'TRAILING_BODY_BYTES',
-        ));
-        try { await reader.cancel(); } catch { /* reader already cancelled */ }
+        );
+        await guard.close(error);
+        if (!cancelled) controller.error(error);
         return;
       }
       if (head.byteLength) {
@@ -398,8 +428,8 @@ const lengthBody = (
         consumed += head.byteLength;
       }
       if (consumed >= total) {
-        controller.close();
-        try { await reader.cancel(); } catch { /* reader already cancelled */ }
+        await guard.close();
+        if (!cancelled) controller.close();
       }
     },
     async pull(controller) {
@@ -409,14 +439,24 @@ const lengthBody = (
       // and bypass back-pressure (mirrors `untilEofBody` and the chunked
       // decoder's data branch). A 20 MiB JSON body under a slow consumer
       // would otherwise pin its full size in memory.
-      const { value, done } = await reader.read();
-      if (done) {
+      let result: ReadableStreamReadResult<Uint8Array>;
+      try {
+        result = await reader.read();
+      } catch (err) {
+        if (cancelled) return;
+        guard.release();
+        throw err;
+      }
+      if (cancelled) return;
+      if (result.done) {
+        guard.release();
         controller.error(new HttpResponseError(
           `upstream EOF after ${consumed}/${total} body bytes`,
           'EOF',
         ));
         return;
       }
+      const { value } = result;
       const remain = total - consumed;
       if (value.byteLength <= remain) {
         controller.enqueue(copy(value));
@@ -424,20 +464,22 @@ const lengthBody = (
       } else {
         controller.enqueue(copy(value.subarray(0, remain)));
         consumed += remain;
-        controller.error(new HttpResponseError(
+        const error = new HttpResponseError(
           `trailing bytes after Content-Length boundary (${value.byteLength - remain} extra)`,
           'TRAILING_BODY_BYTES',
-        ));
-        try { await reader.cancel(); } catch { /* reader already cancelled */ }
+        );
+        await guard.close(error);
+        if (!cancelled) controller.error(error);
         return;
       }
       if (consumed >= total) {
-        controller.close();
-        try { await reader.cancel(); } catch { /* reader already cancelled */ }
+        await guard.close();
+        if (!cancelled) controller.close();
       }
     },
-    cancel(reason) {
-      reader.cancel(reason).catch(() => {});
+    async cancel(reason) {
+      cancelled = true;
+      await guard.close(reason);
     },
   });
 };
@@ -446,17 +488,32 @@ const untilEofBody = (
   reader: ReadableStreamDefaultReader<Uint8Array>,
   head: Uint8Array,
 ): ReadableStream<Uint8Array> => {
+  let cancelled = false;
+  const guard = makeReaderGuard(reader);
   return new ReadableStream<Uint8Array>({
     start(controller) {
       if (head.byteLength) controller.enqueue(head);
     },
     async pull(controller) {
-      const { value, done } = await reader.read();
-      if (done) controller.close();
-      else controller.enqueue(copy(value));
+      let result: ReadableStreamReadResult<Uint8Array>;
+      try {
+        result = await reader.read();
+      } catch (err) {
+        if (cancelled) return;
+        guard.release();
+        throw err;
+      }
+      if (cancelled) return;
+      if (result.done) {
+        guard.release();
+        controller.close();
+      } else {
+        controller.enqueue(copy(result.value));
+      }
     },
-    cancel(reason) {
-      reader.cancel(reason).catch(() => {});
+    async cancel(reason) {
+      cancelled = true;
+      await guard.close(reason);
     },
   });
 };

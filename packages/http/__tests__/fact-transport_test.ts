@@ -333,6 +333,23 @@ describe('HTTP fact transport', () => {
     expect(removeAbort).toHaveBeenCalledExactlyOnceWith('abort', expect.any(Function));
   });
 
+  it.each([false, true])('cancels the source and releases binding on generator throw with started=%j', async started => {
+    const caller = new AbortController();
+    const removeAbort = vi.spyOn(caller.signal, 'removeEventListener');
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(utf8.encode('data')); },
+      cancel,
+    }));
+    const source = await readSource(sendHttpRequest(async () => response, request, caller.signal));
+    if (started) expect((await source.body.next()).done).toBe(false);
+    const panic = new Error('consumer panicked');
+    await expect(source.body.throw(panic)).rejects.toBe(panic);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(response.body?.locked).toBe(false);
+    expect(removeAbort).toHaveBeenCalledExactlyOnceWith('abort', expect.any(Function));
+  });
+
   describe.each([false, true])('early return with started=%j', started => {
     it.each(['transport', 'abort', 'unknown', 'teardown'] as const)('handles a %s rejection from native cancellation', async kind => {
       const owner = new AbortController();

@@ -7,16 +7,20 @@ export class DeferredResource extends Resource<Deferred<unknown>> {
   #value: Promise<unknown> | undefined;
 
   constructor(holder: Custody, work: Promise<unknown>, exit: (normal: boolean) => void, finish: () => void) {
+    const thenable: unknown = work;
+    if (typeof thenable !== 'object' || thenable === null || typeof (thenable as { then?: unknown }).then !== 'function') {
+      throw new TypeError('A pipeline deferred factory must return a Promise');
+    }
     super('deferred', holder);
     this.#value = work.then(value => {
       try {
         freeze(value);
-        exit(true);
-        return value;
       } catch (error) {
         exit(false);
         throw error;
       }
+      exit(true);
+      return value;
     }, error => {
       exit(false);
       throw error;
@@ -24,7 +28,7 @@ export class DeferredResource extends Resource<Deferred<unknown>> {
       this.settle();
       finish();
     });
-    // A producer can settle before the holder opens, transfers or discards it.
+    // A producer can settle before the holder opens, transfers, or discards it.
     void this.#value.catch(() => undefined);
   }
 

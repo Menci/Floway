@@ -1,16 +1,17 @@
 import { trackBackground } from './background-tracker.ts';
+import { createAllUpstreamPlugins } from './plugins.ts';
 import { app } from '../../src/app.ts';
-import type { WebSearchConfig } from '../../src/data-plane/tools/web-search/types.ts';
+import { initUpstreamPlugins } from '../../src/data-plane/pipelines/common/lib/plugins.ts';
 import { getRepo, initRepo } from '../../src/repo/index.ts';
 import type { ApiKey, User } from '../../src/repo/types.ts';
 import { initBackgroundSchedulerResolver } from '../../src/runtime/background.ts';
+import type { WebSearchConfig } from '../../src/tools/web-search/types.ts';
 import { refreshModels } from '../../src/upstreams/models-refresh.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
 import { createInMemoryImageProcessor, initEnv, initExternalResourceFetcher, initFileStore, initImageProcessor, initSocketDial, MemoryFileStore } from '@floway-dev/platform';
 import type { UserPreferences } from '@floway-dev/protocols/common';
 import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
-import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
 interface SetupOptions {
   // `null` models an unset ADMIN_KEY — the platform EnvGetter contract says
@@ -200,7 +201,7 @@ export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestC
     return adminKey ?? undefined;
   });
 
-  clearInProcessCopilotTokenCache();
+  initUpstreamPlugins(createAllUpstreamPlugins());
 
   // The default API key is owned by a non-admin user so tests can assert
   // "non-admin via API key" behavior straight away. Tests that need an

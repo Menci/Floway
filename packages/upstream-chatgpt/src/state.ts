@@ -2,8 +2,8 @@
 // Writes happen via UpstreamRepo.saveState, which read-modify-writes the row
 // and replays the mutator whenever a concurrent writer wins.
 
-import { assertAllowedObjectKeys, assertStringOrNull, isUnsafeObjectKey } from './auth/guards.ts';
-import { getUpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { assertAllowedObjectKeys, assertStringOrNull, isObject, isUnsafeObjectKey } from './auth/guards.ts';
+import { getUpstreamRuntimeRepo, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 export type ChatGPTAccountCredentialHealth = 'active' | 'session_terminated' | 'refresh_failed';
 
@@ -183,15 +183,14 @@ const assertChatGPTQuotaSnapshotEntry = (value: unknown, where: string): void =>
 };
 
 const assertChatGPTQuotaSnapshotEntryMap = (value: unknown, where: string): void => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isObject(value)) {
     throw new TypeError(`${where} must be a plain object`);
   }
-  const obj = value as Record<string, unknown>;
-  for (const key of Object.keys(obj)) {
+  for (const key of Object.keys(value)) {
     if (key === '' || isUnsafeObjectKey(key)) {
       throw new TypeError(`${where} has invalid active limit key '${key}'`);
     }
-    assertChatGPTQuotaSnapshotEntry(obj[key], `${where}.${key}`);
+    assertChatGPTQuotaSnapshotEntry(value[key], `${where}.${key}`);
   }
 };
 
@@ -267,6 +266,11 @@ export const readChatGPTUpstreamState = (raw: unknown): ChatGPTUpstreamState => 
 // state unchanged), while the data plane passes onMissing:'throw' so a lost
 // credential fails loudly instead of silently persisting nothing.
 
+export interface ChatGPTStateWriteOptions {
+  readonly onMissing?: 'noop' | 'throw';
+  readonly repo?: () => UpstreamRuntimeRepo;
+}
+
 // Shared state-write scaffold: stamps state_updated_at on every successful
 // account patch and no-ops on a missing account, so the transitions below
 // can't silently drop the write timestamp or address a state slot they can't
@@ -276,9 +280,10 @@ const updateChatGPTAccountState = async (
   accountId: string | null,
   stamp: string,
   patch: (account: ChatGPTAccountCredential) => ChatGPTAccountCredential,
-  options?: { onMissing: 'noop' | 'throw' },
+  options?: ChatGPTStateWriteOptions,
 ): Promise<void> => {
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+  const resolveRepo = options?.repo ?? getUpstreamRuntimeRepo;
+  await resolveRepo().upstreams.saveState(upstreamId, current => {
     const state = readChatGPTUpstreamState(current);
     const idx = findChatGPTAccountIndex(state, accountId);
     if (idx < 0) {
@@ -295,7 +300,7 @@ export const persistChatGPTRefreshTokenRotation = async (
   upstreamId: string,
   accountId: string | null,
   newRefreshToken: string,
-  options?: { onMissing: 'noop' | 'throw' },
+  options?: ChatGPTStateWriteOptions,
 ): Promise<void> => {
   // OpenAI rotates the refresh_token on every /oauth/token call. Stamped
   // before the write so a replay against a winning sibling produces the same
@@ -311,8 +316,9 @@ export const persistChatGPTRefreshFailure = async (
   upstreamId: string,
   accountId: string | null,
   message: string,
+  options?: ChatGPTStateWriteOptions,
 ): Promise<void> => {
-  return await persistChatGPTTerminalState(upstreamId, accountId, 'refresh_failed', message);
+  return await persistChatGPTTerminalState(upstreamId, accountId, 'refresh_failed', message, options);
 };
 
 export const persistChatGPTTerminalState = async (
@@ -320,7 +326,7 @@ export const persistChatGPTTerminalState = async (
   accountId: string | null,
   state: 'session_terminated' | 'refresh_failed',
   message: string,
-  options?: { onMissing: 'noop' | 'throw' },
+  options?: ChatGPTStateWriteOptions,
 ): Promise<void> => {
   // Stamped before the write so a replay against a winning sibling produces
   // the same document rather than a later timestamp.

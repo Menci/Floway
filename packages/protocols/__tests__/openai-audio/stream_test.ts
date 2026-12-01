@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { decodeOpenAIAudioSpeechStream, decodeOpenAIAudioTranscriptionsStream } from '../../src/openai-audio/index.ts';
+import { decodeOpenAIAudioTranscriptionsStream } from '../../src/openai-audio/index.ts';
 import { sseByteStream, sseFrame } from '../common/test-utils.ts';
 
 test('OpenAI Audio Transcriptions preserves wire event names and recognizes transcript completion', async () => {
@@ -22,28 +22,31 @@ test('OpenAI Audio Transcriptions requires a complete transcript', async () => {
   });
 });
 
-test('OpenAI Audio Speech decodes SSE audio chunks', async () => {
-  const delta = { type: 'speech.audio.delta', audio: 'AQID' };
-  const body = sseByteStream(sseFrame(JSON.stringify(delta)));
-  expect(await Array.fromAsync(decodeOpenAIAudioSpeechStream(body))).toEqual([{ ok: true, value: delta }]);
-});
-
-test('OpenAI Audio Speech rejects a present non-string type', async () => {
-  const event = { type: 42, audio: 'AQID' };
-  const body = sseByteStream(sseFrame(JSON.stringify(event), 'speech.audio.delta'));
-  expect(await Array.fromAsync(decodeOpenAIAudioSpeechStream(body))).toMatchObject([
-    { ok: false, error: { kind: 'protocol', event, eventName: 'speech.audio.delta', cause: { cause: 42 } } },
+test('OpenAI Audio Transcriptions returns a terminal error on malformed wire JSON without yielding further items', async () => {
+  const body = sseByteStream(sseFrame('not json', 'transcript.text.delta'), sseFrame('{"type":"transcript.text.done","text":"hi"}'));
+  expect(await Array.fromAsync(decodeOpenAIAudioTranscriptionsStream(body))).toMatchObject([
+    { ok: false, error: { kind: 'protocol', eventName: 'transcript.text.delta', cause: { cause: expect.any(SyntaxError) } } },
   ]);
 });
 
-test('OpenAI Audio Speech accepts unnamed events and preserves open event names', async () => {
-  const named = { audio: 'AQID', vendor: true };
-  const unnamed = { vendor: true };
-  const typed = { type: 'future.speech.event', vendor: true };
-  const body = sseByteStream(sseFrame(JSON.stringify(named), 'speech.audio.delta'), sseFrame(JSON.stringify(unnamed)), sseFrame(JSON.stringify(typed)));
-  expect(await Array.fromAsync(decodeOpenAIAudioSpeechStream(body))).toEqual([
-    { ok: true, value: { ...named, type: 'speech.audio.delta' } },
-    { ok: true, value: unnamed },
-    { ok: true, value: typed },
+test.each([
+  { label: 'missing type', event: { delta: 'hello' }, cause: undefined },
+  { label: 'empty type', event: { type: '' }, cause: '' },
+  { label: 'non-string type', event: { type: 42 }, cause: 42 },
+])('OpenAI Audio Transcriptions rejects an event with $label before yielding further items', async ({ event, cause }) => {
+  const body = sseByteStream(
+    sseFrame(JSON.stringify(event), 'transcript.text.delta'),
+    sseFrame('{"type":"transcript.text.done","text":"hello"}'),
+  );
+  expect(await Array.fromAsync(decodeOpenAIAudioTranscriptionsStream(body))).toMatchObject([
+    {
+      ok: false,
+      error: {
+        kind: 'protocol',
+        event,
+        eventName: 'transcript.text.delta',
+        cause: { cause, message: expect.stringContaining('event type') },
+      },
+    },
   ]);
 });

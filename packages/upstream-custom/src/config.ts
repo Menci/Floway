@@ -42,7 +42,6 @@ const CUSTOM_PATH_OVERRIDE_KEYS = [
   '/alpha/search',
   '/images/generations',
   '/images/edits',
-  '/audio/speech',
   '/audio/transcriptions',
 ] as const;
 

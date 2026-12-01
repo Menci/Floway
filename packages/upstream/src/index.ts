@@ -1,8 +1,6 @@
 export type { InternalDebugError } from './error.ts';
 export { internalDebugErrorFields, protocolErrorDebugFields, toInternalDebugError } from './error.ts';
 
-export { discardUpstreamResponse } from './discard-response.ts';
-
 export type {
   InternalAliasedFrom,
   InternalModel,
@@ -19,17 +17,24 @@ export { parsePerformanceOperation, PERFORMANCE_OPERATIONS } from './telemetry.t
 export type { AddressableForm, ModelPrefixConfig } from './model-prefix.ts';
 export { MODEL_PREFIX_MAX_LENGTH, MODEL_PREFIX_REGEX, normalizeModelPrefix } from './model-prefix.ts';
 
-export type { UpstreamModule } from './module.ts';
-export type { OpenAIImagesEditsRequest, OpenAIImagesEditsSource } from './images.ts';
-export { serializeOpenAIImagesEditsBody, serializeOpenAIImagesEditsJsonPayload, serializeOpenAIImagesEditsRequest } from './images.ts';
-export type { OpenAIAudioTranscriptionFormEntry, OpenAIAudioTranscriptionRequest } from './audio.ts';
-export { serializeModelFieldOpenAIAudioTranscriptionRequest, serializeModelPathOpenAIAudioTranscriptionRequest, serializeOpenAIAudioTranscriptionsBody } from './audio.ts';
+export type { UpstreamModule, UpstreamOperationPipelines, UpstreamPlugin } from './module.ts';
+export { serializeMultipartBody, uploadFile } from './multipart.ts';
+export { serializeOpenAIImagesEditsBody, serializeOpenAIImagesEditsJsonPayload } from './images.ts';
+export type { OpenAIAudioTranscriptionsModelField } from './audio.ts';
+export { serializeOpenAIAudioTranscriptionsBody } from './audio.ts';
 
 export { httpTerminal } from './http-terminal.ts';
-export type { UpstreamHttpResponseFacts, UpstreamHttpServices } from './http-terminal.ts';
-export { httpDialError, parseJsonBody, parseUpstreamResult, parseUpstreamStream } from './parse-response.ts';
-export type { FormatProtocolError, ProtocolStreamDecoder } from './parse-response.ts';
-export { toUpstreamModelSnapshot, toUpstreamSnapshot } from './pipeline-facts.ts';
+export type { UpstreamHttpRequestFacts, UpstreamHttpResponseFacts } from './http-terminal.ts';
+export {
+  httpDialError,
+  parseJsonBody,
+  parseJsonBodyWithRawNumbers,
+  parseUpstreamResult,
+  parseUpstreamStream,
+  readUpstreamBody,
+} from './parse-response.ts';
+export type { FormatProtocolError, ParsedResponse, ProtocolStreamDecoder } from './parse-response.ts';
+export { toUpstreamModelSnapshot, toUpstreamSnapshot, upstreamFactsFor } from './pipeline-facts.ts';
 export type {
   ChatTargetApi,
   ProtocolError,
@@ -37,16 +42,19 @@ export type {
   ProtocolResult,
   ProtocolStream,
   ProtocolStreamError,
+  UpstreamEntryFacts,
   UpstreamEvent,
+  UpstreamExitFacts,
+  UpstreamFactSpace,
   UpstreamModelSnapshot,
   UpstreamOperation,
   UpstreamOutcome,
+  UpstreamPayload,
   UpstreamPipeline,
-  UpstreamRequest,
   UpstreamRequestFacts,
-  UpstreamResponse,
   UpstreamResponseFacts,
   UpstreamResult,
+  UpstreamServices,
   UpstreamSnapshot,
 } from './pipeline-facts.ts';
 
@@ -97,7 +105,6 @@ export { directFetcher, isReplayableBody, toRequestInit } from './options.ts';
 
 export { isAbortError } from './abort.ts';
 
-export { jsonRequestBody } from './json-request.ts';
 export { sha256Json, sha256JsonHex } from './json-hash.ts';
 
 export {

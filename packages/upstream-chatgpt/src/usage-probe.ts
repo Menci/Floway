@@ -1,17 +1,22 @@
-import { ensureChatGPTAccessToken, mintChatGPTAccessToken } from './access-token.ts';
+import {
+  ensureChatGPTAccessTokenManaged,
+  mintChatGPTAccessToken,
+  type ChatGPTInFlightEnsureMap,
+} from './access-token.ts';
+import { isObject } from './auth/guards.ts';
 import { ChatGPTOAuthSessionTerminatedError } from './auth/oauth.ts';
 import { assertChatGPTUpstreamRecord } from './config.ts';
 import { CHATGPT_BACKEND_BASE, CHATGPT_USER_AGENT } from './constants.ts';
 import { putChatGPTQuota } from './quota.ts';
 import { readChatGPTUpstreamState, persistChatGPTRefreshTokenRotation, persistChatGPTTerminalState, type ChatGPTQuotaSnapshot } from './state.ts';
-import { runScheduledUsageRefresh, type UpstreamScheduledOptions, type UpstreamRecord } from '@floway-dev/upstream';
+import { getUpstreamRuntimeRepo, runScheduledUsageRefresh, type UpstreamRecord, type UpstreamRuntimeRepo, type UpstreamScheduledOptions } from '@floway-dev/upstream';
 
 // https://github.com/openai/codex/blob/1badea29abf49e56530a778ac3bb2d3da3bc4d5e/codex-rs/backend-client/src/client/rate_limit_resets.rs#L148-L153
 const CHATGPT_USAGE_PATH = '/wham/usage';
 
 const responseObject = (value: unknown): Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new TypeError('ChatGPT usage response must contain an object');
-  return value as Record<string, unknown>;
+  if (!isObject(value)) throw new TypeError('ChatGPT usage response must contain an object');
+  return value;
 };
 
 const finiteNumber = (value: unknown): number => {
@@ -65,7 +70,12 @@ export const parseChatGPTUsage = (value: unknown, now: Date): ChatGPTQuotaSnapsh
   return snapshots;
 };
 
-export const runChatGPTScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {
+export const runChatGPTScheduledTask = async (
+  record: UpstreamRecord,
+  options: UpstreamScheduledOptions,
+  resolveRepo: () => UpstreamRuntimeRepo = getUpstreamRuntimeRepo,
+  inFlight?: ChatGPTInFlightEnsureMap,
+): Promise<void> => {
   assertChatGPTUpstreamRecord(record);
   const account = readChatGPTUpstreamState(record.state).accounts[0];
   if (account.state !== 'active') return;
@@ -75,10 +85,25 @@ export const runChatGPTScheduledTask = async (record: UpstreamRecord, options: U
     const accountId = fresh.config.accounts[0].chatgptAccountId;
     let access;
     try {
-      access = await ensureChatGPTAccessToken(fresh.id, accountId, refreshToken => mintChatGPTAccessToken(refreshToken, fetcher,
-        token => persistChatGPTRefreshTokenRotation(fresh.id, accountId, token)));
+      access = await ensureChatGPTAccessTokenManaged(
+        fresh.id,
+        accountId,
+        (refreshToken, signal, markPersisting) => mintChatGPTAccessToken(
+          refreshToken,
+          fetcher,
+          token => {
+            markPersisting();
+            return persistChatGPTRefreshTokenRotation(fresh.id, accountId, token, { repo: resolveRepo });
+          },
+          signal,
+        ),
+        false,
+        { repo: resolveRepo, inFlight },
+      );
     } catch (error) {
-      if (error instanceof ChatGPTOAuthSessionTerminatedError) await persistChatGPTTerminalState(fresh.id, accountId, 'refresh_failed', error.upstreamMessage, { onMissing: 'throw' });
+      if (error instanceof ChatGPTOAuthSessionTerminatedError) {
+        await persistChatGPTTerminalState(fresh.id, accountId, 'refresh_failed', error.upstreamMessage, { onMissing: 'throw', repo: resolveRepo });
+      }
       throw error;
     }
     const response = await fetcher(`${CHATGPT_BACKEND_BASE}${CHATGPT_USAGE_PATH}`, {
@@ -92,6 +117,6 @@ export const runChatGPTScheduledTask = async (record: UpstreamRecord, options: U
     });
     if (!response.ok) throw new Error(`ChatGPT usage returned ${response.status}: ${(await response.text()).slice(0, 256)}`);
     const snapshots = parseChatGPTUsage(await response.json(), new Date());
-    for (const snapshot of snapshots) await putChatGPTQuota(fresh.id, accountId, snapshot);
+    for (const snapshot of snapshots) await putChatGPTQuota(fresh.id, accountId, snapshot, resolveRepo);
   });
 };

@@ -10,7 +10,7 @@ import { dialSocks5 } from './protocols/socks5.ts';
 import { dialTrojan } from './protocols/trojan.ts';
 import { dialVlessTcpTls, dialVlessWsTls } from './protocols/vless.ts';
 import type { ProxyConfig } from './proxy-config.ts';
-import type { DialOptions, DialResult, DialTarget, ProxyRequestTarget } from './types.ts';
+import type { DialedSocket, DialOptions, DialResult, DialTarget, ProxyRequestTarget } from './types.ts';
 import { fetchOnStream, HttpTransportError, isCausedBy, signalAbortReason, type DuplexStream, type FetchResponse, type HttpRequest, type TlsStream } from '@floway-dev/http';
 
 /**
@@ -42,7 +42,7 @@ export const dial = async (
     },
   );
 
-const withDialDeadline = async <T>(
+const withDialDeadline = async <T extends DialedSocket>(
   options: DialOptions,
   timeoutError: () => ProxyDialError,
   run: (options: DialOptions) => Promise<T>,
@@ -58,7 +58,12 @@ const withDialDeadline = async <T>(
   const signal = callerSignal === undefined ? deadline.signal : AbortSignal.any([callerSignal, deadline.signal]);
   const timer = setTimeout(() => deadline.abort(timeoutError()), deadlineMs);
   try {
-    return await run({ ...options, signal });
+    const socket = await run({ ...options, signal });
+    if (deadline.signal.aborted) {
+      await Promise.allSettled([socket.readable.cancel(deadline.signal.reason), socket.close()]);
+      throw deadline.signal.reason;
+    }
+    return socket;
   } catch (cause) {
     if (isCausedBy(cause, deadline.signal.reason)) throw deadline.signal.reason;
     throw cause;
@@ -202,8 +207,7 @@ const runRequestOnStream = async (
     // and closes the transport writer, a native one destroys its socket; each
     // protocol's IIFE / framing pump observes the underlying read failure
     // and closes the socket.
-    void stream.readable.cancel(err).catch(() => {});
-    await close().catch(() => {});
+    await Promise.allSettled([stream.readable.cancel(err), close()]);
     throw err;
   }
 };
@@ -218,8 +222,9 @@ const closeSocketWithResponse = async (response: FetchResponse, close: () => Pro
   let cancelled = false;
   let released = false;
   const release = (): void => {
-    reader.releaseLock();
+    if (released) return;
     released = true;
+    reader.releaseLock();
   };
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -248,7 +253,8 @@ const closeSocketWithResponse = async (response: FetchResponse, close: () => Pro
         try {
           await reader.cancel(reason);
         } catch (cause) {
-          void close().catch(() => {});
+          release();
+          await close().catch(() => {});
           throw cause;
         } finally {
           release();

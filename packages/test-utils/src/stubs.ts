@@ -1,4 +1,13 @@
-import type { FlagId, InternalModel, PerformanceTelemetryContext, TelemetryModelIdentity, UpstreamModel } from '@floway-dev/upstream';
+import {
+  toUpstreamModelSnapshot,
+  type FlagId,
+  type InternalModel,
+  type PerformanceTelemetryContext,
+  type TelemetryModelIdentity,
+  type UpstreamModel,
+  type UpstreamModelSnapshot,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
 export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): UpstreamModel => ({
   id: 'test-model',
@@ -21,6 +30,24 @@ export const stubInternalModel = (
   ...overrides,
 });
 
+export const stubUpstreamSnapshot = (
+  overrides: Partial<UpstreamSnapshot> = {},
+): UpstreamSnapshot => ({
+  id: 'test-upstream',
+  kind: 'custom',
+  name: 'Test Upstream',
+  config: {},
+  proxyFallbackList: [],
+  ...overrides,
+});
+
+export const stubUpstreamModelSnapshot = (
+  overrides: Partial<UpstreamModelSnapshot> = {},
+): UpstreamModelSnapshot => ({
+  ...toUpstreamModelSnapshot(stubUpstreamModel()),
+  ...overrides,
+});
+
 export const testTelemetryModelIdentity: TelemetryModelIdentity = {
   model: 'test-model',
   upstream: 'test-upstream',
@@ -28,7 +55,9 @@ export const testTelemetryModelIdentity: TelemetryModelIdentity = {
   pricing: null,
 };
 
-export const mockPerfTelemetryContext = (overrides: Partial<PerformanceTelemetryContext> = {}): PerformanceTelemetryContext => ({
+export const mockPerfTelemetryContext = (
+  overrides: Partial<PerformanceTelemetryContext> = {},
+): PerformanceTelemetryContext => ({
   keyId: 'test-key',
   model: 'test-model',
   upstream: 'test-upstream',

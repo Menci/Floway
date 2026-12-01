@@ -22,7 +22,7 @@
 
 export type { DuplexStream, Fetcher, FetchInit, FetchResponse, HttpContentDecoder, HttpContentDecoders, HttpHeaderLines, HttpRequest, RawHttpResponse, ReplayableBody } from './types.ts';
 export { isReplayableBody, toRequestInit } from './request-body.ts';
-export type { HttpHeader, HttpHeaders, HttpHeaderValue, HttpRequestFact, HttpResponseFact, HttpStreamError } from './facts.ts';
+export type { HttpHeader, HttpHeaders, HttpHeaderValue, HttpResponseFact, HttpStreamError } from './facts.ts';
 export { appendHeader, deleteHeader, filterHeaders, getHeader, getHeaders, hasHeader, responseHeaderEntries, setHeader } from './headers.ts';
 export { sendHttpRequest } from './fact-transport.ts';
 export type { HttpResponseSource, SerializedHttpRequest } from './fact-transport.ts';
@@ -41,7 +41,7 @@ export type { WsUpgradeOptions } from './ws-upgrade.ts';
 
 export { isCausedBy, restoreRematerializedHttpAbort, signalAbortReason } from './abort.ts';
 
-export { HttpProtocolError, HttpTransportError } from './errors.ts';
+export { HttpProtocolError, HttpResponseError, HttpTransportError } from './errors.ts';
 export type { HttpProtocolErrorCode } from './errors.ts';
 
 export { STATUS_LINE } from './grammar.ts';

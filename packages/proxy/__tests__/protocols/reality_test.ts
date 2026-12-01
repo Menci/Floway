@@ -65,6 +65,51 @@ describe('dialReality — pre-connect config validation', () => {
     });
     expect(fake.connectCount()).toBe(0);
   });
+
+  it('rejects a malformed UUID before opening a TCP connection', async () => {
+    const fake = makeFakeSocketDial();
+    await expect(
+      dialReality(realityConfig({ uuid: 'not-a-valid-uuid' }), target, { socketDial: fake.socketDial }),
+    ).rejects.toMatchObject({
+      name: 'ProxyDialError',
+      stage: 'config',
+    });
+    expect(fake.connectCount()).toBe(0);
+  });
+
+  it('preserves a primitive abort reason during handshake without wrapping as outer-tls', async () => {
+    const fake = makeFakeSocketDial();
+    const ac = new AbortController();
+    const validPub = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)))
+      .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+    const dialing = dialReality(realityConfig({ publicKey: validPub }), target, {
+      socketDial: fake.socketDial,
+      signal: ac.signal,
+    });
+    const srv = await fake.awaitConnect();
+    await srv.read(5);
+    ac.abort('stop');
+    await expect(dialing).rejects.toMatchObject({
+      name: 'AbortError',
+      message: 'stop',
+    });
+  });
+
+  it('propagates a non-transport programmer error during handshake without wrapping as outer-tls', async () => {
+    const bug = new TypeError('unexpected caller stream bug');
+    const validPub = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)))
+      .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+    const readable = new ReadableStream<Uint8Array>({
+      pull(controller) { controller.error(bug); },
+    });
+    const writable = new WritableStream<Uint8Array>();
+    await expect(dialReality(realityConfig({ publicKey: validPub }), target, {
+      socketDial: {
+        connect: async () => ({ readable, writable, close: async () => {} }),
+        startTls: async () => { throw new Error('unused'); },
+      },
+    })).rejects.toBe(bug);
+  });
 });
 
 describe('dialReality — runtime X25519 derive failure', () => {

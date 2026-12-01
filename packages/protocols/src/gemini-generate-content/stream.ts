@@ -18,7 +18,6 @@ export const decodeGeminiGenerateContentStream = async function* <Failure>(
   for await (const item of decodeSseEvents<GeminiGenerateContentStreamEvent, Failure>(body, {
     protocol: 'Gemini generateContent',
     onRawFrame: true,
-    onDone: () => { ended = true; },
     ignoreEvents: () => ended,
   })) {
     if (!item.ok) {

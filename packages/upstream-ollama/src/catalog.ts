@@ -3,7 +3,7 @@ import { assertOllamaUpstreamRecord } from './config.ts';
 import { OLLAMA_DEFAULT_FLAGS } from './defaults.ts';
 import { fetchOllamaCatalog, type OllamaCatalog } from './fetch-models.ts';
 import { pricingForOllamaModelKey } from './pricing.ts';
-import { type ModelEndpoints, kindForEndpoints } from '@floway-dev/protocols/common';
+import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/protocols/common';
 import { publicModelId, resolveEffectiveFlags, type Fetcher, type FlagId, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 // Vision / tool / thinking capabilities live alongside `embedding` in the

@@ -6,7 +6,7 @@ import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
 test('Anthropic Messages count_tokens preserves extensions and checks input_tokens', () => {
   const valid = { input_tokens: 0, vendor_count: 7 };
   expect(decodeAnthropicMessagesCountTokensResult(valid)).toEqual({ ok: true, value: valid });
-  for (const invalid of [{}, { input_tokens: -1 }, { input_tokens: '3' }, { input_tokens: 2.5 }]) {
+  for (const invalid of [{}, { input_tokens: -1 }, { input_tokens: '3' }, { input_tokens: 2.5 }, parseJSONWithRawNumbers('1.0')]) {
     expect(decodeAnthropicMessagesCountTokensResult(invalid)).toMatchObject({ ok: false, error: expect.any(Error) });
   }
 });

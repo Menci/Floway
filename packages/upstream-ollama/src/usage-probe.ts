@@ -5,10 +5,11 @@
 
 import { readOllamaAccountUsage } from './account-usage.ts';
 import { assertOllamaUpstreamRecord, type OllamaUpstreamConfig } from './config.ts';
-import { ollamaFetchUsage, ollamaFetchBalance } from './fetch.ts';
+import { ollamaFetchBalance, ollamaFetchUsage } from './fetch.ts';
 import { type OllamaUsageObservation, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
 import { ollamaMetrics } from './upstream-metrics.ts';
-import { type Fetcher, getUpstreamRuntimeRepo, normalizeUpstreamMetricIdentity, runScheduledUsageRefresh, type UpstreamScheduledOptions, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { isJsonObject } from '@floway-dev/protocols/common';
+import { type Fetcher, getUpstreamRuntimeRepo, normalizeUpstreamMetricIdentity, runScheduledUsageRefresh, type UpstreamRecord, type UpstreamRuntimeRepo, type UpstreamScheduledOptions } from '@floway-dev/upstream';
 
 // Reading account usage takes two things the operator states: that this upstream
 // is an Ollama Cloud account (`cloudUsage` — the endpoint belongs to
@@ -31,8 +32,8 @@ const readOllamaObservation = async (response: Response, path: string): Promise<
   } catch (cause) {
     throw new Error(`Ollama ${path} returned a non-JSON body (${response.status})`, { cause });
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error(`Ollama ${path} returned a non-object body (${response.status})`);
-  return parsed as Record<string, unknown>;
+  if (!isJsonObject(parsed)) throw new Error(`Ollama ${path} returned a non-object body (${response.status})`);
+  return parsed;
 };
 
 // A single outcome commits both upstream bodies. Failed reads retain the last
@@ -66,7 +67,7 @@ export const refreshOllamaUsageProbe = async (
   upstreamId: string,
   config: OllamaUpstreamConfig,
   fetcher: Fetcher,
-  persistence?: { repo: UpstreamRuntimeRepo; version: number },
+  persistence?: { repo: UpstreamRuntimeRepo; version?: number },
 ): Promise<OllamaUsageObservation> => {
   const attemptedAt = Date.now();
   let observation: OllamaUsageObservation;
@@ -76,7 +77,9 @@ export const refreshOllamaUsageProbe = async (
       ollamaFetchUsage(config, init, fetcher).then(response => readOllamaObservation(response, '/api/usage')),
       ollamaFetchBalance(config, init, fetcher).then(response => readOllamaObservation(response, '/api/balance')),
     ]);
-    if (usage.status === 'rejected' && balance.status === 'rejected') throw new AggregateError([usage.reason, balance.reason], 'Ollama usage and balance reads failed');
+    if (usage.status === 'rejected' && balance.status === 'rejected') {
+      throw new AggregateError([usage.reason, balance.reason], 'Ollama usage and balance reads failed');
+    }
     if (usage.status === 'rejected') throw usage.reason;
     if (balance.status === 'rejected') throw balance.reason;
     const data = { usage: usage.value, balance: balance.value };
@@ -85,14 +88,30 @@ export const refreshOllamaUsageProbe = async (
   } catch (error) {
     if (upstreamId !== '') {
       try {
-        await persistUsageReading(upstreamId, attemptedAt, null, error instanceof Error ? error.message : String(error), persistence?.repo ?? getUpstreamRuntimeRepo(), persistence?.version);
+        await persistUsageReading(
+          upstreamId,
+          attemptedAt,
+          null,
+          error instanceof Error ? error.message : String(error),
+          persistence?.repo ?? getUpstreamRuntimeRepo(),
+          persistence?.version,
+        );
       } catch (persistenceError) {
         throw new AggregateError([error, persistenceError], 'Ollama usage refresh and outcome persistence failed');
       }
     }
     throw error;
   }
-  if (upstreamId !== '') await persistUsageReading(upstreamId, attemptedAt, observation, null, persistence?.repo ?? getUpstreamRuntimeRepo(), persistence?.version);
+  if (upstreamId !== '') {
+    await persistUsageReading(
+      upstreamId,
+      attemptedAt,
+      observation,
+      null,
+      persistence?.repo ?? getUpstreamRuntimeRepo(),
+      persistence?.version,
+    );
+  }
   return observation;
 };
 
@@ -101,11 +120,15 @@ export const isOllamaUsageProbeDue = (state: OllamaUpstreamState, now: number): 
   return probe === null || now - probe.attemptedAt >= OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS;
 };
 
-export const runOllamaScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {
+export const runOllamaScheduledTask = async (
+  record: UpstreamRecord,
+  options: UpstreamScheduledOptions,
+  resolveRepo: () => UpstreamRuntimeRepo = getUpstreamRuntimeRepo,
+): Promise<void> => {
   const { config } = assertOllamaUpstreamRecord(record);
   if (!isOllamaUsageEnabled(config)) return;
   const state = readOllamaUpstreamState(record.state);
   await runScheduledUsageRefresh(record, options, state.usageProbe?.observation?.fetchedAt ?? null, async (fresh, fetcher) => {
-    await refreshOllamaUsageProbe(fresh.id, config, fetcher);
+    await refreshOllamaUsageProbe(fresh.id, config, fetcher, { repo: resolveRepo() });
   });
 };

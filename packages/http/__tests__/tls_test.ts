@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { connectRaw, startFixtureTlsServer } from './test-utils/tls-server.ts';
 import { makeFakeDuplex } from './test-utils.ts';
+import { HttpTransportError } from '../src/errors.ts';
 import { userspaceTls } from '../src/tls.ts';
 
 const { loadX509FromPem, setCryptoImplementation, verifyCertificateChain } = reclaimTls;
@@ -251,5 +252,198 @@ describe('userspaceTls — checkServerIdentity', () => {
       await chain.close();
     }
     expect(calls).toBe(0);
+  });
+
+  it('tags TLS verification, EOF, and alert failures as HttpTransportError while preserving transport and callback bugs', async () => {
+    const chain = await startFixtureTlsServer();
+    try {
+      const identityErr = new Error('hostname mismatch');
+      const identityFailure = await userspaceTls(await connectRaw(chain.port), {
+        host: 'localhost',
+        verifyHost: 'api.example.test',
+        checkServerIdentity: () => identityErr,
+      }).catch((err: unknown) => err);
+      expect(identityFailure).toBeInstanceOf(HttpTransportError);
+      expect((identityFailure as HttpTransportError).cause).toBe(identityErr);
+
+      const trustFailure = await userspaceTls(await connectRaw(chain.port), {
+        host: 'localhost',
+        verifyHost: 'not-in-the-certificate.example',
+        checkServerIdentity: () => undefined,
+      }).catch((err: unknown) => err);
+      expect(trustFailure).toBeInstanceOf(HttpTransportError);
+
+      const callbackBug = new TypeError('unexpected identity callback failure');
+      await expect(userspaceTls(await connectRaw(chain.port), {
+        host: 'localhost',
+        checkServerIdentity: () => { throw callbackBug; },
+      })).rejects.toBe(callbackBug);
+    } finally {
+      await chain.close();
+    }
+
+    const eofFake = makeFakeDuplex();
+    eofFake.endResponse();
+    const eofFailure = await userspaceTls(eofFake, { host: 'example.com' }).catch((err: unknown) => err);
+    expect(eofFailure).toBeInstanceOf(HttpTransportError);
+    expect(eofFake.readable.locked).toBe(false);
+    expect(eofFake.writable.locked).toBe(false);
+
+    const transportBug = new TypeError('underlying socket bug');
+    const brokenReadable = new ReadableStream<Uint8Array>({
+      start(controller) { controller.error(transportBug); },
+    });
+    await expect(userspaceTls(
+      { readable: brokenReadable, writable: new WritableStream() },
+      { host: 'example.com' },
+    )).rejects.toBe(transportBug);
+  });
+});
+
+describe('userspaceTls — post-handshake errors and writes after TLS end', () => {
+  it('wraps post-handshake TLS record corruption as HttpTransportError and reuses it on subsequent writes', async () => {
+    const chain = await startFixtureTlsServer();
+    try {
+      const raw = await connectRaw(chain.port);
+      let corruptNext = false;
+      const reader = raw.readable.getReader();
+      const interceptedReadable = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          const { value, done } = await reader.read();
+          if (done) {
+            reader.releaseLock();
+            controller.close();
+            return;
+          }
+          if (corruptNext) {
+            corruptNext = false;
+            const tampered = new Uint8Array(value);
+            tampered[tampered.byteLength - 1] = tampered[tampered.byteLength - 1]! ^ 0xff;
+            controller.enqueue(tampered);
+            return;
+          }
+          controller.enqueue(value);
+        },
+        cancel(reason) {
+          return reader.cancel(reason).finally(() => {
+            try { reader.releaseLock(); } catch { /* already released */ }
+          });
+        },
+      });
+      const secure = await userspaceTls(
+        { readable: interceptedReadable, writable: raw.writable },
+        { host: 'localhost', insecure: true },
+      );
+      corruptNext = true;
+      const writer = secure.writable.getWriter();
+      await writer.write(new TextEncoder().encode('ping'));
+
+      const readErr = await secure.readable.getReader().read().catch((err: unknown) => err);
+      expect(readErr).toBeInstanceOf(HttpTransportError);
+
+      const writeErr = await writer.write(new TextEncoder().encode('after-corrupt')).catch((err: unknown) => err);
+      expect(writeErr).toBe(readErr);
+      writer.releaseLock();
+    } finally {
+      await chain.close();
+    }
+  });
+
+  it('wraps writes after clean TLS close as HttpTransportError instead of leaking raw library errors', async () => {
+    const chain = await startFixtureTlsServer();
+    try {
+      const raw = await connectRaw(chain.port);
+      const secure = await userspaceTls(raw, { host: 'localhost', insecure: true });
+      const writer = secure.writable.getWriter();
+      const reader = secure.readable.getReader();
+
+      // Cancel the readable side to drive tlsClient.end() cleanly while leaving
+      // the writable open so the next write hits the ended TLS state.
+      await reader.cancel();
+      const writeErr = await writer.write(new TextEncoder().encode('after-end')).catch((err: unknown) => err);
+      expect(writeErr).toBeInstanceOf(HttpTransportError);
+      writer.releaseLock();
+    } finally {
+      await chain.close();
+    }
+  });
+
+  it('wraps a mid-write TLS teardown failure as HttpTransportError rather than leaking raw library errors', async () => {
+    const chain = await startFixtureTlsServer();
+    try {
+      const raw = await connectRaw(chain.port);
+      let rawController!: ReadableStreamDefaultController<Uint8Array>;
+      const rawReader = raw.readable.getReader();
+      let pumpDone = false;
+      let holdCloseNotify = false;
+      const heldRecords: Uint8Array[] = [];
+      const closeNotifyBuffered = Promise.withResolvers<void>();
+      const interceptedReadable = new ReadableStream<Uint8Array>({
+        start(controller) {
+          rawController = controller;
+          void (async () => {
+            try {
+              while (!pumpDone) {
+                const { value, done } = await rawReader.read();
+                if (done) break;
+                if (holdCloseNotify) {
+                  heldRecords.push(value);
+                  closeNotifyBuffered.resolve();
+                  continue;
+                }
+                controller.enqueue(value);
+              }
+            } catch { /* closed */ } finally {
+              try { rawReader.releaseLock(); } catch { /* already released */ }
+            }
+          })();
+        },
+        cancel(reason) {
+          pumpDone = true;
+          return rawReader.cancel(reason).catch(() => {});
+        },
+      });
+      let flushHeldOnWrite = false;
+      const rawWriter = raw.writable.getWriter();
+      const interceptedWritable = new WritableStream<Uint8Array>({
+        write(chunk) {
+          if (flushHeldOnWrite) {
+            flushHeldOnWrite = false;
+            for (const record of heldRecords) rawController.enqueue(record);
+            heldRecords.length = 0;
+          }
+          return rawWriter.write(chunk);
+        },
+        close() { return rawWriter.close().finally(() => rawWriter.releaseLock()); },
+        abort(reason) { return rawWriter.abort(reason).finally(() => rawWriter.releaseLock()); },
+      });
+
+      const secure = await userspaceTls(
+        { readable: interceptedReadable, writable: interceptedWritable },
+        { host: 'localhost', insecure: true },
+      );
+      const writer = secure.writable.getWriter();
+      // Hold the server's close-notify (sent when we close the server or when
+      // the server echoes a bad record), then inject it mid-write while a large
+      // multi-record write is iterating through tlsClient.write().
+      holdCloseNotify = true;
+      // Trigger a real TLS 1.3 fatal alert / close from the peer by sending a
+      // truncated/corrupted raw record directly on the socket, or hold the
+      // peer's reply to a corrupted client record.
+      await rawWriter.write(new Uint8Array([0x17, 0x03, 0x03, 0x00, 0x18, ...new Uint8Array(24).fill(0x55)]));
+      await closeNotifyBuffered.promise;
+
+      flushHeldOnWrite = true;
+      // 256 KiB spans 16 TLS records (16 KiB each), giving the reader pump time
+      // to process the server's fatal alert and call tlsClient.end() mid-write.
+      const bigWrite = writer.write(new Uint8Array(256 * 1024));
+      const readErr = await secure.readable.getReader().read().catch((err: unknown) => err);
+      const writeErr = await bigWrite.catch((err: unknown) => err);
+      expect(readErr).toBeInstanceOf(HttpTransportError);
+      expect(writeErr).toBe(readErr);
+      writer.releaseLock();
+    } finally {
+      await chain.close();
+    }
   });
 });

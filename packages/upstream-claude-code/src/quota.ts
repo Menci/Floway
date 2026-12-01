@@ -175,6 +175,9 @@ export const parseClaudeCodeQuotaHeaders = (headers: Headers): ClaudeCodeQuotaSn
   };
 };
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 const isStringOrNull = (value: unknown): value is string | null =>
   value === null || typeof value === 'string';
 
@@ -184,40 +187,39 @@ const isNumberOrNull = (value: unknown): value is number | null =>
 const isBooleanOrNull = (value: unknown): value is boolean | null =>
   value === null || typeof value === 'boolean';
 
-const assertWindow = (value: unknown, where: string): void => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+const assertWindow = (value: unknown, where: string): Record<string, unknown> => {
+  if (!isPlainObject(value)) {
     throw new TypeError(`${where} must be a plain object`);
   }
-  const obj = value as Record<string, unknown>;
-  if (!isStringOrNull(obj.status)) throw new TypeError(`${where}.status must be a string or null`);
-  if (!isStringOrNull(obj.reset)) throw new TypeError(`${where}.reset must be a string or null`);
-  if (!isNumberOrNull(obj.utilization)) throw new TypeError(`${where}.utilization must be a number or null`);
+  if (!isStringOrNull(value.status)) throw new TypeError(`${where}.status must be a string or null`);
+  if (!isStringOrNull(value.reset)) throw new TypeError(`${where}.reset must be a string or null`);
+  if (!isNumberOrNull(value.utilization)) throw new TypeError(`${where}.utilization must be a number or null`);
+  return value;
 };
 
 export function assertClaudeCodeQuotaSnapshot(value: unknown, where: string): asserts value is ClaudeCodeQuotaSnapshot {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isPlainObject(value)) {
     throw new TypeError(`${where} must be a plain object`);
   }
-  const obj = value as Record<string, unknown>;
-  if (!isStringOrNull(obj.status)) throw new TypeError(`${where}.status must be a string or null`);
-  if (!isStringOrNull(obj.reset)) throw new TypeError(`${where}.reset must be a string or null`);
-  if (!isBooleanOrNull(obj.fallbackAvailable)) throw new TypeError(`${where}.fallbackAvailable must be boolean or null`);
-  if (!isNumberOrNull(obj.fallbackPercentage)) throw new TypeError(`${where}.fallbackPercentage must be number or null`);
-  if (!isStringOrNull(obj.representativeClaim)) throw new TypeError(`${where}.representativeClaim must be a string or null`);
-  if (obj.overage !== null) {
-    assertWindow(obj.overage, `${where}.overage`);
-    if (!isStringOrNull((obj.overage as Record<string, unknown>).disabledReason)) {
+  if (!isStringOrNull(value.status)) throw new TypeError(`${where}.status must be a string or null`);
+  if (!isStringOrNull(value.reset)) throw new TypeError(`${where}.reset must be a string or null`);
+  if (!isBooleanOrNull(value.fallbackAvailable)) throw new TypeError(`${where}.fallbackAvailable must be boolean or null`);
+  if (!isNumberOrNull(value.fallbackPercentage)) throw new TypeError(`${where}.fallbackPercentage must be number or null`);
+  if (!isStringOrNull(value.representativeClaim)) throw new TypeError(`${where}.representativeClaim must be a string or null`);
+  if (value.overage !== null) {
+    const overage = assertWindow(value.overage, `${where}.overage`);
+    if (!isStringOrNull(overage.disabledReason)) {
       throw new TypeError(`${where}.overage.disabledReason must be a string or null`);
     }
   }
-  if (obj.fiveHour !== null) assertWindow(obj.fiveHour, `${where}.fiveHour`);
-  if (obj.sevenDay !== null) {
-    assertWindow(obj.sevenDay, `${where}.sevenDay`);
-    if (!isBooleanOrNull((obj.sevenDay as Record<string, unknown>).surpassedThreshold)) {
+  if (value.fiveHour !== null) assertWindow(value.fiveHour, `${where}.fiveHour`);
+  if (value.sevenDay !== null) {
+    const sevenDay = assertWindow(value.sevenDay, `${where}.sevenDay`);
+    if (!isBooleanOrNull(sevenDay.surpassedThreshold)) {
       throw new TypeError(`${where}.sevenDay.surpassedThreshold must be boolean or null`);
     }
   }
-  if (typeof obj.raw !== 'object' || obj.raw === null || Array.isArray(obj.raw)) {
+  if (!isPlainObject(value.raw)) {
     throw new TypeError(`${where}.raw must be a plain object`);
   }
 }

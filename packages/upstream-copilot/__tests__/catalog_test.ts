@@ -39,10 +39,9 @@ interface CopilotTestRepo {
   getCurrentState: () => unknown;
 }
 
-const setupCopilotTest = async (recordOverrides: Partial<UpstreamRecord> = {}): Promise<CopilotTestRepo> => {
+const setupCopilotTest = (recordOverrides: Partial<UpstreamRecord> = {}): CopilotTestRepo => {
   let upstream = buildCopilotUpstream(recordOverrides);
-  // Applies the mutator to the row as it stands, the way the repo does.
-  const saveStateImpl: (id: string, mutate: (current: unknown) => unknown) => Promise<void> = async (_id, mutate) => {
+  const saveStateImpl = async (_id: string, mutate: (current: unknown) => unknown): Promise<void> => {
     const next = mutate(upstream.state);
     upstream = { ...upstream, state: next };
   };
@@ -102,23 +101,13 @@ const copilotPreflight = (request: Request): Response | null => {
 };
 
 test('Copilot provider exposes the highest-priority non-Claude endpoint', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream } = setupCopilotTest();
 
   await withMockedFetch(
     request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
       const url = new URL(request.url);
-
-      if (url.hostname === 'update.code.visualstudio.com') {
-        return jsonResponse(['1.110.1']);
-      }
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({
-          token: 'copilot-access-token',
-          expires_at: 4102444800,
-          refresh_in: 3600,
-          endpoints: { api: 'https://api.individual.githubcopilot.com' },
-        });
-      }
       if (url.pathname === '/models') {
         return jsonResponse(
           copilotModels([
@@ -129,39 +118,24 @@ test('Copilot provider exposes the highest-priority non-Claude endpoint', async 
           ]),
         );
       }
-
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
       const models = await getCopilotModels(copilotUpstream, directFetcher);
-
-      assertEquals(
-        models.map(model => model.id),
-        ['gpt-dual'],
-      );
-      assertEquals(models[0].endpoints, { openaiResponses: {} });
+      assertEquals(models.map(model => model.id), ['gpt-dual']);
+      assertEquals(models[0]?.endpoints, { openaiResponses: {} });
     },
   );
 });
 
 test('Copilot provider owns the claude-* Anthropic Messages capability workaround', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream } = setupCopilotTest();
 
   await withMockedFetch(
     request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
       const url = new URL(request.url);
-
-      if (url.hostname === 'update.code.visualstudio.com') {
-        return jsonResponse(['1.110.1']);
-      }
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({
-          token: 'copilot-access-token',
-          expires_at: 4102444800,
-          refresh_in: 3600,
-          endpoints: { api: 'https://api.individual.githubcopilot.com' },
-        });
-      }
       if (url.pathname === '/models') {
         return jsonResponse(
           copilotModels([
@@ -176,7 +150,7 @@ test('Copilot provider owns the claude-* Anthropic Messages capability workaroun
     },
     async () => {
       const [upstreamModel] = await getCopilotModels(copilotUpstream, directFetcher);
-
+      if (!upstreamModel) throw new Error('Expected a model');
       assertEquals(upstreamModel.id, 'claude-haiku-chat-listed');
       assertEquals(upstreamModel.endpoints, { anthropicMessages: {} });
       assertEquals(rawModelFor(upstreamModel, 'anthropicMessages').id, 'claude-haiku-chat-listed');
@@ -185,7 +159,7 @@ test('Copilot provider owns the claude-* Anthropic Messages capability workaroun
 });
 
 test('Copilot catalog selects Decision dialects from advertised endpoints', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream } = setupCopilotTest();
   await withMockedFetch(request => {
     const preflight = copilotPreflight(request);
     if (preflight !== null) return preflight;
@@ -203,31 +177,16 @@ test('Copilot catalog selects Decision dialects from advertised endpoints', asyn
   });
 });
 
-test('per-model provider default beats operator upstream override — Claude < 4.8 keeps the system rewrite even when the upstream flag is off', async () => {
-  const { copilotUpstream } = await setupCopilotTest({
-    // Operator flipped the upstream-wide flag off. Provider says
-    // Claude < 4.8 must keep the system rewrite (its Vertex backend rejects
-    // inline `role:'system'`), and the per-model layer sits after the
-    // upstream override in the resolve chain, so the provider judgment
-    // wins for the affected model while every other model honors the
-    // operator setting.
+test('per-model provider default beats operator upstream override — Claude < 4.8 keeps the system rewrite', async () => {
+  const { copilotUpstream } = setupCopilotTest({
     flagOverrides: { 'rewrite-mid-conv-system-to-user': false },
   });
 
   await withMockedFetch(
     request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
       const url = new URL(request.url);
-      if (url.hostname === 'update.code.visualstudio.com') {
-        return jsonResponse(['1.110.1']);
-      }
-      if (url.pathname === '/copilot_internal/v2/token') {
-        return jsonResponse({
-          token: 'copilot-access-token',
-          expires_at: 4102444800,
-          refresh_in: 3600,
-          endpoints: { api: 'https://api.individual.githubcopilot.com' },
-        });
-      }
       if (url.pathname === '/models') {
         return jsonResponse(copilotModels([
           { id: 'claude-opus-4.6', supported_endpoints: ['/chat/completions'] },
@@ -243,21 +202,15 @@ test('per-model provider default beats operator upstream override — Claude < 4
       const claude48 = models.find(m => m.id === 'claude-opus-4-8');
       const gpt = models.find(m => m.id === 'gpt-test');
       if (!claude46 || !claude48 || !gpt) throw new Error('expected all three models in the emitted catalog');
-      // Per-model layer forces the rewrite on for Claude < 4.8, even though
-      // the operator upstream override said off.
       assertEquals(claude46.enabledFlags.has('rewrite-mid-conv-system-to-user'), true);
-      // No per-model rule for Claude >= 4.8; the operator upstream
-      // override wins on this row.
       assertEquals(claude48.enabledFlags.has('rewrite-mid-conv-system-to-user'), false);
-      // Non-Claude ids never get a per-model rule; operator setting
-      // stands.
       assertEquals(gpt.enabledFlags.has('rewrite-mid-conv-system-to-user'), false);
     },
   );
 });
 
-test('Copilot provider merges known-models into the row as it stands after the fetch, not into the pre-fetch snapshot', async () => {
-  const harness = await setupCopilotTest();
+test('Copilot provider merges known-models into the row as it stands after the fetch', async () => {
+  const harness = setupCopilotTest();
   const { copilotUpstream } = harness;
 
   await withMockedFetch(
@@ -266,8 +219,6 @@ test('Copilot provider merges known-models into the row as it stands after the f
       if (pre) return pre;
       const url = new URL(request.url);
       if (url.pathname === '/models') {
-        // A concurrent quota harvest lands while the catalog fetch is in
-        // flight, on top of the token the mint just persisted.
         const current = readCopilotUpstreamState(harness.getCurrentState());
         harness.setUpstreamState({
           ...current,
@@ -278,7 +229,6 @@ test('Copilot provider merges known-models into the row as it stands after the f
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-
       await getCopilotModels(copilotUpstream, directFetcher);
     },
   );
@@ -291,9 +241,7 @@ test('Copilot provider merges known-models into the row as it stands after the f
 });
 
 test('Copilot provider throws when the upstream fetch fails — no in-provider fallback to stored projection', async () => {
-  const harness = await setupCopilotTest();
-  // Seed prior knownModels so a fallback would have something to return if one
-  // existed — proving the provider deliberately re-throws regardless.
+  const harness = setupCopilotTest();
   const seeded = mergeKnownModels(
     emptyKnownModels(),
     { object: 'list', data: [{ id: 'm-prior', name: 'm-prior', version: '1', supported_endpoints: ['/v1/messages'], capabilities: { type: 'chat', limits: {} } }] },
@@ -310,7 +258,6 @@ test('Copilot provider throws when the upstream fetch fails — no in-provider f
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-
       await assertRejects(() => getCopilotModels(harness.copilotUpstream, directFetcher));
     },
   );

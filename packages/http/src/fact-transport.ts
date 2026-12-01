@@ -1,12 +1,17 @@
 import { bindHttpAbort, isCausedBy } from './abort.ts';
 import { HttpResponseError, HttpTransportError } from './errors.ts';
-import type { HttpRequestFact, HttpResponseFact, HttpStreamError } from './facts.ts';
+import type { HttpHeaders, HttpResponseFact, HttpStreamError } from './facts.ts';
 import { responseHeaderEntries } from './headers.ts';
 import type { Fetcher, FetchResponse } from './types.ts';
 import type { Result } from '@floway-dev/pipeline';
 import { revealSecret } from '@floway-dev/pipeline/transport';
 
-export type SerializedHttpRequest = Omit<HttpRequestFact, 'body'> & { body: string | Uint8Array | null };
+export interface SerializedHttpRequest {
+  url: string;
+  method: string;
+  headers: HttpHeaders;
+  body: Uint8Array | null;
+}
 
 type HttpByteStream = AsyncGenerator<Result<Uint8Array, HttpStreamError>, void, unknown>;
 
@@ -33,6 +38,13 @@ const readBody = (
 ): HttpByteStream => {
   let started = false;
   let abandoned = false;
+  let released = false;
+  let preStartClose: Promise<IteratorResult<Result<Uint8Array, HttpStreamError>, void>> | undefined;
+  const releaseBinding = (): void => {
+    if (released) return;
+    released = true;
+    release();
+  };
   const cancel = async (target: Pick<ReadableStream<Uint8Array>, 'cancel'>): Promise<void> => {
     try {
       await target.cancel();
@@ -66,7 +78,7 @@ const readBody = (
         yield { ok: true, value: item.value };
       }
     } finally {
-      release();
+      releaseBinding();
       try {
         if (reader !== undefined && !terminal) await cancel(reader);
       } finally {
@@ -76,16 +88,26 @@ const readBody = (
     yield { ok: false, error: failure };
   })();
 
-  // Native generator return skips its finally block before the first next.
-  // The HTTP source already owns the response stream at that point.
+  // Native generator return/throw skip the finally block before the first next.
+  // The HTTP source already owns the response stream and abort binding at that point.
   const end = stream.return.bind(stream);
+  const fail = stream.throw.bind(stream);
   stream.return = value => {
     abandoned = true;
-    if (started) return end(value);
+    if (started) return preStartClose === undefined ? end(value) : preStartClose.then(() => end(value));
     started = true;
-    release();
+    releaseBinding();
     const closed = end(value);
-    return cancel(body).then(() => closed);
+    const pending = cancel(body).then(() => closed);
+    preStartClose = pending.then(() => closed, () => closed);
+    return pending;
+  };
+  stream.throw = err => {
+    abandoned = true;
+    if (started) return fail(err);
+    started = true;
+    releaseBinding();
+    return cancel(body).catch(() => {}).then(() => fail(err));
   };
   return stream;
 };
@@ -98,11 +120,12 @@ export const sendHttpRequest = async (
   if (signal.aborted) return { ok: false, error: { kind: 'abort', cause: signal.reason } };
   const { url, method, body } = request;
   const headers: [string, string][] = request.headers.map(([name, value]) => [name, typeof value === 'string' ? value : revealSecret(value)]);
-  const wireBody = body instanceof Uint8Array
-    ? body.buffer instanceof ArrayBuffer ? body as Uint8Array<ArrayBuffer> : new Uint8Array(body)
-    : body;
+  const wireBody = body === null
+    ? null
+    : body.buffer instanceof ArrayBuffer ? body as Uint8Array<ArrayBuffer> : new Uint8Array(body);
   const binding = bindHttpAbort(signal);
   let transferred = false;
+  let unownedBody: ReadableStream<Uint8Array> | null = null;
   try {
     let response: FetchResponse;
     const startedAt = performance.now();
@@ -112,11 +135,16 @@ export const sendHttpRequest = async (
       return { ok: false, error: httpFailure(cause, binding.signal) };
     }
     const { status, statusText, body: readable, classifyBodyFailure } = response;
+    unownedBody = readable;
     const responseHeaders = responseHeaderEntries(response);
     const source = readable === null ? null : readBody(readable, classifyBodyFailure, binding);
     transferred = source !== null;
+    if (transferred) unownedBody = null;
     return { ok: true, value: { status, statusText, headers: responseHeaders, body: source, startedAt } };
   } finally {
-    if (!transferred) binding.release();
+    if (!transferred) {
+      binding.release();
+      if (unownedBody !== null) void unownedBody.cancel().catch(() => {});
+    }
   }
 };

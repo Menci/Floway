@@ -1,10 +1,16 @@
 import { assertAzureUpstreamRecord } from './config.ts';
 import { AZURE_DEFAULT_FLAGS } from './defaults.ts';
 import { kindForEndpoints } from '@floway-dev/protocols/common';
-import { publicModelId, resolveEffectiveFlags, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import {
+  publicModelId,
+  resolveEffectiveFlags,
+  type UpstreamModel,
+  type UpstreamModelConfig,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
 // https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision
-const DECISION_PROTOCOL = 'typesafe-systemone';
+const DECISION_PROTOCOL = 'typesafe-systemone' as const;
 
 export const projectAzureModels = (
   record: UpstreamRecord,

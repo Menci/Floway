@@ -15,14 +15,18 @@
 // shaped roughly as `{five_hour: {utilization, resets_at}, seven_day: {...},
 // seven_day_sonnet: {...}, seven_day_opus: {...}}` plus optional overage fields.
 // We do not assert the inner shape here — the control plane returns the
-// upstream's body verbatim. Anthropic has been adding fields
-// (priorIsUsingOverage, hadPriorUtilizationData, ...) without warning;
-// a strict parser would reject a perfectly usable new field as malformed.
+// upstream's body verbatim.
 
 import { CLAUDE_CODE_OAUTH_USER_AGENT, CLAUDE_CODE_USAGE_PROBE_URL } from './constants.ts';
 import { readClaudeCodeUpstreamState, type ClaudeCodeUpstreamState } from './state.ts';
 import { claudeCodeProbeMetrics } from './upstream-metrics.ts';
-import { getUpstreamRuntimeRepo, recordUpstreamMetrics, type Fetcher } from '@floway-dev/upstream';
+import {
+  getUpstreamRuntimeRepo,
+  isRecord,
+  normalizeUpstreamMetricIdentity,
+  type Fetcher,
+  type UpstreamRuntimeRepo,
+} from '@floway-dev/upstream';
 
 export interface ClaudeCodeUsageProbeResult {
   // Stamped by the caller onto its persisted slot so the dashboard can show staleness.
@@ -60,15 +64,15 @@ export const fetchClaudeCodeUsageProbe = async (
   } catch (cause) {
     throw new Error(
       `Claude Code /api/oauth/usage returned non-JSON body (${response.status})`,
-      { cause: cause as Error },
+      { cause },
     );
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+  if (!isRecord(parsed)) {
     throw new Error(
       `Claude Code /api/oauth/usage returned a non-object body (${response.status})`,
     );
   }
-  return { fetched_at: new Date().toISOString(), body: parsed as Record<string, unknown> };
+  return { fetched_at: new Date().toISOString(), body: parsed };
 };
 
 export const mergeClaudeCodeUsageProbe = (state: ClaudeCodeUpstreamState, probe: ClaudeCodeUsageProbeResult): ClaudeCodeUpstreamState => {
@@ -83,8 +87,16 @@ export const mergeClaudeCodeUsageProbe = (state: ClaudeCodeUpstreamState, probe:
   };
 };
 
-export const persistClaudeCodeUsageProbe = async (upstreamId: string, probe: ClaudeCodeUsageProbeResult): Promise<void> => {
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current =>
+export const persistClaudeCodeUsageProbe = async (
+  upstreamId: string,
+  probe: ClaudeCodeUsageProbeResult,
+  repo: UpstreamRuntimeRepo = getUpstreamRuntimeRepo(),
+): Promise<void> => {
+  await repo.upstreams.saveState(upstreamId, current =>
     mergeClaudeCodeUsageProbe(readClaudeCodeUpstreamState(current), probe));
-  await recordUpstreamMetrics(upstreamId, claudeCodeProbeMetrics(probe.body), Date.parse(probe.fetched_at));
+  const fetchedAt = Date.parse(probe.fetched_at);
+  await Promise.all(claudeCodeProbeMetrics(probe.body).map(({ name, labels, value }) => {
+    const identity = normalizeUpstreamMetricIdentity(name, labels);
+    return repo.recordUpstreamMetric(upstreamId, identity.name, identity.labels, value, fetchedAt);
+  }));
 };

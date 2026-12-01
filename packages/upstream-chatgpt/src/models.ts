@@ -67,8 +67,8 @@ export const fetchChatGPTCatalog = async (opts: { accessToken: string; accountId
   if (!response.ok) {
     throw new UpstreamModelsUnavailableError({ status: response.status, headers: new Headers(response.headers), body: await response.text() });
   }
-  const parsed = await response.json() as { models?: unknown };
-  if (!Array.isArray(parsed.models)) throw new Error('ChatGPT /models response missing models array');
+  const parsed: unknown = await response.json();
+  if (!isPlainRecord(parsed) || !Array.isArray(parsed.models)) throw new Error('ChatGPT /models response missing models array');
   return parsed.models.map(assertRawModel);
 };
 

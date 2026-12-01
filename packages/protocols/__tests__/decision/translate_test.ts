@@ -200,6 +200,19 @@ describe('decision response decoding', () => {
     expect(rendered).toContain('"probability":1.00');
   });
 
+  test('rejects JSON.rawJSON tokens where objects are expected', () => {
+    const rawBody = parseJSONWithRawNumbers('1.0');
+    expect(decodeDecisionResponse('typesafe-systemone', rawBody)).toEqual({
+      ok: false,
+      error: new DecisionResponseValidationError('Decision response body must be an object'),
+    });
+    const rawAnswers = parseJSONWithRawNumbers('{"answers":1.0}');
+    expect(decodeDecisionResponse('typesafe-systemone', rawAnswers)).toEqual({
+      ok: false,
+      error: new DecisionResponseValidationError('answers must be an object keyed by question name'),
+    });
+  });
+
   test('propagates unexpected response access failures', () => {
     const failure = new Error('injected access failure');
     let thrown: unknown;

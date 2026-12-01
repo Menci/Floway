@@ -30,12 +30,13 @@ const customRawToUpstreamModel = (model: CustomRawModel): Omit<UpstreamModel, 'k
   return partial;
 };
 
-// Published endpoint kinds take precedence over model ID inference. A chat
-// row uses the endpoint capabilities configured for this upstream.
+// A published embedding/image/transcription kind maps directly to its endpoint;
+// chat takes the upstream default. Rerank and decision rows are removed before
+// this helper because a kind alone cannot select their target wire. Unknown
+// kinds use the id heuristic, then fall back to the configured endpoints.
 const autoModelEndpoints = (model: CustomRawModel, configured: ModelEndpoints): ModelEndpoints => {
   if (model.kind === 'embedding') return { openaiEmbeddings: {} };
   if (model.kind === 'image') return { openaiImagesGenerations: {}, openaiImagesEdits: {} };
-  if (model.kind === 'speech') return { openaiAudioSpeech: {} };
   if (model.kind === 'transcription') return { openaiAudioTranscriptions: {} };
   if (model.kind === 'chat') return configured;
   return inferEndpointsFromModelId(model.id) ?? configured;
@@ -49,9 +50,10 @@ const finalizeCustomModels = (
   const models: UpstreamModel[] = [];
   for (const rawModel of response.data) {
     if (!rawModel.id) continue;
-    // A catalog kind alone cannot choose between the six incompatible rerank
-    // wires. The auto row remains visible in the dashboard's fetch result, but
-    // only a manual row with rerankTarget enters the routable provider catalog.
+    // A catalog kind alone cannot choose between incompatible rerank or
+    // decision wires. The auto row remains visible in the dashboard's fetch
+    // result, while only a manual row with an explicit target enters the
+    // routable provider catalog.
     if (rawModel.kind === 'rerank' || rawModel.kind === 'decision') continue;
     const endpoints = autoModelEndpoints(rawModel, configuredEndpoints);
     const kind = kindForEndpoints(endpoints);
@@ -69,28 +71,26 @@ const finalizeCustomModels = (
 const projectManualModels = (
   record: CustomUpstreamRecord,
   manualModels: readonly UpstreamModelConfig[],
-): UpstreamModel[] => {
-  return manualModels.map(model => {
-    const enabledFlags = resolveEffectiveFlags([CUSTOM_DEFAULT_FLAGS, record.flagOverrides, model.flagOverrides]);
-    const endpoints = model.endpoints;
-    const kind = kindForEndpoints(endpoints);
-    const internal: UpstreamModel = {
-      id: publicModelId(model),
-      upstreamModelId: model.upstreamModelId,
-      limits: { ...(model.limits ?? {}) },
-      kind,
-      endpoints,
-      enabledFlags,
-      opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
-      ...(model.rerankTarget ? { rerankTarget: model.rerankTarget } : {}),
-      ...(model.decisionTarget ? { decisionTarget: model.decisionTarget } : {}),
-    };
-    if (model.display_name !== undefined) internal.display_name = model.display_name;
-    if (model.pricing) internal.pricing = model.pricing;
-    if (kind === 'chat' && model.chat) internal.chat = model.chat;
-    return internal;
-  });
-};
+): UpstreamModel[] => manualModels.map(model => {
+  const enabledFlags = resolveEffectiveFlags([CUSTOM_DEFAULT_FLAGS, record.flagOverrides, model.flagOverrides]);
+  const endpoints = model.endpoints;
+  const kind = kindForEndpoints(endpoints);
+  const internal: UpstreamModel = {
+    id: publicModelId(model),
+    upstreamModelId: model.upstreamModelId,
+    limits: { ...(model.limits ?? {}) },
+    kind,
+    endpoints,
+    enabledFlags,
+    opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
+    ...(model.rerankTarget ? { rerankTarget: model.rerankTarget } : {}),
+    ...(model.decisionTarget ? { decisionTarget: model.decisionTarget } : {}),
+  };
+  if (model.display_name !== undefined) internal.display_name = model.display_name;
+  if (model.pricing) internal.pricing = model.pricing;
+  if (kind === 'chat' && model.chat) internal.chat = model.chat;
+  return internal;
+});
 
 const projectModels = (
   record: CustomUpstreamRecord,
@@ -115,14 +115,16 @@ const projectModels = (
   return [...effectiveManualModels, ...finalizeCustomModels(filtered, configuredEndpoints, upstreamFlags)];
 };
 
-// A model is admitted if it has a string `id` (Gemini spells it inside
-// `name`); everything else is best-effort metadata. The container is admitted
+export const projectCustomManualModels = (
+  record: UpstreamRecord,
+  manualModels: readonly UpstreamModelConfig[],
+): UpstreamModel[] => projectManualModels(assertCustomUpstreamRecord(record), manualModels);
 
-export const projectCustomManualModels = (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]): UpstreamModel[] =>
-  projectManualModels(assertCustomUpstreamRecord(record), manualModels);
-
-export const projectCustomModels = (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[], response?: CustomModelsResponse): UpstreamModel[] =>
-  projectModels(assertCustomUpstreamRecord(record), manualModels, response);
+export const projectCustomModels = (
+  record: UpstreamRecord,
+  manualModels: readonly UpstreamModelConfig[],
+  response?: CustomModelsResponse,
+): UpstreamModel[] => projectModels(assertCustomUpstreamRecord(record), manualModels, response);
 
 export const getCustomModels = async (
   record: UpstreamRecord,

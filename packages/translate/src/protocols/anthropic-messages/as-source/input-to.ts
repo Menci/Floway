@@ -55,7 +55,9 @@ const documentFromBlock = (block: Extract<AnthropicMessagesUserContentBlock, { t
   let source: IRInputDocument['source'];
   switch (native.type) {
   case 'base64': source = { source_kind: 'media', media: { source_kind: 'base64', media_type: native.media_type, data: native.data } }; break;
-  case 'url': source = { source_kind: 'media', media: { source_kind: 'url', url: native.url } }; break;
+  // Anthropic's `URLPDFSource` document URL always names a PDF.
+  // https://platform.claude.com/docs/en/build-with-claude/pdf-support
+  case 'url': source = { source_kind: 'media', media: { source_kind: 'url', url: native.url, media_type: 'application/pdf' } }; break;
   case 'file': source = { source_kind: 'media', media: { source_kind: 'file', file_id: native.file_id } }; break;
   case 'text': source = { source_kind: 'text', media_type: native.media_type, text: native.data }; break;
   case 'content': {
@@ -393,12 +395,11 @@ const serviceTierToIR = (payload: AnthropicMessagesPayload): string | undefined 
   return payload.service_tier ?? undefined;
 };
 
-// A level stated outright wins over the one a thinking mode implies, because the
-// caller wrote it explicitly while the mode only bounds it.
+// Only an explicit effort or disabled thinking states a level on the IR;
+// `thinking: { type: 'adaptive' }` travels independently on `reasoning_budget_dynamic`.
 const reasoningEffortToIR = (payload: AnthropicMessagesPayload): string | undefined => {
   if (payload.output_config?.effort != null) return payload.output_config.effort;
   if (payload.thinking?.type === 'disabled') return 'none';
-  if (payload.thinking?.type === 'adaptive') return 'medium';
   return undefined;
 };
 
@@ -414,6 +415,17 @@ const reasoningEffortToIR = (payload: AnthropicMessagesPayload): string | undefi
  * lazy conversion preserves those boundaries until composition resolves the
  * sidecar path and joins adjacent client turns.
  */
+const anthropicMessagesCallIds = (turn: AnthropicMessagesSourceAssistantTurn): readonly (string | undefined)[] => {
+  const callIds: string[] = [];
+  for (const message of turn) {
+    if (typeof message.content === 'string') continue;
+    for (const block of message.content) {
+      if (block.type === 'tool_use') callIds.push(block.id);
+    }
+  }
+  return callIds;
+};
+
 export const readAnthropicMessagesRequest = (payload: AnthropicMessagesPayload): SourceReading<AnthropicMessagesSourceAssistantTurn> => {
   const request: IRInputRequestHeader = {
     settings: anthropicMessagesSettingsToIR(payload),
@@ -434,6 +446,7 @@ export const readAnthropicMessagesRequest = (payload: AnthropicMessagesPayload):
         kind: 'assistant',
         assistantTurn: turn.items,
         toIRInputTurns: () => anthropicMessagesTurnToIR(turn, firstMessageIndex),
+        callIds: () => anthropicMessagesCallIds(turn.items),
       });
       continue;
     }

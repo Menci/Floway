@@ -1,4 +1,5 @@
 import { isOpenAIResponsesTerminalEvent, type OpenAIResponsesResultEx, openaiResponsesResultToEvents, type OpenAIResponsesStreamEventEx } from './index.ts';
+import { OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE } from './reassemble.ts';
 import { decodeSseEvents, type ProtocolByteStream, type ProtocolEventStream } from '../common/decode-sse-events.ts';
 import { isJsonObject, type JsonObject } from '../common/json.ts';
 import { parseTargetStreamFrames, protocolDecodeError } from '../common/parse-events.ts';
@@ -57,7 +58,7 @@ const normalizeEvents = () => {
   const sentWrapperTypes = new Set<OpenAIResponsesStreamEventEx['type']>();
   const { stamp, stampNext } = sequencer();
 
-  return function* (data: OpenAIResponsesStreamEventEx, eventName: string | undefined) {
+  const normalize = function* (data: OpenAIResponsesStreamEventEx, eventName: string | undefined) {
     // A keep-alive `ping` is neither a delta event nor a state-machine event,
     // so the OpenAI Responses event union admits no such member. Drop it off the raw
     // body, before the body is projected into a typed event, so the union
@@ -91,24 +92,35 @@ const normalizeEvents = () => {
     if (!sawStructured && (event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress')) sentWrapperTypes.add(event.type);
     yield stamp(event);
   };
+
+  return {
+    normalize,
+    get sawStructured() {
+      return sawStructured;
+    },
+  };
 };
 
+const isTerminalOutputItem = (item: unknown): boolean =>
+  isJsonObject(item) && typeof item.type === 'string';
+
 const isExpandableOutputItem = (item: unknown): boolean => {
-  if (!isJsonObject(item) || typeof item.type !== 'string') return false;
-  switch (item.type) {
+  if (!isTerminalOutputItem(item)) return false;
+  const record = item as JsonObject;
+  switch (record.type) {
   case 'message':
-    return typeof item.id === 'string' && Array.isArray(item.content) && item.content.every(part =>
+    return typeof record.id === 'string' && Array.isArray(record.content) && record.content.every(part =>
       isJsonObject(part) && (part.type === 'output_text' ? typeof part.text === 'string' : typeof part.refusal === 'string'));
   case 'reasoning':
-    return typeof item.id === 'string' && Array.isArray(item.summary) && item.summary.every(part =>
+    return typeof record.id === 'string' && Array.isArray(record.summary) && record.summary.every(part =>
       isJsonObject(part) && typeof part.text === 'string');
   case 'function_call':
-    return typeof item.id === 'string' && typeof item.arguments === 'string';
+    return typeof record.id === 'string' && typeof record.arguments === 'string';
   case 'custom_tool_call':
-    return typeof item.id === 'string' && typeof item.input === 'string';
+    return typeof record.id === 'string' && typeof record.input === 'string';
   case 'web_search_call':
   case 'image_generation_call':
-    return typeof item.id === 'string';
+    return typeof record.id === 'string';
   default:
     return true;
   }
@@ -141,7 +153,7 @@ const requiredObjects = new Map([
 export const decodeOpenAIResponsesStream = async function* <Failure>(
   body: ProtocolByteStream<Failure>,
 ): ProtocolEventStream<OpenAIResponsesStreamEventEx, Failure> {
-  const normalize = normalizeEvents();
+  const normalizer = normalizeEvents();
   let ended = false;
   let notification: { data: JsonObject; eventName?: string } | undefined;
   for await (const item of decodeSseEvents<OpenAIResponsesStreamEventEx, Failure>(body, {
@@ -156,8 +168,10 @@ export const decodeOpenAIResponsesStream = async function* <Failure>(
     const { data, eventName } = item.value;
     const wire: JsonObject = data;
     const type = typeof wire.type === 'string'
-      ? wire.type
-      : wire.type === undefined ? eventName ?? (isJsonObject(wire.error) ? 'error' : undefined) : undefined;
+      ? (wire.type.length > 0 ? wire.type : undefined)
+      : wire.type === undefined
+        ? (eventName !== undefined && eventName.length > 0 ? eventName : isJsonObject(wire.error) ? 'error' : undefined)
+        : undefined;
     if (type === undefined) {
       yield protocolDecodeError('Expected an OpenAI Responses SSE event type', undefined, data, eventName);
       return;
@@ -178,7 +192,8 @@ export const decodeOpenAIResponsesStream = async function* <Failure>(
         return;
       }
       const { response } = projected as { response?: unknown };
-      if (!isJsonObject(response) || !Array.isArray(response.output) || !response.output.every(isExpandableOutputItem)
+      const validOutputItem = normalizer.sawStructured ? isTerminalOutputItem : isExpandableOutputItem;
+      if (!isJsonObject(response) || !Array.isArray(response.output) || !response.output.every(validOutputItem)
         || (response.status !== 'completed' && response.status !== 'incomplete')) {
         yield protocolDecodeError('Invalid terminal response resource in OpenAI Responses SSE', undefined, projected, eventName);
         return;
@@ -190,20 +205,20 @@ export const decodeOpenAIResponsesStream = async function* <Failure>(
       yield protocolDecodeError(`Expected OpenAI Responses SSE ${type}.${field} to be an object`, wire[field], wire, eventName);
       return;
     }
-    for (const event of normalize(projected, eventName)) {
+    for (const event of normalizer.normalize(projected, eventName)) {
       ended ||= isOpenAIResponsesTerminalEvent(event);
       yield { ok: true, value: event };
     }
   }
   if (notification !== undefined) yield responsesSseFailure({ notification: notification.data }, notification.eventName);
-  else if (!ended) yield protocolDecodeError('OpenAI Responses stream ended without a terminal response event');
+  else if (!ended) yield protocolDecodeError(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
 };
 
 export const parseOpenAIResponsesStream = async function* (
   body: ReadableStream<Uint8Array>,
   options: ParseOpenAIResponsesStreamOptions = {},
 ): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
-  const normalize = normalizeEvents();
+  const { normalize } = normalizeEvents();
   for await (const frame of parseTargetStreamFrames<OpenAIResponsesStreamEventEx>(parseSSEStream(body, options), {
     protocol: 'OpenAI Responses',
     malformedJsonEventName: 'response',

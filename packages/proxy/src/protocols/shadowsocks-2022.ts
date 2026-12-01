@@ -86,10 +86,6 @@ const dialShadowsocks2022Inner = async (
   let recvCipher: Aead | null = null;
   let recvNonce = 0n;
 
-  const writer = socket.writable.getWriter();
-  const reader = socket.readable.getReader();
-  const readN = makeExactReader(reader, 'SS2022');
-
   // Build the request:
   //   - sendSalt
   //   - fixed header AEAD: [type=0x00 | timestamp(u64be) | len(u16be)] + tag
@@ -108,16 +104,34 @@ const dialShadowsocks2022Inner = async (
   initialOut.set(sendSalt, 0);
   initialOut.set(fixedSealed, sendSalt.byteLength);
   initialOut.set(variableSealed, sendSalt.byteLength + fixedSealed.byteLength);
+
+  const writer = socket.writable.getWriter();
   try {
     await writer.write(initialOut);
-  } catch (cause) {
-    reader.releaseLock();
-    throw cause;
   } finally {
     writer.releaseLock();
   }
 
+  const reader = socket.readable.getReader();
+  const readN = makeExactReader(reader, 'SS2022');
   let cancelled = false;
+  let released = false;
+  const releaseReader = (): void => {
+    if (released) return;
+    released = true;
+    reader.releaseLock();
+  };
+  const closeReader = async (reason?: unknown): Promise<void> => {
+    if (released) return;
+    try {
+      await reader.cancel(reason);
+    } catch {
+      // Underlying transport may already be closed or errored.
+    } finally {
+      releaseReader();
+    }
+  };
+
   const ssReadable = new ReadableStream<Uint8Array>({
     async pull(controller) {
       let readingLength = false;
@@ -138,8 +152,8 @@ const dialShadowsocks2022Inner = async (
           // outside the spec's 30-second window). Skipping the window
           // would weaken our SIP022 connection to AEAD-2018-like strength.
           //
-          // The window is symmetric — the spec says "Anthropic Messages with over
-          // 30 seconds of time difference MUST be treated as replay" —
+          // The window is symmetric — the spec says messages with over
+          // 30 seconds of time difference MUST be treated as replay —
           // and shadowsocks-rust enforces it via `now.abs_diff(ts) > 30`
           // (crates/shadowsocks/src/relay/tcprelay/aead_2022.rs and
           // SERVER_STREAM_TIMESTAMP_MAX_DIFF=30 in proxy_stream/protocol/v2.rs).
@@ -175,14 +189,19 @@ const dialShadowsocks2022Inner = async (
         if (!cancelled) controller.enqueue(pt as Uint8Array<ArrayBuffer>);
       } catch (cause) {
         if (cancelled) return;
-        reader.releaseLock();
-        if (readingLength && cause instanceof ExactReadEof && cause.received === 0) controller.close();
-        else controller.error(cause);
+        if (readingLength && cause instanceof ExactReadEof && cause.received === 0) {
+          releaseReader();
+          controller.close();
+          return;
+        }
+        if (cause instanceof ProxyDialError) await closeReader(cause);
+        else releaseReader();
+        if (!cancelled) controller.error(cause);
       }
     },
     async cancel(reason) {
       cancelled = true;
-      try { await reader.cancel(reason); } finally { reader.releaseLock(); }
+      await closeReader(reason);
     },
   });
 
@@ -203,8 +222,25 @@ const dialShadowsocks2022Inner = async (
         w.releaseLock();
       }
     },
-    async close() { try { await socket.close(); } catch { /* socket already closed */ } },
-    async abort() { try { await socket.close(); } catch { /* socket already closed */ } },
+    async close() {
+      const w = socket.writable.getWriter();
+      try {
+        await w.close();
+      } finally {
+        w.releaseLock();
+      }
+    },
+    async abort(reason) {
+      const w = socket.writable.getWriter();
+      try {
+        await w.abort(reason);
+      } catch {
+        /* underlying writable may already be closed or errored */
+      } finally {
+        w.releaseLock();
+      }
+      try { await socket.close(); } catch { /* socket already closed */ }
+    },
   });
 
   return { readable: ssReadable, writable: ssWritable, close: () => socket.close() };

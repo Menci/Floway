@@ -1,46 +1,20 @@
-import { dialAnthropicMessages } from './anthropic-messages/dial.ts';
-import { dialAnthropicMessagesCountTokens } from './anthropic-messages-count-tokens/dial.ts';
-import { compose, type KimiCodePipelineServices } from './facts.ts';
-import { dialOpenAIChatCompletions } from './openai-chat-completions/dial.ts';
-import { normalizeOpenAIChatCompletionsVendor } from './openai-chat-completions/normalize-vendor.ts';
-import { dialOpenAIResponses } from './openai-responses/dial.ts';
-import { normalizeOpenAIResponsesVendor } from './openai-responses/normalize-vendor.ts';
-import { refreshProbes } from './refresh-probes.ts';
-import { stripAnthropicMessagesHeaders, stripOpenAIHeaders } from './strip-headers.ts';
-import { httpTerminal, type UpstreamPipeline } from '@floway-dev/upstream';
+import type { KimiCodeService } from '../probe.ts';
+import { createAnthropicMessagesPipeline } from './chat/anthropic-messages/pipeline.ts';
+import { anthropicMessagesCountTokensPipeline } from './chat/anthropic-messages-count-tokens/pipeline.ts';
+import { createOpenAIChatCompletionsPipeline } from './chat/openai-chat-completions/pipeline.ts';
+import { createOpenAIResponsesPipeline } from './chat/openai-responses/pipeline.ts';
+import type { UpstreamPipeline, UpstreamServices } from '@floway-dev/upstream';
 
-interface KimiCodePipelines {
-  openaiChatCompletions: UpstreamPipeline<'openaiChatCompletions', KimiCodePipelineServices, 'usageModelKey'>;
-  openaiResponses: UpstreamPipeline<'openaiResponses', KimiCodePipelineServices, 'usageModelKey'>;
-  anthropicMessages: UpstreamPipeline<'anthropicMessages', KimiCodePipelineServices, 'usageModelKey'>;
-  anthropicMessagesCountTokens: UpstreamPipeline<'anthropicMessagesCountTokens', KimiCodePipelineServices, 'usageModelKey'>;
+export interface KimiCodePipelines {
+  readonly anthropicMessages: UpstreamPipeline<'anthropicMessages', UpstreamServices>;
+  readonly anthropicMessagesCountTokens: UpstreamPipeline<'anthropicMessagesCountTokens', UpstreamServices>;
+  readonly openaiChatCompletions: UpstreamPipeline<'openaiChatCompletions', UpstreamServices>;
+  readonly openaiResponses: UpstreamPipeline<'openaiResponses', UpstreamServices>;
 }
 
-const commonEntry = ['http', 'upstream', 'model'] as const;
-
-export const kimiCodePipelines: Readonly<KimiCodePipelines> = Object.freeze({
-  openaiChatCompletions: compose('kimi-code.openaiChatCompletions', {
-    entry: [...commonEntry, 'openaiChatCompletions'],
-    exit: ['http', 'openaiChatCompletions', 'usageModelKey?'],
-    stages: [stripOpenAIHeaders, normalizeOpenAIChatCompletionsVendor, dialOpenAIChatCompletions, refreshProbes],
-    ending: httpTerminal,
-  }),
-  openaiResponses: compose('kimi-code.openaiResponses', {
-    entry: [...commonEntry, 'openaiResponses'],
-    exit: ['http', 'openaiResponses', 'usageModelKey?'],
-    stages: [stripOpenAIHeaders, normalizeOpenAIResponsesVendor, dialOpenAIResponses, refreshProbes],
-    ending: httpTerminal,
-  }),
-  anthropicMessages: compose('kimi-code.anthropicMessages', {
-    entry: [...commonEntry, 'anthropicMessages'],
-    exit: ['http', 'anthropicMessages', 'usageModelKey?'],
-    stages: [stripAnthropicMessagesHeaders, dialAnthropicMessages, refreshProbes],
-    ending: httpTerminal,
-  }),
-  anthropicMessagesCountTokens: compose('kimi-code.anthropicMessagesCountTokens', {
-    entry: [...commonEntry, 'anthropicMessagesCountTokens'],
-    exit: ['http', 'anthropicMessagesCountTokens', 'usageModelKey?'],
-    stages: [stripAnthropicMessagesHeaders, dialAnthropicMessagesCountTokens],
-    ending: httpTerminal,
-  }),
+export const createKimiCodePipelines = (service: KimiCodeService): Readonly<KimiCodePipelines> => Object.freeze({
+  anthropicMessages: createAnthropicMessagesPipeline(service),
+  anthropicMessagesCountTokens: anthropicMessagesCountTokensPipeline,
+  openaiChatCompletions: createOpenAIChatCompletionsPipeline(service),
+  openaiResponses: createOpenAIResponsesPipeline(service),
 });

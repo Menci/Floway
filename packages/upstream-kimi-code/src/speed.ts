@@ -9,17 +9,28 @@ import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 // https://developers.openai.com/api/docs/guides/priority-processing
 // https://platform.claude.com/docs/en/build-with-claude/fast-mode
-export const setKimiCodeChatCompletionsTier = (event: OpenAIChatCompletionsStreamEvent, tier: KimiCodeOpenAITier): OpenAIChatCompletionsStreamEvent => ({ ...event, service_tier: tier });
+export const setKimiCodeChatCompletionsTier = (
+  event: OpenAIChatCompletionsStreamEvent,
+  tier: KimiCodeOpenAITier,
+): OpenAIChatCompletionsStreamEvent => ({ ...event, service_tier: tier });
 
-export const setKimiCodeResponsesTier = (event: OpenAIResponsesStreamEventEx, tier: KimiCodeOpenAITier): OpenAIResponsesStreamEventEx => 'response' in event
+export const setKimiCodeResponsesTier = (
+  event: OpenAIResponsesStreamEventEx,
+  tier: KimiCodeOpenAITier,
+): OpenAIResponsesStreamEventEx => 'response' in event
   ? { ...event, response: { ...event.response, service_tier: tier } }
   : event;
 
-export const setKimiCodeMessagesSpeed = (event: AnthropicMessagesStreamEventEx, speed: KimiCodeMessagesSpeed): AnthropicMessagesStreamEventEx => event.type === 'message_start'
+export const setKimiCodeMessagesSpeed = (
+  event: AnthropicMessagesStreamEventEx,
+  speed: KimiCodeMessagesSpeed,
+): AnthropicMessagesStreamEventEx => event.type === 'message_start'
   ? { ...event, message: { ...event.message, usage: { ...event.message.usage, speed } } }
   : event;
 
-export const kimiCodeMessagesWireBody = <Body extends { speed?: unknown }>(body: Body): Omit<Body, 'speed'> & { speed?: unknown } => {
+export const kimiCodeMessagesWireBody = <Body extends { speed?: unknown }>(
+  body: Body,
+): Omit<Body, 'speed'> & { speed?: unknown } => {
   if (body.speed !== 'fast' && body.speed !== 'standard') return body;
   const { speed: _speed, ...wireBody } = body;
   return wireBody;

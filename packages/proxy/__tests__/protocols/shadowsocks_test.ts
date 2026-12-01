@@ -1,11 +1,11 @@
 import { gcm } from '@noble/ciphers/aes.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha1 } from '@noble/hashes/legacy.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { buildSsAddress, dialShadowsocks, evpBytesToKey } from '../../src/protocols/shadowsocks.ts';
 import type { ShadowsocksProxyConfig } from '../../src/proxy-config.ts';
-import type { DialTarget } from '../../src/types.ts';
+import type { DialTarget, SocketDial } from '../../src/types.ts';
 import { makeFakeSocketDial } from '../test-utils/fake-socket-dial.ts';
 
 const target: DialTarget = { host: 'api.openai.com', port: 443 };
@@ -101,6 +101,43 @@ describe('dialShadowsocks — AEAD frame round trip', () => {
       name: 'ProxyDialError',
       stage: 'proxy-handshake',
     });
+  });
+
+  it('half-closes only the writable side in writable.close() so readable still receives peer data', async () => {
+    const KEY_LEN = 16;
+    const masterKey = evpBytesToKey('shadow', KEY_LEN);
+    let serverController!: ReadableStreamDefaultController<Uint8Array>;
+    const closeSocket = vi.fn(async () => {});
+    const closeWritable = vi.fn();
+    const readable = new ReadableStream<Uint8Array>({
+      start(c) { serverController = c; },
+    });
+    const writable = new WritableStream<Uint8Array>({
+      close() { closeWritable(); },
+    });
+    const socketDial: SocketDial = {
+      connect: async () => ({ readable, writable, close: closeSocket }),
+      startTls: async () => { throw new Error('unused'); },
+    };
+
+    const result = await dialShadowsocks(config({ method: 'aes-128-gcm', password: 'shadow' }), target, { socketDial });
+    await result.writable.close();
+    expect(closeWritable).toHaveBeenCalledTimes(1);
+    expect(closeSocket).not.toHaveBeenCalled();
+
+    const recvSalt = new Uint8Array(KEY_LEN);
+    crypto.getRandomValues(recvSalt);
+    const recvKey = hkdf(sha1, masterKey, recvSalt, new TextEncoder().encode('ss-subkey'), KEY_LEN);
+    const payload = new TextEncoder().encode('AFTER-FIN');
+    serverController.enqueue(recvSalt);
+    serverController.enqueue(gcm(recvKey, nonce(0)).encrypt(new Uint8Array([0, payload.byteLength])));
+    serverController.enqueue(gcm(recvKey, nonce(1)).encrypt(payload));
+    serverController.close();
+
+    const reader = result.readable.getReader();
+    const chunk = await reader.read();
+    expect(new TextDecoder().decode(chunk.value!)).toBe('AFTER-FIN');
+    await expect(reader.read()).resolves.toMatchObject({ done: true });
   });
 });
 

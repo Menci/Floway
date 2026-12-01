@@ -36,6 +36,10 @@ export const decodeAnthropicMessagesStream = async function* <Failure>(
       yield protocolSseError('Anthropic Messages', event, eventName);
       return;
     }
+    if (typeof event.type !== 'string' || event.type.length === 0) {
+      yield protocolDecodeError('Expected an Anthropic Messages SSE event type', event.type, event, eventName);
+      return;
+    }
     const field = requiredObjects.get(event.type);
     if (field !== undefined && !isJsonObject(event[field])) {
       yield protocolDecodeError(`Expected Anthropic Messages SSE ${event.type}.${field} to be an object`, event[field], event, eventName);

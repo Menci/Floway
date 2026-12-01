@@ -1,25 +1,9 @@
 import type { OpenAISseWireEvent } from '../common/decode-sse-events.ts';
+import { isJsonObject } from '../common/json.ts';
 import type { MultipartFile } from '../common/multipart.ts';
 
 export interface OpenAIAudioTranscriptionsPayload {
   readonly entries: readonly { readonly name: string; readonly value: string | MultipartFile }[];
-}
-
-// https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create
-export interface OpenAIAudioSpeechPayload {
-  model: string;
-  input: string;
-  voice: string | { id: string };
-  instructions?: string;
-  response_format?: string;
-  speed?: number;
-  stream_format?: string;
-  [key: string]: unknown;
-}
-
-export interface OpenAIAudioSpeechStreamEvent {
-  type?: string;
-  [key: string]: unknown;
 }
 
 // OpenAI-compatible audio transcription stream terminal. The wire remains open
@@ -40,10 +24,9 @@ export interface OpenAIAudioTranscriptionDoneEvent extends OpenAIAudioTranscript
 }
 
 export const isOpenAIAudioTranscriptionDoneEvent = (event: unknown): event is OpenAIAudioTranscriptionDoneEvent =>
-  typeof event === 'object'
-  && event !== null
-  && (event as { type?: unknown }).type === 'transcript.text.done'
-  && typeof (event as { text?: unknown }).text === 'string';
+  isJsonObject(event)
+  && event.type === 'transcript.text.done'
+  && typeof event.text === 'string';
 
-export { decodeOpenAIAudioSpeechStream, decodeOpenAIAudioTranscriptionsStream } from './stream.ts';
+export { decodeOpenAIAudioTranscriptionsStream } from './stream.ts';
 export { decodeOpenAIAudioTranscriptionsResult } from './transcriptions-result.ts';

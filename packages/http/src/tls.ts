@@ -14,8 +14,9 @@
 import { makeTLSClient, setCryptoImplementation } from '@reclaimprotocol/tls';
 import { webcryptoCrypto } from '@reclaimprotocol/tls/webcrypto';
 
-import { signalAbortReason } from './abort.ts';
+import { isCausedBy, signalAbortReason } from './abort.ts';
 import { copy } from './bytes.ts';
+import { HttpTransportError } from './errors.ts';
 import type { DuplexStream } from './types.ts';
 
 let cryptoInstalled = false;
@@ -169,7 +170,25 @@ export const userspaceTls = async (
   //     "already closed by the consumer."
   let plainController!: ReadableStreamDefaultController<Uint8Array>;
   let plainClosed = false;
+  let plainCloseError: unknown;
   let handshakeOk = false;
+  let transportFailure: { cause: unknown } | undefined;
+  let callbackBug: { cause: unknown } | undefined;
+
+  const releaseWriter = (): void => {
+    try { writer.releaseLock(); } catch { /* lock already released */ }
+  };
+
+  const classifyTlsFailure = (cause: unknown): unknown => {
+    if (cause instanceof HttpTransportError || isCausedBy(cause, opts.signal?.reason)) return cause;
+    if (transportFailure !== undefined && (cause === transportFailure.cause || isCausedBy(cause, transportFailure.cause))) {
+      return cause;
+    }
+    if (callbackBug !== undefined && (cause === callbackBug.cause || isCausedBy(cause, callbackBug.cause))) {
+      return cause;
+    }
+    return new HttpTransportError(cause);
+  };
 
   // Resolve when the handshake succeeds; reject on TLS-end or error before then.
   let handshakeResolve!: () => void;
@@ -188,19 +207,21 @@ export const userspaceTls = async (
   const closePlain = (error?: unknown): void => {
     if (plainClosed) return;
     plainClosed = true;
+    plainCloseError = error;
     cleanupSignal();
-    if (error) {
+    if (error !== undefined) {
       try { plainController.error(error); } catch { /* already closed/errored */ }
     } else {
       try { plainController.close(); } catch { /* already closed/errored */ }
     }
+    void reader.cancel(error).catch(() => {});
     // On error, abort the underlying writer so the transport tears down
     // hard; on a clean teardown, emit a polite FIN. A bare `writer.close()`
     // on the error path would graceful-end a half whose readable just
     // errored, leaving an in-flight write awaiting a peer that's already
     // gone.
-    if (error) void writer.abort(error).catch(logTlsTeardownError);
-    else void writer.close().catch(logTlsTeardownError);
+    const finishWrite = error !== undefined ? writer.abort(error) : writer.close();
+    void finishWrite.catch(logTlsTeardownError).finally(releaseWriter);
   };
   const safeEnqueue = (chunk: Uint8Array<ArrayBuffer>): void => {
     // Once `plainClosed` is set, the controller has been closed/errored by
@@ -246,7 +267,13 @@ export const userspaceTls = async (
     // rejection is reported as an identity failure rather than a trust one.
     ...(checker === undefined ? {} : {
       checkServerIdentity: async (identity: string, certificate: LibraryCertificate): Promise<void> => {
-        const error = checker(identity, toIdentityCertificate(certificate));
+        let error: Error | undefined;
+        try {
+          error = checker(identity, toIdentityCertificate(certificate));
+        } catch (bug) {
+          callbackBug ??= { cause: bug };
+          throw bug;
+        }
         if (error !== undefined) throw error;
       },
     }),
@@ -263,6 +290,7 @@ export const userspaceTls = async (
       out.set(header, off); off += header.byteLength;
       out.set(content, off);
       writer.write(out).catch(e => {
+        transportFailure ??= { cause: e };
         if (!handshakeOk) handshakeReject(e);
         else closePlain(e);
       });
@@ -277,10 +305,13 @@ export const userspaceTls = async (
     },
     onTlsEnd(error) {
       if (!handshakeOk) {
-        handshakeReject(error ?? new Error('TLS ended before handshake'));
+        const failure = error === undefined
+          ? new HttpTransportError(new Error('TLS ended before handshake'))
+          : classifyTlsFailure(error);
+        handshakeReject(failure);
         return;
       }
-      closePlain(error);
+      closePlain(error === undefined ? undefined : classifyTlsFailure(error));
     },
   };
   const tlsClient = makeTLSClient(tlsOptions as Parameters<typeof makeTLSClient>[0]);
@@ -301,8 +332,8 @@ export const userspaceTls = async (
       cleanupSignal();
       void tlsClient.end().catch(logTlsTeardownError);
       void reader.cancel(reason).catch(() => {});
-      if (reason instanceof Error) void writer.abort(reason).catch(logTlsTeardownError);
-      else void writer.close().catch(logTlsTeardownError);
+      const finishWrite = reason instanceof Error ? writer.abort(reason) : writer.close();
+      void finishWrite.catch(logTlsTeardownError).finally(releaseWriter);
     },
   });
 
@@ -311,7 +342,15 @@ export const userspaceTls = async (
   // handshake await resolves and the duplex pair is handed back.
   const plainWritable = new WritableStream<Uint8Array>({
     async write(chunk) {
-      await tlsClient.write(chunk);
+      if (plainCloseError !== undefined) throw plainCloseError;
+      if (plainClosed) throw new HttpTransportError(new Error('TLS stream is closed'));
+      try {
+        await tlsClient.write(chunk);
+      } catch (err) {
+        if (plainCloseError !== undefined) throw plainCloseError;
+        if (plainClosed) throw new HttpTransportError(err);
+        throw classifyTlsFailure(err);
+      }
     },
     async close() {
       // Both promises must be awaited — a bare `void promise` discards
@@ -320,11 +359,11 @@ export const userspaceTls = async (
       // a debug log so genuine bugs aren't silenced, but never let one
       // mask the close itself (peer already gone is normal here).
       try { await tlsClient.end(); } catch (e) { logTlsTeardownError(e); }
-      try { await writer.close(); } catch (e) { logTlsTeardownError(e); }
+      try { await writer.close(); } catch (e) { logTlsTeardownError(e); } finally { releaseWriter(); }
     },
     async abort(reason) {
       try { await tlsClient.end(); } catch (e) { logTlsTeardownError(e); }
-      try { await writer.abort(reason); } catch (e) { logTlsTeardownError(e); }
+      try { await writer.abort(reason); } catch (e) { logTlsTeardownError(e); } finally { releaseWriter(); }
     },
   });
 
@@ -334,7 +373,10 @@ export const userspaceTls = async (
   void (async () => {
     try {
       while (true) {
-        const { value, done } = await reader.read();
+        const { value, done } = await reader.read().catch((cause: unknown) => {
+          transportFailure ??= { cause };
+          throw cause;
+        });
         if (done) {
           await tlsClient.end().catch(logTlsTeardownError);
           // Reclaim's onTlsEnd usually fires for clean close-notify, but
@@ -347,8 +389,9 @@ export const userspaceTls = async (
         await tlsClient.handleReceivedBytes(value);
       }
     } catch (e) {
-      if (!handshakeOk) handshakeReject(e);
-      else closePlain(e);
+      const failure = classifyTlsFailure(e);
+      if (!handshakeOk) handshakeReject(failure);
+      else closePlain(failure);
     } finally {
       try { reader.releaseLock(); } catch { /* lock already released */ }
     }
@@ -377,10 +420,10 @@ export const userspaceTls = async (
   } catch (err) {
     cleanupSignal();
     // Handshake never completed: the reader still holds the transport.readable
-    // lock and the writer holds transport.writable. Cancel both so the caller
-    // can close the underlying socket cleanly without an orphaned stream lock.
-    void reader.cancel(err).catch(() => {});
-    try { writer.releaseLock(); } catch { /* lock already released */ }
+    // lock and the writer holds transport.writable. Cancel and release both so
+    // the caller can close the underlying socket cleanly without orphaned locks.
+    await reader.cancel(err).catch(() => {});
+    releaseWriter();
     throw err;
   }
 

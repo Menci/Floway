@@ -8,7 +8,7 @@ import { createSharpImageProcessor } from './sharp-image-processor.ts';
 import { nodeSocketDial } from './socket-dial.ts';
 import { SqliteImageCacheStore } from './sqlite-image-cache-store.ts';
 import { timingSafeEqual } from './timing-safe-equal.ts';
-import { FileDumpStore, initDumpBroker, initDumpStore } from '@floway-dev/gateway';
+import { FileDumpStore, initDumpBroker, initDumpStore, initUpstreamPlugins } from '@floway-dev/gateway';
 import { dumpCodec } from '@floway-dev/gateway/dump-codec';
 import type { DumpMetadata } from '@floway-dev/gateway/dump-types';
 import {
@@ -25,6 +25,13 @@ import {
   initTimingSafeEqual,
   type SqlDatabase,
 } from '@floway-dev/platform';
+import { azurePlugin } from '@floway-dev/upstream-azure';
+import { createChatGPTPlugin } from '@floway-dev/upstream-chatgpt';
+import { createClaudeCodePlugin } from '@floway-dev/upstream-claude-code';
+import { createCopilotPlugin } from '@floway-dev/upstream-copilot';
+import { customPlugin } from '@floway-dev/upstream-custom';
+import { createKimiCodePlugin } from '@floway-dev/upstream-kimi-code';
+import { createOllamaPlugin } from '@floway-dev/upstream-ollama';
 
 export const bootstrapNodePlatform = (): { db: SqlDatabase } => {
   initEnv(name => process.env[name]);
@@ -44,5 +51,14 @@ export const bootstrapNodePlatform = (): { db: SqlDatabase } => {
   initImageProcessor(createSharpImageProcessor());
   initDumpStore(new FileDumpStore(db, files));
   initDumpBroker(new EventTargetChannelBroker<DumpMetadata>(dumpCodec));
+  initUpstreamPlugins([
+    customPlugin,
+    azurePlugin,
+    createOllamaPlugin(),
+    createKimiCodePlugin(),
+    createClaudeCodePlugin(),
+    createChatGPTPlugin(),
+    createCopilotPlugin(),
+  ]);
   return { db };
 };

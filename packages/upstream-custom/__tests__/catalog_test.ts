@@ -1,37 +1,36 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
-import { customUpstreamModule } from '../src/index.ts';
+import { baseRecord } from './fixtures.ts';
+import { customPlugin, customUpstreamModule } from '../src/index.ts';
 import type { ModelPricing } from '@floway-dev/protocols/common';
-import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
-import { directFetcher } from '@floway-dev/upstream';
+import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { directFetcher, type UpstreamModelConfig } from '@floway-dev/upstream';
 
-interface BuildOptions {
-  modelsFetchEnabled?: boolean;
-}
-
-const buildCustomUpstream = (options: BuildOptions = {}): UpstreamRecord => ({
-  id: 'up_custom',
-  kind: 'custom',
-  name: 'Custom Provider',
-  enabled: true,
-  usageRefreshIntervalMinutes: 0,
-  sortOrder: 0,
-  createdAt: '2026-06-01T00:00:00.000Z',
-  updatedAt: '2026-06-01T00:00:00.000Z',
-  state: null,
-  flagOverrides: {},
-  disabledPublicModelIds: [],
-  proxyFallbackList: [],
-  modelPrefix: null,
-  hue: 210,
-  config: {
-    baseUrl: 'https://custom.example.com',
-    apiKey: 'sk-test',
-    endpoints: { openaiChatCompletions: {} },
-    ingressHeadersRules: [],
-    modelsFetch: { enabled: options.modelsFetchEnabled ?? true, authStyle: 'bearer' },
-  },
+test('customPlugin exposes the custom UpstreamPlugin and UpstreamModule contract', async () => {
+  expect(customPlugin.kind).toBe('custom');
+  expect(customUpstreamModule).toBe(customPlugin);
+  expect(Object.keys(customPlugin.pipelines).sort()).toEqual([
+    'alphaSearch',
+    'anthropicMessages',
+    'anthropicMessagesCountTokens',
+    'decision',
+    'geminiGenerateContent',
+    'geminiGenerateContentCountTokens',
+    'openaiAudioTranscriptions',
+    'openaiChatCompletions',
+    'openaiCompletions',
+    'openaiEmbeddings',
+    'openaiImagesEdits',
+    'openaiImagesGenerations',
+    'openaiResponses',
+    'openaiResponsesCompact',
+    'rerank',
+  ]);
+  const scheduled = { fetcher: async () => directFetcher };
+  await expect(customPlugin.runScheduledTask(baseRecord(), scheduled)).resolves.toBeUndefined();
+  await expect(
+    customPlugin.runScheduledTask({ ...baseRecord(), kind: 'azure' }, scheduled),
+  ).rejects.toThrow('Expected custom upstream record');
 });
 
 test('getModels returns only manual models and never fetches when modelsFetch is disabled', async () => {
@@ -44,7 +43,7 @@ test('getModels returns only manual models and never fetches when modelsFetch is
       chat: { image_detail_original: true },
     },
   ];
-  const record = buildCustomUpstream({ modelsFetchEnabled: false });
+  const record = baseRecord({ modelsFetch: { enabled: false, authStyle: 'bearer' } });
 
   let fetchCalls = 0;
   await withMockedFetch(
@@ -53,77 +52,143 @@ test('getModels returns only manual models and never fetches when modelsFetch is
       return jsonResponse({ object: 'list', data: [{ id: 'should-not-appear' }] });
     },
     async () => {
-      const models = await customUpstreamModule.getModels(record, directFetcher, manualModels);
-      assertEquals(models.length, 1);
-      assertEquals(models[0].id, 'manual-only');
-      assertEquals(models[0].upstreamModelId, 'manual-only');
-      assertEquals(models[0].opaqueBlobCompatibilityScope, { bindToUpstream: true });
-      assertEquals(models[0].chat, { image_detail_original: true });
+      const models = await customPlugin.getModels(record, directFetcher, manualModels);
+      expect(models).toHaveLength(1);
+      expect(models[0]?.id).toBe('manual-only');
+      expect(models[0]?.upstreamModelId).toBe('manual-only');
+      expect(models[0]?.opaqueBlobCompatibilityScope).toEqual({ bindToUpstream: true });
+      expect(models[0]?.chat).toEqual({ image_detail_original: true });
     },
   );
-  assertEquals(fetchCalls, 0);
+  expect(fetchCalls).toBe(0);
 });
 
-test('A manual model whose upstreamModelId matches an auto-fetched id overrides the auto entry', async () => {
+test('manual models override matching auto-fetched models and stay unpriced when pricing is omitted', async () => {
   const manualPricing: ModelPricing = { entries: [{ rates: { input_tokens: '1', output_tokens: '2' } }] };
+  const autoPricing: ModelPricing = { entries: [{ rates: { input_tokens: '99', output_tokens: '99' } }] };
   const manualModels: UpstreamModelConfig[] = [
     {
-      upstreamModelId: 'shared-id',
+      upstreamModelId: 'priced-manual',
       kind: 'chat',
       endpoints: { openaiChatCompletions: {} },
       display_name: 'Manual Override',
       pricing: manualPricing,
     },
+    {
+      upstreamModelId: 'unpriced-manual',
+      kind: 'chat',
+      endpoints: { openaiChatCompletions: {} },
+    },
   ];
-  const record = buildCustomUpstream();
 
   await withMockedFetch(
     () => jsonResponse({
       object: 'list',
       data: [
-        { id: 'shared-id', display_name: 'Auto Version', pricing: { entries: [{ rates: { input_tokens: '99', output_tokens: '99' } }] } },
+        { id: 'priced-manual', display_name: 'Auto Version', pricing: autoPricing },
+        { id: 'unpriced-manual', pricing: autoPricing },
         { id: 'auto-only' },
+        { id: 'auto-reranker', kind: 'rerank' },
+        { id: 'auto-decider', kind: 'decision' },
       ],
     }),
     async () => {
-      const models = await customUpstreamModule.getModels(record, directFetcher, manualModels);
-      assertEquals(models.map(m => m.id), ['shared-id', 'auto-only']);
-      assertEquals(models[0].display_name, 'Manual Override');
-      assertEquals(models[0].pricing, manualPricing);
+      const models = await customPlugin.getModels(baseRecord(), directFetcher, manualModels);
+      expect(models.map(m => m.id)).toEqual(['priced-manual', 'unpriced-manual', 'auto-only']);
+      expect(models[0]?.display_name).toBe('Manual Override');
+      expect(models[0]?.pricing).toEqual(manualPricing);
+      expect(models[1]?.pricing).toBeUndefined();
     },
   );
 });
 
-test('a manual model without explicit pricing stays unpriced even when its shadowed auto row has pricing', async () => {
-  const autoPricing: ModelPricing = { entries: [{ rates: { input_tokens: '3', output_tokens: '12' } }] };
-  const manualModels: UpstreamModelConfig[] = [{ upstreamModelId: 'shared-id', kind: 'chat', endpoints: { openaiChatCompletions: {} } }];
-  const record = buildCustomUpstream();
+test('Gemini catalog parsing filters non-generateContent models and preserves baseUrl query across pages', async () => {
+  const record = baseRecord({
+    baseUrl: 'https://generativelanguage.googleapis.com/proxy?api-version=1',
+    apiKey: 'AIza-test',
+    endpoints: { geminiGenerateContent: {} },
+    modelsFetch: { enabled: true, authStyle: 'x-goog-api-key', endpoint: '/v1beta/models' },
+  });
+  const seen: { url: string; apiKey: string | null; auth: string | null }[] = [];
 
   await withMockedFetch(
-    () => jsonResponse({
-      object: 'list',
-      data: [{ id: 'shared-id', pricing: autoPricing }],
-    }),
+    request => {
+      seen.push({
+        url: request.url,
+        apiKey: request.headers.get('x-goog-api-key'),
+        auth: request.headers.get('authorization'),
+      });
+      return new URL(request.url).searchParams.get('pageToken') === null
+        ? jsonResponse({
+            models: [
+              {
+                name: 'models/gemini-3-flash',
+                displayName: 'Gemini 3 Flash',
+                inputTokenLimit: 1048576,
+                outputTokenLimit: 65536,
+                supportedGenerationMethods: ['generateContent', 'countTokens'],
+              },
+              { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+            ],
+            nextPageToken: 'page-2',
+          })
+        : jsonResponse({ models: [{ name: 'models/gemini-3-pro' }] });
+    },
     async () => {
-      const models = await customUpstreamModule.getModels(record, directFetcher, manualModels);
-      assertEquals(models.length, 1);
-      assertEquals(models[0]?.id, 'shared-id');
-      assertEquals(models[0]?.pricing, undefined);
+      const models = await customPlugin.getModels(record, directFetcher);
+      expect(models.map(model => model.id)).toEqual(['gemini-3-flash', 'gemini-3-pro']);
+      expect(models[0]?.display_name).toBe('Gemini 3 Flash');
+      expect(models[0]?.limits).toEqual({
+        max_prompt_tokens: 1048576,
+        max_context_window_tokens: 1048576,
+        max_output_tokens: 65536,
+      });
+      expect(models[0]?.endpoints).toEqual({ geminiGenerateContent: {} });
     },
   );
+
+  expect(seen).toEqual([
+    {
+      url: 'https://generativelanguage.googleapis.com/proxy/v1beta/models?api-version=1',
+      apiKey: 'AIza-test',
+      auth: null,
+    },
+    {
+      url: 'https://generativelanguage.googleapis.com/proxy/v1beta/models?api-version=1&pageToken=page-2',
+      apiKey: 'AIza-test',
+      auth: null,
+    },
+  ]);
 });
 
-test('auto-fetched rerank models stay out of the routable provider catalog', async () => {
-  const record = buildCustomUpstream();
-  const models = await withMockedFetch(
-    () => jsonResponse({ object: 'list', data: [{ id: 'auto-reranker', kind: 'rerank' }, { id: 'chat-model', kind: 'chat' }] }),
-    async () => await customUpstreamModule.getModels(record, directFetcher),
-  );
-  assertEquals(models.map(model => model.id), ['chat-model']);
-});
-
-test('scheduled refresh leaves Custom authentication and catalog state alone', async () => {
-  await customUpstreamModule.runScheduledTask(buildCustomUpstream(), {
-    fetcher: async () => { throw new Error('Custom has no scheduled upstream fetch'); },
+test('catalog fetch respects modelsFetch.authStyle independently and omits auth when apiKey is empty', async () => {
+  const anthropicRecord = baseRecord({
+    endpoints: { openaiChatCompletions: {} },
+    modelsFetch: { enabled: true, authStyle: 'x-api-key' },
   });
+  const anonymousRecord = baseRecord({
+    apiKey: '',
+    modelsFetch: { enabled: true, authStyle: 'x-api-key' },
+  });
+  const observed: { auth: string | null; xApiKey: string | null; version: string | null }[] = [];
+
+  await withMockedFetch(
+    request => {
+      observed.push({
+        auth: request.headers.get('authorization'),
+        xApiKey: request.headers.get('x-api-key'),
+        version: request.headers.get('anthropic-version'),
+      });
+      return jsonResponse({ data: [] });
+    },
+    async () => {
+      await customPlugin.getModels(anthropicRecord, directFetcher);
+      await customPlugin.getModels(anonymousRecord, directFetcher);
+    },
+  );
+
+  expect(observed).toEqual([
+    { auth: null, xApiKey: 'sk-test', version: '2023-06-01' },
+    { auth: null, xApiKey: null, version: null },
+  ]);
 });

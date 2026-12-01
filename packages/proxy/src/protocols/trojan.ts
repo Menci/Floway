@@ -33,10 +33,11 @@ export const dialTrojan = async (
 ): Promise<DialResult> => {
   assertValidTargetPort(target.port, 'Trojan');
   assertValidTargetHost(target.host, 'Trojan', { maxBytes: 255 });
+  const prefix = buildTrojanRequestHeader(config.password, target);
   const socket = await connectOrDialError(options.socketDial, config.host, config.port, { signal: options.signal });
 
   try {
-    return await dialTrojanInner(socket, config, target, options);
+    return await dialTrojanInner(socket, config, prefix, options);
   } catch (err) {
     void socket.close().catch(() => {});
     throw err;
@@ -46,7 +47,7 @@ export const dialTrojan = async (
 const dialTrojanInner = async (
   socket: DialedSocket,
   config: TrojanProxyConfig,
-  target: DialTarget,
+  prefix: Uint8Array,
   options: DialOptions,
 ): Promise<DialResult> => {
   let outerTls: DuplexStream;
@@ -70,7 +71,7 @@ const dialTrojanInner = async (
     readable: outerTls.readable,
     writable: outerTls.writable,
     close: () => socket.close(),
-    prefix: buildTrojanRequestHeader(config.password, target),
+    prefix,
   };
 };
 

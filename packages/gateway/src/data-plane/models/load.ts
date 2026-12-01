@@ -1,6 +1,6 @@
+import { listedRealModels, loadAddressableSurfaces, type AddressableIdEntry } from './lib/addressable.ts';
+import { mergeAliasesIntoModels } from './lib/alias.ts';
 import type { ModelAliasesRepo, User } from '../../repo/types.ts';
-import { listedRealModels, loadAddressableSurfaces, type AddressableIdEntry } from '../shared/listing/addressable.ts';
-import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
 import type { PublicModel, PublicModelsResponse } from '@floway-dev/protocols/common';
 import type { InternalModel } from '@floway-dev/upstream';
 
@@ -8,8 +8,8 @@ import type { InternalModel } from '@floway-dev/upstream';
 // `endpoints` rides through as the merged upstream wire surface — the
 // endpoints the upstreams serve this model on, not the inbound routes a
 // client may call. Translation widens the chat keys: any one of
-// `openaiChatCompletions` / `anthropicMessages` / `openaiResponses` makes the model reachable from
-// all four inbound chat routes, and the Gemini generateContent route has no key of its own.
+// `openaiChatCompletions` / `anthropicMessages` / `openaiResponses` / `geminiGenerateContent`
+// makes the model reachable from all four inbound chat routes.
 // When the row is an alias-synthesized one, `aliasedFrom` is emitted verbatim
 // from the internal shape (they share the same fields); the real branch never
 // carries it, so the sidecar is present exactly on alias rows.

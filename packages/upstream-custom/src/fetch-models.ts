@@ -98,7 +98,7 @@ const parsePricing = (value: unknown): ModelPricing | undefined => {
 };
 
 const parseKind = (value: unknown): ModelKind | undefined => {
-  if (value === 'chat' || value === 'embedding' || value === 'image' || value === 'rerank' || value === 'speech' || value === 'transcription') return value;
+  if (value === 'chat' || value === 'decision' || value === 'embedding' || value === 'image' || value === 'rerank' || value === 'transcription') return value;
   return undefined;
 };
 
@@ -197,11 +197,11 @@ const catalogHeaders = ({ apiKey, modelsFetch }: CustomUpstreamConfig): [string,
 export const fetchCustomModels = async (config: CustomUpstreamConfig, fetcher: Fetcher): Promise<CustomModelsResponse> => {
   const headers = catalogHeaders(config);
   const endpoint = config.modelsFetch.endpoint ?? '/v1/models';
-  const url = joinBaseAndPath(config.baseUrl, endpoint);
+  const baseUrl = joinBaseAndPath(config.baseUrl, endpoint);
   const data: CustomRawModel[] = [];
   let pageToken: string | undefined;
   do {
-    const pageUrl = pageToken === undefined ? url : `${url}${endpoint.includes('?') ? '&' : '?'}pageToken=${encodeURIComponent(pageToken)}`;
+    const pageUrl = pageToken === undefined ? baseUrl : withPageToken(baseUrl, pageToken);
     const page = await fetchUpstreamModels(
       () => fetcher(pageUrl, { method: 'GET', headers }),
       parseCustomModelsPage,
@@ -210,4 +210,10 @@ export const fetchCustomModels = async (config: CustomUpstreamConfig, fetcher: F
     pageToken = page.nextPageToken;
   } while (pageToken !== undefined);
   return { data };
+};
+
+const withPageToken = (url: string, pageToken: string): string => {
+  const next = new URL(url);
+  next.searchParams.set('pageToken', pageToken);
+  return next.toString();
 };

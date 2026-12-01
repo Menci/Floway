@@ -6,7 +6,7 @@ import { decodeGeminiGenerateContentCountTokensResult } from '../../src/gemini-g
 test('Gemini countTokens preserves extensions and checks totalTokens', () => {
   const valid = { totalTokens: 2, cachedContentTokenCount: 1 };
   expect(decodeGeminiGenerateContentCountTokensResult(valid)).toEqual({ ok: true, value: valid });
-  for (const invalid of [{}, { totalTokens: -1 }, { totalTokens: '3' }, { totalTokens: 2.5 }]) {
+  for (const invalid of [{}, { totalTokens: -1 }, { totalTokens: '3' }, { totalTokens: 2.5 }, parseJSONWithRawNumbers('1.0')]) {
     expect(decodeGeminiGenerateContentCountTokensResult(invalid)).toMatchObject({ ok: false, error: expect.any(Error) });
   }
 });

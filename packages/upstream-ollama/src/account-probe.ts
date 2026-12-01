@@ -24,6 +24,7 @@
 import { type OllamaUpstreamConfig } from './config.ts';
 import { ollamaFetchMe } from './fetch.ts';
 import { type OllamaAccountEntry, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import { type Fetcher, getUpstreamRuntimeRepo, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // A subscription changes on a billing boundary at most, so this refreshes on a
@@ -51,21 +52,25 @@ export const fetchOllamaAccount = async (
   try {
     parsed = JSON.parse(rawText);
   } catch (cause) {
-    throw new Error(`Ollama /api/me returned a non-JSON body (${response.status})`, { cause: cause as Error });
+    throw new Error(`Ollama /api/me returned a non-JSON body (${response.status})`, { cause });
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+  if (!isJsonObject(parsed)) {
     throw new Error(`Ollama /api/me returned a non-object body (${response.status})`);
   }
-  const body = parsed as Record<string, unknown>;
   return {
     fetchedAt: Date.now(),
-    plan: optionalString(body.Plan),
-    name: optionalString(body.Name),
-    email: optionalString(body.Email),
+    plan: optionalString(parsed.Plan),
+    name: optionalString(parsed.Name),
+    email: optionalString(parsed.Email),
   };
 };
 
-const persistAccountEntry = async (upstreamId: string, entry: OllamaAccountEntry, repo: UpstreamRuntimeRepo, expectedVersion?: number): Promise<void> => {
+const persistAccountEntry = async (
+  upstreamId: string,
+  entry: OllamaAccountEntry,
+  repo: UpstreamRuntimeRepo,
+  expectedVersion?: number,
+): Promise<void> => {
   await repo.upstreams.saveState(upstreamId, (current, version) => {
     if (expectedVersion !== undefined && version !== expectedVersion) return current;
     const state = readOllamaUpstreamState(current);
@@ -81,7 +86,7 @@ export const refreshOllamaAccount = async (
   upstreamId: string,
   config: OllamaUpstreamConfig,
   fetcher: Fetcher,
-  persistence?: { repo: UpstreamRuntimeRepo; version: number },
+  persistence?: { repo: UpstreamRuntimeRepo; version?: number },
 ): Promise<OllamaAccountEntry> => {
   const entry = await fetchOllamaAccount(config, fetcher);
   await persistAccountEntry(upstreamId, entry, persistence?.repo ?? getUpstreamRuntimeRepo(), persistence?.version);

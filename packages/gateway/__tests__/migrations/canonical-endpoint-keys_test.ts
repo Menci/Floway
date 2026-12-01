@@ -2,12 +2,12 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, test } from 'vitest';
 
-import { pickChatTarget } from '../../src/data-plane/chat/pipeline/attempt-targets.ts';
+import { pickChatTarget } from '../../src/data-plane/pipelines/chat/common/lib/attempt-targets.ts';
+import { pluginsByKind } from '../../src/data-plane/pipelines/common/lib/plugins.ts';
 import { decodeUpstreamConfig, decodeUpstreamManualModel } from '../../src/repo/upstream-codecs.ts';
-import { candidateFor } from '../data-plane/pipeline/fixtures.ts';
 import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
-import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
-import { assertCustomUpstreamRecord, validateCustomManualModels } from '@floway-dev/upstream-custom';
+import type { UpstreamModelConfig, UpstreamModelSnapshot, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
+import { assertCustomUpstreamRecord, customPlugin, validateCustomManualModels } from '@floway-dev/upstream-custom';
 
 const MIGRATION = '0083_canonical_protocol_names.sql';
 
@@ -100,10 +100,14 @@ test('the canonical endpoint-key migration keeps every configured endpoint routa
     'wire-g': ['rerank'],
   });
 
-  const candidate = candidateFor('up_legacy_chat');
-  const [responsesModel] = configs.up_legacy_chat.manualModels;
+  const plugins = pluginsByKind([customPlugin]);
+  const candidate = {
+    upstream: { kind: 'custom' } as UpstreamSnapshot,
+    model: { endpoints: { openaiResponses: {} } } as UpstreamModelSnapshot,
+  };
+  expect(pickChatTarget('openaiResponses', candidate, plugins)).toBe('openaiResponses');
   expect(pickChatTarget('openaiResponses', {
-    ...candidate,
-    model: { ...candidate.model, endpoints: responsesModel.endpoints },
-  })).toBe('openaiResponses');
+    upstream: { kind: 'custom' } as UpstreamSnapshot,
+    model: { endpoints: {} } as UpstreamModelSnapshot,
+  }, plugins)).toBeUndefined();
 });

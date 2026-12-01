@@ -3,7 +3,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 
 import { CLAUDE_CODE_PROFILE_URL } from '../constants.ts';
 import { logWarn } from '../log.ts';
-import { directFetcher, type Fetcher } from '@floway-dev/upstream';
+import { directFetcher, isRecord, type Fetcher } from '@floway-dev/upstream';
 
 // Identity derived from `GET /api/oauth/profile` plus the optional CLI
 // `subscriptionType` field. The Anthropic upstream returns nested
@@ -48,7 +48,7 @@ export const fetchClaudeCodeIdentity = async (
   try {
     parsed = rawText.length > 0 ? JSON.parse(rawText) : null;
   } catch (cause) {
-    throw new Error(`Claude Code /api/oauth/profile returned non-JSON body (${response.status})`, { cause: cause as Error });
+    throw new Error(`Claude Code /api/oauth/profile returned non-JSON body (${response.status})`, { cause });
   }
 
   // 403 with a `permission_error` body means the token was minted without
@@ -58,13 +58,8 @@ export const fetchClaudeCodeIdentity = async (
   // `permission_error` shape is `{ "error": { "type": "permission_error",
   // ... } }`; we don't strict-match the message because it drifts over time,
   // only the type discriminator.
-  let parsedError: Record<string, unknown> | null = null;
-  if (typeof parsed === 'object' && parsed !== null) {
-    const errorField = (parsed as Record<string, unknown>).error;
-    if (typeof errorField === 'object' && errorField !== null) {
-      parsedError = errorField as Record<string, unknown>;
-    }
-  }
+  const root = isRecord(parsed) ? parsed : null;
+  const parsedError = root !== null && isRecord(root.error) ? root.error : null;
   if (response.status === 403 && parsedError?.type === 'permission_error') {
     const accountUuid = deriveDegradedAccountUuid(accessToken);
     logWarn('claude_code_identity_degraded_fallback', {
@@ -79,17 +74,15 @@ export const fetchClaudeCodeIdentity = async (
     throw new Error(`Claude Code /api/oauth/profile returned ${response.status}: ${message ?? rawText.slice(0, 256)}`);
   }
 
-  if (typeof parsed !== 'object' || parsed === null) {
+  if (root === null) {
     throw new Error('Claude Code /api/oauth/profile response is not an object');
   }
-  const root = parsed as Record<string, unknown>;
   const account = root.account;
-  if (typeof account !== 'object' || account === null) {
+  if (!isRecord(account)) {
     throw new Error('Claude Code /api/oauth/profile response missing `account`');
   }
-  const accountObj = account as Record<string, unknown>;
-  const accountUuid = accountObj.uuid;
-  const email = accountObj.email;
+  const accountUuid = account.uuid;
+  const email = account.email;
   if (typeof accountUuid !== 'string' || accountUuid === '') {
     throw new Error('Claude Code /api/oauth/profile response missing `account.uuid`');
   }
@@ -101,16 +94,15 @@ export const fetchClaudeCodeIdentity = async (
   let organizationType: string | null = null;
   let rateLimitTier: string | null = null;
   const organization = root.organization;
-  if (typeof organization === 'object' && organization !== null) {
-    const orgObj = organization as Record<string, unknown>;
-    if (typeof orgObj.uuid === 'string' && orgObj.uuid !== '') {
-      organizationUuid = orgObj.uuid;
+  if (isRecord(organization)) {
+    if (typeof organization.uuid === 'string' && organization.uuid !== '') {
+      organizationUuid = organization.uuid;
     }
-    if (typeof orgObj.organization_type === 'string' && orgObj.organization_type !== '') {
-      organizationType = orgObj.organization_type;
+    if (typeof organization.organization_type === 'string' && organization.organization_type !== '') {
+      organizationType = organization.organization_type;
     }
-    if (typeof orgObj.rate_limit_tier === 'string' && orgObj.rate_limit_tier !== '') {
-      rateLimitTier = orgObj.rate_limit_tier;
+    if (typeof organization.rate_limit_tier === 'string' && organization.rate_limit_tier !== '') {
+      rateLimitTier = organization.rate_limit_tier;
     }
   }
 

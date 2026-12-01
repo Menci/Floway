@@ -1,16 +1,17 @@
-import { azureAnthropicMessagesPipeline } from './anthropic-messages/index.ts';
-import { azureAnthropicMessagesCountTokensPipeline } from './anthropic-messages-count-tokens/index.ts';
-import { azureDecisionPipeline } from './decision/index.ts';
-import { azureOpenAIAudioTranscriptionsPipeline } from './openai-audio-transcriptions/index.ts';
-import { azureOpenAIChatCompletionsPipeline } from './openai-chat-completions/index.ts';
-import { azureOpenAICompletionsPipeline } from './openai-completions/index.ts';
-import { azureOpenAIEmbeddingsPipeline } from './openai-embeddings/index.ts';
-import { azureOpenAIImagesEditsPipeline } from './openai-images-edits/index.ts';
-import { azureOpenAIImagesGenerationsPipeline } from './openai-images-generations/index.ts';
-import { azureOpenAIResponsesPipeline } from './openai-responses/index.ts';
-import { azureOpenAIResponsesCompactPipeline } from './openai-responses-compact/index.ts';
+import { azureAnthropicMessagesPipeline } from './chat/anthropic-messages/pipeline.ts';
+import { azureAnthropicMessagesCountTokensPipeline } from './chat/anthropic-messages-count-tokens/pipeline.ts';
+import { azureOpenAIChatCompletionsPipeline } from './chat/openai-chat-completions/pipeline.ts';
+import { azureOpenAICompletionsPipeline } from './chat/openai-completions/pipeline.ts';
+import { azureOpenAIResponsesPipeline } from './chat/openai-responses/pipeline.ts';
+import { azureOpenAIResponsesCompactPipeline } from './chat/openai-responses-compact/pipeline.ts';
+import { azureDecisionPipeline } from './decision/decision/pipeline.ts';
+import { azureOpenAIEmbeddingsPipeline } from './embedding/openai-embeddings/pipeline.ts';
+import { azureOpenAIImagesEditsPipeline } from './image/openai-images-edits/pipeline.ts';
+import { azureOpenAIImagesGenerationsPipeline } from './image/openai-images-generations/pipeline.ts';
+import { azureOpenAIAudioTranscriptionsPipeline } from './transcription/openai-audio-transcriptions/pipeline.ts';
+import type { UpstreamOperationPipelines } from '@floway-dev/upstream';
 
-export const azurePipelines = Object.freeze({
+export const azurePipelines: UpstreamOperationPipelines = Object.freeze({
   anthropicMessages: azureAnthropicMessagesPipeline,
   anthropicMessagesCountTokens: azureAnthropicMessagesCountTokensPipeline,
   decision: azureDecisionPipeline,
@@ -23,17 +24,3 @@ export const azurePipelines = Object.freeze({
   openaiResponses: azureOpenAIResponsesPipeline,
   openaiResponsesCompact: azureOpenAIResponsesCompactPipeline,
 });
-
-export {
-  azureAnthropicMessagesPipeline,
-  azureAnthropicMessagesCountTokensPipeline,
-  azureDecisionPipeline,
-  azureOpenAIAudioTranscriptionsPipeline,
-  azureOpenAIChatCompletionsPipeline,
-  azureOpenAICompletionsPipeline,
-  azureOpenAIEmbeddingsPipeline,
-  azureOpenAIImagesEditsPipeline,
-  azureOpenAIImagesGenerationsPipeline,
-  azureOpenAIResponsesPipeline,
-  azureOpenAIResponsesCompactPipeline,
-};

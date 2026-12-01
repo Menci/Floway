@@ -25,14 +25,6 @@ export const validateAzureManualModels = (value: unknown): UpstreamModelConfig[]
   return models;
 };
 
-export const assertAzureUpstreamRecord = (record: UpstreamRecord): AzureUpstreamRecord => {
-  return {
-    ...record,
-    kind: 'azure',
-    config: readAzureUpstreamConfig(record),
-  };
-};
-
 export const readAzureUpstreamConfig = ({ kind, config }: Pick<UpstreamRecord, 'kind' | 'config'>): AzureUpstreamConfig => {
   if (kind !== 'azure') throw new Error(`Expected azure upstream record, got ${kind}`);
   if (!isRecord(config)) throw new Error('Malformed azure upstream config: config must be an object');
@@ -41,3 +33,9 @@ export const readAzureUpstreamConfig = ({ kind, config }: Pick<UpstreamRecord, '
     apiKey: nonEmptyStringField(config.apiKey, 'azure upstream config: apiKey'),
   };
 };
+
+export const assertAzureUpstreamRecord = (record: UpstreamRecord): AzureUpstreamRecord => ({
+  ...record,
+  kind: 'azure',
+  config: readAzureUpstreamConfig(record),
+});

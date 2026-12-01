@@ -56,13 +56,13 @@ const buildVlessHeader = (uuid: string, target: DialTarget): Uint8Array => {
   return header;
 };
 
-const parseUuid = (s: string): Uint8Array => {
+export const parseUuid = (s: string): Uint8Array => {
   const hex = s.replace(/-/g, '');
   if (hex.length !== 32 || !/^[0-9a-fA-F]+$/.test(hex)) {
     // UUIDs are VLESS credentials. Carry the raw value only on `cause`
     // so it stays out of the dial error's message, which callers
     // typically render verbatim into logs and error reports.
-    throw new ProxyDialError('VLESS: malformed UUID', 'proxy-handshake', { cause: { uuid: s } });
+    throw new ProxyDialError('VLESS: malformed UUID', 'config', { cause: { uuid: s } });
   }
   return hexDecode(hex);
 };
@@ -71,46 +71,89 @@ const stripVlessReplyPrefix = (source: ReadableStream<Uint8Array>): ReadableStre
   const reader = source.getReader();
   let stripped = false;
   let buf = new Uint8Array(0);
+  let cancelled = false;
+  let released = false;
+  let closing: Promise<void> | undefined;
+
+  const releaseReader = (): void => {
+    if (released) return;
+    released = true;
+    reader.releaseLock();
+  };
+
+  const closeReader = (reason?: unknown): Promise<void> => {
+    if (closing !== undefined) return closing;
+    if (released) return Promise.resolve();
+    closing = (async () => {
+      try {
+        await reader.cancel(reason);
+      } catch {
+        // Underlying transport may already be closed or errored.
+      } finally {
+        releaseReader();
+      }
+    })();
+    return closing;
+  };
+
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      if (!stripped) {
-        while (buf.byteLength < 2) {
-          const r = await reader.read();
-          if (r.done) {
-            controller.error(new ProxyDialError('VLESS reply: EOF before prefix', 'proxy-handshake'));
+      try {
+        if (!stripped) {
+          while (buf.byteLength < 2) {
+            const r = await reader.read();
+            if (cancelled) return;
+            if (r.done) {
+              releaseReader();
+              controller.error(new ProxyDialError('VLESS reply: EOF before prefix', 'proxy-handshake'));
+              return;
+            }
+            buf = concat(buf, r.value);
+          }
+          // Fail closed with a typed proxy-handshake error so non-VLESS
+          // bytes never reach the payload stream and surface as an opaque
+          // downstream failure.
+          if (buf[0] !== 0x00) {
+            const error = new ProxyDialError(`VLESS reply: bad version 0x${buf[0]!.toString(16)}`, 'proxy-handshake');
+            await closeReader(error);
+            if (!cancelled) controller.error(error);
             return;
           }
-          buf = concat(buf, r.value);
-        }
-        // Fail closed with a typed proxy-handshake error so non-VLESS
-        // bytes never reach the payload stream and surface as an opaque
-        // downstream failure.
-        if (buf[0] !== 0x00) {
-          controller.error(new ProxyDialError(`VLESS reply: bad version 0x${buf[0]!.toString(16)}`, 'proxy-handshake'));
-          return;
-        }
-        const addonsLen = buf[1]!;
-        while (buf.byteLength < 2 + addonsLen) {
-          const r = await reader.read();
-          if (r.done) {
-            controller.error(new ProxyDialError('VLESS reply: EOF in addons', 'proxy-handshake'));
+          const addonsLen = buf[1]!;
+          while (buf.byteLength < 2 + addonsLen) {
+            const r = await reader.read();
+            if (cancelled) return;
+            if (r.done) {
+              releaseReader();
+              controller.error(new ProxyDialError('VLESS reply: EOF in addons', 'proxy-handshake'));
+              return;
+            }
+            buf = concat(buf, r.value);
+          }
+          stripped = true;
+          const remainder = copy(buf.subarray(2 + addonsLen));
+          if (remainder.byteLength) {
+            controller.enqueue(remainder);
             return;
           }
-          buf = concat(buf, r.value);
         }
-        stripped = true;
-        const remainder = copy(buf.subarray(2 + addonsLen));
-        if (remainder.byteLength) {
-          controller.enqueue(remainder);
-          return;
+        const r = await reader.read();
+        if (cancelled) return;
+        if (r.done) {
+          releaseReader();
+          controller.close();
+        } else {
+          controller.enqueue(copy(r.value));
         }
+      } catch (err) {
+        if (cancelled) return;
+        releaseReader();
+        throw err;
       }
-      const r = await reader.read();
-      if (r.done) controller.close();
-      else controller.enqueue(copy(r.value));
     },
-    cancel(reason) {
-      reader.cancel(reason).catch(() => {});
+    async cancel(reason) {
+      cancelled = true;
+      await closeReader(reason);
     },
   });
 };

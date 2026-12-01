@@ -117,6 +117,7 @@ const commonConfig: Linter.Config = {
       zones: [
         { target: './apps/platform-cloudflare', from: './apps/platform-node', message: 'Platform-target apps cannot import each other; share via packages/.' },
         { target: './apps/platform-node', from: './apps/platform-cloudflare', message: 'Platform-target apps cannot import each other; share via packages/.' },
+        { target: './packages/gateway/src/data-plane/pipelines', from: './packages/gateway/src/upstreams/registry.ts', message: 'Gateway data-plane pipelines must treat upstream providers as opaque UpstreamPlugin contracts rather than importing the concrete upstream registry.' },
         // components/ui holds generic primitives. `no-restricted-imports` only
         // sees package specifiers, so the relative route into a domain module
         // is closed here instead.
@@ -231,6 +232,20 @@ const config: Linter.Config[] = [
       ecmaVersion: 'latest',
       sourceType: 'module',
       parserOptions,
+    },
+  },
+  {
+    files: ['packages/gateway/src/data-plane/pipelines/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          {
+            group: ['@floway-dev/upstream-*'],
+            message: 'Gateway data-plane pipelines must treat upstream providers as opaque UpstreamPlugin contracts.',
+          },
+        ],
+      }],
     },
   },
   {

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { concat } from '../../src/bytes.ts';
 import { dialShadowsocks2022 } from '../../src/protocols/shadowsocks-2022.ts';
 import type { Shadowsocks2022ProxyConfig } from '../../src/proxy-config.ts';
-import type { DialTarget } from '../../src/types.ts';
+import type { DialTarget, SocketDial } from '../../src/types.ts';
 import { makeFakeSocketDial, type FakeServer } from '../test-utils/fake-socket-dial.ts';
 
 const target: DialTarget = { host: 'api.openai.com', port: 443 };
@@ -58,6 +58,54 @@ describe('dialShadowsocks2022 — SIP022 happy path', () => {
     const first = await reader.read();
     expect(new TextDecoder().decode(first.value!)).toBe('OK');
     srv.endResponse();
+    await expect(reader.read()).resolves.toMatchObject({ done: true });
+  });
+
+  it('half-closes only the writable side in writable.close() so readable still receives peer data', async () => {
+    const KEY_LEN = 16;
+    let serverController!: ReadableStreamDefaultController<Uint8Array>;
+    let sendSalt: Uint8Array | undefined;
+    const closeSocket = vi.fn(async () => {});
+    const closeWritable = vi.fn();
+    const readable = new ReadableStream<Uint8Array>({
+      start(c) { serverController = c; },
+    });
+    const writable = new WritableStream<Uint8Array>({
+      write(chunk) {
+        sendSalt ??= chunk.slice(0, KEY_LEN);
+      },
+      close() { closeWritable(); },
+    });
+    const socketDial: SocketDial = {
+      connect: async () => ({ readable, writable, close: closeSocket }),
+      startTls: async () => { throw new Error('unused'); },
+    };
+
+    const result = await dialShadowsocks2022(config(), target, { socketDial });
+    await result.writable.close();
+    expect(closeWritable).toHaveBeenCalledTimes(1);
+    expect(closeSocket).not.toHaveBeenCalled();
+
+    const recvSalt = new Uint8Array(KEY_LEN);
+    crypto.getRandomValues(recvSalt);
+    const recvKey = blake3(concat(PSK_BYTES, recvSalt), { dkLen: KEY_LEN, context: SUBKEY_CONTEXT });
+    const respTs = BigInt(Math.floor(Date.now() / 1000));
+    const payload = new TextEncoder().encode('AFTER-FIN');
+    const fixedPlain = new Uint8Array(1 + 8 + KEY_LEN + 2);
+    fixedPlain[0] = 0x01;
+    for (let i = 7; i >= 0; i--) fixedPlain[1 + i] = Number(respTs >> BigInt((7 - i) * 8) & 0xffn);
+    fixedPlain.set(sendSalt!, 1 + 8);
+    fixedPlain[1 + 8 + KEY_LEN] = (payload.byteLength >> 8) & 0xff;
+    fixedPlain[1 + 8 + KEY_LEN + 1] = payload.byteLength & 0xff;
+    serverController.enqueue(concat(
+      concat(recvSalt, gcm(recvKey, nonce(0)).encrypt(fixedPlain)),
+      gcm(recvKey, nonce(1)).encrypt(payload),
+    ));
+    serverController.close();
+
+    const reader = result.readable.getReader();
+    const chunk = await reader.read();
+    expect(new TextDecoder().decode(chunk.value!)).toBe('AFTER-FIN');
     await expect(reader.read()).resolves.toMatchObject({ done: true });
   });
 });

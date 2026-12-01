@@ -16,3 +16,11 @@ test('OpenAI Completions normalizes typed result numbers and preserves unknown n
   expect(JSON.stringify(decoded.value)).toContain('"logprobs":{"vendor":1e0}');
   expect(JSON.stringify(decoded.value)).toContain('"cached_tokens":1,"vendor":2e0');
 });
+
+test('OpenAI Completions rejects raw JSON tokens where objects are expected', () => {
+  const rawBody = parseJSONWithRawNumbers('1.0');
+  expect(decodeOpenAICompletionsResult(rawBody)).toMatchObject({ ok: false, error: expect.any(Error) });
+
+  const badDetails = parseJSONWithRawNumbers('{"id":"c","object":"text_completion","model":"m","created":1,"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2,"prompt_tokens_details":1.0}}');
+  expect(decodeOpenAICompletionsResult(badDetails)).toMatchObject({ ok: false, error: expect.any(Error) });
+});

@@ -75,25 +75,38 @@ const dialShadowsocksInner = async (
   let recvCipher: Aead | null = null;
   let recvNonce = 0n;
 
-  const writer = socket.writable.getWriter();
-  const reader = socket.readable.getReader();
-  const readExactly = makeExactReader(reader, 'SS');
-
   const addrBytes = buildSsAddress(target.host, target.port);
-
   const initialFrame = encryptFrame(sendCipher, addrBytes, sendNonce);
   sendNonce += 2n;
   const initialOut = concat(sendSalt, initialFrame);
+
+  const writer = socket.writable.getWriter();
   try {
     await writer.write(initialOut);
-  } catch (cause) {
-    reader.releaseLock();
-    throw cause;
   } finally {
     writer.releaseLock();
   }
 
+  const reader = socket.readable.getReader();
+  const readExactly = makeExactReader(reader, 'SS');
   let cancelled = false;
+  let released = false;
+  const releaseReader = (): void => {
+    if (released) return;
+    released = true;
+    reader.releaseLock();
+  };
+  const closeReader = async (reason?: unknown): Promise<void> => {
+    if (released) return;
+    try {
+      await reader.cancel(reason);
+    } catch {
+      // Underlying transport may already be closed or errored.
+    } finally {
+      releaseReader();
+    }
+  };
+
   const ssReadable = new ReadableStream<Uint8Array>({
     async pull(controller) {
       let readingLength = false;
@@ -118,14 +131,19 @@ const dialShadowsocksInner = async (
         if (!cancelled) controller.enqueue(payloadPlain as Uint8Array<ArrayBuffer>);
       } catch (cause) {
         if (cancelled) return;
-        reader.releaseLock();
-        if (readingLength && cause instanceof ExactReadEof && cause.received === 0) controller.close();
-        else controller.error(cause);
+        if (readingLength && cause instanceof ExactReadEof && cause.received === 0) {
+          releaseReader();
+          controller.close();
+          return;
+        }
+        if (cause instanceof ProxyDialError) await closeReader(cause);
+        else releaseReader();
+        if (!cancelled) controller.error(cause);
       }
     },
     async cancel(reason) {
       cancelled = true;
-      try { await reader.cancel(reason); } finally { reader.releaseLock(); }
+      await closeReader(reason);
     },
   });
 
@@ -146,9 +164,22 @@ const dialShadowsocksInner = async (
       }
     },
     async close() {
-      try { await socket.close(); } catch { /* socket already closed */ }
+      const w = socket.writable.getWriter();
+      try {
+        await w.close();
+      } finally {
+        w.releaseLock();
+      }
     },
-    async abort() {
+    async abort(reason) {
+      const w = socket.writable.getWriter();
+      try {
+        await w.abort(reason);
+      } catch {
+        /* underlying writable may already be closed or errored */
+      } finally {
+        w.releaseLock();
+      }
       try { await socket.close(); } catch { /* socket already closed */ }
     },
   });

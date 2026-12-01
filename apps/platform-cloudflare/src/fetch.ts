@@ -1,5 +1,14 @@
-import { isCloudflareNetworkFailure } from './network-failure.ts';
-import { fetchWithTransportErrors, isReplayableBody, restoreRematerializedHttpAbort, toRequestInit, type Fetcher, type FetchInit, type FetchResponse } from '@floway-dev/http';
+import { isCloudflareFetchFailure, isCloudflareNetworkFailure } from './network-failure.ts';
+import {
+  fetchWithTransportErrors,
+  isReplayableBody,
+  restoreRematerializedHttpAbort,
+  signalAbortReason,
+  toRequestInit,
+  type Fetcher,
+  type FetchInit,
+  type FetchResponse,
+} from '@floway-dev/http';
 
 interface FixedLengthStreamConstructor {
   new(contentLength: number): {
@@ -11,9 +20,15 @@ interface FixedLengthStreamConstructor {
 declare const FixedLengthStream: FixedLengthStreamConstructor;
 
 const network = {
-  isFetchTransportFailure: isCloudflareNetworkFailure,
+  isFetchTransportFailure: isCloudflareFetchFailure,
   classifyBodyFailure: (cause: unknown) => isCloudflareNetworkFailure(cause) ? { kind: 'transport' as const, cause } : undefined,
   restoreAbort: restoreRematerializedHttpAbort,
+};
+
+const validateUploadTarget = (url: string, signal: AbortSignal | null | undefined): void => {
+  const { protocol } = new URL(url);
+  if (protocol !== 'https:' && protocol !== 'http:') throw new TypeError(`Unsupported upstream fetch protocol: ${protocol}`);
+  if (signal?.aborted) throw signalAbortReason(signal);
 };
 
 export const cloudflareFetch: Fetcher = async (url, init) => {
@@ -25,6 +40,7 @@ export const cloudflareFetch: Fetcher = async (url, init) => {
   if (!Number.isSafeInteger(body.contentLength) || body.contentLength < 0) {
     throw new RangeError('Replayable body content length must be a non-negative safe integer');
   }
+  validateUploadTarget(url, init.signal);
   return await fetchUpload(url, init, body.open(), body.contentLength);
 };
 
@@ -34,11 +50,21 @@ const fetchUpload = async (
   source: ReadableStream<unknown>,
   contentLength?: number,
 ): Promise<FetchResponse> => {
+  // Validate protocol and pre-aborted signal before locking or pulling `source`.
+  validateUploadTarget(url, init.signal);
   if (source.locked) throw new TypeError('The upload stream is locked');
+
   const interrupted = new AbortController();
   const signal = init.signal == null ? interrupted.signal : AbortSignal.any([init.signal, interrupted.signal]);
   const failure = Promise.withResolvers<never>();
+  // Observe late rejections once fetchResponse wins the race; uploadFailure
+  // surfaces the error through response reading instead.
+  void failure.promise.catch(() => {});
+
   let uploadFailure: { cause: unknown } | undefined;
+  let lostRace = false;
+  let settledResponse: FetchResponse | undefined;
+
   // Workerd pumps the request body separately from the response promise.
   // The upload can still fail after the peer starts its response. Terminate
   // both directions while the native exchange still depends on this source.
@@ -49,34 +75,56 @@ const fetchUpload = async (
     // pump. Use its native cancellation and keep the source failure here.
     interrupted.abort();
   });
+
   let body = upload;
   if (contentLength !== undefined) {
     // Workers uses FixedLengthStream to preserve fixed framing for streams.
     // https://developers.cloudflare.com/workers/runtime-apis/request/#set-the-content-length-header
     const fixed = new FixedLengthStream(contentLength);
-    const transfer = upload.pipeTo(fixed.writable, { preventClose: true }).then(async () => {
-      if (uploadFailure === undefined) await fixed.writable.close();
-    });
-    // A native early response can stop the transfer at its writable end.
+    // Letting pipeTo close/abort `fixed.writable` guarantees it never stays
+    // half-open when `upload` fails; an early response cancels `fixed.readable`
+    // and rejects transfer cleanly without marking `uploadFailure`.
+    const transfer = upload.pipeTo(fixed.writable);
     void transfer.catch(() => undefined);
     body = fixed.readable;
   }
+
   const fetchResponse = fetchWithTransportErrors(url, toRequestInit({ ...init, signal }, body), {
     ...network,
+    classifyBodyFailure(cause) {
+      if (uploadFailure !== undefined) return undefined;
+      return network.classifyBodyFailure(cause);
+    },
     restoreAbort(cause, nativeSignal) {
-      if (uploadFailure !== undefined) {
-        const reason: unknown = interrupted.signal.reason;
-        // The selected signal proves which cancellation won; workerd can
-        // reconstruct its native error with a fresh identity on either side.
-        if (nativeSignal?.reason === reason && reason instanceof Error && cause instanceof Error
-          && cause.name === reason.name && cause.message === reason.message) {
-          throw uploadFailure.cause;
-        }
-      }
+      // Once the local upload failed and aborted the exchange, any resulting
+      // fetch or response-body rejection (whether AbortError or a workerd
+      // Network connection lost teardown) belongs to `uploadFailure.cause`.
+      if (uploadFailure !== undefined) throw uploadFailure.cause;
       return restoreRematerializedHttpAbort(cause, nativeSignal);
     },
   });
-  return await Promise.race([fetchResponse, failure.promise]);
+
+  void fetchResponse.then(response => {
+    settledResponse = response;
+    if (lostRace || uploadFailure !== undefined) void response.body?.cancel().catch(() => {});
+  }, () => {});
+
+  let response: FetchResponse;
+  try {
+    response = await Promise.race([fetchResponse, failure.promise]);
+  } catch (cause) {
+    lostRace = true;
+    if (settledResponse !== undefined) void settledResponse.body?.cancel().catch(() => {});
+    if (!body.locked) void body.cancel(cause).catch(() => {});
+    throw cause;
+  }
+
+  if (uploadFailure !== undefined) {
+    void response.body?.cancel().catch(() => {});
+    throw uploadFailure.cause;
+  }
+
+  return response;
 };
 
 const observeUpload = (
@@ -111,7 +159,7 @@ const observeUpload = (
         if (stopped) return;
         stopped = true;
         fail(cause);
-        controller.close();
+        controller.error(cause);
         try {
           await current.cancel(cause);
         } catch { /* the source failure already settled the upload */ } finally {
