@@ -1,22 +1,17 @@
-// Errors that bubble out of source/target emit or interceptors and need a
-// structured envelope for the api debug response. The target_api lane is
-// typed as a free string here so the package stays decoupled from the
-// api-internal serve-api unions — the api always passes the narrowed value
-// it owns.
+// Structured debug envelope for internal failures surfaced at pre-header HTTP
+// boundaries.
 export interface InternalDebugError {
   type: 'internal_error';
   name: string;
   message: string;
   stack?: string;
   cause?: unknown;
-  target_api?: string;
 }
 
-export const internalDebugErrorFields = ({ name, stack, cause, target_api }: InternalDebugError): Pick<InternalDebugError, 'name' | 'stack' | 'cause' | 'target_api'> => ({
+export const internalDebugErrorFields = ({ name, stack, cause }: InternalDebugError): Pick<InternalDebugError, 'name' | 'stack' | 'cause'> => ({
   name,
   ...(stack === undefined ? {} : { stack }),
   cause,
-  ...(target_api === undefined ? {} : { target_api }),
 });
 
 const serializeCause = (cause: unknown): unknown => {
@@ -30,7 +25,7 @@ const serializeCause = (cause: unknown): unknown => {
   };
 };
 
-export const toInternalDebugError = (error: unknown, targetApi?: string): InternalDebugError => {
+export const toInternalDebugError = (error: unknown): InternalDebugError => {
   const known = error instanceof Error ? error : new Error(String(error));
 
   return {
@@ -39,6 +34,5 @@ export const toInternalDebugError = (error: unknown, targetApi?: string): Intern
     message: known.message,
     ...(known.stack === undefined ? {} : { stack: known.stack }),
     cause: serializeCause(known.cause),
-    ...(targetApi ? { target_api: targetApi } : {}),
   };
 };

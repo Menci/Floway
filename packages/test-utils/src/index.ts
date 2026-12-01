@@ -18,4 +18,13 @@ export {
   withCanarySpace,
 } from './pipeline.ts';
 export type { CollectedStream, TestHostScope, WithCanaryFacts } from './pipeline.ts';
-export { mockPerfTelemetryContext, noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, stubInternalModel, stubUpstream, stubUpstreamModel, stubModelCandidate, testTelemetryModelIdentity } from './stubs.ts';
+export {
+  mockPerfTelemetryContext,
+  stubInternalModel,
+  stubUpstreamModel,
+  stubUpstreamPlugin,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamServices,
+  stubUpstreamSnapshot,
+  testTelemetryModelIdentity,
+} from './stubs.ts';
