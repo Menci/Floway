@@ -27,6 +27,10 @@ import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '
 export const IDENTITY_BLOCK: AnthropicMessagesTextBlockParam = {
   type: 'text',
   text: "You are Claude Code, Anthropic's official CLI for Claude.",
+  // Matches live `claude-cli/2.1.333` wire captures: `system[1]` carries an
+  // ephemeral cache breakpoint without an explicit `ttl` field.
+  // https://harness.dtmont.com/claude-code/system-prompt/
+  cache_control: { type: 'ephemeral' },
 };
 
 // `system[2]` boilerplate carried alongside the identity block on the
@@ -68,12 +72,11 @@ IMPORTANT: You must NEVER generate or guess URLs for the user unless you are con
  - When referencing specific functions or pieces of code include the pattern file_path:line_number to allow the user to easily navigate to the source code location.
  - When referencing GitHub issues or pull requests, use the owner/repo#123 format (e.g. anthropics/claude-code#100) so they render as clickable links.
  - Do not use a colon before tool calls. Your tool calls may not be shown directly in the output, so text like "Let me read the file:" followed by a read tool call should just be "Let me read the file." with a period.`,
-  // The explicit `ttl: '5m'` matches sub2api's `gateway_service.go:4350-4357`.
-  // Real CC at v2.1.181 ships `'1h'` to amortize the cache across the user's
-  // session; sub2api deliberately picks `'5m'` to keep the cached prefix
-  // active across in-flight conversation turns without burning the 1h
-  // quota window — same trade-off we want for a multi-tenant gateway.
-  cache_control: { type: 'ephemeral', ttl: '5m' },
+  // Matches live `claude-cli/2.1.333` wire captures: ephemeral breakpoint
+  // without an explicit `ttl` field (defaults to 5m on Anthropic and avoids
+  // requiring `extended-cache-ttl` support on relays).
+  // https://harness.dtmont.com/claude-code/system-prompt/
+  cache_control: { type: 'ephemeral' },
 };
 
 // Lean-layout `system[2]` boilerplate for Claude models carrying Claude Code's
@@ -94,7 +97,7 @@ IMPORTANT: Assist with authorized security testing, defensive security, CTF chal
 # Harness
  - Text you output outside of tool use is displayed to the user as Github-flavored markdown in a terminal.
  - Reference code as \`file_path:line_number\` — it's clickable.`,
-  cache_control: { type: 'ephemeral', ttl: '5m' },
+  cache_control: { type: 'ephemeral' },
 };
 
 // Matches Claude model IDs that select Claude Code's Lean prompt layout in
@@ -155,6 +158,43 @@ export const computeCcVersionFingerprint = (version: string, body: AnthropicMess
   input.set(chars, salt.length);
   input.set(ver, salt.length + chars.length);
   return bytesToHex(sha256(input)).slice(0, 3);
+};
+
+// Anthropic's prompt-caching API rejects requests that carry more than four
+// `cache_control` markers; the docs state "the API enforces a maximum of 4
+// cache points per request" and the budget is shared across system blocks,
+// tools, and message content blocks. Reference:
+// https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+// sub2api's `gateway_service.go:71` ports the same constant
+// (`maxCacheControlBlocks = 4`) and enforces it in `enforceCacheControlLimit`
+// at line 4581.
+export const ANTHROPIC_CACHE_BREAKPOINT_CAP = 4;
+
+// Counts `cache_control` markers already placed across tools, the `system`
+// array (when in block form), and each message's content blocks.
+export const countCacheBreakpoints = (payload: AnthropicMessagesPayload): number => {
+  let count = 0;
+
+  if (payload.tools) {
+    for (const tool of payload.tools) {
+      if ('cache_control' in tool && tool.cache_control) count++;
+    }
+  }
+
+  if (Array.isArray(payload.system)) {
+    for (const block of payload.system) {
+      if (block.cache_control) count++;
+    }
+  }
+
+  for (const message of payload.messages) {
+    if (typeof message.content === 'string') continue;
+    for (const block of message.content) {
+      if ('cache_control' in block && block.cache_control) count++;
+    }
+  }
+
+  return count;
 };
 
 // Billing-attribution block we drop at `system[0]` on the re-mimicry path.
