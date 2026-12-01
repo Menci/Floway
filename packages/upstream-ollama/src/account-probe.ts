@@ -21,16 +21,20 @@
 // operator's browser fetch an image from ollama.com on every dashboard visit,
 // and the Copilot card next to this one names its account without one.
 
-import { type OllamaUpstreamConfig } from './config.ts';
+import type { OllamaUpstreamConfig } from './config.ts';
 import { ollamaFetchMe } from './fetch.ts';
-import { type OllamaAccountEntry, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
-import { isOllamaUsageEnabled } from './usage-probe.ts';
-import { type Fetcher, getUpstreamRuntimeRepo, identityWrapUpstreamCall } from '@floway-dev/upstream';
+import { readOllamaUpstreamState, type OllamaAccountEntry, type OllamaUpstreamState } from './state.ts';
+import { encodeJsonBody, type Fetcher, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // A subscription changes on a billing boundary at most, so this refreshes on a
 // wholly different cadence from the usage windows beside it: an upstream
 // serving traffic re-reads its account once a day.
 export const OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+export const isOllamaAccountProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
+  const account = state.account;
+  return account === null || now - account.fetchedAt >= OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS;
+};
 
 const optionalString = (value: unknown): string | null =>
   typeof value === 'string' && value !== '' ? value : null;
@@ -41,8 +45,8 @@ export const fetchOllamaAccount = async (
 ): Promise<OllamaAccountEntry> => {
   const response = await ollamaFetchMe(
     config,
-    { method: 'POST', headers: new Headers({ accept: 'application/json' }), body: '{}' },
-    { fetcher, wrapUpstreamCall: identityWrapUpstreamCall },
+    { method: 'POST', headers: new Headers({ accept: 'application/json' }), body: encodeJsonBody({}) },
+    fetcher,
   );
   const rawText = await response.text();
   if (!response.ok) {
@@ -66,8 +70,12 @@ export const fetchOllamaAccount = async (
   };
 };
 
-const persistAccountEntry = async (upstreamId: string, entry: OllamaAccountEntry): Promise<void> => {
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+const persistAccountEntry = async (
+  repo: UpstreamRuntimeRepo,
+  upstreamId: string,
+  entry: OllamaAccountEntry,
+): Promise<void> => {
+  await repo.upstreams.saveState(upstreamId, current => {
     const state = readOllamaUpstreamState(current);
     // Races resolve by read time rather than by write order, as the usage slot
     // beside this one does, and equal stamps mean equally fresh rather than a
@@ -81,31 +89,9 @@ export const refreshOllamaAccount = async (
   upstreamId: string,
   config: OllamaUpstreamConfig,
   fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
 ): Promise<OllamaAccountEntry> => {
   const entry = await fetchOllamaAccount(config, fetcher);
-  await persistAccountEntry(upstreamId, entry);
+  await persistAccountEntry(repo, upstreamId, entry);
   return entry;
-};
-
-const isOllamaAccountProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
-  const account = state.account;
-  return account === null || now - account.fetchedAt >= OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS;
-};
-
-// Fire-and-forget, armed by the same data-plane calls that arm the usage probe
-// and behind its own interval. A failure is logged and dropped rather than
-// recorded: unlike a usage window, an account the dashboard could not read
-// costs the card its name and nothing else, so it earns no error slot.
-export const scheduleOllamaAccountProbe = (
-  upstreamId: string,
-  config: OllamaUpstreamConfig,
-  state: OllamaUpstreamState,
-  fetcher: Fetcher,
-  waitUntil: (promise: Promise<unknown>) => void,
-): void => {
-  if (!isOllamaUsageEnabled(config)) return;
-  if (!isOllamaAccountProbeDue(state, Date.now())) return;
-  waitUntil(refreshOllamaAccount(upstreamId, config, fetcher).catch((error: unknown) => {
-    console.warn(`Failed to refresh Ollama account for ${upstreamId}:`, error);
-  }));
 };

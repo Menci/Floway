@@ -1,10 +1,19 @@
 import { test } from 'vitest';
 
-import { assertOllamaUpstreamRecord } from '../src/config.ts';
-import { ollamaFetchOpenAIChatCompletions } from '../src/fetch.ts';
-import { assertEquals, withMockedFetch } from '@floway-dev/test-utils';
-import type { UpstreamRecord } from '@floway-dev/upstream';
-import { directFetcher, identityWrapUpstreamCall } from '@floway-dev/upstream';
+import { assertOllamaUpstreamRecord, ollamaUpstreamPlugin } from '../src/index.ts';
+import { ollamaRequestHeaders } from '../src/pipelines/common/lib/headers.ts';
+import { getHeader } from '@floway-dev/http';
+import { asEntry } from '@floway-dev/pipeline';
+import {
+  assertEquals,
+  assertThrows,
+  createTestHostScope,
+  sseResponse,
+  stubUpstreamModel,
+  stubUpstreamServices,
+  withMockedFetch,
+} from '@floway-dev/test-utils';
+import { directFetcher, toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 
 const baseRecord: UpstreamRecord = {
   id: 'up_ollama_test',
@@ -27,19 +36,41 @@ const baseRecord: UpstreamRecord = {
   hue: 210,
 };
 
-test('Authorization header is omitted entirely when apiKey is absent (local daemon)', async () => {
-  const { config } = assertOllamaUpstreamRecord({
+test('Authorization header is wrapped in Secret when apiKey is configured and omitted when absent (local daemon)', async () => {
+  const { config: authed } = assertOllamaUpstreamRecord(baseRecord);
+  assertThrows(() => getHeader(ollamaRequestHeaders(authed, 'application/json'), 'Authorization'), TypeError);
+
+  const localRecord: UpstreamRecord = {
     ...baseRecord,
     config: { baseUrl: 'http://127.0.0.1:11434' },
-  });
+  };
+  const { config: local } = assertOllamaUpstreamRecord(localRecord);
+  assertEquals(getHeader(ollamaRequestHeaders(local, 'application/json'), 'Authorization'), undefined);
+
   let auth: string | null = 'present';
+  const entry = asEntry(ollamaUpstreamPlugin.pipelines.openaiChatCompletions!);
   await withMockedFetch(
     request => {
       auth = request.headers.get('Authorization');
-      return new Response('{}', { status: 200 });
+      return sseResponse();
     },
     async () => {
-      await ollamaFetchOpenAIChatCompletions(config, { method: 'POST', body: '{}' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
+      const { host, errors, settle } = createTestHostScope();
+      const call = host.run(
+        entry,
+        {
+          'http.headers': [['x-client-header', 'dropped']],
+          upstream: toUpstreamSnapshot(localRecord),
+          model: stubUpstreamModel({ upstreamModelId: 'llama3' }),
+          payload: { model: 'llama3', messages: [{ role: 'user', content: 'hi' }] },
+        },
+        { services: stubUpstreamServices({ fetcher: async () => directFetcher }) },
+      );
+      await call;
+      host.abort(call).discard();
+      host.close();
+      await settle();
+      assertEquals(errors, []);
     },
   );
   assertEquals(auth, null);

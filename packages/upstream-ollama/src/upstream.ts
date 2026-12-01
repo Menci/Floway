@@ -1,9 +1,9 @@
-// Ollama provider. Builds a UpstreamModel catalog from /api/tags + /api/show
+// Ollama provider. Builds an UpstreamModel catalog from /api/tags + /api/show
 // (see fetch-models.ts) and routes inference through Ollama's OpenAI-/
 // Anthropic-compat shims at /v1/chat/completions, /v1/responses, /v1/messages,
-// /v1/completions, /v1/embeddings, /v1/audio/transcriptions — the same paths the cloud (ollama.com) and
-// self-hosted Ollama daemons share. Authentication is a single optional
-// bearer token.
+// /v1/completions, /v1/embeddings, /v1/audio/transcriptions — the same paths
+// the cloud (ollama.com) and self-hosted Ollama daemons share. Authentication
+// is a single optional bearer token.
 //
 // Capability → endpoints mapping:
 //   capabilities includes "embedding" → kind: 'embedding',
@@ -24,28 +24,23 @@
 // catalog, and an auto row carrying the same upstreamModelId is dropped so the
 // manual copy is the only one for that id.
 
-import { scheduleOllamaAccountProbe } from './account-probe.ts';
 import { chatFromOllamaRaw } from './chat-from-raw.ts';
-import { assertOllamaUpstreamRecord, type OllamaUpstreamConfig } from './config.ts';
+import { assertOllamaUpstreamRecord } from './config.ts';
 import { OLLAMA_DEFAULT_FLAGS } from './defaults.ts';
 import { fetchOllamaCatalog, type OllamaCatalog } from './fetch-models.ts';
-import { ollamaFetchDecision, ollamaFetchOpenAIAudioTranscriptions, ollamaFetchOpenAIChatCompletions, ollamaFetchOpenAICompletions, ollamaFetchOpenAIEmbeddings, ollamaFetchAnthropicMessages, ollamaFetchAnthropicMessagesCountTokens, ollamaFetchOpenAIResponses, ollamaFetchOpenAIResponsesCompact } from './fetch.ts';
-import { OLLAMA_OPENAI_CHAT_COMPLETIONS_BOUNDARY } from './interceptors/openai-chat-completions/index.ts';
-import type { OpenAIChatCompletionsBoundaryCtx } from './interceptors/openai-chat-completions/types.ts';
+import { ollamaPipelines } from './pipelines/index.ts';
 import { pricingForOllamaModelKey } from './pricing.ts';
-import { readOllamaUpstreamState } from './state.ts';
-import { scheduleOllamaUsageProbe, runOllamaScheduledTask } from './usage-probe.ts';
-import { runInterceptors } from '@floway-dev/interceptor';
-import { parseAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
-import { type ModelEndpoints, kindForEndpoints } from '@floway-dev/protocols/common';
-import { DEFAULT_DECISION_PATHS, serializeDecisionRequest, type CanonicalDecisionRequest } from '@floway-dev/protocols/decision';
-import { parseOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
-import { parseOpenAIResponsesStream, type OpenAIResponsesCompactionResultEx, toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
-import { headersForAnthropicMessagesCall, jsonRequestBody, publicModelId, resolveEffectiveFlags, serializeModelFieldOpenAIAudioTranscriptionRequest, streamingUpstreamCall, type FetchInit, type FlagId, type HttpHeaderLines, type UpstreamInstance, type Upstream, type UpstreamCallResult, type UpstreamModel, type UpstreamStreamParser, type UpstreamCallOptions, type UpstreamFetchOptions, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
-
-// upstreamData carries the raw upstream id verbatim — the same value /api/tags
-// returns and the same value the gateway must send back on every inference call.
-const rawModelIdOf = (model: UpstreamModel): string => model.upstreamData as string;
+import { runOllamaScheduledTask } from './usage-probe.ts';
+import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/protocols/common';
+import {
+  publicModelId,
+  resolveEffectiveFlags,
+  type FlagId,
+  type UpstreamModel,
+  type UpstreamModelConfig,
+  type UpstreamPlugin,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
 // Vision / tool / thinking capabilities live alongside `embedding` in the
 // /api/show response. Embedding is the only one that drives a different
@@ -58,7 +53,7 @@ const DECISION_ENDPOINTS: ModelEndpoints = { decision: {} };
 
 const finalizeOllamaModels = (
   catalog: OllamaCatalog,
-  enabledFlags: ReadonlySet<FlagId>,
+  enabledFlags: readonly FlagId[],
 ): UpstreamModel[] => {
   const models: UpstreamModel[] = [];
   for (const raw of catalog.data) {
@@ -119,145 +114,21 @@ export const projectOllamaManualModels = (
   });
 };
 
-export const createOllamaUpstream = (record: UpstreamRecord): Upstream => {
-  const { config } = assertOllamaUpstreamRecord(record);
-  const upstreamFlags = resolveEffectiveFlags([OLLAMA_DEFAULT_FLAGS, record.flagOverrides]);
-  const state = readOllamaUpstreamState(record.state);
-
-  // Cloud inference arms a paired usage/balance refresh. Account identity has
-  // its own longer cadence. Token counting consumes neither, so it arms neither.
-  const armProbes = (opts: UpstreamCallOptions): void => {
-    scheduleOllamaUsageProbe(record.id, config, state, opts.fetcher, opts.waitUntil);
-    scheduleOllamaAccountProbe(record.id, config, state, opts.fetcher, opts.waitUntil);
-  };
-
-  // Rate-limited responses also trigger a refresh so the balances explaining
-  // the refusal can appear in the dashboard.
-  const withProbes = <T>(opts: UpstreamCallOptions, dispatched: Promise<T>): Promise<T> =>
-    dispatched.then(result => {
-      armProbes(opts);
-      return result;
-    });
-  const call = (
-    transport: (config: OllamaUpstreamConfig, init: FetchInit, options: UpstreamFetchOptions) => Promise<Response>,
-    model: UpstreamModel,
-    body: Record<string, unknown>,
-    signal: AbortSignal | undefined,
-    headers: HttpHeaderLines,
-    opts: UpstreamCallOptions,
-  ): Promise<UpstreamCallResult> => {
-    const rawModelId = rawModelIdOf(model);
-    return transport(
-      config,
-      { method: 'POST', body: jsonRequestBody({ ...body, model: rawModelId }), signal },
-      { extraHeaders: headers, fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
-    ).then(response => ({ http: response, modelKey: rawModelId }));
-  };
-
-  const callStreaming = <TEvent>(
-    transport: (config: OllamaUpstreamConfig, init: FetchInit, options: UpstreamFetchOptions) => Promise<Response>,
-    model: UpstreamModel,
-    body: Record<string, unknown>,
-    signal: AbortSignal | undefined,
-    headers: HttpHeaderLines,
-    parser: UpstreamStreamParser<TEvent>,
-    opts: UpstreamCallOptions,
-  ) => {
-    const rawModelId = rawModelIdOf(model);
-    return streamingUpstreamCall(
-      transport(
-        config,
-        { method: 'POST', body: jsonRequestBody({ ...body, stream: true, model: rawModelId }), signal },
-        { extraHeaders: headers, fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
-      ),
-      parser,
-      rawModelId,
-      signal,
+export const ollamaUpstreamPlugin: UpstreamPlugin = {
+  kind: 'ollama',
+  defaultFlags: OLLAMA_DEFAULT_FLAGS,
+  pipelines: ollamaPipelines,
+  getModels: async (record, { fetcher, manualModels = [] }) => {
+    const { config } = assertOllamaUpstreamRecord(record);
+    const upstreamFlags = resolveEffectiveFlags([OLLAMA_DEFAULT_FLAGS, record.flagOverrides]);
+    const catalog = await fetchOllamaCatalog(config, fetcher);
+    const overriddenIds = new Set(manualModels.map(m => m.upstreamModelId));
+    const projectedManual = projectOllamaManualModels(record, manualModels);
+    const auto = finalizeOllamaModels(
+      { data: catalog.data.filter(raw => !overriddenIds.has(raw.id)) },
+      upstreamFlags,
     );
-  };
-
-  const rejectUnsupported = (capability: string) => () =>
-    Promise.reject(new Error(`Ollama upstream does not implement ${capability}`));
-
-  const instance: UpstreamInstance = {
-    runScheduledTask: options => runOllamaScheduledTask(record, options),
-    callAlphaSearch: rejectUnsupported('callAlphaSearch'),
-    callGeminiGenerateContent: rejectUnsupported('callGeminiGenerateContent'),
-    callGeminiGenerateContentCountTokens: rejectUnsupported('callGeminiGenerateContentCountTokens'),
-    getModels: async (fetcher, manualModels = []) => {
-      const catalog = await fetchOllamaCatalog(config, fetcher);
-      const overriddenIds = new Set(manualModels.map(m => m.upstreamModelId));
-      const projectedManual = projectOllamaManualModels(record, manualModels);
-      const auto = finalizeOllamaModels(
-        { data: catalog.data.filter(raw => !overriddenIds.has(raw.id)) },
-        upstreamFlags,
-      );
-      return [...projectedManual, ...auto];
-    },
-    callOpenAICompletions: (model, body, signal, opts) => withProbes(opts, call(ollamaFetchOpenAICompletions, model, body, signal, [...opts.headers], opts)),
-    callOpenAIChatCompletions: async (model, body, signal, opts) => {
-      const ctx: OpenAIChatCompletionsBoundaryCtx = { payload: body, model };
-      return await withProbes(opts, runInterceptors(
-        ctx, {}, OLLAMA_OPENAI_CHAT_COMPLETIONS_BOUNDARY,
-        async () => await callStreaming(ollamaFetchOpenAIChatCompletions, model, ctx.payload, signal, [...opts.headers], parseOpenAIChatCompletionsStream, opts),
-      ));
-    },
-    callOpenAIResponses: async (model, body, action, signal, opts) => {
-      switch (action) {
-      case 'generate': {
-        const stream = await withProbes(opts, callStreaming(ollamaFetchOpenAIResponses, model, body, signal, [...opts.headers], parseOpenAIResponsesStream, opts));
-        return { action: 'generate', ...stream };
-      }
-      case 'compact': {
-        const rawModelId = rawModelIdOf(model);
-        const response = await withProbes(opts, ollamaFetchOpenAIResponsesCompact(
-          config,
-          { method: 'POST', body: jsonRequestBody({ ...toCompactPayloadShape(body), model: rawModelId }), signal },
-          { extraHeaders: [...opts.headers], fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
-        ));
-        return response.ok
-          ? { action: 'compact', ok: true, result: (await response.json()) as OpenAIResponsesCompactionResultEx, modelKey: rawModelId, http: { status: response.status, headers: response.headers } }
-          : { action: 'compact', ok: false, http: response, modelKey: rawModelId };
-      }
-      default:
-        action satisfies never;
-        throw new Error(`Unhandled OpenAIResponsesAction: ${action as string}`);
-      }
-    },
-    callAnthropicMessages: (model, body, signal, opts) => withProbes(opts, callStreaming(ollamaFetchAnthropicMessages, model, body, signal, headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta), parseAnthropicMessagesStream, opts)),
-    callAnthropicMessagesCountTokens: (model, body, signal, opts) => call(ollamaFetchAnthropicMessagesCountTokens, model, body, signal, headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta), opts),
-    callOpenAIEmbeddings: (model, body, signal, opts) => withProbes(opts, call(ollamaFetchOpenAIEmbeddings, model, body, signal, [...opts.headers], opts)),
-    // Ollama serves no image-generation endpoint; reject if the gateway ever
-    // routes one here. /v1/images/* is not exposed by the upstream binary.
-    callOpenAIImagesGenerations: rejectUnsupported('callOpenAIImagesGenerations'),
-    callOpenAIImagesEdits: rejectUnsupported('callOpenAIImagesEdits'),
-    callOpenAIAudioTranscriptions: async (model, request, signal, opts) => {
-      const rawModelId = rawModelIdOf(model);
-      const body = serializeModelFieldOpenAIAudioTranscriptionRequest(request, rawModelId);
-      const response = await withProbes(opts, ollamaFetchOpenAIAudioTranscriptions(config, { method: 'POST', body, signal }, { extraHeaders: [...opts.headers], fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall }));
-      return { http: response, modelKey: rawModelId };
-    },
-    callRerank: rejectUnsupported('callRerank'),
-    callDecision: async (model: UpstreamModel, request: CanonicalDecisionRequest, signal: AbortSignal | undefined, opts: UpstreamCallOptions) => {
-      const target = model.decisionTarget;
-      if (target === undefined) throw new Error(`Decision model ${model.id} has no outbound target`);
-      const rawModelId = rawModelIdOf(model);
-      const body = serializeDecisionRequest(target.protocol, rawModelId, request);
-      const response = await ollamaFetchDecision(
-        config,
-        target.path ?? DEFAULT_DECISION_PATHS[target.protocol],
-        { method: 'POST', body: jsonRequestBody(body), signal },
-        { extraHeaders: [...opts.headers], fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall },
-      );
-      return { http: response, modelKey: rawModelId, target };
-    },
-  };
-
-  return {
-    upstreamId: record.id,
-    kind: 'ollama',
-    name: record.name,
-    inboundHeaderAllowlist: [],
-    instance,
-  };
+    return [...projectedManual, ...auto];
+  },
+  runScheduledTask: (record, options) => runOllamaScheduledTask(record, options),
 };

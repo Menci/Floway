@@ -1,11 +1,29 @@
-import { parseAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
-import { eventFrame } from '@floway-dev/protocols/common';
-import { parseOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
-import { parseOpenAIResponsesStream } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamStreamParser } from '@floway-dev/upstream';
+import {
+  decodeAnthropicMessagesStream,
+  type AnthropicMessagesPayload,
+  type AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
+import {
+  decodeOpenAIChatCompletionsStream,
+  type OpenAIChatCompletionsStreamEvent,
+} from '@floway-dev/protocols/openai-chat-completions';
+import {
+  decodeOpenAIResponsesStream,
+  type OpenAIResponsesStreamEventEx,
+} from '@floway-dev/protocols/openai-responses';
+import type { UpstreamStreamDecoder } from '@floway-dev/upstream';
 
-const mapParser = <T>(parser: UpstreamStreamParser<T>, map: (event: T) => T): UpstreamStreamParser<T> => async function* (body, options) {
-  for await (const frame of parser(body, options)) yield frame.type === 'done' ? frame : eventFrame(map(frame.event));
+const mapStreamDecoder = <Item>(
+  decode: UpstreamStreamDecoder<Item>,
+  map: (event: Item) => Item,
+): UpstreamStreamDecoder<Item> => async function* (body) {
+  for await (const frame of decode(body)) {
+    if (!frame.ok) {
+      yield frame;
+      return;
+    }
+    yield { ok: true, value: map(frame.value) };
+  }
 };
 
 // In observed chat requests Kimi accepted priority without a response tier marker
@@ -14,15 +32,27 @@ const mapParser = <T>(parser: UpstreamStreamParser<T>, map: (event: T) => T): Up
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 // https://developers.openai.com/api/docs/guides/priority-processing
 // https://platform.claude.com/docs/en/build-with-claude/fast-mode
-export const kimiCodeChatSpeedParser = (tier: 'priority' | 'default') => mapParser(parseOpenAIChatCompletionsStream, event => ({ ...event, service_tier: tier }));
+export const decodeKimiCodeChatSpeedStream = (
+  tier: 'priority' | 'default',
+): UpstreamStreamDecoder<OpenAIChatCompletionsStreamEvent> =>
+  mapStreamDecoder(decodeOpenAIChatCompletionsStream, event => ({ ...event, service_tier: tier }));
 
-export const kimiCodeResponsesSpeedParser = (tier: 'priority' | 'default') => mapParser(parseOpenAIResponsesStream, event => 'response' in event ? { ...event, response: { ...event.response, service_tier: tier } } : event);
+export const decodeKimiCodeResponsesSpeedStream = (
+  tier: 'priority' | 'default',
+): UpstreamStreamDecoder<OpenAIResponsesStreamEventEx> =>
+  mapStreamDecoder(decodeOpenAIResponsesStream, event =>
+    'response' in event ? { ...event, response: { ...event.response, service_tier: tier } } : event);
 
-export const kimiCodeMessagesSpeedParser = (speed: 'fast' | 'standard') => mapParser(parseAnthropicMessagesStream, event => event.type === 'message_start'
-  ? { ...event, message: { ...event.message, usage: { ...event.message.usage, speed } } }
-  : event);
+export const decodeKimiCodeMessagesSpeedStream = (
+  speed: 'fast' | 'standard',
+): UpstreamStreamDecoder<AnthropicMessagesStreamEventEx> =>
+  mapStreamDecoder(decodeAnthropicMessagesStream, event => event.type === 'message_start'
+    ? { ...event, message: { ...event.message, usage: { ...event.message.usage, speed } } }
+    : event);
 
-export const kimiCodeMessagesWireBody = (body: Record<string, unknown>): Record<string, unknown> => {
+export const kimiCodeMessagesWireBody = (
+  body: AnthropicMessagesPayload,
+): AnthropicMessagesPayload | Omit<AnthropicMessagesPayload, 'speed'> => {
   if (body.speed !== 'fast' && body.speed !== 'standard') return body;
   const { speed: _speed, ...wireBody } = body;
   return wireBody;

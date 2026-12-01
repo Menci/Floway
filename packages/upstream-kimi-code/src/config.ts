@@ -17,7 +17,9 @@ export const parseKimiCodeUpstreamConfig = (value: unknown): KimiCodeUpstreamCon
   return { region: config.region, apiKey: string(config.apiKey, 'Malformed kimi-code upstream config: apiKey') };
 };
 
-export const assertKimiCodeUpstreamRecord = (record: UpstreamRecord): KimiCodeUpstreamRecord => {
+export const assertKimiCodeUpstreamRecord = <
+  R extends Pick<UpstreamRecord, 'kind' | 'config'>,
+>(record: R): R & { kind: 'kimi-code'; config: KimiCodeUpstreamConfig } => {
   if (record.kind !== 'kimi-code') throw new TypeError(`Expected kimi-code upstream record, got ${record.kind}`);
   return { ...record, kind: 'kimi-code', config: parseKimiCodeUpstreamConfig(record.config) };
 };

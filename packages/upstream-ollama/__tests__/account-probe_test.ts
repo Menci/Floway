@@ -1,12 +1,24 @@
 import { test } from 'vitest';
 
 import { CREDIT_BALANCE, USAGE_TOTALS } from './usage-fixture.ts';
-import { OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, fetchOllamaAccount, refreshOllamaAccount } from '../src/account-probe.ts';
+import { fetchOllamaAccount, OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, refreshOllamaAccount } from '../src/account-probe.ts';
 import { assertOllamaUpstreamRecord } from '../src/config.ts';
+import { ollamaUpstreamPlugin } from '../src/index.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
-import { createOllamaUpstream } from '../src/upstream.ts';
-import { assertEquals, noopUpstreamCallOptions, stubUpstreamModel, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher, initUpstreamRuntimeRepo, type UpstreamRecord } from '@floway-dev/upstream';
+import { asEntry } from '@floway-dev/pipeline';
+import {
+  assertEquals,
+  createTestHostScope,
+  stubUpstreamModel,
+  stubUpstreamServices,
+  withMockedFetch,
+} from '@floway-dev/test-utils';
+import {
+  directFetcher,
+  toUpstreamSnapshot,
+  type UpstreamRecord,
+  type UpstreamRuntimeRepo,
+} from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_ollama_account';
 
@@ -46,9 +58,9 @@ const ME_BODY = {
   Plan: 'free',
 };
 
-const withStateRepo = (state: unknown = null) => {
+const createStateRepo = (state: unknown = null) => {
   let current = state;
-  initUpstreamRuntimeRepo(() => ({
+  const repo: UpstreamRuntimeRepo = {
     recordUpstreamMetric: async () => {},
     upstreams: {
       getById: async () => ({ ...cloudRecord(), state: current, version: 1 }),
@@ -56,8 +68,8 @@ const withStateRepo = (state: unknown = null) => {
         current = mutate(current, 1);
       },
     },
-  }));
-  return { read: () => readOllamaUpstreamState(current) };
+  };
+  return { repo, read: () => readOllamaUpstreamState(current) };
 };
 
 test('the account probe reads the plan and identity ollama.com actually sends', async () => {
@@ -80,27 +92,30 @@ test('the account probe reads the plan and identity ollama.com actually sends', 
 
 test('the account slot resolves a race by read time', async () => {
   const { config } = assertOllamaUpstreamRecord(cloudRecord());
-  const repo = withStateRepo();
+  const store = createStateRepo();
   await withMockedFetch(
     () => new Response(JSON.stringify(ME_BODY), { status: 200 }),
-    () => refreshOllamaAccount(UPSTREAM_ID, config, directFetcher),
+    () => refreshOllamaAccount(UPSTREAM_ID, config, directFetcher, store.repo),
   );
-  const written = repo.read().account;
+  const written = store.read().account;
   assertEquals(written?.plan, 'free');
 
   // A reading that predates the stored one does not roll the slot back.
-  const repoWithNewer = withStateRepo({ account: { ...written, fetchedAt: Date.now() + 60_000, plan: 'pro' } });
+  const storeWithNewer = createStateRepo({ account: { ...written, fetchedAt: Date.now() + 60_000, plan: 'pro' } });
   await withMockedFetch(
     () => new Response(JSON.stringify(ME_BODY), { status: 200 }),
-    () => refreshOllamaAccount(UPSTREAM_ID, config, directFetcher),
+    () => refreshOllamaAccount(UPSTREAM_ID, config, directFetcher, storeWithNewer.repo),
   );
-  assertEquals(repoWithNewer.read().account?.plan, 'pro');
+  assertEquals(storeWithNewer.read().account?.plan, 'pro');
 });
 
-// Drives the provider so the arming decision is exercised where it is made.
-const callChat = async (record: UpstreamRecord, onCall: (pathname: string) => void): Promise<void> => {
-  const provider = createOllamaUpstream(record);
-  const pending: Promise<unknown>[] = [];
+const callChat = async (
+  record: UpstreamRecord,
+  repo: UpstreamRuntimeRepo,
+  onCall: (pathname: string) => void,
+): Promise<void> => {
+  const entry = asEntry(ollamaUpstreamPlugin.pipelines.openaiChatCompletions!);
+  const { host, errors, settle } = createTestHostScope();
   await withMockedFetch(
     request => {
       const { pathname } = new URL(request.url);
@@ -111,32 +126,39 @@ const callChat = async (record: UpstreamRecord, onCall: (pathname: string) => vo
       return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
     },
     async () => {
-      await provider.instance.callOpenAIChatCompletions(
-        stubUpstreamModel({ upstreamData: 'gpt-oss:120b' }),
-        { messages: [] },
-        undefined,
-        noopUpstreamCallOptions({ waitUntil: promise => { pending.push(promise); } }),
+      const call = host.run(
+        entry,
+        {
+          'http.headers': [],
+          upstream: toUpstreamSnapshot(record),
+          model: stubUpstreamModel({ upstreamModelId: 'gpt-oss:120b', upstreamData: 'gpt-oss:120b' }),
+          payload: { model: 'gpt-oss:120b', messages: [] },
+        },
+        { services: stubUpstreamServices({ repo, fetcher: async () => directFetcher }) },
       );
-      await Promise.all(pending);
+      await call;
+      host.abort(call).discard();
+      host.close();
+      await settle();
     },
   );
+  assertEquals(errors, []);
 };
 
 test('an inference call arms the account probe on its own daily interval', async () => {
-  withStateRepo();
   let probes = 0;
   const count = (pathname: string) => { if (pathname === '/api/me') probes++; };
 
-  await callChat(cloudRecord(), count);
+  await callChat(cloudRecord(), createStateRepo(null).repo, count);
   assertEquals(probes, 1);
 
   // Fresh enough for the account, stale for the usage window beside it: the
   // longer interval is what keeps this one from riding along.
   const hourOld = { account: { fetchedAt: Date.now() - 60 * 60 * 1000, plan: 'free', name: null, email: null } };
-  await callChat(cloudRecord({ state: hourOld }), count);
+  await callChat(cloudRecord(), createStateRepo(hourOld).repo, count);
   assertEquals(probes, 1);
 
   const dayOld = { account: { fetchedAt: Date.now() - OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, plan: 'free', name: null, email: null } };
-  await callChat(cloudRecord({ state: dayOld }), count);
+  await callChat(cloudRecord(), createStateRepo(dayOld).repo, count);
   assertEquals(probes, 2);
 });

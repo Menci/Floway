@@ -109,7 +109,9 @@ const cloudUsageField = (value: unknown): boolean => {
   return value;
 };
 
-export const assertOllamaUpstreamRecord = (record: UpstreamRecord): OllamaUpstreamRecord => {
+export const assertOllamaUpstreamRecord = <
+  R extends Pick<UpstreamRecord, 'kind' | 'config'>,
+>(record: R): R & { kind: 'ollama'; config: OllamaUpstreamConfig } => {
   if (record.kind !== 'ollama') throw new Error(`Expected ollama upstream record, got ${record.kind}`);
   return { ...record, kind: 'ollama', config: parseOllamaUpstreamConfig(record.config) };
 };

@@ -31,7 +31,7 @@ import { endpointsField, modelsField, validateUpstreamPath } from '@floway-dev/u
 // key is the default path fragment, so the upstream path is `/v1` + the key
 // unless overridden — the lookup table is the key itself. Kept
 // package-internal because outside callers reach the upstream through
-// the typed `customFetchXxx` transports, not by naming an endpoint key.
+// `customUpstreamPlugin.pipelines`, not by naming an endpoint key.
 const CUSTOM_PATH_OVERRIDE_KEYS = [
   '/completions',
   '/chat/completions',
@@ -208,12 +208,14 @@ const modelsFetchField = (value: unknown): CustomModelsFetch => {
 export const validateCustomManualModels = (value: unknown): UpstreamModelConfig[] =>
   modelsField(value ?? [], 'custom');
 
-export const assertCustomUpstreamRecord = (record: UpstreamRecord): CustomUpstreamRecord => {
+export const assertCustomUpstreamRecord = <
+  R extends Pick<UpstreamRecord, 'kind' | 'config'>,
+>(record: R): R & { kind: 'custom'; config: CustomUpstreamConfig } => {
   if (record.kind !== 'custom') throw new Error(`Expected custom upstream record, got ${record.kind}`);
   if (!isRecord(record.config)) throw new Error('Malformed custom upstream config: config must be an object');
 
   const raw = record.config;
-  const base = {
+  const base: CustomUpstreamConfig = {
     apiKey: apiKeyField(raw.apiKey),
     baseUrl: baseUrlField(raw.baseUrl),
     endpoints: endpointsField(raw.endpoints, 'custom upstream config: endpoints', { allowEmpty: true }),
