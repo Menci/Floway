@@ -21,6 +21,10 @@ export const injectBillingBlock = async <TResult>(
   _env: object,
   run: () => Promise<TResult>,
 ): Promise<TResult> => {
+  if (ctx.model.enabledFlags.has('strip-billing-attribution')) {
+    ctx.payload = { ...ctx.payload, system: [] };
+    return await run();
+  }
   const fingerprint = computeCcVersionFingerprint(CLAUDE_CLI_VERSION, ctx.payload);
   const block = buildBillingBlock(CLAUDE_CLI_VERSION, fingerprint);
   ctx.payload = { ...ctx.payload, system: [block] };

@@ -220,3 +220,33 @@ test('custom upstream layers clientProfile default flags under operator override
   );
   assertEquals(overridden[0]!.enabledFlags.has('strip-billing-attribution'), true);
 });
+
+test('custom upstream honors strip-billing-attribution override on reshaped requests', async () => {
+  const upstream = createCustomUpstream(makeRecord({
+    clientProfile: 'claude-code',
+    flagOverrides: { 'strip-billing-attribution': true },
+  }));
+  const capture = captureFetch();
+  const strippedModel: UpstreamModel = {
+    ...claudeModel,
+    enabledFlags: new Set(['strip-billing-attribution', 'rewrite-disallowed-mid-conv-system-to-user']),
+  };
+
+  const result = await upstream.instance.callAnthropicMessages(
+    strippedModel,
+    { max_tokens: 1024, messages: [{ role: 'user', content: 'hello' }] },
+    undefined,
+    {
+      headers: new Headers(),
+      anthropicBeta: [],
+      fetcher: capture.fetcher,
+      wrapUpstreamCall: fn => fn(),
+      waitUntil: () => {},
+    },
+  );
+  assertEquals(result.ok, true);
+  const system = capture.body.system as { text: string }[];
+  assertEquals(system.some(block => block.text.includes('x-anthropic-billing-header')), false);
+  assertEquals(system[0]!.text, "You are Claude Code, Anthropic's official CLI for Claude.");
+  assertEquals((capture.header('anthropic-beta') ?? '').includes('claude-code-20250219'), false);
+});

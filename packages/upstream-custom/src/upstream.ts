@@ -133,6 +133,28 @@ export const projectCustomModels = (
   return [...effectiveManualModels, ...finalizeCustomModels(filtered, configuredEndpoints, upstreamFlags)];
 };
 
+const CLAUDE_CODE_BILLING_BETA = 'claude-code-20250219';
+
+const claudeCodeReshapedHeaders = (
+  rawModelId: string,
+  model: UpstreamModel,
+  opts: { readonly stripHelperMethod?: boolean } = {},
+): HttpHeaderLines => {
+  const stripBilling = model.enabledFlags.has('strip-billing-attribution');
+  const lines: [string, string][] = [];
+  for (const [name, value] of Object.entries(pickClaudeCodeHeaders(rawModelId))) {
+    const lower = name.toLowerCase();
+    if (opts.stripHelperMethod && lower === 'x-stainless-helper-method') continue;
+    if (stripBilling && lower === 'anthropic-beta') {
+      const filtered = value.split(',').map(token => token.trim()).filter(token => token.length > 0 && token !== CLAUDE_CODE_BILLING_BETA);
+      if (filtered.length > 0) lines.push([name, filtered.join(',')]);
+      continue;
+    }
+    lines.push([name, value]);
+  }
+  return lines;
+};
+
 export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
   const { config } = assertCustomUpstreamRecord(record);
 
@@ -258,7 +280,7 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
             const rawModelId = rawModelIdOf(model);
             const baseHeaders = shaped
               ? headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta)
-              : Object.entries(pickClaudeCodeHeaders(rawModelId));
+              : claudeCodeReshapedHeaders(rawModelId, model);
             const headers = applyIngressHeaderRules(baseHeaders, opts.headers);
             return callStreaming(customFetchAnthropicMessages, model, wireBody, signal, headers, parseAnthropicMessagesStream, opts);
           },
@@ -275,7 +297,7 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
         });
         const baseHeaders = shaped
           ? headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta)
-          : Object.entries(pickClaudeCodeHeaders(rawModelId)).filter(([name]) => name.toLowerCase() !== 'x-stainless-helper-method');
+          : claudeCodeReshapedHeaders(rawModelId, model, { stripHelperMethod: true });
         const headers = applyIngressHeaderRules(baseHeaders, opts.headers);
         return call(customFetchAnthropicMessagesCountTokens, model, body, signal, headers, opts);
       }
