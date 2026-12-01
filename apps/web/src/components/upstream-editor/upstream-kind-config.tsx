@@ -103,6 +103,9 @@ function CustomConfig({ readOnly }: { readOnly: boolean }) {
     }
   };
   const modelsFetchAuthStyle = useWatch({ control, name: 'config.modelsFetch.authStyle' });
+  const clientProfile = useWatch({ control, name: 'config.clientProfile' });
+  const anthropicMessagesEnabled = useWatch({ control, name: 'config.endpoints.anthropicMessages' }) !== undefined;
+  const missingAnthropicMessages = clientProfile === 'claude-code' && !anthropicMessagesEnabled;
   return (
     <div className="grid gap-4">
       <Field label={t('upstreams.editor.fields.baseUrl')}>
@@ -172,7 +175,11 @@ function CustomConfig({ readOnly }: { readOnly: boolean }) {
           <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={modelsFetchAuthStyle === 'x-goog-api-key' ? '/v1beta/models' : '/v1/models'} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
         </Field>
       )}
-      <Field label={{ children: infoLabelSlot(t('upstreams.editor.clientProfile.label'), t('upstreams.editor.clientProfile.description')) }}>
+      <Field
+        label={{ children: infoLabelSlot(t('upstreams.editor.clientProfile.label'), t('upstreams.editor.clientProfile.description')) }}
+        validationMessage={missingAnthropicMessages ? t('upstreams.editor.clientProfile.claudeCodeEndpointHint') : undefined}
+        validationState={missingAnthropicMessages ? 'warning' : 'none'}
+      >
         <Controller
           control={control}
           name="config.clientProfile"

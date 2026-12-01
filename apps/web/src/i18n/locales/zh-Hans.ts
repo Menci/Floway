@@ -304,6 +304,7 @@ const zhHansCN = {
         clientProfile: {
           label: '客户端伪装预设',
           description: '对非目标客户端请求自动补齐对应第一方客户端的标头、系统提示词与元数据；已是目标客户端形态的请求直接透传。',
+          claudeCodeEndpointHint: '仅对 Anthropic Messages 请求生效。请在「API 路径」中启用 Anthropic Messages 以使用此预设。',
           options: {
             none: '无',
             'claude-code': 'Claude Code',

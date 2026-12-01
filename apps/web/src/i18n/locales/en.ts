@@ -312,6 +312,7 @@ const en = {
         clientProfile: {
           label: 'Client profile',
           description: 'Emulate a first-party client’s headers, system prompt, and metadata on non-matching requests while passing genuine client requests through untouched.',
+          claudeCodeEndpointHint: 'Applies only to Anthropic Messages requests. Enable Anthropic Messages under API paths to use this profile.',
           options: {
             none: 'None',
             'claude-code': 'Claude Code',
