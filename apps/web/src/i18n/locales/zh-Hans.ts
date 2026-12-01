@@ -428,6 +428,10 @@ const zhHansCN = {
               label: '将位置不合法的 system 角色改写为 user',
               description: '一些模型（如 Claude）仅允许在轮次边界使用行内 `system` 消息：包含正文的 system 消息组必须紧跟 `user` 轮次或服务端工具续接，并且后面只能是 `assistant` 轮次或请求结束。\n开启此开关后，Floway 会保留位置合法的行内 system 消息，仅将位置不合法且包含正文的 system 消息改写为 `user`。仅包含 directive 的 system 消息保持不变。',
             },
+            'rewrite-all-system-to-user': {
+              label: '改写所有 system 角色为 user',
+              description: '开启此开关后，Floway 会在转发请求前将所有 `system` 和 `developer` 指令改写为 `user` 消息。非空的顶层系统指令会移到开头的 `user` 消息。如果移动了顶层系统指令，或对话原本不以 `user` 消息开头，Floway 会在开头发送一条空的系统指令。',
+            },
             'rewrite-developer-to-system': {
               label: '改写 developer 角色为 system',
               description: 'OpenAI 的新版 API 规范中包含了 `developer` 这一角色（`role`），但部分上游并不支持。\n开启此开关，以在请求上游时，把 `developer` 改写为 `system`。\n例如，Codex 的系统提示词会使用 `developer` 角色，但 DeepSeek 不支持，此时就应开启。',
