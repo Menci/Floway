@@ -34,6 +34,9 @@ export {
   injectBillingBlock,
   injectDefaultTemplate,
   injectIdentityBlock,
+  isLeanPromptModel,
+  LEAN_TEMPLATE_BLOCK,
+  pickDefaultTemplateBlock,
   synthesizeMetadataUserId,
   type AnthropicMessagesBoundaryCtx,
 } from './interceptors/index.ts';
