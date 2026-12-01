@@ -3,7 +3,7 @@ import { upstreamErrorMessage as errorMessage } from './shared.ts';
 import { fullUpstreamActionError } from '../../access-control/upstream-edit.ts';
 import { userFromContext } from '../../middleware/auth.ts';
 import type { CtxWithJson } from '../../middleware/zod-validator.ts';
-import { getRepo } from '../../repo/index.ts';
+import { createUpstreamRuntimeRepo, getRepo } from '../../repo/index.ts';
 import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { copilotOAuthDeviceLoginPollBody, copilotOAuthDeviceLoginStartBody, copilotQuotaBody } from '../schemas.ts';
@@ -222,11 +222,12 @@ export const copilotQuota = async (c: CtxWithJson<typeof copilotQuotaBody>) => {
     const now = new Date();
     const snapshot = projectCopilotUsageResponse(body, now);
     const seat = projectCopilotSeat(body, now);
+    const runtimeRepo = createUpstreamRuntimeRepo(getRepo());
     // The plan rides on the same body as the quota, so the operator's refresh
     // stores both. It is the only path that reads this endpoint after import,
     // and a storage failure here must not fail the reading it was asked for.
     if (seat !== null && record.id !== '') {
-      await putCopilotSeat(record.id, seat).catch((err: unknown) => {
+      await putCopilotSeat(record.id, seat, runtimeRepo).catch((err: unknown) => {
         console.warn(`Failed to persist Copilot seat for ${record.id}:`, err);
       });
     }
@@ -236,7 +237,7 @@ export const copilotQuota = async (c: CtxWithJson<typeof copilotQuotaBody>) => {
     // into whatever state wins the row, and the catch is here only so a
     // storage failure does not fail the operator's request.
     if (snapshot !== null && record.id !== '') {
-      await putCopilotQuota(record.id, snapshot).catch((err: unknown) => {
+      await putCopilotQuota(record.id, snapshot, runtimeRepo).catch((err: unknown) => {
         console.warn(`Failed to persist Copilot quota snapshot for ${record.id}:`, err);
       });
     }

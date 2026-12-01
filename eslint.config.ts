@@ -77,7 +77,6 @@ const projectList = [
   './packages/agent-setup/tsconfig.scripts.json',
   './packages/gateway/tsconfig.json',
   './packages/http/tsconfig.json',
-  './packages/interceptor/tsconfig.json',
   './packages/pipeline/tsconfig.json',
   './packages/platform/tsconfig.json',
   './packages/protocols/tsconfig.json',
@@ -248,6 +247,29 @@ const config: Linter.Config[] = [
     files: ['packages/pipeline/**/*.ts', 'packages/http/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: BASE_RESTRICTED_IMPORT_PATTERNS }],
+    },
+  },
+  {
+    // Gateway data-plane pipelines, hosts, dump, and model refresh remain
+    // decoupled from concrete provider packages; provider plugins are injected
+    // at host/app assembly through `@floway-dev/upstream`.
+    files: [
+      'packages/gateway/src/data-plane/pipelines/**/*.ts',
+      'packages/gateway/src/data-plane/http/**/*.ts',
+      'packages/gateway/src/data-plane/websocket/**/*.ts',
+      'packages/gateway/src/dump/**/*.ts',
+      'packages/gateway/src/upstreams/models-refresh.ts',
+    ],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          {
+            group: ['@floway-dev/upstream-*', '@floway-dev/upstream-*/*'],
+            message: 'Gateway data-plane pipelines, hosts, dump, and models-refresh must not import concrete provider packages; depend on @floway-dev/upstream contracts and injected plugins.',
+          },
+        ],
+      }],
     },
   },
   {

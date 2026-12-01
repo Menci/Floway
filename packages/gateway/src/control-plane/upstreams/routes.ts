@@ -50,7 +50,7 @@ const chatgptQuotaForResponse = async (record: UpstreamRecord): Promise<ChatGPTQ
   if (record.kind !== 'chatgpt') return {};
   assertChatGPTUpstreamRecord(record);
   return {
-    chatgpt_quota: await getChatGPTQuota(record.id, record.config.accounts[0].chatgptAccountId),
+    chatgpt_quota: await getChatGPTQuota(getRepo().upstreams, record.id, record.config.accounts[0].chatgptAccountId),
   };
 };
 

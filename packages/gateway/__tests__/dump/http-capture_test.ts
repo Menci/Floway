@@ -2,25 +2,51 @@ import { expect, test } from 'vitest';
 
 import { HttpCapture } from '../../src/dump/http-capture.ts';
 import { parseSSEStream } from '@floway-dev/protocols/common';
-import { jsonRequestBody } from '@floway-dev/upstream';
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
 
-test('captures the serialized provider request and raw malformed SSE before parsing', async () => {
+test('captures serialized Uint8Array provider request and raw malformed SSE before parsing', async () => {
   const capture = new HttpCapture();
   const raw = ': keepalive\r\ndata: {broken json}\r\n\r\ndata: tail\n\n';
   const requestBody = { model: 'resolved-model', messages: [{ role: 'user', content: '上游' }] };
+  const bodyBytes = utf8(JSON.stringify(requestBody));
   const fetcher = capture.wrapFetcher(async (url, init) => {
     expect(url).toBe('https://upstream.test/chat');
     expect(new TextDecoder().decode(init.body as Uint8Array)).toBe(JSON.stringify(requestBody));
     return new Response(raw, { status: 200, headers: { 'content-type': 'text/event-stream', 'x-request-id': 'trace' } });
   }, 'upstream-1');
-  const response = await fetcher('https://upstream.test/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: jsonRequestBody(requestBody) });
+  const response = await fetcher('https://upstream.test/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: bodyBytes,
+  });
   await expect((async () => { for await (const frame of parseSSEStream(response.body!)) JSON.parse(frame.data); })()).rejects.toThrow();
   expect(capture.exchanges[0]?.request.body).toEqual({ encoding: 'utf8', data: JSON.stringify(requestBody) });
   expect(capture.exchanges[0]?.response?.body).toEqual({ encoding: 'utf8', data: raw });
   expect(capture.exchanges[0]?.response?.headers).toContainEqual(['x-request-id', 'trace']);
   expect(capture.exchanges[0]?.response?.complete).toBe(false);
+});
+
+test('captures ReadableStream request bodies and replays buffered bytes to the inner fetcher', async () => {
+  const capture = new HttpCapture();
+  const bodyStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(utf8('chunk-1:'));
+      controller.enqueue(utf8('chunk-2'));
+      controller.close();
+    },
+  });
+  const fetcher = capture.wrapFetcher(async (_url, init) => {
+    expect(new TextDecoder().decode(init.body as Uint8Array)).toBe('chunk-1:chunk-2');
+    return new Response('ok', { headers: { 'content-type': 'text/plain' } });
+  }, 'u');
+  const response = await fetcher('https://upstream.test/upload', {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain' },
+    body: bodyStream,
+  });
+  expect(await response.text()).toBe('ok');
+  expect(capture.exchanges[0]?.request.body).toEqual({ encoding: 'utf8', data: 'chunk-1:chunk-2' });
 });
 
 test('preserves bytes received before a network failure and propagates the original error', async () => {
