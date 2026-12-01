@@ -7,7 +7,6 @@ import type { IROutputSourceCitation } from '../../../ir/output/types.ts';
 import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, invalidateReadField, type ReadFieldStates } from '../../../round-trip/reference/reference-builder.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type {
   OpenAIResponsesAnnotation,
   OpenAIResponsesStreamLogprobEx,
@@ -142,7 +141,7 @@ const irItemSeed = (item: OpenAIResponsesOutputItemEx): Record<string, unknown> 
 const itemId = (item: OpenAIResponsesOutputItemEx): unknown => 'id' in item ? item.id : undefined;
 
 export const readOpenAIResponsesEvents = async function* (
-  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
+  events: AsyncIterable<OpenAIResponsesStreamEventEx>,
   options: { roundTrip: RoundTripReader<'openaiResponses'> },
 ): AsyncGenerator<IRRecord> {
   const ir = createIRBuilder();
@@ -550,9 +549,7 @@ export const readOpenAIResponsesEvents = async function* (
     state.finalSnapshot = snapshot;
   };
 
-  for await (const frame of frames) {
-    if (frame.type === 'done') throw new Error('Responses done arrived without a terminal response');
-    const e = frame.event;
+  for await (const e of events) {
     if (e.type === 'error') {
       ir.event({ type: 'error', error: openaiResponsesErrorFromEvent(e) });
       yield* ir.drain();

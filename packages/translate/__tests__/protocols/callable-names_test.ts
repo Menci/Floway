@@ -7,7 +7,6 @@ import { openaiChatCompletionsTargetProtocol } from '../../src/protocols/openai-
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { createRoundTripReaderCapture } from '../round-trip/test-helpers.ts';
 import { iterate } from '../shared/iterables.ts';
-import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 
 const request = (namespace: string | undefined): IRInputRequestHeader => {
@@ -42,7 +41,7 @@ test.each(['files'])('Chat restores callable names and kinds in namespace %s whi
   expect(names).toHaveLength(2);
   const [functionName, customName] = names!;
   expect(functionName).not.toBe(customName);
-  const frames: ProtocolFrame<OpenAIChatCompletionsStreamEvent>[] = [eventFrame({
+  const events: OpenAIChatCompletionsStreamEvent[] = [{
     id: 'chat', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{
       index: 0, delta: {
         role: 'assistant', tool_calls: [
@@ -51,9 +50,9 @@ test.each(['files'])('Chat restores callable names and kinds in namespace %s whi
         ],
       }, finish_reason: 'tool_calls',
     }],
-  }), doneFrame()];
+  }];
   const capture = createRoundTripReaderCapture<'openaiChatCompletions'>();
-  await expectOriginalCalls(openaiChatCompletionsTargetProtocol.readEvents(iterate(frames), written.context, capture.roundTrip), namespace);
+  await expectOriginalCalls(openaiChatCompletionsTargetProtocol.readEvents(iterate(events), written.context, capture.roundTrip), namespace);
   expect(capture.turns.get(0)?.turn.tool_calls).toMatchObject([
     { function: { name: functionName } }, { function: { name: customName } },
   ]);

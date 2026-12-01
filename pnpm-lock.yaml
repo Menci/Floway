@@ -466,6 +466,9 @@ importers:
 
   packages/http:
     dependencies:
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@noble/hashes':
         specifier: ^2.2.0
         version: 2.2.0
@@ -510,6 +513,9 @@ importers:
 
   packages/protocols:
     dependencies:
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@scure/base':
         specifier: ^2.2.0
         version: 2.2.0
@@ -553,6 +559,12 @@ importers:
 
   packages/test-utils:
     dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../upstream

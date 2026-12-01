@@ -18,14 +18,12 @@ export const parseJSONErrorBody = (body: Uint8Array): unknown | undefined => {
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(body);
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
+  } catch {
     return undefined;
   }
   try {
     return parseJSONWithRawNumbers(text);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+  } catch {
     return undefined;
   }
 };

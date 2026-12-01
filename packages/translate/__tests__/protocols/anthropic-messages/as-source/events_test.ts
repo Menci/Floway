@@ -42,7 +42,7 @@ test.each(['text', 'refusal', 'audio'] as const)('resolves blocked %s against th
     },
   };
   const events: AnthropicMessagesStreamEventEx[] = [];
-  for await (const frame of writeAnthropicMessagesEvents((async function* () { yield* source.drain(); })(), { roundTrip })) events.push(frame.event);
+  for await (const event of writeAnthropicMessagesEvents((async function* () { yield* source.drain(); })(), { roundTrip })) events.push(event);
   expect(events.flatMap(event => event.type === 'content_block_delta' && event.delta.type === 'text_delta' ? [event.delta.text] : [])).toEqual(['Hi']);
   expect(prepared).toBe(true);
 });
@@ -78,7 +78,7 @@ test('resolves blocked reasoning in emitted summary/content order before live ap
     encodeSidecar: async (...args) => { prepared = args; return 'sidecar'; },
   };
   const events: AnthropicMessagesStreamEventEx[] = [];
-  for await (const frame of writeAnthropicMessagesEvents((async function* () { yield* source.drain(); })(), { roundTrip })) events.push(frame.event);
+  for await (const event of writeAnthropicMessagesEvents((async function* () { yield* source.drain(); })(), { roundTrip })) events.push(event);
   expect(events.flatMap(event => event.type === 'content_block_delta' && event.delta.type === 'thinking_delta' ? [event.delta.thinking] : [])).toEqual(['ABX', 'C']);
   if (prepared === undefined) throw new Error('Messages sidecar was not prepared');
   const [, , turn, state] = prepared;
@@ -114,6 +114,6 @@ test.each(['{"x":1,}', '{"x": 1}'])('tracks the emitted canonical JSON view with
       return 'sidecar';
     },
   };
-  for await (const _frame of writeAnthropicMessagesEvents((async function* () { yield* source.drain(); })(), { roundTrip, ...(original.endsWith(',}') ? { parseToolArguments: () => ({ x: 1 }) } : {}) })) {}
+  for await (const _event of writeAnthropicMessagesEvents((async function* () { yield* source.drain(); })(), { roundTrip, ...(original.endsWith(',}') ? { parseToolArguments: () => ({ x: 1 }) } : {}) })) {}
   expect(prepared).toBe(true);
 });

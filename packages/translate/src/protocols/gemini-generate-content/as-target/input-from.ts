@@ -90,14 +90,14 @@ const documentParts = (document: IRInputDocument): GeminiGenerateContentPart[] =
 
 const parseFunctionCallArguments = (argumentsJson: string): Record<string, unknown> => {
   if (argumentsJson.trim() === '') return {};
+  let parsed: unknown;
   try {
-    const parsed = parseJSONWithRawNumbers(argumentsJson);
-    if (parsed === null) return {};
-    return isPlainJSONObject(parsed) ? parsed : { raw_arguments: argumentsJson };
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+    parsed = parseJSONWithRawNumbers(argumentsJson);
+  } catch {
     return { raw_arguments: argumentsJson };
   }
+  if (parsed === null) return {};
+  return isPlainJSONObject(parsed) ? parsed : { raw_arguments: argumentsJson };
 };
 
 // GenerateContent `FunctionResponse.response` must be a JSON object (`google.protobuf.Struct`).
@@ -106,14 +106,15 @@ const parseFunctionCallArguments = (argumentsJson: string): Record<string, unkno
 // error flags use Google's documented `output` / `error` keys.
 // https://ai.google.dev/api/caching#FunctionResponse
 const wrapFunctionResponseText = (text: string, isError: boolean): Record<string, unknown> => {
+  let parsed: unknown;
   try {
-    const parsed = parseJSONWithRawNumbers(text);
-    if (isPlainJSONObject(parsed)) {
-      if (!isError) return parsed;
-      return 'error' in parsed ? parsed : { error: parsed };
-    }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+    parsed = parseJSONWithRawNumbers(text);
+  } catch {
+    return isError ? { error: text } : { output: text };
+  }
+  if (isPlainJSONObject(parsed)) {
+    if (!isError) return parsed;
+    return 'error' in parsed ? parsed : { error: parsed };
   }
   return isError ? { error: text } : { output: text };
 };

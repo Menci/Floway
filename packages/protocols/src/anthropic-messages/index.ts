@@ -242,7 +242,8 @@ export interface AnthropicMessagesErrorEventEx {
   };
 }
 
-export { parseAnthropicMessagesStream, type ParseAnthropicMessagesStreamOptions } from './stream.ts';
+export { decodeAnthropicMessagesCountTokensResult, type AnthropicMessagesCountTokensResult } from './count-tokens.ts';
+export { decodeAnthropicMessagesStream } from './stream.ts';
 
 // Parse an inbound `anthropic-beta` header into the comma-separated beta
 // slice that variant selection and policy filters consume. Returns an empty

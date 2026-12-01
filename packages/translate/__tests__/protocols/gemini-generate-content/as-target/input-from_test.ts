@@ -8,10 +8,10 @@ import { createTestSidecarCodec } from '../../../round-trip/sidecar-codec.ts';
 import { iterate } from '../../../shared/iterables.ts';
 import { expectTrip } from '../../../trip.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { doneFrame, eventFrame, FAST_SERVICE_TIER, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { FAST_SERVICE_TIER, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayload } from '@floway-dev/protocols/openai-chat-completions';
-import { collectOpenAIResponsesProtocolEventsToResult, toOpenAIResponsesInputItems, type OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
+import { reassembleOpenAIResponsesEvents, toOpenAIResponsesInputItems, type OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
 import {
   routeAnthropicMessagesViaGeminiGenerateContent,
   routeOpenAIChatCompletionsViaGeminiGenerateContent,
@@ -309,8 +309,8 @@ test('hoists leading developer messages, handles logprobs/json_object/adaptive t
 
 test('round-trips parallel id-less GenerateContent functionCalls answered out of order (even with interleaved user text) and thoughtSignature', async () => {
   const codec = createTestSidecarCodec('idless-generate-content-roundtrip');
-  const generateContentFrames: ProtocolFrame<GeminiGenerateContentStreamEvent>[] = [
-    eventFrame({
+  const generateContentEvents: GeminiGenerateContentStreamEvent[] = [
+    {
       responseId: 'gem_rt_1',
       modelVersion: 'gemini-2.5-pro',
       candidates: [{
@@ -325,8 +325,7 @@ test('round-trips parallel id-less GenerateContent functionCalls answered out of
         },
         finishReason: 'STOP',
       }],
-    }),
-    doneFrame(),
+    },
   ];
 
   const respTurn1: OpenAIResponsesRequestPayloadEx = {
@@ -344,7 +343,7 @@ test('round-trips parallel id-less GenerateContent functionCalls answered out of
     input: 'Edit file',
   };
   const respTrip1 = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent(respTurn1, { sidecarCodec: codec }));
-  const respResult1 = await collectOpenAIResponsesProtocolEventsToResult(respTrip1.events(iterate(generateContentFrames)));
+  const respResult1 = await reassembleOpenAIResponsesEvents(respTrip1.events(iterate(generateContentEvents)));
   const respPatch = respResult1.output.find(item => item.type === 'custom_tool_call');
   const respRead = respResult1.output.find(item => item.type === 'function_call');
   if (respPatch === undefined || respRead === undefined) throw new Error('Expected translated tool calls');
@@ -946,8 +945,8 @@ test('envelopes root combinator tool schemas on GenerateContent, unwraps calls, 
   }]);
 
   const query = 'floway '.repeat(12).trim();
-  const result1 = await collectOpenAIResponsesProtocolEventsToResult(trip1.events(iterate([
-    eventFrame({
+  const result1 = await reassembleOpenAIResponsesEvents(trip1.events(iterate([
+    {
       modelVersion: 'gemini-3-flash-preview',
       candidates: [{
         index: 0,
@@ -960,7 +959,7 @@ test('envelopes root combinator tool schemas on GenerateContent, unwraps calls, 
         },
         finishReason: 'STOP',
       }],
-    }),
+    },
   ])));
   const call1 = result1.output.find(item => item.type === 'function_call');
   expect(call1).toMatchObject({ type: 'function_call', name: 'search_item', arguments: JSON.stringify({ query }) });
@@ -1017,8 +1016,8 @@ test('restores wrapped GenerateContent custom tool calls from nested text refere
     input: 'Apply update.',
   }, { sidecarCodec: codec }));
 
-  const result1 = await collectOpenAIResponsesProtocolEventsToResult(trip1.events(iterate([
-    eventFrame({
+  const result1 = await reassembleOpenAIResponsesEvents(trip1.events(iterate([
+    {
       modelVersion: 'gemini-3-flash-preview',
       candidates: [{
         index: 0,
@@ -1031,7 +1030,7 @@ test('restores wrapped GenerateContent custom tool calls from nested text refere
         },
         finishReason: 'STOP',
       }],
-    }),
+    },
   ])));
   const call1 = result1.output.find(item => item.type === 'custom_tool_call');
   if (call1 === undefined) throw new Error('Expected a custom tool call');
@@ -1070,15 +1069,15 @@ test('restores wrapped GenerateContent custom tool calls from nested text refere
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   try {
     const malformed = { patch: 'diff' };
-    const malformedResult = await collectOpenAIResponsesProtocolEventsToResult(trip1.events(iterate([
-      eventFrame({
+    const malformedResult = await reassembleOpenAIResponsesEvents(trip1.events(iterate([
+      {
         modelVersion: 'gemini-3-flash-preview',
         candidates: [{
           index: 0,
           content: { role: 'model', parts: [{ functionCall: { name: 'update', args: malformed } }] },
           finishReason: 'STOP',
         }],
-      }),
+      },
     ])));
     expect(malformedResult.output.find(item => item.type === 'custom_tool_call')?.input).toBe(JSON.stringify(malformed));
     const malformedCarrier = malformedResult.output.find(item => item.type === 'reasoning')?.encrypted_content;
@@ -1087,19 +1086,59 @@ test('restores wrapped GenerateContent custom tool calls from nested text refere
     expect(malformedSidecar?.referencedContentHashes).toBeUndefined();
 
     warn.mockClear();
-    const emptyResult = await collectOpenAIResponsesProtocolEventsToResult(trip1.events(iterate([
-      eventFrame({
+    const emptyResult = await reassembleOpenAIResponsesEvents(trip1.events(iterate([
+      {
         modelVersion: 'gemini-3-flash-preview',
         candidates: [{
           index: 0,
           content: { role: 'model', parts: [{ functionCall: { name: 'update', args: {} } }] },
           finishReason: 'STOP',
         }],
-      }),
+      },
     ])));
     expect(emptyResult.output.find(item => item.type === 'custom_tool_call')?.input).toBe('');
     expect(warn).not.toHaveBeenCalled();
   } finally {
     warn.mockRestore();
   }
+});
+
+test('degrades cleanly to raw wrappers when deeply nested tool arguments or tool results trigger JSON.parse RangeError', async () => {
+  const deeplyNested = `${'{"a":'.repeat(20_000)}1${'}'.repeat(20_000)}`;
+  expect(() => parseJSONWithRawNumbers(deeplyNested)).toThrow(RangeError);
+
+  const responsesTrip = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
+    model: 'gemini-2.5-pro',
+    stream: true,
+    tools: [{ type: 'function', name: 'deep', parameters: { type: 'object', properties: {} } }],
+    input: [
+      { type: 'message', role: 'user', content: 'Run deep' },
+      { type: 'function_call', call_id: 'c_deep', name: 'deep', arguments: deeplyNested },
+      { type: 'function_call_output', call_id: 'c_deep', output: deeplyNested },
+    ],
+  }, options()));
+  expect(responsesTrip.target.contents[1]).toEqual({
+    role: 'model',
+    parts: [{ functionCall: { id: 'c_deep', name: 'deep', args: { raw_arguments: deeplyNested } }, thoughtSignature: 'skip_thought_signature_validator' }],
+  });
+  expect(responsesTrip.target.contents[2]).toEqual({
+    role: 'user',
+    parts: [{ functionResponse: { id: 'c_deep', name: 'deep', response: { output: deeplyNested } } }],
+  });
+
+  const errorTrip = expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent({
+    model: 'gemini-2.5-pro',
+    max_tokens: 128,
+    stream: true,
+    tools: [{ name: 'deep', input_schema: { type: 'object', properties: {} } }],
+    messages: [
+      { role: 'user', content: 'Run deep error' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'e_deep', name: 'deep', input: {} }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'e_deep', is_error: true, content: deeplyNested }] },
+    ],
+  }, options()));
+  expect(errorTrip.target.contents[2]).toEqual({
+    role: 'user',
+    parts: [{ functionResponse: { id: 'e_deep', name: 'deep', response: { error: deeplyNested } } }],
+  });
 });

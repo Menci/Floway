@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'vitest';
 
-import { parseRerankRequest, parseRerankResponse, parseRerankUsage, renderRerankResponse, serializeRerankRequest } from '../../src/rerank/translate.ts';
+import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
+import {
+  decodeRerankResponse,
+  parseRerankRequest,
+  parseRerankResponse,
+  parseRerankUsage,
+  renderRerankResponse,
+  RerankResponseValidationError,
+  serializeRerankRequest,
+} from '../../src/rerank/translate.ts';
 
 describe('rerank request ingress', () => {
 
@@ -168,5 +177,23 @@ describe('rerank response translation', () => {
       model: 'public',
       data: [{ index: 1, relevance_score: 0.9, document: 'two' }],
     });
+  });
+});
+
+describe('decodeRerankResponse', () => {
+  test('accepts rawJSON numeric tokens and returns typed validation Err on malformed bodies', () => {
+    const body = parseJSONWithRawNumbers(
+      '{"object":"list","model":"jina-reranker-v2","results":[{"index":0.0,"relevance_score":1.0,"embedding":[0.5,1.0]}],"usage":{"total_tokens":12.0}}',
+    );
+    const decoded = decodeRerankResponse('jina-v1', body);
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      expect(decoded.value.results).toEqual([{ index: 0, relevanceScore: 1, embedding: [0.5, 1] }]);
+      expect(decoded.value.totalTokens).toBe(12);
+    }
+
+    const invalid = decodeRerankResponse('jina-v1', { object: 'wrong' });
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.error).toBeInstanceOf(RerankResponseValidationError);
   });
 });

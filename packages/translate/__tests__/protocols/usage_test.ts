@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { fixtureFrames } from './fixtures.ts';
+import { fixtureEvents } from './fixtures.ts';
 import { writeGeminiGenerateContentEvents, readAnthropicMessagesEvents, readGeminiGenerateContentEvents, readOpenAIChatCompletionsEvents, readOpenAIResponsesEvents, writeOpenAIResponsesEvents } from './helpers.ts';
 import { usageToIR as messagesUsageToIR } from '../../src/protocols/anthropic-messages/as-target/usage.ts';
 import { usageToIR as generateContentUsageToIR } from '../../src/protocols/gemini-generate-content/as-target/usage.ts';
@@ -8,7 +8,7 @@ import { usageToIR as chatUsageToIR } from '../../src/protocols/openai-chat-comp
 import { usageToIR as responsesUsageToIR } from '../../src/protocols/openai-responses/as-target/usage.ts';
 import { collectIR } from '../ir/output/helpers.ts';
 import { iterate } from '../shared/iterables.ts';
-import { eventFrame, FAST_SERVICE_TIER } from '@floway-dev/protocols/common';
+import { FAST_SERVICE_TIER } from '@floway-dev/protocols/common';
 
 const initialUsage = { input_tokens: 17, output_tokens: 2, total_tokens: 19, input_tokens_details: { cached_tokens: 3, cache_write_tokens: 4 } };
 const sources = [
@@ -18,18 +18,18 @@ const sources = [
   ['GenerateContent', readGeminiGenerateContentEvents, { responseId: 'resp_usage', modelVersion: 'served', usageMetadata: { promptTokenCount: 17, cachedContentTokenCount: 3, candidatesTokenCount: 2, totalTokenCount: 19, serviceTier: FAST_SERVICE_TIER } }, 'priority', { input_tokens: 17, output_tokens: 2, total_tokens: 19, input_tokens_details: { cached_tokens: 3 } }],
 ] as const;
 
-test.each(sources)('Responses via %s exposes known initial accounting before pulling another upstream frame', async (_name, reader, event, tier, expectedUsage) => {
+test.each(sources)('Responses via %s exposes known initial accounting before pulling another upstream event', async (_name, reader, event, tier, expectedUsage) => {
   let pulledNext = false;
   const upstream = async function* () {
-    yield eventFrame(event as any);
+    yield event as any;
     pulledNext = true;
-    throw new Error('The converter pulled past the initial upstream frame');
+    throw new Error('The converter pulled past the initial upstream event');
   };
   const stream = writeOpenAIResponsesEvents(reader(upstream()));
   try {
     for (const type of ['response.created', 'response.in_progress']) {
-      const frame = (await stream.next()).value;
-      expect(frame).toMatchObject({ type: 'event', event: { type, response: { model: 'served', service_tier: tier, usage: expectedUsage } } });
+      const emitted = (await stream.next()).value;
+      expect(emitted).toMatchObject({ type, response: { model: 'served', service_tier: tier, usage: expectedUsage } });
       expect(pulledNext).toBe(false);
     }
   } finally {
@@ -41,19 +41,19 @@ test('Responses preserves absent initial accounting and later measured usage', a
   const upstream = [
     { type: 'response.created', response: { id: 'resp_usage', model: 'served', created_at: 1, status: 'in_progress', output: [], usage: null } },
     { type: 'response.completed', response: { id: 'resp_usage', model: 'served', created_at: 1, status: 'completed', output: [], service_tier: 'fast', usage: initialUsage } },
-  ].map(event => eventFrame(event as any));
+  ];
   const output = [];
-  for await (const frame of writeOpenAIResponsesEvents(readOpenAIResponsesEvents(iterate(upstream)))) output.push(frame);
-  expect(output[0]).toMatchObject({ event: { response: { usage: null } } });
-  expect(output[0].type === 'event' && output[0].event.type === 'response.created' && output[0].event.response).not.toHaveProperty('service_tier');
-  expect(output.at(-1)).toMatchObject({ event: { type: 'response.completed', response: { usage: initialUsage, service_tier: 'fast' } } });
+  for await (const event of writeOpenAIResponsesEvents(readOpenAIResponsesEvents(iterate(upstream as any)))) output.push(event);
+  expect(output[0]).toMatchObject({ response: { usage: null } });
+  expect(output[0].type === 'response.created' && output[0].response).not.toHaveProperty('service_tier');
+  expect(output.at(-1)).toMatchObject({ type: 'response.completed', response: { usage: initialUsage, service_tier: 'fast' } });
 });
 
 test.each([['default', 'standard']])('GenerateContent maps the %s alias to its %s tier', async (tier, serviceTier) => {
-  const source = fixtureFrames('openai-responses', { text: ['answer'], usage: { input_tokens: 1, output_tokens: 2, total_tokens: 3 }, tier });
+  const source = fixtureEvents('openai-responses', { text: ['answer'], usage: { input_tokens: 1, output_tokens: 2, total_tokens: 3 }, tier });
   const output = [];
-  for await (const frame of writeGeminiGenerateContentEvents(readOpenAIResponsesEvents(iterate(source)))) output.push(frame);
-  expect(output.at(-1)).toMatchObject({ event: { usageMetadata: { serviceTier } } });
+  for await (const event of writeGeminiGenerateContentEvents(readOpenAIResponsesEvents(iterate(source)))) output.push(event);
+  expect(output.at(-1)).toMatchObject({ usageMetadata: { serviceTier } });
 });
 
 test.each([
@@ -77,7 +77,7 @@ test.each([
     { type: 'message_start', message: { id: 'msg_cache', model: 'served', usage: { input_tokens: 10, output_tokens: 0, cache_creation_input_tokens: 100, cache_creation: { ephemeral_5m_input_tokens: 100, ephemeral_1h_input_tokens: 0 } } } },
     { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2, ...late } },
     { type: 'message_stop' },
-  ].map(event => eventFrame(event as any));
-  const result = await collectIR(readAnthropicMessagesEvents(iterate(upstream)));
+  ];
+  const result = await collectIR(readAnthropicMessagesEvents(iterate(upstream as any)));
   expect(result.usage).toMatchObject({ input_tokens_inclusive: 10 + total, output_tokens_inclusive: 2, cache_creation_input_tokens: total });
 });
