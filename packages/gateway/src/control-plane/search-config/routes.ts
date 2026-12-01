@@ -1,8 +1,8 @@
 import type { Context } from 'hono';
 
-import { testWebSearchConfigConnection } from '../../data-plane/tools/web-search/backend.ts';
-import { loadWebSearchConfig, parseWebSearchConfigStrict, saveWebSearchConfig } from '../../data-plane/tools/web-search/config.ts';
 import { type CtxWithJson } from '../../middleware/zod-validator.ts';
+import { testWebSearchConfigConnection } from '../../tools/web-search/backend.ts';
+import { loadWebSearchConfig, parseWebSearchConfigStrict, saveWebSearchConfig } from '../../tools/web-search/config.ts';
 import type { webSearchConfigSchema } from '../schemas.ts';
 
 export const getWebSearchConfigRoute = async (c: Context) => c.json(await loadWebSearchConfig());

@@ -1,4 +1,6 @@
 import { trackBackground } from './test-utils/background-tracker.ts';
+import { createAllUpstreamPlugins } from './test-utils/plugins.ts';
+import { initUpstreamPlugins } from '../src/data-plane/pipelines/common/lib/plugins.ts';
 import type { DumpBroker } from '../src/dump/broker.ts';
 import { initDumpBroker, initDumpStore } from '../src/dump/registry.ts';
 import type { DumpStore } from '../src/dump/store-contract.ts';
@@ -44,3 +46,4 @@ const noopBroker: DumpBroker = {
 };
 initDumpStore(noopStore);
 initDumpBroker(noopBroker);
+initUpstreamPlugins(createAllUpstreamPlugins());

@@ -10,8 +10,6 @@
 
 import { parseImportData, type ImportedUpstream, type SerializedProxy } from './import-schema.ts';
 import type { AccessRecordInput } from '../../access-control/types.ts';
-import { parseWebSearchConfigDefault, parseWebSearchConfigStrict } from '../../data-plane/tools/web-search/config.ts';
-import type { WebSearchConfig } from '../../data-plane/tools/web-search/types.ts';
 import { notifyDisabledBestEffort } from '../../dump/registry.ts';
 import { type CtxWithJson, type CtxWithQuery } from '../../middleware/zod-validator.ts';
 import { groupNameKey } from '../../repo/group-names.ts';
@@ -20,6 +18,8 @@ import { DIRECT_FALLBACK_IDS } from '../../repo/proxy-fallback-list.ts';
 import type { ApiKey, Group, SiteSettings, UpstreamMetricRecord, PerformanceTelemetryRecord, UsageRecord, User, UserPreferencesRepo, WebSearchUsageRecord } from '../../repo/types.ts';
 import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
+import { parseWebSearchConfigDefault, parseWebSearchConfigStrict } from '../../tools/web-search/config.ts';
+import type { WebSearchConfig } from '../../tools/web-search/types.ts';
 import { supportsManualModels } from '../../upstreams/models-refresh.ts';
 import { type exportQuery, type importBody } from '../schemas.ts';
 import { saveUpstreams } from '../shared/save-upstreams.ts';

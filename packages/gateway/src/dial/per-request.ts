@@ -2,9 +2,15 @@ import { createFetcher } from './fetcher.ts';
 import { loadProxyCatalog } from './proxy-catalog.ts';
 import { getRepo } from '../repo/index.ts';
 import { entryMatchesColo, isDirectFallbackId, normalizeProxyFallbackList } from '../repo/proxy-fallback-list.ts';
+import type { Repo } from '../repo/types.ts';
 import { getFetch, getHttpContentDecoders, getSocketDial } from '@floway-dev/platform';
 import { runDirectConnectRequest, runProxiedRequest } from '@floway-dev/proxy';
-import type { Fetcher, ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
+import type { Fetcher, ProxyFallbackEntry } from '@floway-dev/upstream';
+
+export interface UpstreamEgressConfig {
+  readonly id: string;
+  readonly proxyFallbackList: readonly ProxyFallbackEntry[];
+}
 
 export class InvalidProxyConfigurationError extends Error {
   constructor(message: string, cause?: unknown) {
@@ -18,11 +24,13 @@ export class InvalidProxyConfigurationError extends Error {
 // every other upstream in the same request.
 const createFetcherResolver = async (
   runtimeLocation: string | null,
-  upstreams: readonly Pick<UpstreamRecord, 'id' | 'proxyFallbackList'>[],
+  upstreams: readonly UpstreamEgressConfig[],
   validation: 'lazy' | 'eager',
+  repo: Repo = getRepo(),
 ): Promise<(upstreamId: string) => Fetcher> => {
-  const repo = getRepo();
-  const configuredById = new Map(upstreams.map(u => [u.id, u.proxyFallbackList] as const));
+  const configuredById = new Map<string, ProxyFallbackEntry[]>(
+    upstreams.map(u => [u.id, [...u.proxyFallbackList]]),
+  );
   const fallbackById = new Map(upstreams.map(u => [
     u.id,
     u.proxyFallbackList.filter(entry => entryMatchesColo(entry, runtimeLocation)),
@@ -74,13 +82,15 @@ const createFetcherResolver = async (
 
 export const createPerRequestFetcher = (
   runtimeLocation: string | null,
-  upstreams: readonly Pick<UpstreamRecord, 'id' | 'proxyFallbackList'>[],
-): Promise<(upstreamId: string) => Fetcher> => createFetcherResolver(runtimeLocation, upstreams, 'lazy');
+  upstreams: readonly UpstreamEgressConfig[],
+  repo?: Repo,
+): Promise<(upstreamId: string) => Fetcher> => createFetcherResolver(runtimeLocation, upstreams, 'lazy', repo);
 
 export const createValidatedPerRequestFetcher = (
   runtimeLocation: string | null,
-  upstreams: readonly Pick<UpstreamRecord, 'id' | 'proxyFallbackList'>[],
-): Promise<(upstreamId: string) => Fetcher> => createFetcherResolver(runtimeLocation, upstreams, 'eager');
+  upstreams: readonly UpstreamEgressConfig[],
+  repo?: Repo,
+): Promise<(upstreamId: string) => Fetcher> => createFetcherResolver(runtimeLocation, upstreams, 'eager', repo);
 
 // A fallback policy that no saved upstream owns, such as an edit form's
 // in-progress list. Every referenced proxy must resolve before any dial, and

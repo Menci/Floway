@@ -1,4 +1,4 @@
-import { createUpstream } from '../data-plane/upstreams/registry.ts';
+import { getUpstreamModule } from './registry.ts';
 import { createPerRequestFetcher, createValidatedPerRequestFetcher, InvalidProxyConfigurationError } from '../dial/per-request.ts';
 import { getRepo } from '../repo/index.ts';
 import { isModelsCacheDue, MODEL_CATALOG_REVISION } from '../repo/models-cache-contract.ts';
@@ -7,7 +7,7 @@ import type { StoredUpstreamRecord, UpstreamModelEntry } from '../repo/types.ts'
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import { UpstreamModelsUnavailableError, type Fetcher, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import { projectAzureModels } from '@floway-dev/upstream-azure';
-import { assertCustomUpstreamRecord, fetchCustomModels, projectCustomModels } from '@floway-dev/upstream-custom';
+import { projectCustomModels } from '@floway-dev/upstream-custom';
 
 export type ModelsRefreshResult =
   | { readonly kind: 'discovered'; readonly entries: UpstreamModelEntry[]; readonly publication: 'published'; readonly version: number }
@@ -72,12 +72,19 @@ const withRedactedCredentialEcho = async <T>(fetcher: Fetcher, discover: (fetche
         if (token) credentials.add(token);
       }
     }
-    if (typeof init.body === 'string') {
-      const contentType = headers.get('content-type');
-      const refreshToken = contentType?.startsWith('application/json') && init.body.includes('"refresh_token"')
-        ? (JSON.parse(init.body) as { refresh_token?: unknown }).refresh_token
+    const bodyText = typeof init.body === 'string'
+      ? init.body
+      : init.body instanceof URLSearchParams
+        ? init.body.toString()
+        : init.body instanceof ArrayBuffer || ArrayBuffer.isView(init.body)
+          ? new TextDecoder().decode(init.body)
+          : null;
+    if (bodyText !== null) {
+      const contentType = headers.get('content-type')?.toLowerCase();
+      const refreshToken = contentType?.startsWith('application/json') && bodyText.includes('"refresh_token"')
+        ? (JSON.parse(bodyText) as { refresh_token?: unknown }).refresh_token
         : contentType?.startsWith('application/x-www-form-urlencoded')
-          ? new URLSearchParams(init.body).get('refresh_token')
+          ? new URLSearchParams(bodyText).get('refresh_token')
           : null;
       if (typeof refreshToken === 'string' && refreshToken !== '') credentials.add(refreshToken);
     }
@@ -147,14 +154,8 @@ const discoverModels = async (
   record: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[],
   fetcher: Fetcher,
-): Promise<UpstreamModel[]> => await withRedactedCredentialEcho(fetcher, async trackedFetcher => {
-  if (record.kind === 'custom') {
-    const custom = assertCustomUpstreamRecord(record);
-    const response = await fetchCustomModels(custom.config, trackedFetcher);
-    return projectCustomModels(record, manualModels, response);
-  }
-  return [...await createUpstream(record).instance.getModels(trackedFetcher, manualModels)];
-});
+): Promise<UpstreamModel[]> => await withRedactedCredentialEcho(fetcher, async trackedFetcher =>
+  [...await getUpstreamModule(record.kind).getModels(record, trackedFetcher, manualModels)]);
 
 const runSavedRefresh = async (input: {
   readonly upstreamId: string;
