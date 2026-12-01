@@ -2,20 +2,8 @@ import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DATA_PLANE_HTTP_ROUTES_BY_ID } from '../../../../src/data-plane/http/routes-table.ts';
-import {
-  servePipelineHttp,
-  type HttpPipelineEntry,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
-} from '../../../../src/data-plane/http/serve-pipeline-http.ts';
-import {
-  gatewayBaseFacts,
-  type GatewayAuth,
-  type SelectedCandidate,
-  type UsageEntry,
-} from '../../../../src/data-plane/pipelines/common/facts.ts';
-import { createGatewayServices, type GatewayServices } from '../../../../src/data-plane/pipelines/common/services.ts';
-import { stripAuthHeadersStage } from '../../../../src/data-plane/pipelines/common/stages/strip-auth-headers.ts';
+import { servePipelineHttp } from '../../../../src/data-plane/http/serve-pipeline-http.ts';
+import { createGatewayServices } from '../../../../src/data-plane/pipelines/common/services.ts';
 import { createOpenAIAudioTranscriptionsHttpPipeline } from '../../../../src/data-plane/pipelines/transcription/openai-audio-transcriptions/http.ts';
 import { openaiAudioTranscriptionUsageMeasurement } from '../../../../src/data-plane/pipelines/transcription/openai-audio-transcriptions/lib/usage.ts';
 import { openDumpAccumulator } from '../../../../src/dump/accumulator.ts';
@@ -25,8 +13,7 @@ import type { ApiKey, User } from '../../../../src/repo/types.ts';
 import { flagDefaultsForKind } from '../../../../src/upstreams/plugins.ts';
 import { installDumpStubs } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { asEntry, optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { asEntry } from '@floway-dev/pipeline';
 import {
   createUpstreamDialStage,
   defaultParseResponseConfig,
@@ -43,57 +30,6 @@ import {
 } from '@floway-dev/upstream';
 
 const SERVER_SECRET = '33'.repeat(32);
-
-const wrapHttpHandlerAsEntry = (
-  handler: Pipeline<
-    HttpPipelineEntryInput,
-    HttpPipelineEntryOutput,
-    GatewayServices,
-    keyof HttpPipelineEntryInput,
-    keyof HttpPipelineEntryOutput
-  >,
-): HttpPipelineEntry => asEntry(gatewayBaseFacts.compose('test-audio-http-entry', {
-  entry: {
-    'http.url': required<string>(),
-    'http.method': required<string>(),
-    'http.headers': required<HttpHeaders>(),
-    'http.body': required<Uint8Array | null>(),
-    'serve.startedAt': required<number>(),
-    auth: required<GatewayAuth>(),
-  },
-  exit: {
-    http: required<HttpResponseFact | null>(),
-    selectedCandidate: optional<SelectedCandidate>(),
-    usage: optional<Deferred<readonly UsageEntry[]>>(),
-  },
-  stages: [stripAuthHeadersStage],
-  ending: gatewayBaseFacts.defineStage({
-    name: 'test-audio-dispatch',
-    request: {
-      needs: {
-        'http.url': required<string>(),
-        'http.method': required<string>(),
-        'http.headers': required<HttpHeaders>(),
-        'http.body': required<Uint8Array | null>(),
-        'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
-      },
-    },
-    into: {
-      handler: {
-        response: {
-          needs: {
-            http: required<HttpResponseFact | null>(),
-            selectedCandidate: optional<SelectedCandidate>(),
-            usage: optional<Deferred<readonly UsageEntry[]>>(),
-          },
-        },
-      },
-    },
-    execute: async (facts, scope) => await scope.into.handler(facts),
-  }),
-  targets: { handler },
-}));
 
 const makeAudioPlugin = (): UpstreamPlugin => {
   const space = upstreamOperationFacts<'openaiAudioTranscriptions'>();
@@ -199,7 +135,7 @@ const setupAudioApp = async (fetcher: Fetcher) => {
   });
 
   const plugins = { custom: makeAudioPlugin() } as Readonly<Record<UpstreamKind, UpstreamPlugin>>;
-  const entry = wrapHttpHandlerAsEntry(createOpenAIAudioTranscriptionsHttpPipeline(plugins));
+  const entry = asEntry(createOpenAIAudioTranscriptionsHttpPipeline(plugins));
   const background: Promise<unknown>[] = [];
   const services = createGatewayServices({
     repo,
@@ -458,7 +394,7 @@ describe('transcription/openai-audio-transcriptions pipeline', () => {
       fetcher: async () => fetcher,
       unwrappedFetcher: async () => fetcher,
     });
-    const entry = wrapHttpHandlerAsEntry(createOpenAIAudioTranscriptionsHttpPipeline(plugins));
+    const entry = asEntry(createOpenAIAudioTranscriptionsHttpPipeline(plugins));
     const background: Promise<unknown>[] = [];
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {

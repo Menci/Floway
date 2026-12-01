@@ -5,24 +5,14 @@ import { DATA_PLANE_HTTP_ROUTES_BY_ID } from '../../../../src/data-plane/http/ro
 import {
   servePipelineHttp,
   type HttpPipelineEntry,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
 } from '../../../../src/data-plane/http/serve-pipeline-http.ts';
-import {
-  gatewayBaseFacts,
-  type GatewayAuth,
-  type SelectedCandidate,
-  type UsageEntry,
-} from '../../../../src/data-plane/pipelines/common/facts.ts';
-import { createGatewayServices, type GatewayServices } from '../../../../src/data-plane/pipelines/common/services.ts';
-import { stripAuthHeadersStage } from '../../../../src/data-plane/pipelines/common/stages/strip-auth-headers.ts';
+import { createGatewayServices } from '../../../../src/data-plane/pipelines/common/services.ts';
 import { createDecisionHttpPipeline } from '../../../../src/data-plane/pipelines/decision/decision/http.ts';
 import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import type { ApiKey, User } from '../../../../src/repo/types.ts';
 import { flagDefaultsForKind } from '../../../../src/upstreams/plugins.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { asEntry, optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { asEntry } from '@floway-dev/pipeline';
 import type { DecisionProtocol, DecisionTarget, ModelPricing } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import {
@@ -42,57 +32,6 @@ import {
 } from '@floway-dev/upstream';
 
 const SERVER_SECRET = '55'.repeat(32);
-
-const wrapHttpHandlerAsEntry = (
-  handler: Pipeline<
-    HttpPipelineEntryInput,
-    HttpPipelineEntryOutput,
-    GatewayServices,
-    keyof HttpPipelineEntryInput,
-    keyof HttpPipelineEntryOutput
-  >,
-): HttpPipelineEntry => asEntry(gatewayBaseFacts.compose('test-decision-http-entry', {
-  entry: {
-    'http.url': required<string>(),
-    'http.method': required<string>(),
-    'http.headers': required<HttpHeaders>(),
-    'http.body': required<Uint8Array | null>(),
-    'serve.startedAt': required<number>(),
-    auth: required<GatewayAuth>(),
-  },
-  exit: {
-    http: required<HttpResponseFact | null>(),
-    selectedCandidate: optional<SelectedCandidate>(),
-    usage: optional<Deferred<readonly UsageEntry[]>>(),
-  },
-  stages: [stripAuthHeadersStage],
-  ending: gatewayBaseFacts.defineStage({
-    name: 'test-decision-dispatch',
-    request: {
-      needs: {
-        'http.url': required<string>(),
-        'http.method': required<string>(),
-        'http.headers': required<HttpHeaders>(),
-        'http.body': required<Uint8Array | null>(),
-        'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
-      },
-    },
-    into: {
-      handler: {
-        response: {
-          needs: {
-            http: required<HttpResponseFact | null>(),
-            selectedCandidate: optional<SelectedCandidate>(),
-            usage: optional<Deferred<readonly UsageEntry[]>>(),
-          },
-        },
-      },
-    },
-    execute: async (facts, scope) => await scope.into.handler(facts),
-  }),
-  targets: { handler },
-}));
 
 const makeDecisionPlugin = (): UpstreamPlugin => {
   const space = upstreamOperationFacts<'decision'>();
@@ -206,8 +145,8 @@ const setupDecisionApp = async (
   const background: Promise<unknown>[] = [];
 
   const entries: Record<DecisionProtocol, HttpPipelineEntry> = {
-    'typesafe-systemone': wrapHttpHandlerAsEntry(createDecisionHttpPipeline('typesafe-systemone', plugins)),
-    'openai-decisions': wrapHttpHandlerAsEntry(createDecisionHttpPipeline('openai-decisions', plugins)),
+    'typesafe-systemone': asEntry(createDecisionHttpPipeline('typesafe-systemone', plugins)),
+    'openai-decisions': asEntry(createDecisionHttpPipeline('openai-decisions', plugins)),
   };
 
   const app = new Hono<{ Variables: AuthVars }>();

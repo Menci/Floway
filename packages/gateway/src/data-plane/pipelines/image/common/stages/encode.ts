@@ -30,6 +30,17 @@ export const createOpenAIImagesEncodeStage = <Op extends OpenAIImagesOperation>(
       const { outcome, ...rest } = back;
 
       if (outcome.kind === 'error') {
+        if (scope.signal.aborted) {
+          return {
+            ...rest,
+            http: {
+              status: 499,
+              headers: [],
+              body: new Uint8Array(),
+              startedAt: back.http?.startedAt ?? performance.now(),
+            },
+          };
+        }
         scope.services.dump?.error(
           outcome.error.source === 'upstream' ? 'upstream' : 'gateway',
           back.selectedCandidate?.upstream.id,

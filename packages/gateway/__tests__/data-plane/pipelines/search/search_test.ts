@@ -2,18 +2,7 @@ import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DATA_PLANE_HTTP_ROUTES_BY_ID } from '../../../../src/data-plane/http/routes-table.ts';
-import {
-  servePipelineHttp,
-  type HttpPipelineEntry,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
-} from '../../../../src/data-plane/http/serve-pipeline-http.ts';
-import {
-  gatewayBaseFacts,
-  type GatewayAuth,
-  type SelectedCandidate,
-  type UsageEntry,
-} from '../../../../src/data-plane/pipelines/common/facts.ts';
+import { servePipelineHttp } from '../../../../src/data-plane/http/serve-pipeline-http.ts';
 import type {
   ConfiguredWebSearchBackend,
   WebSearchBackend,
@@ -22,10 +11,7 @@ import type {
 import {
   createGatewayServices,
   createSubRequestServices,
-  type GatewayServices,
 } from '../../../../src/data-plane/pipelines/common/services.ts';
-import { stripAuthHeadersStage } from '../../../../src/data-plane/pipelines/common/stages/strip-auth-headers.ts';
-import { createOpenAIEmbeddingsHttpPipeline } from '../../../../src/data-plane/pipelines/embedding/openai-embeddings/http.ts';
 import { createAlphaSearchHttpPipeline } from '../../../../src/data-plane/pipelines/search/alpha-search/http.ts';
 import { createAlphaSearchOperationEntry } from '../../../../src/data-plane/pipelines/search/alpha-search/operation.ts';
 import { createJinaWebSearchBackend } from '../../../../src/data-plane/pipelines/search/local-web-search/lib/jina.ts';
@@ -41,15 +27,7 @@ import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import type { ApiKey, User } from '../../../../src/repo/types.ts';
 import { flagDefaultsForKind } from '../../../../src/upstreams/plugins.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import {
-  asEntry,
-  createHostScope,
-  optional,
-  required,
-  type Deferred,
-  type Pipeline,
-} from '@floway-dev/pipeline';
+import { asEntry, createHostScope } from '@floway-dev/pipeline';
 import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 import { withMockedFetch } from '@floway-dev/test-utils';
 import {
@@ -83,70 +61,6 @@ vi.mock('../../../../src/data-plane/pipelines/search/local-web-search/lib/backen
 });
 
 const SERVER_SECRET = '66'.repeat(32);
-
-const wrapSearchAndBillableHttpEntry = (
-  searchHandler: Pipeline<
-    HttpPipelineEntryInput,
-    HttpPipelineEntryOutput,
-    GatewayServices,
-    keyof HttpPipelineEntryInput,
-    keyof HttpPipelineEntryOutput
-  >,
-  billableHandler: Pipeline<
-    HttpPipelineEntryInput,
-    HttpPipelineEntryOutput,
-    GatewayServices,
-    keyof HttpPipelineEntryInput,
-    keyof HttpPipelineEntryOutput
-  >,
-): HttpPipelineEntry => asEntry(gatewayBaseFacts.compose('test-search-http-entry', {
-  entry: {
-    'http.url': required<string>(),
-    'http.method': required<string>(),
-    'http.headers': required<HttpHeaders>(),
-    'http.body': required<Uint8Array | null>(),
-    'serve.startedAt': required<number>(),
-    auth: required<GatewayAuth>(),
-  },
-  exit: {
-    http: required<HttpResponseFact | null>(),
-    selectedCandidate: optional<SelectedCandidate>(),
-    usage: optional<Deferred<readonly UsageEntry[]>>(),
-  },
-  stages: [stripAuthHeadersStage],
-  ending: gatewayBaseFacts.defineStage({
-    name: 'test-search-dispatch',
-    request: {
-      needs: {
-        'http.url': required<string>(),
-        'http.method': required<string>(),
-        'http.headers': required<HttpHeaders>(),
-        'http.body': required<Uint8Array | null>(),
-        'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
-      },
-    },
-    into: {
-      response: {
-        needs: {
-          http: required<HttpResponseFact | null>(),
-          selectedCandidate: optional<SelectedCandidate>(),
-          usage: optional<Deferred<readonly UsageEntry[]>>(),
-        },
-      },
-    },
-    execute: async (facts, scope) => {
-      const target = new URL(facts['http.url']).pathname === '/v1/alpha/search'
-        ? scope.into.alphaSearch!
-        : scope.into.openaiEmbeddings!;
-      return await target(facts);
-    },
-  }),
-  targets: {
-    alphaSearch: searchHandler,
-    openaiEmbeddings: billableHandler,
-  },
-}));
 
 const makeAlphaSearchPlugin = (): UpstreamPlugin => {
   const space = upstreamOperationFacts<'alphaSearch'>();
@@ -249,10 +163,7 @@ const setupSearchEnv = async (options: {
     unwrappedFetcher: async () => fetcher,
   });
   const background: Promise<unknown>[] = [];
-  const entry = wrapSearchAndBillableHttpEntry(
-    createAlphaSearchHttpPipeline(plugins),
-    createOpenAIEmbeddingsHttpPipeline(plugins),
-  );
+  const entry = asEntry(createAlphaSearchHttpPipeline(plugins));
 
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {

@@ -23,6 +23,7 @@ export const createAlphaSearchHttpPipeline = (
     'http.method': required<string>(),
     'http.headers': required<HttpHeaders>(),
     'http.body': required<Uint8Array | null>(),
+    'serve.startedAt': required<number>(),
     auth: required<GatewayAuth>(),
   },
   exit: {

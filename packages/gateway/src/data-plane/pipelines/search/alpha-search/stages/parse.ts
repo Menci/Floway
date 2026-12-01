@@ -20,11 +20,12 @@ export const alphaSearchParseStage = gatewayOperationFacts<'alphaSearch'>().defi
         'http.url': required<string>(),
         'http.method': required<string>(),
         'http.body': required<Uint8Array | null>(),
+        'serve.startedAt': required<number>(),
       },
       provides: {
         payload: required<JsonObject>(),
       },
-      consumes: ['http.url', 'http.method', 'http.body'],
+      consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
     },
   },
   return: {
@@ -50,6 +51,7 @@ export const alphaSearchParseStage = gatewayOperationFacts<'alphaSearch'>().defi
       'http.url': _url,
       'http.method': _method,
       'http.body': _body,
+      'serve.startedAt': _startedAt,
       ...rest
     } = facts;
     return await scope.next({

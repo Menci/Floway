@@ -2,24 +2,11 @@ import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DATA_PLANE_HTTP_ROUTES_BY_ID } from '../../../../src/data-plane/http/routes-table.ts';
-import {
-  servePipelineHttp,
-  type HttpPipelineEntry,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
-} from '../../../../src/data-plane/http/serve-pipeline-http.ts';
-import {
-  gatewayBaseFacts,
-  type GatewayAuth,
-  type SelectedCandidate,
-  type UsageEntry,
-} from '../../../../src/data-plane/pipelines/common/facts.ts';
+import { servePipelineHttp } from '../../../../src/data-plane/http/serve-pipeline-http.ts';
 import {
   createGatewayServices,
   createSubRequestServices,
-  type GatewayServices,
 } from '../../../../src/data-plane/pipelines/common/services.ts';
-import { stripAuthHeadersStage } from '../../../../src/data-plane/pipelines/common/stages/strip-auth-headers.ts';
 import { createOpenAIImagesEditsHttpPipeline } from '../../../../src/data-plane/pipelines/image/openai-images-edits/http.ts';
 import { createOpenAIImagesEditsOperationEntry } from '../../../../src/data-plane/pipelines/image/openai-images-edits/operation.ts';
 import { createOpenAIImagesGenerationsHttpPipeline } from '../../../../src/data-plane/pipelines/image/openai-images-generations/http.ts';
@@ -32,15 +19,8 @@ import { tokenCountsFromUsage } from '../../../../src/repo/usage-metrics.ts';
 import { flagDefaultsForKind } from '../../../../src/upstreams/plugins.ts';
 import { installDumpStubs } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import type { HttpHeaders, HttpResponseFact, HttpStreamError } from '@floway-dev/http';
-import {
-  asEntry,
-  createHostScope,
-  optional,
-  required,
-  type Deferred,
-  type Pipeline,
-} from '@floway-dev/pipeline';
+import type { HttpStreamError } from '@floway-dev/http';
+import { asEntry, createHostScope } from '@floway-dev/pipeline';
 import type { ProtocolStreamError } from '@floway-dev/protocols/common';
 import type { OpenAIImagesEditsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import {
@@ -60,57 +40,6 @@ import {
 } from '@floway-dev/upstream';
 
 const SERVER_SECRET = '22'.repeat(32);
-
-const wrapHttpHandlerAsEntry = (
-  handler: Pipeline<
-    HttpPipelineEntryInput,
-    HttpPipelineEntryOutput,
-    GatewayServices,
-    keyof HttpPipelineEntryInput,
-    keyof HttpPipelineEntryOutput
-  >,
-): HttpPipelineEntry => asEntry(gatewayBaseFacts.compose('test-images-http-entry', {
-  entry: {
-    'http.url': required<string>(),
-    'http.method': required<string>(),
-    'http.headers': required<HttpHeaders>(),
-    'http.body': required<Uint8Array | null>(),
-    'serve.startedAt': required<number>(),
-    auth: required<GatewayAuth>(),
-  },
-  exit: {
-    http: required<HttpResponseFact | null>(),
-    selectedCandidate: optional<SelectedCandidate>(),
-    usage: optional<Deferred<readonly UsageEntry[]>>(),
-  },
-  stages: [stripAuthHeadersStage],
-  ending: gatewayBaseFacts.defineStage({
-    name: 'test-images-dispatch',
-    request: {
-      needs: {
-        'http.url': required<string>(),
-        'http.method': required<string>(),
-        'http.headers': required<HttpHeaders>(),
-        'http.body': required<Uint8Array | null>(),
-        'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
-      },
-    },
-    into: {
-      handler: {
-        response: {
-          needs: {
-            http: required<HttpResponseFact | null>(),
-            selectedCandidate: optional<SelectedCandidate>(),
-            usage: optional<Deferred<readonly UsageEntry[]>>(),
-          },
-        },
-      },
-    },
-    execute: async (facts, scope) => await scope.into.handler(facts),
-  }),
-  targets: { handler },
-}));
 
 const makeUpstreamRecord = (id: string, baseUrl: string): UpstreamRecord => ({
   id,
@@ -238,8 +167,8 @@ const setupImagesEnv = async (
     unwrappedFetcher: async () => fetcher,
   });
   const background: Promise<unknown>[] = [];
-  const genEntry = wrapHttpHandlerAsEntry(createOpenAIImagesGenerationsHttpPipeline(plugins));
-  const editEntry = wrapHttpHandlerAsEntry(createOpenAIImagesEditsHttpPipeline(plugins));
+  const genEntry = asEntry(createOpenAIImagesGenerationsHttpPipeline(plugins));
+  const editEntry = asEntry(createOpenAIImagesEditsHttpPipeline(plugins));
 
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -605,7 +534,7 @@ describe('image/openai-images-generations & image/openai-images-edits pipelines'
     };
 
     const plugins = { custom: stubPlugin } as Readonly<Record<UpstreamKind, UpstreamPlugin>>;
-    const entry = wrapHttpHandlerAsEntry(createOpenAIImagesGenerationsHttpPipeline(plugins));
+    const entry = asEntry(createOpenAIImagesGenerationsHttpPipeline(plugins));
     const background: Promise<unknown>[] = [];
     const services = createGatewayServices({
       repo,
@@ -687,7 +616,7 @@ describe('image/openai-images-generations & image/openai-images-edits pipelines'
       fetcher: async () => fetcher,
       unwrappedFetcher: async () => fetcher,
     });
-    const entry = wrapHttpHandlerAsEntry(createOpenAIImagesGenerationsHttpPipeline(plugins));
+    const entry = asEntry(createOpenAIImagesGenerationsHttpPipeline(plugins));
     const background: Promise<unknown>[] = [];
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {

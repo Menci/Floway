@@ -1,28 +1,22 @@
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { DATA_PLANE_HTTP_ROUTES_BY_ID } from '../../../../src/data-plane/http/routes-table.ts';
 import {
   servePipelineHttp,
   type HttpPipelineEntry,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
 } from '../../../../src/data-plane/http/serve-pipeline-http.ts';
-import {
-  gatewayBaseFacts,
-  type GatewayAuth,
-  type SelectedCandidate,
-  type UsageEntry,
-} from '../../../../src/data-plane/pipelines/common/facts.ts';
-import { createGatewayServices, type GatewayServices } from '../../../../src/data-plane/pipelines/common/services.ts';
-import { stripAuthHeadersStage } from '../../../../src/data-plane/pipelines/common/stages/strip-auth-headers.ts';
+import { encodeUtf8 } from '../../../../src/data-plane/pipelines/common/lib/body-reader.ts';
+import { createGatewayServices } from '../../../../src/data-plane/pipelines/common/services.ts';
 import { createRerankHttpPipeline } from '../../../../src/data-plane/pipelines/rerank/rerank/http.ts';
+import { openDumpAccumulator } from '../../../../src/dump/accumulator.ts';
+import { initDumpBroker, initDumpStore } from '../../../../src/dump/registry.ts';
 import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import type { ApiKey, User } from '../../../../src/repo/types.ts';
 import { flagDefaultsForKind } from '../../../../src/upstreams/plugins.ts';
+import { installDumpStubs } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { asEntry, optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { asEntry, createHostScope } from '@floway-dev/pipeline';
 import type { ModelPricing, RerankSourceProtocol, RerankTarget } from '@floway-dev/protocols/common';
 import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protocols/rerank';
 import {
@@ -42,57 +36,6 @@ import {
 } from '@floway-dev/upstream';
 
 const SERVER_SECRET = '44'.repeat(32);
-
-const wrapHttpHandlerAsEntry = (
-  handler: Pipeline<
-    HttpPipelineEntryInput,
-    HttpPipelineEntryOutput,
-    GatewayServices,
-    keyof HttpPipelineEntryInput,
-    keyof HttpPipelineEntryOutput
-  >,
-): HttpPipelineEntry => asEntry(gatewayBaseFacts.compose('test-rerank-http-entry', {
-  entry: {
-    'http.url': required<string>(),
-    'http.method': required<string>(),
-    'http.headers': required<HttpHeaders>(),
-    'http.body': required<Uint8Array | null>(),
-    'serve.startedAt': required<number>(),
-    auth: required<GatewayAuth>(),
-  },
-  exit: {
-    http: required<HttpResponseFact | null>(),
-    selectedCandidate: optional<SelectedCandidate>(),
-    usage: optional<Deferred<readonly UsageEntry[]>>(),
-  },
-  stages: [stripAuthHeadersStage],
-  ending: gatewayBaseFacts.defineStage({
-    name: 'test-rerank-dispatch',
-    request: {
-      needs: {
-        'http.url': required<string>(),
-        'http.method': required<string>(),
-        'http.headers': required<HttpHeaders>(),
-        'http.body': required<Uint8Array | null>(),
-        'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
-      },
-    },
-    into: {
-      handler: {
-        response: {
-          needs: {
-            http: required<HttpResponseFact | null>(),
-            selectedCandidate: optional<SelectedCandidate>(),
-            usage: optional<Deferred<readonly UsageEntry[]>>(),
-          },
-        },
-      },
-    },
-    execute: async (facts, scope) => await scope.into.handler(facts),
-  }),
-  targets: { handler },
-}));
 
 const makeRerankPlugin = (): UpstreamPlugin => {
   const space = upstreamOperationFacts<'rerank'>();
@@ -206,10 +149,10 @@ const setupRerankApp = async (
   const background: Promise<unknown>[] = [];
 
   const entries: Record<RerankSourceProtocol, HttpPipelineEntry> = {
-    'cohere-v1': wrapHttpHandlerAsEntry(createRerankHttpPipeline('cohere-v1', plugins)),
-    'cohere-v2': wrapHttpHandlerAsEntry(createRerankHttpPipeline('cohere-v2', plugins)),
-    'jina-v1': wrapHttpHandlerAsEntry(createRerankHttpPipeline('jina-v1', plugins)),
-    'voyage-v1': wrapHttpHandlerAsEntry(createRerankHttpPipeline('voyage-v1', plugins)),
+    'cohere-v1': asEntry(createRerankHttpPipeline('cohere-v1', plugins)),
+    'cohere-v2': asEntry(createRerankHttpPipeline('cohere-v2', plugins)),
+    'jina-v1': asEntry(createRerankHttpPipeline('jina-v1', plugins)),
+    'voyage-v1': asEntry(createRerankHttpPipeline('voyage-v1', plugins)),
   };
 
   const app = new Hono<{ Variables: AuthVars }>();
@@ -449,5 +392,69 @@ describe('rerank/rerank static dialect pipelines', () => {
     await env.flush();
     expect((await env.repo.performance.listAll())[0]).toMatchObject({ operation: 'rerank', errorsNoOutput: 1, neutral: 0 });
     expect(await env.repo.usage.listAll()).toHaveLength(0);
+  });
+
+  it('returns 499 with dump.meta.error === null when aborted during an upstream error outcome', async () => {
+    const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+    const controller = new AbortController();
+    const fetcher: Fetcher = async () => {
+      controller.abort('client-disconnected');
+      return Response.json(
+        { error: { message: 'upstream failed after abort', type: 'server_error' } },
+        { status: 500 },
+      );
+    };
+
+    const { repo } = await setupRerankApp(fetcher, [{
+      id: 'up-rerank-abort',
+      baseUrl: 'https://rerank-abort.test',
+      target: { protocol: 'cohere-v2' },
+    }]);
+    const user: User = (await repo.users.getById(1))!;
+    const apiKey: ApiKey = { ...(await repo.apiKeys.getById('key_rerank'))!, dumpRetentionSeconds: 3600 };
+    const dump = openDumpAccumulator({
+      apiKey,
+      method: 'POST',
+      path: '/v1/rerank',
+      headers: [],
+      requestBody: new Uint8Array(0),
+      repo,
+    })!;
+    const errorSpy = vi.spyOn(dump, 'error');
+    const plugins = { custom: makeRerankPlugin() } as Readonly<Record<UpstreamKind, UpstreamPlugin>>;
+    const services = createGatewayServices({
+      repo,
+      runtimeLocation: 'TEST',
+      plugins,
+      serverSecret: SERVER_SECRET,
+      dump,
+      fetcher: async () => fetcher,
+      unwrappedFetcher: async () => fetcher,
+    });
+    const waitUntilWork: Promise<unknown>[] = [];
+    const host = createHostScope({ signal: controller.signal, waitUntil: p => { waitUntilWork.push(p); } });
+    const entry = asEntry(createRerankHttpPipeline('cohere-v1', plugins));
+    const call = host.run(entry, {
+      'http.url': 'https://gateway.test/v1/rerank',
+      'http.method': 'POST',
+      'http.headers': [['content-type', 'application/json']],
+      'http.body': encodeUtf8(JSON.stringify({ model: 'public-reranker', query: 'q', documents: ['a'] })),
+      'serve.startedAt': performance.now(),
+      auth: { apiKey, user },
+    }, { services });
+    const answer = await call;
+    host.discard(call);
+    host.close();
+    await Promise.all(waitUntilWork);
+
+    expect(answer.http?.status).toBe(499);
+    expect(answer.http?.headers).toEqual([]);
+    expect(answer.http?.body).toEqual(new Uint8Array());
+    expect(errorSpy).not.toHaveBeenCalled();
+
+    const beforeWrite = stubs.stored.length;
+    await dump.write({ status: 499, headers: [] });
+    expect(stubs.stored[beforeWrite]?.record.meta.error).toBeNull();
+    expect(await repo.performance.listAll()).toHaveLength(0);
   });
 });

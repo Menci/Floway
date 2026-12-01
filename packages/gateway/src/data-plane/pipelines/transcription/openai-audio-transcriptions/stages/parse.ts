@@ -26,12 +26,13 @@ export const openaiAudioTranscriptionsParseStage = gatewayOperationFacts<'openai
         'http.method': required<string>(),
         'http.headers': required<HttpHeaders>(),
         'http.body': required<Uint8Array | null>(),
+        'serve.startedAt': required<number>(),
       },
       provides: {
         requestedModel: required<string>(),
         payload: required<OpenAIAudioTranscriptionsPayload>(),
       },
-      consumes: ['http.url', 'http.method', 'http.body'],
+      consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
     },
   },
   return: {
@@ -94,6 +95,7 @@ export const openaiAudioTranscriptionsParseStage = gatewayOperationFacts<'openai
       'http.url': _url,
       'http.method': _method,
       'http.body': _body,
+      'serve.startedAt': _startedAt,
       ...rest
     } = facts;
     return await scope.next({
