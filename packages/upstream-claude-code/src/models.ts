@@ -61,8 +61,10 @@ export const fetchClaudeCodeModelsList = async (
   accessToken: string,
   fetcher: Fetcher,
 ): Promise<ClaudeCodeApiModel[]> => {
+  const baseBeta = CLAUDE_CODE_HEADERS_SONNET_OPUS['anthropic-beta'];
   const headers: Record<string, string> = {
     ...CLAUDE_CODE_HEADERS_SONNET_OPUS,
+    'anthropic-beta': baseBeta ? `${baseBeta},oauth-2025-04-20` : 'oauth-2025-04-20',
     authorization: `Bearer ${accessToken}`,
   };
   const response = await fetcher(ANTHROPIC_MODELS_ENDPOINT, { method: 'GET', headers });

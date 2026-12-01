@@ -1,4 +1,4 @@
-import { isClaudeCodeShapedRequest } from './detection.ts';
+import { isClaudeCodeShapedRequest, parseMetadataUserID } from './detection.ts';
 import { buildClaudeCodeReshapedHeaders } from './headers.ts';
 import { claudeCodeAnthropicMessagesBoundary, type AnthropicMessagesBoundaryCtx } from './interceptors/index.ts';
 import { headersForAnthropicMessagesCall } from '../../anthropic-messages.ts';
@@ -78,7 +78,6 @@ export const headersForClaudeCodeCountTokensCall = (
   return buildClaudeCodeReshapedHeaders(options.rawModelId ?? options.model.upstreamModelId, {
     anthropicBeta: options.anthropicBeta,
     stripBillingAttribution: options.model.enabledFlags.has('strip-billing-attribution'),
-    stripHelperMethod: true,
   });
 };
 
@@ -104,14 +103,16 @@ export const runWithClaudeCodeAnthropicMessagesProfile = async <TResult>(
     body: ctx.payload,
   });
 
-  const headers = looksShaped
-    ? passthroughHeaders
-    : buildClaudeCodeReshapedHeaders(options.rawModelId ?? options.model.upstreamModelId, {
-        anthropicBeta: options.anthropicBeta,
-        stripBillingAttribution: options.model.enabledFlags.has('strip-billing-attribution'),
-      });
-
   const invoke = async (): Promise<TResult> => {
+    const rawUserId = ctx.payload.metadata?.user_id;
+    const sessionId = typeof rawUserId === 'string' ? parseMetadataUserID(rawUserId)?.sessionId : undefined;
+    const headers = looksShaped
+      ? passthroughHeaders
+      : buildClaudeCodeReshapedHeaders(options.rawModelId ?? options.model.upstreamModelId, {
+          anthropicBeta: options.anthropicBeta,
+          stripBillingAttribution: options.model.enabledFlags.has('strip-billing-attribution'),
+          sessionId,
+        });
     const { model: _ignored, ...wireBody } = ctx.payload;
     return await terminal({ body: wireBody, headers, shaped: looksShaped });
   };

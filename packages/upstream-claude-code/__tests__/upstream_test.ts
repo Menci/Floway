@@ -108,7 +108,9 @@ describe('createClaudeCodeUpstream — callAnthropicMessages routes through chai
     const init = fetchSpy.mock.calls[0]![1] as RequestInit;
     const wireHeaders = new Headers(init.headers);
     expect(wireHeaders.get('user-agent')).toMatch(/^claude-cli\//);
-    expect(wireHeaders.get('anthropic-beta')).toBeTruthy();
+    expect(wireHeaders.get('x-stainless-runtime-version')).toBe('v26.12.1');
+    expect(wireHeaders.get('x-stainless-helper-method')).toBeNull();
+    expect(wireHeaders.get('anthropic-beta')?.split(',')).toContain('oauth-2025-04-20');
 
     const body = await readJsonRequest(init) as WireAnthropicMessagesPayload;
     expect(Array.isArray(body.system)).toBe(true);
@@ -118,6 +120,8 @@ describe('createClaudeCodeUpstream — callAnthropicMessages routes through chai
     expect(body.system[2].cache_control).toEqual({ type: 'ephemeral', ttl: '5m' });
     expect(typeof body.metadata.user_id).toBe('string');
     expect(body.metadata.user_id.startsWith('{')).toBe(true);
+    const parsedUserId = JSON.parse(body.metadata.user_id) as { session_id: string };
+    expect(wireHeaders.get('x-claude-code-session-id')).toBe(parsedUserId.session_id);
   });
 
   test('shaped request preserves caller-supplied system + headers (chain skipped)', async () => {
