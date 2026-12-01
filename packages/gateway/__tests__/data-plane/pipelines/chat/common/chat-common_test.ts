@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ModelCandidate } from '../../../../../src/data-plane/models/resolution.ts';
+import { chatOperationFacts } from '../../../../../src/data-plane/pipelines/chat/common/facts.ts';
 import {
   AffinityCodec,
   affinityIdentityForCandidate,
@@ -27,13 +28,15 @@ import { createStreamCompletenessStage } from '../../../../../src/data-plane/pip
 import { createPairwiseTranslateStage } from '../../../../../src/data-plane/pipelines/chat/common/stages/translate.ts';
 import {
   gatewayOperationFacts,
+  type ChatTargetApi,
+  type GatewayAuth,
   type SelectedCandidate,
   type UsageEntry,
 } from '../../../../../src/data-plane/pipelines/common/facts.ts';
 import { telemetryModelIdentity } from '../../../../../src/data-plane/pipelines/common/lib/usage.ts';
 import { createGatewayServices } from '../../../../../src/data-plane/pipelines/common/services.ts';
 import { InMemoryRepo } from '../../../../repo/memory.ts';
-import type { HttpResponseFact, HttpStreamError } from '@floway-dev/http';
+import type { HttpHeaders, HttpResponseFact, HttpStreamError } from '@floway-dev/http';
 import { asEntry, createHostScope, optional, required, type Deferred } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { ProtocolStreamError } from '@floway-dev/protocols/common';
@@ -95,17 +98,19 @@ const makeServices = (repo: InMemoryRepo) => createGatewayServices({
 describe('createPairwiseTranslateStage', () => {
   it('translates direct protocol events across fact spaces, preserves open-set usage, handles upstream Err without sentinel throws, and rewrites upstream errors', async () => {
     const repo = new InMemoryRepo();
-    const targetSpace = gatewayOperationFacts<'anthropicMessages'>();
-    const sourceSpace = gatewayOperationFacts<'openaiChatCompletions'>();
+    const targetSpace = chatOperationFacts<'anthropicMessages'>();
+    const sourceSpace = chatOperationFacts<'openaiChatCompletions'>();
 
     type TargetMode = 'stream-ok' | 'stream-err' | 'upstream-error' | 'upstream-string-error';
     let targetMode: TargetMode = 'stream-ok';
     let stringErrorReply = false;
+    let seenTargetApi: ChatTargetApi | undefined;
 
     const targetPipeline = targetSpace.compose('target-anthropic', {
       entry: {
         candidate: required<ModelCandidate>(),
         payload: required<UpstreamPayload<'anthropicMessages'>>(),
+        targetApi: required<ChatTargetApi>(),
       },
       exit: {
         http: required<HttpResponseFact | null>(),
@@ -119,6 +124,7 @@ describe('createPairwiseTranslateStage', () => {
           needs: {
             candidate: required<ModelCandidate>(),
             payload: required<UpstreamPayload<'anthropicMessages'>>(),
+            targetApi: required<ChatTargetApi>(),
           },
         },
         return: {
@@ -129,6 +135,7 @@ describe('createPairwiseTranslateStage', () => {
           },
         },
         execute: async (facts, scope) => {
+          seenTargetApi = facts.targetApi;
           const usage = scope.createDeferred<readonly UsageEntry[]>(async () => [{
             modelIdentity: telemetryModelIdentity(facts.candidate),
             billableUsage: { input: 12, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 7 },
@@ -218,6 +225,9 @@ describe('createPairwiseTranslateStage', () => {
 
     const entry = asEntry(sourceSpace.compose('translate-entry', {
       entry: {
+        'http.headers': required<HttpHeaders>(),
+        auth: required<GatewayAuth>(),
+        requestedModel: required<string>(),
         candidate: required<ModelCandidate>(),
         payload: required<UpstreamPayload<'openaiChatCompletions'>>(),
       },
@@ -235,14 +245,38 @@ describe('createPairwiseTranslateStage', () => {
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const services = makeServices(repo);
     const candidate = makeCandidate('up-anth');
+    const user = (await repo.users.getById(1))!;
+    const auth: GatewayAuth = {
+      user,
+      apiKey: {
+        id: 'k1',
+        userId: user.id,
+        name: 'test',
+        key: 'sk-test-key',
+        serverSecret: SERVER_SECRET,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        upstreamIds: null,
+        randomizeUpstreams: false,
+        deletedAt: null,
+        dumpRetentionSeconds: null,
+        openaiResponsesRetentionSeconds: 0,
+      },
+    };
+    const baseEntry = {
+      'http.headers': [] as HttpHeaders,
+      auth,
+      requestedModel: 'claude-3-7-sonnet',
+      candidate,
+    };
 
     // 1. Streaming success: events translated directly, targetApi stamped, usage preserved.
     targetMode = 'stream-ok';
     const call1 = host.run(entry, {
-      candidate,
+      ...baseEntry,
       payload: { model: 'claude-3-7-sonnet', messages: [{ role: 'user', content: 'hi' }] },
     }, { services });
     const ans1 = await call1;
+    expect(seenTargetApi).toBe('anthropicMessages');
     expect(ans1.selectedCandidate?.targetApi).toBe('anthropicMessages');
     expect(ans1.outcome.kind).toBe('stream');
     if (ans1.outcome.kind === 'stream') {
@@ -260,7 +294,7 @@ describe('createPairwiseTranslateStage', () => {
     // 2. Upstream Err terminates cleanly with upstream Err (suppressing translator EOF throw).
     targetMode = 'stream-err';
     const call2 = host.run(entry, {
-      candidate,
+      ...baseEntry,
       payload: { model: 'claude-3-7-sonnet', messages: [{ role: 'user', content: 'hi' }] },
     }, { services });
     const ans2 = await call2;
@@ -278,7 +312,7 @@ describe('createPairwiseTranslateStage', () => {
     targetMode = 'upstream-error';
     stringErrorReply = false;
     const call3 = host.run(entry, {
-      candidate,
+      ...baseEntry,
       payload: { model: 'claude-3-7-sonnet', messages: [{ role: 'user', content: 'hi' }] },
     }, { services });
     const ans3 = await call3;
@@ -291,7 +325,7 @@ describe('createPairwiseTranslateStage', () => {
     targetMode = 'upstream-string-error';
     stringErrorReply = true;
     const call3b = host.run(entry, {
-      candidate,
+      ...baseEntry,
       payload: { model: 'claude-3-7-sonnet', messages: [{ role: 'user', content: 'hi' }] },
     }, { services });
     const ans3b = await call3b;
@@ -304,7 +338,7 @@ describe('createPairwiseTranslateStage', () => {
 
     // 4. TranslateInputError short-circuits locally without dialing target.
     const call4 = host.run(entry, {
-      candidate,
+      ...baseEntry,
       payload: { model: 'claude-3-7-sonnet', messages: [] },
     }, { services });
     const ans4 = await call4;

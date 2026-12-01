@@ -1,14 +1,16 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
-import {
-  gatewayOperationFacts,
-  type ChatTargetApi,
-  type SelectedCandidate,
+import type {
+  ChatTargetApi,
+  GatewayAuth,
+  SelectedCandidate,
 } from '../../../common/facts.ts';
 import { encodeUtf8 } from '../../../common/lib/body-reader.ts';
 import type { GatewayServices } from '../../../common/services.ts';
+import { chatOperationFacts } from '../facts.ts';
 import {
   headersFromWeb,
   headersToWeb,
+  type HttpHeaders,
   type HttpResponseFact,
   type HttpStreamError,
 } from '@floway-dev/http';
@@ -137,20 +139,24 @@ export const createPairwiseTranslateStage = <
   TargetOp extends UpstreamOperation,
 >(
   options: PairwiseTranslateStageOptions<SourceOp, TargetOp>,
-) => gatewayOperationFacts<SourceOp>().defineStage({
+) => chatOperationFacts<SourceOp>().defineStage({
   name: options.name ?? `translate:${options.sourceOp}->${options.targetOp}`,
   request: {
     needs: {
+      'http.headers': required<HttpHeaders>(),
+      auth: required<GatewayAuth>(),
+      requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<SourceOp>>(),
     },
   },
   into: {
     target: {
-      target: gatewayOperationFacts<TargetOp>(),
+      target: chatOperationFacts<TargetOp>(),
       request: {
         provides: {
           payload: required<UpstreamPayload<TargetOp>>(),
+          targetApi: required<ChatTargetApi>(),
         },
       },
       response: {
@@ -185,6 +191,7 @@ export const createPairwiseTranslateStage = <
     const back = await scope.into.target({
       ...facts,
       payload: trip.target,
+      targetApi: options.targetApi,
     });
 
     const selectedCandidate: SelectedCandidate = {
