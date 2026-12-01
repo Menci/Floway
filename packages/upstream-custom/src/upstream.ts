@@ -11,7 +11,12 @@ import { parseOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-c
 import { parseOpenAIResponsesStream, type OpenAIResponsesCompactionResultEx, toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protocols/rerank';
 import { headersForAnthropicMessagesCall, jsonRequestBody, serializeModelFieldOpenAIAudioTranscriptionRequest, serializeOpenAIImagesEditsRequest, publicModelId, resolveEffectiveFlags, streamingUpstreamCall, type FetchInit, type FlagId, type FlagOverrides, type HttpHeaderLines, type InboundHeaderMatcher, type UpstreamInstance, type Upstream, type UpstreamCallResult, type UpstreamModel, type UpstreamStreamParser, type UpstreamCallOptions, type UpstreamFetchOptions, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
-import { CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST, CLIENT_PROFILE_DEFAULT_FLAGS, isClaudeCodeShapedRequest, pickClaudeCodeHeaders, runWithClaudeCodeAnthropicMessagesProfile } from '@floway-dev/upstream/client-profiles';
+import {
+  CLIENT_PROFILE_DEFAULT_FLAGS,
+  CLIENT_PROFILE_INBOUND_HEADER_ALLOWLIST,
+  headersForClaudeCodeCountTokensCall,
+  runWithClaudeCodeAnthropicMessagesProfile,
+} from '@floway-dev/upstream/client-profiles';
 
 const rawModelIdOf = (model: UpstreamModel): string => model.upstreamData as string;
 
@@ -133,38 +138,6 @@ export const projectCustomModels = (
   return [...effectiveManualModels, ...finalizeCustomModels(filtered, configuredEndpoints, upstreamFlags)];
 };
 
-const CLAUDE_CODE_BILLING_BETA = 'claude-code-20250219';
-
-const claudeCodeReshapedHeaders = (
-  rawModelId: string,
-  model: UpstreamModel,
-  anthropicBeta: readonly string[],
-  opts: { readonly stripHelperMethod?: boolean } = {},
-): HttpHeaderLines => {
-  const stripBilling = model.enabledFlags.has('strip-billing-attribution');
-  const lines: [string, string][] = [];
-  for (const [name, value] of Object.entries(pickClaudeCodeHeaders(rawModelId))) {
-    const lower = name.toLowerCase();
-    if (opts.stripHelperMethod && lower === 'x-stainless-helper-method') continue;
-    if (lower === 'anthropic-beta') {
-      const seen = new Set<string>();
-      const merged: string[] = [];
-      for (const token of [...value.split(','), ...anthropicBeta]) {
-        const trimmed = token.trim();
-        if (trimmed.length === 0) continue;
-        if (stripBilling && trimmed === CLAUDE_CODE_BILLING_BETA) continue;
-        if (seen.has(trimmed)) continue;
-        seen.add(trimmed);
-        merged.push(trimmed);
-      }
-      if (merged.length > 0) lines.push([name, merged.join(',')]);
-      continue;
-    }
-    lines.push([name, value]);
-  }
-  return lines;
-};
-
 export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
   const { config } = assertCustomUpstreamRecord(record);
 
@@ -282,34 +255,27 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
           {
             upstreamId: record.id,
             model,
+            rawModelId: rawModelIdOf(model),
             body,
             headers: opts.headers,
             anthropicBeta: opts.anthropicBeta,
           },
-          ({ body: wireBody, shaped }) => {
-            const rawModelId = rawModelIdOf(model);
-            const baseHeaders = shaped
-              ? headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta)
-              : claudeCodeReshapedHeaders(rawModelId, model, opts.anthropicBeta);
-            const headers = applyIngressHeaderRules(baseHeaders, opts.headers);
-            return callStreaming(customFetchAnthropicMessages, model, wireBody, signal, headers, parseAnthropicMessagesStream, opts);
-          },
+          ({ body: wireBody, headers: profileHeaders }) =>
+            callStreaming(customFetchAnthropicMessages, model, wireBody, signal, applyIngressHeaderRules(profileHeaders, opts.headers), parseAnthropicMessagesStream, opts),
         );
       }
       return callStreaming(customFetchAnthropicMessages, model, body, signal, headersForAnthropicMessagesCall(headersForCall(opts.headers), opts.anthropicBeta), parseAnthropicMessagesStream, opts);
     },
     callAnthropicMessagesCountTokens: (model, body, signal, opts) => {
       if (config.clientProfile === 'claude-code') {
-        const rawModelId = rawModelIdOf(model);
-        const shaped = isClaudeCodeShapedRequest({
-          headers: new Headers(headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta).map(([name, value]) => [name, value])),
-          body: { ...body, model: model.id },
+        const profileHeaders = headersForClaudeCodeCountTokensCall({
+          model,
+          rawModelId: rawModelIdOf(model),
+          body,
+          headers: opts.headers,
+          anthropicBeta: opts.anthropicBeta,
         });
-        const baseHeaders = shaped
-          ? headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta)
-          : claudeCodeReshapedHeaders(rawModelId, model, opts.anthropicBeta, { stripHelperMethod: true });
-        const headers = applyIngressHeaderRules(baseHeaders, opts.headers);
-        return call(customFetchAnthropicMessagesCountTokens, model, body, signal, headers, opts);
+        return call(customFetchAnthropicMessagesCountTokens, model, body, signal, applyIngressHeaderRules(profileHeaders, opts.headers), opts);
       }
       return call(customFetchAnthropicMessagesCountTokens, model, body, signal, headersForAnthropicMessagesCall(headersForCall(opts.headers), opts.anthropicBeta), opts);
     },
@@ -380,8 +346,8 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
   };
 
   const passthroughKeys = config.ingressHeadersRules.flatMap(rule => rule.value === null ? [rule.key] : []);
-  const inboundHeaderAllowlist: readonly InboundHeaderMatcher[] = config.clientProfile === 'claude-code'
-    ? [...CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST, ...passthroughKeys]
+  const inboundHeaderAllowlist: readonly InboundHeaderMatcher[] = config.clientProfile
+    ? [...CLIENT_PROFILE_INBOUND_HEADER_ALLOWLIST[config.clientProfile], ...passthroughKeys]
     : passthroughKeys;
 
   return {

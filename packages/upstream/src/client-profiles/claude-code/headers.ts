@@ -1,4 +1,8 @@
+import type { HttpHeaderLines } from '../../options.ts';
 import type { InboundHeaderMatcher } from '../../upstream.ts';
+
+// https://github.com/decolua/9router/issues/4739
+export const CLAUDE_CODE_BILLING_BETA = 'claude-code-20250219';
 
 // Inbound headers admitted for genuine Claude Code passthrough.
 // https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go#L421-L444
@@ -127,3 +131,42 @@ export const CLAUDE_CODE_HEADERS_HAIKU: Record<string, string> = {
 
 export const pickClaudeCodeHeaders = (modelId: string): Record<string, string> =>
   modelId.includes('haiku') ? CLAUDE_CODE_HEADERS_HAIKU : CLAUDE_CODE_HEADERS_SONNET_OPUS;
+
+export interface ClaudeCodeReshapedHeadersOptions {
+  readonly anthropicBeta?: readonly string[];
+  readonly stripBillingAttribution?: boolean;
+  readonly stripHelperMethod?: boolean;
+}
+
+// Builds the wire header list for a reshaped Claude Code request: starts from
+// the pinned CC mimicry headers, merges any extra caller-requested
+// `anthropic-beta` opt-ins without duplicates, omits `claude-code-20250219`
+// when `stripBillingAttribution` is active, and optionally drops
+// `X-Stainless-Helper-Method` for non-streaming calls such as `count_tokens`.
+export const buildClaudeCodeReshapedHeaders = (
+  modelId: string,
+  options: ClaudeCodeReshapedHeadersOptions = {},
+): HttpHeaderLines => {
+  const { anthropicBeta = [], stripBillingAttribution = false, stripHelperMethod = false } = options;
+  const lines: [string, string][] = [];
+  for (const [name, value] of Object.entries(pickClaudeCodeHeaders(modelId))) {
+    const lower = name.toLowerCase();
+    if (stripHelperMethod && lower === 'x-stainless-helper-method') continue;
+    if (lower === 'anthropic-beta') {
+      const seen = new Set<string>();
+      const merged: string[] = [];
+      for (const token of [...value.split(','), ...anthropicBeta]) {
+        const trimmed = token.trim();
+        if (trimmed.length === 0) continue;
+        if (stripBillingAttribution && trimmed === CLAUDE_CODE_BILLING_BETA) continue;
+        if (seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        merged.push(trimmed);
+      }
+      if (merged.length > 0) lines.push([name, merged.join(',')]);
+      continue;
+    }
+    lines.push([name, value]);
+  }
+  return lines;
+};
