@@ -22,7 +22,7 @@ import {
   type UpstreamModel,
   type UpstreamStreamResult,
 } from '@floway-dev/upstream';
-import { buildClaudeCodeReshapedHeaders } from '@floway-dev/upstream/client-profiles';
+import { buildClaudeCodeReshapedHeaders, parseMetadataUserID } from '@floway-dev/upstream/client-profiles';
 
 const ANTHROPIC_ANTHROPIC_MESSAGES_ENDPOINT = 'https://api.anthropic.com/v1/messages?beta=true';
 const STREAM_DIAGNOSTIC_FRAME_LIMIT = 3;
@@ -416,10 +416,13 @@ const performUpstreamCall = async (
     if (!('content-type' in passthrough)) passthrough['content-type'] = 'application/json';
     headers = { ...passthrough, authorization: `Bearer ${accessToken.entry.token}` };
   } else {
+    const rawUserId = opts.body.metadata?.user_id;
+    const sessionId = typeof rawUserId === 'string' ? parseMetadataUserID(rawUserId)?.sessionId : undefined;
     headers = {
       ...Object.fromEntries(buildClaudeCodeReshapedHeaders(upstreamModelId, {
-        anthropicBeta: opts.call.anthropicBeta,
+        anthropicBeta: ['oauth-2025-04-20', ...opts.call.anthropicBeta],
         stripBillingAttribution: opts.model.enabledFlags.has('strip-billing-attribution'),
+        sessionId,
       })),
       authorization: `Bearer ${accessToken.entry.token}`,
     };

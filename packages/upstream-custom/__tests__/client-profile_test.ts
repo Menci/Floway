@@ -4,7 +4,7 @@ import { createCustomUpstream, projectCustomManualModels, projectCustomModels } 
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals, assertExists } from '@floway-dev/test-utils';
 import { isReplayableBody, type Fetcher, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
-import { CLAUDE_CLI_VERSION, IDENTITY_BLOCK } from '@floway-dev/upstream/client-profiles';
+import { CLAUDE_CLI_VERSION, IDENTITY_BLOCK, parseMetadataUserID } from '@floway-dev/upstream/client-profiles';
 
 const makeRecord = (overrides?: {
   clientProfile?: 'claude-code';
@@ -106,7 +106,11 @@ test('custom upstream with clientProfile claude-code reshapes non-CC Messages re
   assertEquals(capture.header('user-agent'), `claude-cli/${CLAUDE_CLI_VERSION} (external, cli)`);
   assertEquals(capture.header('x-app'), 'cli');
   assertEquals(capture.header('x-relay-tag'), 'pool-a');
-  assertExists(capture.header('anthropic-beta'));
+  assertEquals(capture.header('x-stainless-runtime-version'), 'v26.12.1');
+  assertEquals(capture.header('x-stainless-helper-method'), undefined);
+  const beta = capture.header('anthropic-beta');
+  assertExists(beta);
+  assertEquals(beta.split(',').includes('oauth-2025-04-20'), false);
 
   const sent = capture.body;
   const system = sent.system as Array<{ type: string; text: string }>;
@@ -116,6 +120,9 @@ test('custom upstream with clientProfile claude-code reshapes non-CC Messages re
   assertEquals(sent.max_tokens, 32768);
   const metadata = sent.metadata as { user_id?: string };
   assertExists(metadata.user_id);
+  const parsedUserId = parseMetadataUserID(metadata.user_id);
+  assertExists(parsedUserId);
+  assertEquals(capture.header('x-claude-code-session-id'), parsedUserId.sessionId);
   const messages = sent.messages as Array<{ role: string; content: unknown }>;
   assertEquals(messages.length, 3);
   assertEquals(messages[0]!.role, 'user');

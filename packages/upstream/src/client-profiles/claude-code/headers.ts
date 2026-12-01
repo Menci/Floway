@@ -48,24 +48,20 @@ const STAINLESS_PACKAGE_VERSION = '0.128.0';
 
 // Stable subset of `X-Stainless-*` headers shared across both model groups.
 // `X-Stainless-OS` keeps its uppercase 'Linux' value verbatim — the real CLI
-// emits it that way. OS / Arch / Runtime values verified against the macOS
-// arm64 CC binary 2026-06-19; cross-platform CC builds (Windows / x86_64)
-// would emit different values, so re-capture on any platform bump.
-//
-// `X-Stainless-Helper-Method: stream` is always set: every /v1/messages
-// call we make is a streaming call, so this matches real CC's wire output
-// captured in `@anthropic-ai/claude-code@2.1.10` cli.js and sub2api's pinned
-// set (gateway_service.go:7427-7429 / allowedHeaders list at :432).
+// emits it that way. `X-Stainless-Runtime-Version` is aligned with live
+// `claude-cli/2.1.333` traffic (`v26.12.1`), which no longer emits
+// `X-Stainless-Helper-Method`.
+// https://github.com/router-for-me/CLIProxyAPI/blob/main/config.example.yaml
+// https://github.com/router-for-me/CLIProxyAPI/pull/1750
 const STAINLESS_BASE = {
   'X-Stainless-Lang': 'js',
   'X-Stainless-Package-Version': STAINLESS_PACKAGE_VERSION,
   'X-Stainless-OS': 'Linux',
   'X-Stainless-Arch': 'arm64',
   'X-Stainless-Runtime': 'node',
-  'X-Stainless-Runtime-Version': 'v24.3.0',
+  'X-Stainless-Runtime-Version': 'v26.12.1',
   'X-Stainless-Retry-Count': '0',
   'X-Stainless-Timeout': '600',
-  'X-Stainless-Helper-Method': 'stream',
 } as const;
 
 const BASE_HEADERS = {
@@ -99,9 +95,12 @@ const BASE_HEADERS = {
 //   * `summarize-connector-text-2026-03-13` — only fires under MCP
 //     connector use, which our gateway does not manage. Sending it
 //     without a connector wired up just adds detector keying surface.
+// `oauth-2025-04-20` is intentionally NOT in the shared profile defaults:
+// real `claude-cli` API-key (`x-api-key`) traffic omits it, while the
+// official OAuth integration (`@floway-dev/upstream-claude-code`) appends it
+// for OAuth bearer requests.
 const ANTHROPIC_BETA_SONNET_OPUS = [
   'claude-code-20250219',
-  'oauth-2025-04-20',
   'interleaved-thinking-2025-05-14',
   'prompt-caching-scope-2026-01-05',
   'effort-2025-11-24',
@@ -114,7 +113,6 @@ const ANTHROPIC_BETA_SONNET_OPUS = [
 // but we still send the full Haiku surface for consistency and forward
 // robustness against detector tightening.
 const ANTHROPIC_BETA_HAIKU = [
-  'oauth-2025-04-20',
   'claude-code-20250219',
   'fine-grained-tool-streaming-2025-05-14',
 ].join(',');
@@ -133,25 +131,24 @@ export const pickClaudeCodeHeaders = (modelId: string): Record<string, string> =
   modelId.includes('haiku') ? CLAUDE_CODE_HEADERS_HAIKU : CLAUDE_CODE_HEADERS_SONNET_OPUS;
 
 export interface ClaudeCodeReshapedHeadersOptions {
-  readonly anthropicBeta?: readonly string[];
-  readonly stripBillingAttribution?: boolean;
-  readonly stripHelperMethod?: boolean;
+  readonly anthropicBeta?: readonly string[] | undefined;
+  readonly stripBillingAttribution?: boolean | undefined;
+  readonly sessionId?: string | undefined;
 }
 
 // Builds the wire header list for a reshaped Claude Code request: starts from
 // the pinned CC mimicry headers, merges any extra caller-requested
 // `anthropic-beta` opt-ins without duplicates, omits `claude-code-20250219`
-// when `stripBillingAttribution` is active, and optionally drops
-// `X-Stainless-Helper-Method` for non-streaming calls such as `count_tokens`.
+// when `stripBillingAttribution` is active, and attaches
+// `x-claude-code-session-id` when a synthesized session ID is supplied.
 export const buildClaudeCodeReshapedHeaders = (
   modelId: string,
   options: ClaudeCodeReshapedHeadersOptions = {},
 ): HttpHeaderLines => {
-  const { anthropicBeta = [], stripBillingAttribution = false, stripHelperMethod = false } = options;
+  const { anthropicBeta = [], stripBillingAttribution = false, sessionId } = options;
   const lines: [string, string][] = [];
   for (const [name, value] of Object.entries(pickClaudeCodeHeaders(modelId))) {
     const lower = name.toLowerCase();
-    if (stripHelperMethod && lower === 'x-stainless-helper-method') continue;
     if (lower === 'anthropic-beta') {
       const seen = new Set<string>();
       const merged: string[] = [];
@@ -168,5 +165,6 @@ export const buildClaudeCodeReshapedHeaders = (
     }
     lines.push([name, value]);
   }
+  if (sessionId) lines.push(['x-claude-code-session-id', sessionId]);
   return lines;
 };
