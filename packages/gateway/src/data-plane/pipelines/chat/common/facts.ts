@@ -1,16 +1,21 @@
 import type { ApiKey } from '../../../../repo/types.ts';
+import type { ModelCandidate } from '../../../models/resolution.ts';
 import {
   gatewayBaseFacts,
   gatewayOperationFacts,
   type ChatTargetApi,
+  type GatewayAuth,
   type GatewayBaseRequestFacts,
   type GatewayBaseResponseFacts,
   type GatewayRequestFacts,
   type GatewayResponseFacts,
+  type SelectedCandidate,
+  type UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import type { FactSpace } from '@floway-dev/pipeline';
-import type { UpstreamOperation } from '@floway-dev/upstream';
+import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
+import type { Deferred, FactSpace, Pipeline } from '@floway-dev/pipeline';
+import type { UpstreamOperation, UpstreamOutcome, UpstreamPayload } from '@floway-dev/upstream';
 
 export interface OpenAIChatCompletionsDelivery {
   readonly stream: boolean;
@@ -98,3 +103,64 @@ export const chatOperationFacts = <
   ChatResponseFacts<Op>,
   GatewayServices
 >;
+
+export interface ChatBodyEntry<Op extends ChatTargetApi> {
+  readonly 'http.headers': HttpHeaders;
+  readonly auth: GatewayAuth;
+  readonly requestedModel: string;
+  readonly candidate: ModelCandidate;
+  readonly payload: UpstreamPayload<Op>;
+  readonly targetApi?: ChatTargetApi;
+}
+
+export interface ChatBodyExit<Op extends ChatTargetApi> {
+  readonly http: HttpResponseFact | null;
+  readonly outcome: UpstreamOutcome<Op>;
+  readonly selectedCandidate?: SelectedCandidate;
+  readonly usage?: Deferred<readonly UsageEntry[]>;
+}
+
+export type ChatBodyPipeline<Op extends ChatTargetApi> = Pipeline<
+  ChatBodyEntry<Op>,
+  ChatBodyExit<Op>,
+  GatewayServices,
+  keyof ChatBodyEntry<Op>,
+  keyof ChatBodyExit<Op>
+>;
+
+export interface ChatBodyTargets {
+  readonly openaiChatCompletions: () => ChatBodyPipeline<'openaiChatCompletions'>;
+  readonly openaiResponses: () => ChatBodyPipeline<'openaiResponses'>;
+  readonly anthropicMessages: () => ChatBodyPipeline<'anthropicMessages'>;
+  readonly geminiGenerateContent: () => ChatBodyPipeline<'geminiGenerateContent'>;
+}
+
+export type ChatCountTokensOp = 'anthropicMessagesCountTokens' | 'geminiGenerateContentCountTokens';
+
+export interface ChatCountTokensBodyEntry<Op extends ChatCountTokensOp> {
+  readonly 'http.headers': HttpHeaders;
+  readonly auth: GatewayAuth;
+  readonly requestedModel: string;
+  readonly candidate: ModelCandidate;
+  readonly payload: UpstreamPayload<Op>;
+  readonly targetApi?: ChatTargetApi;
+}
+
+export interface ChatCountTokensBodyExit<Op extends ChatCountTokensOp> {
+  readonly http: HttpResponseFact | null;
+  readonly outcome: UpstreamOutcome<Op>;
+  readonly selectedCandidate?: SelectedCandidate;
+}
+
+export type ChatCountTokensBodyPipeline<Op extends ChatCountTokensOp> = Pipeline<
+  ChatCountTokensBodyEntry<Op>,
+  ChatCountTokensBodyExit<Op>,
+  GatewayServices,
+  keyof ChatCountTokensBodyEntry<Op>,
+  keyof ChatCountTokensBodyExit<Op>
+>;
+
+export interface ChatCountTokensBodyTargets {
+  readonly anthropicMessagesCountTokens: () => ChatCountTokensBodyPipeline<'anthropicMessagesCountTokens'>;
+  readonly geminiGenerateContentCountTokens: () => ChatCountTokensBodyPipeline<'geminiGenerateContentCountTokens'>;
+}

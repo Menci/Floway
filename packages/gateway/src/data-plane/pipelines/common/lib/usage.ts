@@ -149,60 +149,6 @@ export const tokenUsageFromBillableUsage = (billable: BillableUsage | null | und
     ...(billable.tier !== undefined ? { tier: billable.tier } : {}),
   });
 
-export const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | null => {
-  if (!body || typeof body !== 'object') return null;
-  const { usage } = body as { usage?: unknown };
-  if (!usage || typeof usage !== 'object') return null;
-  const promptTokens = (usage as { prompt_tokens?: unknown }).prompt_tokens;
-  return typeof promptTokens === 'number' ? tokenUsage({ input: promptTokens }) : null;
-};
-
-interface ImagesUsageShape {
-  input_tokens?: unknown;
-  output_tokens?: unknown;
-  input_tokens_details?: unknown;
-  output_tokens_details?: unknown;
-}
-
-const splitModalityCounts = (
-  textUsageKey: Exclude<keyof TokenUsage, 'tier'>,
-  imageUsageKey: Exclude<keyof TokenUsage, 'tier'>,
-  total: number | undefined,
-  details: unknown,
-): TokenUsage | null => {
-  if (total === undefined) return {};
-  if (details === undefined) return { [textUsageKey]: total };
-  if (!details || typeof details !== 'object') return null;
-  const { text_tokens: text, image_tokens: image } = details as { text_tokens?: unknown; image_tokens?: unknown };
-  if (text !== undefined && typeof text !== 'number') return null;
-  if (image !== undefined && typeof image !== 'number') return null;
-  if (text === undefined && image === undefined) return { [textUsageKey]: total };
-  return { [textUsageKey]: text ?? 0, [imageUsageKey]: image ?? 0 };
-};
-
-export const tokenUsageFromOpenAIImagesBody = (body: unknown): TokenUsage | null => {
-  if (!body || typeof body !== 'object') return null;
-  const { usage } = body as { usage?: unknown };
-  if (!usage || typeof usage !== 'object') return null;
-  const {
-    input_tokens: inputTotal,
-    output_tokens: outputTotal,
-    input_tokens_details: inputDetails,
-    output_tokens_details: outputDetails,
-  } = usage as ImagesUsageShape;
-
-  if (inputTotal !== undefined && typeof inputTotal !== 'number') return null;
-  if (outputTotal !== undefined && typeof outputTotal !== 'number') return null;
-  if (inputTotal === undefined && outputTotal === undefined) return null;
-
-  const input = splitModalityCounts('input', 'input_image', inputTotal, inputDetails);
-  if (input === null) return null;
-  const output = splitModalityCounts('output', 'output_image', outputTotal, outputDetails);
-  if (output === null) return null;
-
-  return tokenUsage({ ...input, ...output });
-};
-
 export const telemetryModelIdentity = (
   candidate: { readonly upstream: UpstreamSnapshot; readonly model: UpstreamModel },
   usageModelKey?: string,
