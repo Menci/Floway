@@ -175,7 +175,6 @@ export interface UpstreamModule {
   // returned UpstreamInstance.
   create: (record: UpstreamRecord) => Upstream;
   // Exhaustive default map over every catalog flag id for a fresh
-  // upstream of this kind, including the flags unavailable to it; see each
-  // provider package's `defaults.ts`.
+  // upstream of this kind; see each provider package's `defaults.ts`.
   defaultFlags: FlagDefaults;
 }

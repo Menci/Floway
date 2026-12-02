@@ -53,13 +53,10 @@ const KNOWN_IDS = new Set<string>(OPTIONAL_FLAG_IDS);
 export const isKnownFlagId = (id: string): id is FlagId => KNOWN_IDS.has(id);
 
 // A provider's full opinion on every flag: `true` = default on for this
-// upstream, `false` = default off, `'unavailable'` = the flag cannot apply to
-// this kind (it acts only on a protocol the kind never serves, or any value
-// but off is wrong for the kind's wire contract). An unavailable flag
-// resolves off, ignores every override layer, is hidden from the dashboard,
-// and is rejected as an operator override. The Record shape enforces
-// exhaustiveness at compile time — adding a new flag to the catalog is a type
-// error until every provider decides it.
+// upstream, `false` = default off, `'unavailable'` = cannot apply to this
+// kind: resolves off, ignores overrides, hidden from the dashboard. The Record
+// shape enforces exhaustiveness at compile time — adding a new flag to the
+// catalog is a type error until every provider decides it.
 export type FlagDefault = boolean | 'unavailable';
 export type FlagDefaults = Readonly<Record<FlagId, FlagDefault>>;
 
@@ -111,8 +108,6 @@ export const validateFlagOverridesRecord = (
   return sorted;
 };
 
-// The override layer with the kind's unavailable flags removed, i.e. the
-// overrides that still take effect.
 export const withoutUnavailableFlags = (overrides: FlagOverrides, defaults: FlagDefaults): FlagOverrides => {
   const result: FlagOverrides = {};
   for (const [id, on] of Object.entries(overrides) as [FlagId, boolean][]) {
@@ -128,14 +123,13 @@ export const parseFlagOverridesWire = (value: unknown): FlagOverrides =>
     unknownIds: ids => `Unknown flag_overrides ids: ${ids.join(', ')}`,
   });
 
-// Reduce a provider's defaults and ordered override layers to the effective
-// enabled set. Unavailable flags stay off whatever a layer says. Layers apply
+// Reduce ordered flag layers to the effective enabled set. Layers apply
 // left-to-right; a later layer's explicit `true` re-enables a previously-off
 // flag, an explicit `false` overrides any earlier `true`, and an absent key
 // inherits the previous layer's decision. `undefined` layers are skipped.
 //
-// Canonical order across every provider:
-//   1. Provider upstream default (per-kind constant, the `defaults` argument)
+// Canonical layer order across every provider:
+//   1. Provider upstream default (per-kind constant)
 //   2. Operator upstream override (`UpstreamRecord.flagOverrides`)
 //   3. Per-model layer — the provider's per-model default for an auto row,
 //      or the operator's `UpstreamModelConfig.flagOverrides` for a manual row.

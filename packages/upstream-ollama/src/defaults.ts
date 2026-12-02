@@ -1,9 +1,7 @@
 import type { FlagDefaults } from '@floway-dev/upstream';
 
-// Ollama's OpenAI-compatible routes bind each request into a fixed struct and
-// convert it to its native chat API, so a vendor dialect's extra fields
-// (`thinking`, `enable_thinking`, `reasoning_content`) are dropped instead of
-// reaching any DeepSeek, Qwen, or Mistral API.
+// Ollama's OpenAI-compatible routes convert to its native API, dropping
+// vendor dialect fields.
 // https://github.com/ollama/ollama/blob/573386c35eac76124ffce571f4b0fefa0a7fe13c/openai/openai.go#L98-L117
 // https://github.com/ollama/ollama/blob/573386c35eac76124ffce571f4b0fefa0a7fe13c/middleware/openai.go#L408-L428
 export const OLLAMA_DEFAULT_FLAGS: FlagDefaults = {

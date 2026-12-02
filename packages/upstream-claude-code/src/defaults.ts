@@ -7,18 +7,10 @@ import type { FlagDefaults } from '@floway-dev/upstream';
 //   Messages passthrough forwards caller bytes verbatim, so a gateway-side
 //   shim would silently rewrite a request the operator deliberately let
 //   through unchanged.
-//
-// Claude Code serves Anthropic Messages only, which makes these unavailable:
-// - vendor dialects, OpenAI request fields, and OpenAI role rewrites never
-//   reach its wire;
-// - without an OpenAI Responses endpoint, every OpenAI Responses shim
-//   (including compaction, which callers then always get synthesized) is
-//   unconditional, so compaction decryption never runs;
-// - Anthropic Messages usage is metered natively, so the cached-token
-//   declaration never applies;
-// - the `x-anthropic-billing-header:` block from Claude Code clients IS the
-//   input Anthropic reads to bill the request against the user's
-//   subscription, so stripping it always routes billing away from the plan.
+// * Anthropic Messages only: OpenAI-side flags never reach the wire, and
+//   every OpenAI Responses shim always engages.
+// * `strip-billing-attribution` would remove the block Anthropic bills the
+//   subscription by.
 export const CLAUDE_CODE_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': 'unavailable',
   'vendor-qwen': 'unavailable',

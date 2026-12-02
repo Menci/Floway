@@ -1,13 +1,8 @@
 import type { FlagDefaults } from '@floway-dev/upstream';
 
-// ChatGPT serves OpenAI Responses and OpenAI images only, through OpenAI's own
-// dialect:
-// - vendor dialects never apply;
-// - without an Anthropic Messages endpoint, the Anthropic web search shim is
-//   unconditional, and the invalid-placement system rewrite (read only by the
-//   Anthropic Messages role compatibility step) never runs;
-// - the Codex request builder always sends `store: false` (see `fetch.ts`);
-// - usage follows the OpenAI convention, so cached tokens are never exclusive.
+// No Anthropic Messages endpoint: its web search shim always engages, and only
+// its role step reads the disallowed-placement rewrite. `fetch.ts` always
+// sends `store: false`, and usage follows OpenAI's inclusive convention.
 export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': 'unavailable',
   'vendor-qwen': 'unavailable',

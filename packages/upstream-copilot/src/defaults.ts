@@ -3,9 +3,6 @@ import type { FlagDefaults, FlagOverrides, UpstreamModel } from '@floway-dev/ups
 // Exhaustive flag defaults for GitHub Copilot upstreams. Provider-wide
 // defaults; per-Claude-model deltas live in `defaultFlagsForCopilotModel`
 // below.
-//
-// Copilot serves its catalog through GitHub's own API surface, never through
-// the DeepSeek, Qwen, or Mistral wire dialects.
 export const COPILOT_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': 'unavailable',
   'vendor-qwen': 'unavailable',
