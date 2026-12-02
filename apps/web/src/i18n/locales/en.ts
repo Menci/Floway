@@ -450,6 +450,10 @@ const en = {
               label: 'Rewrite All system Roles to user',
               description: 'When this option is enabled, Floway rewrites all `system` and `developer` instructions as `user` messages before sending the request upstream. Non-empty top-level system instructions move to a leading `user` message. Floway sends an empty leading system instruction when it moves a top-level instruction or when the conversation did not originally start with a `user` message.',
             },
+            'merge-consecutive-same-role-messages': {
+              label: 'Merge Consecutive Same-Role Messages',
+              description: 'Some upstreams require strict role alternation and reject adjacent messages with the same role.\nEnable this option to merge consecutive `user`, `developer`, or `system` messages into a single message after role rewrites, while leaving `assistant` messages, non-mergeable items, and distinct metadata intact.',
+            },
             'rewrite-developer-to-system': {
               label: 'Rewrite developer Roles to system',
               description: 'The latest OpenAI API specification includes the `developer` role (`role`), but some upstreams do not support it.\nEnable this option to rewrite `developer` as `system` before sending requests to the upstream.\nFor example, Codex system prompts use the `developer` role, while DeepSeek does not support it; enable this option in that case.',

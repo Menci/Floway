@@ -115,3 +115,52 @@ test('applies overlapping flags in system-to-developer then developer-to-system 
     ],
   );
 });
+
+test('merges consecutive user, developer, and system messages without merging assistant messages or across non-message items', async () => {
+  const fnCall = { type: 'function_call' as const, call_id: 'call_1', name: 'lookup', arguments: '{}' };
+  assertEquals(
+    await applyRoles(
+      [
+        { type: 'message', role: 'system', content: 'sys 1' },
+        { type: 'message', role: 'system', content: 'sys 2' },
+        { type: 'message', role: 'developer', content: 'dev 1' },
+        { type: 'message', role: 'developer', content: 'dev 2' },
+        { type: 'message', role: 'user', content: 'u1' },
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'u2' }] },
+        { type: 'message', role: 'assistant', content: 'a1' },
+        { type: 'message', role: 'assistant', content: 'a2' },
+        fnCall,
+        { type: 'message', role: 'user', content: 'after tool' },
+      ],
+      new Set(['merge-consecutive-same-role-messages']),
+    ),
+    [
+      { type: 'message', role: 'system', content: 'sys 1\n\nsys 2' },
+      { type: 'message', role: 'developer', content: 'dev 1\n\ndev 2' },
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'u1' }, { type: 'input_text', text: 'u2' }] },
+      { type: 'message', role: 'assistant', content: 'a1' },
+      { type: 'message', role: 'assistant', content: 'a2' },
+      fnCall,
+      { type: 'message', role: 'user', content: 'after tool' },
+    ],
+  );
+});
+
+test('merges hoisted instructions into the leading user message when both flags are enabled', async () => {
+  const result = await applyInvokedRoles(
+    {
+      model: 'test-model',
+      instructions: 'top rules',
+      input: [
+        { type: 'message', role: 'user', content: 'hello' },
+        { type: 'message', role: 'developer', content: 'more rules' },
+      ],
+    },
+    new Set([rewriteAllSystemToUserFlag, 'merge-consecutive-same-role-messages']),
+  );
+
+  assertEquals(result.instructions, '');
+  assertEquals(result.input, [
+    { type: 'message', role: 'user', content: 'top rules\n\nhello\n\nmore rules' },
+  ]);
+});

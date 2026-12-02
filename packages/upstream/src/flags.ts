@@ -38,6 +38,7 @@ export const OPTIONAL_FLAG_IDS = [
   'rewrite-mid-conv-system-to-user',
   'rewrite-disallowed-mid-conv-system-to-user',
   'rewrite-all-system-to-user',
+  'merge-consecutive-same-role-messages',
   'rewrite-developer-to-system',
   'rewrite-system-to-developer',
   'strip-billing-attribution',

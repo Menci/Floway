@@ -19,6 +19,7 @@ export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
   'rewrite-mid-conv-system-to-user': false,
   'rewrite-disallowed-mid-conv-system-to-user': false,
   'rewrite-all-system-to-user': false,
+  'merge-consecutive-same-role-messages': false,
   'rewrite-developer-to-system': false,
   // Codex's OpenAI Responses Lite wire carries base instructions as leading developer
   // messages. Use the same representation for system-role input.

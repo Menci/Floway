@@ -441,6 +441,10 @@ const zhHansCN = {
               label: '改写所有 system 角色为 user',
               description: '开启此开关后，Floway 会在转发请求前将所有 `system` 和 `developer` 指令改写为 `user` 消息。非空的顶层系统指令会移到开头的 `user` 消息。如果移动了顶层系统指令，或对话原本不以 `user` 消息开头，Floway 会在开头发送一条空的系统指令。',
             },
+            'merge-consecutive-same-role-messages': {
+              label: '合并连续同角色消息',
+              description: '部分上游要求消息角色严格交替，会拒绝连续出现的多条同角色消息。\n开启此开关后，Floway 会在角色改写之后将连续多条同角色的 `user`、`developer` 或 `system` 消息合并为一条，并保留 `assistant` 消息、不可合并项与不同元数据边界。',
+            },
             'rewrite-developer-to-system': {
               label: '改写 developer 角色为 system',
               description: 'OpenAI 的新版 API 规范中包含了 `developer` 这一角色（`role`），但部分上游并不支持。\n开启此开关，以在请求上游时，把 `developer` 改写为 `system`。\n例如，Codex 的系统提示词会使用 `developer` 角色，但 DeepSeek 不支持，此时就应开启。',

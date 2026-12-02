@@ -92,6 +92,40 @@ test.each(['top-level', 'user-first', 'inline-first'] as const)('native countTok
   });
 });
 
+test('countTokens merges consecutive user, developer, and system Gemini contents without merging model turns', async () => {
+  installRepo();
+  const callGeminiGenerateContentCountTokens = vi.fn(async (_model: unknown, _body: unknown) => ({
+    http: Response.json({ totalTokens: 1 }),
+    modelKey: 'k',
+  }));
+  await geminiGenerateContentAttempt.countTokens({
+    payload: makePayload({
+      systemInstruction: { parts: [{ text: 'base rules' }] },
+      contents: [
+        { parts: [{ text: 'hello' }] },
+        { role: 'user', parts: [{ text: 'world' }] },
+        { role: 'model', parts: [{ text: 'reply 1' }] },
+        { role: 'model', parts: [{ text: 'reply 2' }] },
+      ],
+    }),
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate({
+      endpoints: { geminiGenerateContent: {} },
+      enabledFlags: new Set(['rewrite-all-system-to-user', 'merge-consecutive-same-role-messages']),
+      callGeminiGenerateContentCountTokens,
+    }),
+    headers: new Headers(),
+  });
+  assertEquals(callGeminiGenerateContentCountTokens.mock.calls[0]?.[1], {
+    systemInstruction: { parts: [{ text: '' }] },
+    contents: [
+      { role: 'user', parts: [{ text: 'base rules' }, { text: 'hello' }, { text: 'world' }] },
+      { role: 'model', parts: [{ text: 'reply 1' }] },
+      { role: 'model', parts: [{ text: 'reply 2' }] },
+    ],
+  });
+});
+
 test('countTokens translates Gemini generateContent to Anthropic Messages count_tokens and reshapes to totalTokens envelope', async () => {
   installRepo();
   let upstreamBody: Record<string, unknown> | undefined;

@@ -1,5 +1,12 @@
 import type { AnthropicMessagesPayloadInterceptor } from './types.ts';
-import type { AnthropicMessagesAssistantMessage, AnthropicMessagesMessage, AnthropicMessagesSystemMessage } from '@floway-dev/protocols/anthropic-messages';
+import type {
+  AnthropicMessagesAssistantMessage,
+  AnthropicMessagesInputContentBlock,
+  AnthropicMessagesMessage,
+  AnthropicMessagesSystemMessage,
+  AnthropicMessagesUserContentBlock,
+  AnthropicMessagesUserMessage,
+} from '@floway-dev/protocols/anthropic-messages';
 
 const SERVER_TOOL_RESULT_TYPES = new Set([
   'advisor_tool_result',
@@ -49,27 +56,84 @@ const disallowedContentSystemMessageIndexes = (messages: readonly AnthropicMessa
   return invalid;
 };
 
+const mergeStringOrBlocks = <TBlock>(
+  prev: string | TBlock[],
+  next: string | TBlock[],
+  toTextBlock: (text: string) => TBlock,
+): string | TBlock[] => {
+  if (typeof prev === 'string' && typeof next === 'string') {
+    if (prev.length === 0) return next;
+    if (next.length === 0) return prev;
+    return `${prev}\n\n${next}`;
+  }
+  const prevBlocks = typeof prev === 'string' ? (prev.length > 0 ? [toTextBlock(prev)] : []) : prev;
+  const nextBlocks = typeof next === 'string' ? (next.length > 0 ? [toTextBlock(next)] : []) : next;
+  return [...prevBlocks, ...nextBlocks];
+};
+
+const mergeConsecutiveMessages = (messages: readonly AnthropicMessagesMessage[]): AnthropicMessagesMessage[] => {
+  const merged: AnthropicMessagesMessage[] = [];
+  for (const message of messages) {
+    const prev = merged.at(-1);
+    if (prev?.role === 'user' && message.role === 'user') {
+      const combined: AnthropicMessagesUserMessage = {
+        ...prev,
+        content: mergeStringOrBlocks<AnthropicMessagesUserContentBlock>(
+          prev.content,
+          message.content,
+          text => ({ type: 'text', text }),
+        ),
+      };
+      merged[merged.length - 1] = combined;
+      continue;
+    }
+    if (
+      prev?.role === 'system'
+      && message.role === 'system'
+      && prev.output_config == null
+      && message.output_config == null
+    ) {
+      const combined: AnthropicMessagesSystemMessage = {
+        ...prev,
+        content: mergeStringOrBlocks<AnthropicMessagesInputContentBlock>(
+          prev.content,
+          message.content,
+          text => ({ type: 'text', text }),
+        ),
+      };
+      merged[merged.length - 1] = combined;
+      continue;
+    }
+    merged.push(message);
+  }
+  return merged;
+};
+
 export const withRoleCompatibilityApplied: AnthropicMessagesPayloadInterceptor = (ctx, _gatewayCtx, run) => {
   if (ctx.targetApi !== 'anthropicMessages') return run();
   const flags = ctx.candidate.model.enabledFlags;
   const rewriteAllSystemToUser = flags.has('rewrite-all-system-to-user');
   const rewriteInlineSystem = rewriteAllSystemToUser || flags.has('rewrite-mid-conv-system-to-user');
   const rewriteDisallowedSystem = flags.has('rewrite-disallowed-mid-conv-system-to-user');
-  if (!rewriteInlineSystem && !rewriteDisallowedSystem) return run();
+  const mergeConsecutiveSameRole = flags.has('merge-consecutive-same-role-messages');
+  if (!rewriteInlineSystem && !rewriteDisallowedSystem && !mergeConsecutiveSameRole) return run();
 
   const { system, messages } = ctx.payload;
   const disallowedIndexes = !rewriteInlineSystem && rewriteDisallowedSystem ? disallowedContentSystemMessageIndexes(messages) : undefined;
-  const rewritten = messages.map((message, index): AnthropicMessagesMessage =>
-    message.role === 'system' && (rewriteInlineSystem || disallowedIndexes?.has(index))
-      ? { role: 'user', content: message.content }
-      : message);
+  const rewritten = (rewriteInlineSystem || rewriteDisallowedSystem)
+    ? messages.map((message, index): AnthropicMessagesMessage =>
+        message.role === 'system' && (rewriteInlineSystem || disallowedIndexes?.has(index))
+          ? { role: 'user', content: message.content }
+          : message)
+    : [...messages];
 
   const systemMessage = rewriteAllSystemToUser && system?.length ? { role: 'user' as const, content: system } : undefined;
   const needsEmptySystem = rewriteAllSystemToUser && (systemMessage !== undefined || messages[0]?.role !== 'user');
   if (systemMessage) rewritten.unshift(systemMessage);
+  const finalMessages = mergeConsecutiveSameRole ? mergeConsecutiveMessages(rewritten) : rewritten;
   ctx.payload = {
     ...ctx.payload,
-    messages: rewritten,
+    messages: finalMessages,
     ...(needsEmptySystem ? { system: '' } : {}),
   };
 

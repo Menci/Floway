@@ -19,6 +19,7 @@ export const AZURE_DEFAULT_FLAGS: FlagDefaults = {
   'rewrite-mid-conv-system-to-user': false,
   'rewrite-disallowed-mid-conv-system-to-user': false,
   'rewrite-all-system-to-user': false,
+  'merge-consecutive-same-role-messages': false,
   'rewrite-developer-to-system': false,
   'rewrite-system-to-developer': false,
   'strip-billing-attribution': true,
