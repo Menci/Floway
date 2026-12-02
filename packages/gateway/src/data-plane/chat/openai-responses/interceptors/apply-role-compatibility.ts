@@ -1,5 +1,5 @@
 import type { OpenAIResponsesInterceptor } from './types.ts';
-import { mergeConsecutive, mergeStringOrParts } from '../../shared/merge-consecutive.ts';
+import { mergeConsecutive, mergeStringOrParts } from '../../shared/role-compatibility.ts';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
 const mergeConsecutiveInputMessages = (

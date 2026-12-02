@@ -1,5 +1,5 @@
 import type { GeminiGenerateContentShapeCleanup } from './types.ts';
-import { mergeConsecutive } from '../../shared/merge-consecutive.ts';
+import { mergeConsecutive } from '../../shared/role-compatibility.ts';
 import type { GeminiGenerateContentContent } from '@floway-dev/protocols/gemini-generate-content';
 
 const MERGEABLE_ROLES = new Set(['user', 'developer', 'system']);

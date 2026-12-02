@@ -1,5 +1,5 @@
 import type { OpenAIChatCompletionsInterceptor } from './types.ts';
-import { mergeConsecutive, mergeStringOrParts } from '../../shared/merge-consecutive.ts';
+import { mergeConsecutive, mergeStringOrParts } from '../../shared/role-compatibility.ts';
 import type {
   OpenAIChatCompletionsDeveloperMessage,
   OpenAIChatCompletionsMessage,
