@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
-import { backfillRequiredFields } from '../../../src/interceptors/anthropic-messages/backfill-required-fields.ts';
-import type { AnthropicMessagesBoundaryCtx } from '../../../src/interceptors/anthropic-messages/types.ts';
+import { backfillRequiredFields } from '../../../../src/client-profiles/claude-code/interceptors/backfill-required-fields.ts';
+import type { AnthropicMessagesBoundaryCtx } from '../../../../src/client-profiles/claude-code/interceptors/types.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals, stubUpstreamModel } from '@floway-dev/test-utils';
 import type { UpstreamModel, UpstreamStreamResult } from '@floway-dev/upstream';

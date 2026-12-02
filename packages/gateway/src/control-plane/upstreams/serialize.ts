@@ -4,7 +4,7 @@ import type {
   RedactedSerializedUpstreamRecord,
 } from './types.ts';
 import { flagDefaultsForKind } from '../../data-plane/upstreams/registry.ts';
-import type { FlagOverrides, ProxyFallbackEntry, UpstreamModelConfig, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
+import { withoutUnavailableFlags, type FlagOverrides, type ProxyFallbackEntry, type UpstreamModelConfig, type UpstreamKind, type UpstreamRecord } from '@floway-dev/upstream';
 import { assertAzureUpstreamRecord } from '@floway-dev/upstream-azure';
 import { assertChatGPTUpstreamRecord, assertChatGPTUpstreamState } from '@floway-dev/upstream-chatgpt';
 import { assertClaudeCodeUpstreamRecord, assertClaudeCodeUpstreamState } from '@floway-dev/upstream-claude-code';
@@ -26,7 +26,7 @@ const serializeBase = (upstream: UpstreamRecord) => ({
   sort_order: upstream.sortOrder,
   created_at: upstream.createdAt,
   updated_at: upstream.updatedAt,
-  flag_overrides: { ...upstream.flagOverrides },
+  flag_overrides: withoutUnavailableFlags(upstream.flagOverrides, flagDefaultsForKind(upstream.kind)),
   flag_defaults: flagDefaultsForKind(upstream.kind),
   disabled_public_model_ids: [...upstream.disabledPublicModelIds],
   proxy_fallback_list: upstream.proxyFallbackList.map(entry => entry.colos === undefined
@@ -58,6 +58,7 @@ export const upstreamRecordToJson = (
         baseUrl: config.baseUrl,
         endpoints: clone(config.endpoints),
         ...(config.pathOverrides !== undefined ? { pathOverrides: clone(config.pathOverrides) } : {}),
+        ...(config.clientProfile !== undefined ? { clientProfile: config.clientProfile } : {}),
         ingressHeadersRules: clone(config.ingressHeadersRules),
         modelsFetch: clone(config.modelsFetch),
         apiKeySet: hasSecret(config.apiKey),

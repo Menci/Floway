@@ -19,7 +19,7 @@ export const projectAzureModels = (
 ): UpstreamModel[] => {
   const azure = assertAzureUpstreamRecord(record);
   return manualModels.map(model => {
-    const effective = resolveEffectiveFlags([AZURE_DEFAULT_FLAGS, azure.flagOverrides, model.flagOverrides]);
+    const effective = resolveEffectiveFlags(AZURE_DEFAULT_FLAGS, [azure.flagOverrides, model.flagOverrides]);
     const endpoints = model.endpoints;
     const kind = kindForEndpoints(endpoints);
     return {

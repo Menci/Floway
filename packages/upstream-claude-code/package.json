@@ -17,11 +17,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@floway-dev/interceptor": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
-    "@noble/hashes": "^2.2.0",
-    "uuid": "^14.0.1"
+    "@noble/hashes": "^2.2.0"
   },
   "devDependencies": {
     "@floway-dev/test-utils": "workspace:*"

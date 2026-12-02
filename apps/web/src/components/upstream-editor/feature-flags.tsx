@@ -29,6 +29,7 @@ const flagGroupById = {
   'openai-responses-null-unresolved-function-call-namespace': 'apiCompatibility',
   'rewrite-mid-conv-system-to-user': 'apiCompatibility',
   'rewrite-disallowed-mid-conv-system-to-user': 'apiCompatibility',
+  'rewrite-all-system-to-user': 'apiCompatibility',
   'rewrite-developer-to-system': 'apiCompatibility',
   'rewrite-system-to-developer': 'apiCompatibility',
   'usage-exclusive-cached-tokens': 'apiCompatibility',
@@ -56,11 +57,11 @@ export function FeatureFlagsEditor({
     if (state === 'inherit') delete next[id]; else next[id] = state === 'on';
     onChange(next);
   };
-  const inheritedValue = (id: string) => inherited?.[id as keyof FlagOverrides] ?? defaults[id as keyof FlagDefaults] ?? false;
+  const inheritedValue = (id: string) => inherited?.[id as keyof FlagOverrides] ?? defaults[id as keyof FlagDefaults] === true;
   const groupedFlags = flagGroupOrder.map(id => ({
     id,
-    flags: OPTIONAL_FLAG_IDS.filter(flagId => flagGroupById[flagId] === id),
-  }));
+    flags: OPTIONAL_FLAG_IDS.filter(flagId => flagGroupById[flagId] === id && defaults[flagId] !== 'unavailable'),
+  })).filter(group => group.flags.length > 0);
 
   // Deliberately not `SettingsCard`: a flag row carries a multi-paragraph
   // inline-markdown description, and the card's bordered, rounded, hover-lit

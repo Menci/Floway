@@ -1,9 +1,13 @@
 import type { FlagDefaults } from '@floway-dev/upstream';
 
+// Ollama's OpenAI-compatible routes convert to its native API, dropping
+// vendor dialect fields.
+// https://github.com/ollama/ollama/blob/573386c35eac76124ffce571f4b0fefa0a7fe13c/openai/openai.go#L98-L117
+// https://github.com/ollama/ollama/blob/573386c35eac76124ffce571f4b0fefa0a7fe13c/middleware/openai.go#L408-L428
 export const OLLAMA_DEFAULT_FLAGS: FlagDefaults = {
-  'vendor-deepseek': false,
-  'vendor-qwen': false,
-  'vendor-mistral': false,
+  'vendor-deepseek': 'unavailable',
+  'vendor-qwen': 'unavailable',
+  'vendor-mistral': 'unavailable',
   'anthropic-messages-web-search-shim': true,
   'openai-responses-web-search-shim': true,
   'openai-responses-image-generation-shim': true,
@@ -18,6 +22,7 @@ export const OLLAMA_DEFAULT_FLAGS: FlagDefaults = {
   'openai-responses-null-unresolved-function-call-namespace': true,
   'rewrite-mid-conv-system-to-user': false,
   'rewrite-disallowed-mid-conv-system-to-user': false,
+  'rewrite-all-system-to-user': false,
   'rewrite-developer-to-system': false,
   'rewrite-system-to-developer': false,
   'strip-billing-attribution': true,

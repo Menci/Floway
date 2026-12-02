@@ -37,6 +37,7 @@ export const OPTIONAL_FLAG_IDS = [
   'openai-responses-null-unresolved-function-call-namespace',
   'rewrite-mid-conv-system-to-user',
   'rewrite-disallowed-mid-conv-system-to-user',
+  'rewrite-all-system-to-user',
   'rewrite-developer-to-system',
   'rewrite-system-to-developer',
   'strip-billing-attribution',
@@ -52,10 +53,15 @@ const KNOWN_IDS = new Set<string>(OPTIONAL_FLAG_IDS);
 export const isKnownFlagId = (id: string): id is FlagId => KNOWN_IDS.has(id);
 
 // A provider's full opinion on every flag: `true` = default on for this
-// upstream, `false` = default off. The Record shape enforces exhaustiveness
-// at compile time — adding a new flag to the catalog is a type error until
-// every provider decides its default.
-export type FlagDefaults = Readonly<Record<FlagId, boolean>>;
+// upstream, `false` = default off, `'unavailable'` = cannot apply to this
+// kind: resolves off, ignores overrides, hidden from the dashboard. The Record
+// shape enforces exhaustiveness at compile time — adding a new flag to the
+// catalog is a type error until every provider decides it.
+export type FlagDefault = boolean | 'unavailable';
+export type FlagDefaults = Readonly<Record<FlagId, FlagDefault>>;
+
+export const unavailableFlagIds = (defaults: FlagDefaults): FlagId[] =>
+  OPTIONAL_FLAG_IDS.filter(id => defaults[id] === 'unavailable');
 
 // Tri-state override or partial-default layer. Absent key = inherit from the
 // previous layer. `true` = force-on at this layer. `false` = force-off at
@@ -102,6 +108,14 @@ export const validateFlagOverridesRecord = (
   return sorted;
 };
 
+export const withoutUnavailableFlags = (overrides: FlagOverrides, defaults: FlagDefaults): FlagOverrides => {
+  const result: FlagOverrides = {};
+  for (const [id, on] of Object.entries(overrides) as [FlagId, boolean][]) {
+    if (defaults[id] !== 'unavailable') result[id] = on;
+  }
+  return result;
+};
+
 export const parseFlagOverridesWire = (value: unknown): FlagOverrides =>
   validateFlagOverridesRecord(value, {
     notObject: 'flag_overrides must be an object of { flagId: boolean }',
@@ -128,12 +142,14 @@ export const parseFlagOverridesWire = (value: unknown): FlagOverrides =>
 // The function itself doesn't enforce this order; each provider's
 // `createXxx` composes its layer list in this shape.
 export const resolveEffectiveFlags = (
+  defaults: FlagDefaults,
   layers: readonly (FlagOverrides | undefined)[],
 ): ReadonlySet<FlagId> => {
-  const effective = new Set<FlagId>();
+  const effective = new Set<FlagId>(OPTIONAL_FLAG_IDS.filter(id => defaults[id] === true));
   for (const layer of layers) {
     if (!layer) continue;
     for (const [id, on] of Object.entries(layer) as [FlagId, boolean][]) {
+      if (defaults[id] === 'unavailable') continue;
       if (on) effective.add(id);
       else effective.delete(id);
     }

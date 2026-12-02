@@ -1,10 +1,13 @@
 import type { FlagDefaults } from '@floway-dev/upstream';
 
+// No Anthropic Messages endpoint: its web search shim always engages, and only
+// its role step reads the disallowed-placement rewrite. `fetch.ts` always
+// sends `store: false`, and usage follows OpenAI's inclusive convention.
 export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
-  'vendor-deepseek': false,
-  'vendor-qwen': false,
-  'vendor-mistral': false,
-  'anthropic-messages-web-search-shim': false,
+  'vendor-deepseek': 'unavailable',
+  'vendor-qwen': 'unavailable',
+  'vendor-mistral': 'unavailable',
+  'anthropic-messages-web-search-shim': 'unavailable',
   'openai-responses-web-search-shim': false,
   'openai-responses-image-generation-shim': false,
   'openai-responses-compact-shim': true,
@@ -17,7 +20,8 @@ export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
   'empty-tools-tool-choice-none': false,
   'openai-responses-null-unresolved-function-call-namespace': true,
   'rewrite-mid-conv-system-to-user': false,
-  'rewrite-disallowed-mid-conv-system-to-user': false,
+  'rewrite-disallowed-mid-conv-system-to-user': 'unavailable',
+  'rewrite-all-system-to-user': false,
   'rewrite-developer-to-system': false,
   // Codex's OpenAI Responses Lite wire carries base instructions as leading developer
   // messages. Use the same representation for system-role input.
@@ -25,10 +29,10 @@ export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
   'rewrite-system-to-developer': true,
   'strip-billing-attribution': true,
   'strip-prompt-cache-key': false,
-  'usage-exclusive-cached-tokens': false,
+  'usage-exclusive-cached-tokens': 'unavailable',
   // Do not turn on stateless on OpenAI's official servers.
   // Intermediate results of server tools like `web_search` are stored only on
   // the server side. Therefore, turning on stateless mode would cause models to
   // lose web search results across turns.
-  'openai-responses-store-false': false,
+  'openai-responses-store-false': 'unavailable',
 };

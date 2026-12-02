@@ -8,6 +8,8 @@ export type * from './flags.ts';
 export {
   OPTIONAL_FLAG_IDS,
   isKnownFlagId,
+  unavailableFlagIds,
+  withoutUnavailableFlags,
   validateFlagOverridesRecord,
   parseFlagOverridesWire,
   resolveEffectiveFlags,
@@ -34,6 +36,14 @@ export {
   opaqueBlobCompatibilityScopeField,
   modelsField,
 } from './model-config.ts';
+
+export type * from './client-profiles/profiles.ts';
+
+export {
+  CLIENT_PROFILES,
+  CLIENT_PROFILE_DEFAULT_FLAGS,
+  isClientProfile,
+} from './client-profiles/profiles.ts';
 
 export type * from './model-prefix.ts';
 

@@ -52,18 +52,25 @@ const disallowedContentSystemMessageIndexes = (messages: readonly AnthropicMessa
 export const withRoleCompatibilityApplied: AnthropicMessagesPayloadInterceptor = (ctx, _gatewayCtx, run) => {
   if (ctx.targetApi !== 'anthropicMessages') return run();
   const flags = ctx.candidate.model.enabledFlags;
-  const rewriteAllSystem = flags.has('rewrite-mid-conv-system-to-user');
+  const rewriteAllSystemToUser = flags.has('rewrite-all-system-to-user');
+  const rewriteInlineSystem = rewriteAllSystemToUser || flags.has('rewrite-mid-conv-system-to-user');
   const rewriteDisallowedSystem = flags.has('rewrite-disallowed-mid-conv-system-to-user');
-  if (!rewriteAllSystem && !rewriteDisallowedSystem) return run();
+  if (!rewriteInlineSystem && !rewriteDisallowedSystem) return run();
 
-  const disallowedIndexes = rewriteDisallowedSystem ? disallowedContentSystemMessageIndexes(ctx.payload.messages) : new Set<number>();
+  const { system, messages } = ctx.payload;
+  const disallowedIndexes = !rewriteInlineSystem && rewriteDisallowedSystem ? disallowedContentSystemMessageIndexes(messages) : undefined;
+  const rewritten = messages.map((message, index): AnthropicMessagesMessage =>
+    message.role === 'system' && (rewriteInlineSystem || disallowedIndexes?.has(index))
+      ? { role: 'user', content: message.content }
+      : message);
 
+  const systemMessage = rewriteAllSystemToUser && system?.length ? { role: 'user' as const, content: system } : undefined;
+  const needsEmptySystem = rewriteAllSystemToUser && (systemMessage !== undefined || messages[0]?.role !== 'user');
+  if (systemMessage) rewritten.unshift(systemMessage);
   ctx.payload = {
     ...ctx.payload,
-    messages: ctx.payload.messages.map((message, index) =>
-      message.role === 'system' && (rewriteAllSystem || disallowedIndexes.has(index))
-        ? { role: 'user' as const, content: message.content }
-        : message),
+    messages: rewritten,
+    ...(needsEmptySystem ? { system: '' } : {}),
   };
 
   return run();

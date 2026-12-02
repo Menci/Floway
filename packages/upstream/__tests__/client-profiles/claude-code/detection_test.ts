@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { isClaudeCodeShapedRequest, parseMetadataUserID } from '../src/detection.ts';
+import { isClaudeCodeShapedRequest, parseMetadataUserID } from '../../../src/client-profiles/claude-code/detection.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
 
 const validUserIdLegacy

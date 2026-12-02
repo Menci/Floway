@@ -39,7 +39,7 @@ const selectMessagesModel = (model: UpstreamModel, speed: unknown) => {
 
 export const createKimiCodeUpstream = (record: UpstreamRecord): Upstream => {
   const { config } = assertKimiCodeUpstreamRecord(record);
-  const enabledFlags = resolveEffectiveFlags([KIMI_CODE_DEFAULT_FLAGS, record.flagOverrides]);
+  const enabledFlags = resolveEffectiveFlags(KIMI_CODE_DEFAULT_FLAGS, [record.flagOverrides]);
 
   // Forward thinking and effort unchanged. Observed responses echo the id that
   // was requested, so neither this layer nor the caller can tell which model

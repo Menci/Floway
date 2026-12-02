@@ -86,11 +86,13 @@ export {
 } from './models-fetch.ts';
 export type { UpstreamModelsFailureResponse } from './models-fetch.ts';
 
-export type { FlagDefaults, FlagId, FlagOverrides } from './flags.ts';
+export type { FlagDefault, FlagDefaults, FlagId, FlagOverrides } from './flags.ts';
 export {
   OPTIONAL_FLAG_IDS,
   parseFlagOverridesWire,
   resolveEffectiveFlags,
+  unavailableFlagIds,
+  withoutUnavailableFlags,
 } from './flags.ts';
 
 export type {
@@ -119,6 +121,37 @@ export { isAbortError } from './abort.ts';
 
 export { jsonRequestBody } from './json-request.ts';
 export { sha256Json, sha256JsonHex } from './json-hash.ts';
+
+export {
+  CLIENT_PROFILES,
+  CLIENT_PROFILE_DEFAULT_FLAGS,
+  CLIENT_PROFILE_INBOUND_HEADER_ALLOWLIST,
+  isClientProfile,
+  type ClientProfile,
+  buildClaudeCodeReshapedHeaders,
+  CLAUDE_CLI_VERSION,
+  CLAUDE_CODE_BILLING_BETA,
+  CLAUDE_CODE_HEADERS_HAIKU,
+  CLAUDE_CODE_HEADERS_SONNET_OPUS,
+  CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST,
+  claudeCodeAnthropicMessagesBoundary,
+  headersForClaudeCodeCountTokensCall,
+  isClaudeCodeShapedRequest,
+  parseMetadataUserID,
+  pickClaudeCodeHeaders,
+  runWithClaudeCodeAnthropicMessagesProfile,
+  IDENTITY_BLOCK,
+  DEFAULT_TEMPLATE_BLOCK,
+  buildBillingBlock,
+  computeCcVersionFingerprint,
+  type AnthropicMessagesBoundaryCtx,
+  type ClaudeCodeAnthropicMessagesProfileOptions,
+  type ClaudeCodeAnthropicMessagesShapedCall,
+  type ClaudeCodeCountTokensHeadersOptions,
+  type ClaudeCodeReshapedHeadersOptions,
+  type ClaudeCodeShapedRequestInput,
+  type ParsedUserId,
+} from './client-profiles/index.ts';
 
 export {
   base64ToBytes,

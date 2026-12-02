@@ -4,9 +4,9 @@ import type { FlagDefaults, FlagOverrides, UpstreamModel } from '@floway-dev/ups
 // defaults; per-Claude-model deltas live in `defaultFlagsForCopilotModel`
 // below.
 export const COPILOT_DEFAULT_FLAGS: FlagDefaults = {
-  'vendor-deepseek': false,
-  'vendor-qwen': false,
-  'vendor-mistral': false,
+  'vendor-deepseek': 'unavailable',
+  'vendor-qwen': 'unavailable',
+  'vendor-mistral': 'unavailable',
   'anthropic-messages-web-search-shim': true,
   'openai-responses-web-search-shim': true,
   'openai-responses-image-generation-shim': true,
@@ -26,6 +26,7 @@ export const COPILOT_DEFAULT_FLAGS: FlagDefaults = {
   // basis.
   'rewrite-mid-conv-system-to-user': false,
   'rewrite-disallowed-mid-conv-system-to-user': false,
+  'rewrite-all-system-to-user': false,
   'rewrite-developer-to-system': false,
   'rewrite-system-to-developer': false,
   'strip-billing-attribution': true,
