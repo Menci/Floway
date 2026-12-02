@@ -118,6 +118,13 @@ export interface UpstreamCallOptions {
   // both timing anchors on failover, so the recorded interval can be shorter
   // than the latency the client observed.
   wrapUpstreamCall: <T>(dispatch: () => Promise<T>) => Promise<T>;
+  // Optional pre-rewrite first user message text captured by the gateway before
+  // role-compatibility transforms (such as `rewrite-all-system-to-user`) move
+  // system instructions into `role: 'user'` turns. Upstreams that synthesize a
+  // deterministic `session_id` from the leading user message prefer this seed
+  // so distinct conversations sharing a system prompt do not collapse onto the
+  // same session id.
+  readonly sessionSeedText?: string;
 }
 
 export interface AnthropicMessagesUpstreamCallOptions extends UpstreamCallOptions {

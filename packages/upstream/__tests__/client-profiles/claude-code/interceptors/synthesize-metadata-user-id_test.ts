@@ -1,10 +1,10 @@
 import { parse, validate, version } from 'uuid';
 import { test } from 'vitest';
 
-import { parseMetadataUserID } from '../../../src/detection.ts';
-import { hoistUserSystemToMessages } from '../../../src/interceptors/anthropic-messages/hoist-user-system-to-messages.ts';
-import { synthesizeMetadataUserId } from '../../../src/interceptors/anthropic-messages/synthesize-metadata-user-id.ts';
-import type { AnthropicMessagesBoundaryCtx } from '../../../src/interceptors/anthropic-messages/types.ts';
+import { parseMetadataUserID } from '../../../../src/client-profiles/claude-code/detection.ts';
+import { hoistUserSystemToMessages } from '../../../../src/client-profiles/claude-code/interceptors/hoist-user-system-to-messages.ts';
+import { synthesizeMetadataUserId } from '../../../../src/client-profiles/claude-code/interceptors/synthesize-metadata-user-id.ts';
+import type { AnthropicMessagesBoundaryCtx } from '../../../../src/client-profiles/claude-code/interceptors/types.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals, stubUpstreamModel } from '@floway-dev/test-utils';
 import type { UpstreamStreamResult } from '@floway-dev/upstream';
@@ -69,5 +69,42 @@ test('session_id differs when system prompt is shared but user message differs (
   const bd = parseMetadataUserID(b.payload.metadata!.user_id!)!;
   if (ad.sessionId === bd.sessionId) {
     throw new Error('expected different session_ids for distinct user prompts sharing a system prompt');
+  }
+});
+
+test('prefers pre-rewrite sessionSeedText over messages[0] when provided', async () => {
+  const rewrittenSystem = 'Shared system prompt rewritten to user';
+  const a: AnthropicMessagesBoundaryCtx = {
+    ...invocation({
+      model: 'm',
+      max_tokens: 1,
+      messages: [
+        { role: 'user', content: rewrittenSystem },
+        { role: 'user', content: 'hello' },
+      ],
+    }),
+    sessionSeedText: 'hello',
+  };
+  const b: AnthropicMessagesBoundaryCtx = {
+    ...invocation({
+      model: 'm',
+      max_tokens: 1,
+      messages: [
+        { role: 'user', content: rewrittenSystem },
+        { role: 'user', content: 'goodbye' },
+      ],
+    }),
+    sessionSeedText: 'goodbye',
+  };
+
+  await synthesizeMetadataUserId(a, {}, okEvents);
+  await synthesizeMetadataUserId(b, {}, okEvents);
+
+  const ad = parseMetadataUserID(a.payload.metadata!.user_id!)!;
+  const bd = parseMetadataUserID(b.payload.metadata!.user_id!)!;
+  // Matches the deterministic session_id for 'hello' without system rewriting.
+  assertEquals(ad.sessionId, '80fb0a05-3393-495f-99f1-686f0c95e983');
+  if (ad.sessionId === bd.sessionId) {
+    throw new Error('expected different session_ids for distinct sessionSeedText values');
   }
 });

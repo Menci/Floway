@@ -265,7 +265,7 @@ const buildChatGPTRequestIdentity = (
     ?? stringField(clientTurnMetadata, 'session_id')
     ?? trimHeader(opts.headers, 'session-id')
     ?? trimHeader(opts.headers, 'session_id')
-    ?? deriveSessionIdFromInput(body)
+    ?? deriveSessionIdFromInput(body, opts.call.sessionSeedText)
     ?? uuidV7();
   const threadId = stringField(clientMetadata, 'thread_id')
     ?? stringField(clientTurnMetadata, 'thread_id')
@@ -294,6 +294,12 @@ const buildChatGPTRequestIdentity = (
   return { installationId, sessionId, threadId, clientRequestId, turnId, windowId };
 };
 
+// ASCII SOH delimiter placed between a prefix and the JSON-serialized seed
+// before hashing so different (prefix, seed) pairs cannot concatenate into the
+// same string (JSON.stringify escapes control chars, so the raw byte cannot
+// appear inside the JSON half).
+const HASH_FIELD_SEPARATOR = '\u0001';
+
 // A stateless caller that re-sends the full conversation every turn would
 // otherwise mint a fresh UUIDv7 per request and never hit chatgpt.com's
 // prompt cache. Hash `instructions` + every item up to and including the
@@ -304,13 +310,14 @@ const buildChatGPTRequestIdentity = (
 // code path with the input already expanded from the snapshot in
 // attempt.ts, so they hash the same prefix as the original turn and get
 // the same session id — no server-side session map required.
-const deriveSessionIdFromInput = (body: ChatGPTOpenAIResponsesBody): string | null => {
+const deriveSessionIdFromInput = (body: ChatGPTOpenAIResponsesBody, sessionSeedText?: string): string | null => {
+  if (sessionSeedText) {
+    return sha256JsonUuid(sessionSeedText, `session-seed${HASH_FIELD_SEPARATOR}`);
+  }
   const seed = seedUpToFirstUserMessage(body.input);
   if (seed === null) return null;
   const instructions = typeof body.instructions === 'string' ? body.instructions : '';
-  // U+0001 keeps the instructions and JSON seed components unambiguous in the
-  // hash input.
-  return sha256JsonUuid(seed, `${instructions}`);
+  return sha256JsonUuid(seed, `${instructions}${HASH_FIELD_SEPARATOR}`);
 };
 
 const seedUpToFirstUserMessage = (input: readonly CanonicalOpenAIResponsesInputItem[]): readonly CanonicalOpenAIResponsesInputItem[] | null => {
