@@ -19,14 +19,3 @@
 // covers the user-facing symptom without spelling out the predicate.
 export const PROMPT_TOO_LONG_MESSAGE =
   'prompt is too long: your prompt is too long. Please reduce the number of messages or use a model with a larger context window.';
-
-// Byte-shape mirrors the Anthropic-direct error envelope. Only the
-// `prompt is too long` substring inside `error.message` is load-bearing for
-// Claude Code's auto-compaction gate (see PROMPT_TOO_LONG_MESSAGE above);
-// the `invalid_request_error` type matches Anthropic-direct convention but
-// is not part of the detector.
-export const buildPromptTooLongBody = (): Uint8Array =>
-  new TextEncoder().encode(JSON.stringify({
-    type: 'error',
-    error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE },
-  }));

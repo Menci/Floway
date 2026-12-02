@@ -4,41 +4,40 @@ import { nativeResult } from './fixtures.ts';
 import { readAnthropicMessagesEvents, readOpenAIChatCompletionsEvents, writeOpenAIResponsesEvents } from './helpers.ts';
 import { collectIR } from '../ir/output/helpers.ts';
 import { collect, iterate } from '../shared/iterables.ts';
-import { doneFrame, eventFrame } from '@floway-dev/protocols/common';
 
-const chunk = (delta: any, extra: any = {}) => eventFrame({ id: 'chat_owner', model: 'served', created: 1, choices: [{ index: 0, delta, finish_reason: null, ...extra }] } as any);
+const chunk = (delta: any, extra: any = {}): any => ({ id: 'chat_owner', model: 'served', created: 1, choices: [{ index: 0, delta, finish_reason: null, ...extra }] });
 const citation = (start: number, end: number) => ({ type: 'url_citation', url_citation: { start_index: start, end_index: end, url: 'https://example.com', title: 'Source' } });
 
-const messagesCitationFrames = (citedText?: string) => [
-  eventFrame({ type: 'message_start', message: { id: 'msg_cite', model: 'claude-test', content: [], usage: { input_tokens: 1, output_tokens: 0 } } } as any),
-  eventFrame({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } } as any),
-  eventFrame({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'See the docs cited inline.' } } as any),
-  eventFrame({ type: 'content_block_delta', index: 0, delta: { type: 'citations_delta', citation: { type: 'search_result_location', source: 'https://docs.example.com/page-1', title: 'Example Docs', ...(citedText === undefined ? {} : { cited_text: citedText }) } } } as any),
-  eventFrame({ type: 'content_block_stop', index: 0 } as any),
-  eventFrame({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } } as any),
-  eventFrame({ type: 'message_stop' } as any),
+const messagesCitationEvents = (citedText?: string): any[] => [
+  { type: 'message_start', message: { id: 'msg_cite', model: 'claude-test', content: [], usage: { input_tokens: 1, output_tokens: 0 } } },
+  { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } },
+  { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'See the docs cited inline.' } },
+  { type: 'content_block_delta', index: 0, delta: { type: 'citations_delta', citation: { type: 'search_result_location', source: 'https://docs.example.com/page-1', title: 'Example Docs', ...(citedText === undefined ? {} : { cited_text: citedText }) } } },
+  { type: 'content_block_stop', index: 0 },
+  { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+  { type: 'message_stop' },
 ];
 
 test('ChatCompletions logprobs retain their text owner when a tool appears in the same chunk', async () => {
   const token = { token: 'hello', logprob: -0.1, bytes: [104, 101, 108, 108, 111], top_logprobs: [] };
-  const source = [chunk({ content: 'hello', annotations: [citation(0, 5)], tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name: 'lookup', arguments: '{}' } }] }, { logprobs: { content: [token], refusal: null }, finish_reason: 'tool_calls' }), doneFrame()];
+  const source = [chunk({ content: 'hello', annotations: [citation(0, 5)], tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name: 'lookup', arguments: '{}' } }] }, { logprobs: { content: [token], refusal: null }, finish_reason: 'tool_calls' })];
   const ir = await collectIR(readOpenAIChatCompletionsEvents(iterate(source)));
   expect(ir.choices[0].items).toHaveLength(2);
   expect(ir.choices[0].logprobs).toEqual([{ scope: 'text_part', item_index: 0, content_index: 0, tokens: [token] }]);
-  const frames = await collect(writeOpenAIResponsesEvents(readOpenAIChatCompletionsEvents(iterate(source))));
-  expect(frames.find(frame => frame.type === 'event' && frame.event.type === 'response.output_text.done')).toMatchObject({ event: { logprobs: [token] } });
-  const annotation = frames.findIndex(frame => frame.type === 'event' && frame.event.type === 'response.output_text.annotation.added');
-  const end = frames.findIndex(frame => frame.type === 'event' && frame.event.type === 'response.output_item.done');
+  const events = await collect(writeOpenAIResponsesEvents(readOpenAIChatCompletionsEvents(iterate(source))));
+  expect(events.find(event => event.type === 'response.output_text.done')).toMatchObject({ logprobs: [token] });
+  const annotation = events.findIndex(event => event.type === 'response.output_text.annotation.added');
+  const end = events.findIndex(event => event.type === 'response.output_item.done');
   expect(annotation).toBeGreaterThanOrEqual(0);
   expect(annotation).toBeLessThan(end);
-  const result = await nativeResult('openai-responses', frames);
+  const result = await nativeResult('openai-responses', events);
   expect(result.output.filter((item: any) => item.type !== 'reasoning' || typeof item.encrypted_content !== 'string')).toHaveLength(2);
   expect(result.output[0].content[0]).toMatchObject({ text: 'hello', logprobs: [token] });
 });
 
 test('ChatCompletions citations rebase cumulative Unicode coordinates across interrupted items', async () => {
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  const source = [chunk({ content: 'A😀' }), chunk({ reasoning_text: 'R' }), chunk({ content: '中B' }), chunk({ annotations: [citation(1, 3)] }, { finish_reason: 'stop' }), doneFrame()];
+  const source = [chunk({ content: 'A😀' }), chunk({ reasoning_text: 'R' }), chunk({ content: '中B' }), chunk({ annotations: [citation(1, 3)] }, { finish_reason: 'stop' })];
   const ir = await collectIR(readOpenAIChatCompletionsEvents(iterate(source)));
   expect(ir.choices[0].items[0]).toMatchObject({ content: [{ text: 'A😀' }] });
   expect(ir.choices[0].items[2]).toMatchObject({ content: [{ text: '中B', annotations: [{ output_text_range: { start: 0, end_exclusive: 1 } }] }] });
@@ -49,19 +48,19 @@ test('ChatCompletions citations rebase cumulative Unicode coordinates across int
 
 test('late ChatCompletions citations on closed text are dropped', async () => {
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-  const source = [chunk({ content: 'A😀' }), chunk({ reasoning_text: 'R' }), chunk({ content: '中B' }), chunk({ reasoning_text: 'tail' }), chunk({ annotations: [citation(1, 3)] }, { finish_reason: 'stop' }), doneFrame()];
+  const source = [chunk({ content: 'A😀' }), chunk({ reasoning_text: 'R' }), chunk({ content: '中B' }), chunk({ reasoning_text: 'tail' }), chunk({ annotations: [citation(1, 3)] }, { finish_reason: 'stop' })];
   const ir = await collectIR(readOpenAIChatCompletionsEvents(iterate(source)));
   expect(ir.choices[0].items.filter(item => item.type === 'message').every(item => item.content.every(part => part.type !== 'text' || part.annotations === undefined))).toBe(true);
   warning.mockRestore();
 });
 
 test('Messages cited text remains source text without inventing output coordinates', async () => {
-  const ir = await collectIR(readAnthropicMessagesEvents(iterate(messagesCitationFrames('source quote'))));
+  const ir = await collectIR(readAnthropicMessagesEvents(iterate(messagesCitationEvents('source quote'))));
   const item = ir.choices[0].items[0];
   if (item.type !== 'message' || item.content[0].type !== 'text') throw new Error('expected cited text part');
   expect(item.content[0].annotations?.[0]).toMatchObject({ source_text: 'source quote' });
   expect(item.content[0].annotations?.[0]).not.toHaveProperty('output_text_range');
 
-  const result = await nativeResult('openai-responses', await collect(writeOpenAIResponsesEvents(readAnthropicMessagesEvents(iterate(messagesCitationFrames('source quote'))))));
+  const result = await nativeResult('openai-responses', await collect(writeOpenAIResponsesEvents(readAnthropicMessagesEvents(iterate(messagesCitationEvents('source quote'))))));
   expect(result.output[0].content[0].annotations).toEqual([]);
 });

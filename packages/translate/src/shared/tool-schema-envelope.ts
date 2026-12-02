@@ -75,8 +75,7 @@ export const unwrapToolArguments = (wrapped: string): { json: string; objectArgu
   let parsed: unknown;
   try {
     parsed = parseJSONWithRawNumbers(wrapped);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+  } catch {
     return { json: wrapped, objectArgument: false };
   }
   const argument = isPlainJSONObject(parsed) ? parsed[ENVELOPE_KEY] : undefined;

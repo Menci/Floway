@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { makeFakeDuplex } from './test-utils.ts';
 import { fetchOnStream } from '../src/fetch-on-stream.ts';
@@ -182,44 +182,12 @@ describe('fetchOnStream — request-line smuggling defense (RFC 9110 §9.1 / RFC
 });
 
 describe('fetchOnStream — request body serialization', () => {
-  it('writes a declared-length stream without changing its HTTP framing', async () => {
+  it('writes a multi-chunk Uint8Array body with exact Content-Length', async () => {
     const fake = makeFakeDuplex();
-    const chunks = ['streamed ', 'body'];
-    let pulls = 0;
-    const body = {
-      contentLength: 13,
-      open: () => new ReadableStream<Uint8Array>({
-        pull(controller) {
-          const chunk = chunks[pulls++];
-          if (chunk === undefined) controller.close();
-          else controller.enqueue(new TextEncoder().encode(chunk));
-        },
-      }),
-    };
-    const promise = fetchOnStream(
-      { readable: fake.readable, writable: fake.writable },
-      { method: 'POST', path: '/', headers: [['Host', 'h']], body },
-    );
-    fake.respond('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
-    fake.endResponse();
-
-    await promise;
-
-    const text = decodeAscii(fake.written());
-    expect(text).toContain('Content-Length: 13\r\n');
-    expect(text.endsWith('\r\n\r\nstreamed body')).toBe(true);
-    expect(pulls).toBe(3);
-  });
-
-  it('does not pull the next body chunk while the writer is backpressured', async () => {
-    const fake = makeFakeDuplex();
-    const blocked = Promise.withResolvers<void>();
-    let pulls = 0;
-    let writes = 0;
+    const writes: number[] = [];
     const writable = new WritableStream<Uint8Array>({
       async write(chunk) {
-        writes += 1;
-        if (writes === 2) await blocked.promise;
+        writes.push(chunk.byteLength);
         const writer = fake.writable.getWriter();
         try {
           await writer.write(chunk);
@@ -228,53 +196,42 @@ describe('fetchOnStream — request body serialization', () => {
         }
       },
     });
-    const body = {
-      contentLength: 2,
-      open: () => new ReadableStream<Uint8Array>({
-        pull(controller) {
-          pulls += 1;
-          if (pulls <= 2) controller.enqueue(new Uint8Array([0x60 + pulls]));
-          else controller.close();
-        },
-      }, { highWaterMark: 0 }),
-    };
+    const body = new Uint8Array(40000);
+    body.fill(0x61);
     const promise = fetchOnStream(
       { readable: fake.readable, writable },
       { method: 'POST', path: '/', headers: [['Host', 'h']], body },
     );
-
-    await vi.waitFor(() => expect(writes).toBe(2));
-    expect(pulls).toBe(1);
-    blocked.resolve();
     fake.respond('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
     fake.endResponse();
 
     await promise;
-    expect(pulls).toBe(3);
+
+    const text = decodeAscii(fake.written());
+    expect(text).toContain('Content-Length: 40000\r\n');
+    expect(text.endsWith(`\r\n\r\n${'a'.repeat(40000)}`)).toBe(true);
+    // 1 head write + 3 body writes (16384 + 16384 + 7232).
+    expect(writes.slice(1)).toEqual([16384, 16384, 7232]);
   });
 
-  it.each([
-    { contentLength: 2, payload: 'one', title: 'exceeds' },
-    { contentLength: 4, payload: 'one', title: 'ends before' },
-  ])('rejects a stream that $title its declared length', async ({ contentLength, payload }) => {
+  it('emits Content-Length: 0 for an empty Uint8Array body', async () => {
     const fake = makeFakeDuplex();
-    const body = {
-      contentLength,
-      open: () => new Blob([payload]).stream(),
-    };
-
-    await expect(fetchOnStream(
+    const promise = fetchOnStream(
       { readable: fake.readable, writable: fake.writable },
-      { method: 'POST', path: '/', headers: [['Host', 'h']], body },
-    )).rejects.toThrow(RangeError);
+      { method: 'POST', path: '/', headers: [['Host', 'h']], body: new Uint8Array(0) },
+    );
+    fake.respond('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
+    fake.endResponse();
+
+    await promise;
+
+    const text = decodeAscii(fake.written());
+    expect(text).toContain('Content-Length: 0\r\n');
   });
 
-  it('cancels the source with the original writer failure', async () => {
+  it('releases the writer lock when writing the body rejects', async () => {
     const fake = makeFakeDuplex();
     const failure = new Error('socket write failed');
-    const cancel = vi.fn(() => {
-      throw new Error('source cancellation failed');
-    });
     let writes = 0;
     const writable = new WritableStream<Uint8Array>({
       write() {
@@ -283,26 +240,20 @@ describe('fetchOnStream — request body serialization', () => {
       },
     });
 
-    const promise = fetchOnStream(
+    await expect(fetchOnStream(
       { readable: fake.readable, writable },
       {
         method: 'POST',
         path: '/',
         headers: [['Host', 'h']],
-        body: {
-          contentLength: 1,
-          open: () => new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(new Uint8Array([1]));
-            },
-            cancel,
-          }),
-        },
+        body: new Uint8Array([1, 2, 3]),
       },
-    );
+    )).rejects.toBe(failure);
 
-    await expect(promise).rejects.toBe(failure);
-    expect(cancel).toHaveBeenCalledWith(failure);
+    expect(() => {
+      const w = writable.getWriter();
+      w.releaseLock();
+    }).not.toThrow();
   });
 });
 

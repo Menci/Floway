@@ -34,8 +34,6 @@ export {
 
 export { reassembleAnthropicMessagesEvents } from './anthropic-messages/reassemble.ts';
 
-export { parseAnthropicMessagesStream } from './anthropic-messages/stream.ts';
-
 export {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   collectAnthropicMessagesProtocolEventsToResult,
@@ -114,8 +112,6 @@ export {
 
 export { isOpenAIUsageOnlyEventShape } from './common/openai-stream.ts';
 
-export { parseTargetStreamFrames } from './common/parse-events.ts';
-
 export { parseSSEStream } from './common/parse-sse.ts';
 
 export {
@@ -170,17 +166,13 @@ export {
   collectGeminiGenerateContentProtocolEventsToResult,
 } from './gemini-generate-content/to-result.ts';
 
-export { billableUsageFromGeminiGenerateContentEvent, billableUsageFromGeminiGenerateContentUsage } from './gemini-generate-content/usage.ts';
 export { geminiGenerateContentProtocolFrameToSSEFrame } from './gemini-generate-content/to-sse.ts';
-export { parseGeminiGenerateContentStream } from './gemini-generate-content/stream.ts';
 
 export { isOpenAIAudioTranscriptionDoneEvent } from './openai-audio/index.ts';
 
 export { openaiChatCompletionsErrorPayloadMessage } from './openai-chat-completions/errors.ts';
 
 export { reassembleOpenAIChatCompletionsEvents } from './openai-chat-completions/reassemble.ts';
-
-export { parseOpenAIChatCompletionsStream } from './openai-chat-completions/stream.ts';
 
 export { collectOpenAIChatCompletionsProtocolEventsToResult } from './openai-chat-completions/to-result.ts';
 

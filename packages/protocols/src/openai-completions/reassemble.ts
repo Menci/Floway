@@ -49,7 +49,7 @@ export const reassembleOpenAICompletionsEvents = async (chunks: AsyncIterable<Op
       model = chunk.model;
       created = chunk.created;
     }
-    if (systemFingerprint === undefined && chunk.system_fingerprint !== undefined) {
+    if (systemFingerprint === undefined && chunk.system_fingerprint != null) {
       systemFingerprint = chunk.system_fingerprint;
     }
     if (chunk.usage) {

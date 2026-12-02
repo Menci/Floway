@@ -63,7 +63,9 @@ const openaiResponsesMessageEvents = (item: OpenAIResponsesOutputMessageEx, outp
         content: item.content.map(part =>
           part.type === 'output_text'
             ? { type: 'output_text', text: '', annotations: [] }
-            : { type: 'refusal', refusal: '' }),
+            : part.type === 'refusal'
+              ? { type: 'refusal', refusal: '' }
+              : part),
       },
     },
   ];
@@ -105,28 +107,46 @@ const openaiResponsesMessageEvents = (item: OpenAIResponsesOutputMessageEx, outp
       return;
     }
 
+    if (part.type === 'refusal') {
+      events.push({
+        type: 'response.content_part.added',
+        item_id: itemId,
+        output_index: outputIndex,
+        content_index: contentIndex,
+        part: { type: 'refusal', refusal: '' },
+      });
+      if (part.refusal.length > 0) {
+        events.push({
+          type: 'response.refusal.delta',
+          item_id: itemId,
+          output_index: outputIndex,
+          content_index: contentIndex,
+          delta: part.refusal,
+        });
+      }
+      events.push({
+        type: 'response.refusal.done',
+        item_id: itemId,
+        output_index: outputIndex,
+        content_index: contentIndex,
+        refusal: part.refusal,
+      });
+      events.push({
+        type: 'response.content_part.done',
+        item_id: itemId,
+        output_index: outputIndex,
+        content_index: contentIndex,
+        part,
+      });
+      return;
+    }
+
     events.push({
       type: 'response.content_part.added',
       item_id: itemId,
       output_index: outputIndex,
       content_index: contentIndex,
-      part: { type: 'refusal', refusal: '' },
-    });
-    if (part.refusal.length > 0) {
-      events.push({
-        type: 'response.refusal.delta',
-        item_id: itemId,
-        output_index: outputIndex,
-        content_index: contentIndex,
-        delta: part.refusal,
-      });
-    }
-    events.push({
-      type: 'response.refusal.done',
-      item_id: itemId,
-      output_index: outputIndex,
-      content_index: contentIndex,
-      refusal: part.refusal,
+      part,
     });
     events.push({
       type: 'response.content_part.done',
@@ -159,7 +179,7 @@ const openaiResponsesReasoningEvents = (item: OpenAIResponsesOutputReasoning, ou
     },
   ];
 
-  item.summary.forEach((part, summaryIndex) => {
+  (item.summary ?? []).forEach((part, summaryIndex) => {
     events.push({
       type: 'response.reasoning_summary_part.added',
       item_id: item.id,

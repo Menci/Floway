@@ -13,7 +13,6 @@ import type { SourceEventWriterOptions } from '../../../shared/event-writer-opti
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import { toOpenAIChatCompletionsInputAssistantTurn, type OpenAIChatCompletionsOutputAssistantTurnState } from '../as-target/assistant-turn.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
-import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   type OpenAIChatCompletionsAnnotation,
   type OpenAIChatCompletionsAssistantDeltaEx,
@@ -75,7 +74,7 @@ type ChatTextField = 'content' | 'refusal' | 'reasoning_text';
 export const writeOpenAIChatCompletionsEvents = async function* (
   records: AsyncIterable<IRRecord>,
   options: OpenAIChatCompletionsEventWriterOptions,
-): AsyncGenerator<ProtocolFrame<OpenAIChatCompletionsStreamEvent>> {
+): AsyncGenerator<OpenAIChatCompletionsStreamEvent> {
   let metadata = { id: '', model: '', created: 0 };
   let started = false;
   const startedChoices = new Set<number>();
@@ -125,7 +124,7 @@ export const writeOpenAIChatCompletionsEvents = async function* (
 
   // Continuous usage is cumulative metadata on emitted choice chunks.
   // https://github.com/vllm-project/vllm/blob/d5f0a6e829faa69d1db289bf62b14dae136c02b2/vllm/entrypoints/openai/chat_completion/serving.py#L798-L871
-  const chunk = (choices: ChatChoiceChunk[], fields: ChatChunkFields = {}): ProtocolFrame<OpenAIChatCompletionsStreamEvent> => {
+  const chunk = (choices: ChatChoiceChunk[], fields: ChatChunkFields = {}): OpenAIChatCompletionsStreamEvent => {
     const event: OpenAIChatCompletionsStreamEvent = {
       id: metadata.id,
       object: 'chat.completion.chunk',
@@ -136,14 +135,14 @@ export const writeOpenAIChatCompletionsEvents = async function* (
       ...fields,
     };
     for (const choice of choices) nativeAccumulator(choice.index).accept({ ...event, choices: [choice] });
-    return eventFrame(event);
+    return event;
   };
   const deltaFrame = (
     choice: number,
     delta: OpenAIChatCompletionsAssistantDeltaEx,
     tier?: string,
-  ): ProtocolFrame<OpenAIChatCompletionsStreamEvent> => chunk([{ index: choice, delta, finish_reason: null }], tierFields(tier));
-  const ensureChoice = (choice: number, tier?: string): ProtocolFrame<OpenAIChatCompletionsStreamEvent> | undefined => {
+  ): OpenAIChatCompletionsStreamEvent => chunk([{ index: choice, delta, finish_reason: null }], tierFields(tier));
+  const ensureChoice = (choice: number, tier?: string): OpenAIChatCompletionsStreamEvent | undefined => {
     if (startedChoices.has(choice)) return undefined;
     startedChoices.add(choice);
     tools.set(choice, createIRUnitIndexAllocator());
@@ -157,7 +156,7 @@ export const writeOpenAIChatCompletionsEvents = async function* (
     item: IRToolCallItem,
     ordinal: number,
     tier?: string,
-  ): ProtocolFrame<OpenAIChatCompletionsStreamEvent> => {
+  ): OpenAIChatCompletionsStreamEvent => {
     const callId = item.call_id === undefined || item.call_id === IRAbsent ? `${metadata.id}_${choice}_${itemIndex}` : item.call_id;
     const call = item.type === 'custom_tool_call'
       ? { index: ordinal, id: callId, type: 'custom' as const, custom: { name: item.name } }
@@ -168,7 +167,7 @@ export const writeOpenAIChatCompletionsEvents = async function* (
   for await (const { record, collector } of consumeIRRecords(records)) {
     const { state } = collector;
     if (record.type === 'error') {
-      yield eventFrame({ error: openaiChatCompletionsErrorFromIR(record.error) } as unknown as OpenAIChatCompletionsStreamEvent);
+      yield { error: openaiChatCompletionsErrorFromIR(record.error) } as unknown as OpenAIChatCompletionsStreamEvent;
       return;
     }
     if (record.type === 'write' && record.path[0] === 'model' && typeof record.value === 'string') metadata.model = record.value;
@@ -399,7 +398,6 @@ export const writeOpenAIChatCompletionsEvents = async function* (
 
     if (record.type === 'finish') {
       if (state.usage !== undefined) yield chunk([], { usage: usageFromIR(state.usage), ...tierFields(tier) });
-      yield doneFrame();
     }
   }
 };

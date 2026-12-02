@@ -17,7 +17,6 @@ import {
   type AnthropicMessagesUsageDeltaEx,
   createAnthropicMessagesEventAccumulator,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
 
 const messagesCitationToIR = (citation: AnthropicMessagesTextCitation): IROutputSourceCitation | undefined => {
   const isSearchLocation = citation.type === 'web_search_result_location' || citation.type === 'search_result_location';
@@ -65,7 +64,7 @@ interface MessagesBlockState {
 }
 
 export const readAnthropicMessagesEvents = async function* (
-  frames: AsyncIterable<ProtocolFrame<AnthropicMessagesStreamEventEx>>,
+  events: AsyncIterable<AnthropicMessagesStreamEventEx>,
   options: Partial<ToolNameContext> & {
     envelopedFunctionToolNames?: ReadonlySet<string>;
     roundTrip: RoundTripReader<'anthropicMessages'>;
@@ -133,9 +132,7 @@ export const readAnthropicMessagesEvents = async function* (
     blockStates.set(index, state);
   };
 
-  for await (const frame of frames) {
-    if (frame.type === 'done') throw new Error('Messages done arrived without message_stop');
-    const e = frame.event;
+  for await (const e of events) {
     if (e.type !== 'error') nativeAccumulator.accept(e);
     switch (e.type) {
     case 'message_start':

@@ -36,7 +36,7 @@ export const anthropicMessagesTargetProtocol: TargetProtocol<
       context: { ...flattened.context, envelopedFunctionToolNames: enveloped.names },
     };
   },
-  readEvents: (frames, context, roundTripReader) => readAnthropicMessagesEvents(frames, { ...context, roundTrip: roundTripReader }),
+  readEvents: (events, context, roundTripReader) => readAnthropicMessagesEvents(events, { ...context, roundTrip: roundTripReader }),
   readError: readAnthropicMessagesErrorBody,
 };
 

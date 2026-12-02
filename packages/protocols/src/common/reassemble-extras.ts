@@ -21,9 +21,9 @@
 // `system_fingerprint`, `service_tier`) — MUST be registered as known keys
 // by the caller, otherwise this helper concatenates the same value N times.
 
+import { isJsonObject } from './json.ts';
+
 const isPlainArray = (value: unknown): value is unknown[] => Array.isArray(value);
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const accumulate = (acc: Record<string, unknown>, key: string, value: unknown): void => {
   if (value === undefined || value === null) return;
@@ -34,16 +34,17 @@ const accumulate = (acc: Record<string, unknown>, key: string, value: unknown): 
     return;
   }
 
-  if (isPlainArray(existing) && isPlainArray(value) && existing.every(isPlainObject) && value.every(isPlainObject)) {
-    const merged = [...existing] as Record<string, unknown>[];
-    for (const incoming of value as Record<string, unknown>[]) {
+  if (isPlainArray(existing) && isPlainArray(value) && existing.every(isJsonObject) && value.every(isJsonObject)) {
+    const merged = [...existing];
+    for (const incoming of value) {
       const idx = typeof incoming.index === 'number' ? incoming.index : -1;
-      if (idx >= 0 && isPlainObject(merged[idx])) {
-        const into = merged[idx];
+      if (idx >= 0 && isJsonObject(merged[idx])) {
+        const into = { ...merged[idx] };
+        merged[idx] = into;
         for (const [k, v] of Object.entries(incoming)) {
           if (k === 'index') continue;
           if (typeof into[k] === 'string' && typeof v === 'string') into[k] = into[k] + v;
-          else if (isPlainObject(into[k]) && isPlainObject(v)) into[k] = { ...into[k], ...v };
+          else if (isJsonObject(into[k]) && isJsonObject(v)) into[k] = { ...into[k], ...v };
           else if (v !== undefined && v !== null) into[k] = v;
         }
       } else if (idx >= 0) {
@@ -56,7 +57,7 @@ const accumulate = (acc: Record<string, unknown>, key: string, value: unknown): 
     return;
   }
 
-  if (isPlainObject(existing) && isPlainObject(value)) {
+  if (isJsonObject(existing) && isJsonObject(value)) {
     acc[key] = { ...existing, ...value };
     return;
   }
@@ -64,7 +65,7 @@ const accumulate = (acc: Record<string, unknown>, key: string, value: unknown): 
   acc[key] = value;
 };
 
-export const captureExtras = (source: Record<string, unknown>, knownKeys: ReadonlySet<string>, into: Record<string, unknown>): void => {
+export const captureExtras = (source: Readonly<Record<string, unknown>>, knownKeys: ReadonlySet<string>, into: Record<string, unknown>): void => {
   for (const [key, value] of Object.entries(source)) {
     if (knownKeys.has(key)) continue;
     accumulate(into, key, value);

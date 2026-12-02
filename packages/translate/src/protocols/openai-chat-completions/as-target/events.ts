@@ -11,7 +11,6 @@ import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, type ReadFieldStates, type ReadFieldState, type TextFragmentId } from '../../../round-trip/reference/reference-builder.ts';
 import { unwrapCustomToolInput } from '../../../shared/custom-tool.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createOpenAIChatCompletionsEventAccumulator,
   type OpenAIChatCompletionsAnnotation,
@@ -120,7 +119,7 @@ interface ChatChoiceState {
 }
 
 export const readOpenAIChatCompletionsEvents = async function* (
-  frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>,
+  events: AsyncIterable<OpenAIChatCompletionsStreamEvent>,
   options: Partial<ToolNameContext> & {
     roundTrip: RoundTripReader<'openaiChatCompletions'>;
   },
@@ -511,9 +510,8 @@ export const readOpenAIChatCompletionsEvents = async function* (
     if (entry.finish_reason != null) endChoice(index, choice, entry.finish_reason);
   };
 
-  for await (const frame of frames) {
-    if (frame.type === 'done') { yield* finish(); return; }
-    const chunk: ChatChunk = frame.event;
+  for await (const event of events) {
+    const chunk: ChatChunk = event;
     if (chunk.error !== undefined) { ir.event({ type: 'error', error: openaiChatCompletionsErrorFromEvent(chunk.error) }); yield* ir.drain(); return; }
     const model = typeof chunk.model === 'string' && chunk.model !== '' ? chunk.model : undefined;
     if (model !== undefined) {

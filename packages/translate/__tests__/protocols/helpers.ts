@@ -31,16 +31,16 @@ const withoutProvenance = async function* (records: AsyncIterable<IRRecord>): As
   }
 };
 
-export const readAnthropicMessagesEvents = (frames: Parameters<typeof readAnthropicMessagesEventsProduction>[0], options: Omit<Parameters<typeof readAnthropicMessagesEventsProduction>[1], 'roundTrip'> = {}) =>
-  withoutProvenance(readAnthropicMessagesEventsProduction(frames, { ...options, roundTrip: reader<'anthropicMessages'>() }));
-export const readGeminiGenerateContentEvents = (frames: Parameters<typeof readGeminiGenerateContentEventsProduction>[0], options: Omit<Parameters<typeof readGeminiGenerateContentEventsProduction>[1], 'roundTrip'> = {}) =>
-  withoutProvenance(readGeminiGenerateContentEventsProduction(frames, { ...options, roundTrip: reader<'geminiGenerateContent'>() }));
-export const readOpenAIChatCompletionsEvents = (frames: Parameters<typeof readOpenAIChatCompletionsEventsProduction>[0], options: Omit<Parameters<typeof readOpenAIChatCompletionsEventsProduction>[1], 'roundTrip'> = {}) =>
-  withoutProvenance(readOpenAIChatCompletionsEventsProduction(frames, { ...options, roundTrip: reader<'openaiChatCompletions'>() }));
+export const readAnthropicMessagesEvents = (events: Parameters<typeof readAnthropicMessagesEventsProduction>[0], options: Omit<Parameters<typeof readAnthropicMessagesEventsProduction>[1], 'roundTrip'> = {}) =>
+  withoutProvenance(readAnthropicMessagesEventsProduction(events, { ...options, roundTrip: reader<'anthropicMessages'>() }));
+export const readGeminiGenerateContentEvents = (events: Parameters<typeof readGeminiGenerateContentEventsProduction>[0], options: Omit<Parameters<typeof readGeminiGenerateContentEventsProduction>[1], 'roundTrip'> = {}) =>
+  withoutProvenance(readGeminiGenerateContentEventsProduction(events, { ...options, roundTrip: reader<'geminiGenerateContent'>() }));
+export const readOpenAIChatCompletionsEvents = (events: Parameters<typeof readOpenAIChatCompletionsEventsProduction>[0], options: Omit<Parameters<typeof readOpenAIChatCompletionsEventsProduction>[1], 'roundTrip'> = {}) =>
+  withoutProvenance(readOpenAIChatCompletionsEventsProduction(events, { ...options, roundTrip: reader<'openaiChatCompletions'>() }));
 export const readOpenAIResponsesEvents = (
-  frames: Parameters<typeof readOpenAIResponsesEventsProduction>[0],
+  events: Parameters<typeof readOpenAIResponsesEventsProduction>[0],
   roundTrip: RoundTripReader<'openaiResponses'> = reader<'openaiResponses'>(),
-) => withoutProvenance(readOpenAIResponsesEventsProduction(frames, { roundTrip }));
+) => withoutProvenance(readOpenAIResponsesEventsProduction(events, { roundTrip }));
 export const writeAnthropicMessagesEvents = (records: Parameters<typeof writeAnthropicMessagesEventsProduction>[0], options: Omit<Parameters<typeof writeAnthropicMessagesEventsProduction>[1], 'roundTrip'> = {}) =>
   writeAnthropicMessagesEventsProduction(records, { ...options, roundTrip: writer<'anthropicMessages'>() });
 export const writeOpenAIChatCompletionsEvents = (records: Parameters<typeof writeOpenAIChatCompletionsEventsProduction>[0], options: Omit<Parameters<typeof writeOpenAIChatCompletionsEventsProduction>[1], 'roundTrip'> = {}) =>

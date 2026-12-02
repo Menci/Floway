@@ -7,6 +7,7 @@ import {
   unwrapErrorEnvelope,
 } from '../../../shared/api-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
+import { finiteJsonNumberValue } from '@floway-dev/protocols/common';
 import { geminiGenerateContentStatusForHttpStatus } from '@floway-dev/protocols/gemini-generate-content';
 
 // Google's HTTP/JSON error representation of `google.rpc.Status` uses numeric HTTP `code`
@@ -57,11 +58,12 @@ const googleRpcErrorToIR = (
   if (requireMessage && message === undefined) return undefined;
 
   const status = stringOf(source.status);
-  const httpStatus = typeof source.code === 'number' ? geminiGenerateContentStatusForHttpStatus(source.code) : undefined;
+  const numericCode = finiteJsonNumberValue(source.code);
+  const httpStatus = numericCode !== undefined ? geminiGenerateContentStatusForHttpStatus(numericCode) : undefined;
   const inferredType = (status === undefined ? undefined : googleRpcErrorType(status))
     ?? (httpStatus === undefined ? undefined : googleRpcErrorType(httpStatus));
 
-  if (typeof source.code !== 'number' && inferredType === undefined) {
+  if (numericCode === undefined && inferredType === undefined) {
     return extractStandardIRError(source, envelopeDetails, { requireMessage });
   }
 

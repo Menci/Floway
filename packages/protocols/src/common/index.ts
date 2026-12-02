@@ -12,10 +12,28 @@ export * from './histogram-percentile.ts';
 export * from './openai-stream.ts';
 export * from './opaque-value.ts';
 export * from './sse.ts';
-export * from './parse-sse.ts';
-export * from './parse-events.ts';
+export { parseSSEStream } from './parse-sse.ts';
 export * from './preferences.ts';
 
-export { isJsonObject, isRawNumber, jsonInteger, parseJsonNumber, parseJSONWithRawNumbers, type JsonNumber, type JsonObject } from './json.ts';
+export type {
+  ProtocolByteStream,
+  ProtocolDecodeError,
+  ProtocolEventStream,
+  ProtocolStreamError,
+  SseWireEvent,
+} from './decode-sse-events.ts';
+export type { MultipartFile } from './multipart.ts';
+
+export {
+  finiteJsonNumberValue,
+  isFiniteJsonNumber,
+  isJsonObject,
+  isRawNumber,
+  jsonInteger,
+  nonNegativeJsonInteger,
+  parseJSONWithRawNumbers,
+  type JsonNumber,
+  type JsonObject,
+} from './json.ts';
 export { captureExtras } from './reassemble-extras.ts';
 export type { OpenWire } from './open-wire.ts';

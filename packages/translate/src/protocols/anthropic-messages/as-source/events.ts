@@ -27,7 +27,6 @@ import {
   type AnthropicMessagesUsage,
 } from '@floway-dev/protocols/anthropic-messages';
 import { isJsonObject } from '@floway-dev/protocols/common';
-import { eventFrame, type EventFrame } from '@floway-dev/protocols/common';
 
 interface MessagesUnit {
   readonly path: IRPath;
@@ -76,7 +75,7 @@ interface AnthropicMessagesEventWriterOptions extends SourceEventWriterOptions<'
 export const writeAnthropicMessagesEvents = async function* (
   records: AsyncIterable<IRRecord>,
   options: AnthropicMessagesEventWriterOptions,
-): AsyncGenerator<EventFrame<AnthropicMessagesStreamEventEx>> {
+): AsyncGenerator<AnthropicMessagesStreamEventEx> {
   let metadata = { id: '', model: '' };
   let started = false;
   let finishReason: NonNullable<AnthropicMessagesResult['stop_reason']> = 'end_turn';
@@ -88,13 +87,13 @@ export const writeAnthropicMessagesEvents = async function* (
   let nextBlockIndex = 0;
   // Keep only the frontier block wire-open so the finish-time sidecar can close
   // before it. Clients that require serial blocks reorder this in the gateway.
-  let pendingBlockStop: EventFrame<AnthropicMessagesStreamEventEx> | undefined;
-  const emit = (event: AnthropicMessagesStreamEventEx): EventFrame<AnthropicMessagesStreamEventEx> => {
+  let pendingBlockStop: AnthropicMessagesStreamEventEx | undefined;
+  const emit = (event: AnthropicMessagesStreamEventEx): AnthropicMessagesStreamEventEx => {
     if (event.type !== 'error') nativeAccumulator.accept(event);
-    return eventFrame(event);
+    return event;
   };
 
-  const blockDelta = (index: number, delta: AnthropicMessagesContentBlockDeltaEvent['delta']): EventFrame<AnthropicMessagesStreamEventEx> =>
+  const blockDelta = (index: number, delta: AnthropicMessagesContentBlockDeltaEvent['delta']): AnthropicMessagesStreamEventEx =>
     emit({ type: 'content_block_delta', index, delta });
 
   const usage = (state: IROutput): AnthropicMessagesUsage => {

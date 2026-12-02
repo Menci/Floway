@@ -37,7 +37,7 @@ export interface OpenAICompletionsUsage {
   // Fireworks, OpenRouter, and xAI Grok all emit `cached_tokens` here on
   // /v1/completions, and Azure mirrors the schema. Floway extracts it when
   // present so billing metrics match what the upstream actually reported.
-  prompt_tokens_details?: { cached_tokens?: number };
+  prompt_tokens_details?: { cached_tokens?: number | null } | null;
 }
 
 // One streaming chunk on the wire. The final usage chunk (sent when
@@ -51,8 +51,8 @@ export interface OpenAICompletionsStreamEvent {
   created: number;
   model: string;
   choices: OpenAICompletionsChoiceStreaming[];
-  usage?: OpenAICompletionsUsage;
-  system_fingerprint?: string;
+  usage?: OpenAICompletionsUsage | null;
+  system_fingerprint?: string | null;
 }
 
 export interface OpenAICompletionsChoice {
@@ -68,9 +68,11 @@ export interface OpenAICompletionsResult {
   created: number;
   model: string;
   choices: OpenAICompletionsChoice[];
-  usage?: OpenAICompletionsUsage;
-  system_fingerprint?: string;
+  usage?: OpenAICompletionsUsage | null;
+  system_fingerprint?: string | null;
 }
 
+export { decodeOpenAICompletionsResult } from './result.ts';
+export { decodeOpenAICompletionsStream } from './stream.ts';
 export { reassembleOpenAICompletionsEvents } from './reassemble.ts';
 export { openaiCompletionsProtocolFrameToSSEFrame } from './to-sse.ts';

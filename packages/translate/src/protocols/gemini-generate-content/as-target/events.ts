@@ -14,7 +14,6 @@ import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import type { TextRange } from '../../../shared/text-range.ts';
 import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import { generateContentServiceTierToIR } from '../service-tier.ts';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
   appendGeminiGenerateContentPart,
@@ -234,7 +233,7 @@ const applyGroundingMetadata = (choice: GenerateContentChoiceState, metadata: Ge
 };
 
 export const readGeminiGenerateContentEvents = async function* (
-  frames: AsyncIterable<ProtocolFrame<GeminiGenerateContentStreamEvent>>,
+  events: AsyncIterable<GeminiGenerateContentStreamEvent>,
   options: Partial<ToolNameContext> & {
     readonly fallbackModel?: string;
     readonly envelopedFunctionToolNames?: ReadonlySet<string>;
@@ -518,12 +517,7 @@ export const readGeminiGenerateContentEvents = async function* (
     });
   };
 
-  for await (const frame of frames) {
-    if (frame.type === 'done') {
-      yield* finishStream();
-      return;
-    }
-    const event = frame.event;
+  for await (const event of events) {
     if (isGeminiGenerateContentErrorEvent(event)) {
       ir.event({ type: 'error', error: geminiGenerateContentErrorFromEvent(event) });
       yield* ir.drain();
