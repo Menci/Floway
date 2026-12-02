@@ -94,6 +94,7 @@ export const runWithClaudeCodeAnthropicMessagesProfile = async <TResult>(
   const ctx: AnthropicMessagesBoundaryCtx = {
     payload: { ...options.body, model: options.model.id },
     model: options.model,
+    ...(options.rawModelId !== undefined ? { rawModelId: options.rawModelId } : {}),
     upstreamId: options.upstreamId,
   };
 
