@@ -6,7 +6,7 @@ import { upstreamBaseFacts, type UpstreamSnapshot } from '@floway-dev/upstream';
 // Rebuilds outbound headers solely from the upstream's configured ingress rules:
 // unlisted inbound headers are dropped, passthrough rules (`value: null`) replay
 // client values in order, and configured rules remain plain strings.
-export const applyCustomIngressHeaderRules = (
+const applyCustomIngressHeaderRules = (
   inbound: HttpHeaders,
   rules: readonly CustomIngressHeaderRule[],
 ): HttpHeaders => {

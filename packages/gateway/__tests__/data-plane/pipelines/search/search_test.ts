@@ -642,7 +642,7 @@ describe('search/local-web-search split entries and backends', () => {
     host.discard(fpCall3);
     host.close();
 
-    // 3. Pre-aborted signal returns `{ type: 'error', errorCode: 'unavailable' }` (no `kind: 'abort'` arm), calls backend 0 times, and writes 0 usage rows.
+    // 3. Pre-aborted signal returns `{ type: 'error', errorCode: 'unavailable' }`, calls backend 0 times, and writes 0 usage rows.
     const aborted = new AbortController();
     aborted.abort('client-gone');
     const abortedHost = createHostScope({ signal: aborted.signal, waitUntil: p => { waitUntilWork.push(p); } });

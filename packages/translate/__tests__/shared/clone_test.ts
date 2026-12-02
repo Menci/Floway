@@ -86,3 +86,37 @@ test('rawJSON numbers survive schema cloning, reasoning-budget translation, and 
   expect(translatedError.type).toBe('rate_limit_error');
   expect(translatedError.message).toBe('quota exceeded');
 });
+
+test('cloneJsonValue and readGeminiGenerateContentRequest preserve integer-named propertyOrdering order', () => {
+  const ordered = new Proxy(
+    { '1': { type: 'string' }, '2': { type: 'string' }, second: { type: 'string' } },
+    { ownKeys: () => ['second', '2', '1'] },
+  );
+  const cloned = cloneJsonValue(ordered);
+  expect(Object.keys(cloned)).toEqual(['second', '2', '1']);
+  expect(JSON.stringify(cloned)).toBe('{"second":{"type":"string"},"2":{"type":"string"},"1":{"type":"string"}}');
+
+  const geminiRequest: GeminiGenerateContentRequest = {
+    model: 'gemini-2.5-pro',
+    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+    generationConfig: {
+      responseSchema: {
+        type: 'OBJECT',
+        propertyOrdering: ['second', '2', '1'],
+        properties: {
+          '1': { type: 'STRING' },
+          '2': { type: 'STRING' },
+          second: { type: 'STRING' },
+        },
+      },
+    },
+  };
+  const reading = readGeminiGenerateContentRequest(geminiRequest);
+  const schema = reading.request.settings.output_format?.type === 'json_schema'
+    ? reading.request.settings.output_format.schema
+    : undefined;
+  const props = schema && typeof schema === 'object' ? (schema as { properties?: Record<string, unknown> }).properties : undefined;
+  expect(props).toBeDefined();
+  expect(Object.keys(props!)).toEqual(['second', '2', '1']);
+  expect(JSON.stringify(props)).toBe('{"second":{"type":"string"},"2":{"type":"string"},"1":{"type":"string"}}');
+});

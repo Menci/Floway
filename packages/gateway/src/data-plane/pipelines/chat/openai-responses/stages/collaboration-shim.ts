@@ -31,7 +31,7 @@ const toolInventories = (
     item.type === 'additional_tools' || item.type === 'tool_search_output' ? [item.tools] : []),
 ];
 
-export const hasCollaborationNamespace = (payload: CanonicalOpenAIResponsesPayload): boolean =>
+const hasCollaborationNamespace = (payload: CanonicalOpenAIResponsesPayload): boolean =>
   toolInventories(payload).some(tools =>
     (tools ?? []).some(tool => tool.type === 'namespace' && tool.name === CLIENT_NAMESPACE))
   || payload.input.some(item =>
