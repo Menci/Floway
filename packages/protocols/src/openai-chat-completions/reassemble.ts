@@ -217,7 +217,7 @@ export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatComplet
       if (typeof delta.refusal === 'string') choice.refusal = (choice.refusal ?? '') + delta.refusal;
       if (Array.isArray(delta.reasoning_items)) choice.reasoningItems.push(...delta.reasoning_items);
       if (delta.reasoning_details != null) choice.reasoningDetails = accumulateReasoningDetails(choice.reasoningDetails, delta.reasoning_details);
-      if (delta.function_call !== undefined) {
+      if (delta.function_call != null) {
         const call = choice.functionCall ??= { name: '', arguments: '' };
         if (delta.function_call.name !== undefined) call.name = delta.function_call.name;
         if (delta.function_call.arguments !== undefined) call.arguments += delta.function_call.arguments;
