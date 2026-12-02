@@ -532,6 +532,48 @@ describe('callChatGPTOpenAIResponses — upstream classification', () => {
     expect(preservedNullBody).toHaveProperty('prompt_cache_key', null);
   });
 
+  test('derives distinct session_id and prompt_cache_key from call.sessionSeedText when leading user message is a rewritten system prompt', async () => {
+    seedFreshAccessToken();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => sseResponse());
+    const rewrittenSystemInput = [
+      { type: 'message' as const, role: 'user' as const, content: 'shared system prompt' },
+      { type: 'message' as const, role: 'user' as const, content: 'turn 1' },
+    ];
+
+    await callChatGPTOpenAIResponses({
+      upstreamId, account: activeAccount, model,
+      body: { instructions: '', input: rewrittenSystemInput, stream: true },
+      headers: new Headers(),
+      effects: makeEffects(),
+      call: { ...noopUpstreamCallOptions(), sessionSeedText: 'first conversation' },
+    });
+    await callChatGPTOpenAIResponses({
+      upstreamId, account: activeAccount, model,
+      body: { instructions: '', input: rewrittenSystemInput, stream: true },
+      headers: new Headers(),
+      effects: makeEffects(),
+      call: { ...noopUpstreamCallOptions(), sessionSeedText: 'second conversation' },
+    });
+    await callChatGPTOpenAIResponses({
+      upstreamId, account: activeAccount, model,
+      body: {
+        instructions: '',
+        input: [...rewrittenSystemInput, { type: 'message', role: 'assistant', content: 'ok' }, { type: 'message', role: 'user', content: 'turn 2' }],
+        stream: true,
+      },
+      headers: new Headers(),
+      effects: makeEffects(),
+      call: { ...noopUpstreamCallOptions(), sessionSeedText: 'first conversation' },
+    });
+
+    const firstBody = await readJsonRequest(fetchSpy.mock.calls[0][1] as RequestInit) as Record<string, unknown>;
+    const secondBody = await readJsonRequest(fetchSpy.mock.calls[1][1] as RequestInit) as Record<string, unknown>;
+    const followUpBody = await readJsonRequest(fetchSpy.mock.calls[2][1] as RequestInit) as Record<string, unknown>;
+    expect(firstBody.prompt_cache_key).toEqual(expect.any(String));
+    expect(firstBody.prompt_cache_key).not.toBe(secondBody.prompt_cache_key);
+    expect(followUpBody.prompt_cache_key).toBe(firstBody.prompt_cache_key);
+  });
+
   test('reads the turn-metadata blob from the body before the header', async () => {
     seedFreshAccessToken();
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(sseResponse());

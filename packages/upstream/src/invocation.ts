@@ -37,6 +37,7 @@ export interface AnthropicMessagesInvocation {
   readonly targetApi: ChatTargetApi;
   readonly headers: Headers;
   anthropicBeta: readonly string[];
+  sessionSeedText?: string;
 }
 
 export interface OpenAIResponsesInvocation {
@@ -49,6 +50,7 @@ export interface OpenAIResponsesInvocation {
   readonly candidate: ModelCandidate;
   readonly targetApi: ChatTargetApi;
   readonly headers: Headers;
+  sessionSeedText?: string;
 }
 
 export interface OpenAIChatCompletionsInvocation {

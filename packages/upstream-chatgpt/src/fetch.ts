@@ -265,7 +265,7 @@ const buildChatGPTRequestIdentity = (
     ?? stringField(clientTurnMetadata, 'session_id')
     ?? trimHeader(opts.headers, 'session-id')
     ?? trimHeader(opts.headers, 'session_id')
-    ?? deriveSessionIdFromInput(body)
+    ?? deriveSessionIdFromInput(body, opts.call.sessionSeedText)
     ?? uuidV7();
   const threadId = stringField(clientMetadata, 'thread_id')
     ?? stringField(clientTurnMetadata, 'thread_id')
@@ -304,13 +304,16 @@ const buildChatGPTRequestIdentity = (
 // code path with the input already expanded from the snapshot in
 // attempt.ts, so they hash the same prefix as the original turn and get
 // the same session id — no server-side session map required.
-const deriveSessionIdFromInput = (body: ChatGPTOpenAIResponsesBody): string | null => {
+const deriveSessionIdFromInput = (body: ChatGPTOpenAIResponsesBody, sessionSeedText?: string): string | null => {
+  if (sessionSeedText !== undefined) {
+    return sha256JsonUuid(sessionSeedText, '\u0001');
+  }
   const seed = seedUpToFirstUserMessage(body.input);
   if (seed === null) return null;
   const instructions = typeof body.instructions === 'string' ? body.instructions : '';
   // U+0001 keeps the instructions and JSON seed components unambiguous in the
   // hash input.
-  return sha256JsonUuid(seed, `${instructions}`);
+  return sha256JsonUuid(seed, `${instructions}\u0001`);
 };
 
 const seedUpToFirstUserMessage = (input: readonly CanonicalOpenAIResponsesInputItem[]): readonly CanonicalOpenAIResponsesInputItem[] | null => {

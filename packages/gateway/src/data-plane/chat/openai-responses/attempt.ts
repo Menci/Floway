@@ -133,7 +133,10 @@ const dispatchOpenAIResponses = async (
       body,
       invocation.action,
       ctx.abortSignal,
-      buildUpstreamCallOptions(candidate, ctx, invocation.headers),
+      {
+        ...buildUpstreamCallOptions(candidate, ctx, invocation.headers),
+        ...(invocation.sessionSeedText !== undefined ? { sessionSeedText: invocation.sessionSeedText } : {}),
+      },
     );
     return await upstreamOpenAIResponsesResultToExecuteResult(upstreamResult, candidate, targetApi, ctx);
   }

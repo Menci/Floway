@@ -11,4 +11,5 @@ export interface AnthropicMessagesBoundaryCtx {
   payload: AnthropicMessagesPayload;
   readonly model: UpstreamModel;
   readonly upstreamId: string;
+  readonly sessionSeedText?: string;
 }

@@ -49,6 +49,7 @@ export const createClaudeCodeUpstream = (record: UpstreamRecord): Upstream => {
           body,
           headers: opts.headers,
           anthropicBeta: opts.anthropicBeta,
+          ...(opts.sessionSeedText !== undefined ? { sessionSeedText: opts.sessionSeedText } : {}),
         },
         // `callClaudeCodeAnthropicMessages` re-attaches the dated upstream id
         // (from `model.upstreamData.upstreamModelId`) on the wire so Anthropic

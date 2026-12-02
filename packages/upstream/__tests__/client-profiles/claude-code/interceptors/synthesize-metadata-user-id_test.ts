@@ -71,3 +71,40 @@ test('session_id differs when system prompt is shared but user message differs (
     throw new Error('expected different session_ids for distinct user prompts sharing a system prompt');
   }
 });
+
+test('prefers pre-rewrite sessionSeedText over messages[0] when provided', async () => {
+  const rewrittenSystem = 'Shared system prompt rewritten to user';
+  const a: AnthropicMessagesBoundaryCtx = {
+    ...invocation({
+      model: 'm',
+      max_tokens: 1,
+      messages: [
+        { role: 'user', content: rewrittenSystem },
+        { role: 'user', content: 'hello' },
+      ],
+    }),
+    sessionSeedText: 'hello',
+  };
+  const b: AnthropicMessagesBoundaryCtx = {
+    ...invocation({
+      model: 'm',
+      max_tokens: 1,
+      messages: [
+        { role: 'user', content: rewrittenSystem },
+        { role: 'user', content: 'goodbye' },
+      ],
+    }),
+    sessionSeedText: 'goodbye',
+  };
+
+  await synthesizeMetadataUserId(a, {}, okEvents);
+  await synthesizeMetadataUserId(b, {}, okEvents);
+
+  const ad = parseMetadataUserID(a.payload.metadata!.user_id!)!;
+  const bd = parseMetadataUserID(b.payload.metadata!.user_id!)!;
+  // Matches the deterministic session_id for 'hello' without system rewriting.
+  assertEquals(ad.sessionId, '80fb0a05-3393-495f-99f1-686f0c95e983');
+  if (ad.sessionId === bd.sessionId) {
+    throw new Error('expected different session_ids for distinct sessionSeedText values');
+  }
+});

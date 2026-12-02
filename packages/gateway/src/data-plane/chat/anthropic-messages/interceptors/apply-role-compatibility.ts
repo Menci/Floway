@@ -49,6 +49,16 @@ const disallowedContentSystemMessageIndexes = (messages: readonly AnthropicMessa
   return invalid;
 };
 
+const extractFirstUserText = (messages: readonly AnthropicMessagesMessage[]): string | undefined => {
+  const firstUser = messages.find(message => message.role === 'user');
+  if (!firstUser) return undefined;
+  if (typeof firstUser.content === 'string') return firstUser.content;
+  return firstUser.content
+    .map(part => (part.type === 'text' ? part.text : ''))
+    .filter(Boolean)
+    .join('\n');
+};
+
 export const withRoleCompatibilityApplied: AnthropicMessagesPayloadInterceptor = (ctx, _gatewayCtx, run) => {
   if (ctx.targetApi !== 'anthropicMessages') return run();
   const flags = ctx.candidate.model.enabledFlags;
@@ -58,6 +68,10 @@ export const withRoleCompatibilityApplied: AnthropicMessagesPayloadInterceptor =
   if (!rewriteInlineSystem && !rewriteDisallowedSystem) return run();
 
   const { system, messages } = ctx.payload;
+  if (rewriteAllSystemToUser && ctx.sessionSeedText === undefined) {
+    const firstUserText = extractFirstUserText(messages);
+    if (firstUserText !== undefined) ctx.sessionSeedText = firstUserText;
+  }
   const disallowedIndexes = !rewriteInlineSystem && rewriteDisallowedSystem ? disallowedContentSystemMessageIndexes(messages) : undefined;
   const rewritten = messages.map((message, index): AnthropicMessagesMessage =>
     message.role === 'system' && (rewriteInlineSystem || disallowedIndexes?.has(index))

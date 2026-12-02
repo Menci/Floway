@@ -259,6 +259,7 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
             body,
             headers: opts.headers,
             anthropicBeta: opts.anthropicBeta,
+            ...(opts.sessionSeedText !== undefined ? { sessionSeedText: opts.sessionSeedText } : {}),
           },
           ({ body: wireBody, headers: profileHeaders }) =>
             callStreaming(customFetchAnthropicMessages, model, wireBody, signal, applyIngressHeaderRules(profileHeaders, opts.headers), parseAnthropicMessagesStream, opts),

@@ -45,6 +45,7 @@ export interface ClaudeCodeAnthropicMessagesProfileOptions {
   readonly body: Omit<AnthropicMessagesPayload, 'model'>;
   readonly headers: Headers;
   readonly anthropicBeta: readonly string[];
+  readonly sessionSeedText?: string;
 }
 
 export interface ClaudeCodeAnthropicMessagesShapedCall {
@@ -93,6 +94,7 @@ export const runWithClaudeCodeAnthropicMessagesProfile = async <TResult>(
     payload: { ...options.body, model: options.model.id },
     model: options.model,
     upstreamId: options.upstreamId,
+    ...(options.sessionSeedText !== undefined ? { sessionSeedText: options.sessionSeedText } : {}),
   };
 
   const passthroughHeaders = headersForAnthropicMessagesCall([...options.headers], options.anthropicBeta);

@@ -1,6 +1,16 @@
 import type { OpenAIResponsesInterceptor } from './types.ts';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
+const extractFirstUserText = (input: readonly CanonicalOpenAIResponsesInputItem[]): string | undefined => {
+  const firstUser = input.find(item => item.type === 'message' && item.role === 'user');
+  if (!firstUser || firstUser.type !== 'message') return undefined;
+  if (typeof firstUser.content === 'string') return firstUser.content;
+  return firstUser.content
+    .map(part => (part.type === 'input_text' ? part.text : ''))
+    .filter(Boolean)
+    .join('\n');
+};
+
 export const withRoleCompatibilityApplied: OpenAIResponsesInterceptor = (ctx, _gatewayCtx, run) => {
   if (ctx.targetApi !== 'openaiResponses') return run();
 
@@ -12,6 +22,10 @@ export const withRoleCompatibilityApplied: OpenAIResponsesInterceptor = (ctx, _g
   if (!rewriteAllSystemToUser && !rewriteSystemToDeveloper && !rewriteDeveloperToSystem && !rewriteMidConvSystemToUser) return run();
 
   const { instructions, input } = ctx.payload;
+  if (rewriteAllSystemToUser && ctx.sessionSeedText === undefined) {
+    const firstUserText = extractFirstUserText(input);
+    if (firstUserText !== undefined) ctx.sessionSeedText = firstUserText;
+  }
   const first = input[0];
   const needsEmptyInstructions = rewriteAllSystemToUser && (Boolean(instructions) || first?.type !== 'message' || first.role !== 'user');
   let crossedLeadingSystemRun = false;

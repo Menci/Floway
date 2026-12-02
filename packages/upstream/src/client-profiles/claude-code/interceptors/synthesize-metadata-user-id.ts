@@ -37,7 +37,7 @@ export const synthesizeMetadataUserId = async <TResult>(
   if (typeof existing === 'string' && existing.length > 0) return await run();
 
   const deviceId = deviceIdForUpstream(ctx.upstreamId);
-  const sessionId = sessionIdForPayload(ctx.upstreamId, ctx.payload);
+  const sessionId = sessionIdForPayload(ctx.upstreamId, ctx.payload, ctx.sessionSeedText);
   const userId = JSON.stringify({ device_id: deviceId, account_uuid: '', session_id: sessionId });
 
   ctx.payload = { ...ctx.payload, metadata: { ...ctx.payload.metadata, user_id: userId } };
@@ -55,8 +55,12 @@ const deviceIdForUpstream = (upstreamId: string): string =>
 // different ids. Mirrors the strategy the Codex provider uses for its own
 // session-id derivation, with a per-upstream salt so two upstreams running
 // the same script don't collide.
-const sessionIdForPayload = (upstreamId: string, payload: Pick<AnthropicMessagesPayload, 'messages'>): string => {
-  const firstUser = firstUserMessageText(payload.messages);
+const sessionIdForPayload = (
+  upstreamId: string,
+  payload: Pick<AnthropicMessagesPayload, 'messages'>,
+  sessionSeedText?: string,
+): string => {
+  const firstUser = sessionSeedText ?? firstUserMessageText(payload.messages);
   return sha256Uuidv4(`claude-code-session:${upstreamId}${firstUser}`);
 };
 

@@ -115,3 +115,23 @@ test('applies overlapping flags in system-to-developer then developer-to-system 
     ],
   );
 });
+
+test('captures pre-rewrite first user message text as sessionSeedText under rewrite-all-system-to-user', async () => {
+  const invocation: OpenAIResponsesInvocation = {
+    payload: {
+      model: 'test-model',
+      instructions: 'top rules',
+      input: [
+        { type: 'message', role: 'developer', content: 'dev rules' },
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'first real user turn' }] },
+      ],
+    },
+    candidate: stubModelCandidate({ enabledFlags: new Set([rewriteAllSystemToUserFlag]) }),
+    targetApi: 'openaiResponses',
+    headers: new Headers(),
+    action: 'generate',
+  };
+
+  await withRoleCompatibilityApplied(invocation, gatewayCtx, okEvents);
+  assertEquals(invocation.sessionSeedText, 'first real user turn');
+});
