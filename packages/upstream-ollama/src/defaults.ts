@@ -1,4 +1,4 @@
-import type { FlagDefaults } from '@floway-dev/upstream';
+import type { FlagDefaults, FlagId } from '@floway-dev/upstream';
 
 export const OLLAMA_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': false,
@@ -29,3 +29,6 @@ export const OLLAMA_DEFAULT_FLAGS: FlagDefaults = {
   // There is no point to request stateful mode from Ollama.
   'openai-responses-store-false': true,
 };
+
+// Endpoints and models are operator-configured, so every flag can apply.
+export const OLLAMA_UNAVAILABLE_FLAGS: readonly FlagId[] = [];

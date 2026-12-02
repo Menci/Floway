@@ -1,5 +1,5 @@
 import type { OpenAIAudioTranscriptionRequest } from './audio.ts';
-import type { FlagDefaults } from './flags.ts';
+import type { FlagDefaults, FlagId } from './flags.ts';
 import type { OpenAIImagesEditsRequest } from './images.ts';
 import type { UpstreamModelConfig } from './model-config.ts';
 import type { UpstreamModel, UpstreamKind, UpstreamRecord } from './model.ts';
@@ -177,4 +177,10 @@ export interface UpstreamModule {
   // Exhaustive default map over every catalog flag id for a fresh
   // upstream of this kind; see each provider package's `defaults.ts`.
   defaultFlags: FlagDefaults;
+  // Flags that cannot apply to any upstream of this kind: they act only on a
+  // protocol the kind never serves, or the kind's own wire contract makes any
+  // value but the default wrong. The gateway hides them from the dashboard,
+  // rejects operator overrides for them, and resolves them to `defaultFlags`.
+  // Kinds whose endpoints and models are operator-configured leave this empty.
+  unavailableFlags: readonly FlagId[];
 }

@@ -103,6 +103,16 @@ export const validateFlagOverridesRecord = (
   return sorted;
 };
 
+// Drop the given flags from an override layer. A kind's unavailable flags pass
+// through this before layering so an override persisted for one of them never
+// takes effect.
+export const omitFlags = (overrides: FlagOverrides, ids: readonly FlagId[]): FlagOverrides => {
+  if (!ids.some(id => id in overrides)) return overrides;
+  const result: FlagOverrides = { ...overrides };
+  for (const id of ids) delete result[id];
+  return result;
+};
+
 export const parseFlagOverridesWire = (value: unknown): FlagOverrides =>
   validateFlagOverridesRecord(value, {
     notObject: 'flag_overrides must be an object of { flagId: boolean }',

@@ -43,12 +43,14 @@ export function FeatureFlagsEditor({
   inherited,
   onChange,
   readOnly = false,
+  unavailable,
   value,
 }: {
   defaults: FlagDefaults;
   inherited?: FlagOverrides | undefined;
   onChange: (value: FlagOverrides) => void;
   readOnly?: boolean | undefined;
+  unavailable: readonly FlagId[];
   value: FlagOverrides;
 }) {
   const { t } = useTranslation();
@@ -60,8 +62,8 @@ export function FeatureFlagsEditor({
   const inheritedValue = (id: string) => inherited?.[id as keyof FlagOverrides] ?? defaults[id as keyof FlagDefaults] ?? false;
   const groupedFlags = flagGroupOrder.map(id => ({
     id,
-    flags: OPTIONAL_FLAG_IDS.filter(flagId => flagGroupById[flagId] === id),
-  }));
+    flags: OPTIONAL_FLAG_IDS.filter(flagId => flagGroupById[flagId] === id && !unavailable.includes(flagId)),
+  })).filter(group => group.flags.length > 0);
 
   // Deliberately not `SettingsCard`: a flag row carries a multi-paragraph
   // inline-markdown description, and the card's bordered, rounded, hover-lit

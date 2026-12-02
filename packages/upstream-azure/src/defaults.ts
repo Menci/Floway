@@ -1,4 +1,4 @@
-import type { FlagDefaults } from '@floway-dev/upstream';
+import type { FlagDefaults, FlagId } from '@floway-dev/upstream';
 
 export const AZURE_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': false,
@@ -26,3 +26,6 @@ export const AZURE_DEFAULT_FLAGS: FlagDefaults = {
   'usage-exclusive-cached-tokens': false,
   'openai-responses-store-false': false,
 };
+
+// Endpoints and models are operator-configured, so every flag can apply.
+export const AZURE_UNAVAILABLE_FLAGS: readonly FlagId[] = [];

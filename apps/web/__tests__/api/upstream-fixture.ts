@@ -18,6 +18,7 @@ const commonFields = {
   updated_at: '',
   flag_overrides: {},
   flag_defaults: flagDefaults,
+  unavailable_flags: [],
   disabled_public_model_ids: [],
   proxy_fallback_list: [],
   model_prefix: null,

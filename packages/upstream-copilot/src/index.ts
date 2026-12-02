@@ -1,10 +1,11 @@
-import { COPILOT_DEFAULT_FLAGS } from './defaults.ts';
+import { COPILOT_DEFAULT_FLAGS, COPILOT_UNAVAILABLE_FLAGS } from './defaults.ts';
 import { createCopilotUpstream } from './upstream.ts';
 import type { UpstreamModule } from '@floway-dev/upstream';
 
 export const copilotUpstreamModule: UpstreamModule = {
   create: createCopilotUpstream,
   defaultFlags: COPILOT_DEFAULT_FLAGS,
+  unavailableFlags: COPILOT_UNAVAILABLE_FLAGS,
 };
 
 export {

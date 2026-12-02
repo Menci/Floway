@@ -1,4 +1,4 @@
-import type { FlagDefaults } from '@floway-dev/upstream';
+import type { FlagDefaults, FlagId } from '@floway-dev/upstream';
 
 export const KIMI_CODE_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': false,
@@ -34,3 +34,11 @@ export const KIMI_CODE_DEFAULT_FLAGS: FlagDefaults = {
   'usage-exclusive-cached-tokens': false,
   'openai-responses-store-false': false,
 };
+
+// Kimi Code serves Moonshot's own coding endpoints, never the DeepSeek, Qwen,
+// or Mistral wire dialects.
+export const KIMI_CODE_UNAVAILABLE_FLAGS: readonly FlagId[] = [
+  'vendor-deepseek',
+  'vendor-qwen',
+  'vendor-mistral',
+];

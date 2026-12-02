@@ -1,4 +1,4 @@
-import type { FlagDefaults } from '@floway-dev/upstream';
+import type { FlagDefaults, FlagId } from '@floway-dev/upstream';
 
 export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': false,
@@ -33,3 +33,19 @@ export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
   // lose web search results across turns.
   'openai-responses-store-false': false,
 };
+
+// ChatGPT serves OpenAI Responses and OpenAI images only, through OpenAI's own
+// dialect:
+// - vendor dialects never apply;
+// - without an Anthropic Messages endpoint, the Anthropic web search shim is
+//   unconditional;
+// - the Codex request builder always sends `store: false` (see `fetch.ts`);
+// - usage follows the OpenAI convention, so cached tokens are never exclusive.
+export const CHATGPT_UNAVAILABLE_FLAGS: readonly FlagId[] = [
+  'vendor-deepseek',
+  'vendor-qwen',
+  'vendor-mistral',
+  'anthropic-messages-web-search-shim',
+  'openai-responses-store-false',
+  'usage-exclusive-cached-tokens',
+];

@@ -29,6 +29,7 @@ const copyableRecord = (source: UpstreamRecord, name: string, hue: number): Upst
     updated_at: '',
     flag_overrides: structuredClone(source.flag_overrides),
     flag_defaults: structuredClone(source.flag_defaults),
+    unavailable_flags: [...source.unavailable_flags],
     disabled_public_model_ids: [...source.disabled_public_model_ids],
     proxy_fallback_list: structuredClone(source.proxy_fallback_list),
     model_prefix: source.model_prefix === null ? null : structuredClone(source.model_prefix),

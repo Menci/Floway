@@ -6,6 +6,7 @@ import { isValidUpstreamKind, upstreamErrorMessage as errorMessage } from './sha
 import type { FullSerializedUpstreamRecord, ModelsCacheStatus, RedactedSerializedUpstreamRecord } from './types.ts';
 import { checkMany, loadSubjectAccessResolver } from '../../access-control/check.ts';
 import { type UpstreamAccess, resolveUpstreamAccesses, resolveUpstreamEditLevel } from '../../access-control/upstream-edit.ts';
+import { unavailableFlagsForKind } from '../../data-plane/upstreams/registry.ts';
 import { type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
 import { type CtxWithJson, type CtxWithQuery } from '../../middleware/zod-validator.ts';
 import { getRepo } from '../../repo/index.ts';
@@ -22,6 +23,7 @@ import { appendUpstream, saveUpstream } from '../shared/save-upstreams.ts';
 import {
   normalizeModelPrefix,
   ALL_UPSTREAM_KINDS,
+  type FlagOverrides,
   type ModelPrefixConfig,
   type ProxyFallbackEntry,
   type UpstreamModelConfig,
@@ -217,6 +219,11 @@ const validateProxyFallbackList = (
   return { ok: true };
 };
 
+const unavailableFlagOverridesError = (kind: UpstreamKind, overrides: FlagOverrides): string | null => {
+  const ids = unavailableFlagsForKind(kind).filter(id => id in overrides);
+  return ids.length === 0 ? null : `flag_overrides ids unavailable for ${kind} upstreams: ${ids.join(', ')}`;
+};
+
 export const listUpstreams = async (c: AuthedContext) => {
   const subject = userFromContext(c);
   const repo = getRepo();
@@ -394,6 +401,9 @@ export const createUpstream = async (c: CtxWithJson<typeof createUpstreamBody>) 
     state: stateFromBody,
   };
 
+  const flagError = unavailableFlagOverridesError(upstream.kind, upstream.flagOverrides);
+  if (flagError) return c.json({ error: flagError }, 400);
+
   const config = normalizeConfig(upstream);
   if (!config.ok) return c.json({ error: config.error }, 400);
 
@@ -485,7 +495,11 @@ export const updateUpstream = async (c: CtxWithJson<typeof updateUpstreamBody, '
   if (body.name !== undefined) next = { ...next, name: body.name };
   if (body.enabled !== undefined) next = { ...next, enabled: body.enabled };
   if (body.usage_refresh_interval_minutes !== undefined) next = { ...next, usageRefreshIntervalMinutes: body.usage_refresh_interval_minutes };
-  if (body.flag_overrides !== undefined) next = { ...next, flagOverrides: body.flag_overrides };
+  if (body.flag_overrides !== undefined) {
+    const flagError = unavailableFlagOverridesError(existing.kind, body.flag_overrides);
+    if (flagError) return c.json({ error: flagError }, 400);
+    next = { ...next, flagOverrides: body.flag_overrides };
+  }
   if (body.disabled_public_model_ids !== undefined) next = { ...next, disabledPublicModelIds: body.disabled_public_model_ids };
   if (body.proxy_fallback_list !== undefined) {
     const normalized = normalizeProxyFallbackList(body.proxy_fallback_list);

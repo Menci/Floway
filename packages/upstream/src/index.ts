@@ -89,6 +89,7 @@ export type { UpstreamModelsFailureResponse } from './models-fetch.ts';
 export type { FlagDefaults, FlagId, FlagOverrides } from './flags.ts';
 export {
   OPTIONAL_FLAG_IDS,
+  omitFlags,
   parseFlagOverridesWire,
   resolveEffectiveFlags,
 } from './flags.ts';

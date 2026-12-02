@@ -1,4 +1,4 @@
-import type { FlagDefaults } from '@floway-dev/upstream';
+import type { FlagDefaults, FlagId } from '@floway-dev/upstream';
 
 // Exhaustive flag defaults for Claude.ai (Claude Code) subscription
 // upstreams.
@@ -39,3 +39,31 @@ export const CLAUDE_CODE_DEFAULT_FLAGS: FlagDefaults = {
   'usage-exclusive-cached-tokens': false,
   'openai-responses-store-false': false,
 };
+
+// Claude Code serves Anthropic Messages only:
+// - vendor dialects, OpenAI request fields, and OpenAI role rewrites never
+//   reach its wire;
+// - without an OpenAI Responses endpoint, every OpenAI Responses shim is
+//   unconditional, so compaction decryption never runs;
+// - Anthropic Messages usage is metered natively, so the cached-token
+//   declaration never applies;
+// - the plan bills a request by its Claude Code attribution, so stripping it
+//   always breaks billing.
+export const CLAUDE_CODE_UNAVAILABLE_FLAGS: readonly FlagId[] = [
+  'vendor-deepseek',
+  'vendor-qwen',
+  'vendor-mistral',
+  'openai-responses-web-search-shim',
+  'openai-responses-image-generation-shim',
+  'openai-responses-compact-shim',
+  'openai-responses-compact-decrypt',
+  'openai-responses-agent-message-shim',
+  'openai-responses-standalone-tool-output-shim',
+  'openai-responses-null-unresolved-function-call-namespace',
+  'rewrite-developer-to-system',
+  'rewrite-system-to-developer',
+  'strip-billing-attribution',
+  'strip-prompt-cache-key',
+  'usage-exclusive-cached-tokens',
+  'openai-responses-store-false',
+];

@@ -865,3 +865,36 @@ test('PATCH /api/upstreams recomputes cached auto model flags when clientProfile
   assertEquals(afterFlag[0]!.model.enabledFlags.has('rewrite-disallowed-mid-conv-system-to-user'), true);
   assertEquals(afterFlag[0]!.model.enabledFlags.has('vendor-deepseek'), true);
 });
+
+test('upstream routes reject overrides for flags unavailable on the kind and expose the unavailable list', async () => {
+  const { repo, adminSession } = await setupAppTest();
+  await repo.upstreams.deleteAll();
+  await withMockedFetch(
+    () => new Response('unavailable', { status: 503 }),
+    async () => {
+      const rejected = await requestApp('/api/upstreams', authed(adminSession, createBody({
+        kind: 'copilot',
+        config: copilotConfig,
+        flag_overrides: { 'vendor-deepseek': true },
+      })));
+      assertEquals(rejected.status, 400);
+      assertEquals(((await rejected.json()) as JsonObject).error, 'flag_overrides ids unavailable for copilot upstreams: vendor-deepseek');
+
+      const createdResponse = await requestApp('/api/upstreams', authed(adminSession, createBody({
+        kind: 'copilot',
+        config: copilotConfig,
+        flag_overrides: { 'strip-prompt-cache-key': true },
+      })));
+      assertEquals(createdResponse.status, 201);
+      const created = (await createdResponse.json()) as JsonObject;
+      assertEquals(created.unavailable_flags, ['vendor-deepseek', 'vendor-qwen', 'vendor-mistral']);
+
+      const patched = await requestApp(`/api/upstreams/${created.id}`, {
+        ...authed(adminSession, { flag_overrides: { 'vendor-mistral': false } }),
+        method: 'PATCH',
+      });
+      assertEquals(patched.status, 400);
+      await flushBackground();
+    },
+  );
+});
