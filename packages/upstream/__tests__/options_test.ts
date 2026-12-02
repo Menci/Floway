@@ -1,20 +1,30 @@
 import { expect, test } from 'vitest';
 
-import { directFetcher, dispatchUpstreamFetch } from '../src/options.ts';
+import { directFetcher } from '../src/options.ts';
+import { withMockedFetch } from '@floway-dev/test-utils';
 
-test('directFetcher rejects a replayable body without runtime composition', async () => {
-  await expect(directFetcher('https://example.com', {
-    method: 'POST',
-    body: { contentLength: 0, open: () => new ReadableStream() },
-  })).rejects.toThrow();
-});
+test('directFetcher forwards method, headers, body, and signal through global fetch', async () => {
+  let seenMethod: string | undefined;
+  let seenBody: string | undefined;
+  let seenHeader: string | null = null;
 
-test('dispatchUpstreamFetch rejects a timing wrapper that dispatches twice', async () => {
-  await expect(dispatchUpstreamFetch({
-    fetcher: () => Promise.resolve(new Response('ok')),
-    wrapUpstreamCall: async dispatch => {
-      await dispatch();
-      return await dispatch();
-    },
-  }, 'https://example.com', { method: 'POST', body: 'payload' })).rejects.toThrow();
+  await withMockedFetch(async request => {
+    seenMethod = request.method;
+    seenHeader = request.headers.get('x-test');
+    seenBody = await request.text();
+    return new Response('ok', { status: 200 });
+  }, async () => {
+    const response = await directFetcher('https://example.com/v1/test', {
+      method: 'POST',
+      headers: [['x-test', 'yes']],
+      body: new TextEncoder().encode('payload'),
+      signal: undefined,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('ok');
+  });
+
+  expect(seenMethod).toBe('POST');
+  expect(seenHeader).toBe('yes');
+  expect(seenBody).toBe('payload');
 });

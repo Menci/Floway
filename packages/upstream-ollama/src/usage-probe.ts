@@ -5,10 +5,17 @@
 
 import { readOllamaAccountUsage } from './account-usage.ts';
 import { assertOllamaUpstreamRecord, type OllamaUpstreamConfig } from './config.ts';
-import { ollamaFetchUsage, ollamaFetchBalance } from './fetch.ts';
-import { type OllamaUsageObservation, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
+import { ollamaFetchBalance, ollamaFetchUsage } from './fetch.ts';
+import { readOllamaUpstreamState, type OllamaUpstreamState, type OllamaUsageObservation } from './state.ts';
 import { ollamaMetrics } from './upstream-metrics.ts';
-import { type Fetcher, getUpstreamRuntimeRepo, identityWrapUpstreamCall, recordUpstreamMetrics, runScheduledUsageRefresh, type UpstreamScheduledOptions, type UpstreamRecord } from '@floway-dev/upstream';
+import {
+  recordUpstreamMetrics,
+  runScheduledUsageRefresh,
+  type Fetcher,
+  type UpstreamRecord,
+  type UpstreamRuntimeRepo,
+  type UpstreamScheduledOptions,
+} from '@floway-dev/upstream';
 
 // Reading account usage takes two things the operator states: that this upstream
 // is an Ollama Cloud account (`cloudUsage` — the endpoint belongs to
@@ -21,6 +28,11 @@ export const isOllamaUsageEnabled = (config: OllamaUpstreamConfig): boolean =>
 // that cadence.
 // https://github.com/ollama/ollama/blob/eab97e9f92b9a25c2d52d2cc6c1b1c99bd9fae21/docs/api/cloud-usage.mdx
 export const OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS = 60_000;
+
+export const isOllamaUsageProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
+  const probe = state.usageProbe;
+  return probe === null || now - probe.attemptedAt >= OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS;
+};
 
 const readOllamaObservation = async (response: Response, path: string): Promise<Record<string, unknown>> => {
   const rawText = await response.text();
@@ -37,27 +49,37 @@ const readOllamaObservation = async (response: Response, path: string): Promise<
 
 // A single outcome commits both upstream bodies. Failed reads retain the last
 // successful pair, and older attempts cannot replace a newer observation.
-const persistUsageReading = async (upstreamId: string, attemptedAt: number, observation: OllamaUsageObservation | null, error: string | null): Promise<void> => {
+const persistUsageReading = async (
+  repo: UpstreamRuntimeRepo,
+  upstreamId: string,
+  attemptedAt: number,
+  observation: OllamaUsageObservation | null,
+  error: string | null,
+): Promise<void> => {
   let accepted = false;
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+  await repo.upstreams.saveState(upstreamId, current => {
     accepted = false;
     const state = readOllamaUpstreamState(current);
     if (state.usageProbe && state.usageProbe.attemptedAt > attemptedAt) return current;
     accepted = true;
     return { ...state, usageProbe: { attemptedAt, observation: observation ?? state.usageProbe?.observation ?? null, error } } satisfies OllamaUpstreamState;
   });
-  if (accepted && observation !== null) await recordUpstreamMetrics(upstreamId, ollamaMetrics(observation.data), observation.fetchedAt);
+  if (accepted && observation !== null) await recordUpstreamMetrics(repo, upstreamId, ollamaMetrics(observation.data), observation.fetchedAt);
 };
 
-export const refreshOllamaUsageProbe = async (upstreamId: string, config: OllamaUpstreamConfig, fetcher: Fetcher): Promise<OllamaUsageObservation> => {
+export const refreshOllamaUsageProbe = async (
+  upstreamId: string,
+  config: OllamaUpstreamConfig,
+  fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
+): Promise<OllamaUsageObservation> => {
   const attemptedAt = Date.now();
   let observation: OllamaUsageObservation;
   try {
     const init = { method: 'GET', headers: new Headers({ accept: 'application/json' }) };
-    const options = { fetcher, wrapUpstreamCall: identityWrapUpstreamCall };
     const [usage, balance] = await Promise.all([
-      ollamaFetchUsage(config, init, options).then(response => readOllamaObservation(response, '/api/usage')),
-      ollamaFetchBalance(config, init, options).then(response => readOllamaObservation(response, '/api/balance')),
+      ollamaFetchUsage(config, init, fetcher).then(response => readOllamaObservation(response, '/api/usage')),
+      ollamaFetchBalance(config, init, fetcher).then(response => readOllamaObservation(response, '/api/balance')),
     ]);
     const data = { usage, balance };
     readOllamaAccountUsage(data);
@@ -65,44 +87,22 @@ export const refreshOllamaUsageProbe = async (upstreamId: string, config: Ollama
   } catch (error) {
     if (upstreamId !== '') {
       try {
-        await persistUsageReading(upstreamId, attemptedAt, null, error instanceof Error ? error.message : String(error));
+        await persistUsageReading(repo, upstreamId, attemptedAt, null, error instanceof Error ? error.message : String(error));
       } catch (persistenceError) {
         throw new AggregateError([error, persistenceError], 'Ollama usage refresh and outcome persistence failed');
       }
     }
     throw error;
   }
-  if (upstreamId !== '') await persistUsageReading(upstreamId, attemptedAt, observation, null);
+  if (upstreamId !== '') await persistUsageReading(repo, upstreamId, attemptedAt, observation, null);
   return observation;
-};
-
-const isOllamaUsageProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
-  const probe = state.usageProbe;
-  return probe === null || now - probe.attemptedAt >= OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS;
-};
-
-// A dashboard refresh must not replace the model response with its failure.
-// Record the error on the paired reading and extend the runtime with waitUntil
-// so persistence can finish after the response is relayed.
-export const scheduleOllamaUsageProbe = (
-  upstreamId: string,
-  config: OllamaUpstreamConfig,
-  state: OllamaUpstreamState,
-  fetcher: Fetcher,
-  waitUntil: (promise: Promise<unknown>) => void,
-): void => {
-  if (!isOllamaUsageEnabled(config)) return;
-  if (!isOllamaUsageProbeDue(state, Date.now())) return;
-  waitUntil(refreshOllamaUsageProbe(upstreamId, config, fetcher).catch((error: unknown) => {
-    console.warn(`Failed to refresh Ollama usage for ${upstreamId}:`, error);
-  }));
 };
 
 export const runOllamaScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {
   const { config } = assertOllamaUpstreamRecord(record);
   if (!isOllamaUsageEnabled(config)) return;
   const state = readOllamaUpstreamState(record.state);
-  await runScheduledUsageRefresh(record, options, state.usageProbe?.observation?.fetchedAt ?? null, async (fresh, fetcher) => {
-    await refreshOllamaUsageProbe(fresh.id, config, fetcher);
+  await runScheduledUsageRefresh(record, options, state.usageProbe?.observation?.fetchedAt ?? null, async (fresh, fetcher, repo) => {
+    await refreshOllamaUsageProbe(fresh.id, config, fetcher, repo);
   });
 };

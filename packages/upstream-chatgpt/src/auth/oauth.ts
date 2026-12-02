@@ -7,7 +7,7 @@ import {
   CHATGPT_ORIGINATOR,
   CHATGPT_REDIRECT_URI,
 } from '../constants.ts';
-import type { Fetcher } from '@floway-dev/upstream';
+import { REFRESH_TERMINAL_OAUTH_CODES, type Fetcher } from '@floway-dev/upstream';
 
 // What /token actually guarantees. A refresh response has been observed to
 // omit `id_token`, so the field is optional here and each caller states
@@ -79,40 +79,49 @@ const EXCHANGE_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
   'app_session_terminated',
 ]);
 
-// Terminal codes on the refresh path: every one of these signals a dead
-// refresh_token that only operator re-import recovers. Aligned with
-// sub2api's `isNonRetryableRefreshError`
-// (backend/internal/service/token_refresh_service.go:429-451), which shares
-// the same list across OpenAI/Claude/Gemini OAuth — Codex is OpenAI OAuth,
-// so the set carries over verbatim. `invalid_grant` is included even though
-// the refresh-race recovery in access-token.ts may re-classify it
-// when a sibling rotation is detected; from the OAuth wire's perspective
-// it is still a terminal signal.
-const REFRESH_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
-  'app_session_terminated',
-  'invalid_grant',
-  'invalid_refresh_token',
-  'invalid_client',
-  'unauthorized_client',
-  'access_denied',
-]);
+export class ChatGPTOAuthRequestError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'ChatGPTOAuthRequestError';
+  }
+}
+
+export const isChatGPTOAuthRequestError = (error: unknown): boolean =>
+  error instanceof ChatGPTOAuthRequestError;
 
 const chatgptTokenRequest = async (
   body: URLSearchParams,
   terminalCodes: ReadonlySet<string>,
   fetcher: Fetcher,
 ): Promise<ChatGPTOAuthRefreshTokens> => {
-  const response = await fetcher(CHATGPT_OAUTH_TOKEN_URL, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/x-www-form-urlencoded',
-      'user-agent': CHATGPT_OAUTH_USER_AGENT,
-      accept: 'application/json',
-    },
-    body: body.toString(),
-  });
+  let response: Response;
+  try {
+    response = await fetcher(CHATGPT_OAUTH_TOKEN_URL, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        'user-agent': CHATGPT_OAUTH_USER_AGENT,
+        accept: 'application/json',
+      },
+      body: body.toString(),
+    });
+  } catch (cause) {
+    throw new ChatGPTOAuthRequestError(
+      `ChatGPT OAuth /token request failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+  }
 
-  const rawText = await response.text();
+  let rawText: string;
+  try {
+    rawText = await response.text();
+  } catch (cause) {
+    throw new ChatGPTOAuthRequestError(
+      `ChatGPT OAuth /token body read failed (${response.status}): ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+  }
+
   let parsed: unknown;
   try {
     parsed = rawText.length > 0 ? JSON.parse(rawText) : {};
@@ -139,17 +148,17 @@ const chatgptTokenRequest = async (
     if (code && terminalCodes.has(code)) {
       throw new ChatGPTOAuthSessionTerminatedError({ code, message });
     }
-    throw new Error(`ChatGPT OAuth /token returned ${response.status}: ${message}`);
+    throw new ChatGPTOAuthRequestError(`ChatGPT OAuth /token returned ${response.status}: ${message}`);
   }
 
-  if (root === null) throw new Error('ChatGPT OAuth /token response is not an object');
+  if (root === null) throw new ChatGPTOAuthRequestError('ChatGPT OAuth /token response is not an object');
   for (const key of ['access_token', 'refresh_token'] as const) {
     if (typeof root[key] !== 'string' || root[key] === '') {
-      throw new Error(`ChatGPT OAuth /token response missing ${key}`);
+      throw new ChatGPTOAuthRequestError(`ChatGPT OAuth /token response missing ${key}`);
     }
   }
   if (typeof root.expires_in !== 'number' || !Number.isFinite(root.expires_in)) {
-    throw new Error('ChatGPT OAuth /token response missing expires_in');
+    throw new ChatGPTOAuthRequestError('ChatGPT OAuth /token response missing expires_in');
   }
   return {
     access_token: root.access_token as string,
@@ -171,7 +180,7 @@ export const exchangeChatGPTAuthorizationCode = async (opts: { code: string; cod
   // `exchange_code_for_tokens` in codex-rs/login/src/server.rs deliberately
   // omits it — we mirror that. (Anthropic's analogous endpoint, by
   // contrast, requires `state` on exchange — handled separately in
-  // provider-claude-code.)
+  // upstream-claude-code.)
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     client_id: CHATGPT_CLIENT_ID,

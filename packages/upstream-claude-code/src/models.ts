@@ -10,8 +10,9 @@
 // 4.6+ and Fable 5+ return with the alias already (no date),
 // so the alias derivation is the identity. The catalog id we publish is
 // always the alias; the original /v1/models id rides on
-// `upstreamData.upstreamModelId` so the wire fetch in `fetch.ts` and the
-// pricing table key by the per-revision id.
+// `upstreamData.upstreamModelId` so request shaping in
+// `pipelines/chat/anthropic-messages/lib/shaping.ts` and the pricing table key
+// by the per-revision id.
 
 import { CLAUDE_CODE_HEADERS_SONNET_OPUS } from './headers.ts';
 import { pricingForClaudeCodeModelKey } from './pricing.ts';
@@ -192,7 +193,7 @@ export const chatFromCapabilities = (
 
 export const buildClaudeCodeCatalog = (
   apiModels: readonly ClaudeCodeApiModel[],
-  enabledFlags: ReadonlySet<FlagId>,
+  enabledFlags: readonly FlagId[],
 ): UpstreamModel[] => apiModels.map(api => {
   const alias = aliasFromApiId(api.id);
   const pricing = pricingForClaudeCodeModelKey(api.id);

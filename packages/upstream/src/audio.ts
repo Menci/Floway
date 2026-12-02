@@ -1,44 +1,32 @@
-// Buffered multipart carrier for OpenAI-compatible audio transcription.
-// Entries stay ordered and may repeat, matching FormData semantics. File
-// objects retain their bytes, filename, media type, and lastModified metadata;
-// providers rebuild a fresh FormData for every candidate so retries never
-// reuse a consumed request body.
-
-export interface OpenAIAudioTranscriptionFormEntry {
-  readonly name: string;
-  readonly value: string | File;
-}
-
-export interface OpenAIAudioTranscriptionRequest {
-  readonly entries: readonly OpenAIAudioTranscriptionFormEntry[];
-}
+import { encodeMultipartFormData, type EncodedHttpBody, type MultipartFormField } from './multipart.ts';
+import type { OpenAIAudioTranscriptionsPayload } from '@floway-dev/protocols/openai-audio';
 
 type OpenAIAudioTranscriptionModelField =
   | { readonly type: 'replace'; readonly value: string }
   | { readonly type: 'omit' };
 
-const serializeOpenAIAudioTranscriptionRequest = (
-  request: OpenAIAudioTranscriptionRequest,
+const serializeOpenAIAudioTranscriptionBody = (
+  payload: OpenAIAudioTranscriptionsPayload,
   modelField: OpenAIAudioTranscriptionModelField,
-): FormData => {
-  const form = new FormData();
-  for (const entry of request.entries) {
+): EncodedHttpBody => {
+  const fields: MultipartFormField[] = [];
+  for (const entry of payload.entries) {
     if (entry.name === 'model') {
-      if (modelField.type === 'replace') form.append(entry.name, modelField.value);
-    } else if (typeof entry.value === 'string') {
-      form.append(entry.name, entry.value);
+      if (modelField.type === 'replace') {
+        fields.push({ name: entry.name, value: modelField.value });
+      }
     } else {
-      form.append(entry.name, entry.value, entry.value.name);
+      fields.push(entry);
     }
   }
-  return form;
+  return encodeMultipartFormData(fields);
 };
 
-export const serializeModelFieldOpenAIAudioTranscriptionRequest = (
-  request: OpenAIAudioTranscriptionRequest,
+export const serializeModelFieldOpenAIAudioTranscriptionBody = (
+  payload: OpenAIAudioTranscriptionsPayload,
   model: string,
-): FormData => serializeOpenAIAudioTranscriptionRequest(request, { type: 'replace', value: model });
+): EncodedHttpBody => serializeOpenAIAudioTranscriptionBody(payload, { type: 'replace', value: model });
 
-export const serializeModelPathOpenAIAudioTranscriptionRequest = (
-  request: OpenAIAudioTranscriptionRequest,
-): FormData => serializeOpenAIAudioTranscriptionRequest(request, { type: 'omit' });
+export const serializeModelPathOpenAIAudioTranscriptionBody = (
+  payload: OpenAIAudioTranscriptionsPayload,
+): EncodedHttpBody => serializeOpenAIAudioTranscriptionBody(payload, { type: 'omit' });

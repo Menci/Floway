@@ -1,18 +1,30 @@
 import { test } from 'vitest';
 
-import { createOllamaUpstream } from '../src/upstream.ts';
-import { assertEquals, assertExists, jsonResponse, noopUpstreamCallOptions, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
-import { initUpstreamRuntimeRepo, type UpstreamRecord } from '@floway-dev/upstream';
-
-// A cloud upstream writes its usage snapshot after the calls it serves, so the
-// provider needs a repo to write into wherever those calls are exercised.
-initUpstreamRuntimeRepo(() => ({
-  recordUpstreamMetric: async () => {},
-  upstreams: {
-    getById: async () => null,
-    saveState: async () => {},
-  },
-}));
+import { ollamaUpstreamPlugin } from '../src/index.ts';
+import { asEntry } from '@floway-dev/pipeline';
+import {
+  assertEquals,
+  assertExists,
+  collectManagedStream,
+  createTestHostScope,
+  jsonResponse,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamServices,
+  testFetcher,
+  withMockedFetch,
+} from '@floway-dev/test-utils';
+import {
+  toUpstreamSnapshot,
+  upstreamEntrySlots,
+  upstreamExitSlots,
+  upstreamOperationFacts,
+  type UpstreamModel,
+  type UpstreamModelConfig,
+  type UpstreamOperation,
+  type UpstreamPayload,
+  type UpstreamPipeline,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
 const buildRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_ollama',
@@ -32,6 +44,58 @@ const buildRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord =>
   hue: 210,
   ...overrides,
 });
+
+const getModels = (record: UpstreamRecord, manualModels?: readonly UpstreamModelConfig[]) =>
+  ollamaUpstreamPlugin.getModels(record, {
+    fetcher: testFetcher,
+    repo: stubUpstreamRuntimeRepo(),
+    ...(manualModels === undefined ? {} : { manualModels }),
+  });
+
+const mountUpstreamEntry = <Op extends UpstreamOperation>(op: Op, pipeline: UpstreamPipeline<Op>) => {
+  const space = upstreamOperationFacts<Op>();
+  const dispatch = space.defineStage({
+    name: `test-mount:${op}`,
+    request: { needs: upstreamEntrySlots<Op>() },
+    into: { upstream: { response: { needs: upstreamExitSlots<Op>() } } },
+    execute: async (facts, scope) => await scope.into.upstream(facts),
+  });
+  return asEntry(space.compose(`test-entry:${op}`, {
+    entry: upstreamEntrySlots<Op>(),
+    exit: upstreamExitSlots<Op>(),
+    stages: [],
+    ending: dispatch,
+    targets: { upstream: pipeline },
+  }));
+};
+
+const runOp = async <Op extends UpstreamOperation>(
+  op: Op,
+  record: UpstreamRecord,
+  model: UpstreamModel,
+  payload: UpstreamPayload<Op>,
+) => {
+  const pipeline = ollamaUpstreamPlugin.pipelines[op];
+  assertExists(pipeline);
+  const entry = mountUpstreamEntry(op, pipeline);
+  const { host, settle } = createTestHostScope();
+  const call = host.run(entry, {
+    'http.headers': [],
+    upstream: toUpstreamSnapshot(record),
+    model,
+    payload,
+  }, {
+    services: stubUpstreamServices({ fetcher: async () => testFetcher }),
+  });
+  const result = await call;
+  if (result.outcome.kind === 'stream') {
+    await collectManagedStream(host, result.outcome.stream);
+  }
+  host.abort(call).discard();
+  host.close();
+  await settle();
+  return result;
+};
 
 const tagsAndShow = async (request: Request): Promise<Response> => {
   const url = new URL(request.url);
@@ -65,9 +129,9 @@ const tagsAndShow = async (request: Request): Promise<Response> => {
 };
 
 test('getModels projects chat and embedding models from their capabilities', async () => {
-  const instance = createOllamaUpstream(buildRecord());
+  const record = buildRecord();
   await withMockedFetch(tagsAndShow, async () => {
-    const models = await instance.instance.getModels(testFetcher);
+    const models = await getModels(record);
     const gptoss = models.find(m => m.id === 'gpt-oss:120b')!;
     assertEquals(gptoss.kind, 'chat');
     assertEquals(Object.keys(gptoss.endpoints).sort(), ['anthropicMessages', 'openaiChatCompletions', 'openaiCompletions', 'openaiResponses']);
@@ -84,9 +148,9 @@ test('getModels projects chat and embedding models from their capabilities', asy
 });
 
 test('getModels merges manual overrides in front of auto-fetched models and drops the auto duplicate', async () => {
-  const instance = createOllamaUpstream(buildRecord());
+  const record = buildRecord();
   await withMockedFetch(tagsAndShow, async () => {
-    const models = await instance.instance.getModels(testFetcher, [{
+    const models = await getModels(record, [{
       upstreamModelId: 'gpt-oss:120b',
       kind: 'chat',
       endpoints: { openaiChatCompletions: {} },
@@ -96,19 +160,19 @@ test('getModels merges manual overrides in front of auto-fetched models and drop
     }]);
     // Manual entry appears first; the auto duplicate is filtered out so the
     // public id resolves to the manual entry's narrower endpoints map.
-    assertEquals(models[0].id, 'gpt-oss:120b');
-    assertEquals(models[0].display_name, 'Pinned 120B');
-    assertEquals(Object.keys(models[0].endpoints), ['openaiChatCompletions']);
-    assertEquals(models[0].chat, { image_detail_original: true });
-    assertEquals(models[0].opaqueBlobCompatibilityScope, { bindToUpstream: true });
-    assertEquals(models[0].pricing, { entries: [{ rates: { input_tokens: '99', output_tokens: '99' } }] });
+    assertEquals(models[0]?.id, 'gpt-oss:120b');
+    assertEquals(models[0]?.display_name, 'Pinned 120B');
+    assertEquals(Object.keys(models[0]?.endpoints ?? {}), ['openaiChatCompletions']);
+    assertEquals(models[0]?.chat, { image_detail_original: true });
+    assertEquals(models[0]?.opaqueBlobCompatibilityScope, { bindToUpstream: true });
+    assertEquals(models[0]?.pricing, { entries: [{ rates: { input_tokens: '99', output_tokens: '99' } }] });
     // No duplicate gpt-oss:120b further down.
     assertEquals(models.filter(m => m.id === 'gpt-oss:120b').length, 1);
   });
 });
 
 test('manual transcription models call Ollama without auto-advertising the endpoint', async () => {
-  const instance = createOllamaUpstream(buildRecord());
+  const record = buildRecord();
   let transcription: Request | undefined;
   await withMockedFetch(
     async request => {
@@ -121,15 +185,16 @@ test('manual transcription models call Ollama without auto-advertising the endpo
       throw new Error(`unexpected request ${request.url}`);
     },
     async () => {
-      const models = await instance.instance.getModels(testFetcher, [{ upstreamModelId: 'qwen-audio:latest', kind: 'chat', endpoints: { openaiAudioTranscriptions: {} }, chat: { image_detail_original: true } }]);
+      const models = await getModels(record, [{ upstreamModelId: 'qwen-audio:latest', kind: 'chat', endpoints: { openaiAudioTranscriptions: {} }, chat: { image_detail_original: true } }]);
       assertEquals(models.map(model => model.kind), ['transcription']);
       assertEquals(models[0]?.chat, undefined);
-      await instance.instance.callOpenAIAudioTranscriptions(models[0], {
+      assertExists(models[0]);
+      await runOp('openaiAudioTranscriptions', record, models[0], {
         entries: [
-          { name: 'file', value: new File(['audio'], 'clip.wav', { type: 'audio/wav' }) },
+          { name: 'file', value: { name: 'clip.wav', mediaType: 'audio/wav', bytes: new TextEncoder().encode('audio') } },
           { name: 'model', value: 'public-model' },
         ],
-      }, undefined, noopUpstreamCallOptions());
+      });
     },
   );
   assertExists(transcription);
@@ -138,8 +203,8 @@ test('manual transcription models call Ollama without auto-advertising the endpo
   assertEquals(transcription.headers.get('authorization'), 'Bearer ollama_test');
 });
 
-test('call* methods POST to /v1/<endpoint> with the upstream model id and Bearer header', async () => {
-  const instance = createOllamaUpstream(buildRecord());
+test('chat pipeline POSTs to /v1/chat/completions with upstream model id, Bearer header, and renamed output cap', async () => {
+  const record = buildRecord();
   let chatRequest: Request | null = null;
   let chatBody: unknown = null;
 
@@ -159,21 +224,20 @@ test('call* methods POST to /v1/<endpoint> with the upstream model id and Bearer
       if (url.pathname === '/v1/chat/completions') {
         chatRequest = request;
         chatBody = await request.json();
-        // SSE response so streamingUpstreamCall does not throw on the empty
-        // body — we only assert the request shape.
-        return new Response('', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+        return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
       }
       return new Response('unexpected', { status: 500 });
     },
     async () => {
-      const [upstreamModel] = await instance.instance.getModels(testFetcher);
-      const result = await instance.instance.callOpenAIChatCompletions(
-        upstreamModel,
-        { messages: [{ role: 'user', content: 'hi' }], max_completion_tokens: 32000 },
-        undefined,
-        noopUpstreamCallOptions(),
-      );
-      assertEquals(result.modelKey, 'gpt-oss:120b');
+      const [upstreamModel] = await getModels(record);
+      assertExists(upstreamModel);
+      const result = await runOp('openaiChatCompletions', record, upstreamModel, {
+        model: 'gpt-oss:120b',
+        messages: [{ role: 'user', content: 'hi' }],
+        max_completion_tokens: 32000,
+      });
+      assertEquals(result.outcome.kind, 'stream');
+      assertEquals(result.usageModelKey, undefined);
     },
   );
 

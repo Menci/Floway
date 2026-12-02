@@ -1,23 +1,33 @@
 import { test } from 'vitest';
 
-import { serializeOpenAIImagesEditsRequest } from '../src/images.ts';
+import { serializeOpenAIImagesEditsBody } from '../src/images.ts';
+import { jsonInteger } from '@floway-dev/protocols/common';
 import { assertEquals } from '@floway-dev/test-utils';
 
-const parseJsonBody = async (body: Awaited<ReturnType<typeof serializeOpenAIImagesEditsRequest>>): Promise<unknown> => {
-  if (body instanceof FormData) throw new Error('expected a JSON image-edit body');
-  return await new Response(body.open()).json();
+const textEncoder = new TextEncoder();
+
+const parseJsonBody = (encoded: ReturnType<typeof serializeOpenAIImagesEditsBody>): unknown => {
+  assertEquals(encoded.contentType, 'application/json');
+  return JSON.parse(new TextDecoder().decode(encoded.body));
 };
 
-test('serializeOpenAIImagesEditsRequest preserves reference fields and encodes mixed uploads from their bytes', async () => {
-  const serialized = await serializeOpenAIImagesEditsRequest({
+const parseMultipartForm = async (encoded: ReturnType<typeof serializeOpenAIImagesEditsBody>): Promise<FormData> => {
+  assertEquals(encoded.contentType.startsWith('multipart/form-data; boundary='), true);
+  return await new Response(new Uint8Array(encoded.body), {
+    headers: { 'content-type': encoded.contentType },
+  }).formData();
+};
+
+test('serializeOpenAIImagesEditsBody preserves reference fields and encodes mixed uploads from their bytes as JSON', () => {
+  const serialized = serializeOpenAIImagesEditsBody({
     images: [
       { type: 'reference', reference: { image_url: 'https://example.test/image.png', detail: 'future-field' } },
-      { type: 'upload', file: new File(['inline'], 'inline.png', { type: 'image/png' }) },
+      { type: 'upload', file: { name: 'inline.png', mediaType: 'image/png', bytes: textEncoder.encode('inline') } },
     ],
     mask: { type: 'reference', reference: { file_id: 'file-mask' } },
     parameters: { prompt: 'edit', background: null },
   }, 'gpt-image');
-  const body = await parseJsonBody(serialized);
+  const body = parseJsonBody(serialized);
   assertEquals(body, {
     prompt: 'edit',
     background: null,
@@ -30,25 +40,28 @@ test('serializeOpenAIImagesEditsRequest preserves reference fields and encodes m
   });
 });
 
-test('serializeOpenAIImagesEditsRequest uses the singular field for one upload and the array field for many', async () => {
-  const first = new File(['first'], 'first.png', { type: 'image/png' });
-  const second = new File(['second'], 'second.png', { type: 'image/png' });
-  const single = await serializeOpenAIImagesEditsRequest({
+test('serializeOpenAIImagesEditsBody uses the singular field for one upload and the array field for many, preserving JSON.rawJSON scalars', async () => {
+  const first = { name: 'first.png', mediaType: 'image/png', bytes: textEncoder.encode('first') };
+  const second = { name: 'second.png', mediaType: 'image/png', bytes: textEncoder.encode('second') };
+  const single = serializeOpenAIImagesEditsBody({
     images: [{ type: 'upload', file: first }],
-    parameters: { prompt: 'single' },
+    parameters: { prompt: 'single', seed: jsonInteger(9007199254740993n) },
   }, 'gpt-image');
-  assertEquals(single instanceof FormData, true);
-  const singleForm = single as FormData;
-  assertEquals(singleForm.get('image'), first);
+  const singleForm = await parseMultipartForm(single);
+  const singleImage = singleForm.get('image') as File;
+  assertEquals(singleImage.name, 'first.png');
+  assertEquals(await singleImage.text(), 'first');
   assertEquals(singleForm.getAll('image[]'), []);
+  assertEquals(singleForm.get('seed'), '9007199254740993');
 
-  const multiple = await serializeOpenAIImagesEditsRequest({
+  const multiple = serializeOpenAIImagesEditsBody({
     images: [{ type: 'upload', file: first }, { type: 'upload', file: second }],
     parameters: { prompt: 'multiple' },
   }, 'gpt-image');
-  assertEquals(multiple instanceof FormData, true);
-  const multipleForm = multiple as FormData;
-  assertEquals(multipleForm.getAll('image[]'), [first, second]);
+  const multipleForm = await parseMultipartForm(multiple);
+  const files = multipleForm.getAll('image[]') as File[];
+  assertEquals(files.map(file => file.name), ['first.png', 'second.png']);
+  assertEquals(await Promise.all(files.map(file => file.text())), ['first', 'second']);
   assertEquals(multipleForm.get('image'), null);
   assertEquals(multipleForm.get('model'), 'gpt-image');
 });

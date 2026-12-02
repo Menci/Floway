@@ -84,6 +84,23 @@ export interface UpstreamRecord {
   hue: number;
 }
 
+// Immutable operator configuration projected onto data-plane request facts,
+// omitting volatile runtime `state` and dashboard-only fields.
+export type UpstreamSnapshot = Pick<
+  UpstreamRecord,
+  'id' | 'kind' | 'name' | 'enabled' | 'usageRefreshIntervalMinutes' | 'config' | 'proxyFallbackList'
+>;
+
+export const toUpstreamSnapshot = (record: UpstreamRecord): UpstreamSnapshot => ({
+  id: record.id,
+  kind: record.kind,
+  name: record.name,
+  enabled: record.enabled,
+  usageRefreshIntervalMinutes: record.usageRefreshIntervalMinutes,
+  config: record.config,
+  proxyFallbackList: record.proxyFallbackList,
+});
+
 // Public identity + capability surface shared by `InternalModel` (the merged,
 // gateway-facing view) and `UpstreamModel` (a single upstream's emission).
 // The two shapes carry the same metadata verbatim; the merge step OR-unions
@@ -96,12 +113,12 @@ export interface UpstreamRecord {
 // whole map — it means no non-chat family key is present, since each of those
 // short-circuits ahead of it. Every other value says only that its own key is
 // present; the map may carry any other endpoint alongside, and no producer
-// checks otherwise. `data-plane/providers/catalog.ts`'s union merge
-// manufactures exactly such mixed sets on purpose when several upstreams
-// contribute one public id, then recomputes `kind` from the union. Resolution
-// uses this projection as the source-route discriminator before the selected
-// serve path reads its endpoint configuration; `endpoints` remains the
-// catalog's precise capability metadata even for mixed sets.
+// checks otherwise. Catalog union merge manufactures exactly such mixed sets on
+// purpose when several upstreams contribute one public id, then recomputes
+// `kind` from the union. Resolution uses this projection as the source-route
+// discriminator before the selected serve path reads its endpoint
+// configuration; `endpoints` remains the catalog's precise capability metadata
+// even for mixed sets.
 interface ModelMetadata {
   id: string;
   display_name?: string;
@@ -140,15 +157,15 @@ export interface InternalAliasedFrom {
   readonly targets: readonly AliasTarget[];
 }
 
-// Per-upstream projection returned by every provider's `getModels` and
-// the shape every provider's `callXxx(model, ...)` takes at dispatch time.
-// Carries the same metadata as `InternalModel` plus `upstreamData` (opaque
-// provider-private invocation data whose shape is owned by the emitting
-// provider), `enabledFlags` (the effective flag set for the model on the
-// emitting upstream, already resolved through every layer), and `flagOverrides` (optional dashboard-only
-// view of the per-model layer that fed into `enabledFlags`). Providers only
-// ever see their own emission — the surrounding `InternalModel` map is
-// assembled by the registry.
+// Per-upstream projection returned by every provider's `getModels` and carried
+// on request facts at dispatch time. Carries the same metadata as
+// `InternalModel` plus `upstreamData` (opaque provider-private invocation data
+// whose shape is owned by the emitting provider), `enabledFlags` (the effective
+// flag list for the model on the emitting upstream, already resolved through
+// every layer), and `flagOverrides` (optional dashboard-only view of the
+// per-model layer that fed into `enabledFlags`). Providers only ever see their
+// own emission — the surrounding `InternalModel` map is assembled by the
+// catalog.
 export interface UpstreamModel extends ModelMetadata {
   // The provider-neutral upstream catalog id shown on auto rows and used when
   // an opaque-blob scope omits its key. A provider that selects a request-time
@@ -158,7 +175,7 @@ export interface UpstreamModel extends ModelMetadata {
   upstreamData?: unknown;
   rerankTarget?: RerankTarget;
   decisionTarget?: DecisionTarget;
-  enabledFlags: ReadonlySet<FlagId>;
+  enabledFlags: readonly FlagId[];
   // Provider's per-model flag call as a sparse override — each entry
   // states the provider's opinion for that flag on this specific
   // model. Absent when the provider has no per-model call on this

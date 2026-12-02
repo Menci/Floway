@@ -23,7 +23,10 @@
 // Reset values arrive as unix-seconds timestamps; we convert to ISO 8601
 // so the dashboard renders them without extra knowledge.
 
-import type { ClaudeCodeQuotaSnapshotEntry } from './state.ts';
+import type { HttpHeaders } from '@floway-dev/http';
+import { readHeaderValue } from '@floway-dev/upstream';
+
+export { claudeCodeRateLimitedUntil } from './quota-rate-limit.ts';
 
 const HEADER_PREFIX = 'anthropic-ratelimit-';
 
@@ -60,35 +63,6 @@ export interface ClaudeCodeQuotaSnapshot {
   raw: Record<string, string>;
 }
 
-// Omitting modelId checks shared limits; supplying it also includes that model's
-// quota observation.
-//
-// five_hour and seven_day are shared claims; seven_day_overage_included is
-// Fable's weekly model allowance.
-// https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.322.tgz
-export const claudeCodeRateLimitedUntil = (
-  snapshot: ClaudeCodeQuotaSnapshotEntry | null | undefined,
-  now: number,
-  modelId?: string,
-): string | null => {
-  // Overage reports extra-usage credits separately from subscription quota.
-  // https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.322.tgz
-  if (snapshot?.data.status !== 'rejected') return null;
-  const { data } = snapshot;
-
-  const resets: (string | null)[] = [];
-  for (const window of [data.fiveHour, data.sevenDay]) {
-    if (window?.status === 'rejected') resets.push(window.reset);
-  }
-  if (data.representativeClaim === 'five_hour' || data.representativeClaim === 'seven_day'
-    || (modelId !== undefined && snapshot.modelId === modelId)) {
-    resets.push(data.reset);
-  }
-  // Responses refresh the snapshot; reset times bound the cached rejection's lifetime.
-  return resets.reduce<string | null>((latest, reset) =>
-    reset !== null && Date.parse(reset) > (latest === null ? now : Date.parse(latest)) ? reset : latest, null);
-};
-
 const parseUnixSecondsToIso = (raw: string | null): string | null => {
   if (raw === null) return null;
   const n = Number(raw);
@@ -110,20 +84,31 @@ const parseBoolean = (raw: string | null): boolean | null => {
   return null;
 };
 
-const collectRaw = (headers: Headers): Record<string, string> => {
+type QuotaHeaderSource = Headers | HttpHeaders;
+
+const collectRaw = (headers: QuotaHeaderSource): Record<string, string> => {
   const out: Record<string, string> = {};
-  headers.forEach((value, name) => {
-    if (name.toLowerCase().startsWith(HEADER_PREFIX)) {
-      out[name.toLowerCase()] = value;
+  if (headers instanceof Headers) {
+    headers.forEach((value, name) => {
+      if (name.toLowerCase().startsWith(HEADER_PREFIX)) {
+        out[name.toLowerCase()] = value;
+      }
+    });
+    return out;
+  }
+  for (const [name, value] of headers) {
+    const lowered = name.toLowerCase();
+    if (lowered.startsWith(HEADER_PREFIX) && typeof value === 'string') {
+      out[lowered] = lowered in out ? `${out[lowered]}, ${value}` : value;
     }
-  });
+  }
   return out;
 };
 
-const buildFiveHourWindow = (headers: Headers): ClaudeCodeQuotaWindow | null => {
-  const status = headers.get(`${HEADER_PREFIX}unified-5h-status`);
-  const reset = headers.get(`${HEADER_PREFIX}unified-5h-reset`);
-  const util = headers.get(`${HEADER_PREFIX}unified-5h-utilization`);
+const buildFiveHourWindow = (headers: QuotaHeaderSource): ClaudeCodeQuotaWindow | null => {
+  const status = readHeaderValue(headers, `${HEADER_PREFIX}unified-5h-status`);
+  const reset = readHeaderValue(headers, `${HEADER_PREFIX}unified-5h-reset`);
+  const util = readHeaderValue(headers, `${HEADER_PREFIX}unified-5h-utilization`);
   if (status === null && reset === null && util === null) return null;
   return {
     status,
@@ -132,11 +117,11 @@ const buildFiveHourWindow = (headers: Headers): ClaudeCodeQuotaWindow | null => 
   };
 };
 
-const buildSevenDayWindow = (headers: Headers): ClaudeCodeQuotaSevenDay | null => {
-  const status = headers.get(`${HEADER_PREFIX}unified-7d-status`);
-  const reset = headers.get(`${HEADER_PREFIX}unified-7d-reset`);
-  const util = headers.get(`${HEADER_PREFIX}unified-7d-utilization`);
-  const surpassed = headers.get(`${HEADER_PREFIX}unified-7d-surpassed-threshold`);
+const buildSevenDayWindow = (headers: QuotaHeaderSource): ClaudeCodeQuotaSevenDay | null => {
+  const status = readHeaderValue(headers, `${HEADER_PREFIX}unified-7d-status`);
+  const reset = readHeaderValue(headers, `${HEADER_PREFIX}unified-7d-reset`);
+  const util = readHeaderValue(headers, `${HEADER_PREFIX}unified-7d-utilization`);
+  const surpassed = readHeaderValue(headers, `${HEADER_PREFIX}unified-7d-surpassed-threshold`);
   if (status === null && reset === null && util === null && surpassed === null) return null;
   return {
     status,
@@ -146,11 +131,11 @@ const buildSevenDayWindow = (headers: Headers): ClaudeCodeQuotaSevenDay | null =
   };
 };
 
-const buildOverage = (headers: Headers): ClaudeCodeQuotaOverage | null => {
-  const status = headers.get(`${HEADER_PREFIX}unified-overage-status`);
-  const reset = headers.get(`${HEADER_PREFIX}unified-overage-reset`);
-  const util = headers.get(`${HEADER_PREFIX}unified-overage-utilization`);
-  const disabledReason = headers.get(`${HEADER_PREFIX}unified-overage-disabled-reason`);
+const buildOverage = (headers: QuotaHeaderSource): ClaudeCodeQuotaOverage | null => {
+  const status = readHeaderValue(headers, `${HEADER_PREFIX}unified-overage-status`);
+  const reset = readHeaderValue(headers, `${HEADER_PREFIX}unified-overage-reset`);
+  const util = readHeaderValue(headers, `${HEADER_PREFIX}unified-overage-utilization`);
+  const disabledReason = readHeaderValue(headers, `${HEADER_PREFIX}unified-overage-disabled-reason`);
   if (status === null && reset === null && util === null && disabledReason === null) return null;
   return {
     status,
@@ -160,14 +145,14 @@ const buildOverage = (headers: Headers): ClaudeCodeQuotaOverage | null => {
   };
 };
 
-export const parseClaudeCodeQuotaHeaders = (headers: Headers): ClaudeCodeQuotaSnapshot => {
-  const fallbackHeader = headers.get(`${HEADER_PREFIX}unified-fallback`);
+export const parseClaudeCodeQuotaHeaders = (headers: QuotaHeaderSource): ClaudeCodeQuotaSnapshot => {
+  const fallbackHeader = readHeaderValue(headers, `${HEADER_PREFIX}unified-fallback`);
   return {
-    status: headers.get(`${HEADER_PREFIX}unified-status`),
-    reset: parseUnixSecondsToIso(headers.get(`${HEADER_PREFIX}unified-reset`)),
+    status: readHeaderValue(headers, `${HEADER_PREFIX}unified-status`),
+    reset: parseUnixSecondsToIso(readHeaderValue(headers, `${HEADER_PREFIX}unified-reset`)),
     fallbackAvailable: fallbackHeader === null ? null : fallbackHeader === 'available',
-    fallbackPercentage: parseNumber(headers.get(`${HEADER_PREFIX}unified-fallback-percentage`)),
-    representativeClaim: headers.get(`${HEADER_PREFIX}unified-representative-claim`),
+    fallbackPercentage: parseNumber(readHeaderValue(headers, `${HEADER_PREFIX}unified-fallback-percentage`)),
+    representativeClaim: readHeaderValue(headers, `${HEADER_PREFIX}unified-representative-claim`),
     overage: buildOverage(headers),
     fiveHour: buildFiveHourWindow(headers),
     sevenDay: buildSevenDayWindow(headers),

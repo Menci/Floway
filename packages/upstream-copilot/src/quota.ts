@@ -31,7 +31,8 @@ import { githubApiOrigin } from './github-host.ts';
 import { resolveCopilotQuotaUnlimited } from './quota-entitlement.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
 import { copilotMetrics } from './upstream-metrics.ts';
-import { recordUpstreamMetrics, getUpstreamRuntimeRepo, type Fetcher } from '@floway-dev/upstream';
+import type { HttpHeaders } from '@floway-dev/http';
+import { recordUpstreamMetrics, type Fetcher, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // One quota bucket. A seat reports three kinds of bucket and both sources spell
 // them differently, so nothing but the pair below is safe to read:
@@ -119,11 +120,11 @@ const parseQuotaDetail = (fields: URLSearchParams): CopilotQuotaDetail | null =>
 // Returns null when the response carries no quota headers at all — the shape of
 // every 4xx we have observed, and of `/models`. Callers use that to leave a
 // previously persisted snapshot untouched instead of erasing it.
-export const parseCopilotQuotaHeaders = (headers: Headers, now: Date): CopilotQuotaSnapshot | null => {
+export const parseCopilotQuotaHeaders = (headers: Headers | HttpHeaders, now: Date): CopilotQuotaSnapshot | null => {
   const quotas: Record<string, CopilotQuotaDetail> = {};
   let resetAt: string | null = null;
 
-  headers.forEach((value, name) => {
+  const inspect = (name: string, value: string): void => {
     const lower = name.toLowerCase();
     if (!lower.startsWith(QUOTA_SNAPSHOT_HEADER_PREFIX)) return;
     const quotaId = lower.slice(QUOTA_SNAPSHOT_HEADER_PREFIX.length);
@@ -133,7 +134,15 @@ export const parseCopilotQuotaHeaders = (headers: Headers, now: Date): CopilotQu
     if (detail === null) return;
     quotas[quotaId] = detail;
     resetAt ??= resetInstantOrNull(fields.get('rst'));
-  });
+  };
+
+  if (headers instanceof Headers) {
+    headers.forEach((value, name) => inspect(name, value));
+  } else {
+    for (const [name, value] of headers) {
+      if (typeof value === 'string') inspect(name, value);
+    }
+  }
 
   if (Object.keys(quotas).length === 0) return null;
   return { observed_at: now.toISOString(), reset_at: resetAt, quotas };
@@ -281,9 +290,13 @@ export const projectCopilotSeat = (body: CopilotUsageResponse, now: Date): Copil
   return { observed_at: now.toISOString(), plan, sku };
 };
 
-export const putCopilotSeat = async (upstreamId: string, seat: CopilotSeat): Promise<void> => {
+export const putCopilotSeat = async (
+  upstreamId: string,
+  seat: CopilotSeat,
+  repo: UpstreamRuntimeRepo,
+): Promise<void> => {
   const fetchedAt = Date.now();
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => ({
+  await repo.upstreams.saveState(upstreamId, current => ({
     ...readCopilotUpstreamState(current),
     seat: { fetchedAt, data: seat },
   } satisfies CopilotUpstreamState));
@@ -292,12 +305,16 @@ export const putCopilotSeat = async (upstreamId: string, seat: CopilotSeat): Pro
 export const fetchCopilotUsage = (githubHost: string, githubToken: string, fetcher: Fetcher): Promise<Response> =>
   fetcher(`${githubApiOrigin(githubHost)}/copilot_internal/user`, { headers: githubHeaders(githubToken) });
 
-export const putCopilotQuota = async (upstreamId: string, snapshot: CopilotQuotaSnapshot): Promise<void> => {
+export const putCopilotQuota = async (
+  upstreamId: string,
+  snapshot: CopilotQuotaSnapshot,
+  repo: UpstreamRuntimeRepo,
+): Promise<void> => {
   const fetchedAt = Date.parse(snapshot.observed_at);
   const metrics = copilotMetrics(snapshot);
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => ({
+  await repo.upstreams.saveState(upstreamId, current => ({
     ...readCopilotUpstreamState(current),
     quotaSnapshot: { fetchedAt, data: snapshot },
   } satisfies CopilotUpstreamState));
-  await recordUpstreamMetrics(upstreamId, metrics, fetchedAt);
+  await recordUpstreamMetrics(repo, upstreamId, metrics, fetchedAt);
 };

@@ -1,7 +1,8 @@
 import { isUnsafeObjectKey } from './auth/guards.ts';
 import { findChatGPTAccountIndex, readChatGPTUpstreamState, replaceChatGPTAccount, type ChatGPTQuotaSnapshot, type ChatGPTQuotaSnapshotMap } from './state.ts';
 import { chatgptMetrics } from './upstream-metrics.ts';
-import { recordUpstreamMetrics, getUpstreamRuntimeRepo } from '@floway-dev/upstream';
+import type { HttpHeaders } from '@floway-dev/http';
+import { readHeaderValue, recordUpstreamMetrics, type UpstreamRuntimeRepo, type UpstreamsRepoSlim } from '@floway-dev/upstream';
 
 export const CHATGPT_QUOTA_UNKNOWN_ACTIVE_LIMIT = 'unknown';
 
@@ -39,18 +40,20 @@ interface ParseChatGPTQuotaOptions {
   isRateLimited: boolean;
 }
 
-export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPTQuotaOptions): ChatGPTQuotaSnapshot => {
+type QuotaHeaderSource = Headers | HttpHeaders;
+
+export const parseChatGPTQuotaHeaders = (headers: QuotaHeaderSource, options: ParseChatGPTQuotaOptions): ChatGPTQuotaSnapshot => {
   const snapshot: ChatGPTQuotaSnapshot = { observed_at: options.now.toISOString() };
   const assign = snapshot as unknown as Record<string, unknown>;
 
   const setString = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
-    const v = headers.get(header);
+    const v = readHeaderValue(headers, header);
     if (v === null) return;
     const trimmed = v.trim();
     if (trimmed !== '') assign[key] = trimmed;
   };
   const setNumber = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
-    const v = headers.get(header);
+    const v = readHeaderValue(headers, header);
     if (v === null) return;
     // Blank rather than absent is how this backend reports a field that does
     // not apply -- a plan with no secondary window, an account with no credit
@@ -60,7 +63,7 @@ export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPT
     if (Number.isFinite(n)) assign[key] = n;
   };
   const setBool = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
-    const v = headers.get(header);
+    const v = readHeaderValue(headers, header);
     if (v === null) return;
     const lower = v.toLowerCase();
     if (lower === 'true') assign[key] = true;
@@ -79,7 +82,7 @@ export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPT
   // resets now": a capture pairs a blank `-reset-at` with a zero
   // `-reset-after-seconds` on a plan whose secondary window is 0 minutes wide.
   const resetInstant = (prefix: string): string | undefined => {
-    const at = headers.get(`${prefix}-reset-at`)?.trim();
+    const at = readHeaderValue(headers, `${prefix}-reset-at`)?.trim();
     if (at !== undefined && at !== '') {
       const epochSeconds = Number(at);
       // Epoch seconds today; RFC 3339 in builds from the three days after the
@@ -87,7 +90,7 @@ export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPT
       const instant = Number.isFinite(epochSeconds) ? epochSeconds * 1000 : Date.parse(at);
       if (Number.isFinite(instant) && instant > 0) return new Date(instant).toISOString();
     }
-    const after = headers.get(`${prefix}-reset-after-seconds`)?.trim();
+    const after = readHeaderValue(headers, `${prefix}-reset-after-seconds`)?.trim();
     if (after === undefined || after === '') return undefined;
     const seconds = Number(after);
     if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
@@ -131,10 +134,11 @@ export const hasChatGPTQuotaReading = (snapshot: ChatGPTQuotaSnapshot): boolean 
 // dashboard reads this -- the data plane routes without consulting it -- so
 // withholding a reading buys nothing and costs the page the only answer it has.
 export const getChatGPTQuota = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
 ): Promise<ChatGPTQuotaSnapshotMap | null> => {
-  const fresh = await getUpstreamRuntimeRepo().upstreams.getById(upstreamId);
+  const fresh = await repo.getById(upstreamId);
   if (!fresh) return null;
   const state = readChatGPTUpstreamState(fresh.state);
   const account = state.accounts.find(a => a.chatgptAccountId === accountId);
@@ -144,12 +148,13 @@ export const getChatGPTQuota = async (
 };
 
 export const putChatGPTQuota = async (
+  repo: UpstreamRuntimeRepo,
   upstreamId: string,
   accountId: string | null,
   snapshot: ChatGPTQuotaSnapshot,
 ): Promise<void> => {
   const fetchedAt = Date.parse(snapshot.observed_at);
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+  await repo.upstreams.saveState(upstreamId, current => {
     const state = readChatGPTUpstreamState(current);
     const idx = findChatGPTAccountIndex(state, accountId);
     if (idx < 0) throw new Error(`putChatGPTQuota: ChatGPT account ${accountId} not found in upstream ${upstreamId}`);
@@ -158,7 +163,7 @@ export const putChatGPTQuota = async (
       quotaSnapshot: { ...account.quotaSnapshot ?? {}, [chatgptQuotaActiveLimitKey(snapshot)]: { fetchedAt, data: snapshot } },
     }));
   });
-  await recordUpstreamMetrics(upstreamId, chatgptMetrics(snapshot), fetchedAt);
+  await recordUpstreamMetrics(repo, upstreamId, chatgptMetrics(snapshot), fetchedAt);
 };
 
 // A successful earned reset invalidates every locally observed window. Do not
@@ -166,10 +171,11 @@ export const putChatGPTQuota = async (
 // redemption, and the next ChatGPT response will repopulate the same slot.
 // https://github.com/openai/codex/blob/ac7634b9f73ec1bf96466be7a5869f0949d20b30/codex-rs/app-server/README.md#8-earned-rate-limit-resets-chatgpt
 export const clearChatGPTQuota = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
 ): Promise<void> => {
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+  await repo.saveState(upstreamId, current => {
     const state = readChatGPTUpstreamState(current);
     const idx = findChatGPTAccountIndex(state, accountId);
     if (idx < 0) throw new Error(`clearChatGPTQuota: ChatGPT account ${accountId} not found in upstream ${upstreamId}`);

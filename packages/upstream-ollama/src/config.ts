@@ -19,7 +19,7 @@
 // A manual `models[]` entry wins over an auto-fetched row carrying the same
 // upstream id.
 
-import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamModelConfig, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
 import { modelsField } from '@floway-dev/upstream';
 
 export interface OllamaUpstreamConfig {
@@ -38,7 +38,7 @@ export interface OllamaUpstreamConfig {
   cloudUsage: boolean;
 }
 
-export type OllamaUpstreamRecord = UpstreamRecord & {
+export type OllamaUpstreamRecord<T extends UpstreamSnapshot = UpstreamRecord> = T & {
   kind: 'ollama';
   config: OllamaUpstreamConfig;
 };
@@ -109,7 +109,7 @@ const cloudUsageField = (value: unknown): boolean => {
   return value;
 };
 
-export const assertOllamaUpstreamRecord = (record: UpstreamRecord): OllamaUpstreamRecord => {
+export const assertOllamaUpstreamRecord = <T extends UpstreamSnapshot>(record: T): OllamaUpstreamRecord<T> => {
   if (record.kind !== 'ollama') throw new Error(`Expected ollama upstream record, got ${record.kind}`);
   return { ...record, kind: 'ollama', config: parseOllamaUpstreamConfig(record.config) };
 };

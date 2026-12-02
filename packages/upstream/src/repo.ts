@@ -2,10 +2,10 @@ import type { UpstreamRecord } from './model.ts';
 import type { UpstreamMetricLabels } from './upstream-metric-identity.ts';
 
 // Slim upstream-state surface for providers that own runtime state (e.g.
-// Codex's rotated tokens). Reached from the data plane as a request runs and
+// rotated OAuth tokens). Reached from the data plane as a request runs and
 // from operator-triggered control-plane actions alike, so every write goes
 // through the same read-modify-CAS. Structurally compatible with the full
-// UpstreamRepo in packages/gateway, so the wiring stays a single accessor.
+// UpstreamRepo in packages/gateway.
 //
 // `saveState` takes the change as a function rather than a finished document
 // because the write is retried: a caller that computed its document from an
@@ -35,16 +35,3 @@ export interface UpstreamRuntimeRepo {
   recordUpstreamMetric(upstreamId: string, name: string, labels: UpstreamMetricLabels, value: number, timestamp: number): Promise<void>;
   upstreams: UpstreamsRepoSlim;
 }
-
-let _accessor: (() => UpstreamRuntimeRepo) | null = null;
-
-// Called once at boot from packages/gateway; gives provider helpers a callable
-// that returns the live repo (lazy so the accessor can run after initRepo).
-export const initUpstreamRuntimeRepo = (accessor: () => UpstreamRuntimeRepo): void => {
-  _accessor = accessor;
-};
-
-export const getUpstreamRuntimeRepo = (): UpstreamRuntimeRepo => {
-  if (!_accessor) throw new Error('Upstream runtime repo not initialized — call initUpstreamRuntimeRepo() first');
-  return _accessor();
-};
