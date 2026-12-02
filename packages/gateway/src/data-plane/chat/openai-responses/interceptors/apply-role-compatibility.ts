@@ -1,17 +1,11 @@
 import type { OpenAIResponsesInterceptor } from './types.ts';
-import { serializeBoundedSeedContent } from '../../shared/session-seed.ts';
+import { extractUserContentSessionSeed } from '../../shared/session-seed.ts';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
-const extractFirstUserText = (input: readonly CanonicalOpenAIResponsesInputItem[]): string | undefined => {
+const extractFirstUserSeed = (input: readonly CanonicalOpenAIResponsesInputItem[]): string | undefined => {
   const firstUser = input.find(item => item.type === 'message' && item.role === 'user');
   if (!firstUser || firstUser.type !== 'message') return undefined;
-  if (typeof firstUser.content === 'string') return firstUser.content.length > 0 ? firstUser.content : undefined;
-  const text = firstUser.content
-    .map(part => (part.type === 'input_text' ? part.text : ''))
-    .filter(Boolean)
-    .join('\n');
-  if (text.length > 0) return text;
-  return firstUser.content.length > 0 ? serializeBoundedSeedContent(firstUser.content) : undefined;
+  return extractUserContentSessionSeed(firstUser.content, part => (part.type === 'input_text' ? part.text : undefined));
 };
 
 export const withRoleCompatibilityApplied: OpenAIResponsesInterceptor = (ctx, _gatewayCtx, run) => {
@@ -26,8 +20,8 @@ export const withRoleCompatibilityApplied: OpenAIResponsesInterceptor = (ctx, _g
 
   const { instructions, input } = ctx.payload;
   if (rewriteAllSystemToUser && ctx.sessionSeedText === undefined) {
-    const firstUserText = extractFirstUserText(input);
-    if (firstUserText !== undefined) ctx.sessionSeedText = firstUserText;
+    const firstUserSeed = extractFirstUserSeed(input);
+    if (firstUserSeed !== undefined) ctx.sessionSeedText = firstUserSeed;
   }
   const first = input[0];
   const needsEmptyInstructions = rewriteAllSystemToUser && (Boolean(instructions) || first?.type !== 'message' || first.role !== 'user');
