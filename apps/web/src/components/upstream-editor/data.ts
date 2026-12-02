@@ -8,6 +8,9 @@ import type {
   UpstreamRecordEnvelope,
 } from '../../api/types';
 import {
+  CLIENT_PROFILE_DEFAULT_FLAGS,
+  type ClientProfile,
+  type FlagDefaults,
   type UpstreamKind,
   type UpstreamModelConfig,
   MODEL_PREFIX_MAX_LENGTH,
@@ -194,6 +197,16 @@ const withRegisteredKey = <T extends object, K extends keyof T>(key: K, value: T
 const withApiKeyField = <T extends object>(config: T): T & { apiKey: string } =>
   ({ ...structuredClone(config), apiKey: (config as { apiKey?: string | null }).apiKey ?? '' });
 
+export const effectiveFlagDefaults = (
+  record: UpstreamRecord,
+  config: UpstreamEditorValues['config'],
+): FlagDefaults => {
+  if (record.kind !== 'custom') return record.flag_defaults;
+  const profile = (config as Extract<UpstreamRecord, { kind: 'custom' }>['config']).clientProfile;
+  if (!profile || !(profile in CLIENT_PROFILE_DEFAULT_FLAGS)) return record.flag_defaults;
+  return { ...record.flag_defaults, ...CLIENT_PROFILE_DEFAULT_FLAGS[profile] };
+};
+
 export const valuesFromRecord = (record: UpstreamRecord): UpstreamEditorValues => {
   // Kinds whose credential is an API key render a registered field for it, so
   // the value the editor opens with is the one the operator can see and edit.
@@ -201,6 +214,10 @@ export const valuesFromRecord = (record: UpstreamRecord): UpstreamEditorValues =
   const config: UpstreamRecord['config'] = record.kind === 'custom'
     ? {
         ...withApiKeyField(record.config),
+        // Seed null rather than undefined: react-hook-form treats
+        // `field.onChange(undefined)` as falling back to `defaultValues`, which
+        // would snap a cleared profile back to the previously saved value.
+        clientProfile: (record.config.clientProfile ?? null) as unknown as ClientProfile,
         // The override fields register the whole map, so the edited value
         // carries every listed path whether or not the stored config does.
         // Seeding the blanks keeps the saved state and the edited state the
@@ -255,6 +272,10 @@ const configFromValues = (record: UpstreamRecord, values: UpstreamEditorValues):
         .filter(([, value]) => value.length > 0);
       if (entries.length) custom.pathOverrides = Object.fromEntries(entries);
       else delete custom.pathOverrides;
+    }
+    if (!custom.clientProfile) {
+      if (isPersisted(record)) custom.clientProfile = null;
+      else delete custom.clientProfile;
     }
   }
   return config as unknown as UpstreamRecord['config'];

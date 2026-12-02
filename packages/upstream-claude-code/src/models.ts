@@ -13,9 +13,9 @@
 // `upstreamData.upstreamModelId` so the wire fetch in `fetch.ts` and the
 // pricing table key by the per-revision id.
 
-import { CLAUDE_CODE_HEADERS_SONNET_OPUS } from './headers.ts';
 import { pricingForClaudeCodeModelKey } from './pricing.ts';
 import { UpstreamModelsUnavailableError, type Fetcher, type FlagId, type UpstreamModel, type UpstreamChatModelConfig } from '@floway-dev/upstream';
+import { CLAUDE_CODE_HEADERS_SONNET_OPUS } from '@floway-dev/upstream/client-profiles';
 
 export interface ClaudeCodeUpstreamData {
   readonly upstreamModelId: string;
@@ -61,8 +61,10 @@ export const fetchClaudeCodeModelsList = async (
   accessToken: string,
   fetcher: Fetcher,
 ): Promise<ClaudeCodeApiModel[]> => {
+  const baseBeta = CLAUDE_CODE_HEADERS_SONNET_OPUS['anthropic-beta'];
   const headers: Record<string, string> = {
     ...CLAUDE_CODE_HEADERS_SONNET_OPUS,
+    'anthropic-beta': baseBeta ? `${baseBeta},oauth-2025-04-20` : 'oauth-2025-04-20',
     authorization: `Bearer ${accessToken}`,
   };
   const response = await fetcher(ANTHROPIC_MODELS_ENDPOINT, { method: 'GET', headers });

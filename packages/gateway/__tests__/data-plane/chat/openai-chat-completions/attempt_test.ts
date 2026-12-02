@@ -213,6 +213,39 @@ test('generate preserves translated instructions before rewriting inline system 
   assertEquals(input[2], { type: 'message', role: 'developer', content: 'inline instructions' });
 });
 
+test('generate rewrites all system roles to user once on the translated Responses target', async () => {
+  installRepo();
+  const callOpenAIResponses = vi.fn(async (_model: unknown, _body: unknown): Promise<UpstreamOpenAIResponsesResult> => ({
+    action: 'generate',
+    ok: false,
+    http: Response.json({ error: { message: 'upstream error' } }, { status: 400 }),
+    modelKey: 'k',
+  }));
+  await openaiChatCompletionsAttempt.generate({
+    payload: makePayload({
+      messages: [
+        { role: 'system', content: 'base instructions' },
+        { role: 'user', content: 'hello' },
+        { role: 'system', content: 'inline instructions' },
+      ],
+    }),
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate({
+      callOpenAIResponses,
+      endpoints: { openaiResponses: {} },
+      enabledFlags: new Set(['rewrite-all-system-to-user']),
+    }),
+    headers: new Headers(),
+  });
+  const body = callOpenAIResponses.mock.calls[0]?.[1] as Omit<OpenAIResponsesPayloadEx, 'model'>;
+  expect(body?.instructions).toBe('');
+  assertEquals(body?.input, [
+    { type: 'message', role: 'user', content: 'base instructions' },
+    { type: 'message', role: 'user', content: 'hello' },
+    { type: 'message', role: 'user', content: 'inline instructions' },
+  ]);
+});
+
 test('generate translates through GenerateContent and strips model', async () => {
   installRepo();
   let capturedBody: GeminiGenerateContentPayload | undefined;
@@ -248,6 +281,33 @@ test('generate translates through GenerateContent and strips model', async () =>
   const assembled = await collectOpenAIChatCompletionsProtocolEventsToResult(result.events);
   expect(assembled.choices[0]?.message.content).toBe('Hello!');
   expect(assembled.choices[0]?.message.reasoning_text).toBe('Reason.');
+});
+
+test('generate rewrites translated system instructions on the GenerateContent target', async () => {
+  installRepo();
+  let capturedBody: GeminiGenerateContentPayload | undefined;
+  await openaiChatCompletionsAttempt.generate({
+    payload: makePayload({ messages: [{ role: 'system', content: 'Be concise.' }, { role: 'user', content: 'Say hello' }] }),
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate({
+      endpoints: { geminiGenerateContent: {} },
+      enabledFlags: new Set(['rewrite-all-system-to-user']),
+      callGeminiGenerateContent: async (_model, body) => {
+        capturedBody = body;
+        return {
+          ok: false,
+          http: Response.json({ error: { message: 'upstream error' } }, { status: 400 }),
+          modelKey: 'k',
+        };
+      },
+    }),
+    headers: new Headers(),
+  });
+  assertEquals(capturedBody?.systemInstruction, { parts: [{ text: '' }] });
+  assertEquals(capturedBody?.contents, [
+    { role: 'user', parts: [{ text: 'Be concise.' }] },
+    { role: 'user', parts: [{ text: 'Say hello' }] },
+  ]);
 });
 
 const makeUsageChunk = (usage: Record<string, unknown>, choices: OpenAIChatCompletionsStreamEvent['choices'] = []): OpenAIChatCompletionsStreamEvent => ({

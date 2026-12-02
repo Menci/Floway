@@ -14,7 +14,7 @@ import { Controller, useFieldArray, useFormContext, useWatch } from 'react-hook-
 import { useSearchParams } from 'react-router';
 
 import type { ModelListingFailure, ModelRow, UpstreamEditLevel, UpstreamEditorValues } from './data';
-import { canFetchModelCatalog, manualModelsSupported, modelsEditable, publicModelId } from './data';
+import { canFetchModelCatalog, effectiveFlagDefaults, manualModelsSupported, modelsEditable, publicModelId } from './data';
 import { shapeForKind } from './endpoints';
 import { FeatureFlagsEditor } from './feature-flags';
 import { ModelDetail } from './model-detail';
@@ -276,11 +276,25 @@ export function UpstreamWorkspace({
               <Text size={300} className="text-fui-fg2">
                 {t('upstreams.editor.flags.intro')}
               </Text>
-              <Controller name="flagOverrides" render={({ field }) => <FeatureFlagsEditor defaults={record.flag_defaults} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />
+              <Controller name="flagOverrides" render={({ field }) => <UpstreamFlagsTab field={field} readOnly={editLevel !== 'full'} record={record} />} />
             </div>}
           </div>}
     </ScrollArea>}
   </section>;
+}
+
+function UpstreamFlagsTab({
+  field,
+  readOnly,
+  record,
+}: {
+  field: { value: UpstreamRecord['flag_overrides']; onChange: (value: UpstreamRecord['flag_overrides']) => void };
+  readOnly: boolean;
+  record: UpstreamRecord;
+}) {
+  const { control } = useFormContext<UpstreamEditorValues>();
+  const config = useWatch({ control, name: 'config' });
+  return <FeatureFlagsEditor defaults={effectiveFlagDefaults(record, config)} readOnly={readOnly} value={field.value} onChange={field.onChange} />;
 }
 
 function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelection, modelsError, modelsLoading, onModelLocatorCommit, onModelSelectionChange, onOpenModel, onRefreshModels, onViewChange, onYamlDraftChange, readOnly, record, revealValidation, selectedUpstreamModelId, view, yamlDraft }: {
@@ -454,7 +468,9 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
     </div>{deleteConfirmation}</>;
   }
 
-  if (view === 'detail' && activeDetailRow) return <><ModelDetail section={detailSection} row={activeDetailRow} readOnly={!editableModels || readOnly} revealValidation={revealValidation} onDelete={() => deleteDialog.open(activeDetailRow)} onSourceChange={source => setModelSource(activeDetailRow, source)} onUpstreamModelIdCommit={onModelLocatorCommit} onChange={value => {
+  const flagDefaults = effectiveFlagDefaults(record, config);
+
+  if (view === 'detail' && activeDetailRow) return <><ModelDetail flagDefaults={flagDefaults} section={detailSection} row={activeDetailRow} readOnly={!editableModels || readOnly} revealValidation={revealValidation} onDelete={() => deleteDialog.open(activeDetailRow)} onSourceChange={source => setModelSource(activeDetailRow, source)} onUpstreamModelIdCommit={onModelLocatorCommit} onChange={value => {
     if (activeDetailRow.manualIndex === null) return;
     setValue(`manualModels.${activeDetailRow.manualIndex}`, value, {
       shouldDirty: true,

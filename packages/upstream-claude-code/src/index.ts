@@ -15,13 +15,24 @@ export * from './auth/identity.ts';
 export * from './auth/import.ts';
 export * from './auth/oauth.ts';
 export * from './usage-probe.ts';
-export * from './detection.ts';
-export * from './headers.ts';
 export * from './log.ts';
 export * from './quota.ts';
-export * from './interceptors/anthropic-messages/system-blocks.ts';
 export * from './pricing.ts';
 export * from './fetch.ts';
 export * from './upstream.ts';
+export {
+  buildBillingBlock,
+  CLAUDE_CLI_VERSION,
+  CLAUDE_CODE_HEADERS_HAIKU,
+  CLAUDE_CODE_HEADERS_SONNET_OPUS,
+  computeCcVersionFingerprint,
+  DEFAULT_TEMPLATE_BLOCK,
+  IDENTITY_BLOCK,
+  isClaudeCodeShapedRequest,
+  parseMetadataUserID,
+  pickClaudeCodeHeaders,
+  type ClaudeCodeShapedRequestInput,
+  type ParsedUserId,
+} from '@floway-dev/upstream/client-profiles';
 
 export { claudeCodeProbeMetrics } from './upstream-metrics.ts';

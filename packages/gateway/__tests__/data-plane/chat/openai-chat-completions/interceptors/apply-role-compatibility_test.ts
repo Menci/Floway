@@ -9,6 +9,7 @@ import { eventResult, type FlagId } from '@floway-dev/upstream';
 
 const gatewayCtx = mockChatGatewayCtx();
 const okEvents = () => Promise.resolve(eventResult((async function* () {})(), testTelemetryModelIdentity));
+const rewriteAllSystemToUserFlag: FlagId = 'rewrite-all-system-to-user';
 
 const applyRoles = async (
   messages: OpenAIChatCompletionsMessage[],
@@ -25,6 +26,36 @@ const applyRoles = async (
   await withRoleCompatibilityApplied(invocation, gatewayCtx, okEvents);
   return invocation.payload.messages;
 };
+
+test('rewrites all system and developer roles to user and prepends an empty system message', async () => {
+  const toolResult = { role: 'tool' as const, tool_call_id: 'call_1', content: 'result' };
+  const messages: OpenAIChatCompletionsMessage[] = [
+    { role: 'developer', content: 'base rules' },
+    { role: 'user', content: 'hello' },
+    { role: 'system', content: [{ type: 'text', text: 'inline rules' }] },
+    toolResult,
+  ];
+  assertEquals(await applyRoles(messages, new Set()), messages);
+  assertEquals(await applyRoles(messages, new Set([rewriteAllSystemToUserFlag, 'rewrite-system-to-developer'])), [
+    { role: 'system', content: '' },
+    { role: 'user', content: 'base rules' },
+    { role: 'user', content: 'hello' },
+    { role: 'user', content: [{ type: 'text', text: 'inline rules' }] },
+    toolResult,
+  ]);
+});
+
+test('does not prepend a system instruction to a user-first conversation', async () => {
+  assertEquals(await applyRoles([
+    { role: 'user', content: 'hello' },
+    { role: 'system', content: 'inline rules' },
+    { role: 'developer', content: 'more rules' },
+  ], new Set([rewriteAllSystemToUserFlag])), [
+    { role: 'user', content: 'hello' },
+    { role: 'user', content: 'inline rules' },
+    { role: 'user', content: 'more rules' },
+  ]);
+});
 
 // The leading-system-run and flag-overlap orderings are proven through the
 // native attempt chain in `attempt_test.ts`.

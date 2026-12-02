@@ -301,6 +301,15 @@ const zhHansCN = {
         auth: {
           bearer: 'Bearer Auth',
         },
+        clientProfile: {
+          label: '客户端伪装预设',
+          description: '对非目标客户端请求自动补齐对应第一方客户端的标头、系统提示词与元数据；已是目标客户端形态的请求直接透传。',
+          claudeCodeEndpointHint: '仅对 Anthropic Messages 请求生效。请在「API 路径」中启用 Anthropic Messages 以使用此预设。',
+          options: {
+            none: '无',
+            'claude-code': 'Claude Code',
+          },
+        },
         headers: {
           title: '上游请求标头',
           description: '每条规则决定一个标头发往此上游时的取值。透传会转发客户端的值，也只有透传需要客户端发送该标头；空值或自定义值会写入每一个请求。',
@@ -427,6 +436,10 @@ const zhHansCN = {
             'rewrite-disallowed-mid-conv-system-to-user': {
               label: '将位置不合法的 system 角色改写为 user',
               description: '一些模型（如 Claude）仅允许在轮次边界使用行内 `system` 消息：包含正文的 system 消息组必须紧跟 `user` 轮次或服务端工具续接，并且后面只能是 `assistant` 轮次或请求结束。\n开启此开关后，Floway 会保留位置合法的行内 system 消息，仅将位置不合法且包含正文的 system 消息改写为 `user`。仅包含 directive 的 system 消息保持不变。',
+            },
+            'rewrite-all-system-to-user': {
+              label: '改写所有 system 角色为 user',
+              description: '开启此开关后，Floway 会在转发请求前将所有 `system` 和 `developer` 指令改写为 `user` 消息。非空的顶层系统指令会移到开头的 `user` 消息。如果移动了顶层系统指令，或对话原本不以 `user` 消息开头，Floway 会在开头发送一条空的系统指令。',
             },
             'rewrite-developer-to-system': {
               label: '改写 developer 角色为 system',

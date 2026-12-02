@@ -1,9 +1,31 @@
+import type { HttpHeaderLines } from '../../options.ts';
+import type { InboundHeaderMatcher } from '../../upstream.ts';
+
+// https://github.com/decolua/9router/issues/4739
+export const CLAUDE_CODE_BILLING_BETA = 'claude-code-20250219';
+
+// Inbound headers admitted for genuine Claude Code passthrough.
+// https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go#L421-L444
+export const CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST: readonly InboundHeaderMatcher[] = [
+  'accept',
+  /^x-stainless-(?:retry-count|timeout|lang|package-version|os|arch|runtime|runtime-version|helper-method)$/,
+  'anthropic-dangerous-direct-browser-access',
+  'anthropic-version',
+  'x-app',
+  'accept-language',
+  'sec-fetch-mode',
+  'user-agent',
+  'content-type',
+  'accept-encoding',
+  'x-claude-code-session-id',
+  'x-client-request-id',
+];
+
 // Pinned mimicry header surface for the Anthropic /v1/messages?beta=true call
-// on a Claude Code subscription OAuth bearer. Claude Code v2.1.280's CLI and
-// embedded SDK versions are verified from its
-// official Linux x64 package. The curated beta surface below remains grounded
-// in the last captured live request; bump each value only with evidence for
-// that surface.
+// on a Claude Code client profile. Claude Code v2.1.333's CLI and embedded SDK
+// versions are verified from its official Linux x64 package. The curated beta
+// surface below remains grounded in the last captured live request; bump each
+// value only with evidence for that surface.
 //
 // Anthropic's "third-party" detector keys on the full surface (UA, X-App,
 // X-Stainless-*, anthropic-beta, anthropic-version,
@@ -17,34 +39,29 @@
 // and the `X-Stainless-*` family. Both Cloudflare Workers and
 // @hono/node-server preserve the casing we set on a `Headers` instance.
 
-export const CLAUDE_CLI_VERSION = '2.1.280';
+export const CLAUDE_CLI_VERSION = '2.1.333';
 
-// `@anthropic-ai/sdk` version bundled inside Claude Code v2.1.280; surfaces
+// `@anthropic-ai/sdk` version bundled inside Claude Code v2.1.333; surfaces
 // on the wire as `X-Stainless-Package-Version`.
-// https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.280.tgz
-const STAINLESS_PACKAGE_VERSION = '0.112.1';
+// https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.333.tgz
+const STAINLESS_PACKAGE_VERSION = '0.128.0';
 
 // Stable subset of `X-Stainless-*` headers shared across both model groups.
 // `X-Stainless-OS` keeps its uppercase 'Linux' value verbatim — the real CLI
-// emits it that way. OS / Arch / Runtime values verified against the macOS
-// arm64 CC binary 2026-06-19; cross-platform CC builds (Windows / x86_64)
-// would emit different values, so re-capture on any platform bump.
-//
-// `X-Stainless-Helper-Method: stream` is always set: every /v1/messages
-// call we make to Anthropic is a streaming call (see `wireBody.stream =
-// true` in fetch.ts), so this matches real CC's wire output captured in
-// `@anthropic-ai/claude-code@2.1.10` cli.js and sub2api's pinned set
-// (gateway_service.go:7427-7429 / allowedHeaders list at :432).
+// emits it that way. `X-Stainless-Runtime-Version` is aligned with live
+// `claude-cli/2.1.333` traffic (`v26.12.1`), which no longer emits
+// `X-Stainless-Helper-Method`.
+// https://github.com/router-for-me/CLIProxyAPI/blob/main/config.example.yaml
+// https://github.com/router-for-me/CLIProxyAPI/pull/1750
 const STAINLESS_BASE = {
   'X-Stainless-Lang': 'js',
   'X-Stainless-Package-Version': STAINLESS_PACKAGE_VERSION,
   'X-Stainless-OS': 'Linux',
   'X-Stainless-Arch': 'arm64',
   'X-Stainless-Runtime': 'node',
-  'X-Stainless-Runtime-Version': 'v24.3.0',
+  'X-Stainless-Runtime-Version': 'v26.12.1',
   'X-Stainless-Retry-Count': '0',
   'X-Stainless-Timeout': '600',
-  'X-Stainless-Helper-Method': 'stream',
 } as const;
 
 const BASE_HEADERS = {
@@ -78,9 +95,12 @@ const BASE_HEADERS = {
 //   * `summarize-connector-text-2026-03-13` — only fires under MCP
 //     connector use, which our gateway does not manage. Sending it
 //     without a connector wired up just adds detector keying surface.
+// `oauth-2025-04-20` is intentionally NOT in the shared profile defaults:
+// real `claude-cli` API-key (`x-api-key`) traffic omits it, while the
+// official OAuth integration (`@floway-dev/upstream-claude-code`) appends it
+// for OAuth bearer requests.
 const ANTHROPIC_BETA_SONNET_OPUS = [
   'claude-code-20250219',
-  'oauth-2025-04-20',
   'interleaved-thinking-2025-05-14',
   'prompt-caching-scope-2026-01-05',
   'effort-2025-11-24',
@@ -93,7 +113,6 @@ const ANTHROPIC_BETA_SONNET_OPUS = [
 // but we still send the full Haiku surface for consistency and forward
 // robustness against detector tightening.
 const ANTHROPIC_BETA_HAIKU = [
-  'oauth-2025-04-20',
   'claude-code-20250219',
   'fine-grained-tool-streaming-2025-05-14',
 ].join(',');
@@ -110,3 +129,42 @@ export const CLAUDE_CODE_HEADERS_HAIKU: Record<string, string> = {
 
 export const pickClaudeCodeHeaders = (modelId: string): Record<string, string> =>
   modelId.includes('haiku') ? CLAUDE_CODE_HEADERS_HAIKU : CLAUDE_CODE_HEADERS_SONNET_OPUS;
+
+export interface ClaudeCodeReshapedHeadersOptions {
+  readonly anthropicBeta?: readonly string[] | undefined;
+  readonly stripBillingAttribution?: boolean | undefined;
+  readonly sessionId?: string | undefined;
+}
+
+// Builds the wire header list for a reshaped Claude Code request: starts from
+// the pinned CC mimicry headers, merges any extra caller-requested
+// `anthropic-beta` opt-ins without duplicates, omits `claude-code-20250219`
+// when `stripBillingAttribution` is active, and attaches
+// `x-claude-code-session-id` when a synthesized session ID is supplied.
+export const buildClaudeCodeReshapedHeaders = (
+  modelId: string,
+  options: ClaudeCodeReshapedHeadersOptions = {},
+): HttpHeaderLines => {
+  const { anthropicBeta = [], stripBillingAttribution = false, sessionId } = options;
+  const lines: [string, string][] = [];
+  for (const [name, value] of Object.entries(pickClaudeCodeHeaders(modelId))) {
+    const lower = name.toLowerCase();
+    if (lower === 'anthropic-beta') {
+      const seen = new Set<string>();
+      const merged: string[] = [];
+      for (const token of [...value.split(','), ...anthropicBeta]) {
+        const trimmed = token.trim();
+        if (trimmed.length === 0) continue;
+        if (stripBillingAttribution && trimmed === CLAUDE_CODE_BILLING_BETA) continue;
+        if (seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        merged.push(trimmed);
+      }
+      if (merged.length > 0) lines.push([name, merged.join(',')]);
+      continue;
+    }
+    lines.push([name, value]);
+  }
+  if (sessionId) lines.push(['x-claude-code-session-id', sessionId]);
+  return lines;
+};

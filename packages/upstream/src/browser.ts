@@ -35,6 +35,14 @@ export {
   modelsField,
 } from './model-config.ts';
 
+export type * from './client-profiles/profiles.ts';
+
+export {
+  CLIENT_PROFILES,
+  CLIENT_PROFILE_DEFAULT_FLAGS,
+  isClientProfile,
+} from './client-profiles/profiles.ts';
+
 export type * from './model-prefix.ts';
 
 export { MODEL_PREFIX_REGEX, MODEL_PREFIX_MAX_LENGTH, normalizeModelPrefix } from './model-prefix.ts';
