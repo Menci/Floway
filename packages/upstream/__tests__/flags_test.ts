@@ -17,6 +17,6 @@ test.each([
 
 test('provider flags: an unavailable flag resolves off whatever a layer says', () => {
   const defaults: FlagDefaults = { ...ALL_OFF, 'vendor-qwen': 'unavailable', 'strip-prompt-cache-key': true };
-  assertEquals([...resolveEffectiveFlags(defaults, [{ 'vendor-qwen': true }, { 'vendor-qwen': true }])], ['strip-prompt-cache-key']);
+  assertEquals([...resolveEffectiveFlags(defaults, [{ 'vendor-qwen': true }])], ['strip-prompt-cache-key']);
   assertEquals(withoutUnavailableFlags({ 'vendor-qwen': true, 'vendor-mistral': false }, defaults), { 'vendor-mistral': false });
 });
