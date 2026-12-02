@@ -1,5 +1,6 @@
 import { gatewayOperationFacts } from '../../../common/facts.ts';
-import { encodeUtf8, parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { invalidRequestResponse } from '../../../common/lib/errors.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
@@ -8,13 +9,6 @@ import {
   type CanonicalRerankRequest,
   type ParsedRerankRequest,
 } from '@floway-dev/protocols/rerank';
-
-const invalidRequestResponse = (message: string): HttpResponseFact => ({
-  status: 400,
-  headers: [['content-type', 'application/json']],
-  body: encodeUtf8(JSON.stringify({ error: { message, type: 'api_error' } })),
-  startedAt: performance.now(),
-});
 
 export const createRerankParseStage = (dialect: RerankSourceProtocol) =>
   gatewayOperationFacts<'rerank'>().defineStage({

@@ -19,12 +19,8 @@ export {
 } from './pipeline.ts';
 export type { CollectedStream, TestHostScope, WithCanaryFacts } from './pipeline.ts';
 export {
-  mockPerfTelemetryContext,
-  stubInternalModel,
   stubUpstreamModel,
-  stubUpstreamPlugin,
   stubUpstreamRuntimeRepo,
   stubUpstreamServices,
   stubUpstreamSnapshot,
-  testTelemetryModelIdentity,
 } from './stubs.ts';

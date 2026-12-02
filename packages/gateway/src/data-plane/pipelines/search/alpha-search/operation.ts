@@ -1,8 +1,8 @@
 import { createAlphaSearchEgressPipeline } from './egress.ts';
 import { alphaSearchOperationFacts } from './lib/facts.ts';
-import { alphaSearchEnterEgressStage } from './stages/enter-egress.ts';
 import { alphaSearchResolveCandidateStage } from './stages/resolve-candidate.ts';
 import type { AlphaSearchOperationEntry, GatewayAuth } from '../../common/facts.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { asEntry, required } from '@floway-dev/pipeline';
 import type { JsonObject } from '@floway-dev/protocols/common';
@@ -25,7 +25,7 @@ export const createAlphaSearchOperationPipeline = (
   stages: [
     alphaSearchResolveCandidateStage,
   ],
-  ending: alphaSearchEnterEgressStage,
+  ending: createEnterEgressStage<'alphaSearch'>('alpha-search:enter-egress'),
   targets: {
     egress: createAlphaSearchEgressPipeline(plugins),
   },

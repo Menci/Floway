@@ -8,7 +8,7 @@ import {
   CLAUDE_CODE_REDIRECT_URI,
   CLAUDE_CODE_SETUP_TOKEN_EXPIRES_IN_SECONDS,
 } from '../constants.ts';
-import { type Fetcher } from '@floway-dev/upstream';
+import { REFRESH_TERMINAL_OAUTH_CODES, type Fetcher } from '@floway-dev/upstream';
 
 // Discriminates the two PKCE flows. `oauth` is the full Claude Code CLI
 // sign-in: three-scope grant that mints a short-lived access token + rotating
@@ -48,24 +48,12 @@ export class ClaudeCodeOAuthSessionTerminatedError extends Error {
   }
 }
 
-// Terminal-code sets are split by grant type, mirroring codex
-// (provider-chatgpt/src/auth/oauth.ts:100-104, :117-123). The refresh-side
-// codes match sub2api's `isNonRetryableRefreshError`
-// (backend/internal/service/token_refresh_service.go:429-451) — all signal
-// a dead credential that only re-import can recover. `invalid_grant`
-// on the PKCE exchange means the operator pasted a stale or wrong
-// callback URL — recoverable by restarting the PKCE flow, not by
-// re-importing — so it is not terminal on the exchange path.
+// `invalid_grant` on the PKCE exchange means the operator pasted a stale or
+// wrong callback URL (recoverable by restarting PKCE), so only session
+// termination is terminal on the exchange path; refresh uses shared
+// REFRESH_TERMINAL_OAUTH_CODES.
 const EXCHANGE_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
   'app_session_terminated',
-]);
-const REFRESH_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
-  'app_session_terminated',
-  'invalid_grant',
-  'invalid_refresh_token',
-  'invalid_client',
-  'unauthorized_client',
-  'access_denied',
 ]);
 
 export class ClaudeCodeOAuthRequestError extends Error {

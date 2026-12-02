@@ -5,7 +5,6 @@ import {
   ChatGPTAccessOnlyCredentialError,
   ensureChatGPTAccessToken,
   invalidateChatGPTAccessToken,
-  putChatGPTAccessToken,
   type ChatGPTAccessTokenEntry,
 } from '../src/access-token.ts';
 import { ChatGPTOAuthRequestError, ChatGPTOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
@@ -80,60 +79,58 @@ afterEach(() => vi.restoreAllMocks());
 
 const storedState = (): ChatGPTUpstreamState => current!.state as ChatGPTUpstreamState;
 
-describe('putChatGPTAccessToken', () => {
-  test('an older explicit plan observation cannot replace a newer one', async () => {
+describe('ensureChatGPTAccessToken persistence monotonicity and error propagation', () => {
+  test('an older refresh cannot replace a newer persisted token or newer plan observation', async () => {
     const newer: ChatGPTAccessTokenEntry = {
       token: 'at_newer',
       expiresAt: farFutureMs,
-      refreshedAt: '2026-08-10T00:00:02.000Z',
+      refreshedAt: '2099-08-10T00:00:02.000Z',
       planType: 'free',
     };
     current = makeRecord({ accounts: [{ ...baseAccount, accessToken: newer }] });
-    const older: ChatGPTAccessTokenEntry = {
-      token: 'at_older',
-      expiresAt: farFutureMs,
-      refreshedAt: '2026-08-10T00:00:01.000Z',
-      planType: 'team',
-    };
-    const effective = await putChatGPTAccessToken(repo, upstreamId, accountId, older);
+    const fetcher = vi.fn<Fetcher>().mockResolvedValue(
+      oauthOkResponse({ access_token: 'at_older', refresh_token: 'rt_v2', id_token: idToken('team') }),
+    );
+
+    const effective = await ensureChatGPTAccessToken({ upstreamId, accountId, repo, fetcher, force: true });
     const expected = { ...newer, planObservedAt: newer.refreshedAt };
     expect(effective).toEqual(expected);
     expect(storedState().accounts[0].accessToken).toEqual(expected);
   });
 
-  test('orders token and explicit plan observations independently', async () => {
+  test('orders token and explicit plan observations independently during forced refresh', async () => {
     const tokenOnly: ChatGPTAccessTokenEntry = {
       token: 'at_t3',
       expiresAt: farFutureMs,
-      refreshedAt: '2026-08-10T00:00:03.000Z',
+      refreshedAt: '2099-08-10T00:00:03.000Z',
     };
-    await putChatGPTAccessToken(repo, upstreamId, accountId, tokenOnly);
-    await putChatGPTAccessToken(repo, upstreamId, accountId, {
-      token: 'at_t1',
-      expiresAt: farFutureMs,
-      refreshedAt: '2026-08-10T00:00:01.000Z',
-      planType: 'free',
-      planObservedAt: '2026-08-10T00:00:01.000Z',
-    });
-    const effective = await putChatGPTAccessToken(repo, upstreamId, accountId, {
-      token: 'at_t2',
-      expiresAt: farFutureMs,
-      refreshedAt: '2026-08-10T00:00:02.000Z',
-      planType: 'plus',
-      planObservedAt: '2026-08-10T00:00:02.000Z',
+    current = makeRecord({ accounts: [{ ...baseAccount, accessToken: tokenOnly }] });
+    const fetcher = vi.fn<Fetcher>().mockResolvedValue(
+      oauthOkResponse({ access_token: 'at_minted_earlier', refresh_token: 'rt_v2', id_token: idToken('free') }),
+    );
+
+    const effective = await ensureChatGPTAccessToken({
+      upstreamId,
+      accountId,
+      repo,
+      fetcher,
+      force: true,
+      fallbackPlan: { planType: 'plus', observedAt: '2099-08-10T00:00:02.000Z' },
     });
     expect(effective).toEqual({
       ...tokenOnly,
       planType: 'plus',
-      planObservedAt: '2026-08-10T00:00:02.000Z',
+      planObservedAt: '2099-08-10T00:00:02.000Z',
     });
     expect(storedState().accounts[0].accessToken).toEqual(effective);
   });
 
   test('propagates storage failures so the request path surfaces them', async () => {
     repo.saveState.mockRejectedValueOnce(new Error('D1 boom'));
-    const entry: ChatGPTAccessTokenEntry = { token: 'at_new', expiresAt: farFutureMs, refreshedAt: 'now' };
-    await expect(putChatGPTAccessToken(repo, upstreamId, accountId, entry)).rejects.toThrow('D1 boom');
+    const fetcher = vi.fn<Fetcher>().mockResolvedValue(oauthOkResponse());
+    await expect(
+      ensureChatGPTAccessToken({ upstreamId, accountId, repo, fetcher, force: true }),
+    ).rejects.toThrow('D1 boom');
   });
 });
 
@@ -452,5 +449,72 @@ describe('ensureChatGPTAccessToken', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(storedState().accounts[0].refresh_token).toBe('rt_v3');
     expect(storedState().accounts[0].accessToken?.token).toBe('at_fresh');
+  });
+
+  test('failedAccessToken + invalid_grant race recovery re-refreshes with sibling rotated RT when sibling accessToken equals failedAccessToken, and reuses sibling token when distinct', async () => {
+    // Subcase 1: sibling rotated rt_v1 -> rt_v2, but its persisted accessToken is still the rejected failedAccessToken.
+    const rejectedEntry: ChatGPTAccessTokenEntry = {
+      token: 'at_rejected',
+      expiresAt: farFutureMs,
+      refreshedAt: '2026-06-01T00:00:00.000Z',
+    };
+    current = makeRecord({ accounts: [{ ...baseAccount, refresh_token: 'rt_v1', accessToken: rejectedEntry }] });
+
+    const seenRefreshTokens: string[] = [];
+    const fetcher = vi.fn<Fetcher>(async (_url, init) => {
+      const params = new URLSearchParams(String(init?.body ?? ''));
+      const rt = params.get('refresh_token') ?? '';
+      seenRefreshTokens.push(rt);
+      if (rt === 'rt_v1') {
+        current = makeRecord({
+          accounts: [{ ...baseAccount, refresh_token: 'rt_v2', accessToken: rejectedEntry }],
+        });
+        return new Response(JSON.stringify({
+          error: { code: 'invalid_grant', message: 'refresh token already rotated' },
+        }), { status: 400, headers: { 'content-type': 'application/json' } });
+      }
+      return oauthOkResponse({ access_token: 'at_recovered_fresh', refresh_token: 'rt_v3' });
+    });
+
+    const recovered = await ensureChatGPTAccessToken({
+      upstreamId,
+      accountId,
+      repo,
+      fetcher,
+      failedAccessToken: 'at_rejected',
+    });
+    expect(seenRefreshTokens).toEqual(['rt_v1', 'rt_v2']);
+    expect(recovered.token).toBe('at_recovered_fresh');
+    expect(storedState().accounts[0].refresh_token).toBe('rt_v3');
+    expect(storedState().accounts[0].state).toBe('active');
+
+    // Subcase 2: sibling rotated rt_v3 -> rt_v4 AND stored a fresh distinct accessToken -> reuse directly without extra refresh.
+    const siblingFresh: ChatGPTAccessTokenEntry = {
+      token: 'at_sibling_fresh',
+      expiresAt: farFutureMs,
+      refreshedAt: '2026-06-01T00:01:00.000Z',
+    };
+    current = makeRecord({ accounts: [{ ...baseAccount, refresh_token: 'rt_v3', accessToken: rejectedEntry }] });
+    let secondOAuthCalls = 0;
+    const reuseFetcher = vi.fn<Fetcher>(async () => {
+      secondOAuthCalls += 1;
+      current = makeRecord({
+        accounts: [{ ...baseAccount, refresh_token: 'rt_v4', accessToken: siblingFresh }],
+      });
+      return new Response(JSON.stringify({
+        error: { code: 'invalid_grant', message: 'refresh token already rotated' },
+      }), { status: 400, headers: { 'content-type': 'application/json' } });
+    });
+
+    const reused = await ensureChatGPTAccessToken({
+      upstreamId,
+      accountId,
+      repo,
+      fetcher: reuseFetcher,
+      failedAccessToken: 'at_rejected',
+    });
+    expect(secondOAuthCalls).toBe(1);
+    expect(reused).toEqual(siblingFresh);
+    expect(storedState().accounts[0].state).toBe('active');
   });
 });

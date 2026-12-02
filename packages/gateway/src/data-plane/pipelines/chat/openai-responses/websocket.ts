@@ -1,7 +1,6 @@
 import { createOpenAIResponsesWsSession } from './lib/stateful-store.ts';
 import { createCompleteResponseResourceStage } from './stages/complete-response-resource.ts';
 import { enterOpenAIResponsesBodyStage } from './stages/enter-body.ts';
-import { projectOpenAIResponsesAffinityStage } from './stages/project-affinity.ts';
 import { requireOpenAIResponsesWsSessionStage } from './stages/require-ws-session.ts';
 import { openAIResponsesStatefulSessionStage } from './stages/stateful-session.ts';
 import type { OpenAIResponsesWebSocketEntry } from '../../../websocket/serve-openai-responses-ws.ts';
@@ -68,7 +67,6 @@ export const createOpenAIResponsesWebSocketEntry = (
             onEmptyCandidates: ({ requestedModel, sawModel }) =>
               openaiResponsesServeFailureError(noViableCandidateFailure(sawModel, requestedModel)),
           }),
-          projectOpenAIResponsesAffinityStage,
         ],
         ending: enterOpenAIResponsesBodyStage,
         targets: {

@@ -77,29 +77,31 @@ export type { UpstreamModelsFailureResponse } from './models-fetch.ts';
 export type { EncodedHttpBody, MultipartFormField } from './multipart.ts';
 export { encodeMultipartFormData } from './multipart.ts';
 
+export {
+  abortReasonMessage,
+  raceFlightWithSignal,
+  readHeaderValue,
+  REFRESH_TERMINAL_OAUTH_CODES,
+  startDetachedRefreshFlight,
+} from './oauth-flight.ts';
+export type {
+  DetachOAuthFlight,
+  InFlightOAuthRefresh,
+  ResolvedOAuthFlight,
+} from './oauth-flight.ts';
+
 export type { Fetcher, FetchInit, HttpHeaderLines } from './options.ts';
 export { directFetcher, toRequestInit } from './options.ts';
 
 export {
   decodeJsonBody,
-  decodeJsonObjectBody,
-  decodeRawBytesBody,
   DEFAULT_MAX_UPSTREAM_BODY_BYTES,
-  DEFAULT_MAX_UPSTREAM_ERROR_BODY_BYTES,
   defaultParseResponseConfig,
   parseResponse,
   parseStreamResponse,
-  parseUpstreamErrorResponse,
-  readUpstreamBody,
-  stripHttpResponseBody,
-  transportFailureError,
 } from './parse-response.ts';
 export type {
-  ParsedUpstreamError,
-  ParsedUpstreamResponse,
   ParseResponseConfig,
-  UpstreamBodyReadError,
-  UpstreamScalarDecoder,
   UpstreamStreamDecoder,
 } from './parse-response.ts';
 

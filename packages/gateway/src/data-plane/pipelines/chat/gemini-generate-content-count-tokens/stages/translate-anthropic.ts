@@ -13,7 +13,7 @@ import {
 import { SidecarDomain } from '../../../common/lib/sidecar-codec.ts';
 import { chatOperationFacts } from '../../common/facts.ts';
 import { geminiInputProtocolError } from '../../common/lib/protocol-errors.ts';
-import { rewriteTranslatedUpstreamError } from '../../common/stages/translate.ts';
+import { rewriteTranslatedUpstreamError } from '../../common/lib/translate.ts';
 import { stripGeminiUnsupportedFieldsForTranslation } from '../../gemini-generate-content/lib/shaping.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';

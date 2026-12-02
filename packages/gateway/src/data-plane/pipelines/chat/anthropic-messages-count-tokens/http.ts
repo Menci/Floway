@@ -2,7 +2,6 @@ import { encodeAnthropicMessagesCountTokensHttpStage } from './stages/encode-htt
 import { enterAnthropicMessagesCountTokensBodyStage } from './stages/enter-body.ts';
 import { filterAnthropicMessagesCountTokensCandidatesStage } from './stages/filter-candidates.ts';
 import { parseAnthropicMessagesCountTokensHttpStage } from './stages/parse-http.ts';
-import { projectAnthropicMessagesCountTokensAffinityStage } from './stages/project-affinity.ts';
 import type {
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
@@ -65,7 +64,6 @@ export const createAnthropicMessagesCountTokensHttpPipeline = (
           onEmptyCandidates: ({ requestedModel, sawModel }) =>
             anthropicServeFailureError(noViableCandidateFailure(sawModel, requestedModel), 'countTokens'),
         }),
-        projectAnthropicMessagesCountTokensAffinityStage,
       ],
       ending: enterAnthropicMessagesCountTokensBodyStage,
       targets: {

@@ -367,3 +367,33 @@ test('data-plane token exchange requests purpose auxiliary fetcher and keeps Aut
   expect(fetcherPurposes).toEqual(['auxiliary', undefined]);
   expect(wireAuthHeader).toBe('Bearer tok-test');
 });
+
+test('acquireCopilotToken preserves JSON array error bodies and uses standard JSON.parse on token endpoint errors', async () => {
+  const { repo } = createTestRepo();
+  const arrayBody = [{ loc: ['body', 'token'], msg: 'invalid' }];
+  const arrayResult = await acquireCopilotToken(
+    { id: UPSTREAM_ID, githubHost: 'github.com', githubToken: 'ghu_bad' },
+    async () => async () => new Response(JSON.stringify(arrayBody), {
+      status: 400,
+      headers: { 'content-type': 'application/json' },
+    }),
+    repo,
+  );
+  expect(arrayResult.ok).toBe(false);
+  if (arrayResult.ok) throw new Error('expected error result');
+  expect(arrayResult.error.status).toBe(400);
+  expect(arrayResult.error.body).toEqual(arrayBody);
+
+  const objectResult = await acquireCopilotToken(
+    { id: UPSTREAM_ID, githubHost: 'github.com', githubToken: 'ghu_bad' },
+    async () => async () => new Response('{"error":{"code":401.0,"message":"bad credentials"}}', {
+      status: 401,
+      headers: { 'content-type': 'application/json' },
+    }),
+    repo,
+  );
+  expect(objectResult.ok).toBe(false);
+  if (objectResult.ok) throw new Error('expected error result');
+  expect(objectResult.error.status).toBe(401);
+  expect(objectResult.error.body).toEqual({ error: { code: 401, message: 'bad credentials' } });
+});

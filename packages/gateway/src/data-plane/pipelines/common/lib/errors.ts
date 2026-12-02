@@ -2,6 +2,7 @@ import { encodeUtf8 } from './body-reader.ts';
 import { mergeForwardedHttpHeaders } from './headers.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { generateAnthropicId } from '@floway-dev/protocols/anthropic-messages';
+import { finiteJsonNumberValue, isJsonObject } from '@floway-dev/protocols/common';
 import {
   geminiGenerateContentStatusForHttpStatus,
   type GeminiGenerateContentErrorResponse,
@@ -40,11 +41,9 @@ export const googleRpcHttpStatusCode = (status: number): number =>
 export const isGeminiGenerateContentErrorResponse = (
   value: unknown,
 ): value is GeminiGenerateContentErrorResponse => {
-  if (!value || typeof value !== 'object' || !('error' in value)) return false;
-  const error = (value as { error?: unknown }).error;
-  if (!error || typeof error !== 'object') return false;
-  const payload = error as Partial<GeminiGenerateContentErrorResponse['error']>;
-  return typeof payload.code === 'number'
+  if (!isJsonObject(value) || !isJsonObject(value.error)) return false;
+  const payload = value.error;
+  return finiteJsonNumberValue(payload.code) !== undefined
     && typeof payload.message === 'string'
     && typeof payload.status === 'string';
 };
@@ -136,10 +135,14 @@ export const renderProtocolError = (
   const upstreamHeaders = error.headers ?? http?.headers;
 
   if (typeof error.body !== 'string') {
-    const status = protocol === 'gemini'
-      && error.source === 'upstream'
-      && isGeminiGenerateContentErrorResponse(error.body)
-      ? googleRpcHttpStatusCode(error.body.error.code)
+    const status = protocol === 'gemini' && error.source === 'upstream'
+      ? Array.isArray(error.body)
+        ? error.body.length === 1 && isGeminiGenerateContentErrorResponse(error.body[0])
+          ? googleRpcHttpStatusCode(finiteJsonNumberValue(error.body[0].error.code) ?? rawStatus)
+          : rawStatus
+        : isJsonObject(error.body) && isGeminiGenerateContentErrorResponse(error.body)
+          ? googleRpcHttpStatusCode(finiteJsonNumberValue(error.body.error.code) ?? rawStatus)
+          : rawStatus
       : rawStatus;
     return {
       status,
@@ -160,7 +163,7 @@ export const renderProtocolError = (
     }
     if (Array.isArray(parsed) && parsed.length === 1 && isGeminiGenerateContentErrorResponse(parsed[0])) {
       return {
-        status: googleRpcHttpStatusCode(parsed[0].error.code),
+        status: googleRpcHttpStatusCode(finiteJsonNumberValue(parsed[0].error.code) ?? rawStatus),
         headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], upstreamHeaders),
         body: encodeUtf8(trimmed),
       };
@@ -214,4 +217,46 @@ export const renderProtocolError = (
     };
   }
   }
+};
+
+export const invalidRequestResponse = (
+  message: string,
+  type: 'api_error' | 'invalid_request_error' = 'api_error',
+): HttpResponseFact => ({
+  status: 400,
+  headers: [['content-type', 'application/json']],
+  body: encodeUtf8(JSON.stringify({ error: { message, type } })),
+  startedAt: performance.now(),
+});
+
+export const badRequestResponse = (
+  message: string,
+  extra?: { readonly param?: string; readonly code?: string | null },
+): HttpResponseFact => ({
+  status: 400,
+  headers: [['content-type', 'application/json']],
+  body: encodeUtf8(JSON.stringify({
+    error: {
+      type: 'invalid_request_error',
+      message,
+      ...(extra?.param !== undefined ? { param: extra.param } : {}),
+      ...(extra?.code !== undefined ? { code: extra.code } : {}),
+    },
+  })),
+  startedAt: performance.now(),
+});
+
+export const localErrorResponse = (
+  error: ProtocolError,
+  protocol: ClientErrorProtocol,
+): { readonly http: HttpResponseFact } => {
+  const rendered = renderProtocolError(error, null, protocol);
+  return {
+    http: {
+      status: rendered.status,
+      headers: rendered.headers,
+      body: rendered.body,
+      startedAt: performance.now(),
+    },
+  };
 };

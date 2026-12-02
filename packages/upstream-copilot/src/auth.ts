@@ -2,8 +2,8 @@ import { githubApiOrigin } from './github-host.ts';
 import { readCopilotUpstreamState, type CopilotTokenEntry, type CopilotUpstreamState } from './state.ts';
 import { headersFromWeb, setHeader, type HttpHeaders } from '@floway-dev/http';
 import { secret, type Result } from '@floway-dev/pipeline';
-import { isJsonObject, parseJSONWithRawNumbers, type JsonObject } from '@floway-dev/protocols/common';
-import type { Fetcher, ProtocolError, UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { isJsonObject, type JsonObject } from '@floway-dev/protocols/common';
+import { abortReasonMessage, type Fetcher, type ProtocolError, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // Version constants pinned to a known-good fingerprint that mirrors what a
 // current VSCode Copilot Chat install sends. The Copilot Chat plugin version,
@@ -245,11 +245,11 @@ const readCachedOrPersistedToken = async (
   return null;
 };
 
-const parseJsonObjectOrText = (text: string): JsonObject | string => {
+const parseJsonObjectOrText = (text: string): JsonObject | readonly unknown[] | string => {
   if (text.length === 0) return text;
   try {
-    const parsed = parseJSONWithRawNumbers(text);
-    if (isJsonObject(parsed)) return parsed;
+    const parsed: unknown = JSON.parse(text);
+    if (isJsonObject(parsed) || Array.isArray(parsed)) return parsed;
   } catch {
     // Non-JSON token error bodies travel as raw text.
   }
@@ -258,9 +258,7 @@ const parseJsonObjectOrText = (text: string): JsonObject | string => {
 
 const copilotTokenErrorToProtocolError = (error: unknown, signal: AbortSignal | undefined): ProtocolError => {
   if (signal?.aborted) {
-    const reason = signal.reason;
-    const message = reason instanceof Error ? reason.message || reason.name : String(reason);
-    return { body: message, source: 'local', status: 502 };
+    return { body: abortReasonMessage(signal.reason), source: 'local', status: 502 };
   }
   if (isCopilotTokenFetchError(error)) {
     return {

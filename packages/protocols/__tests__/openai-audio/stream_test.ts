@@ -76,11 +76,20 @@ test('decodeOpenAIAudioTranscriptionsStream yields wire errors, missing types, a
     expect(first.error.eventName).toBe('error');
   }
 
-  const emptyType = await collect(decodeOpenAIAudioTranscriptionsStream(sseByteStream(
-    sseFrame(JSON.stringify({ type: '' })),
+  const nonStringType = await collect(decodeOpenAIAudioTranscriptionsStream(sseByteStream(
+    sseFrame(JSON.stringify({ type: 123 })),
   )));
-  expect(emptyType).toHaveLength(1);
-  expect(emptyType[0]?.ok).toBe(false);
+  expect(nonStringType).toHaveLength(1);
+  expect(nonStringType[0]?.ok).toBe(false);
+
+  const pingAndDone = await collect(decodeOpenAIAudioTranscriptionsStream(sseByteStream(
+    sseFrame('{}', 'ping'),
+    sseFrame(JSON.stringify(doneEvent), 'transcript.text.done'),
+  )));
+  expect(pingAndDone).toEqual([
+    { ok: true, value: { data: {}, eventName: 'ping' } },
+    { ok: true, value: { data: doneEvent, eventName: 'transcript.text.done' } },
+  ]);
 
   const transportError = { kind: 'transport' as const, cause: new Error('reset') };
   expect(await collect(decodeOpenAIAudioTranscriptionsStream(resultByteStream([

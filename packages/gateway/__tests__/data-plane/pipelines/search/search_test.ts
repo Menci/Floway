@@ -458,9 +458,79 @@ describe('search/alpha-search HTTP & operation pipelines', () => {
       process.off('unhandledRejection', onUnhandled);
     }
   });
+
+  it('accepts explicit null optional settings and open-string allowed_callers and external_web_access values', async () => {
+    let seenQuery = '';
+    let seenMaxResults: number | undefined;
+    backendOverrideState.current = () => ({
+      type: 'enabled',
+      backend: 'tavily',
+      impl: {
+        search: async req => {
+          seenQuery = req.query;
+          seenMaxResults = req.maxResults;
+          return {
+            type: 'ok',
+            results: [{ source: 'https://docs.floway.test/nullish', title: 'Nullish OK', content: [{ type: 'text', text: 'accepted' }] }],
+          };
+        },
+        fetchPage: async () => ({ type: 'ok', pages: [], failures: [] }),
+      },
+    });
+
+    try {
+      const env = await setupSearchEnv({
+        webSearchConfig: {
+          backend: 'tavily',
+          tavily: { apiKey: 'tvly-test-key' },
+          microsoftWebIq: { apiKey: '' },
+          jina: { apiKey: '' },
+          passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
+        },
+      });
+
+      const res = await env.app.request('/v1/alpha/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          commands: { search_query: [{ q: 'Floway open strings' }] },
+          settings: {
+            filters: { allowed_domains: null, blocked_domains: null },
+            user_location: { type: null, city: null, region: null, country: null, timezone: null },
+            search_context_size: null,
+            image_settings: { max_results: null, caption: null },
+            allowed_callers: ['direct', 'custom_future_caller'],
+            external_web_access: 'hybrid_future_mode',
+          },
+        }),
+      });
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect(await res.json()).toMatchObject({
+        encrypted_output: null,
+        output: expect.stringContaining('Nullish OK'),
+      });
+      expect(seenQuery).toBe('Floway open strings');
+      expect(seenMaxResults).toBe(20);
+
+      const nullTopLevelRes = await env.app.request('/v1/alpha/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ commands: null, settings: null }),
+      });
+      expect(nullTopLevelRes.status).toBe(200);
+      expect(await nullTopLevelRes.json()).toMatchObject({
+        encrypted_output: null,
+        output: expect.stringContaining('No web search commands were provided'),
+      });
+
+      await env.flush();
+    } finally {
+      backendOverrideState.current = undefined;
+    }
+  });
 });
 
-describe('search/local-web-search split entries & migrated backends', () => {
+describe('search/local-web-search split entries and backends', () => {
   it('runs split non-HTTP query/fetchPage entries with pageCache reuse, zero HTTP facts, abort-first handling, and detached usage recording', async () => {
     const repo = new InMemoryRepo();
     const user: User = (await repo.users.getById(1))!;
@@ -595,7 +665,7 @@ describe('search/local-web-search split entries & migrated backends', () => {
     expect(wsUsage.find(u => u.action === 'fetch_page')).toMatchObject({ requests: 2 });
   });
 
-  it('migrates Tavily, Jina, Microsoft Web IQ backends and UTF-8 truncation cleanly without isAbortError', async () => {
+  it('executes Tavily, Jina, and Microsoft Web IQ backends with UTF-8 codepoint truncation', async () => {
     // UTF-8 codepoint boundary truncation
     const trunc = truncateUtf8('你好世界', 7);
     expect(trunc).toEqual({ content: '你好', truncated: true, fullContentBytes: 12 });

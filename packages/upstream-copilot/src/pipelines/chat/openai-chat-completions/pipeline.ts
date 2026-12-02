@@ -3,7 +3,7 @@ import { compressOpenAIChatCompletionsImagesStage } from './stages/compress-imag
 import { shapeOpenAIChatCompletionsStage } from './stages/shape-request.ts';
 import { copilotOperationFacts } from '../../common/facts.ts';
 import { copilotBaseHeadersStage } from '../../common/stages/base-headers.ts';
-import { createCopilotShapedDialStage } from '../../common/stages/dial.ts';
+import { createCopilotShapedDialStage } from '../../common/stages/shaped-dial.ts';
 import {
   encodeJsonBody,
   httpTerminal,

@@ -23,6 +23,10 @@ export const decodeOpenAICompletionsStream = async function* <TransportError = u
       return;
     }
     const { data, eventName } = item.value;
+    if (data.choices == null) {
+      yield { ok: true, value: { ...data, choices: [] } };
+      continue;
+    }
     if (!Array.isArray(data.choices)) {
       yield protocolDecodeError('Expected OpenAI Completions SSE choices to be an array', data.choices, data, eventName);
       return;

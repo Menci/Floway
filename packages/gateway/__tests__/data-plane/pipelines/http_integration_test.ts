@@ -1,12 +1,13 @@
 import type { ExecutionContext } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createStrictWaitUntil } from './strict-wait-until.ts';
 import { createApp } from '../../../src/app.ts';
 import {
   createGatewayServices,
   createSubRequestServices,
 } from '../../../src/data-plane/pipelines/common/services.ts';
-import { createDataPlaneHttpEntry } from '../../../src/data-plane/pipelines/http.ts';
+import { createDataPlanePipelines } from '../../../src/data-plane/pipelines/http.ts';
 import { createRunUpstreamFetcher } from '../../../src/dial/per-request.ts';
 import { openDumpAccumulator } from '../../../src/dump/accumulator.ts';
 import { initDumpBroker, initDumpStore } from '../../../src/dump/registry.ts';
@@ -33,6 +34,9 @@ import {
   createInMemoryImageProcessor,
   getFetch,
   initFetch,
+  initSocketDial,
+  resetSocketDialForTesting,
+  type SocketDial,
 } from '@floway-dev/platform';
 import { jsonResponse } from '@floway-dev/test-utils';
 import {
@@ -116,7 +120,7 @@ describe('data-plane full wired HTTP & WebSocket integration', () => {
     expect(dumps.stored).toHaveLength(0);
 
     // Direct invocation of httpEntry outside Hono exercises httpDispatchStage's 404 arm.
-    const httpEntry = createDataPlaneHttpEntry(upstreamPluginsByKind);
+    const { httpEntry } = createDataPlanePipelines(upstreamPluginsByKind);
     const services = createGatewayServices({
       repo,
       runtimeLocation: 'TEST',
@@ -124,9 +128,10 @@ describe('data-plane full wired HTTP & WebSocket integration', () => {
       serverSecret: apiKey.serverSecret,
       imageProcessor: createInMemoryImageProcessor(),
     });
+    const directBg = createStrictWaitUntil();
     const host = createHostScope({
       signal: new AbortController().signal,
-      waitUntil: work => { void work.catch(() => undefined); },
+      waitUntil: directBg.waitUntil,
     });
     const directCall = host.run(
       httpEntry,
@@ -144,6 +149,7 @@ describe('data-plane full wired HTTP & WebSocket integration', () => {
     expect(directAnswer.http?.status).toBe(404);
     host.discard(directCall);
     host.close();
+    await directBg.drainAndExpectNoErrors();
 
     // Every one of the 19 data-plane HTTP routes + Codex aliases resolves through
     // servePipelineHttp + httpEntry (proving checkEntry accepts 'serve.startedAt').
@@ -216,9 +222,10 @@ describe('data-plane full wired HTTP & WebSocket integration', () => {
     }
 
     const wsRuntime = installWorkerWebSocketRuntime();
+    const wsBg = createStrictWaitUntil();
     try {
       const executionCtx = {
-        waitUntil: () => {},
+        waitUntil: wsBg.waitUntil,
         passThroughOnException: () => {},
         props: {},
       } satisfies ExecutionContext;
@@ -231,6 +238,7 @@ describe('data-plane full wired HTTP & WebSocket integration', () => {
       }), {}, executionCtx);
       expect(upgraded.status).toBe(101);
       wsRuntime.pairs.at(-1)?.client.close();
+      await wsBg.drainAndExpectNoErrors();
     } finally {
       wsRuntime.restore();
     }
@@ -726,7 +734,7 @@ describe('data-plane full wired HTTP & WebSocket integration', () => {
     expect(tokenCountsFromUsage(usageRows[0]!).output).toBe(9);
 
     expect(await repo.performance.listAll()).toEqual([]);
-    expect(dumps.stored[0]?.record.meta.error?.kind).not.toBe('upstream');
+    expect(dumps.stored[0]?.record.meta.error).toEqual({ kind: 'failed', reason: 'client navigated away' });
   });
 
   it('isolates dump capture.exchanges from auxiliary token exchanges, detached probes, and scope.run sub-requests while sharing proxy catalog resolution', async () => {
@@ -947,5 +955,387 @@ describe('data-plane full wired HTTP & WebSocket integration', () => {
     expect(exchangeUrls.every(pathname => pathname === '/responses')).toBe(true);
     expect(exchangeUrls).not.toContain('/copilot_internal/v2/token');
     expect(exchangeUrls).not.toContain('/v1/alpha/search');
+  });
+
+  it('routes detached kimi-code usage and account probes through the configured proxy with one proxy-catalog query and zero dump exchange pollution', async () => {
+    const { apiKey: rawApiKey, repo } = await setupAppTest();
+    await repo.upstreams.deleteAll();
+    const apiKey = { ...rawApiKey, dumpRetentionSeconds: 3600 };
+    await repo.apiKeys.save(apiKey);
+    const dumps = installDumpStubs(initDumpStore, initDumpBroker);
+
+    await repo.proxies.save({
+      id: 'proxy_kimi_e2e',
+      name: 'Kimi E2E Proxy',
+      url: 'http://proxy.test:8888',
+      dialTimeoutSeconds: 5,
+    });
+
+    const kimiUpstream: UpstreamRecord = {
+      id: 'up_kimi_e2e',
+      kind: 'kimi-code',
+      name: 'Kimi Code E2E',
+      enabled: true,
+      usageRefreshIntervalMinutes: 0,
+      sortOrder: 0,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      config: { region: 'china', apiKey: 'sk-kimi-e2e' },
+      state: null,
+      flagOverrides: {},
+      disabledPublicModelIds: [],
+      proxyFallbackList: [{ id: 'proxy_kimi_e2e' }],
+      modelPrefix: null,
+      hue: 210,
+    };
+    const kimiModel: UpstreamModel = {
+      id: 'kimi-for-coding',
+      upstreamModelId: 'kimi-for-coding',
+      limits: { max_context_window_tokens: 128_000, max_output_tokens: 16_384 },
+      kind: 'chat',
+      endpoints: { openaiChatCompletions: {} },
+      opaqueBlobCompatibilityScope: { bindToUpstream: true },
+      enabledFlags: [],
+      upstreamData: { standardModelId: 'kimi-for-coding' },
+    };
+    await seedCustomUpstreamWithModels(repo, kimiUpstream, [kimiModel]);
+
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const proxiedRequests: Array<{
+      readonly proxyHost: string;
+      readonly proxyPort: number;
+      readonly connectTarget: string;
+      readonly method: string;
+      readonly path: string;
+    }> = [];
+
+    const appendBytes = (a: Uint8Array, b: Uint8Array): Uint8Array => {
+      const merged = new Uint8Array(a.byteLength + b.byteLength);
+      merged.set(a, 0);
+      merged.set(b, a.byteLength);
+      return merged;
+    };
+    const findHeaderEnd = (buf: Uint8Array): number => {
+      for (let i = 0; i + 3 < buf.byteLength; i++) {
+        if (buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) return i;
+      }
+      return -1;
+    };
+
+    const socketDial: SocketDial = {
+      connect: async (proxyHost, proxyPort) => {
+        let rxController!: ReadableStreamDefaultController<Uint8Array>;
+        let closed = false;
+        const closeReadable = () => {
+          if (closed) return;
+          closed = true;
+          try { rxController.close(); } catch { /* already closed */ }
+        };
+        const readable = new ReadableStream<Uint8Array>({
+          start(controller) { rxController = controller; },
+        });
+        let phase: 'connect' | 'http' | 'done' = 'connect';
+        let connectTarget = '';
+        let txBuf: Uint8Array = new Uint8Array(0);
+
+        const processBuffer = () => {
+          if (phase === 'connect') {
+            const headEnd = findHeaderEnd(txBuf);
+            if (headEnd < 0) return;
+            const head = decoder.decode(txBuf.subarray(0, headEnd));
+            const firstLine = head.split('\r\n')[0] ?? '';
+            const match = /^CONNECT\s+(\S+)\s+HTTP\/1\.1$/i.exec(firstLine);
+            if (!match) {
+              rxController.error(new Error(`Unexpected proxy request line: ${firstLine}`));
+              return;
+            }
+            connectTarget = match[1]!;
+            txBuf = txBuf.subarray(headEnd + 4);
+            rxController.enqueue(encoder.encode('HTTP/1.1 200 Connection Established\r\n\r\n'));
+            phase = 'http';
+          }
+          if (phase === 'http') {
+            const headEnd = findHeaderEnd(txBuf);
+            if (headEnd < 0) return;
+            const headText = decoder.decode(txBuf.subarray(0, headEnd));
+            const lines = headText.split('\r\n');
+            const reqMatch = /^([A-Z]+)\s+(\S+)\s+HTTP\/1\.1$/i.exec(lines[0] ?? '');
+            if (!reqMatch) {
+              rxController.error(new Error(`Unexpected HTTP request line: ${lines[0] ?? ''}`));
+              return;
+            }
+            let contentLength = 0;
+            let chunked = false;
+            for (const line of lines.slice(1)) {
+              const colon = line.indexOf(':');
+              if (colon < 0) continue;
+              const name = line.slice(0, colon).trim().toLowerCase();
+              const value = line.slice(colon + 1).trim();
+              if (name === 'content-length') contentLength = Number.parseInt(value, 10) || 0;
+              if (name === 'transfer-encoding' && value.toLowerCase().includes('chunked')) chunked = true;
+            }
+            const bodySlice = txBuf.subarray(headEnd + 4);
+            if (chunked) {
+              if (!decoder.decode(bodySlice).includes('0\r\n\r\n')) return;
+            } else if (bodySlice.byteLength < contentLength) {
+              return;
+            }
+
+            const method = reqMatch[1]!.toUpperCase();
+            const path = reqMatch[2]!;
+            proxiedRequests.push({ proxyHost, proxyPort, connectTarget, method, path });
+            phase = 'done';
+
+            let contentType = 'application/json';
+            let responseBody: string;
+            if (method === 'POST' && path === '/coding/v1/chat/completions') {
+              contentType = 'text/event-stream; charset=utf-8';
+              responseBody = `data: ${JSON.stringify({
+                id: 'chatcmpl_kimi_proxied',
+                object: 'chat.completion.chunk',
+                created: 1_700_000_000,
+                model: 'kimi-for-coding',
+                choices: [{ index: 0, delta: { role: 'assistant', content: 'Hello via Kimi proxy' }, finish_reason: 'stop' }],
+                usage: { prompt_tokens: 11, completion_tokens: 4, total_tokens: 15 },
+              })}\n\ndata: [DONE]\n\n`;
+            } else if (method === 'GET' && path === '/coding/v1/usages') {
+              responseBody = JSON.stringify({
+                usages: {
+                  limit_5h: { used_ratio: 0.12, reset_time: '2026-12-03T00:00:00Z' },
+                  limit_month_total: { used_ratio: 0.25, reset_time: '2026-12-31T00:00:00Z' },
+                  limit_month_code: { used_ratio: 0.15 },
+                },
+              });
+            } else if (method === 'GET' && path === '/coding/v1/me') {
+              responseBody = JSON.stringify({
+                user_id: 'kimi-user-e2e',
+                nickname: 'Kimi Proxy Tester',
+                status: 'active',
+                region: 'china',
+                user_level: 2,
+                user_level_name: 'pro',
+                domain: 1,
+                domain_name: 'kimi',
+              });
+            } else {
+              rxController.error(new Error(`Unexpected tunneled request: ${method} ${path}`));
+              return;
+            }
+            const bodyBytes = encoder.encode(responseBody);
+            const rawResp = `HTTP/1.1 200 OK\r\nContent-Type: ${contentType}\r\nContent-Length: ${bodyBytes.byteLength}\r\nConnection: close\r\n\r\n`;
+            rxController.enqueue(appendBytes(encoder.encode(rawResp), bodyBytes));
+            closeReadable();
+          }
+        };
+
+        const writable = new WritableStream<Uint8Array>({
+          write(chunk) {
+            txBuf = appendBytes(txBuf, chunk);
+            processBuffer();
+          },
+        });
+        return { readable, writable, close: async () => { closeReadable(); } };
+      },
+      startTls: async transport => transport,
+    };
+
+    const listProxiesSpy = vi.spyOn(repo.proxies, 'list');
+    initSocketDial(socketDial);
+    try {
+      const app = createApp({ imageProcessor: createInMemoryImageProcessor() });
+      const res = await app.request('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'kimi-for-coding',
+          stream: false,
+          messages: [{ role: 'user', content: 'Hello Kimi' }],
+        }),
+      });
+      expect(res.status, await res.clone().text()).toBe(200);
+      const body = await res.json() as { choices: Array<{ message: { content: string } }> };
+      expect(body.choices[0]?.message.content).toBe('Hello via Kimi proxy');
+
+      await flushBackground();
+      await vi.waitFor(() => expect(dumps.stored).toHaveLength(1));
+    } finally {
+      resetSocketDialForTesting();
+    }
+
+    expect(listProxiesSpy).toHaveBeenCalledTimes(1);
+    listProxiesSpy.mockRestore();
+
+    // Parent chat call + detached /usages and /me probes all traversed proxy.test:8888 via HTTP CONNECT.
+    expect(proxiedRequests.every(r => r.proxyHost === 'proxy.test' && r.proxyPort === 8888 && r.connectTarget === 'api.kimi.com:443')).toBe(true);
+    expect(proxiedRequests.map(r => r.path).sort()).toEqual([
+      '/coding/v1/chat/completions',
+      '/coding/v1/me',
+      '/coding/v1/usages',
+    ]);
+
+    // Detached probes persisted clean state observations without leaking into dump capture.exchanges.
+    const storedUpstream = (await repo.upstreams.getById('up_kimi_e2e'))!;
+    expect(storedUpstream.state).toMatchObject({
+      usageProbe: { error: null, observation: { data: expect.any(Object) } },
+      accountProbe: { error: null, observation: { data: { userId: 'kimi-user-e2e' } } },
+    });
+
+    const exchangeUrls = dumps.stored[0]!.record.capture?.exchanges.map(exchange => new URL(exchange.request.url).pathname) ?? [];
+    expect(exchangeUrls).toEqual(['/coding/v1/chat/completions']);
+  });
+
+  it('isolates anthropic-beta and Floway auth headers on native vs translated custom upstreams while honoring ingressHeadersRules', async () => {
+    const { apiKey, repo } = await setupAppTest();
+    await repo.upstreams.deleteAll();
+
+    const nativeAnthropicUpstream = buildCustomUpstreamRecord({
+      id: 'up_custom_anth_native',
+      name: 'Custom Anthropic Native',
+      config: {
+        baseUrl: 'https://anth-native.example.com',
+        apiKey: 'sk-upstream-anth',
+        endpoints: { anthropicMessages: {} },
+        ingressHeadersRules: [
+          { key: 'x-custom-keep', value: null },
+          { key: 'x-injected-rule', value: 'native-val' },
+        ],
+      },
+      proxyFallbackList: MOCKED_FETCH_EGRESS,
+    });
+    const translatedOpenAIUpstream = buildCustomUpstreamRecord({
+      id: 'up_custom_oai_translated',
+      name: 'Custom OpenAI Translated',
+      config: {
+        baseUrl: 'https://oai-translated.example.com',
+        apiKey: 'sk-upstream-oai',
+        endpoints: { openaiChatCompletions: {} },
+        ingressHeadersRules: [
+          { key: 'x-custom-keep', value: null },
+          { key: 'x-injected-rule', value: 'translated-val' },
+        ],
+      },
+      proxyFallbackList: MOCKED_FETCH_EGRESS,
+    });
+
+    await seedCustomUpstreamWithModels(repo, nativeAnthropicUpstream, [
+      makeCustomModel({ id: 'claude-native', kind: 'chat', endpoints: { anthropicMessages: {} } }),
+    ]);
+    await seedCustomUpstreamWithModels(repo, translatedOpenAIUpstream, [
+      makeCustomModel({ id: 'gpt-translated', kind: 'chat', endpoints: { openaiChatCompletions: {} } }),
+    ]);
+
+    const capturedHeadersByHost = new Map<string, Headers>();
+    const stubFetch: Fetcher = async (url, init) => {
+      const parsed = new URL(url);
+      capturedHeadersByHost.set(parsed.hostname, new Headers(init?.headers));
+      if (parsed.hostname === 'anth-native.example.com') {
+        const sse = [
+          'event: message_start',
+          `data: ${JSON.stringify({
+            type: 'message_start',
+            message: {
+              id: 'msg_native_hdr',
+              type: 'message',
+              role: 'assistant',
+              model: 'claude-native',
+              content: [],
+              stop_reason: null,
+              stop_sequence: null,
+              usage: { input_tokens: 5, output_tokens: 0 },
+            },
+          })}`,
+          '',
+          'event: content_block_start',
+          'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+          '',
+          'event: content_block_delta',
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"native ok"}}',
+          '',
+          'event: content_block_stop',
+          'data: {"type":"content_block_stop","index":0}',
+          '',
+          'event: message_delta',
+          'data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":2}}',
+          '',
+          'event: message_stop',
+          'data: {"type":"message_stop"}',
+          '',
+        ].join('\n');
+        return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+      }
+      if (parsed.hostname === 'oai-translated.example.com') {
+        return sseResponse([
+          {
+            data: {
+              id: 'chatcmpl_translated_hdr',
+              object: 'chat.completion.chunk',
+              created: 1_700_000_000,
+              model: 'gpt-translated',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'translated ok' }, finish_reason: 'stop' }],
+              usage: { prompt_tokens: 6, completion_tokens: 2, total_tokens: 8 },
+            },
+          },
+          { data: '[DONE]' },
+        ]);
+      }
+      throw new Error(`Unexpected upstream URL: ${url}`);
+    };
+
+    const app = createApp({ imageProcessor: createInMemoryImageProcessor() });
+    await withStubbedFetcher(stubFetch, async () => {
+      const commonHeaders = {
+        'content-type': 'application/json',
+        'x-api-key': apiKey.key,
+        authorization: `Bearer ${apiKey.key}`,
+        'anthropic-beta': 'prompt-caching-2024-07-31,interleaved-thinking-2025-05-14',
+        'x-custom-keep': 'pass-me',
+        'x-custom-drop': 'drop-me',
+      };
+
+      const nativeRes = await app.request('/v1/messages', {
+        method: 'POST',
+        headers: commonHeaders,
+        body: JSON.stringify({
+          model: 'claude-native',
+          max_tokens: 32,
+          stream: false,
+          messages: [{ role: 'user', content: 'hello native' }],
+        }),
+      });
+      expect(nativeRes.status, await nativeRes.clone().text()).toBe(200);
+
+      const translatedRes = await app.request('/v1/messages', {
+        method: 'POST',
+        headers: commonHeaders,
+        body: JSON.stringify({
+          model: 'gpt-translated',
+          max_tokens: 32,
+          stream: false,
+          messages: [{ role: 'user', content: 'hello translated' }],
+        }),
+      });
+      expect(translatedRes.status, await translatedRes.clone().text()).toBe(200);
+    });
+    await flushBackground();
+
+    const nativeWireHeaders = capturedHeadersByHost.get('anth-native.example.com')!;
+    expect(nativeWireHeaders.get('anthropic-beta')).toBe('prompt-caching-2024-07-31,interleaved-thinking-2025-05-14');
+    expect(nativeWireHeaders.get('x-api-key')).toBe('sk-upstream-anth');
+    expect(nativeWireHeaders.get('authorization')).toBeNull();
+    expect(nativeWireHeaders.get('x-custom-keep')).toBe('pass-me');
+    expect(nativeWireHeaders.get('x-injected-rule')).toBe('native-val');
+    expect(nativeWireHeaders.get('x-custom-drop')).toBeNull();
+
+    const translatedWireHeaders = capturedHeadersByHost.get('oai-translated.example.com')!;
+    expect(translatedWireHeaders.get('anthropic-beta')).toBeNull();
+    expect(translatedWireHeaders.get('x-api-key')).toBeNull();
+    expect(translatedWireHeaders.get('authorization')).toBe('Bearer sk-upstream-oai');
+    expect(translatedWireHeaders.get('x-custom-keep')).toBe('pass-me');
+    expect(translatedWireHeaders.get('x-injected-rule')).toBe('translated-val');
+    expect(translatedWireHeaders.get('x-custom-drop')).toBeNull();
   });
 });

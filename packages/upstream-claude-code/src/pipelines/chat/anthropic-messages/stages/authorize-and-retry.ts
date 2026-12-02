@@ -9,6 +9,7 @@ import { resolveClaudeCodeUpstreamModelId } from '../lib/shaping.ts';
 import { setHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
 import { optional, required, secret, type ProducerScope } from '@floway-dev/pipeline';
 import {
+  abortReasonMessage,
   upstreamOperationFacts,
   type ProtocolError,
   type UpstreamModel,
@@ -16,11 +17,6 @@ import {
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
-
-const abortReasonMessage = (reason: unknown): string => {
-  if (reason instanceof Error) return reason.message || reason.name;
-  return String(reason);
-};
 
 const claudeCodeUnavailableError = (message: string, status = 503): ProtocolError => ({
   body: { error: { type: 'claude_code_upstream_unavailable', message } },

@@ -1,5 +1,6 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import { applyOpenAIChatCompletionsRoleCompatibility } from '../../common/lib/role-compatibility.ts';
+import { chatTargetPicker } from '../../common/lib/target-picker.ts';
 import type { AliasRules } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsAssistantDeltaEx,
@@ -10,6 +11,13 @@ import type {
   OpenAIChatCompletionsStreamEvent,
 } from '@floway-dev/protocols/openai-chat-completions';
 import type { FlagId } from '@floway-dev/upstream';
+
+export const openaiChatCompletionsTargetPicker = chatTargetPicker([
+  'openaiChatCompletions',
+  'anthropicMessages',
+  'openaiResponses',
+  'geminiGenerateContent',
+]);
 
 export const applyOpenAIChatCompletionsAliasRules = (
   payload: OpenAIChatCompletionsPayloadEx,

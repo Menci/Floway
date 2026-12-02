@@ -161,6 +161,8 @@ describe('rerank response translation', () => {
     for (const [protocol, response] of responses) {
       expect(parseRerankUsage(protocol, response)).toEqual({});
       expect(parseRerankResponse(protocol, response).totalTokens).toBeUndefined();
+      expect(parseRerankUsage(protocol, { ...response, usage: null })).toEqual({});
+      expect(parseRerankResponse(protocol, { ...response, usage: null }).totalTokens).toBeUndefined();
       expect(() => parseRerankUsage(protocol, { ...response, usage: {} })).toThrow();
     }
   });

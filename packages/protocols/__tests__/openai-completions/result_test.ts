@@ -53,13 +53,49 @@ test('decodeOpenAICompletionsResult accepts null/omitted optional fields and rej
   });
   expect(nullableCached.ok).toBe(true);
 
-  expect(decodeOpenAICompletionsResult({ id: 'cmpl_1', object: 'wrong', created: 1, model: 'm', choices: [] }).ok).toBe(false);
-  expect(decodeOpenAICompletionsResult({
+  expect(decodeOpenAICompletionsResult(null).ok).toBe(false);
+  expect(decodeOpenAICompletionsResult({ choices: 'bad' }).ok).toBe(false);
+  expect(decodeOpenAICompletionsResult({ choices: [{ text: 123 }] }).ok).toBe(false);
+  expect(decodeOpenAICompletionsResult({ choices: [{ index: -1, text: 'bad' }] }).ok).toBe(false);
+  expect(decodeOpenAICompletionsResult({ choices: [{ text: 'ok' }], usage: 'not-object' }).ok).toBe(false);
+});
+
+test('decodeOpenAICompletionsResult accepts relaxed envelopes, omitted choice.index, missing total_tokens, empty usage, and anomalous usage numbers', () => {
+  // Minimal envelope omitting id/object/created/model and choice.index.
+  const minimal = decodeOpenAICompletionsResult({
+    choices: [{ text: 'first' }, { text: 'second', finish_reason: 'stop' }],
+  });
+  expect(minimal.ok).toBe(true);
+  if (minimal.ok) {
+    expect(minimal.value.choices).toEqual([
+      { index: 0, text: 'first', finish_reason: null },
+      { index: 1, text: 'second', finish_reason: 'stop' },
+    ]);
+  }
+
+  // Non-standard object string and usage missing total_tokens or total_tokens: null.
+  const missingTotal = decodeOpenAICompletionsResult({
     id: 'cmpl_1',
-    object: 'text_completion',
-    created: 1,
-    model: 'm',
-    choices: [{ index: 0, text: 'ok', finish_reason: 'stop' }],
-    usage: { prompt_tokens: -1, completion_tokens: 1, total_tokens: 0 },
-  }).ok).toBe(false);
+    object: 'completion',
+    choices: [{ text: 'ok' }],
+    usage: { prompt_tokens: 4, completion_tokens: 6 },
+  });
+  expect(missingTotal.ok).toBe(true);
+
+  const nullTotal = decodeOpenAICompletionsResult({
+    choices: [{ text: 'ok' }],
+    usage: { prompt_tokens: 4, completion_tokens: 6, total_tokens: null },
+  });
+  expect(nullTotal.ok).toBe(true);
+
+  // Empty usage object and float/negative metering anomalies do not fail 2xx decoding.
+  expect(decodeOpenAICompletionsResult({
+    choices: [{ text: 'ok' }],
+    usage: {},
+  }).ok).toBe(true);
+
+  expect(decodeOpenAICompletionsResult({
+    choices: [{ text: 'ok' }],
+    usage: { prompt_tokens: -1, completion_tokens: 1.5, total_tokens: 0.5 },
+  }).ok).toBe(true);
 });

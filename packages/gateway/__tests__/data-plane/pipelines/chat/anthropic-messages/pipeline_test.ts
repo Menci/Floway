@@ -28,6 +28,7 @@ import type { ApiKey, User } from '../../../../../src/repo/types.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../../repo/memory.ts';
+import { createStrictWaitUntil } from '../../strict-wait-until.ts';
 import { getHeader, type HttpHeaders, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
 import {
   asEntry,
@@ -274,15 +275,6 @@ const standardAnthropicEvents = (model: string, text: string): readonly Anthropi
   { type: 'message_stop' },
 ];
 
-const drainBackground = async (background: readonly Promise<unknown>[]): Promise<void> => {
-  let cursor = 0;
-  while (cursor < background.length) {
-    const batch = background.slice(cursor);
-    cursor = background.length;
-    await Promise.allSettled(batch);
-  }
-};
-
 describe('chat/anthropic-messages pipeline', () => {
   it('streams SSE with ping keepalive, non-streaming JSON, mid-stream onPanic api_error frame, and cheap collect overflow', async () => {
     installDumpStubs(initDumpStore, initDumpBroker);
@@ -352,7 +344,7 @@ describe('chat/anthropic-messages pipeline', () => {
       encode: { keepAliveIntervalMs: 20, maxCollectBytes: 4096 },
     }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -365,10 +357,7 @@ describe('chat/anthropic-messages pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     // 1. Streaming SSE emits keepalive ping event and message_stop.
@@ -404,6 +393,7 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(jsonRes.status).toBe(200);
     const jsonBody = await jsonRes.json() as { content: Array<{ type: string; text?: string }> };
     expect(jsonBody.content.find(block => block.type === 'text')?.text).toBe('Sync answer');
+    await bg.drainAndExpectNoErrors();
 
     // 3. Mid-stream panic emits Anthropic SSE `event: error` with type `api_error`.
     mode = 'panic';
@@ -422,6 +412,8 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(panicText).toContain('event: error');
     expect(panicText).toContain('"type":"api_error"');
     expect(panicText).toContain('simulated mid-stream stage panic');
+    const panicErrors = await bg.takeErrors();
+    expect(panicErrors.every(error => error instanceof Error && error.message.includes('simulated mid-stream stage panic'))).toBe(true);
 
     // 4. Non-streaming collect overflow returns clean 502 error JSON without RangeError.
     mode = 'huge';
@@ -439,7 +431,7 @@ describe('chat/anthropic-messages pipeline', () => {
     const hugeJson = await hugeRes.json() as { error: { message: string } };
     expect(hugeJson.error.message).toContain('maximum buffer size');
 
-    await drainBackground(background);
+    await bg.drainAndExpectNoErrors();
     const usageRows = await repo.usage.listAll();
     expect(usageRows).toHaveLength(1);
     expect(usageRows[0]!.requests).toBe(3);
@@ -565,7 +557,7 @@ describe('chat/anthropic-messages pipeline', () => {
     });
     const entry = asEntry(createAnthropicMessagesHttpPipeline({ body: holder.anthropic }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -578,10 +570,7 @@ describe('chat/anthropic-messages pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     // 1. Claude Code probe answered locally with zero upstream dial, zero-token usage row, and zero perf sample.
@@ -601,7 +590,7 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(probeRes.status, await probeRes.clone().text()).toBe(200);
     expect(await probeRes.json()).toMatchObject({ stop_reason: 'max_tokens', model: 'claude-shaped' });
     expect(seenAnthropic).toHaveLength(0);
-    await drainBackground(background);
+    await bg.drainAndExpectNoErrors();
     expect(await repo.performance.listAll()).toHaveLength(0);
     const probeUsage = await repo.usage.listAll();
     expect(probeUsage).toHaveLength(1);
@@ -663,24 +652,31 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(seenAnthropic[0]?.payload.body.tools).toEqual([]);
     expect(seenAnthropic[0]?.payload.body.tool_choice).toEqual({ type: 'none' });
 
-    // 4. Translation isolation: `anthropic-beta` never leaks to OpenAI Responses target.
+    // 4. Translation isolation: `anthropic-beta` never leaks to OpenAI Responses target,
+    // and floating-point integers (0.0, 1.0, 2048.0) in tool schemas and thinking budgets
+    // translate cleanly without raw-number wrapper objects or 500 TypeErrors.
     const translatedRes = await app.request('/v1/messages', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         'anthropic-beta': 'interleaved-thinking-2025-05-14',
       },
-      body: JSON.stringify({
-        model: 'gpt-via-anthropic',
-        max_tokens: 64,
-        stream: false,
-        messages: [{ role: 'user', content: 'Translate me' }],
-      }),
+      body: '{"model":"gpt-via-anthropic","max_tokens":64.0,"stream":false,"thinking":{"type":"enabled","budget_tokens":2048.0},"tools":[{"name":"score","description":"rate","input_schema":{"type":"object","properties":{"value":{"type":"number","minimum":0.0,"maximum":1.0}}}}],"messages":[{"role":"user","content":"Translate me"}]}',
     });
     expect(translatedRes.status, await translatedRes.clone().text()).toBe(200);
     expect(seenResponses).toHaveLength(1);
     expect(getHeader(seenResponses[0]!.headers, 'anthropic-beta')).toBeUndefined();
     expect((seenResponses[0]!.payload as unknown as Record<string, unknown>).betas).toBeUndefined();
+    expect(JSON.stringify(seenResponses[0]!.payload)).not.toContain('rawJSON');
+    expect(seenResponses[0]!.payload.tools).toEqual([
+      expect.objectContaining({
+        type: 'function',
+        name: 'score',
+        parameters: expect.objectContaining({
+          properties: { value: { type: 'number', minimum: 0, maximum: 1 } },
+        }),
+      }),
+    ]);
 
     // 5. Truncated stream (missing message_stop) emits Err before metering and records performance error.
     truncateNative = true;
@@ -698,7 +694,7 @@ describe('chat/anthropic-messages pipeline', () => {
     const truncText = await truncRes.text();
     expect(truncText).toContain('event: error');
 
-    await drainBackground(background);
+    await bg.drainAndExpectNoErrors();
     const perfRows = await repo.performance.listAll();
     expect(perfRows.some(row => row.operation === 'chat' && (row.errorsWithOutput + row.errorsNoOutput) > 0)).toBe(true);
   });
@@ -857,7 +853,7 @@ describe('chat/anthropic-messages pipeline', () => {
     });
     const entry = asEntry(createAnthropicMessagesHttpPipeline({ body }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -870,10 +866,7 @@ describe('chat/anthropic-messages pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     const res = await app.request('/v1/messages', {
@@ -905,7 +898,7 @@ describe('chat/anthropic-messages pipeline', () => {
     ]);
     expect(bodyJson.usage.server_tool_use?.web_search_requests).toBe(1);
 
-    await drainBackground(background);
+    await bg.drainAndExpectNoErrors();
   });
 
   it('handles translated truncation, Ok error events through serialize/affinity/web-search-shim, abort-first 499, inconsistent 5m/1h cache usage, and web-search abort vs panic', async () => {
@@ -1220,8 +1213,7 @@ describe('chat/anthropic-messages pipeline', () => {
     });
     const entry = asEntry(createAnthropicMessagesHttpPipeline({ body: holder.anthropic }));
 
-    const background: Promise<unknown>[] = [];
-    const backgroundErrors: unknown[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -1234,12 +1226,7 @@ describe('chat/anthropic-messages pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(error => {
-          backgroundErrors.push(error);
-        });
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     // 1. Truncated translated stream caught in encode-http (both SSE trailer & non-streaming 502).
@@ -1319,7 +1306,7 @@ describe('chat/anthropic-messages pipeline', () => {
       }),
     });
     expect(cacheRes.status, await cacheRes.clone().text()).toBe(200);
-    await drainBackground(background);
+    await bg.drainAndExpectNoErrors();
     const cacheUsage = (await repo.usage.listAll()).find(row => row.model === 'claude-edge');
     expect(cacheUsage).toBeDefined();
     expect(tokenCountsFromUsage(cacheUsage!)).toMatchObject({
@@ -1394,6 +1381,7 @@ describe('chat/anthropic-messages pipeline', () => {
     }));
     const wsAbortErrSse = await wsAbortErrRes.text();
     expect(wsAbortErrSse).not.toContain('web_search_tool_result');
+    await bg.drainAndExpectNoErrors();
 
     // 7. web-search-shim propagates stage panic even when signal is aborted (never swallowed).
     nativeMode = 'search-abort-panic';
@@ -1411,9 +1399,12 @@ describe('chat/anthropic-messages pipeline', () => {
       signal: activeAbortController.signal,
     }));
     await wsAbortPanicSseRes.text().catch(() => undefined);
-    await drainBackground(background);
+    const backgroundErrors = await bg.takeErrors();
     expect(
       backgroundErrors.some(error => error instanceof Error && error.message.includes('web search stage bug after abort')),
+    ).toBe(true);
+    expect(
+      backgroundErrors.every(error => error instanceof Error && error.message.includes('web search stage bug after abort')),
     ).toBe(true);
 
     // Non-streaming collection also propagates the live stage panic straight to panicResponse (500).
@@ -1433,6 +1424,6 @@ describe('chat/anthropic-messages pipeline', () => {
     expect(wsAbortPanicJsonRes.status).toBe(500);
     expect(await wsAbortPanicJsonRes.text()).toContain('web search stage bug after abort');
 
-    await drainBackground(background);
+    await bg.drainAndExpectNoErrors();
   });
 });

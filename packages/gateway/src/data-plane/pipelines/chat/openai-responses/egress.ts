@@ -8,6 +8,10 @@ import {
   type SelectedCandidate,
   type UsageEntry,
 } from '../../common/facts.ts';
+import {
+  normalizeOpenAIResponsesResultUsage,
+  normalizeOpenAIResponsesUsageEvent,
+} from '../../common/lib/usage.ts';
 import type { GatewayServices } from '../../common/services.ts';
 import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
 import {
@@ -16,7 +20,7 @@ import {
 } from '../../common/stages/provider-dispatch.ts';
 import { recordUsageStage } from '../../common/stages/record-usage.ts';
 import { createOpenAIResponsesCompletenessValidator } from '../common/lib/stream-completeness.ts';
-import { normalizeOpenAIResponsesUsageStage } from '../common/stages/normalize-usage.ts';
+import { createNormalizeOpenAIUsageStage } from '../common/stages/normalize-usage.ts';
 import { createStreamCompletenessStage } from '../common/stages/stream-completeness.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
@@ -82,7 +86,11 @@ export const createOpenAIResponsesEgressPipeline = (
         name: 'stream-completeness:openai-responses',
         createValidator: () => createOpenAIResponsesCompletenessValidator(),
       }),
-      normalizeOpenAIResponsesUsageStage,
+      createNormalizeOpenAIUsageStage<'openaiResponses'>({
+        name: 'normalize-usage:openai-responses',
+        normalizeResult: normalizeOpenAIResponsesResultUsage,
+        normalizeStreamItem: (event, options) => [normalizeOpenAIResponsesUsageEvent(event, options)],
+      }),
     ],
     ending: createProviderDispatchStage<'openaiResponses'>({
       name: 'provider-dispatch:openai-responses',

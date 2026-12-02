@@ -1,13 +1,12 @@
 import { createOpenAIImagesGenerationsEgressPipeline } from './egress.ts';
-import { openaiImagesGenerationsFilterCandidatesStage } from './stages/filter-candidates.ts';
 import {
   gatewayOperationFacts,
   type GatewayAuth,
   type OpenAIImagesGenerationsOperationEntry,
 } from '../../common/facts.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
 import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
-import { createOpenAIImagesEnterEgressStage } from '../common/stages/enter-egress.ts';
 import { createOpenAIImagesFinalizeOperationStage } from '../common/stages/finalize-operation.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { asEntry, required } from '@floway-dev/pipeline';
@@ -30,8 +29,11 @@ export const createOpenAIImagesGenerationsOperationEntry = (
     },
     stages: [
       createOpenAIImagesFinalizeOperationStage<'openaiImagesGenerations'>('openai-images-generations:finalize-operation'),
-      createResolveCandidatesStage({ kind: 'image', name: 'openai-images-generations:resolve-candidates' }),
-      openaiImagesGenerationsFilterCandidatesStage,
+      createResolveCandidatesStage({
+        kind: 'image',
+        name: 'openai-images-generations:resolve-candidates',
+        filter: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
+      }),
       createFailoverStage<'openaiImagesGenerations'>({
         name: 'openai-images-generations:failover',
         onEmptyCandidates: ({ requestedModel, sawModel }) => ({
@@ -48,7 +50,7 @@ export const createOpenAIImagesGenerationsOperationEntry = (
         }),
       }),
     ],
-    ending: createOpenAIImagesEnterEgressStage<'openaiImagesGenerations'>('openai-images-generations:enter-egress'),
+    ending: createEnterEgressStage<'openaiImagesGenerations'>('openai-images-generations:enter-egress'),
     targets: {
       egress: createOpenAIImagesGenerationsEgressPipeline(plugins),
     },

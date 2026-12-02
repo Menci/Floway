@@ -1,7 +1,7 @@
 import { isJsonObject, type JsonObject, nonNegativeJsonInteger } from '../common/json.ts';
 import type { Result } from '@floway-dev/pipeline';
 
-export type AnthropicMessagesCountTokensResult = JsonObject & { input_tokens: number };
+export type AnthropicMessagesCountTokensResult = JsonObject & ({ input_tokens: number } | { total_tokens: number });
 
 export const decodeAnthropicMessagesCountTokensResult = (body: unknown): Result<AnthropicMessagesCountTokensResult, Error> => {
   if (isJsonObject(body)) {

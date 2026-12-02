@@ -29,6 +29,7 @@ import type { ApiKey, User } from '../../../../../src/repo/types.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../../repo/memory.ts';
+import { createStrictWaitUntil } from '../../strict-wait-until.ts';
 import type { HttpHeaders, HttpResponseFact, HttpStreamError } from '@floway-dev/http';
 import {
   asEntry,
@@ -286,7 +287,7 @@ describe('chat/openai-responses-compact pipeline', () => {
       generate: responsesBody,
     }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -299,10 +300,7 @@ describe('chat/openai-responses-compact pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     const res = await app.request('/v1/responses/compact', {
@@ -325,7 +323,7 @@ describe('chat/openai-responses-compact pipeline', () => {
     expect((seen[0] as unknown as Record<string, unknown>).store).toBeUndefined();
     expect((seen[0] as unknown as Record<string, unknown>).stream).toBeUndefined();
 
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
     const usageRows = await repo.usage.listAll();
     expect(usageRows).toHaveLength(1);
     expect(tokenCountsFromUsage(usageRows[0]!).input).toBe(100);
@@ -422,7 +420,7 @@ describe('chat/openai-responses-compact pipeline', () => {
       body: responsesBody,
     }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -435,10 +433,7 @@ describe('chat/openai-responses-compact pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
     app.post('/v1/responses', c => servePipelineHttp(c, {
       entry: responsesEntry,
@@ -446,10 +441,7 @@ describe('chat/openai-responses-compact pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     const compactRes = await app.request('/v1/responses/compact', {
@@ -509,7 +501,7 @@ describe('chat/openai-responses-compact pipeline', () => {
     });
     expect(badRes.status).toBe(400);
 
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
   });
 
   it('normalizes native compact exclusive cached tokens + cache_creation_input_tokens, clamps inconsistent counts without RangeError, and returns 499 on abort', async () => {
@@ -614,15 +606,8 @@ describe('chat/openai-responses-compact pipeline', () => {
       generate: unusedBody<'openaiResponses'>(),
     }));
 
-    const background: Promise<unknown>[] = [];
-    const drainBackground = async (): Promise<void> => {
-      let cursor = 0;
-      while (cursor < background.length) {
-        const batch = background.slice(cursor);
-        cursor = background.length;
-        await Promise.allSettled(batch);
-      }
-    };
+    const bg = createStrictWaitUntil();
+    const drainBackground = (): Promise<void> => bg.drainAndExpectNoErrors();
 
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
@@ -636,10 +621,7 @@ describe('chat/openai-responses-compact pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     // 1. Exclusive cached tokens + cache_creation_input_tokens normalized & metered without RangeError.

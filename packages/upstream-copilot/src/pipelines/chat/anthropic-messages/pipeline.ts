@@ -4,8 +4,12 @@ import { shapeAnthropicMessagesCountTokensStage } from './stages/shape-count-tok
 import { shapeAnthropicMessagesStage } from './stages/shape-messages.ts';
 import { copilotOperationFacts } from '../../common/facts.ts';
 import { copilotBaseHeadersStage } from '../../common/stages/base-headers.ts';
-import { createCopilotShapedDialStage } from '../../common/stages/dial.ts';
+import { createCopilotShapedDialStage } from '../../common/stages/shaped-dial.ts';
+import type { Result } from '@floway-dev/pipeline';
+import type { AnthropicMessagesCountTokensResult } from '@floway-dev/protocols/anthropic-messages';
+import { isJsonObject, nonNegativeJsonInteger } from '@floway-dev/protocols/common';
 import {
+  decodeJsonBody,
   encodeJsonBody,
   headersForAnthropicMessagesCall,
   httpTerminal,
@@ -13,6 +17,23 @@ import {
   upstreamExitSlots,
   type UpstreamPipeline,
 } from '@floway-dev/upstream';
+
+// Copilot's Anthropic count_tokens endpoint can report either standard
+// `input_tokens` or Copilot's `total_tokens` field; preserve the parsed object verbatim.
+const decodeCopilotAnthropicMessagesCountTokensResult = (
+  body: unknown,
+): Result<AnthropicMessagesCountTokensResult, Error> => {
+  if (isJsonObject(body)) {
+    const inputTokens = nonNegativeJsonInteger(body.input_tokens);
+    if (inputTokens !== undefined) return { ok: true, value: body as AnthropicMessagesCountTokensResult };
+    const totalTokens = nonNegativeJsonInteger(body.total_tokens);
+    if (totalTokens !== undefined) return { ok: true, value: body as AnthropicMessagesCountTokensResult };
+  }
+  return {
+    ok: false,
+    error: new Error('Copilot Anthropic Messages count_tokens response must contain a non-negative integer input_tokens or total_tokens'),
+  };
+};
 
 const dialAnthropicMessagesStage = createCopilotShapedDialStage<'anthropicMessages'>({
   name: 'copilot:anthropic-messages:dial',
@@ -44,6 +65,12 @@ const dialAnthropicMessagesCountTokensStage = createCopilotShapedDialStage<'anth
         headers: headersForAnthropicMessagesCall(facts['http.headers'], facts.payload.anthropicBeta),
         contentType: 'application/json',
         body: encodeJsonBody({ ...wireBody, model: facts['copilot.rawModelId'] }),
+        parse: {
+          decodeScalar: decodeJsonBody(
+            'Copilot Anthropic Messages count_tokens',
+            decodeCopilotAnthropicMessagesCountTokensResult,
+          ),
+        },
       },
     };
   },

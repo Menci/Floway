@@ -8,10 +8,15 @@ export interface InboundRequestBody {
   readonly streamError: string | null;
 }
 
-const oneLineError = (error: unknown): string => {
+export const oneLineError = (error: unknown): string => {
   const msg = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim();
   return msg.length > 500 ? `${msg.slice(0, 497)}…` : msg;
 };
+
+export const toBodyBuffer = (bytes: Uint8Array): Uint8Array<ArrayBuffer> =>
+  bytes.buffer instanceof ArrayBuffer
+    ? (bytes as Uint8Array<ArrayBuffer>)
+    : new Uint8Array(bytes);
 
 // Reads the raw HTTP request body once so both the dump collector and the
 // pipeline parse stage observe the exact wire bytes. Upload stream read errors
@@ -47,11 +52,5 @@ export const parseJsonBytes = (
   }
 };
 
-export const utf8ByteLength = (value: string): number =>
-  utf8Encoder.encode(value).byteLength;
-
 export const encodeUtf8 = (value: string): Uint8Array =>
   utf8Encoder.encode(value);
-
-export const decodeUtf8 = (bytes: Uint8Array): string =>
-  utf8Decoder.decode(bytes);

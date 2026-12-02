@@ -151,7 +151,7 @@ const registerModel = async (repo: InMemoryRepo, upstream: UpstreamRecord, model
 };
 
 describe('embedding/openai-embeddings pipeline', () => {
-  it('preserves JSON.rawJSON numbers, records token usage (including rawJSON counts), performance, and dump metadata', async () => {
+  it('preserves upstream raw response bytes, parses request JSON normally, and records token usage, performance, and dump metadata', async () => {
     const stubs = installDumpStubs(initDumpStore, initDumpBroker);
     let capturedRequestText = '';
     const fetcher: Fetcher = async (_url, init) => {
@@ -240,7 +240,7 @@ describe('embedding/openai-embeddings pipeline', () => {
     expect(response.headers.get('x-trace-id')).toBe('emb-1');
     const rawResponseText = await response.text();
     expect(rawResponseText).toContain('[1.0,0.1234567890123456789]');
-    expect(capturedRequestText).toContain('"extra_float":1.0');
+    expect(capturedRequestText).toContain('"extra_float":1');
     expect(capturedRequestText).toContain('"model":"embed-raw"');
 
     await Promise.all(background.splice(0));

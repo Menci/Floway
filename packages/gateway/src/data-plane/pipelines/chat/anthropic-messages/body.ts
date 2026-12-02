@@ -1,7 +1,6 @@
 import { createAnthropicMessagesEgressPipeline } from './egress.ts';
 import { answerClaudeCodeProbeStage } from './stages/answer-claude-code-probe.ts';
 import { prepareAnthropicMessagesTargetStage } from './stages/prepare-target.ts';
-import { routeAnthropicMessagesTargetStage } from './stages/route-target.ts';
 import { shapeAnthropicMessagesBodyRequestStage } from './stages/shape-body-request.ts';
 import { createAnthropicMessagesWebSearchShimStage } from './stages/web-search-shim.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
@@ -19,6 +18,7 @@ import {
   type ChatBodyTargets,
 } from '../common/facts.ts';
 import { anthropicInputProtocolError } from '../common/lib/protocol-errors.ts';
+import { createChatBodyDispatchStage } from '../common/stages/dispatch-body.ts';
 import { createPairwiseTranslateStage } from '../common/stages/translate.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred } from '@floway-dev/pipeline';
@@ -38,7 +38,6 @@ export interface CreateAnthropicMessagesBodyPipelineOptions {
   readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
   readonly targets: Pick<ChatBodyTargets, 'openaiResponses' | 'openaiChatCompletions' | 'geminiGenerateContent'>;
   readonly subRequests: Pick<GatewaySubRequestEntries, 'localWebSearchQuery'>;
-  readonly maxBufferBytes?: number;
 }
 
 const translateEntrySlots = () => ({
@@ -148,11 +147,13 @@ export const createAnthropicMessagesBodyPipeline = (
       prepareAnthropicMessagesTargetStage,
       createAnthropicMessagesWebSearchShimStage({
         subRequests: options.subRequests,
-        ...(options.maxBufferBytes !== undefined ? { maxBufferBytes: options.maxBufferBytes } : {}),
       }),
       shapeAnthropicMessagesBodyRequestStage,
     ],
-    ending: routeAnthropicMessagesTargetStage,
+    ending: createChatBodyDispatchStage({
+      name: 'anthropic-messages:route-target',
+      sourceOp: 'anthropicMessages',
+    }),
     targets: {
       native: egress,
       openaiResponses: viaOpenAIResponses,

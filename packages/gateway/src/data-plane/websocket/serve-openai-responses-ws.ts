@@ -158,9 +158,8 @@ type OpenAIResponsesWebSocketClientEvent = Partial<OpenAIResponsesRequestPayload
   [key: string]: unknown;
 };
 
-// Explicit turn/host state for graceful `response.interrupt`, keeping
-// `host.abort(call)` pure cancellation without smuggling commands in
-// `AbortSignal.reason` or walking `.cause` chains.
+// Per-turn host state coordinating graceful `response.interrupt` while keeping
+// `host.abort(call)` dedicated to pure cancellation.
 interface ActiveWsTurn {
   readonly responseId: string;
   created: boolean;
@@ -239,9 +238,9 @@ const serverErrorEnvelope = (error: unknown): Record<string, unknown> => {
 };
 
 const normalizeProtocolErrorBody = (body: ProtocolError['body'], status: number): Record<string, unknown> => {
-  const source = typeof body !== 'string'
+  const source = isJsonObject(body)
     ? (isJsonObject(body.error) ? body.error : body)
-    : { message: body };
+    : { message: typeof body === 'string' ? body : JSON.stringify(body) };
   const type = typeof source.type === 'string'
     ? source.type
     : status >= 500 ? 'server_error' : 'invalid_request_error';

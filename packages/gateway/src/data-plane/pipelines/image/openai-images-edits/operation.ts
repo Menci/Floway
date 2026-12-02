@@ -1,13 +1,12 @@
 import { createOpenAIImagesEditsEgressPipeline } from './egress.ts';
-import { openaiImagesEditsFilterCandidatesStage } from './stages/filter-candidates.ts';
 import {
   gatewayOperationFacts,
   type GatewayAuth,
   type OpenAIImagesEditsOperationEntry,
 } from '../../common/facts.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
 import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
-import { createOpenAIImagesEnterEgressStage } from '../common/stages/enter-egress.ts';
 import { createOpenAIImagesFinalizeOperationStage } from '../common/stages/finalize-operation.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { asEntry, required } from '@floway-dev/pipeline';
@@ -30,8 +29,11 @@ export const createOpenAIImagesEditsOperationEntry = (
     },
     stages: [
       createOpenAIImagesFinalizeOperationStage<'openaiImagesEdits'>('openai-images-edits:finalize-operation'),
-      createResolveCandidatesStage({ kind: 'image', name: 'openai-images-edits:resolve-candidates' }),
-      openaiImagesEditsFilterCandidatesStage,
+      createResolveCandidatesStage({
+        kind: 'image',
+        name: 'openai-images-edits:resolve-candidates',
+        filter: candidate => candidate.model.endpoints.openaiImagesEdits !== undefined,
+      }),
       createFailoverStage<'openaiImagesEdits'>({
         name: 'openai-images-edits:failover',
         onEmptyCandidates: ({ requestedModel, sawModel }) => ({
@@ -48,7 +50,7 @@ export const createOpenAIImagesEditsOperationEntry = (
         }),
       }),
     ],
-    ending: createOpenAIImagesEnterEgressStage<'openaiImagesEdits'>('openai-images-edits:enter-egress'),
+    ending: createEnterEgressStage<'openaiImagesEdits'>('openai-images-edits:enter-egress'),
     targets: {
       egress: createOpenAIImagesEditsEgressPipeline(plugins),
     },

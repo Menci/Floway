@@ -320,7 +320,7 @@ const optionalUsage = (
   value: Record<string, unknown>,
   parser: (usage: unknown) => number,
 ): Pick<CanonicalRerankResponse, 'totalTokens'> =>
-  value.usage === undefined ? {} : { totalTokens: parser(value.usage) };
+  value.usage == null ? {} : { totalTokens: parser(value.usage) };
 
 const listEnvelopeModel = (value: Record<string, unknown>): string => {
   if (value.object !== 'list') throw new RerankResponseValidationError('object must be "list"');

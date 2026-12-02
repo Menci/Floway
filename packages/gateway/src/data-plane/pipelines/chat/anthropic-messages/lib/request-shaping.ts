@@ -153,7 +153,7 @@ export const parseAnthropicHttpPayload = (
     return { ok: false, message: 'Request body must be valid JSON.' };
   }
 
-  const parsed = parseJsonBytes(rawBody, { preserveRawNumbers: true });
+  const parsed = parseJsonBytes(rawBody);
   if (!parsed.ok) {
     return { ok: false, message: `Request body must be valid JSON: ${parsed.message}` };
   }

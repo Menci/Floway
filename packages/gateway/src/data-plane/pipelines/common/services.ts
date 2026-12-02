@@ -50,9 +50,7 @@ export interface CreateGatewayServicesOptions {
   readonly serverSecret: string;
   readonly dump?: DumpAccumulator | null;
   readonly imageProcessor?: ImageProcessor;
-  readonly affinityCodec?: AffinityCodec;
   readonly sidecarCodec?: SidecarCodecFactory;
-  readonly externalImageFetcher?: ExternalImageFetcher;
   readonly localWebSearch?: LocalWebSearchService;
   readonly fetcher?: (upstream: UpstreamSnapshot, options?: UpstreamFetcherOptions) => Promise<Fetcher>;
   readonly unwrappedFetcher?: (upstream: UpstreamSnapshot, options?: UpstreamFetcherOptions) => Promise<Fetcher>;
@@ -76,10 +74,9 @@ export const createGatewayServices = (options: CreateGatewayServicesOptions): Ga
     runtimeLocation: options.runtimeLocation,
     ...(options.imageProcessor !== undefined ? { imageProcessor: options.imageProcessor } : {}),
     ...(dump !== undefined ? { dump } : {}),
-    affinityCodec: options.affinityCodec
-      ?? new AffinityCodec(options.serverSecret, createLegacyAffinityIdentityResolver(options.repo)),
+    affinityCodec: new AffinityCodec(options.serverSecret, createLegacyAffinityIdentityResolver(options.repo)),
     sidecarCodec: options.sidecarCodec ?? createSidecarCodecFactory(options.serverSecret),
-    externalImageFetcher: options.externalImageFetcher ?? createExternalImageFetcher(),
+    externalImageFetcher: createExternalImageFetcher(),
     localWebSearch: options.localWebSearch ?? createLocalWebSearchService(),
     plugins: options.plugins,
   };

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { DATA_PLANE_HTTP_ROUTES_BY_ID } from '../../../../../src/data-plane/http/routes-table.ts';
 import { servePipelineHttp } from '../../../../../src/data-plane/http/serve-pipeline-http.ts';
 import type { ModelCandidate } from '../../../../../src/data-plane/models/resolution.ts';
+import { createAnthropicMessagesBodyPipeline } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/body.ts';
 import {
   chatOperationFacts,
   type ChatBodyPipeline,
@@ -17,12 +18,14 @@ import type {
   SelectedCandidate,
   UsageEntry,
 } from '../../../../../src/data-plane/pipelines/common/facts.ts';
+import { localWebSearchQueryEntry } from '../../../../../src/data-plane/pipelines/search/local-web-search/operation.ts';
 import { initDumpBroker, initDumpStore } from '../../../../../src/dump/registry.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import type { ApiKey, User } from '../../../../../src/repo/types.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../../repo/memory.ts';
+import { createStrictWaitUntil } from '../../strict-wait-until.ts';
 import type { HttpHeaders, HttpResponseFact, HttpStreamError } from '@floway-dev/http';
 import {
   asEntry,
@@ -31,6 +34,11 @@ import {
   type Deferred,
   type Result,
 } from '@floway-dev/pipeline';
+import {
+  createAnthropicMessagesUsage,
+  toAnthropicMessagesUsageDelta,
+  type AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
 import type { AliasRules, ModelEndpoints, ProtocolStreamError } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 import {
@@ -176,6 +184,29 @@ const createGeminiProviderPipeline = (
     }),
   });
 
+const createAnthropicProviderPipeline = (
+  handler: () => AsyncGenerator<Result<AnthropicMessagesStreamEventEx, ProtocolStreamError<HttpStreamError>>, void, unknown>,
+): UpstreamPipeline<'anthropicMessages'> =>
+  upstreamOperationFacts<'anthropicMessages'>().compose('stub:anthropic-messages', {
+    entry: upstreamEntrySlots<'anthropicMessages'>(),
+    exit: upstreamExitSlots<'anthropicMessages'>(),
+    stages: [],
+    ending: upstreamOperationFacts<'anthropicMessages'>().defineStage({
+      name: 'stub:anthropic-messages:dial',
+      request: { needs: upstreamEntrySlots<'anthropicMessages'>() },
+      return: { provides: upstreamExitSlots<'anthropicMessages'>() },
+      execute: async (_facts, scope) => ({
+        http: { status: 200, headers: [], body: null, startedAt: performance.now() },
+        outcome: {
+          kind: 'stream',
+          stream: scope.createStream<AnthropicMessagesStreamEventEx, ProtocolStreamError<HttpStreamError>>(
+            () => handler(),
+          ),
+        },
+      }),
+    }),
+  });
+
 const setupChatApp = async (options: {
   readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
   readonly models: ReadonlyArray<{
@@ -275,23 +306,34 @@ const setupChatApp = async (options: {
       }),
     });
   };
-  const unusedAnthropic = unusedBody('anthropicMessages');
   const unusedResponses = unusedBody('openaiResponses');
 
-  const bodies: { gemini?: ReturnType<typeof createGeminiGenerateContentBodyPipeline> } = {};
+  const bodies: {
+    anthropic?: ReturnType<typeof createAnthropicMessagesBodyPipeline>;
+    gemini?: ReturnType<typeof createGeminiGenerateContentBodyPipeline>;
+  } = {};
   const chatBody = createOpenAIChatCompletionsBodyPipeline({
     plugins: options.plugins,
     targets: {
-      anthropicMessages: () => unusedAnthropic,
+      anthropicMessages: () => bodies.anthropic!,
       openaiResponses: () => unusedResponses,
       geminiGenerateContent: () => bodies.gemini!,
     },
+  });
+  bodies.anthropic = createAnthropicMessagesBodyPipeline({
+    plugins: options.plugins,
+    targets: {
+      openaiChatCompletions: () => chatBody,
+      openaiResponses: () => unusedResponses,
+      geminiGenerateContent: () => bodies.gemini!,
+    },
+    subRequests: { localWebSearchQuery: localWebSearchQueryEntry },
   });
   bodies.gemini = createGeminiGenerateContentBodyPipeline({
     plugins: options.plugins,
     targets: {
       openaiChatCompletions: () => chatBody,
-      anthropicMessages: () => unusedAnthropic,
+      anthropicMessages: () => bodies.anthropic!,
       openaiResponses: () => unusedResponses,
     },
   });
@@ -302,13 +344,9 @@ const setupChatApp = async (options: {
   });
   const entry = asEntry(httpPipeline);
 
-  const background: Promise<unknown>[] = [];
-  const flush = async () => {
-    while (background.length > 0) {
-      const batch = background.splice(0);
-      await Promise.allSettled(batch);
-    }
-  };
+  const bg = createStrictWaitUntil();
+  const flush = (): Promise<void> => bg.drainAndExpectNoErrors();
+  const takeBackgroundErrors = (): Promise<unknown[]> => bg.takeErrors();
 
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -322,13 +360,10 @@ const setupChatApp = async (options: {
     plugins: options.plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
     repo,
     runtimeLocation: 'TEST',
-    waitUntil: work => {
-      work.catch(() => undefined);
-      background.push(work);
-    },
+    waitUntil: bg.waitUntil,
   }));
 
-  return { app, repo, dumpStubs, flush };
+  return { app, repo, dumpStubs, flush, takeBackgroundErrors };
 };
 
 describe('chat/openai-chat-completions pipeline', () => {
@@ -573,6 +608,13 @@ describe('chat/openai-chat-completions pipeline', () => {
                 choices: [{ index: 0, delta: { content: 'partial' }, finish_reason: null }],
               },
             };
+            yield {
+              ok: false,
+              error: {
+                kind: 'protocol',
+                cause: new Error('OpenAI Chat Completions stream ended before [DONE].'),
+              },
+            };
             return;
           }
           if (mode === 'no-usage') {
@@ -748,7 +790,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       }),
     };
 
-    const { app, repo, flush } = await setupChatApp({
+    const { app, repo, flush, takeBackgroundErrors } = await setupChatApp({
       plugins,
       models: [
         { upstreamId: 'up-fail', modelId: 'gpt-4o' },
@@ -831,6 +873,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     forceOverflow = false;
 
     // 5. Mid-stream panic after headers committed -> yields SSE error frame cleanly.
+    await flush();
     forcePanic = true;
     const panicRes = await app.request('/v1/chat/completions', {
       method: 'POST',
@@ -844,7 +887,8 @@ describe('chat/openai-chat-completions pipeline', () => {
     expect(panicBody).not.toContain('[DONE]');
     forcePanic = false;
 
-    await flush();
+    const panicErrors = await takeBackgroundErrors();
+    expect(panicErrors.every(error => error instanceof Error && error.message.includes('live upstream panic'))).toBe(true);
   });
 
   it('rejects malformed non-error SSE chunks via real decoder, records dump.meta.error on Ok-delivered wire errors, and honors abort-first encoding', async () => {
@@ -872,7 +916,7 @@ describe('chat/openai-chat-completions pipeline', () => {
           }
           if (mode === 'malformed-sse') {
             return emit.stream(async function* () {
-              yield* decodeOpenAIChatCompletionsStream<HttpStreamError>(byteStream('data: {"unexpected":true}\n\n'));
+              yield* decodeOpenAIChatCompletionsStream<HttpStreamError>(byteStream('data: {"choices":"not-an-array","unexpected":true}\n\n'));
             });
           }
           if (mode === 'wire-error-sse') {
@@ -1004,6 +1048,69 @@ describe('chat/openai-chat-completions pipeline', () => {
     abortCollectCtrl.abort('client gone');
     const abortCollectRes = await collectPromise;
     expect(abortCollectRes.status).toBe(499);
+    await flush();
+    expect(dumpStubs.stored.at(-1)?.record.meta.error).toBeNull();
+  });
+
+  it('completes cross-protocol translated n > 1 SSE streams cleanly with data: [DONE] rather than rejecting choice count', async () => {
+    const plugins: Partial<Record<UpstreamKind, UpstreamPlugin>> = {
+      custom: createStubPlugin('custom', {
+        anthropicMessages: createAnthropicProviderPipeline(async function* () {
+          yield {
+            ok: true,
+            value: {
+              type: 'message_start',
+              message: {
+                id: 'msg_n2',
+                type: 'message',
+                role: 'assistant',
+                model: 'claude-translated',
+                content: [],
+                stop_reason: null,
+                stop_details: null,
+                container: null,
+                diagnostics: null,
+                stop_sequence: null,
+                usage: createAnthropicMessagesUsage(10, 0),
+              },
+            },
+          };
+          yield { ok: true, value: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } } };
+          yield { ok: true, value: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Single translated choice' } } };
+          yield { ok: true, value: { type: 'content_block_stop', index: 0 } };
+          yield {
+            ok: true,
+            value: {
+              type: 'message_delta',
+              delta: { container: null, stop_reason: 'end_turn', stop_details: null, stop_sequence: null },
+              usage: toAnthropicMessagesUsageDelta(createAnthropicMessagesUsage(10, 4)),
+            },
+          };
+          yield { ok: true, value: { type: 'message_stop' } };
+        }),
+      }),
+    };
+
+    const { app, dumpStubs, flush } = await setupChatApp({
+      plugins,
+      models: [{ upstreamId: 'up-anth', modelId: 'claude-translated', endpoints: { anthropicMessages: {} } }],
+    });
+
+    const res = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-translated',
+        n: 2,
+        stream: true,
+        messages: [{ role: 'user', content: 'Say hello' }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const sseText = await res.text();
+    expect(sseText).toContain('Single translated choice');
+    expect(sseText).toContain('data: [DONE]');
+    expect(sseText).not.toContain('"type":"internal_error"');
     await flush();
     expect(dumpStubs.stored.at(-1)?.record.meta.error).toBeNull();
   });

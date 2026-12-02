@@ -31,7 +31,7 @@ test('decodeOpenAIImagesStream yields wire error events as terminal Err preservi
   const items = await collect(decodeOpenAIImagesStream(sseByteStream(
     sseFrame(JSON.stringify(wireError), 'error'),
     sseFrame(JSON.stringify({ type: 'image_generation.completed', b64_json: 'ignored' })),
-  ), 'OpenAI Images Generations'));
+  )));
 
   expect(items).toHaveLength(1);
   const first = items[0]!;
@@ -40,7 +40,7 @@ test('decodeOpenAIImagesStream yields wire error events as terminal Err preservi
     expect(first.error.kind).toBe('protocol');
     expect(first.error.event).toEqual(wireError);
     expect(first.error.eventName).toBe('error');
-    expect((first.error.cause as Error).message).toContain('OpenAI Images Generations');
+    expect((first.error.cause as Error).message).toContain('OpenAI Images');
     expect((first.error.cause as Error).message).toContain('Your request was rejected by the safety system.');
   }
 });

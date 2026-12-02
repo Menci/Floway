@@ -366,7 +366,7 @@ describe('transcription/openai-audio-transcriptions pipeline', () => {
   it('converts malformed non-error JSON SSE events to internal OpenAI error frames and calls dump.failed', async () => {
     const stubs = installDumpStubs(initDumpStore, initDumpBroker);
     const fetcher: Fetcher = async () => new Response(
-      'data: {"delta":"oops"}\n\n',
+      'data: {"type":123,"delta":"oops"}\n\n',
       { status: 200, headers: { 'content-type': 'text/event-stream' } },
     );
 
@@ -418,7 +418,7 @@ describe('transcription/openai-audio-transcriptions pipeline', () => {
     });
     expect(res.status).toBe(200);
     const bodyText = await res.text();
-    expect(bodyText).not.toContain('data: {"delta":"oops"}');
+    expect(bodyText).not.toContain('"delta":"oops"');
     const dataLine = bodyText.split('\n').find(line => line.startsWith('data: '));
     expect(dataLine).toBeDefined();
     expect(JSON.parse(dataLine!.slice('data: '.length))).toMatchObject({

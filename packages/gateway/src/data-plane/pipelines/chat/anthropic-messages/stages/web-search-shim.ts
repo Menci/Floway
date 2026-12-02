@@ -93,13 +93,12 @@ const rewriteContentBlockDeltaCitations = (
 
 export interface CreateAnthropicMessagesWebSearchShimStageOptions {
   readonly subRequests: Pick<GatewaySubRequestEntries, 'localWebSearchQuery'>;
-  readonly maxBufferBytes?: number;
 }
 
 export const createAnthropicMessagesWebSearchShimStage = (
   options: CreateAnthropicMessagesWebSearchShimStageOptions,
 ) => {
-  const maxBufferBytes = options.maxBufferBytes ?? DEFAULT_MAX_WEB_SEARCH_BUFFER_BYTES;
+  const maxBufferBytes = DEFAULT_MAX_WEB_SEARCH_BUFFER_BYTES;
 
   return chatOperationFacts<'anthropicMessages'>().defineStage({
     name: 'anthropic-messages:web-search-shim',

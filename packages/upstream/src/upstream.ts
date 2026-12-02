@@ -139,7 +139,7 @@ export type UpstreamStreamItem<Op extends UpstreamOperation> = UpstreamOperation
 export type UpstreamResult<Op extends UpstreamOperation> = UpstreamOperationMap[Op]['result'];
 
 export interface ProtocolError {
-  readonly body: JsonObject | string;
+  readonly body: JsonObject | readonly unknown[] | string;
   readonly source: 'upstream' | 'local';
   readonly status?: number;
   readonly headers?: HttpHeaders;

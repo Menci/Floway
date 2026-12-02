@@ -8,26 +8,25 @@ import {
   kimiCodeMessagesWireBody,
 } from '../speed.ts';
 import { kimiCodeActiveProbesStage } from './common/stages/active-probes.ts';
-import { createKimiCodeDialStage, type PreparedKimiCodeRequest } from './common/stages/dial.ts';
 import type { HttpHeaders } from '@floway-dev/http';
 import { secret, type Result } from '@floway-dev/pipeline';
-import { FAST_SERVICE_TIER, isFastServiceTier } from '@floway-dev/protocols/common';
+import { FAST_SERVICE_TIER, finiteJsonNumberValue, isFastServiceTier } from '@floway-dev/protocols/common';
 import {
   composeUpstreamPipeline,
   createHeaderFilterStage,
-  defaultParseResponseConfig,
+  createUpstreamDialStage,
   encodeJsonBody,
   headersForAnthropicMessagesCall,
   httpTerminal,
   upstreamEntrySlots,
   upstreamExitSlots,
   upstreamOperationFacts,
+  type PrepareUpstreamRequest,
   type ProtocolError,
   type UpstreamModel,
   type UpstreamOperation,
   type UpstreamPipeline,
   type UpstreamPipelines,
-  type UpstreamRequestEntry,
 } from '@floway-dev/upstream';
 
 export const kimiCodeRequestHeaders = (config: KimiCodeUpstreamConfig): HttpHeaders => [
@@ -81,7 +80,7 @@ const selectMessagesModel = (
 
 const composeKimiCodeStreamingPipeline = <Op extends UpstreamOperation>(
   op: Op,
-  prepare: (facts: UpstreamRequestEntry<Op>) => Result<PreparedKimiCodeRequest<Op>, ProtocolError>,
+  prepare: PrepareUpstreamRequest<Op>,
 ): UpstreamPipeline<Op> => {
   const space = upstreamOperationFacts<Op>();
   return space.compose(`kimi-code:${op}`, {
@@ -90,7 +89,11 @@ const composeKimiCodeStreamingPipeline = <Op extends UpstreamOperation>(
     stages: [
       createHeaderFilterStage([], `kimi-code:${op}:headers`),
       kimiCodeActiveProbesStage,
-      createKimiCodeDialStage<Op>(`kimi-code:${op}:dial`, prepare),
+      createUpstreamDialStage<Op>({
+        name: `kimi-code:${op}:dial`,
+        op,
+        prepare,
+      }),
     ],
     ending: httpTerminal,
   });
@@ -110,6 +113,8 @@ export const kimiCodePipelines: UpstreamPipelines = {
     if (selection === undefined) return { ok: false, error: fastModeRequiredError(model, 'service_tier') };
     const { modelId, lane } = selection;
     const tier = lane === 'fast' ? FAST_SERVICE_TIER : 'default';
+    const rawN = finiteJsonNumberValue(payload.n);
+    const expectedChoices = rawN !== undefined && Number.isInteger(rawN) && rawN > 0 ? rawN : 1;
     return {
       ok: true,
       value: {
@@ -121,7 +126,7 @@ export const kimiCodePipelines: UpstreamPipelines = {
           stream: true,
           model: modelId,
         }),
-        parse: fast ? { decodeStream: decodeKimiCodeChatSpeedStream(tier) } : defaultParseResponseConfig('openaiChatCompletions'),
+        ...(fast ? { parse: { decodeStream: decodeKimiCodeChatSpeedStream(tier, { expectedChoices }) } } : {}),
         usageModelKey: modelId,
       },
     };
@@ -145,7 +150,7 @@ export const kimiCodePipelines: UpstreamPipelines = {
           stream: true,
           model: modelId,
         }),
-        parse: fast ? { decodeStream: decodeKimiCodeResponsesSpeedStream(tier) } : defaultParseResponseConfig('openaiResponses'),
+        ...(fast ? { parse: { decodeStream: decodeKimiCodeResponsesSpeedStream(tier) } } : {}),
         usageModelKey: modelId,
       },
     };
@@ -163,9 +168,9 @@ export const kimiCodePipelines: UpstreamPipelines = {
         url: kimiCodeUrl(config, '/messages'),
         headers: headersForAnthropicMessagesCall(kimiCodeRequestHeaders(config), payload.anthropicBeta),
         body: encodeJsonBody({ ...kimiCodeMessagesWireBody(payload.body), stream: true, model: modelId }),
-        parse: speed === 'fast' || speed === 'standard'
-          ? { decodeStream: decodeKimiCodeMessagesSpeedStream(speed === 'fast' ? 'fast' : 'standard') }
-          : defaultParseResponseConfig('anthropicMessages'),
+        ...(speed === 'fast' || speed === 'standard'
+          ? { parse: { decodeStream: decodeKimiCodeMessagesSpeedStream(speed === 'fast' ? 'fast' : 'standard') } }
+          : {}),
         usageModelKey: modelId,
       },
     };

@@ -23,23 +23,19 @@ import {
 } from '../lib/account.ts';
 import { setHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
 import { required, secret, type ProducerScope } from '@floway-dev/pipeline';
-import type {
-  ProtocolError,
-  UpstreamOperation,
-  UpstreamOutcome,
-  UpstreamServices,
-  UpstreamSnapshot,
+import {
+  abortReasonMessage,
+  type ProtocolError,
+  type UpstreamOperation,
+  type UpstreamOutcome,
+  type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export interface ChatGPTAuthorizeAndRetryStageOptions {
   readonly name?: string;
   readonly requireImagePlan?: boolean;
 }
-
-const abortReasonMessage = (reason: unknown): string => {
-  if (reason instanceof Error) return reason.message || reason.name;
-  return String(reason);
-};
 
 const localErrorAnswer = <Op extends UpstreamOperation>(error: ProtocolError): {
   readonly http: null;

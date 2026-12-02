@@ -6,6 +6,7 @@ import type { ModelKind } from '@floway-dev/protocols/common';
 export interface ResolveCandidatesStageOptions {
   readonly kind: ModelKind;
   readonly name?: string;
+  readonly filter?: (candidate: ModelCandidate) => boolean;
 }
 
 export const createResolveCandidatesStage = (options: ResolveCandidatesStageOptions) =>
@@ -34,7 +35,7 @@ export const createResolveCandidatesStage = (options: ResolveCandidatesStageOpti
       });
       return await scope.next({
         ...facts,
-        candidates,
+        candidates: options.filter === undefined ? candidates : candidates.filter(options.filter),
         sawModel,
       });
     },

@@ -34,8 +34,12 @@ const mapStreamDecoder = <Item>(
 // https://platform.claude.com/docs/en/build-with-claude/fast-mode
 export const decodeKimiCodeChatSpeedStream = (
   tier: 'priority' | 'default',
+  options?: { readonly expectedChoices?: number },
 ): UpstreamStreamDecoder<OpenAIChatCompletionsStreamEvent> =>
-  mapStreamDecoder(decodeOpenAIChatCompletionsStream, event => ({ ...event, service_tier: tier }));
+  mapStreamDecoder(
+    body => decodeOpenAIChatCompletionsStream(body, options),
+    event => ({ ...event, service_tier: tier }),
+  );
 
 export const decodeKimiCodeResponsesSpeedStream = (
   tier: 'priority' | 'default',

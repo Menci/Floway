@@ -5,7 +5,6 @@ import {
 } from './stages/encode-http.ts';
 import { enterOpenAIResponsesBodyStage } from './stages/enter-body.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
-import { projectOpenAIResponsesAffinityStage } from './stages/project-affinity.ts';
 import { openAIResponsesStatefulSessionStage } from './stages/stateful-session.ts';
 import type {
   HttpPipelineEntryInput,
@@ -72,7 +71,6 @@ export const createOpenAIResponsesHttpPipeline = (
           onEmptyCandidates: ({ requestedModel, sawModel }) =>
             openaiResponsesServeFailureError(noViableCandidateFailure(sawModel, requestedModel)),
         }),
-        projectOpenAIResponsesAffinityStage,
       ],
       ending: enterOpenAIResponsesBodyStage,
       targets: {

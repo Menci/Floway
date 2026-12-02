@@ -8,9 +8,8 @@ import {
 
 export const decodeOpenAIImagesStream = async function* <TransportError = unknown>(
   body: ProtocolByteStream<TransportError>,
-  protocol = 'OpenAI Images',
 ): ProtocolEventStream<OpenAIImagesStreamItem, TransportError> {
-  for await (const item of decodeOpenAISseWireEvents<OpenAIImagesStreamEvent, TransportError>(body, protocol)) {
+  for await (const item of decodeOpenAISseWireEvents<OpenAIImagesStreamEvent, TransportError>(body, 'OpenAI Images')) {
     if (!item.ok) {
       yield item;
       return;
@@ -18,7 +17,7 @@ export const decodeOpenAIImagesStream = async function* <TransportError = unknow
     const { data, eventName } = item.value;
     const { type } = data;
     if (type !== undefined && typeof type !== 'string') {
-      yield protocolDecodeError(`Expected upstream ${protocol} SSE type to be a string`, type, data, eventName);
+      yield protocolDecodeError('Expected upstream OpenAI Images SSE type to be a string', type, data, eventName);
       return;
     }
     yield item;

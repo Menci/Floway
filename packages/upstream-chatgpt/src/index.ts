@@ -5,7 +5,6 @@ export {
   chatgptPlanObservation,
   ensureChatGPTAccessToken,
   invalidateChatGPTAccessToken,
-  putChatGPTAccessToken,
   type ChatGPTAccessTokenEntry,
   type ChatGPTPlanObservation,
   type EnsureChatGPTAccessTokenArgs,

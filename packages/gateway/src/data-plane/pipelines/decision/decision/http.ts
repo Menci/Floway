@@ -1,7 +1,5 @@
 import { createDecisionEgressPipeline } from './egress.ts';
 import { createDecisionEncodeStage } from './stages/encode.ts';
-import { decisionEnterEgressStage } from './stages/enter-egress.ts';
-import { decisionFilterCandidatesStage } from './stages/filter-candidates.ts';
 import { createDecisionParseStage } from './stages/parse.ts';
 import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
 import {
@@ -11,6 +9,7 @@ import {
   type UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
 import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
@@ -44,8 +43,11 @@ export const createDecisionHttpPipeline = (
   stages: [
     createDecisionParseStage(dialect),
     createDecisionEncodeStage(dialect),
-    createResolveCandidatesStage({ kind: 'decision', name: `decision:${dialect}:resolve-candidates` }),
-    decisionFilterCandidatesStage,
+    createResolveCandidatesStage({
+      kind: 'decision',
+      name: `decision:${dialect}:resolve-candidates`,
+      filter: candidate => candidate.model.endpoints.decision !== undefined && candidate.model.decisionTarget !== undefined,
+    }),
     createFailoverStage<'decision'>({
       name: `decision:${dialect}:failover`,
       onEmptyCandidates: ({ requestedModel, sawModel }) => ({
@@ -62,7 +64,7 @@ export const createDecisionHttpPipeline = (
       }),
     }),
   ],
-  ending: decisionEnterEgressStage,
+  ending: createEnterEgressStage<'decision'>('decision:enter-egress'),
   targets: {
     egress: createDecisionEgressPipeline(plugins),
   },

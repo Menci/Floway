@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { azureUpstreamPlugin } from '../src/index.ts';
-import { fillEmptyNamespaceDescriptionsStage } from '../src/pipelines/common/stages/fill-empty-namespace-descriptions.ts';
+import { createFillEmptyNamespaceDescriptionsStage } from '../src/pipelines/common/stages/fill-empty-namespace-descriptions.ts';
 import { getHeader, type HttpTransportResult } from '@floway-dev/http';
 import { asEntry, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -201,14 +201,14 @@ test('azureUpstreamPlugin sends upstream model ids, fills empty namespace descri
   assertEquals(responsesBody.tools[0]?.description, 'Tools in the top_ns namespace.');
   assertEquals(responsesBody.input[0]?.tools[0]?.description, 'Tools in the functions namespace.');
 
-  // Verify fillEmptyNamespaceDescriptionsStage preserves canary keys.
+  // Verify createFillEmptyNamespaceDescriptionsStage preserves canary keys.
   const canarySpace = withCanarySpace(upstreamOperationFacts<'openaiResponses'>());
   let seenPayload: CanonicalOpenAIResponsesPayload | undefined;
   const canaryToken = 'azure-ns-canary';
   const entry = asEntry(canarySpace.compose('test:azure-ns-canary', {
     entry: { payload: required<CanonicalOpenAIResponsesPayload>() },
     exit: withCanaryExit({ 'http.result': required<HttpTransportResult>() }),
-    stages: [fillEmptyNamespaceDescriptionsStage],
+    stages: [createFillEmptyNamespaceDescriptionsStage<'openaiResponses'>()],
     ending: canarySpace.defineStage({
       name: 'inspect',
       request: { needs: { payload: required<CanonicalOpenAIResponsesPayload>() } },

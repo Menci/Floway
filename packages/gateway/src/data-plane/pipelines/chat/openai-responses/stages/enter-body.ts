@@ -1,11 +1,14 @@
+import type { ModelCandidate } from '../../../../models/resolution.ts';
 import type {
   ChatTargetApi,
   SelectedCandidate,
   UsageEntry,
 } from '../../../common/facts.ts';
 import { chatOperationFacts } from '../../common/facts.ts';
+import { analyzeOpenAIResponsesAffinity } from '../lib/affinity.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred } from '@floway-dev/pipeline';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
 export const enterOpenAIResponsesBodyStage = chatOperationFacts<'openaiResponses'>().defineStage({
@@ -13,6 +16,8 @@ export const enterOpenAIResponsesBodyStage = chatOperationFacts<'openaiResponses
   request: {
     needs: {
       'http.headers': required<HttpHeaders>(),
+      candidate: required<ModelCandidate>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
     },
   },
   into: {
@@ -20,6 +25,7 @@ export const enterOpenAIResponsesBodyStage = chatOperationFacts<'openaiResponses
       target: chatOperationFacts<'openaiResponses'>(),
       request: {
         provides: {
+          payload: required<CanonicalOpenAIResponsesPayload>(),
           targetApi: optional<ChatTargetApi>(),
         },
       },
@@ -33,5 +39,15 @@ export const enterOpenAIResponsesBodyStage = chatOperationFacts<'openaiResponses
       },
     },
   },
-  execute: async (facts, scope) => await scope.into.body(facts),
+  execute: async (facts, scope) => {
+    const affinity = await analyzeOpenAIResponsesAffinity(facts.payload, scope.services.affinityCodec);
+    const evaluation = affinity.evaluateCandidate(facts.candidate);
+    if (evaluation.kind !== 'accepted') {
+      throw new Error('Affinity payload requested for a candidate rejected by affinity analysis');
+    }
+    return await scope.into.body({
+      ...facts,
+      payload: evaluation.materialize(),
+    });
+  },
 });

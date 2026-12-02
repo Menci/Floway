@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { serializeOpenAIImagesEditsBody, serializeOpenAIImagesEditsJsonPayload } from '../src/images.ts';
-import type { MultipartFile } from '@floway-dev/protocols/common';
+import { parseJSONWithRawNumbers, type MultipartFile } from '@floway-dev/protocols/common';
 
 const parseMultipart = async (encoded: { readonly contentType: string; readonly body: Uint8Array }): Promise<FormData> =>
   await new Response(new Uint8Array(encoded.body), { headers: { 'content-type': encoded.contentType } }).formData();
@@ -89,4 +89,22 @@ test('serializeOpenAIImagesEditsBody encodes multipart using singular image fiel
   expect(await multiImages[1]!.text()).toBe(new TextDecoder().decode(second.bytes));
   expect(multiImages[1]!.name).toBe('image-1');
   expect(multipleForm.get('model')).toBe('gpt-image');
+});
+
+test('serializeOpenAIImagesEditsBody encodes rawJSON number parameters verbatim in multipart form fields', async () => {
+  const parameters = parseJSONWithRawNumbers(
+    '{"prompt":"raw numbers","temperature":0.0,"n":1.0,"seed":2048.0}',
+  ) as Record<string, unknown>;
+  const encoded = serializeOpenAIImagesEditsBody({
+    images: [{ type: 'upload', file: makeFile('raw-img', 'raw.png') }],
+    parameters,
+  }, 'gpt-image');
+
+  expect(encoded.contentType.startsWith('multipart/form-data; boundary=')).toBe(true);
+  const form = await parseMultipart(encoded);
+  expect(form.get('prompt')).toBe('raw numbers');
+  expect(form.get('temperature')).toBe('0.0');
+  expect(form.get('n')).toBe('1.0');
+  expect(form.get('seed')).toBe('2048.0');
+  expect(form.get('model')).toBe('gpt-image');
 });

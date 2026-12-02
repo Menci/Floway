@@ -79,3 +79,38 @@ test('decodeOpenAICompletionsStream yields wire errors, invalid choices, and tra
     { ok: false, error: transportError },
   ])))).toEqual([{ ok: false, error: transportError }]);
 });
+
+test('decodeOpenAICompletionsStream normalizes omitted and null choices on trailing usage chunks while rejecting non-array choices', async () => {
+  const omittedChoices = {
+    id: 'cmpl_usage_1',
+    object: 'text_completion',
+    created: 1,
+    model: 'gpt-test',
+    usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+  };
+  const nullChoices = {
+    id: 'cmpl_usage_2',
+    object: 'text_completion',
+    created: 1,
+    model: 'gpt-test',
+    choices: null,
+    usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+  };
+  const items = await collect(decodeOpenAICompletionsStream(sseByteStream(
+    sseFrame(JSON.stringify(completionChunk)),
+    sseFrame(JSON.stringify(omittedChoices)),
+    sseFrame(JSON.stringify(nullChoices)),
+    sseFrame('[DONE]'),
+  )));
+  expect(items).toEqual([
+    { ok: true, value: completionChunk },
+    { ok: true, value: { ...omittedChoices, choices: [] } },
+    { ok: true, value: { ...nullChoices, choices: [] } },
+  ]);
+
+  const invalidChoices = await collect(decodeOpenAICompletionsStream(sseByteStream(
+    sseFrame(JSON.stringify({ id: 'cmpl_bad', choices: 'not-array' })),
+  )));
+  expect(invalidChoices).toHaveLength(1);
+  expect(invalidChoices[0]?.ok).toBe(false);
+});

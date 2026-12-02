@@ -207,18 +207,21 @@ export const decodeOpenAIResponsesStream = async function* <TransportError = unk
       yield responsesSseFailure({ failed }, eventName);
       return;
     }
-    const projected = projectSseJsonEvent(data, type);
+    let projected = projectSseJsonEvent(data, type);
     if (isOpenAIResponsesTerminalEvent(projected)) {
       const { response } = projected as { response?: unknown };
       const validOutputItem = normalizer.sawStructured ? isTerminalOutputItem : isExpandableOutputItem;
-      const invalid = !isJsonObject(response)
-        || response.status === 'failed'
-        || (normalizer.sawStructured
-          ? response.output != null && (!Array.isArray(response.output) || !response.output.every(validOutputItem))
-          : !Array.isArray(response.output) || !response.output.every(validOutputItem));
-      if (invalid) {
+      if (!isJsonObject(response) || response.status === 'failed') {
         yield protocolDecodeError('Invalid terminal response resource in OpenAI Responses SSE', undefined, projected, eventName);
         return;
+      }
+      const normalizedResponse = response.output == null ? { ...response, output: [] } : response;
+      if (!Array.isArray(normalizedResponse.output) || !normalizedResponse.output.every(validOutputItem)) {
+        yield protocolDecodeError('Invalid terminal response resource in OpenAI Responses SSE', undefined, projected, eventName);
+        return;
+      }
+      if (normalizedResponse !== response) {
+        projected = { ...wire, type, response: normalizedResponse } as unknown as OpenAIResponsesStreamEventEx;
       }
     }
     const field = requiredObjects.get(type);

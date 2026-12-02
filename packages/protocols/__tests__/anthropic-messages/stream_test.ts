@@ -125,3 +125,16 @@ test('decodeAnthropicMessagesStream propagates transport Err before message_stop
     { ok: false, error: transportError },
   ]);
 });
+
+test('decodeAnthropicMessagesStream falls back to the SSE event header when data.type is omitted', async () => {
+  const items = await collect(decodeAnthropicMessagesStream(sseByteStream(
+    sseFrame(JSON.stringify(messageStart), 'message_start'),
+    sseFrame('{}', 'ping'),
+    sseFrame('{}', 'message_stop'),
+  )));
+  expect(items).toEqual([
+    { ok: true, value: messageStart },
+    { ok: true, value: { type: 'ping' } },
+    { ok: true, value: { type: 'message_stop' } },
+  ]);
+});

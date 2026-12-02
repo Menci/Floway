@@ -1,17 +1,19 @@
-import type { OpenAIImagesOperation } from './compute-usage.ts';
-import type { ModelCandidate } from '../../../../models/resolution.ts';
-import { gatewayOperationFacts, type GatewayAuth, type UsageEntry } from '../../../common/facts.ts';
+import type { ModelCandidate } from '../../../models/resolution.ts';
+import { gatewayOperationFacts, type UsageEntry } from '../facts.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { required, type Deferred } from '@floway-dev/pipeline';
-import type { UpstreamOutcome, UpstreamPayload } from '@floway-dev/upstream';
+import { optional, required, type Deferred } from '@floway-dev/pipeline';
+import type {
+  UpstreamOperation,
+  UpstreamOutcome,
+  UpstreamPayload,
+} from '@floway-dev/upstream';
 
-export const createOpenAIImagesEnterEgressStage = <Op extends OpenAIImagesOperation>(name: string) =>
+export const createEnterEgressStage = <Op extends UpstreamOperation>(name: string) =>
   gatewayOperationFacts<Op>().defineStage({
     name,
     request: {
       needs: {
         'http.headers': required<HttpHeaders>(),
-        auth: required<GatewayAuth>(),
         candidate: required<ModelCandidate>(),
         payload: required<UpstreamPayload<Op>>(),
       },
@@ -22,7 +24,7 @@ export const createOpenAIImagesEnterEgressStage = <Op extends OpenAIImagesOperat
           needs: {
             http: required<HttpResponseFact | null>(),
             outcome: required<UpstreamOutcome<Op>>(),
-            usage: required<Deferred<readonly UsageEntry[]>>(),
+            usage: optional<Deferred<readonly UsageEntry[]>>(),
           },
         },
       },

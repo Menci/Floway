@@ -1,11 +1,10 @@
 import { required } from '@floway-dev/pipeline';
 import {
   mapOpenAIResponsesTools,
-  type CanonicalOpenAIResponsesCompactPayload,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
-import { upstreamOperationFacts } from '@floway-dev/upstream';
+import { upstreamOperationFacts, type UpstreamPayload } from '@floway-dev/upstream';
 
 /**
  * Azure OpenAI still enforces the former namespace-description minLength even
@@ -21,41 +20,23 @@ const fillEmptyNamespaceToolDescription = (tool: OpenAIResponsesTool): OpenAIRes
     ? { ...tool, description: `Tools in the ${tool.name} namespace.` }
     : tool;
 
-export const fillEmptyNamespaceDescriptionsStage = upstreamOperationFacts<'openaiResponses'>().defineStage({
-  name: 'azure-fill-empty-namespace-descriptions',
-  through: {
-    request: {
-      needs: { payload: required<CanonicalOpenAIResponsesPayload>() },
-      provides: { payload: required<CanonicalOpenAIResponsesPayload>() },
-    },
-  },
-  execute: async (facts, scope) => await scope.next({
-    ...facts,
-    payload: mapOpenAIResponsesTools(facts.payload, fillEmptyNamespaceToolDescription),
-  }),
-});
+type AzureResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
-export const fillEmptyNamespaceDescriptionsCompactStage = upstreamOperationFacts<'openaiResponsesCompact'>().defineStage({
-  name: 'azure-fill-empty-namespace-descriptions-compact',
+export const createFillEmptyNamespaceDescriptionsStage = <Op extends AzureResponsesOp>(
+  name = 'azure-fill-empty-namespace-descriptions',
+) => upstreamOperationFacts<Op>().defineStage({
+  name,
   through: {
     request: {
-      needs: { payload: required<CanonicalOpenAIResponsesCompactPayload>() },
-      provides: { payload: required<CanonicalOpenAIResponsesCompactPayload>() },
+      needs: { payload: required<UpstreamPayload<Op>>() },
+      provides: { payload: required<UpstreamPayload<Op>>() },
     },
   },
   execute: async (facts, scope) => await scope.next({
     ...facts,
-    payload: {
-      ...facts.payload,
-      input: facts.payload.input.map(item => {
-        switch (item.type) {
-        case 'additional_tools':
-        case 'tool_search_output':
-          return { ...item, tools: item.tools.map(fillEmptyNamespaceToolDescription) };
-        default:
-          return item;
-        }
-      }),
-    },
+    payload: mapOpenAIResponsesTools(
+      facts.payload as CanonicalOpenAIResponsesPayload,
+      fillEmptyNamespaceToolDescription,
+    ) as UpstreamPayload<Op>,
   }),
 });

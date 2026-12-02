@@ -2,7 +2,6 @@ import { createOpenAIResponsesEgressPipeline } from './egress.ts';
 import { collaborationShimStage } from './stages/collaboration-shim.ts';
 import { compactTriggerStage } from './stages/compact-trigger.ts';
 import { createOpenAIResponsesHostedToolsStage } from './stages/hosted-tools.ts';
-import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { shapeOpenAIResponsesBodyRequestStage } from './stages/shape-body-request.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import type {
@@ -19,6 +18,7 @@ import {
   type ChatBodyTargets,
 } from '../common/facts.ts';
 import { openaiResponsesInputProtocolError } from '../common/lib/protocol-errors.ts';
+import { createChatBodyDispatchStage } from '../common/stages/dispatch-body.ts';
 import { createPairwiseTranslateStage } from '../common/stages/translate.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred } from '@floway-dev/pipeline';
@@ -35,7 +35,6 @@ export interface CreateOpenAIResponsesBodyPipelineOptions {
   readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
   readonly targets: Pick<ChatBodyTargets, 'openaiChatCompletions' | 'anthropicMessages' | 'geminiGenerateContent'>;
   readonly subRequests: GatewaySubRequestEntries;
-  readonly maxBufferBytes?: number;
 }
 
 const translateEntrySlots = () => ({
@@ -156,10 +155,12 @@ export const createOpenAIResponsesBodyPipeline = (
       collaborationShimStage,
       createOpenAIResponsesHostedToolsStage({
         subRequests: options.subRequests,
-        ...(options.maxBufferBytes !== undefined ? { maxBufferBytes: options.maxBufferBytes } : {}),
       }),
     ],
-    ending: routeOpenAIResponsesTargetStage,
+    ending: createChatBodyDispatchStage({
+      name: 'openai-responses:route-target',
+      sourceOp: 'openaiResponses',
+    }),
     targets: {
       native: egress,
       openaiChatCompletions: viaOpenAIChatCompletions,

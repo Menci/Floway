@@ -8,7 +8,6 @@ import {
   isGeminiGenerateContentTerminalEvent,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 import {
   isOpenAIResponsesTerminalEvent,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
@@ -56,22 +55,5 @@ export const createOpenAIResponsesCompletenessValidator = (): StreamCompleteness
     },
     isComplete: () => completed,
     incompleteMessage: OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
-  };
-};
-
-export const createOpenAIChatCompletionsCompletenessValidator = (
-  expectedChoices = 1,
-): StreamCompletenessValidator<OpenAIChatCompletionsStreamEvent> => {
-  const finishedChoices = new Set<number>();
-  return {
-    observe: event => {
-      for (const { index, finish_reason: reason } of event.choices) {
-        if (reason != null && Number.isInteger(index) && index >= 0 && index < expectedChoices) {
-          finishedChoices.add(index);
-        }
-      }
-    },
-    isComplete: () => finishedChoices.size === expectedChoices,
-    incompleteMessage: 'OpenAI Chat Completions stream ended before all choices finished.',
   };
 };

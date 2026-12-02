@@ -1,4 +1,4 @@
-import { encodeUtf8 } from '../../../common/lib/body-reader.ts';
+import { badRequestResponse } from '../../../common/lib/errors.ts';
 import {
   chatOperationFacts,
   type AnthropicMessagesDelivery,
@@ -7,19 +7,6 @@ import { parseAnthropicHttpPayload } from '../lib/request-shaping.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesRequestPayload } from '@floway-dev/upstream';
-
-const badRequestResponse = (message: string, param?: string): HttpResponseFact => ({
-  status: 400,
-  headers: [['content-type', 'application/json']],
-  body: encodeUtf8(JSON.stringify({
-    error: {
-      message,
-      type: 'invalid_request_error',
-      ...(param !== undefined ? { param } : {}),
-    },
-  })),
-  startedAt: performance.now(),
-});
 
 export const parseAnthropicMessagesHttpStage = chatOperationFacts<
   'anthropicMessages',
@@ -53,7 +40,7 @@ export const parseAnthropicMessagesHttpStage = chatOperationFacts<
     const parsed = parseAnthropicHttpPayload(facts['http.body'], facts['http.headers']);
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
-      return { http: badRequestResponse(parsed.message, parsed.param) };
+      return { http: badRequestResponse(parsed.message, parsed.param !== undefined ? { param: parsed.param } : undefined) };
     }
 
     const wantsStream = parsed.payload.body.stream === true;

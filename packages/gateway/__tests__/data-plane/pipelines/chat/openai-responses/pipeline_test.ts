@@ -42,6 +42,7 @@ import type { ApiKey, User } from '../../../../../src/repo/types.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../../repo/memory.ts';
+import { createStrictWaitUntil } from '../../strict-wait-until.ts';
 import { getHeader, type HttpHeaders, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
 import {
   asEntry,
@@ -257,15 +258,6 @@ const completedMessageEvents = (
   ];
 };
 
-const drainBackground = async (background: readonly Promise<unknown>[]): Promise<void> => {
-  let cursor = 0;
-  while (cursor < background.length) {
-    const batch = background.slice(cursor);
-    cursor = background.length;
-    await Promise.allSettled(batch);
-  }
-};
-
 describe('chat/openai-responses pipeline', () => {
   it('handles HTTP streaming & non-streaming, #799 shaping, #801 usage normalization, response.incomplete error performance, stateful previous_response_id, and collect byte overflow', async () => {
     installDumpStubs(initDumpStore, initDumpBroker);
@@ -384,7 +376,7 @@ describe('chat/openai-responses pipeline', () => {
       encode: { maxCollectBytes: 4096 },
     }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -397,10 +389,7 @@ describe('chat/openai-responses pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     // 1. Streaming SSE with shaping flags, x-reasoning-included header, [DONE], and #801 normalization.
@@ -433,7 +422,7 @@ describe('chat/openai-responses pipeline', () => {
     expect(seenPayloads[0]?.reasoning).toEqual({ effort: 'none' });
     expect(JSON.stringify(seenPayloads[0]?.input)).toContain('System directive');
 
-    await drainBackground(background);
+    await bg.drainAndExpectNoErrors();
     const firstTurnUsage = await repo.usage.listAll();
     // Normalized #801 usage on turn 1: input = 30 (uncached), input_cache_read = 20, output = 8.
     expect(firstTurnUsage).toHaveLength(1);
@@ -490,7 +479,7 @@ describe('chat/openai-responses pipeline', () => {
     expect(seenPayloads).toHaveLength(countBeforeMissing);
 
     // 4. response.incomplete with non-null error records performance failure, while error: null does not.
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
     const errorsBefore = (await repo.performance.listAll()).reduce((sum, row) => sum + row.errorsWithOutput + row.errorsNoOutput, 0);
 
     mode = 'incomplete-max-tokens';
@@ -500,7 +489,7 @@ describe('chat/openai-responses pipeline', () => {
       body: JSON.stringify({ model: 'gpt-5-shaped', stream: false, input: 'truncated by budget' }),
     });
     expect(maxTokRes.status).toBe(200);
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
     const errorsAfterMaxTok = (await repo.performance.listAll()).reduce((sum, row) => sum + row.errorsWithOutput + row.errorsNoOutput, 0);
     expect(errorsAfterMaxTok).toBe(errorsBefore);
 
@@ -511,7 +500,7 @@ describe('chat/openai-responses pipeline', () => {
       body: JSON.stringify({ model: 'gpt-5-shaped', stream: false, input: 'in-band error' }),
     });
     expect(inBandErrRes.status).toBe(200);
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
     const errorsAfterInBand = (await repo.performance.listAll()).reduce((sum, row) => sum + row.errorsWithOutput + row.errorsNoOutput, 0);
     expect(errorsAfterInBand).toBeGreaterThan(errorsAfterMaxTok);
 
@@ -525,6 +514,8 @@ describe('chat/openai-responses pipeline', () => {
     expect(panicRes.status).toBe(200);
     const panicText = await panicRes.text();
     expect(panicText).toContain('responses mid-stream panic');
+    const panicErrors = await bg.takeErrors();
+    expect(panicErrors.every(error => error instanceof Error && error.message.includes('responses mid-stream panic'))).toBe(true);
 
     // 6. Cheap byte bound overflow returns 502 error JSON without RangeError.
     mode = 'huge';
@@ -536,7 +527,7 @@ describe('chat/openai-responses pipeline', () => {
     expect(hugeRes.status).toBe(502);
     expect((await hugeRes.json() as { error: { message: string } }).error.message).toContain('maximum buffer size');
 
-    await drainBackground(background);
+    await bg.drainAndExpectNoErrors();
     const usageRows = await repo.usage.listAll();
     expect(usageRows).toHaveLength(1);
     expect(tokenCountsFromUsage(usageRows[0]!).input).toBe(140);
@@ -645,7 +636,7 @@ describe('chat/openai-responses pipeline', () => {
     });
     const wsEntry = createOpenAIResponsesWebSocketEntry({ body });
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const sentFrames: Array<Record<string, unknown>> = [];
     const frameWaiters: Array<() => void> = [];
     const socket: OpenAIResponsesWebSocketSocket = {
@@ -682,10 +673,7 @@ describe('chat/openai-responses pipeline', () => {
         runtimeLocation: 'TEST',
         reauthenticate: async () => true,
         createResponseId: () => `resp_ws_${++responseCounter}`,
-        waitUntil: work => {
-          work.catch(() => undefined);
-          background.push(work);
-        },
+        waitUntil: bg.waitUntil,
       });
       return c.text('upgraded');
     });
@@ -760,7 +748,7 @@ describe('chat/openai-responses pipeline', () => {
     interruptTurnHold?.();
 
     wsHandlers.onClose({}, socket);
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
   });
 
   it('runs hosted web-search ReAct rounds (isolated sub-requests, parallel panic cleanup) and hosted image generation/edits (GIF -> WebP transcode, SSE terminal Err code/type, round-2 panic & abort)', async () => {
@@ -1113,7 +1101,7 @@ describe('chat/openai-responses pipeline', () => {
     });
     const entry = asEntry(createOpenAIResponsesHttpPipeline({ body }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -1127,10 +1115,7 @@ describe('chat/openai-responses pipeline', () => {
       repo,
       imageProcessor: mockImageProcessor,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     // 1. Hosted web search ReAct round 1 -> 2 parallel queries -> round 2 final answer + combined usage.
@@ -1156,6 +1141,7 @@ describe('chat/openai-responses pipeline', () => {
     expect(wsJson.output.some(item => item.type === 'web_search_call' && item.status === 'completed')).toBe(true);
     expect(wsJson.usage?.input_tokens).toBe(40);
     expect(wsJson.usage?.output_tokens).toBe(22);
+    await bg.drainAndExpectNoErrors();
 
     // 2. Parallel multi-query panic: sibling aborted and discarded before producer exit, error surfaces cleanly.
     scenario = 'web-search-parallel-panic';
@@ -1176,6 +1162,8 @@ describe('chat/openai-responses pipeline', () => {
     const parallelPanicText = await parallelPanicRes.text();
     expect(parallelPanicText).toContain('parallel web search query panic');
     expect(siblingAbortedOnPanic).toBe(true);
+    const parallelErrors = await bg.takeErrors();
+    expect(parallelErrors.every(error => error instanceof Error && error.message.includes('parallel web search query panic'))).toBe(true);
 
     // 3. Round 2 stage panic propagates cleanly via onPanic SSE error frame without leaked calls.
     scenario = 'web-search-round2-panic';
@@ -1195,6 +1183,8 @@ describe('chat/openai-responses pipeline', () => {
     const r2PanicText = await r2PanicRes.text();
     expect(r2PanicText).toContain('round 2 downstream panic');
     expect(dialCount).toBe(2);
+    const round2Errors = await bg.takeErrors();
+    expect(round2Errors.every(error => error instanceof Error && error.message.includes('round 2 downstream panic'))).toBe(true);
 
     // 4. External abort during tool execution prevents Round 2 from dialing.
     scenario = 'web-search-abort-before-round2';
@@ -1296,7 +1286,7 @@ describe('chat/openai-responses pipeline', () => {
       expect(firstEditImage.file.bytes).toBeInstanceOf(Uint8Array);
     }
 
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
   });
 
   it('threads liveInput into multi-round alphaSearch and returns 499 on abort-first scalar & collection errors', async () => {
@@ -1498,7 +1488,7 @@ describe('chat/openai-responses pipeline', () => {
     });
     const entry = asEntry(createOpenAIResponsesHttpPipeline({ body }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -1511,10 +1501,7 @@ describe('chat/openai-responses pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     // 1. Multi-round alphaSearch receives updated liveInput containing Round 1 outputs on Round 2.
@@ -1560,6 +1547,6 @@ describe('chat/openai-responses pipeline', () => {
     expect(streamAbortRes.status).toBe(499);
     expect(await streamAbortRes.text()).toBe('');
 
-    await drainBackground(background);
+    await bg.drainAndExpectNoErrors();
   });
 });

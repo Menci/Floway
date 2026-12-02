@@ -1,4 +1,5 @@
 import type { UpstreamModel, UpstreamSnapshot } from './model.ts';
+import { abortReasonMessage } from './oauth-flight.ts';
 import {
   defaultParseResponseConfig,
   parseResponse,
@@ -22,11 +23,6 @@ import { filterHeaders, sendHttpRequest } from '@floway-dev/http';
 import type { HttpHeaders, HttpResponseFact, HttpTransportResult } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';
 import type { ProducerScope, Result } from '@floway-dev/pipeline';
-
-const abortReasonMessage = (reason: unknown): string => {
-  if (reason instanceof Error) return reason.message || reason.name;
-  return String(reason);
-};
 
 export const httpTerminal = upstreamBaseFacts.defineStage({
   name: 'http-terminal',
@@ -133,24 +129,33 @@ export const createParseResponseStage = <Op extends UpstreamOperation>(
   },
 });
 
-export interface PreparedUpstreamRequest {
+export interface PreparedUpstreamRequest<Op extends UpstreamOperation = UpstreamOperation> {
   readonly url: string;
   readonly method?: string;
   readonly headers: HttpHeaders;
   readonly body: Uint8Array | null;
   readonly usageModelKey?: string;
+  readonly parse?: ParseResponseConfig<Op>;
 }
 
 export type PrepareUpstreamRequest<Op extends UpstreamOperation> = (
   facts: UpstreamRequestEntry<Op>,
   scope: ProducerScope<UpstreamServices>,
-) => Result<PreparedUpstreamRequest, ProtocolError> | Promise<Result<PreparedUpstreamRequest, ProtocolError>>;
+) => Result<PreparedUpstreamRequest<Op>, ProtocolError> | Promise<Result<PreparedUpstreamRequest<Op>, ProtocolError>>;
 
-export interface UpstreamDialStageOptions<Op extends UpstreamOperation> {
-  readonly name?: string;
-  readonly prepare: PrepareUpstreamRequest<Op>;
-  readonly parse: ParseResponseConfig<Op>;
-}
+export type UpstreamDialStageOptions<Op extends UpstreamOperation> =
+  | {
+    readonly name?: string;
+    readonly op: Op;
+    readonly prepare: PrepareUpstreamRequest<Op>;
+    readonly parse?: ParseResponseConfig<Op>;
+  }
+  | {
+    readonly name?: string;
+    readonly op?: undefined;
+    readonly prepare: PrepareUpstreamRequest<Op>;
+    readonly parse: ParseResponseConfig<Op>;
+  };
 
 export const createUpstreamDialStage = <Op extends UpstreamOperation>(
   options: UpstreamDialStageOptions<Op>,
@@ -206,7 +211,10 @@ export const createUpstreamDialStage = <Op extends UpstreamOperation>(
       'http.body': prepared.value.body,
     });
     const { 'http.result': httpResult, ...rest } = back;
-    const parsed = await parseResponse<Op>(httpResult, scope, options.parse);
+    const parseConfig = prepared.value.parse
+      ?? options.parse
+      ?? defaultParseResponseConfig(options.op!, facts.payload);
+    const parsed = await parseResponse<Op>(httpResult, scope, parseConfig);
     const usageModelKey = parsed.outcome.kind !== 'error'
       && prepared.value.usageModelKey !== undefined
       && prepared.value.usageModelKey !== facts.model.upstreamModelId
@@ -236,8 +244,9 @@ export const composeUpstreamPipeline = <Op extends UpstreamOperation>(
   const space = upstreamOperationFacts<Op>();
   const dial = createUpstreamDialStage<Op>({
     name: `${options.name}:dial`,
+    op: options.op,
     prepare: options.prepare,
-    parse: options.parse ?? defaultParseResponseConfig(options.op),
+    ...(options.parse === undefined ? {} : { parse: options.parse }),
   });
   const stages = options.allowlist === undefined
     ? [dial]

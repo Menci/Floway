@@ -183,7 +183,3 @@ export const createDataPlanePipelines = (
     openAIResponsesWebSocketEntry,
   };
 };
-
-export const createDataPlaneHttpEntry = (
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
-): HttpPipelineEntry => createDataPlanePipelines(plugins).httpEntry;

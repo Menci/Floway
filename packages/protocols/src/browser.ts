@@ -166,7 +166,6 @@ export {
   collectGeminiGenerateContentProtocolEventsToResult,
 } from './gemini-generate-content/to-result.ts';
 
-export { billableUsageFromGeminiGenerateContentEvent, billableUsageFromGeminiGenerateContentUsage } from './gemini-generate-content/usage.ts';
 export { geminiGenerateContentProtocolFrameToSSEFrame } from './gemini-generate-content/to-sse.ts';
 
 export { isOpenAIAudioTranscriptionDoneEvent } from './openai-audio/index.ts';

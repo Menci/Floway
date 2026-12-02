@@ -19,8 +19,6 @@ export type ExternalImageFetcher = (url: string, signal?: AbortSignal) => Promis
 
 export interface CreateExternalImageFetcherOptions {
   readonly fetchResource?: ExternalResourceFetcher;
-  readonly timeoutMs?: number;
-  readonly maxBytes?: number;
 }
 
 const parseExternalUrl = (value: string, base?: URL): URL | null => {
@@ -151,8 +149,6 @@ interface InFlightExternalImage {
 export const createExternalImageFetcher = (
   options?: CreateExternalImageFetcherOptions,
 ): ExternalImageFetcher => {
-  const timeoutMs = options?.timeoutMs ?? FETCH_TIMEOUT_MS;
-  const maxBytes = options?.maxBytes ?? MAX_IMAGE_BYTES;
   const flights = new Map<string, InFlightExternalImage>();
 
   return (value, callerSignal) => {
@@ -171,7 +167,7 @@ export const createExternalImageFetcher = (
         controller,
         waiters: 0,
         settled: false,
-        promise: fetchExternalImage(url, controller.signal, fetchResource, timeoutMs, maxBytes).then(result => {
+        promise: fetchExternalImage(url, controller.signal, fetchResource, FETCH_TIMEOUT_MS, MAX_IMAGE_BYTES).then(result => {
           created.settled = true;
           if (controller.signal.aborted && flights.get(href) === created) {
             flights.delete(href);

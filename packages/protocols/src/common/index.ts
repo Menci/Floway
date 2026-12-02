@@ -31,7 +31,6 @@ export {
   isRawNumber,
   jsonInteger,
   nonNegativeJsonInteger,
-  parseJsonNumber,
   parseJSONWithRawNumbers,
   type JsonNumber,
   type JsonObject,

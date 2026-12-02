@@ -255,4 +255,4 @@ export { ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE, collectAnthropicMessagesPr
 export { generateAnthropicId } from './id.ts';
 export { createAnthropicMessagesEventAccumulator, reassembleAnthropicMessagesEvents, type AnthropicMessagesEventAccumulator } from './reassemble.ts';
 export { anthropicMessagesProtocolFrameToSSEFrame } from './to-sse.ts';
-export { PROMPT_TOO_LONG_MESSAGE, buildPromptTooLongBody } from './context-window-error.ts';
+export { PROMPT_TOO_LONG_MESSAGE } from './context-window-error.ts';

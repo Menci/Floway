@@ -79,12 +79,10 @@ test('/v1/completions streaming forwards usage chunk when the client opted in', 
   );
 });
 
-// Dual-path coverage: usage + performance + dump telemetry must land
-// equivalently on both the non-streaming JSON and the streaming SSE
-// branches. The handler does not force `stream: true` upstream the way
-// openai-chat-completions does (no interceptor framework to feed), so the two
-// paths really do exercise different scaffold branches and the assertions
-// here keep them honest.
+// Dual-path coverage: usage, performance, and dump telemetry must land
+// equivalently on both the non-streaming JSON and streaming SSE branches.
+// `/v1/completions` forwards the caller's streaming mode directly, so the two
+// paths exercise distinct scaffold branches and these assertions verify both.
 test.each(['read error', 'premature EOF', 'native error'] as const)('/v1/completions sends a data-only failure after partial output on %s', async mode => {
   const { apiKey, repo } = await setupAppTest();
   await registerOpenAICompletionsUpstream(repo);

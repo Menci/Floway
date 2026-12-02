@@ -7,6 +7,7 @@ import {
   type GatewayAuth,
   type UsageEntry,
 } from '../../common/facts.ts';
+import { normalizeOpenAIChatCompletionsUsageEvent } from '../../common/lib/usage.ts';
 import type { GatewayServices } from '../../common/services.ts';
 import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
 import {
@@ -14,12 +15,9 @@ import {
   providerTargetsForOperation,
 } from '../../common/stages/provider-dispatch.ts';
 import { recordUsageStage } from '../../common/stages/record-usage.ts';
-import { createOpenAIChatCompletionsCompletenessValidator } from '../common/lib/stream-completeness.ts';
-import { normalizeOpenAIChatCompletionsUsageStage } from '../common/stages/normalize-usage.ts';
-import { createStreamCompletenessStage } from '../common/stages/stream-completeness.ts';
+import { createNormalizeOpenAIUsageStage } from '../common/stages/normalize-usage.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
-import { finiteJsonNumberValue } from '@floway-dev/protocols/common';
 import type {
   UpstreamKind,
   UpstreamOutcome,
@@ -48,11 +46,6 @@ export type OpenAIChatCompletionsEgressPipeline = Pipeline<
   keyof OpenAIChatCompletionsEgressExit
 >;
 
-const expectedChoicesFromPayload = (payload: UpstreamPayload<'openaiChatCompletions'>): number => {
-  const parsed = finiteJsonNumberValue(payload.n);
-  return parsed !== undefined && Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
-};
-
 export const createOpenAIChatCompletionsEgressPipeline = (
   plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
 ): OpenAIChatCompletionsEgressPipeline =>
@@ -75,13 +68,10 @@ export const createOpenAIChatCompletionsEgressPipeline = (
         isFirstOutputToken: isOpenAIChatCompletionsOutputEvent,
       }),
       computeOpenAIChatCompletionsUsageStage,
-      createStreamCompletenessStage<'openaiChatCompletions'>({
-        name: 'stream-completeness:openai-chat-completions',
-        createValidator: payload => createOpenAIChatCompletionsCompletenessValidator(
-          expectedChoicesFromPayload(payload),
-        ),
+      createNormalizeOpenAIUsageStage<'openaiChatCompletions'>({
+        name: 'normalize-usage:openai-chat-completions',
+        normalizeStreamItem: normalizeOpenAIChatCompletionsUsageEvent,
       }),
-      normalizeOpenAIChatCompletionsUsageStage,
       shapeOpenAIChatCompletionsStage,
     ],
     ending: createProviderDispatchStage<'openaiChatCompletions'>({

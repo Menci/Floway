@@ -7,16 +7,6 @@ import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
 import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
 import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
 
-export const builtinUpstreamPlugins: readonly UpstreamPlugin[] = [
-  copilotUpstreamPlugin,
-  customUpstreamPlugin,
-  azureUpstreamPlugin,
-  chatgptUpstreamPlugin,
-  claudeCodeUpstreamPlugin,
-  kimiCodeUpstreamPlugin,
-  ollamaUpstreamPlugin,
-];
-
 export const upstreamPluginsByKind: Readonly<Record<UpstreamKind, UpstreamPlugin>> = {
   copilot: copilotUpstreamPlugin,
   custom: customUpstreamPlugin,
@@ -26,9 +16,6 @@ export const upstreamPluginsByKind: Readonly<Record<UpstreamKind, UpstreamPlugin
   'kimi-code': kimiCodeUpstreamPlugin,
   ollama: ollamaUpstreamPlugin,
 };
-
-export const pluginForKind = (kind: UpstreamKind): UpstreamPlugin =>
-  upstreamPluginsByKind[kind];
 
 export const flagDefaultsForKind = (kind: UpstreamKind): FlagDefaults =>
   upstreamPluginsByKind[kind].defaultFlags;

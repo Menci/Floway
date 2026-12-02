@@ -342,6 +342,77 @@ it('rejects undeclared optional target entry keys and consumed keys not re-provi
     targets: { peer: targetNeedsOpt },
   });
   expect(() => asEntry(reProvidesOnEdge)).not.toThrow();
+
+  // 5. Missing or consumed REQUIRED target entry key is also rejected across into boundaries.
+  const targetNeedsReq = space.compose('target-req', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: space.defineStage({
+      name: 'target-req-end',
+      request: { needs: { req: required<string>() } },
+      return: { provides: { ok: required<boolean>() } },
+      execute: async () => ({ ok: true }),
+    }),
+  });
+
+  const missingReqCaller = space.compose('missing-req-caller', {
+    entry: {},
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: space.defineStage({
+      name: 'missing-req-end',
+      into: { peer: { response: { needs: { ok: required<boolean>() } } } },
+      execute: async (facts, scope) => await scope.into.peer(facts as never),
+    }),
+    targets: { peer: targetNeedsReq as never },
+  });
+  expect(() => asEntry(missingReqCaller)).toThrow('does not guarantee "req"');
+
+  const consumesReqStage = space.defineStage({
+    name: 'consume-req',
+    through: {
+      request: { needs: { req: required<string>() }, consumes: ['req'] },
+    },
+    execute: async (facts, scope) => {
+      const { req: _, ...rest } = facts;
+      return await scope.next(rest);
+    },
+  });
+  const consumedReqInStage = space.compose('consumed-req-in-stage', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [consumesReqStage],
+    ending: space.defineStage({
+      name: 'end-after-req-consume',
+      into: { peer: { response: { needs: { ok: required<boolean>() } } } },
+      execute: async (facts, scope) => await scope.into.peer(facts as never),
+    }),
+    targets: { peer: targetNeedsReq as never },
+  });
+  expect(() => asEntry(consumedReqInStage)).toThrow('does not guarantee "req"');
+
+  const consumedReqOnEdge = space.compose('consumed-req-on-edge', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: space.defineStage({
+      name: 'edge-consume-req',
+      request: { needs: { req: required<string>() } },
+      into: {
+        peer: {
+          request: { consumes: ['req'] },
+          response: { needs: { ok: required<boolean>() } },
+        },
+      },
+      execute: async (facts, scope) => {
+        const { req: _, ...rest } = facts;
+        return await scope.into.peer(rest as never);
+      },
+    }),
+    targets: { peer: targetNeedsReq as never },
+  });
+  expect(() => asEntry(consumedReqOnEdge)).toThrow('does not guarantee "req"');
 });
 
 it('resolves mutual thunk pipelines across operation target spaces and rejects non-terminating cycles', async () => {
@@ -560,4 +631,35 @@ it('accepts empty and populated homogeneous runtime plugin target maps and rejec
   });
   expect(() => mountEgress({ broken: brokenPlugin as unknown as UpstreamPlugin }))
     .toThrow('does not provide or declare optional target key "alpha.secret"');
+
+  // Mounted plugin missing a required response need is rejected synchronously at asEntry.
+  const missingExitPlugin = upstreamBase.compose('plugin.missing-exit', {
+    entry: { payload: required<string>() },
+    exit: {},
+    stages: [],
+    ending: upstreamBase.defineStage({
+      name: 'missing-exit.end',
+      request: { needs: { payload: required<string>() } },
+      return: {},
+      execute: async () => ({}),
+    }),
+  });
+  expect(() => mountEgress({ missingExit: missingExitPlugin as unknown as UpstreamPlugin }))
+    .toThrow('does not guarantee "outcome"');
+
+  // Mounted plugin returning an undeclared extra exit key is rejected synchronously at asEntry.
+  const extraExitSpace = upstreamBase.extend<object, { 'plugin.extra': string }>();
+  const extraExitPlugin = extraExitSpace.compose('plugin.extra-exit', {
+    entry: { payload: required<string>() },
+    exit: { outcome: required<string>(), 'plugin.extra': required<string>() },
+    stages: [],
+    ending: extraExitSpace.defineStage({
+      name: 'extra-exit.end',
+      request: { needs: { payload: required<string>() } },
+      return: { provides: { outcome: required<string>(), 'plugin.extra': required<string>() } },
+      execute: async ({ payload }) => ({ outcome: payload, 'plugin.extra': 'leaked' }),
+    }),
+  });
+  expect(() => mountEgress({ alpha: alphaPlugin, beta: betaPlugin, extraExit: extraExitPlugin as unknown as UpstreamPlugin }))
+    .toThrow('gateway.egress exit disagrees with the stages on "plugin.extra"');
 });

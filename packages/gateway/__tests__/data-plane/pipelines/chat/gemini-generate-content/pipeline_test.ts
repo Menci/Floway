@@ -25,6 +25,7 @@ import type { ApiKey, User } from '../../../../../src/repo/types.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../../repo/memory.ts';
+import { createStrictWaitUntil } from '../../strict-wait-until.ts';
 import type { HttpHeaders, HttpResponseFact, HttpStreamError } from '@floway-dev/http';
 import {
   asEntry,
@@ -306,13 +307,9 @@ const setupGeminiApp = async (options: {
   });
   const entry = asEntry(httpPipeline);
 
-  const background: Promise<unknown>[] = [];
-  const flush = async () => {
-    while (background.length > 0) {
-      const batch = background.splice(0);
-      await Promise.allSettled(batch);
-    }
-  };
+  const bg = createStrictWaitUntil();
+  const flush = (): Promise<void> => bg.drainAndExpectNoErrors();
+  const takeBackgroundErrors = (): Promise<unknown[]> => bg.takeErrors();
 
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -327,14 +324,11 @@ const setupGeminiApp = async (options: {
       plugins: options.plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
   }
 
-  return { app, repo, dumpStubs, flush };
+  return { app, repo, dumpStubs, flush, takeBackgroundErrors };
 };
 
 describe('chat/gemini-generate-content pipeline', () => {
@@ -578,7 +572,7 @@ describe('chat/gemini-generate-content pipeline', () => {
       }),
     };
 
-    const { app, repo, flush } = await setupGeminiApp({
+    const { app, repo, flush, takeBackgroundErrors } = await setupGeminiApp({
       plugins,
       models: [
         { upstreamId: 'up-chat', modelId: 'chat-only', endpoints: { openaiChatCompletions: {} } },
@@ -631,6 +625,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     expect((await overRes.json() as { error: { message: string } }).error.message).toContain('exceeded 1024 bytes');
 
     // 4. Mid-stream panic -> bare JSON Gemini error frame on SSE.
+    await flush();
     geminiMode = 'panic';
     const panicRes = await app.request('/v1beta/models/gem-1:streamGenerateContent?alt=sse', {
       method: 'POST',
@@ -641,6 +636,8 @@ describe('chat/gemini-generate-content pipeline', () => {
     const panicText = await panicRes.text();
     expect(panicText).toContain('gemini mid-stream boom');
     expect(panicText).toContain('"status":"INTERNAL"');
+    const panicErrors = await takeBackgroundErrors();
+    expect(panicErrors.every(error => error instanceof Error && error.message.includes('gemini mid-stream boom'))).toBe(true);
 
     // 5. Mid-stream abort after usageMetadata (with inconsistent cached count) -> retains usage without RangeError.
     geminiMode = 'abort-usage';

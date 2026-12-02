@@ -6,8 +6,6 @@ import {
   createOpenAICompletionsEncodeStage,
   type OpenAICompletionsEncodeStageOptions,
 } from './stages/encode.ts';
-import { enterOpenAICompletionsEgressStage } from './stages/enter-egress.ts';
-import { filterOpenAICompletionsCandidatesStage } from './stages/filter-candidates.ts';
 import { parseOpenAICompletionsStage } from './stages/parse.ts';
 import type {
   HttpPipelineEntryInput,
@@ -19,6 +17,7 @@ import type {
   UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
 import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import {
@@ -66,8 +65,10 @@ export const createOpenAICompletionsHttpPipeline = (
       stages: [
         parseOpenAICompletionsStage,
         createOpenAICompletionsEncodeStage(options.encode),
-        createResolveCandidatesStage({ kind: 'chat' }),
-        filterOpenAICompletionsCandidatesStage,
+        createResolveCandidatesStage({
+          kind: 'chat',
+          filter: candidate => candidate.model.endpoints.openaiCompletions !== undefined,
+        }),
         createFailoverStage<'openaiCompletions'>({
           name: 'failover:openai-completions',
           onEmptyCandidates: ({ requestedModel, sawModel }) => (
@@ -77,7 +78,7 @@ export const createOpenAICompletionsHttpPipeline = (
           ),
         }),
       ],
-      ending: enterOpenAICompletionsEgressStage,
+      ending: createEnterEgressStage<'openaiCompletions'>('enter-egress:openai-completions'),
       targets: {
         egress,
       },

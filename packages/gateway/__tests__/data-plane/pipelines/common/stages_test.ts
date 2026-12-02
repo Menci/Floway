@@ -9,6 +9,7 @@ import {
   type UsageEntry,
 } from '../../../../src/data-plane/pipelines/common/facts.ts';
 import { allowsBody } from '../../../../src/data-plane/pipelines/common/lib/allows-body.ts';
+import { parseJsonBytes } from '../../../../src/data-plane/pipelines/common/lib/body-reader.ts';
 import { panicResponse, renderProtocolError } from '../../../../src/data-plane/pipelines/common/lib/errors.ts';
 import { createExternalImageFetcher } from '../../../../src/data-plane/pipelines/common/lib/external-image-fetcher.ts';
 import { mergeForwardedHttpHeaders } from '../../../../src/data-plane/pipelines/common/lib/headers.ts';
@@ -997,6 +998,52 @@ describe('lib/sse.ts, lib/usage.ts, lib/errors.ts, createSubRequestServices, ext
     );
     expect(geminiArrayRendered.status).toBe(429);
     expect(new TextDecoder().decode(geminiArrayRendered.body)).toBe(geminiArrayBody);
+
+    // Parsed JSON array error bodies (FastAPI/Pydantic and Gemini arrays) are preserved verbatim as JSON.
+    const pydanticArray = [{ loc: ['body', 'model'], msg: 'field required' }];
+    const pydanticRendered = renderProtocolError(
+      { source: 'upstream', status: 422, body: pydanticArray },
+      null,
+      'openai',
+    );
+    expect(pydanticRendered.status).toBe(422);
+    expect(JSON.parse(new TextDecoder().decode(pydanticRendered.body))).toEqual(pydanticArray);
+
+    const geminiSingleParsed = [{ error: { code: 429, message: 'quota exhausted', status: 'RESOURCE_EXHAUSTED' } }];
+    const geminiSingleParsedRendered = renderProtocolError(
+      { source: 'upstream', status: 500, body: geminiSingleParsed },
+      null,
+      'gemini',
+    );
+    expect(geminiSingleParsedRendered.status).toBe(429);
+    expect(JSON.parse(new TextDecoder().decode(geminiSingleParsedRendered.body))).toEqual(geminiSingleParsed);
+
+    const geminiMultiArray = [
+      { error: { code: 400, message: 'first error', status: 'INVALID_ARGUMENT' } },
+      { error: { code: 400, message: 'second error', status: 'INVALID_ARGUMENT' } },
+    ];
+    const geminiMultiRendered = renderProtocolError(
+      { source: 'upstream', status: 400, body: geminiMultiArray },
+      null,
+      'gemini',
+    );
+    expect(geminiMultiRendered.status).toBe(400);
+    expect(JSON.parse(new TextDecoder().decode(geminiMultiRendered.body))).toEqual(geminiMultiArray);
+
+    // Raw-number JSON error code parsed with preserveRawNumbers is still recognized for Gemini status extraction.
+    const rawNumberGeminiError = parseJsonBytes(
+      new TextEncoder().encode('{"error":{"code":429.0,"message":"quota","status":"RESOURCE_EXHAUSTED"}}'),
+      { preserveRawNumbers: true },
+    );
+    expect(rawNumberGeminiError.ok).toBe(true);
+    if (rawNumberGeminiError.ok) {
+      const renderedRawCode = renderProtocolError(
+        { source: 'upstream', status: 500, body: rawNumberGeminiError.value as Record<string, unknown> },
+        null,
+        'gemini',
+      );
+      expect(renderedRawCode.status).toBe(429);
+    }
 
     // mergeForwardedHttpHeaders preserves repeated upstream header multiplicity while replacing overridden base headers and dropping blocked headers.
     const merged = mergeForwardedHttpHeaders(

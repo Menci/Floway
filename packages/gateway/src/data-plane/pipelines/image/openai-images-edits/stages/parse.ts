@@ -1,5 +1,6 @@
 import { gatewayOperationFacts } from '../../../common/facts.ts';
-import { encodeUtf8, parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { parseJsonBytes, toBodyBuffer } from '../../../common/lib/body-reader.ts';
+import { invalidRequestResponse } from '../../../common/lib/errors.ts';
 import { getHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import {
@@ -15,18 +16,6 @@ import type {
   OpenAIImagesEditsPayload,
 } from '@floway-dev/protocols/openai-images';
 import { isBase64ImageDataUrl } from '@floway-dev/upstream';
-
-const toBodyBuffer = (bytes: Uint8Array): Uint8Array<ArrayBuffer> =>
-  bytes.buffer instanceof ArrayBuffer
-    ? (bytes as Uint8Array<ArrayBuffer>)
-    : new Uint8Array(bytes);
-
-const invalidRequestResponse = (message: string): HttpResponseFact => ({
-  status: 400,
-  headers: [['content-type', 'application/json']],
-  body: encodeUtf8(JSON.stringify({ error: { message, type: 'api_error' } })),
-  startedAt: performance.now(),
-});
 
 const parseImageEditSource = (value: unknown, path: string): OpenAIImagesEditsInput | string => {
   if (!isJsonObject(value)) {
@@ -124,7 +113,7 @@ export const openaiImagesEditsParseStage = gatewayOperationFacts<'openaiImagesEd
     } = facts;
 
     if (isJsonMediaType(contentType)) {
-      const parsed = parseJsonBytes(bytes, { preserveRawNumbers: true });
+      const parsed = parseJsonBytes(bytes);
       if (!parsed.ok) {
         return invalid('OpenAI Images Edits request body must be valid JSON.');
       }

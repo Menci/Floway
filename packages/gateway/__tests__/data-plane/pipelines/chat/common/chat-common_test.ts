@@ -21,7 +21,6 @@ import {
 import {
   createAnthropicMessagesCompletenessValidator,
   createGeminiGenerateContentCompletenessValidator,
-  createOpenAIChatCompletionsCompletenessValidator,
   createOpenAIResponsesCompletenessValidator,
 } from '../../../../../src/data-plane/pipelines/chat/common/lib/stream-completeness.ts';
 import { createStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stages/stream-completeness.ts';
@@ -412,50 +411,39 @@ describe('role-compatibility (#799 rewrite-all-system-to-user)', () => {
 });
 
 describe('stream-completeness stage & validators', () => {
-  it('emits terminal ProtocolDecodeError when stream truncates before terminal completion, and passes complete streams including trailing usage chunks', async () => {
+  it('emits terminal ProtocolDecodeError when stream truncates before terminal completion, and passes complete streams', async () => {
     const repo = new InMemoryRepo();
-    const space = gatewayOperationFacts<'openaiChatCompletions'>();
+    const space = gatewayOperationFacts<'anthropicMessages'>();
 
     let complete = false;
     const entry = asEntry(space.compose('completeness-test', {
-      entry: { payload: required<UpstreamPayload<'openaiChatCompletions'>>() },
-      exit: { outcome: required<UpstreamOutcome<'openaiChatCompletions'>>() },
+      entry: { payload: required<UpstreamPayload<'anthropicMessages'>>() },
+      exit: { outcome: required<UpstreamOutcome<'anthropicMessages'>>() },
       stages: [
-        createStreamCompletenessStage<'openaiChatCompletions'>({
-          createValidator: payload => createOpenAIChatCompletionsCompletenessValidator(
-            typeof payload.n === 'number' ? payload.n : 1,
-          ),
+        createStreamCompletenessStage<'anthropicMessages'>({
+          createValidator: () => createAnthropicMessagesCompletenessValidator(),
         }),
       ],
       ending: space.defineStage({
         name: 'emit',
-        request: { needs: { payload: required<UpstreamPayload<'openaiChatCompletions'>>() } },
-        return: { provides: { outcome: required<UpstreamOutcome<'openaiChatCompletions'>>() } },
+        request: { needs: { payload: required<UpstreamPayload<'anthropicMessages'>>() } },
+        return: { provides: { outcome: required<UpstreamOutcome<'anthropicMessages'>>() } },
         execute: async (_facts, scope) => ({
           outcome: {
             kind: 'stream',
-            stream: scope.createStream<OpenAIChatCompletionsStreamEvent, ProtocolStreamError<HttpStreamError>>(async function* () {
+            stream: scope.createStream<AnthropicMessagesStreamEventEx, ProtocolStreamError<HttpStreamError>>(async function* () {
               yield {
                 ok: true,
                 value: {
-                  id: 'c1',
-                  object: 'chat.completion.chunk',
-                  created: 1,
-                  model: 'gpt-4o',
-                  choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: complete ? 'stop' : null }],
-                },
+                  type: 'content_block_delta',
+                  index: 0,
+                  delta: { type: 'text_delta', text: 'hi' },
+                } as AnthropicMessagesStreamEventEx,
               };
               if (complete) {
                 yield {
                   ok: true,
-                  value: {
-                    id: 'c1',
-                    object: 'chat.completion.chunk',
-                    created: 1,
-                    model: 'gpt-4o',
-                    choices: [],
-                    usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 },
-                  },
+                  value: { type: 'message_stop' } as AnthropicMessagesStreamEventEx,
                 };
               }
             }),
@@ -467,8 +455,13 @@ describe('stream-completeness stage & validators', () => {
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const services = makeServices(repo);
 
+    const payload: UpstreamPayload<'anthropicMessages'> = {
+      body: { model: 'claude-3-7', max_tokens: 32, messages: [] },
+      anthropicBeta: [],
+    };
+
     complete = false;
-    const callTruncated = host.run(entry, { payload: { model: 'gpt-4o', messages: [] } }, { services });
+    const callTruncated = host.run(entry, { payload }, { services });
     const ansTruncated = await callTruncated;
     if (ansTruncated.outcome.kind === 'stream') {
       const items = [];
@@ -479,7 +472,7 @@ describe('stream-completeness stage & validators', () => {
     host.discard(callTruncated);
 
     complete = true;
-    const callComplete = host.run(entry, { payload: { model: 'gpt-4o', messages: [] } }, { services });
+    const callComplete = host.run(entry, { payload }, { services });
     const ansComplete = await callComplete;
     if (ansComplete.outcome.kind === 'stream') {
       const items = [];

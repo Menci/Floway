@@ -9,7 +9,6 @@ import {
   composeUpstreamPipeline,
   createHeaderFilterStage,
   createUpstreamDialStage,
-  defaultParseResponseConfig,
   encodeJsonBody,
   headersForAnthropicMessagesCall,
   httpTerminal,
@@ -36,8 +35,8 @@ const composeOllamaProbedPipeline = <Op extends UpstreamOperation>(
       ollamaActiveProbesStage,
       createUpstreamDialStage<Op>({
         name: `ollama:${op}:dial`,
+        op,
         prepare,
-        parse: defaultParseResponseConfig(op),
       }),
     ],
     ending: httpTerminal,

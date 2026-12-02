@@ -1,5 +1,5 @@
 import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { renderProtocolError } from '../../../common/lib/errors.ts';
+import { localErrorResponse } from '../../../common/lib/errors.ts';
 import {
   chatOperationFacts,
   type OpenAICompletionsDelivery,
@@ -9,19 +9,6 @@ import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAICompletionsPayload } from '@floway-dev/protocols/openai-completions';
-import type { ProtocolError } from '@floway-dev/upstream';
-
-const localErrorResponse = (error: ProtocolError): { readonly http: HttpResponseFact } => {
-  const rendered = renderProtocolError(error, null, 'openai');
-  return {
-    http: {
-      status: rendered.status,
-      headers: rendered.headers,
-      body: rendered.body,
-      startedAt: performance.now(),
-    },
-  };
-};
 
 export const parseOpenAICompletionsStage = chatOperationFacts<
   'openaiCompletions',
@@ -55,20 +42,20 @@ export const parseOpenAICompletionsStage = chatOperationFacts<
     },
   },
   execute: async (facts, scope) => {
-    const parsed = parseJsonBytes(facts['http.body'] ?? new Uint8Array(0), { preserveRawNumbers: true });
+    const parsed = parseJsonBytes(facts['http.body'] ?? new Uint8Array(0));
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
-      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Completions request body must be valid JSON.'));
+      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Completions request body must be valid JSON.'), 'openai');
     }
     if (!isJsonObject(parsed.value)) {
       scope.services.dump?.error('gateway');
-      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Completions request body must be an object.'));
+      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Completions request body must be an object.'), 'openai');
     }
 
     const body = parsed.value;
     if (typeof body.model !== 'string' || body.model.length === 0) {
       scope.services.dump?.error('gateway');
-      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Completions request body must include a model string.'));
+      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Completions request body must include a model string.'), 'openai');
     }
 
     const stream = body.stream === true;

@@ -371,3 +371,34 @@ test('decodeOpenAIResponsesStream expands fast-path terminals with omitted statu
   const incompleteTerminal = incompleteItems.at(-1);
   expect(incompleteTerminal?.ok && incompleteTerminal.value.type).toBe('response.incomplete');
 });
+
+test('decodeOpenAIResponsesStream normalizes omitted and null response.output on fast-path response.incomplete terminals', async () => {
+  const { output: _omitted, ...incompleteWithoutOutput } = makeResponse('incomplete', {
+    incomplete_details: { reason: 'max_output_tokens' },
+  });
+  const created = {
+    type: 'response.created',
+    response: { ...incompleteWithoutOutput, status: 'in_progress', output: [], incomplete_details: null },
+    sequence_number: 0,
+  };
+
+  for (const terminalResponse of [
+    incompleteWithoutOutput,
+    { ...incompleteWithoutOutput, output: null },
+  ]) {
+    const items = await collect(decode(
+      sseFrame(JSON.stringify(created), 'response.created'),
+      sseFrame(JSON.stringify({ type: 'response.incomplete', response: terminalResponse }), 'response.incomplete'),
+    ));
+    expect(items.every(item => item.ok)).toBe(true);
+    const events = items.map(item => (item.ok ? item.value : null)) as OpenAIResponsesStreamEventEx[];
+    expect(events.map(event => event.type)).toEqual([
+      'response.created',
+      'response.in_progress',
+      'response.incomplete',
+    ]);
+    const terminal = events.at(-1);
+    expect(terminal?.type).toBe('response.incomplete');
+    expect(terminal && 'response' in terminal ? terminal.response.output : undefined).toEqual([]);
+  }
+});

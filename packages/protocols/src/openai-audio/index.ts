@@ -29,4 +29,3 @@ export const isOpenAIAudioTranscriptionDoneEvent = (event: unknown): event is Op
   && typeof event.text === 'string';
 
 export { decodeOpenAIAudioTranscriptionsStream } from './stream.ts';
-export { decodeOpenAIAudioTranscriptionsResult } from './transcriptions-result.ts';

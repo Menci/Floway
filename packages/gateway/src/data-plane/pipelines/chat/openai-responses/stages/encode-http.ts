@@ -379,5 +379,3 @@ export const createEncodeOpenAIResponsesHttpStage = (
     };
   },
 });
-
-export const encodeOpenAIResponsesHttpStage = createEncodeOpenAIResponsesHttpStage();

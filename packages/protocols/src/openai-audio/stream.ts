@@ -22,7 +22,7 @@ export const decodeOpenAIAudioTranscriptionsStream = async function* <TransportE
       return;
     }
     const { data, eventName } = item.value;
-    if (typeof data.type !== 'string' || data.type.length === 0) {
+    if (data.type !== undefined && typeof data.type !== 'string') {
       yield protocolDecodeError('Expected an OpenAI Audio Transcriptions SSE event type', data.type, data, eventName);
       return;
     }

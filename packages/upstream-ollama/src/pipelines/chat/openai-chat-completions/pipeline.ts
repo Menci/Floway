@@ -6,7 +6,6 @@ import { ollamaActiveProbesStage } from '../../common/stages/active-probes.ts';
 import {
   createHeaderFilterStage,
   createUpstreamDialStage,
-  defaultParseResponseConfig,
   encodeJsonBody,
   httpTerminal,
   upstreamEntrySlots,
@@ -25,6 +24,7 @@ export const ollamaOpenAIChatCompletionsPipeline: UpstreamPipeline<'openaiChatCo
       renameOutputCapStage,
       createUpstreamDialStage<'openaiChatCompletions'>({
         name: 'ollama:openaiChatCompletions:dial',
+        op: 'openaiChatCompletions',
         prepare: ({ upstream, model, payload }) => {
           const { config } = assertOllamaUpstreamRecord(upstream);
           return {
@@ -36,7 +36,6 @@ export const ollamaOpenAIChatCompletionsPipeline: UpstreamPipeline<'openaiChatCo
             },
           };
         },
-        parse: defaultParseResponseConfig('openaiChatCompletions'),
       }),
     ],
     ending: httpTerminal,

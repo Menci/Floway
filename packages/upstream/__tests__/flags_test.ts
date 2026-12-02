@@ -19,7 +19,6 @@ test.each([
   expect(result).toEqual(expected);
 });
 
-test('OPTIONAL_FLAG_IDS includes rewrite-all-system-to-user and excludes vendor-kimi', () => {
+test('OPTIONAL_FLAG_IDS includes rewrite-all-system-to-user', () => {
   expect(OPTIONAL_FLAG_IDS).toContain('rewrite-all-system-to-user');
-  expect(OPTIONAL_FLAG_IDS as readonly string[]).not.toContain('vendor-kimi');
 });

@@ -1,9 +1,9 @@
-import { geminiGenerateContentTargetPicker } from './dispatch-body.ts';
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import { gatewayOperationFacts } from '../../../common/facts.ts';
 import { selectAffinityCandidates } from '../../common/lib/affinity.ts';
 import { geminiServeFailureError } from '../../common/lib/protocol-errors.ts';
 import { analyzeGeminiGenerateContentAffinity } from '../lib/affinity.ts';
+import { geminiGenerateContentTargetPicker } from '../lib/shaping.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { UpstreamOutcome, UpstreamPayload } from '@floway-dev/upstream';

@@ -10,6 +10,7 @@ import type { ApiKey, User } from '../../../../../src/repo/types.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../../repo/memory.ts';
+import { createStrictWaitUntil } from '../../strict-wait-until.ts';
 import type { HttpHeaders, HttpResponseFact, HttpStreamError } from '@floway-dev/http';
 import {
   asEntry,
@@ -178,13 +179,9 @@ const setupCompletionsApp = async (options: {
   });
   const entry = asEntry(httpPipeline);
 
-  const background: Promise<unknown>[] = [];
-  const flush = async () => {
-    while (background.length > 0) {
-      const batch = background.splice(0);
-      await Promise.allSettled(batch);
-    }
-  };
+  const bg = createStrictWaitUntil();
+  const flush = (): Promise<void> => bg.drainAndExpectNoErrors();
+  const takeBackgroundErrors = (): Promise<unknown[]> => bg.takeErrors();
 
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', async (c, next) => {
@@ -198,13 +195,10 @@ const setupCompletionsApp = async (options: {
     plugins: options.plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
     repo,
     runtimeLocation: 'TEST',
-    waitUntil: work => {
-      work.catch(() => undefined);
-      background.push(work);
-    },
+    waitUntil: bg.waitUntil,
   }));
 
-  return { app, repo, dumpStubs, flush };
+  return { app, repo, dumpStubs, flush, takeBackgroundErrors };
 };
 
 describe('chat/openai-completions pipeline', () => {
@@ -379,7 +373,7 @@ describe('chat/openai-completions pipeline', () => {
       }),
     };
 
-    const { app, repo, dumpStubs, flush } = await setupCompletionsApp({
+    const { app, repo, dumpStubs, flush, takeBackgroundErrors } = await setupCompletionsApp({
       plugins,
       models: [
         { upstreamId: 'up-cmpl', modelId: 'davinci-002', endpoints: { openaiCompletions: {} } },
@@ -440,6 +434,7 @@ describe('chat/openai-completions pipeline', () => {
     expect(errText).not.toContain('[DONE]');
 
     // 5. Mid-stream panic -> emits OpenAI data-only error frame.
+    await flush();
     mode = 'stream-panic';
     const resPanic = await app.request('/v1/completions', {
       method: 'POST',
@@ -449,6 +444,8 @@ describe('chat/openai-completions pipeline', () => {
     const panicText = await resPanic.text();
     expect(panicText).toContain('completions panic');
     expect(panicText).not.toContain('[DONE]');
+    const panicErrors = await takeBackgroundErrors();
+    expect(panicErrors.every(error => error instanceof Error && error.message.includes('completions panic'))).toBe(true);
 
     // 6. Mid-stream abort after usage -> retains observed usage.
     mode = 'stream-abort';
@@ -521,7 +518,7 @@ describe('chat/openai-completions pipeline', () => {
           }
           if (mode === 'malformed-sse') {
             return emit.stream(async function* () {
-              yield* decodeOpenAICompletionsStream<HttpStreamError>(byteStream('data: {"unexpected":true}\n\n'));
+              yield* decodeOpenAICompletionsStream<HttpStreamError>(byteStream('data: {"choices":"not-an-array","unexpected":true}\n\n'));
             });
           }
           if (mode === 'wire-error-sse') {

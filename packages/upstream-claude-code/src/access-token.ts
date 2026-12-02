@@ -10,8 +10,15 @@ import {
   type ClaudeCodeAccessTokenEntry,
   type ClaudeCodeAccountCredential,
 } from './state.ts';
-import type { WorkerScope } from '@floway-dev/pipeline';
-import type { Fetcher, UpstreamServices, UpstreamsRepoSlim } from '@floway-dev/upstream';
+import {
+  raceFlightWithSignal,
+  startDetachedRefreshFlight,
+  type DetachOAuthFlight,
+  type Fetcher,
+  type InFlightOAuthRefresh,
+  type ResolvedOAuthFlight,
+  type UpstreamsRepoSlim,
+} from '@floway-dev/upstream';
 
 export type { ClaudeCodeAccessTokenEntry };
 
@@ -37,7 +44,7 @@ export interface EnsureClaudeCodeAccessTokenArgs {
   readonly force?: boolean;
   readonly failedAccessToken?: string;
   readonly signal?: AbortSignal;
-  readonly detach?: (worker: (scope: WorkerScope<UpstreamServices>) => Promise<unknown>) => void;
+  readonly detach?: DetachOAuthFlight;
 }
 
 interface ResolveClaudeCodeAccessTokenArgs {
@@ -48,98 +55,27 @@ interface ResolveClaudeCodeAccessTokenArgs {
   readonly force?: boolean;
   readonly failedAccessToken?: string;
   readonly signal?: AbortSignal;
-  readonly detach?: (worker: (scope: WorkerScope<UpstreamServices>) => Promise<unknown>) => void;
+  readonly detach?: DetachOAuthFlight;
 }
 
-export type ResolvedClaudeCodeAccessToken =
-  | { readonly ok: true; readonly value: EnsuredAccessToken }
-  | { readonly ok: false; readonly aborted: true };
-
-interface InFlightRefresh {
-  readonly promise: Promise<EnsuredAccessToken>;
-  activeWaiters: number;
-  reportedToWaitUntil: boolean;
-}
+export type ResolvedClaudeCodeAccessToken = ResolvedOAuthFlight<EnsuredAccessToken>;
 
 // Per-isolate single-flight refresh map keyed solely by upstreamId so concurrent
 // data-plane cold starts, 401 retries, and control-plane forced refreshes share
 // one OAuth refresh-token rotation instead of racing single-use tokens.
-const inFlightRefreshes = new Map<string, InFlightRefresh>();
+const inFlightRefreshes = new Map<string, InFlightOAuthRefresh<EnsuredAccessToken>>();
 
-const raceFlightWithSignal = async (
-  flight: InFlightRefresh,
-  signal: AbortSignal | undefined,
-  detach: EnsureClaudeCodeAccessTokenArgs['detach'],
-): Promise<ResolvedClaudeCodeAccessToken> => {
-  if (signal?.aborted) {
-    return { ok: false, aborted: true };
-  }
-
-  flight.activeWaiters += 1;
-  if (detach !== undefined) {
-    detach(async () => {
-      try {
-        await flight.promise;
-      } catch (error) {
-        if (flight.activeWaiters === 0 && !flight.reportedToWaitUntil) {
-          flight.reportedToWaitUntil = true;
-          throw error;
-        }
-      }
-    });
-  }
-
-  if (signal === undefined) {
-    return { ok: true, value: await flight.promise };
-  }
-
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<ResolvedClaudeCodeAccessToken>(resolve => {
-    onAbort = () => {
-      flight.activeWaiters -= 1;
-      resolve({ ok: false, aborted: true });
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-
-  try {
-    return await Promise.race([
-      flight.promise.then((value): ResolvedClaudeCodeAccessToken => ({ ok: true, value })),
-      aborted,
-    ]);
-  } finally {
-    if (onAbort !== undefined) {
-      signal.removeEventListener('abort', onAbort);
-    }
-  }
-};
-
-const startDetachedRefreshFlight = (
+const startClaudeCodeRefreshFlight = (
   upstreamId: string,
   repo: UpstreamsRepoSlim,
   account: ClaudeCodeAccountCredential & { tokenKind: 'oauth' },
   failedAccessToken: string | undefined,
   resolveFetcher: () => Promise<Fetcher>,
-): InFlightRefresh => {
-  const promise = performOAuthRefreshAndPersist(upstreamId, repo, account, failedAccessToken, resolveFetcher, true);
-  // Prevent premature unhandledRejection when the sole caller aborts before the
-  // detached worker observes settlement; waiters and detach still observe errors.
-  void promise.catch(() => undefined);
-
-  const flight: InFlightRefresh = {
-    promise,
-    activeWaiters: 0,
-    reportedToWaitUntil: false,
-  };
-  inFlightRefreshes.set(upstreamId, flight);
-  const cleanup = () => {
-    if (inFlightRefreshes.get(upstreamId) === flight) {
-      inFlightRefreshes.delete(upstreamId);
-    }
-  };
-  void promise.then(cleanup, cleanup);
-  return flight;
-};
+): InFlightOAuthRefresh<EnsuredAccessToken> => startDetachedRefreshFlight(
+  inFlightRefreshes,
+  upstreamId,
+  () => performOAuthRefreshAndPersist(upstreamId, repo, account, failedAccessToken, resolveFetcher, true),
+);
 
 export const resolveClaudeCodeAccessToken = async (
   args: ResolveClaudeCodeAccessTokenArgs,
@@ -207,7 +143,7 @@ export const resolveClaudeCodeAccessToken = async (
       continue;
     }
 
-    const flight = startDetachedRefreshFlight(
+    const flight = startClaudeCodeRefreshFlight(
       args.upstreamId,
       args.repo,
       account,

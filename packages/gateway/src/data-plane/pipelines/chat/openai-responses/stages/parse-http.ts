@@ -1,4 +1,5 @@
-import { encodeUtf8, parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { badRequestResponse } from '../../../common/lib/errors.ts';
 import {
   chatOperationFacts,
   type OpenAIResponsesHttpDelivery,
@@ -10,23 +11,6 @@ import {
   canonicalizeOpenAIResponsesPayload,
   type CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-
-const badRequestResponse = (
-  message: string,
-  extra?: { readonly param?: string; readonly code?: string | null },
-): HttpResponseFact => ({
-  status: 400,
-  headers: [['content-type', 'application/json']],
-  body: encodeUtf8(JSON.stringify({
-    error: {
-      type: 'invalid_request_error',
-      message,
-      ...(extra?.param !== undefined ? { param: extra.param } : {}),
-      ...(extra?.code !== undefined ? { code: extra.code } : {}),
-    },
-  })),
-  startedAt: performance.now(),
-});
 
 export const parseOpenAIResponsesHttpStage = chatOperationFacts<
   'openaiResponses',
@@ -65,7 +49,7 @@ export const parseOpenAIResponsesHttpStage = chatOperationFacts<
       return { http: badRequestResponse('Request body must be valid JSON.') };
     }
 
-    const parsed = parseJsonBytes(rawBody, { preserveRawNumbers: true });
+    const parsed = parseJsonBytes(rawBody);
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
       return { http: badRequestResponse(`Request body must be valid JSON: ${parsed.message}`) };

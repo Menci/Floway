@@ -580,6 +580,9 @@ it('detach registers synchronously with waitUntil, runs worker in next microtask
   const syncBoom = new Error('sync detach throw');
   const asyncBoom = new Error('async detach reject');
   const timeline: string[] = [];
+  let activeBackground: readonly Promise<unknown>[] = [];
+  let backgroundBeforeDetach = -1;
+  let backgroundAfterDetachSync = -1;
 
   const entry = asEntry(space.compose('detach-side-effect', {
     entry: { mode: required<'ok' | 'sync-throw' | 'async-reject'>() },
@@ -591,6 +594,7 @@ it('detach registers synchronously with waitUntil, runs worker in next microtask
       return: { provides: { ok: required<boolean>() } },
       execute: async ({ mode }, scope) => {
         timeline.push('before-detach');
+        backgroundBeforeDetach = activeBackground.length;
         scope.detach(workerScope => {
           timeline.push('worker-invoked');
           expect(Object.keys(workerScope).sort()).toEqual(['log', 'services']);
@@ -599,6 +603,7 @@ it('detach registers synchronously with waitUntil, runs worker in next microtask
           workerScope.services.store.push('persisted');
           return Promise.resolve();
         });
+        backgroundAfterDetachSync = activeBackground.length;
         timeline.push('after-detach-sync');
         return { ok: true };
       },
@@ -607,11 +612,16 @@ it('detach registers synchronously with waitUntil, runs worker in next microtask
 
   for (const mode of ['ok', 'sync-throw', 'async-reject'] as const) {
     timeline.length = 0;
+    backgroundBeforeDetach = -1;
+    backgroundAfterDetachSync = -1;
     const store: string[] = [];
     const { host, services, background, errors, settle } = hostFor<Svc>({ store });
+    activeBackground = background;
     const call = host.run(entry, { mode }, { services });
     expect(await call).toEqual({ ok: true });
-    // Registered synchronously inside execute before execute returned.
+    // Registered synchronously inside execute right after scope.detach, before execute returned.
+    expect(backgroundBeforeDetach).toBe(0);
+    expect(backgroundAfterDetachSync).toBe(1);
     expect(background).toHaveLength(1);
     expect(timeline.slice(0, 2)).toEqual(['before-detach', 'after-detach-sync']);
     host.abort(call).discard();
@@ -1687,5 +1697,97 @@ it('deep-freezes and catches undeclared handles in test mode while skipping deep
     if (prevVitest === undefined) delete process.env.VITEST;
     else process.env.VITEST = prevVitest;
     vi.resetModules();
+  }
+});
+
+it('enforces runtime checkExit on host.run and scope.run and rejects missing or invalid services on scope.run', async () => {
+  type Rq = { mode: 'missing' | 'extra' | 'valid' };
+  type Rs = { ok: boolean };
+  const space = defineFacts<Rq, Rs>();
+
+  // Return an object missing a required exit key or carrying an undeclared extra key
+  // so checkExit rejects the exit boundary on both host.run and scope.run.
+  const badChildEntry = asEntry(space.compose('bad-exit-child', {
+    entry: { mode: required<'missing' | 'extra' | 'valid'>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: space.defineStage({
+      name: 'leaf',
+      request: { needs: { mode: required<'missing' | 'extra' | 'valid'>() } },
+      return: { provides: { ok: required<boolean>() } },
+      execute: async ({ mode }) => {
+        if (mode === 'missing') return {} as unknown as Rs;
+        if (mode === 'extra') return { ok: true, undeclared: 'leak' } as unknown as Rs;
+        return { ok: true };
+      },
+    }),
+  }));
+
+  // 1. Direct host.run rejects missing required exit key and undeclared extra exit key.
+  {
+    const { host, services, errors, settle } = hostFor({});
+    const missingCall = host.run(badChildEntry, { mode: 'missing' }, { services });
+    await expect(missingCall).rejects.toThrow('is missing "ok"');
+    host.abort(missingCall).discard();
+
+    const extraCall = host.run(badChildEntry, { mode: 'extra' }, { services });
+    await expect(extraCall).rejects.toThrow('returned undeclared "undeclared"');
+    host.abort(extraCall).discard();
+
+    host.close();
+    await settle();
+    expect(errors).toEqual([]);
+  }
+
+  // 2. Nested scope.run rejects missing/extra exit keys and missing/invalid { services }.
+  const parentSpace = defineFacts<{ action: 'missing' | 'extra' | 'no-options' | 'no-services' | 'null-services' }, { ok: boolean }>();
+  const parentEntry = asEntry(parentSpace.compose('parent-check-exit', {
+    entry: { action: required<'missing' | 'extra' | 'no-options' | 'no-services' | 'null-services'>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: parentSpace.defineStage({
+      name: 'invoke-child',
+      request: { needs: { action: required<'missing' | 'extra' | 'no-options' | 'no-services' | 'null-services'>() } },
+      return: { provides: { ok: required<boolean>() } },
+      execute: async ({ action }, scope) => {
+        if (action === 'no-options') {
+          return await scope.run(badChildEntry, { mode: 'valid' }, undefined as never);
+        }
+        if (action === 'no-services') {
+          return await scope.run(badChildEntry, { mode: 'valid' }, {} as never);
+        }
+        if (action === 'null-services') {
+          return await scope.run(badChildEntry, { mode: 'valid' }, { services: null } as never);
+        }
+        const child = scope.run(badChildEntry, { mode: action }, { services: {} });
+        try {
+          return await child;
+        } finally {
+          scope.discard(child);
+        }
+      },
+    }),
+  }));
+
+  {
+    const { host, services, errors, settle } = hostFor({});
+
+    const scopedMissing = host.run(parentEntry, { action: 'missing' }, { services });
+    await expect(scopedMissing).rejects.toThrow('is missing "ok"');
+    host.abort(scopedMissing).discard();
+
+    const scopedExtra = host.run(parentEntry, { action: 'extra' }, { services });
+    await expect(scopedExtra).rejects.toThrow('returned undeclared "undeclared"');
+    host.abort(scopedExtra).discard();
+
+    for (const action of ['no-options', 'no-services', 'null-services'] as const) {
+      const invalidServicesCall = host.run(parentEntry, { action }, { services });
+      await expect(invalidServicesCall).rejects.toThrow('Expected explicit { services } for pipeline run');
+      host.abort(invalidServicesCall).discard();
+    }
+
+    host.close();
+    await settle();
+    expect(errors).toEqual([]);
   }
 });

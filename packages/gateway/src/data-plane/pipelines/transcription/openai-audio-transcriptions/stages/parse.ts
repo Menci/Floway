@@ -1,21 +1,10 @@
 import { gatewayOperationFacts } from '../../../common/facts.ts';
-import { encodeUtf8 } from '../../../common/lib/body-reader.ts';
+import { toBodyBuffer } from '../../../common/lib/body-reader.ts';
+import { invalidRequestResponse } from '../../../common/lib/errors.ts';
 import { getHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import { isMultipartFormDataMediaType, type MultipartFile } from '@floway-dev/protocols/common';
 import type { OpenAIAudioTranscriptionsPayload } from '@floway-dev/protocols/openai-audio';
-
-const toBodyBuffer = (bytes: Uint8Array): Uint8Array<ArrayBuffer> =>
-  bytes.buffer instanceof ArrayBuffer
-    ? (bytes as Uint8Array<ArrayBuffer>)
-    : new Uint8Array(bytes);
-
-const invalidRequestResponse = (message: string): HttpResponseFact => ({
-  status: 400,
-  headers: [['content-type', 'application/json']],
-  body: encodeUtf8(JSON.stringify({ error: { message, type: 'api_error' } })),
-  startedAt: performance.now(),
-});
 
 export const openaiAudioTranscriptionsParseStage = gatewayOperationFacts<'openaiAudioTranscriptions'>().defineStage({
   name: 'openai-audio-transcriptions:parse',

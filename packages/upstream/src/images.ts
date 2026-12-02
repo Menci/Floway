@@ -1,7 +1,7 @@
 import { base64ToBytes, bytesToBase64, parseBase64ImageDataUrl } from './image-helpers.ts';
 import { encodeJsonBody } from './json-request.ts';
 import { encodeMultipartFormData, type EncodedHttpBody, type MultipartFormField } from './multipart.ts';
-import type { JsonObject, MultipartFile } from '@floway-dev/protocols/common';
+import { isFiniteJsonNumber, isRawNumber, type JsonObject, type MultipartFile } from '@floway-dev/protocols/common';
 import type { OpenAIImageEditReference, OpenAIImagesEditsInput, OpenAIImagesEditsPayload } from '@floway-dev/protocols/openai-images';
 
 const uploadedFile = (source: OpenAIImagesEditsInput, index: number): MultipartFile | null => {
@@ -41,7 +41,7 @@ const multipartBody = (payload: OpenAIImagesEditsPayload, model: string): Encode
     source.type === 'upload'
     || (source.type === 'inline' && Object.keys(source.reference).every(key => key === 'image_url')));
   const compatibleParameters = Object.values(payload.parameters).every(value =>
-    typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean');
+    typeof value === 'string' || typeof value === 'boolean' || isFiniteJsonNumber(value));
   if (!compatibleSources || !compatibleParameters) return null;
 
   const images: MultipartFile[] = [];
@@ -55,7 +55,7 @@ const multipartBody = (payload: OpenAIImagesEditsPayload, model: string): Encode
 
   const fields: MultipartFormField[] = [];
   for (const [name, value] of Object.entries(payload.parameters)) {
-    fields.push({ name, value: String(value) });
+    fields.push({ name, value: isRawNumber(value) ? value.rawJSON : String(value) });
   }
   const imageField = images.length === 1 ? 'image' : 'image[]';
   for (const image of images) fields.push({ name: imageField, value: image });

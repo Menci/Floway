@@ -1,4 +1,5 @@
 import { createGeminiGenerateContentCountTokensEgressPipeline } from './egress.ts';
+import { translateGeminiCountTokensToAnthropicStage } from './stages/translate-anthropic.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import type {
   ChatTargetApi,
@@ -10,8 +11,8 @@ import {
   type ChatCountTokensBodyPipeline,
   type ChatCountTokensBodyTargets,
 } from '../common/facts.ts';
-import { dispatchGeminiGenerateContentCountTokensBodyStage } from './stages/dispatch-body.ts';
-import { translateGeminiCountTokensToAnthropicStage } from './stages/translate-anthropic.ts';
+import { createChatCountTokensBodyDispatchStage } from '../common/stages/dispatch-count-tokens-body.ts';
+import { geminiGenerateContentCountTokensTargetPicker } from '../gemini-generate-content/lib/shaping.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';
 import type {
@@ -65,7 +66,13 @@ export const createGeminiGenerateContentCountTokensBodyPipeline = (
       selectedCandidate: optional<SelectedCandidate>(),
     },
     stages: [],
-    ending: dispatchGeminiGenerateContentCountTokensBodyStage,
+    ending: createChatCountTokensBodyDispatchStage({
+      name: 'dispatch:gemini-generate-content-count-tokens-body',
+      sourceOp: 'geminiGenerateContentCountTokens',
+      nativeTarget: 'geminiGenerateContent',
+      translatedTarget: 'anthropicMessages',
+      pickTarget: endpoints => geminiGenerateContentCountTokensTargetPicker.pick(endpoints),
+    }),
     targets: {
       native: egress,
       anthropicMessages: translateToAnthropic,

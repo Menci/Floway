@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { ensureClaudeCodeAccessToken } from '../src/access-token.ts';
 import { buildClaudeCodeCatalog, type ClaudeCodeApiModel } from '../src/models.ts';
 import { authorizeAndRetryStage } from '../src/pipelines/chat/anthropic-messages/stages/authorize-and-retry.ts';
 import { observeQuotaStage } from '../src/pipelines/chat/anthropic-messages/stages/observe-quota.ts';
@@ -703,5 +704,220 @@ describe('claudeCodeUpstreamPlugin — Anthropic Messages pipeline', () => {
     harness.host.discard(call);
     harness.host.close();
     await harness.settle();
+  });
+
+  test('shares one /v1/oauth/token flight between data-plane anthropicMessages and control-plane getModels when data-plane aborts', async () => {
+    currentRecord = makeRecord({ accounts: [{ ...baseAccount, accessToken: null }] });
+
+    let oauthCalls = 0;
+    let markOAuthStarted!: () => void;
+    const oauthStarted = new Promise<void>(resolve => { markOAuthStarted = resolve; });
+    let releaseOAuth!: () => void;
+    const oauthGate = new Promise<void>(resolve => { releaseOAuth = resolve; });
+    let modelsAuthHeader: string | null = null;
+
+    const sharedFetcher: Fetcher = async (url, init) => {
+      if (url.includes('/v1/oauth/token')) {
+        oauthCalls += 1;
+        markOAuthStarted();
+        await oauthGate;
+        return new Response(JSON.stringify({
+          access_token: 'at_cc_rotated',
+          refresh_token: 'rt_cc_v2',
+          expires_in: 3600,
+          scope: 'user:inference',
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.includes('/v1/models')) {
+        modelsAuthHeader = new Headers(init?.headers).get('authorization');
+        return new Response(JSON.stringify({ data: API_MODELS }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return sseResponse();
+    };
+
+    const messagesEntry = asEntry(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
+    const harness = createTestHostScope();
+    const dpCall = harness.host.run(
+      messagesEntry,
+      {
+        'http.headers': [],
+        upstream: makeSnapshot(currentRecord),
+        model: sonnetUpstreamModel,
+        payload: { body: minimalBody, anthropicBeta: [] },
+      },
+      { services: stubUpstreamServices({ repo, fetcher: async () => sharedFetcher }) },
+    );
+
+    await oauthStarted;
+
+    const cpModelsPromise = claudeCodeUpstreamPlugin.getModels(currentRecord, {
+      fetcher: sharedFetcher,
+      repo,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Abort data-plane call while control-plane getModels remains alive to receive the rotated token.
+    harness.host.abort(dpCall, new Error('dp disconnected'));
+    releaseOAuth();
+
+    const [dpOutcome, models] = await Promise.all([dpCall, cpModelsPromise]);
+    expect(oauthCalls).toBe(1);
+    expect(dpOutcome.outcome.kind).toBe('error');
+    expect(modelsAuthHeader).toBe('Bearer at_cc_rotated');
+    expect(models.map(m => m.id)).toEqual(['claude-sonnet-4-5']);
+    expect(currentState().accounts[0]!.tokenKind === 'oauth' && currentState().accounts[0]!.refreshToken).toBe('rt_cc_v2');
+
+    harness.host.discard(dpCall);
+    harness.host.close();
+    await harness.settle();
+    expect(harness.errors).toEqual([]);
+  });
+
+  test('aborting one waiter on shared /v1/oauth/token failure surfaces error to survivor without duplicate waitUntil errors', async () => {
+    currentRecord = makeRecord({ accounts: [{ ...baseAccount, accessToken: null }] });
+
+    let oauthCalls = 0;
+    let markOAuthStarted!: () => void;
+    const oauthStarted = new Promise<void>(resolve => { markOAuthStarted = resolve; });
+    let releaseOAuth!: () => void;
+    const oauthGate = new Promise<void>(resolve => { releaseOAuth = resolve; });
+
+    const sharedFetcher: Fetcher = async url => {
+      if (url.includes('/v1/oauth/token')) {
+        oauthCalls += 1;
+        markOAuthStarted();
+        await oauthGate;
+        return new Response('oauth backend unavailable', { status: 503 });
+      }
+      return sseResponse();
+    };
+
+    const messagesEntry = asEntry(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
+    const harness = createTestHostScope();
+    const dpCall = harness.host.run(
+      messagesEntry,
+      {
+        'http.headers': [],
+        upstream: makeSnapshot(currentRecord),
+        model: sonnetUpstreamModel,
+        payload: { body: minimalBody, anthropicBeta: [] },
+      },
+      { services: stubUpstreamServices({ repo, fetcher: async () => sharedFetcher }) },
+    );
+
+    await oauthStarted;
+
+    const cpModelsPromise = claudeCodeUpstreamPlugin.getModels(currentRecord, {
+      fetcher: sharedFetcher,
+      repo,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    harness.host.abort(dpCall, new Error('dp cancelled'));
+    releaseOAuth();
+
+    const [dpResult] = await Promise.all([
+      dpCall,
+      expect(cpModelsPromise).rejects.toThrow(/503/),
+    ]);
+    expect(oauthCalls).toBe(1);
+    expect(dpResult.outcome.kind).toBe('error');
+
+    harness.host.discard(dpCall);
+    harness.host.close();
+    await harness.settle();
+    expect(harness.errors).toEqual([]);
+  });
+
+  test('coalesces a data-plane 401 retry with a concurrent control-plane forced refresh onto one /v1/oauth/token flight', async () => {
+    currentRecord = makeRecord({
+      accounts: [{
+        ...baseAccount,
+        accessToken: {
+          token: 'at_cc_stale_401',
+          expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+          refreshedAt: '2026-06-01T00:00:00.000Z',
+        },
+      }],
+    });
+
+    let oauthCalls = 0;
+    let messagesCalls = 0;
+    const seenMessagesAuth: Array<string | null> = [];
+    let markOAuthStarted!: () => void;
+    const oauthStarted = new Promise<void>(resolve => { markOAuthStarted = resolve; });
+    let releaseOAuth!: () => void;
+    const oauthGate = new Promise<void>(resolve => { releaseOAuth = resolve; });
+
+    const sharedFetcher: Fetcher = async (url, init) => {
+      if (url.includes('/v1/oauth/token')) {
+        oauthCalls += 1;
+        markOAuthStarted();
+        await oauthGate;
+        return new Response(JSON.stringify({
+          access_token: 'at_cc_coalesced_401',
+          refresh_token: 'rt_cc_v2',
+          expires_in: 3600,
+          scope: 'user:inference',
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      messagesCalls += 1;
+      seenMessagesAuth.push(new Headers(init?.headers).get('authorization'));
+      if (messagesCalls === 1) {
+        return new Response(JSON.stringify({ error: { type: 'authentication_error', message: 'token expired' } }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return sseResponse();
+    };
+
+    const messagesEntry = asEntry(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
+    const harness = createTestHostScope();
+    const dpCall = harness.host.run(
+      messagesEntry,
+      {
+        'http.headers': [],
+        upstream: makeSnapshot(currentRecord),
+        model: sonnetUpstreamModel,
+        payload: { body: minimalBody, anthropicBeta: [] },
+      },
+      { services: stubUpstreamServices({ repo, fetcher: async () => sharedFetcher }) },
+    );
+
+    // Wait until DP receives 401 and starts its failedAccessToken refresh flight.
+    await oauthStarted;
+
+    // Concurrent control-plane forced refresh joins the exact same in-flight rotation.
+    const cpForcedPromise = ensureClaudeCodeAccessToken({
+      upstreamId: currentRecord.id,
+      repo: repo.upstreams,
+      fetcher: sharedFetcher,
+      force: true,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    releaseOAuth();
+
+    const [dpResult, cpResult] = await Promise.all([dpCall, cpForcedPromise]);
+    expect(oauthCalls).toBe(1);
+    expect(messagesCalls).toBe(2);
+    expect(seenMessagesAuth).toEqual(['Bearer at_cc_stale_401', 'Bearer at_cc_coalesced_401']);
+    expect(cpResult.entry.token).toBe('at_cc_coalesced_401');
+    expect(dpResult.outcome.kind).toBe('stream');
+    if (dpResult.outcome.kind !== 'stream') throw new Error('expected stream');
+    const collected = await collectManagedStream(harness.host, dpResult.outcome.stream);
+    expect(collected.ok).toBe(true);
+
+    harness.host.discard(dpCall);
+    harness.host.close();
+    await harness.settle();
+    expect(harness.errors).toEqual([]);
   });
 });

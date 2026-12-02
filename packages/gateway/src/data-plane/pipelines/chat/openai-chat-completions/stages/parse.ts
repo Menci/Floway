@@ -1,5 +1,5 @@
 import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { renderProtocolError } from '../../../common/lib/errors.ts';
+import { localErrorResponse } from '../../../common/lib/errors.ts';
 import {
   chatOperationFacts,
   type OpenAIChatCompletionsDelivery,
@@ -7,21 +7,8 @@ import {
 import { openaiLocalProtocolError } from '../../common/lib/protocol-errors.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
-import { finiteJsonNumberValue, isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import type { ProtocolError } from '@floway-dev/upstream';
-
-const localErrorResponse = (error: ProtocolError): { readonly http: HttpResponseFact } => {
-  const rendered = renderProtocolError(error, null, 'openai');
-  return {
-    http: {
-      status: rendered.status,
-      headers: rendered.headers,
-      body: rendered.body,
-      startedAt: performance.now(),
-    },
-  };
-};
 
 export const parseOpenAIChatCompletionsStage = chatOperationFacts<
   'openaiChatCompletions',
@@ -56,14 +43,14 @@ export const parseOpenAIChatCompletionsStage = chatOperationFacts<
   },
   execute: async (facts, scope) => {
     const rawBody = facts['http.body'];
-    const parsed = parseJsonBytes(rawBody ?? new Uint8Array(0), { preserveRawNumbers: true });
+    const parsed = parseJsonBytes(rawBody ?? new Uint8Array(0));
     if (!parsed.ok) {
       scope.services.dump?.error('gateway');
-      return localErrorResponse(openaiLocalProtocolError(400, `Invalid JSON request body: ${parsed.message}`));
+      return localErrorResponse(openaiLocalProtocolError(400, `Invalid JSON request body: ${parsed.message}`), 'openai');
     }
     if (!isJsonObject(parsed.value)) {
       scope.services.dump?.error('gateway');
-      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Chat Completions request body must be an object.'));
+      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Chat Completions request body must be an object.'), 'openai');
     }
 
     const payload = parsed.value as unknown as OpenAIChatCompletionsPayloadEx;
@@ -78,25 +65,21 @@ export const parseOpenAIChatCompletionsStage = chatOperationFacts<
         400,
         `Invalid '${nullableField}': expected ${nullableField === 'user' ? 'a string' : 'an object'} when present.`,
         { param: nullableField, code: null },
-      ));
+      ), 'openai');
     }
 
     if (typeof payload.model !== 'string' || payload.model.length === 0) {
       scope.services.dump?.error('gateway');
-      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Chat Completions request body must include a model string.', { param: 'model', code: null }));
+      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Chat Completions request body must include a model string.', { param: 'model', code: null }), 'openai');
     }
 
     if (!Array.isArray(payload.messages)) {
       scope.services.dump?.error('gateway');
-      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Chat Completions request body must include a messages array.', { param: 'messages', code: null }));
+      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Chat Completions request body must include a messages array.', { param: 'messages', code: null }), 'openai');
     }
 
     const stream = payload.stream === true;
     const includeUsageChunk = payload.stream_options?.include_usage === true;
-    const parsedChoices = finiteJsonNumberValue(payload.n);
-    const expectedChoices = parsedChoices !== undefined && Number.isInteger(parsedChoices) && parsedChoices > 0
-      ? parsedChoices
-      : 1;
 
     scope.services.dump?.requestedModel(payload.model);
     scope.services.dump?.setWantsStream(stream);
@@ -115,7 +98,6 @@ export const parseOpenAIChatCompletionsStage = chatOperationFacts<
       delivery: {
         stream,
         includeUsageChunk,
-        expectedChoices,
       },
     });
   },

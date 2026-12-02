@@ -23,8 +23,10 @@
 // Reset values arrive as unix-seconds timestamps; we convert to ISO 8601
 // so the dashboard renders them without extra knowledge.
 
-import type { ClaudeCodeQuotaSnapshotEntry } from './state.ts';
 import type { HttpHeaders } from '@floway-dev/http';
+import { readHeaderValue } from '@floway-dev/upstream';
+
+export { claudeCodeRateLimitedUntil } from './quota-rate-limit.ts';
 
 const HEADER_PREFIX = 'anthropic-ratelimit-';
 
@@ -61,35 +63,6 @@ export interface ClaudeCodeQuotaSnapshot {
   raw: Record<string, string>;
 }
 
-// Omitting modelId checks shared limits; supplying it also includes that model's
-// quota observation.
-//
-// five_hour and seven_day are shared claims; seven_day_overage_included is
-// Fable's weekly model allowance.
-// https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.322.tgz
-export const claudeCodeRateLimitedUntil = (
-  snapshot: ClaudeCodeQuotaSnapshotEntry | null | undefined,
-  now: number,
-  modelId?: string,
-): string | null => {
-  // Overage reports extra-usage credits separately from subscription quota.
-  // https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.322.tgz
-  if (snapshot?.data.status !== 'rejected') return null;
-  const { data } = snapshot;
-
-  const resets: (string | null)[] = [];
-  for (const window of [data.fiveHour, data.sevenDay]) {
-    if (window?.status === 'rejected') resets.push(window.reset);
-  }
-  if (data.representativeClaim === 'five_hour' || data.representativeClaim === 'seven_day'
-    || (modelId !== undefined && snapshot.modelId === modelId)) {
-    resets.push(data.reset);
-  }
-  // Responses refresh the snapshot; reset times bound the cached rejection's lifetime.
-  return resets.reduce<string | null>((latest, reset) =>
-    reset !== null && Date.parse(reset) > (latest === null ? now : Date.parse(latest)) ? reset : latest, null);
-};
-
 const parseUnixSecondsToIso = (raw: string | null): string | null => {
   if (raw === null) return null;
   const n = Number(raw);
@@ -112,18 +85,6 @@ const parseBoolean = (raw: string | null): boolean | null => {
 };
 
 type QuotaHeaderSource = Headers | HttpHeaders;
-
-const readHeaderValue = (headers: QuotaHeaderSource, name: string): string | null => {
-  if (headers instanceof Headers) return headers.get(name);
-  const target = name.toLowerCase();
-  const values: string[] = [];
-  for (const [key, value] of headers) {
-    if (key.toLowerCase() === target && typeof value === 'string') {
-      values.push(value);
-    }
-  }
-  return values.length === 0 ? null : values.join(', ');
-};
 
 const collectRaw = (headers: QuotaHeaderSource): Record<string, string> => {
   const out: Record<string, string> = {};

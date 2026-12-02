@@ -1,6 +1,5 @@
 import { createRerankEgressPipeline } from './egress.ts';
 import { createRerankEncodeStage } from './stages/encode.ts';
-import { rerankEnterEgressStage } from './stages/enter-egress.ts';
 import { rerankFilterCandidatesStage } from './stages/filter-candidates.ts';
 import { createRerankParseStage } from './stages/parse.ts';
 import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
@@ -11,6 +10,7 @@ import {
   type UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
 import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
@@ -62,7 +62,7 @@ export const createRerankHttpPipeline = (
       }),
     }),
   ],
-  ending: rerankEnterEgressStage,
+  ending: createEnterEgressStage<'rerank'>('rerank:enter-egress'),
   targets: {
     egress: createRerankEgressPipeline(plugins),
   },

@@ -308,15 +308,6 @@ export const persistChatGPTRefreshTokenRotation = async (
   }), options);
 };
 
-export const persistChatGPTRefreshFailure = async (
-  repo: UpstreamsRepoSlim,
-  upstreamId: string,
-  accountId: string | null,
-  message: string,
-): Promise<void> => {
-  return await persistChatGPTTerminalState(repo, upstreamId, accountId, 'refresh_failed', message);
-};
-
 export const persistChatGPTTerminalState = async (
   repo: UpstreamsRepoSlim,
   upstreamId: string,

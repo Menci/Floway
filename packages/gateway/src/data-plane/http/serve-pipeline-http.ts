@@ -6,7 +6,12 @@ import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { GatewayAuth, SelectedCandidate, UsageEntry } from '../pipelines/common/facts.ts';
 import { allowsBody } from '../pipelines/common/lib/allows-body.ts';
-import { type InboundRequestBody, readInboundRequestBody } from '../pipelines/common/lib/body-reader.ts';
+import {
+  type InboundRequestBody,
+  oneLineError,
+  readInboundRequestBody,
+  toBodyBuffer,
+} from '../pipelines/common/lib/body-reader.ts';
 import { httpHeadersToPairs, webHeadersToPairs } from '../pipelines/common/lib/headers.ts';
 import { dumpTokenUsageFromEntry } from '../pipelines/common/lib/usage.ts';
 import {
@@ -58,16 +63,6 @@ export interface ServePipelineHttpOptions {
   readonly runtimeLocation?: string;
   readonly services?: GatewayServices;
 }
-
-const oneLineError = (error: unknown): string => {
-  const msg = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim();
-  return msg.length > 500 ? `${msg.slice(0, 497)}…` : msg;
-};
-
-const toBodyBuffer = (bytes: Uint8Array): Uint8Array<ArrayBuffer> =>
-  bytes.buffer instanceof ArrayBuffer
-    ? (bytes as Uint8Array<ArrayBuffer>)
-    : new Uint8Array(bytes);
 
 // Protocol-agnostic HTTP pipeline host. Passes the external request signal
 // directly to `createHostScope`, enforces `allowsBody(status)` once at the HTTP

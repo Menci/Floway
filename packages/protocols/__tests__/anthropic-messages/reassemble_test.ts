@@ -483,3 +483,73 @@ test('result reflects all events accepted before each read', () => {
   assertEquals(Object.keys(tool).sort(), ['id', 'input', 'name', 'type', 'vendorText']);
   assertEquals(tool, accumulator.result().content[1]);
 });
+
+test('reassembleAnthropicMessagesEvents degrades safely when delta cache_creation TTL counts conflict with cache_creation_input_tokens', async () => {
+  const makeStream = (
+    flatTotal: number,
+    deltaCacheCreation: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number },
+  ) => makeEvents([
+    {
+      event: 'message_start',
+      data: {
+        type: 'message_start',
+        message: {
+          container: null, diagnostics: null, stop_details: null,
+          id: 'msg_conflict',
+          type: 'message',
+          role: 'assistant',
+          content: [],
+          model: 'claude-test',
+          stop_reason: null,
+          stop_sequence: null,
+          usage: {
+            input_tokens: 10,
+            output_tokens: 0,
+            cache_read_input_tokens: null,
+            cache_creation_input_tokens: flatTotal,
+            cache_creation: null,
+            output_tokens_details: null,
+            server_tool_use: null,
+            service_tier: null,
+            inference_geo: null,
+          },
+        },
+      },
+    },
+    {
+      event: 'message_delta',
+      data: {
+        type: 'message_delta',
+        delta: { container: null, stop_details: null, stop_reason: 'end_turn', stop_sequence: null },
+        usage: {
+          input_tokens: null,
+          output_tokens: 5,
+          cache_read_input_tokens: null,
+          cache_creation_input_tokens: null,
+          cache_creation: deltaCacheCreation,
+          output_tokens_details: null,
+          server_tool_use: null,
+        },
+      },
+    },
+    { event: 'message_stop', data: { type: 'message_stop' } },
+  ]);
+
+  // Both buckets provided but their sum does not equal cache_creation_input_tokens.
+  const sumMismatch = await reassembleAnthropicMessagesEvents(
+    makeStream(100, { ephemeral_5m_input_tokens: 80, ephemeral_1h_input_tokens: 50 }),
+  );
+  assertEquals(sumMismatch.usage.cache_creation, { ephemeral_5m_input_tokens: 80, ephemeral_1h_input_tokens: 50 });
+
+  // Single bucket exceeds cache_creation_input_tokens.
+  const singleExceeds = await reassembleAnthropicMessagesEvents(
+    makeStream(100, { ephemeral_5m_input_tokens: 120 }),
+  );
+  assertEquals(singleExceeds.usage.cache_creation, { ephemeral_5m_input_tokens: 120, ephemeral_1h_input_tokens: 0 });
+
+  // Invalid negative TTL bucket falls back to the flat cache_creation_input_tokens total.
+  const invalidTtl = await reassembleAnthropicMessagesEvents(
+    makeStream(40, { ephemeral_5m_input_tokens: -5 }),
+  );
+  assertEquals(invalidTtl.usage.cache_creation, { ephemeral_5m_input_tokens: 40, ephemeral_1h_input_tokens: 0 });
+});

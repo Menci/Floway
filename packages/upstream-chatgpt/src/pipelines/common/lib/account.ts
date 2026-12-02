@@ -5,7 +5,7 @@ import {
   readChatGPTUpstreamState,
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
-import type { JsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import type { ProtocolError, UpstreamsRepoSlim, UpstreamSnapshot } from '@floway-dev/upstream';
 
 export const chatgptConfigAccountIdentity = (upstream: UpstreamSnapshot): ChatGPTAccountIdentity => {
@@ -48,10 +48,13 @@ export const chatgptImageUnavailableError = (): ProtocolError => ({
 });
 
 export const parseChatGPT401Body = (
-  body: JsonObject | string,
+  body: ProtocolError['body'],
 ): { readonly code: string | null; readonly message: string } => {
   if (typeof body === 'string') {
     return { code: null, message: body.slice(0, 256) };
+  }
+  if (!isJsonObject(body)) {
+    return { code: null, message: JSON.stringify(body).slice(0, 256) };
   }
   const err = isObject(body.error) ? body.error : null;
   const code = err !== null && typeof err.code === 'string' ? err.code : null;

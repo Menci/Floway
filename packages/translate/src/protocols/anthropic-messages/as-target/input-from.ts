@@ -17,7 +17,7 @@ import type {
   AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
 import { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS } from '@floway-dev/protocols/anthropic-messages';
-import { isFastServiceTier, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import { finiteJsonNumberValue, isFastServiceTier, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 
 const requiredMediaType = (media: ParsedDataURL): string => media.media_type ?? 'application/octet-stream';
 
@@ -341,7 +341,7 @@ export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Omit
   const thinking = settings.reasoning_budget_dynamic === true
     ? { type: 'adaptive' as const }
     : settings.reasoning_budget !== undefined
-      ? settings.reasoning_budget === 0
+      ? finiteJsonNumberValue(settings.reasoning_budget) === 0
         ? { type: 'disabled' as const }
         : { type: 'enabled' as const, budget_tokens: settings.reasoning_budget }
       : settings.reasoning_effort === 'none'

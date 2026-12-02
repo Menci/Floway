@@ -149,6 +149,8 @@ describe('servePipelineHttp', () => {
     type Mode = 'scalar' | 'status-204' | 'stream' | 'stream-cancel' | 'panic';
     let mode: Mode = 'scalar';
     let upstreamAborted = false;
+    let capturedScopeSignal: AbortSignal | undefined;
+    const panicEventOrder: string[] = [];
 
     const entry: HttpPipelineEntry = asEntry(gatewayBaseFacts.compose('http-test-entry', {
       entry: {
@@ -185,7 +187,11 @@ describe('servePipelineHttp', () => {
           },
         },
         execute: async (_facts, scope) => {
-          scope.signal.addEventListener('abort', () => { upstreamAborted = true; }, { once: true });
+          capturedScopeSignal = scope.signal;
+          scope.signal.addEventListener('abort', () => {
+            upstreamAborted = true;
+            panicEventOrder.push('upstream-aborted');
+          }, { once: true });
           const selectedCandidate: SelectedCandidate = {
             upstream: toUpstreamSnapshot(up),
             model: {
@@ -246,9 +252,14 @@ describe('servePipelineHttp', () => {
     }));
 
     const background: Promise<unknown>[] = [];
+    let signalAbortedInsidePanicResponse = false;
     const { app } = makeAuthedApp(repo, apiKey, user, (c, route) => servePipelineHttp(c, {
       entry,
-      panicResponse: route.panicResponse,
+      panicResponse: error => {
+        signalAbortedInsidePanicResponse = capturedScopeSignal?.aborted === true;
+        panicEventOrder.push('panic-response');
+        return route.panicResponse(error);
+      },
       plugins: emptyPlugins,
       repo,
       runtimeLocation: 'TEST',
@@ -298,15 +309,19 @@ describe('servePipelineHttp', () => {
     await Promise.all(background.splice(0));
     expect(upstreamAborted).toBe(true);
 
-    // 5. Pre-header panic aborts call, marks dump failed, and renders pure panicResponse.
+    // 5. Pre-header panic aborts call strictly BEFORE panicResponse runs, marks dump failed, and renders pure panicResponse.
     mode = 'panic';
     upstreamAborted = false;
+    signalAbortedInsidePanicResponse = false;
+    panicEventOrder.length = 0;
     const resPanic = await app.request('/v1/chat/completions', { method: 'POST', body: '{}' });
     expect(resPanic.status).toBe(500);
     const panicJson = await resPanic.json() as { error: { message: string } };
     expect(panicJson.error.message).toContain('pre-header invariant boom');
     await Promise.all(background.splice(0));
     expect(upstreamAborted).toBe(true);
+    expect(signalAbortedInsidePanicResponse).toBe(true);
+    expect(panicEventOrder).toEqual(['upstream-aborted', 'panic-response']);
     expect(stubs.stored.at(-1)?.record.meta.error).toMatchObject({ kind: 'failed' });
 
     // Spot-check pure panicResponse helper directly too.

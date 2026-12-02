@@ -14,8 +14,16 @@ import {
   type ChatGPTAccessTokenEntry,
   type ChatGPTAccountCredential,
 } from './state.ts';
-import type { WorkerScope } from '@floway-dev/pipeline';
-import { UpstreamGoneError, type Fetcher, type UpstreamServices, type UpstreamsRepoSlim } from '@floway-dev/upstream';
+import {
+  raceFlightWithSignal,
+  startDetachedRefreshFlight,
+  UpstreamGoneError,
+  type DetachOAuthFlight,
+  type Fetcher,
+  type InFlightOAuthRefresh,
+  type ResolvedOAuthFlight,
+  type UpstreamsRepoSlim,
+} from '@floway-dev/upstream';
 
 export type { ChatGPTAccessTokenEntry };
 
@@ -131,15 +139,6 @@ const persistAccessToken = async (opts: PersistChatGPTAccessTokenOptions): Promi
   return effectiveEntry;
 };
 
-export const putChatGPTAccessToken = async (
-  repo: UpstreamsRepoSlim,
-  upstreamId: string,
-  accountId: string | null,
-  entry: ChatGPTAccessTokenEntry,
-  fallbackPlan?: ChatGPTPlanObservation,
-): Promise<ChatGPTAccessTokenEntry> =>
-  (await persistAccessToken({ repo, upstreamId, accountId, entry, where: 'putChatGPTAccessToken', fallbackPlan })) ?? entry;
-
 // Clears the cached access token when it matches `expectedToken` (or
 // unconditionally when omitted). Only returns a retained replacement token if
 // that token is still usable — an already-expired retained token is cleared
@@ -180,7 +179,7 @@ export interface EnsureChatGPTAccessTokenArgs {
   readonly failedAccessToken?: string;
   readonly fallbackPlan?: ChatGPTPlanObservation;
   readonly signal?: AbortSignal;
-  readonly detach?: (worker: (scope: WorkerScope<UpstreamServices>) => Promise<unknown>) => void;
+  readonly detach?: DetachOAuthFlight;
 }
 
 interface ResolveChatGPTAccessTokenArgs {
@@ -193,74 +192,21 @@ interface ResolveChatGPTAccessTokenArgs {
   readonly failedAccessToken?: string;
   readonly fallbackPlan?: ChatGPTPlanObservation;
   readonly signal?: AbortSignal;
-  readonly detach?: (worker: (scope: WorkerScope<UpstreamServices>) => Promise<unknown>) => void;
+  readonly detach?: DetachOAuthFlight;
 }
 
-export type ResolvedChatGPTAccessToken =
-  | { readonly ok: true; readonly value: ChatGPTAccessTokenEntry }
-  | { readonly ok: false; readonly aborted: true };
+export type ResolvedChatGPTAccessToken = ResolvedOAuthFlight<ChatGPTAccessTokenEntry>;
 
-interface InFlightRefresh {
+interface ChatGPTInFlightRefresh extends InFlightOAuthRefresh<ChatGPTAccessTokenEntry> {
   readonly accountId: string | null;
-  readonly promise: Promise<ChatGPTAccessTokenEntry>;
-  activeWaiters: number;
-  reportedToWaitUntil: boolean;
 }
 
 // Per-isolate single-flight refresh map keyed ONLY by upstreamId (not by
 // `force`), unifying data-plane cold starts, 401 retries, and control-plane
 // forced refreshes onto one OAuth refresh-token rotation.
-const inFlightRefreshes = new Map<string, InFlightRefresh>();
+const inFlightRefreshes = new Map<string, ChatGPTInFlightRefresh>();
 
-const raceFlightWithSignal = async (
-  flight: InFlightRefresh,
-  signal: AbortSignal | undefined,
-  detach: EnsureChatGPTAccessTokenArgs['detach'],
-): Promise<ResolvedChatGPTAccessToken> => {
-  if (signal?.aborted) {
-    return { ok: false, aborted: true };
-  }
-
-  flight.activeWaiters += 1;
-  if (detach !== undefined) {
-    detach(async () => {
-      try {
-        await flight.promise;
-      } catch (error) {
-        if (flight.activeWaiters === 0 && !flight.reportedToWaitUntil) {
-          flight.reportedToWaitUntil = true;
-          throw error;
-        }
-      }
-    });
-  }
-
-  if (signal === undefined) {
-    return { ok: true, value: await flight.promise };
-  }
-
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<ResolvedChatGPTAccessToken>(resolve => {
-    onAbort = () => {
-      flight.activeWaiters -= 1;
-      resolve({ ok: false, aborted: true });
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-
-  try {
-    return await Promise.race([
-      flight.promise.then((value): ResolvedChatGPTAccessToken => ({ ok: true, value })),
-      aborted,
-    ]);
-  } finally {
-    if (onAbort !== undefined) {
-      signal.removeEventListener('abort', onAbort);
-    }
-  }
-};
-
-const startDetachedRefreshFlight = (args: {
+const startChatGPTRefreshFlight = (args: {
   readonly upstreamId: string;
   readonly accountId: string | null;
   readonly repo: UpstreamsRepoSlim;
@@ -268,8 +214,10 @@ const startDetachedRefreshFlight = (args: {
   readonly failedAccessToken: string | undefined;
   readonly fallbackPlan: ChatGPTPlanObservation | undefined;
   readonly resolveFetcher: () => Promise<Fetcher>;
-}): InFlightRefresh => {
-  const promise = performOAuthRefreshAndPersist(
+}): ChatGPTInFlightRefresh => startDetachedRefreshFlight(
+  inFlightRefreshes,
+  args.upstreamId,
+  () => performOAuthRefreshAndPersist(
     args.upstreamId,
     args.accountId,
     args.repo,
@@ -278,26 +226,9 @@ const startDetachedRefreshFlight = (args: {
     args.fallbackPlan,
     args.resolveFetcher,
     true,
-  );
-  // Prevent premature unhandledRejection when the sole waiter aborts before the
-  // detached worker observes settlement; waiters and detach still observe errors.
-  void promise.catch(() => undefined);
-
-  const flight: InFlightRefresh = {
-    accountId: args.accountId,
-    promise,
-    activeWaiters: 0,
-    reportedToWaitUntil: false,
-  };
-  inFlightRefreshes.set(args.upstreamId, flight);
-  const cleanup = () => {
-    if (inFlightRefreshes.get(args.upstreamId) === flight) {
-      inFlightRefreshes.delete(args.upstreamId);
-    }
-  };
-  void promise.then(cleanup, cleanup);
-  return flight;
-};
+  ),
+  base => ({ ...base, accountId: args.accountId }),
+);
 
 export const resolveChatGPTAccessToken = async (
   args: ResolveChatGPTAccessTokenArgs,
@@ -375,7 +306,7 @@ export const resolveChatGPTAccessToken = async (
       continue;
     }
 
-    const flight = startDetachedRefreshFlight({
+    const flight = startChatGPTRefreshFlight({
       upstreamId: args.upstreamId,
       accountId: args.accountId,
       repo: args.repo,

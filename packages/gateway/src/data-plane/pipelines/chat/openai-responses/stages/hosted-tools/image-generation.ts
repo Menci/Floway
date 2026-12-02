@@ -871,7 +871,9 @@ const imageErrorFromProtocolError = (error: ProtocolError, status: number): Imag
           return undefined;
         }
       })()
-    : (isJsonObject(error.body.error) ? error.body.error : error.body);
+    : isJsonObject(error.body)
+      ? (isJsonObject(error.body.error) ? error.body.error : error.body)
+      : undefined;
 
   const errType = typeof details?.type === 'string' ? details.type : 'image_generation_error';
   const rawCode = typeof details?.code === 'string' ? details.code : undefined;

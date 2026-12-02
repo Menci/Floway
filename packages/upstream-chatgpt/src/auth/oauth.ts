@@ -7,7 +7,7 @@ import {
   CHATGPT_ORIGINATOR,
   CHATGPT_REDIRECT_URI,
 } from '../constants.ts';
-import type { Fetcher } from '@floway-dev/upstream';
+import { REFRESH_TERMINAL_OAUTH_CODES, type Fetcher } from '@floway-dev/upstream';
 
 // What /token actually guarantees. A refresh response has been observed to
 // omit `id_token`, so the field is optional here and each caller states
@@ -77,24 +77,6 @@ export class ChatGPTOAuthSessionTerminatedError extends Error {
 // rather than re-importing, so it stays out of this set.
 const EXCHANGE_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
   'app_session_terminated',
-]);
-
-// Terminal codes on the refresh path: every one of these signals a dead
-// refresh_token that only operator re-import recovers. Aligned with
-// sub2api's `isNonRetryableRefreshError`
-// (backend/internal/service/token_refresh_service.go:429-451), which shares
-// the same list across OpenAI/Claude/Gemini OAuth — Codex is OpenAI OAuth,
-// so the set carries over verbatim. `invalid_grant` is included even though
-// the refresh-race recovery in access-token.ts may re-classify it
-// when a sibling rotation is detected; from the OAuth wire's perspective
-// it is still a terminal signal.
-const REFRESH_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
-  'app_session_terminated',
-  'invalid_grant',
-  'invalid_refresh_token',
-  'invalid_client',
-  'unauthorized_client',
-  'access_denied',
 ]);
 
 export class ChatGPTOAuthRequestError extends Error {

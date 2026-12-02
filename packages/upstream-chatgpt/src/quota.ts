@@ -2,7 +2,7 @@ import { isUnsafeObjectKey } from './auth/guards.ts';
 import { findChatGPTAccountIndex, readChatGPTUpstreamState, replaceChatGPTAccount, type ChatGPTQuotaSnapshot, type ChatGPTQuotaSnapshotMap } from './state.ts';
 import { chatgptMetrics } from './upstream-metrics.ts';
 import type { HttpHeaders } from '@floway-dev/http';
-import { recordUpstreamMetrics, type UpstreamRuntimeRepo, type UpstreamsRepoSlim } from '@floway-dev/upstream';
+import { readHeaderValue, recordUpstreamMetrics, type UpstreamRuntimeRepo, type UpstreamsRepoSlim } from '@floway-dev/upstream';
 
 export const CHATGPT_QUOTA_UNKNOWN_ACTIVE_LIMIT = 'unknown';
 
@@ -41,18 +41,6 @@ interface ParseChatGPTQuotaOptions {
 }
 
 type QuotaHeaderSource = Headers | HttpHeaders;
-
-const readHeaderValue = (headers: QuotaHeaderSource, name: string): string | null => {
-  if (headers instanceof Headers) return headers.get(name);
-  const target = name.toLowerCase();
-  const values: string[] = [];
-  for (const [key, value] of headers) {
-    if (key.toLowerCase() === target && typeof value === 'string') {
-      values.push(value);
-    }
-  }
-  return values.length === 0 ? null : values.join(', ');
-};
 
 export const parseChatGPTQuotaHeaders = (headers: QuotaHeaderSource, options: ParseChatGPTQuotaOptions): ChatGPTQuotaSnapshot => {
   const snapshot: ChatGPTQuotaSnapshot = { observed_at: options.now.toISOString() };

@@ -7,7 +7,7 @@ import type {
 import { SidecarDomain } from '../../../common/lib/sidecar-codec.ts';
 import { chatOperationFacts } from '../../common/facts.ts';
 import { anthropicInputProtocolError } from '../../common/lib/protocol-errors.ts';
-import { rewriteTranslatedUpstreamError } from '../../common/stages/translate.ts';
+import { rewriteTranslatedUpstreamError } from '../../common/lib/translate.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';
 import { nonNegativeJsonInteger } from '@floway-dev/protocols/common';

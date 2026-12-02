@@ -1,11 +1,12 @@
-import { estimateJsonValueBytes } from '../../common/lib/json-bytes.ts';
+import {
+  serializeInterleavedEventStream,
+  type InterleavedItemEvent,
+} from '../../common/lib/serialize-stream.ts';
 import type { HttpStreamError } from '@floway-dev/http';
 import type { Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { ProtocolStreamError } from '@floway-dev/protocols/common';
 import type { FlagId } from '@floway-dev/upstream';
-
-const DEFAULT_MAX_SERIALIZE_BUFFER_BYTES = 16 * 1024 * 1024;
 
 export const shouldSerializeAnthropicStreamItems = (
   flags: readonly FlagId[],
@@ -21,12 +22,7 @@ export const shouldSerializeAnthropicStreamItems = (
     || /(?:^|\s)Anthropic\/JS 0\.131\.0(?:\s|$)/.test(userAgent);
 };
 
-interface ItemEvent {
-  readonly index: number;
-  readonly kind: 'start' | 'delta' | 'end';
-}
-
-const describeAnthropicEvent = (event: AnthropicMessagesStreamEventEx): ItemEvent | undefined => {
+const describeAnthropicEvent = (event: AnthropicMessagesStreamEventEx): InterleavedItemEvent | undefined => {
   if (event.type === 'content_block_start') return { index: event.index, kind: 'start' };
   if (event.type === 'content_block_delta') return { index: event.index, kind: 'delta' };
   if (event.type === 'content_block_stop') return { index: event.index, kind: 'end' };
@@ -36,81 +32,18 @@ const describeAnthropicEvent = (event: AnthropicMessagesStreamEventEx): ItemEven
 export const serializeAnthropicMessagesEventStream = async function* (
   items: AsyncIterable<Result<AnthropicMessagesStreamEventEx, ProtocolStreamError<HttpStreamError>>>,
   enabled: boolean,
-  maxBufferBytes = DEFAULT_MAX_SERIALIZE_BUFFER_BYTES,
+  maxBufferBytes?: number,
 ): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, ProtocolStreamError<HttpStreamError>>> {
   if (!enabled) {
     yield* items;
     return;
   }
 
-  let current: number | undefined;
-  let buffered: AnthropicMessagesStreamEventEx[] = [];
-  let bufferedBytes = 0;
-
-  for await (const item of items) {
-    if (!item.ok) {
-      buffered = [];
-      bufferedBytes = 0;
-      yield item;
-      return;
-    }
-
-    const work: Array<{ readonly events: readonly AnthropicMessagesStreamEventEx[]; cursor: number }> = [
-      { events: [item.value], cursor: 0 },
-    ];
-    while (work.length > 0) {
-      const batch = work.at(-1)!;
-      if (batch.cursor === batch.events.length) {
-        work.pop();
-        continue;
-      }
-      const next = batch.events[batch.cursor++]!;
-      if (next.type === 'error') {
-        buffered = [];
-        bufferedBytes = 0;
-        yield { ok: true, value: next };
-        return;
-      }
-      const descriptor = describeAnthropicEvent(next);
-      if (
-        current !== undefined
-        && ((descriptor !== undefined && descriptor.index !== current) || (descriptor === undefined && buffered.length > 0))
-      ) {
-        bufferedBytes += estimateJsonValueBytes(next, maxBufferBytes - bufferedBytes + 1);
-        if (bufferedBytes > maxBufferBytes) {
-          yield {
-            ok: false,
-            error: {
-              kind: 'protocol',
-              cause: new Error('Anthropic Messages stream item serialization buffer exceeded maximum size.'),
-            },
-          };
-          return;
-        }
-        buffered.push(next);
-        continue;
-      }
-
-      if (descriptor?.kind === 'start') current = descriptor.index;
-      yield { ok: true, value: next };
-      if (descriptor?.kind === 'end') {
-        current = undefined;
-        if (buffered.length > 0) {
-          work.push({ events: buffered, cursor: 0 });
-          buffered = [];
-          bufferedBytes = 0;
-        }
-      }
-    }
-  }
-
-  if (buffered.length > 0) {
-    yield {
-      ok: false,
-      error: {
-        kind: 'protocol',
-        cause: new Error('Cannot serialize an interleaved stream whose active item never closed'),
-      },
-    };
-  }
+  yield* serializeInterleavedEventStream(items, {
+    describe: describeAnthropicEvent,
+    isTerminalError: event => event.type === 'error',
+    ...(maxBufferBytes !== undefined ? { maxBufferBytes } : {}),
+    bufferOverflowMessage: 'Anthropic Messages stream item serialization buffer exceeded maximum size.',
+    unclosedItemMessage: 'Cannot serialize an interleaved stream whose active item never closed',
+  });
 };

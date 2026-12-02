@@ -44,6 +44,7 @@ export const createEncodeAnthropicMessagesHttpStage = (
       needs: {
         delivery: required<AnthropicMessagesDelivery>(),
       },
+      consumes: ['delivery'],
     },
     response: {
       needs: {
@@ -58,7 +59,8 @@ export const createEncodeAnthropicMessagesHttpStage = (
     },
   },
   execute: async (facts, scope) => {
-    const back = await scope.next(facts);
+    const { delivery, ...forward } = facts;
+    const back = await scope.next(forward);
     const { outcome, ...rest } = back;
     const startedAt = back.http?.startedAt ?? performance.now();
 
@@ -114,7 +116,7 @@ export const createEncodeAnthropicMessagesHttpStage = (
       };
     }
 
-    if (facts.delivery.stream) {
+    if (delivery.stream) {
       const byteStream = scope.wrapStream<
         AnthropicMessagesStreamEventEx,
         ProtocolStreamError<HttpStreamError>,

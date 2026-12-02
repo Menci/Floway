@@ -1,5 +1,5 @@
 import { createOpenAIChatCompletionsEgressPipeline } from './egress.ts';
-import { dispatchOpenAIChatCompletionsBodyStage } from './stages/dispatch-body.ts';
+import { openaiChatCompletionsTargetPicker } from './lib/shaping.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import type {
   ChatTargetApi,
@@ -14,6 +14,7 @@ import {
   type ChatBodyTargets,
 } from '../common/facts.ts';
 import { openaiChatCompletionsInputProtocolError } from '../common/lib/protocol-errors.ts';
+import { createChatBodyDispatchStage } from '../common/stages/dispatch-body.ts';
 import { createPairwiseTranslateStage } from '../common/stages/translate.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred } from '@floway-dev/pipeline';
@@ -164,7 +165,11 @@ export const createOpenAIChatCompletionsBodyPipeline = (
       usage: optional<Deferred<readonly UsageEntry[]>>(),
     },
     stages: [],
-    ending: dispatchOpenAIChatCompletionsBodyStage,
+    ending: createChatBodyDispatchStage({
+      name: 'dispatch:openai-chat-completions-body',
+      sourceOp: 'openaiChatCompletions',
+      pickTarget: endpoints => openaiChatCompletionsTargetPicker.pick(endpoints),
+    }),
     targets: {
       native: egress,
       anthropicMessages: translateToAnthropic,

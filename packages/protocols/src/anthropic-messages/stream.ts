@@ -7,7 +7,7 @@ import {
   type ProtocolByteStream,
   type ProtocolEventStream,
 } from '../common/decode-sse-events.ts';
-import { isJsonObject } from '../common/json.ts';
+import { isJsonObject, type JsonObject } from '../common/json.ts';
 
 const requiredObjects = new Map([
   ['message_start', 'message'],
@@ -27,7 +27,11 @@ export const decodeAnthropicMessagesStream = async function* <TransportError = u
       yield item;
       return;
     }
-    const { data: event, eventName } = item.value;
+    const { data: rawEvent, eventName } = item.value;
+    const rawWire = rawEvent as JsonObject;
+    const event = rawWire.type === undefined && eventName !== undefined && eventName.length > 0
+      ? ({ ...rawWire, type: eventName } as AnthropicMessagesStreamEventEx & JsonObject)
+      : rawEvent;
     if (event.type === 'error' || eventName === 'error') {
       yield protocolSseError('Anthropic Messages', event, eventName);
       return;

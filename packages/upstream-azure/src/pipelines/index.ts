@@ -1,9 +1,6 @@
 import { assertAzureUpstreamRecord, type AzureUpstreamConfig } from '../config.ts';
 import { azureAnthropicUrl, azureAudioTranscriptionUrl, azureDecisionUrl, azureOpenAiV1Url } from '../endpoint.ts';
-import {
-  fillEmptyNamespaceDescriptionsCompactStage,
-  fillEmptyNamespaceDescriptionsStage,
-} from './common/stages/fill-empty-namespace-descriptions.ts';
+import { createFillEmptyNamespaceDescriptionsStage } from './common/stages/fill-empty-namespace-descriptions.ts';
 import type { HttpHeaders } from '@floway-dev/http';
 import { secret } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
@@ -12,7 +9,6 @@ import {
   composeUpstreamPipeline,
   createHeaderFilterStage,
   createUpstreamDialStage,
-  defaultParseResponseConfig,
   encodeJsonBody,
   headersForAnthropicMessagesCall,
   httpTerminal,
@@ -68,9 +64,10 @@ export const azurePipelines: UpstreamPipelines = {
     exit: upstreamExitSlots<'openaiResponses'>(),
     stages: [
       createHeaderFilterStage([], 'azure:openaiResponses:headers'),
-      fillEmptyNamespaceDescriptionsStage,
+      createFillEmptyNamespaceDescriptionsStage<'openaiResponses'>(),
       createUpstreamDialStage<'openaiResponses'>({
         name: 'azure:openaiResponses:dial',
+        op: 'openaiResponses',
         prepare: ({ upstream, model, payload }) => {
           const { config } = assertAzureUpstreamRecord(upstream);
           return {
@@ -82,7 +79,6 @@ export const azurePipelines: UpstreamPipelines = {
             },
           };
         },
-        parse: defaultParseResponseConfig('openaiResponses'),
       }),
     ],
     ending: httpTerminal,
@@ -93,9 +89,10 @@ export const azurePipelines: UpstreamPipelines = {
     exit: upstreamExitSlots<'openaiResponsesCompact'>(),
     stages: [
       createHeaderFilterStage([], 'azure:openaiResponsesCompact:headers'),
-      fillEmptyNamespaceDescriptionsCompactStage,
+      createFillEmptyNamespaceDescriptionsStage<'openaiResponsesCompact'>('azure-fill-empty-namespace-descriptions-compact'),
       createUpstreamDialStage<'openaiResponsesCompact'>({
         name: 'azure:openaiResponsesCompact:dial',
+        op: 'openaiResponsesCompact',
         prepare: ({ upstream, model, payload }) => {
           const { config } = assertAzureUpstreamRecord(upstream);
           return {
@@ -107,7 +104,6 @@ export const azurePipelines: UpstreamPipelines = {
             },
           };
         },
-        parse: defaultParseResponseConfig('openaiResponsesCompact'),
       }),
     ],
     ending: httpTerminal,

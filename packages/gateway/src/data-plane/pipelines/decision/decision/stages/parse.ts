@@ -1,5 +1,6 @@
 import { gatewayOperationFacts } from '../../../common/facts.ts';
-import { encodeUtf8, parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { invalidRequestResponse } from '../../../common/lib/errors.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { DecisionProtocol } from '@floway-dev/protocols/common';
@@ -8,13 +9,6 @@ import {
   type CanonicalDecisionRequest,
   type ParsedDecisionRequest,
 } from '@floway-dev/protocols/decision';
-
-const invalidRequestResponse = (message: string): HttpResponseFact => ({
-  status: 400,
-  headers: [['content-type', 'application/json']],
-  body: encodeUtf8(JSON.stringify({ error: { message, type: 'api_error' } })),
-  startedAt: performance.now(),
-});
 
 export const createDecisionParseStage = (dialect: DecisionProtocol) =>
   gatewayOperationFacts<'decision'>().defineStage({

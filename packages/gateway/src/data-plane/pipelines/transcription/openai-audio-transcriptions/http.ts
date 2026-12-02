@@ -1,7 +1,5 @@
 import { createOpenAIAudioTranscriptionsEgressPipeline } from './egress.ts';
 import { openaiAudioTranscriptionsEncodeStage } from './stages/encode.ts';
-import { openaiAudioTranscriptionsEnterEgressStage } from './stages/enter-egress.ts';
-import { openaiAudioTranscriptionsFilterCandidatesStage } from './stages/filter-candidates.ts';
 import { openaiAudioTranscriptionsParseStage } from './stages/parse.ts';
 import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
 import {
@@ -11,6 +9,7 @@ import {
   type UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
 import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
@@ -42,8 +41,11 @@ export const createOpenAIAudioTranscriptionsHttpPipeline = (
   stages: [
     openaiAudioTranscriptionsParseStage,
     openaiAudioTranscriptionsEncodeStage,
-    createResolveCandidatesStage({ kind: 'transcription', name: 'openai-audio-transcriptions:resolve-candidates' }),
-    openaiAudioTranscriptionsFilterCandidatesStage,
+    createResolveCandidatesStage({
+      kind: 'transcription',
+      name: 'openai-audio-transcriptions:resolve-candidates',
+      filter: candidate => candidate.model.endpoints.openaiAudioTranscriptions !== undefined,
+    }),
     createFailoverStage<'openaiAudioTranscriptions'>({
       name: 'openai-audio-transcriptions:failover',
       onEmptyCandidates: ({ requestedModel, sawModel }) => ({
@@ -60,7 +62,7 @@ export const createOpenAIAudioTranscriptionsHttpPipeline = (
       }),
     }),
   ],
-  ending: openaiAudioTranscriptionsEnterEgressStage,
+  ending: createEnterEgressStage<'openaiAudioTranscriptions'>('openai-audio-transcriptions:enter-egress'),
   targets: {
     egress: createOpenAIAudioTranscriptionsEgressPipeline(plugins),
   },

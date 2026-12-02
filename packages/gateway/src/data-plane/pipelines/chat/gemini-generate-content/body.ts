@@ -1,6 +1,8 @@
 import { createGeminiGenerateContentEgressPipeline } from './egress.ts';
-import { stripGeminiUnsupportedFieldsForTranslation } from './lib/shaping.ts';
-import { dispatchGeminiGenerateContentBodyStage } from './stages/dispatch-body.ts';
+import {
+  geminiGenerateContentTargetPicker,
+  stripGeminiUnsupportedFieldsForTranslation,
+} from './lib/shaping.ts';
 import { suppressGeminiThoughtPartsStage } from './stages/suppress-thoughts.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import type {
@@ -16,6 +18,7 @@ import {
   type ChatBodyTargets,
 } from '../common/facts.ts';
 import { geminiInputProtocolError } from '../common/lib/protocol-errors.ts';
+import { createChatBodyDispatchStage } from '../common/stages/dispatch-body.ts';
 import { createPairwiseTranslateStage } from '../common/stages/translate.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred } from '@floway-dev/pipeline';
@@ -171,7 +174,11 @@ export const createGeminiGenerateContentBodyPipeline = (
       usage: optional<Deferred<readonly UsageEntry[]>>(),
     },
     stages: [],
-    ending: dispatchGeminiGenerateContentBodyStage,
+    ending: createChatBodyDispatchStage({
+      name: 'dispatch:gemini-generate-content-body',
+      sourceOp: 'geminiGenerateContent',
+      pickTarget: endpoints => geminiGenerateContentTargetPicker.pick(endpoints),
+    }),
     targets: {
       native: egress,
       openaiChatCompletions: translateToChatCompletions,

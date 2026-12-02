@@ -452,6 +452,7 @@ const alphaErrorDetails = (error: ProtocolError): { readonly message: string; re
     if (typeof message !== 'string') return undefined;
     return { message, ...(typeof name === 'string' ? { name } : {}) };
   }
+  if (!isJsonObject(error.body)) return undefined;
   const inner = isJsonObject(error.body.error) ? error.body.error : error.body;
   if (typeof inner.message !== 'string') return undefined;
   return {

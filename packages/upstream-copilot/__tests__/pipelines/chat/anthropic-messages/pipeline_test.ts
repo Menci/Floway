@@ -1,9 +1,11 @@
 import { expect, test } from 'vitest';
 
-import { CLAUDE_AGENT_USER_AGENT } from '../../../../src/auth.ts';
+import { CLAUDE_AGENT_USER_AGENT, clearInProcessCopilotTokenCache } from '../../../../src/auth.ts';
+import { copilotUpstreamPlugin } from '../../../../src/index.ts';
 import { parseUserIdMetadata } from '../../../../src/pipelines/chat/anthropic-messages/lib/claude-metadata.ts';
 import { compressAnthropicInlineImages } from '../../../../src/pipelines/chat/anthropic-messages/lib/image-caps.ts';
 import { resolveAnthropicMessagesDownstreamThinkingDisplay } from '../../../../src/pipelines/chat/anthropic-messages/lib/thinking-display.ts';
+import { copilotAnthropicMessagesCountTokensPipeline } from '../../../../src/pipelines/chat/anthropic-messages/pipeline.ts';
 import { createAnthropicMessagesCompressImagesStage } from '../../../../src/pipelines/chat/anthropic-messages/stages/compress-images.ts';
 import { rewriteContextWindowErrorStage } from '../../../../src/pipelines/chat/anthropic-messages/stages/rewrite-context-window-error.ts';
 import { shapeAnthropicMessagesStage } from '../../../../src/pipelines/chat/anthropic-messages/stages/shape-messages.ts';
@@ -23,8 +25,11 @@ import {
   assertEquals,
   collectManagedStream,
   createTestHostScope,
+  jsonResponse,
   PIPELINE_CANARY_KEY,
+  sseResponse,
   stubUpstreamModel,
+  stubUpstreamRuntimeRepo,
   stubUpstreamServices,
   stubUpstreamSnapshot,
   withCanaryExit,
@@ -515,4 +520,161 @@ test('compressAnthropicInlineImages reuses compressed WebP across cloned payload
   assert(second.messages[0] === cloned.messages[0]);
   assert(Array.isArray(second.messages[0].content) && Array.isArray(cloned.messages[0].content));
   assert(second.messages[0].content[1] === cloned.messages[0].content[1]);
+});
+
+const makeCopilotWireHarness = (upstreamId: string) => {
+  clearInProcessCopilotTokenCache();
+  let state: unknown = null;
+  let version = 1;
+  const upstream = stubUpstreamSnapshot({
+    id: upstreamId,
+    kind: 'copilot',
+    config: {
+      githubHost: 'github.com',
+      githubToken: 'ghu_wire_test',
+      user: { id: 1, login: 'octocat', name: null, avatar_url: '' },
+    },
+  });
+  const repo = stubUpstreamRuntimeRepo({
+    upstreams: {
+      getById: async id => (id === upstreamId
+        ? {
+            ...upstream,
+            sortOrder: 0,
+            flagOverrides: {},
+            disabledPublicModelIds: [],
+            modelPrefix: null,
+            hue: 0,
+            state,
+            createdAt: '2026-08-01T00:00:00.000Z',
+            updatedAt: '2026-08-01T00:00:00.000Z',
+            version,
+          }
+        : null),
+      saveState: async (_id, mutate) => {
+        state = mutate(state, version);
+        version += 1;
+      },
+    },
+  });
+  const tokenResponse = () => jsonResponse({
+    token: 'copilot-wire-tok',
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    refresh_in: 1800,
+    endpoints: { api: 'https://api.individual.githubcopilot.com' },
+  });
+  return { upstream, repo, tokenResponse };
+};
+
+test('copilotAnthropicMessagesCountTokensPipeline accepts Copilot { total_tokens } 200 OK response verbatim', async () => {
+  const { upstream, repo, tokenResponse } = makeCopilotWireHarness('copilot-count-tokens-total');
+  const testHost = createTestHostScope();
+  const entry = asEntry(copilotAnthropicMessagesCountTokensPipeline);
+  const call = testHost.host.run(
+    entry,
+    {
+      'http.headers': [],
+      upstream,
+      model: claudeModel('claude-test'),
+      payload: {
+        body: {
+          model: 'claude-test',
+          max_tokens: 10,
+          messages: [{ role: 'user', content: 'hi' }],
+        },
+        anthropicBeta: [],
+      },
+    },
+    {
+      services: stubUpstreamServices({
+        repo,
+        fetcher: async () => async url => {
+          if (new URL(url).pathname === '/copilot_internal/v2/token') return tokenResponse();
+          return jsonResponse({ total_tokens: 42 });
+        },
+      }),
+    },
+  );
+
+  const result = await call;
+  testHost.host.discard(call);
+  testHost.host.close();
+  await testHost.settle();
+
+  expect(testHost.errors).toEqual([]);
+  expect(result.outcome).toEqual({ kind: 'result', value: { total_tokens: 42 } });
+});
+
+test('real copilotUpstreamPlugin.pipelines.anthropicMessages sends outbound x-initiator: agent for compact-trigger payload alongside Copilot auth and base headers', async () => {
+  const { upstream, repo, tokenResponse } = makeCopilotWireHarness('copilot-compact-wire');
+  let capturedUrl = '';
+  let capturedHeaders: Headers | undefined;
+
+  const entry = asEntry(copilotUpstreamPlugin.pipelines.anthropicMessages!);
+  const testHost = createTestHostScope();
+  const call = testHost.host.run(
+    entry,
+    {
+      'http.headers': [
+        ['x-initiator', 'user'],
+        ['x-client-leaked', 'must-strip'],
+      ],
+      upstream,
+      model: claudeModel('claude-test'),
+      payload: {
+        body: {
+          model: 'claude-test',
+          max_tokens: 64,
+          messages: [{ role: 'user', content: COMPACT_LAST_MESSAGE_TEXT }],
+        },
+        anthropicBeta: [],
+      },
+    },
+    {
+      services: stubUpstreamServices({
+        repo,
+        fetcher: async () => async (url, init) => {
+          if (new URL(url).pathname === '/copilot_internal/v2/token') return tokenResponse();
+          capturedUrl = url;
+          capturedHeaders = new Headers(init?.headers);
+          const messageStart = {
+            type: 'message_start',
+            message: {
+              id: 'msg_wire_1',
+              type: 'message',
+              role: 'assistant',
+              model: 'claude-test',
+              content: [],
+              stop_reason: null,
+              stop_details: null,
+              stop_sequence: null,
+              usage: { input_tokens: 10, output_tokens: 0 },
+            },
+          };
+          return sseResponse(
+            `event: message_start\ndata: ${JSON.stringify(messageStart)}\n\n`
+            + 'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+          );
+        },
+      }),
+    },
+  );
+
+  const result = await call;
+  expect(result.outcome.kind).toBe('stream');
+  if (result.outcome.kind !== 'stream') throw new Error('expected stream outcome');
+  const collected = await collectManagedStream(testHost.host, result.outcome.stream);
+  testHost.host.discard(call);
+  testHost.host.close();
+  await testHost.settle();
+
+  expect(testHost.errors).toEqual([]);
+  expect(collected.ok).toBe(true);
+  expect(capturedUrl).toBe('https://api.individual.githubcopilot.com/v1/messages');
+  expect(capturedHeaders?.get('x-initiator')).toBe('agent');
+  expect(capturedHeaders?.get('x-interaction-type')).toBe('conversation-compaction');
+  expect(capturedHeaders?.get('authorization')).toBe('Bearer copilot-wire-tok');
+  expect(capturedHeaders?.get('editor-version')).toMatch(/^vscode\//);
+  expect(capturedHeaders?.get('x-request-id')).toBeTruthy();
+  expect(capturedHeaders?.get('x-client-leaked')).toBeNull();
 });

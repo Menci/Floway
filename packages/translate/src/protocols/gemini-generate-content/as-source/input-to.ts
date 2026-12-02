@@ -1,5 +1,3 @@
-import { klona } from 'klona/json';
-
 import { partitionGeminiGenerateContentTurns, type GeminiGenerateContentConversationTurn as GeminiGenerateContentTurn } from './conversation-turns.ts';
 import type { GeminiGenerateContentSourceAssistantTurn } from './round-trip.ts';
 import { geminiFunctionParameters, geminiResponseSchema } from './schema.ts';
@@ -18,8 +16,10 @@ import type {
   IRInputClientItem,
   IRInputToolResultContentPart,
 } from '../../../ir/input/types.ts';
+import { cloneJsonValue } from '../../../shared/clone.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { generateContentServiceTierToIR } from '../service-tier.ts';
+import { finiteJsonNumberValue } from '@floway-dev/protocols/common';
 import { geminiGenerateContentPartKind } from '@floway-dev/protocols/gemini-generate-content';
 import type { GeminiGenerateContentThinkingConfig, GeminiGenerateContentContent, GeminiGenerateContentPart, GeminiGenerateContentPayload, GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
 
@@ -261,7 +261,8 @@ export const readGeminiGenerateContentRequest = (payload: GeminiGenerateContentR
 const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentRequest): IRInputSettings => {
   const config = payload.generationConfig ?? undefined;
   const thinkingConfig = config?.thinkingConfig ?? undefined;
-  const budget = thinkingConfig?.thinkingBudget ?? undefined;
+  const rawBudget = thinkingConfig?.thinkingBudget ?? undefined;
+  const budget = finiteJsonNumberValue(rawBudget);
   // A level is what the caller stated, including an empty one: it is an open
   // string, and a target that accepts it forwards it verbatim. A budget is a
   // different quantity the caller may state instead, so it travels on its own
@@ -269,14 +270,14 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentRequest
   const statedLevel = geminiGenerateContentReasoningEffortToIR(thinkingConfig);
   // Reject a simultaneous budget and non-empty thinking level. The empty string is exempt from this conflict check.
   // https://github.com/cline/cline/issues/7957
-  if (statedLevel !== undefined && statedLevel !== '' && budget !== undefined) {
+  if (statedLevel !== undefined && statedLevel !== '' && rawBudget !== undefined) {
     throw new TranslateInputException('Unable to submit request because thinking_budget and thinking_level are not supported together.');
   }
   // A zero thinking budget maps to disabled reasoning.
   const effort = statedLevel ?? (budget === 0 ? 'none' : undefined);
   const schema = config === undefined ? undefined : geminiResponseSchema(config);
   const outputFormat: IRInputOutputFormat | undefined = schema !== undefined
-    ? { type: 'json_schema', schema: klona(schema), name: 'gemini_response' }
+    ? { type: 'json_schema', schema: cloneJsonValue(schema), name: 'gemini_response' }
     : config?.responseMimeType === 'application/json' ? { type: 'json_object' } : undefined;
   const serviceTier = generateContentServiceTierToIR(payload.serviceTier);
 
@@ -296,7 +297,7 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentRequest
     ...(config?.frequencyPenalty == null ? {} : { frequency_penalty: config.frequencyPenalty }),
     ...(effort === undefined ? {} : { reasoning_effort: effort }),
     // A negative budget asks the model to choose its own and states no number.
-    ...(budget === undefined || budget <= 0 ? {} : { reasoning_budget: budget }),
+    ...(rawBudget === undefined || budget === undefined || budget <= 0 ? {} : { reasoning_budget: rawBudget }),
     ...(budget === undefined || budget >= 0 ? {} : { reasoning_budget_dynamic: true }),
   };
 };

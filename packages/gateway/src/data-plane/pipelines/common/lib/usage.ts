@@ -365,6 +365,17 @@ export const normalizeOpenAIResponsesUsageObject = (
   return next ?? usage;
 };
 
+export const normalizeOpenAIResponsesResultUsage = <T extends { readonly usage?: unknown }>(
+  value: T,
+  options: NormalizeOpenAIUsageOptions,
+): T => {
+  const usage = asJsonObject(value.usage);
+  if (!usage) return value;
+  const nextUsage = normalizeOpenAIResponsesUsageObject(usage, options);
+  if (nextUsage === usage) return value;
+  return { ...value, usage: nextUsage };
+};
+
 export const normalizeOpenAIResponsesUsageEvent = (
   event: OpenAIResponsesStreamEventEx,
   options: NormalizeOpenAIUsageOptions,

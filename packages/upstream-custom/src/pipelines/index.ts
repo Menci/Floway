@@ -9,7 +9,6 @@ import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protocols/rerank';
 import {
   createUpstreamDialStage,
-  defaultParseResponseConfig,
   encodeJsonBody,
   headersForAnthropicMessagesCall,
   httpTerminal,
@@ -62,8 +61,8 @@ const composeCustomPipeline = <Op extends UpstreamOperation>(
       customIngressHeaderRulesStage,
       createUpstreamDialStage<Op>({
         name: `custom:${op}:dial`,
+        op,
         prepare,
-        parse: defaultParseResponseConfig(op),
       }),
     ],
     ending: httpTerminal,

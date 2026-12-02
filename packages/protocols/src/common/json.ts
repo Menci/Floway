@@ -15,7 +15,7 @@ const jsonWithRawCheck = JSON as typeof JSON & { isRawJSON?: (value: unknown) =>
 const isRawJson = (value: unknown): value is { readonly rawJSON: string } =>
   jsonWithRawCheck.isRawJSON?.(value) === true;
 
-export const isRawNumber = (value: unknown): boolean => isRawJson(value);
+export const isRawNumber = (value: unknown): value is { readonly rawJSON: string } => isRawJson(value);
 
 export const isFiniteJsonNumber = (value: unknown): value is JsonNumber =>
   typeof value === 'number'
@@ -29,15 +29,6 @@ export const nonNegativeJsonInteger = (value: unknown): number | undefined => {
   const number = finiteJsonNumberValue(value);
   if (number === undefined || !Number.isSafeInteger(number) || number < 0) return undefined;
   return number === 0 ? 0 : number;
-};
-
-// Read a numeric answer field, keeping an exact source token when the parser
-// preserved one and rejecting anything that is not a finite number.
-// The token is returned as-is: a rebuilt `{ rawJSON }` object loses the
-// intrinsic `JSON.rawJSON` identity and serializes as a plain object.
-export const parseJsonNumber = (value: unknown, field: string): JsonNumber => {
-  if (!isFiniteJsonNumber(value)) throw new Error(`${field} must be a finite number`);
-  return value;
 };
 
 export const parseJSONWithRawNumbers = (text: string): unknown => JSON.parse(text, (_key: string, value: unknown, context?: { source: string }) => {

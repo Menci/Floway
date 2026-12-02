@@ -320,23 +320,18 @@ describe('image/openai-images-generations & image/openai-images-edits pipelines'
     });
     expect(observedUpstreamForm?.get('model')).toBe('gpt-image-2-up');
 
-    // 2. JSON images references (inline data URL + remote reference).
+    // 2. JSON images references (inline data URL + remote reference) including floating-point `n: 1.0`.
     const jsonRes = await app.request('/v1/images/edits', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: 'gpt-image-2',
-        prompt: 'blend both',
-        images: [
-          { image_url: 'data:image/png;base64,AQID' },
-          { file_id: 'file-123' },
-        ],
-      }),
+      body: '{"model":"gpt-image-2","prompt":"blend both","n":1.0,"images":[{"image_url":"data:image/png;base64,AQID"},{"file_id":"file-123"}]}',
     });
     expect(jsonRes.status).toBe(200);
     expect(capturedPayloads[1]?.images[0]?.type).toBe('inline');
     expect(capturedPayloads[1]?.images[1]?.type).toBe('reference');
+    expect(capturedPayloads[1]?.parameters.n).toBe(1);
     expect(observedUpstreamJson?.model).toBe('gpt-image-2-up');
+    expect(observedUpstreamJson?.n).toBe(1);
 
     // 3. Invalid multipart body (bare catch -> 400).
     const brokenMp = await app.request('/v1/images/edits', {

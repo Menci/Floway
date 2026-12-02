@@ -5,7 +5,6 @@ import {
 } from './stages/encode-http.ts';
 import { enterAnthropicMessagesBodyStage } from './stages/enter-body.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
-import { projectAnthropicMessagesAffinityStage } from './stages/project-affinity.ts';
 import type {
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
@@ -70,7 +69,6 @@ export const createAnthropicMessagesHttpPipeline = (
           onEmptyCandidates: ({ requestedModel, sawModel }) =>
             anthropicServeFailureError(noViableCandidateFailure(sawModel, requestedModel), 'generate'),
         }),
-        projectAnthropicMessagesAffinityStage,
       ],
       ending: enterAnthropicMessagesBodyStage,
       targets: {

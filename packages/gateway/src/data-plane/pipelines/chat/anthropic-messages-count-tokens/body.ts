@@ -1,6 +1,5 @@
 import { createAnthropicMessagesCountTokensEgressPipeline } from './egress.ts';
 import { prepareAnthropicMessagesCountTokensBodyStage } from './stages/prepare-body.ts';
-import { routeAnthropicMessagesCountTokensTargetStage } from './stages/route-target.ts';
 import { translateAnthropicCountTokensToGeminiStage } from './stages/translate-gemini.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import type {
@@ -13,6 +12,7 @@ import {
   type ChatCountTokensBodyPipeline,
   type ChatCountTokensBodyTargets,
 } from '../common/facts.ts';
+import { createChatCountTokensBodyDispatchStage } from '../common/stages/dispatch-count-tokens-body.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';
 import type {
@@ -68,7 +68,12 @@ export const createAnthropicMessagesCountTokensBodyPipeline = (
       selectedCandidate: optional<SelectedCandidate>(),
     },
     stages: [prepareAnthropicMessagesCountTokensBodyStage],
-    ending: routeAnthropicMessagesCountTokensTargetStage,
+    ending: createChatCountTokensBodyDispatchStage({
+      name: 'anthropic-messages-count-tokens:route-target',
+      sourceOp: 'anthropicMessagesCountTokens',
+      nativeTarget: 'anthropicMessages',
+      translatedTarget: 'geminiGenerateContent',
+    }),
     targets: {
       native: egress,
       geminiGenerateContent: translateToGemini,

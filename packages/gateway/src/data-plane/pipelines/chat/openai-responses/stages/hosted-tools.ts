@@ -702,13 +702,16 @@ const synthesizeTerminalEvent = (
 };
 
 const notificationFromProtocolError = (error: ProtocolError, status: number): JsonObject => {
-  if (typeof error.body !== 'string') {
+  if (isJsonObject(error.body)) {
     return { ...error.body, type: 'error' };
   }
+  const message = typeof error.body === 'string'
+    ? error.body || `Upstream request failed with status ${status}.`
+    : JSON.stringify(error.body);
   return {
     type: 'error',
     code: status >= 500 ? 'server_error' : 'invalid_request_error',
-    message: error.body || `Upstream request failed with status ${status}.`,
+    message,
     param: null,
   };
 };
@@ -990,15 +993,13 @@ const consumeTurnStreaming = async function* (
 
 export interface CreateOpenAIResponsesHostedToolsStageOptions {
   readonly subRequests: GatewaySubRequestEntries;
-  readonly registrations?: readonly ServerToolRegistration[];
-  readonly maxBufferBytes?: number;
 }
 
 export const createOpenAIResponsesHostedToolsStage = (
   options: CreateOpenAIResponsesHostedToolsStageOptions,
 ) => {
-  const registrations = options.registrations ?? [webSearchServerTool, imageGenerationServerTool];
-  const maxBufferBytes = options.maxBufferBytes ?? DEFAULT_MAX_COLLECTED_RESPONSE_BYTES;
+  const registrations: readonly ServerToolRegistration[] = [webSearchServerTool, imageGenerationServerTool];
+  const maxBufferBytes = DEFAULT_MAX_COLLECTED_RESPONSE_BYTES;
 
   return chatOperationFacts<'openaiResponses'>().defineStage({
     name: 'openai-responses:hosted-tools',

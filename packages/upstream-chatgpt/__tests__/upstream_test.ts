@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
+import { ensureChatGPTAccessToken } from '../src/access-token.ts';
 import {
   CHATGPT_CLI_VERSION,
   CHATGPT_ORIGINATOR,
@@ -1189,6 +1190,229 @@ describe('chatgpt bespoke stages canary preservation', () => {
     expect(answer[PIPELINE_CANARY_KEY]).toBe('chatgpt-canary-value');
     expect(answer.http?.status).toBe(400);
     harness.host.discard(call);
+    harness.host.close();
+    await harness.settle();
+    expect(harness.errors).toEqual([]);
+  });
+});
+
+describe('real-seam concurrent control-plane and data-plane OAuth single-flight refresh', () => {
+  const oauthTokenUrl = 'https://auth.openai.com/oauth/token';
+
+  const makeOAuthResponse = (accessToken: string, refreshToken: string): Response => new Response(JSON.stringify({
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    expires_in: 3600,
+    id_token: [
+      Buffer.from('{}').toString('base64url'),
+      Buffer.from(JSON.stringify({
+        email: 'a@b.com',
+        'https://api.openai.com/auth': { chatgpt_account_id: 'acc', chatgpt_user_id: 'usr', chatgpt_plan_type: 'plus' },
+      })).toString('base64url'),
+      Buffer.from('sig').toString('base64url'),
+    ].join('.'),
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+  const makeModelsResponse = (): Response => new Response(JSON.stringify({
+    models: [{ slug: 'gpt-5.4', display_name: 'gpt-5.4', supported_in_api: true, context_window: 200000 }],
+  }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+  const responsesEntry = asEntry(chatgptUpstreamPlugin.pipelines.openaiResponses!);
+
+  test('shares one /oauth/token flight between data-plane openaiResponses and control-plane getModels when data-plane aborts', async () => {
+    currentRecord = makeRecord({ accounts: [{ ...activeAccount, accessToken: null }] });
+
+    let oauthCalls = 0;
+    let markOAuthStarted!: () => void;
+    const oauthStarted = new Promise<void>(resolve => { markOAuthStarted = resolve; });
+    let releaseOAuth!: () => void;
+    const oauthGate = new Promise<void>(resolve => { releaseOAuth = resolve; });
+    let modelsAuthHeader: string | null = null;
+
+    const sharedFetcher: Fetcher = async (url, init) => {
+      if (url === oauthTokenUrl) {
+        oauthCalls += 1;
+        markOAuthStarted();
+        await oauthGate;
+        return makeOAuthResponse('at_cp_dp_rotated', 'rt_v2');
+      }
+      if (url.includes('/codex/models')) {
+        modelsAuthHeader = new Headers(init?.headers).get('authorization');
+        return makeModelsResponse();
+      }
+      return sseResponse();
+    };
+
+    const harness = createTestHostScope();
+    const dpCall = harness.host.run(
+      responsesEntry,
+      {
+        'http.headers': [],
+        upstream: makeSnapshot(currentRecord),
+        model,
+        payload: { model: model.id, input: [], stream: true },
+      },
+      { services: stubUpstreamServices({ repo: runtimeRepo, fetcher: async () => sharedFetcher }) },
+    );
+
+    await oauthStarted;
+
+    // Control plane joins the exact same in-flight OAuth rotation.
+    const cpModelsPromise = chatgptUpstreamPlugin.getModels(currentRecord, {
+      fetcher: sharedFetcher,
+      repo: runtimeRepo,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Abort the data-plane waiter; the flight must survive for control-plane getModels.
+    harness.host.abort(dpCall, new Error('client disconnected'));
+    releaseOAuth();
+
+    const [dpOutcome, models] = await Promise.all([dpCall, cpModelsPromise]);
+    expect(oauthCalls).toBe(1);
+    expect(dpOutcome.outcome.kind).toBe('error');
+    expect(modelsAuthHeader).toBe('Bearer at_cp_dp_rotated');
+    expect(models.some(m => m.id === 'gpt-5.4')).toBe(true);
+    expect((currentRecord.state as ChatGPTUpstreamState).accounts[0]!.refresh_token).toBe('rt_v2');
+
+    harness.host.discard(dpCall);
+    harness.host.close();
+    await harness.settle();
+    expect(harness.errors).toEqual([]);
+  });
+
+  test('aborting one waiter on shared /oauth/token failure surfaces error to survivor without duplicate waitUntil errors', async () => {
+    currentRecord = makeRecord({ accounts: [{ ...activeAccount, accessToken: null }] });
+
+    let oauthCalls = 0;
+    let markOAuthStarted!: () => void;
+    const oauthStarted = new Promise<void>(resolve => { markOAuthStarted = resolve; });
+    let releaseOAuth!: () => void;
+    const oauthGate = new Promise<void>(resolve => { releaseOAuth = resolve; });
+
+    const sharedFetcher: Fetcher = async url => {
+      if (url === oauthTokenUrl) {
+        oauthCalls += 1;
+        markOAuthStarted();
+        await oauthGate;
+        return new Response('upstream oauth outage', { status: 500 });
+      }
+      return sseResponse();
+    };
+
+    const harness = createTestHostScope();
+    const dpCall = harness.host.run(
+      responsesEntry,
+      {
+        'http.headers': [],
+        upstream: makeSnapshot(currentRecord),
+        model,
+        payload: { model: model.id, input: [], stream: true },
+      },
+      { services: stubUpstreamServices({ repo: runtimeRepo, fetcher: async () => sharedFetcher }) },
+    );
+
+    await oauthStarted;
+
+    const cpModelsPromise = chatgptUpstreamPlugin.getModels(currentRecord, {
+      fetcher: sharedFetcher,
+      repo: runtimeRepo,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Abort data-plane waiter while control-plane stays alive to receive the shared failure.
+    harness.host.abort(dpCall, new Error('dp cancelled'));
+    releaseOAuth();
+
+    const [dpResult] = await Promise.all([
+      dpCall,
+      expect(cpModelsPromise).rejects.toThrow(/500/),
+    ]);
+    expect(oauthCalls).toBe(1);
+    expect(dpResult.outcome.kind).toBe('error');
+
+    harness.host.discard(dpCall);
+    harness.host.close();
+    await harness.settle();
+    expect(harness.errors).toEqual([]);
+  });
+
+  test('coalesces a data-plane 401 retry with a concurrent control-plane forced refresh onto one /oauth/token flight', async () => {
+    currentRecord = makeRecord({
+      accounts: [{
+        ...activeAccount,
+        accessToken: { token: 'at_stale_401', expiresAt: farFutureMs, refreshedAt: '2026-06-01T00:00:00.000Z' },
+      }],
+    });
+
+    let oauthCalls = 0;
+    let responsesCalls = 0;
+    const seenResponsesAuth: Array<string | null> = [];
+    let markOAuthStarted!: () => void;
+    const oauthStarted = new Promise<void>(resolve => { markOAuthStarted = resolve; });
+    let releaseOAuth!: () => void;
+    const oauthGate = new Promise<void>(resolve => { releaseOAuth = resolve; });
+
+    const sharedFetcher: Fetcher = async (url, init) => {
+      if (url === oauthTokenUrl) {
+        oauthCalls += 1;
+        markOAuthStarted();
+        await oauthGate;
+        return makeOAuthResponse('at_coalesced_401', 'rt_v2');
+      }
+      responsesCalls += 1;
+      const auth = new Headers(init?.headers).get('authorization');
+      seenResponsesAuth.push(auth);
+      if (responsesCalls === 1) {
+        return new Response(JSON.stringify({ detail: 'expired token' }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return sseResponse();
+    };
+
+    const harness = createTestHostScope();
+    const dpCall = harness.host.run(
+      responsesEntry,
+      {
+        'http.headers': [],
+        upstream: makeSnapshot(currentRecord),
+        model,
+        payload: { model: model.id, input: [], stream: true },
+      },
+      { services: stubUpstreamServices({ repo: runtimeRepo, fetcher: async () => sharedFetcher }) },
+    );
+
+    // Wait until DP receives 401 and enters its failedAccessToken refresh flight.
+    await oauthStarted;
+
+    // Concurrent control-plane forced refresh joins the exact same in-flight rotation.
+    const cpForcedPromise = ensureChatGPTAccessToken({
+      upstreamId: currentRecord.id,
+      accountId: 'acc',
+      repo: runtimeRepo.upstreams,
+      fetcher: sharedFetcher,
+      force: true,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    releaseOAuth();
+
+    const [dpResult, cpEntry] = await Promise.all([dpCall, cpForcedPromise]);
+    expect(oauthCalls).toBe(1);
+    expect(responsesCalls).toBe(2);
+    expect(seenResponsesAuth).toEqual(['Bearer at_stale_401', 'Bearer at_coalesced_401']);
+    expect(cpEntry.token).toBe('at_coalesced_401');
+    expect(dpResult.outcome.kind).toBe('stream');
+    if (dpResult.outcome.kind !== 'stream') throw new Error('expected stream');
+    const collected = await collectManagedStream(harness.host, dpResult.outcome.stream);
+    expect(collected.ok).toBe(true);
+
+    harness.host.discard(dpCall);
     harness.host.close();
     await harness.settle();
     expect(harness.errors).toEqual([]);

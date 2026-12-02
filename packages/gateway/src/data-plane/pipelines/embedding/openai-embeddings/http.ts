@@ -1,7 +1,5 @@
 import { createOpenAIEmbeddingsEgressPipeline } from './egress.ts';
 import { openaiEmbeddingsEncodeStage } from './stages/encode.ts';
-import { openaiEmbeddingsEnterEgressStage } from './stages/enter-egress.ts';
-import { openaiEmbeddingsFilterCandidatesStage } from './stages/filter-candidates.ts';
 import { openaiEmbeddingsParseStage } from './stages/parse.ts';
 import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
 import {
@@ -11,6 +9,7 @@ import {
   type UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
 import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
@@ -42,8 +41,11 @@ export const createOpenAIEmbeddingsHttpPipeline = (
   stages: [
     openaiEmbeddingsParseStage,
     openaiEmbeddingsEncodeStage,
-    createResolveCandidatesStage({ kind: 'embedding', name: 'openai-embeddings:resolve-candidates' }),
-    openaiEmbeddingsFilterCandidatesStage,
+    createResolveCandidatesStage({
+      kind: 'embedding',
+      name: 'openai-embeddings:resolve-candidates',
+      filter: candidate => candidate.model.endpoints.openaiEmbeddings !== undefined,
+    }),
     createFailoverStage<'openaiEmbeddings'>({
       name: 'openai-embeddings:failover',
       onEmptyCandidates: ({ requestedModel, sawModel }) => ({
@@ -60,7 +62,7 @@ export const createOpenAIEmbeddingsHttpPipeline = (
       }),
     }),
   ],
-  ending: openaiEmbeddingsEnterEgressStage,
+  ending: createEnterEgressStage<'openaiEmbeddings'>('openai-embeddings:enter-egress'),
   targets: {
     egress: createOpenAIEmbeddingsEgressPipeline(plugins),
   },

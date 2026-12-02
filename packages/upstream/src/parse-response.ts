@@ -2,6 +2,7 @@ import type {
   ProtocolError,
   UpstreamOperation,
   UpstreamOutcome,
+  UpstreamPayload,
   UpstreamResult,
   UpstreamStreamItem,
 } from './upstream.ts';
@@ -13,6 +14,7 @@ import {
   decodeAnthropicMessagesStream,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
+  finiteJsonNumberValue,
   isEventStreamMediaType,
   isJsonObject,
   parseJSONWithRawNumbers,
@@ -27,10 +29,7 @@ import {
   decodeGeminiGenerateContentCountTokensResult,
   decodeGeminiGenerateContentStream,
 } from '@floway-dev/protocols/gemini-generate-content';
-import {
-  decodeOpenAIAudioTranscriptionsResult,
-  decodeOpenAIAudioTranscriptionsStream,
-} from '@floway-dev/protocols/openai-audio';
+import { decodeOpenAIAudioTranscriptionsStream } from '@floway-dev/protocols/openai-audio';
 import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
 import {
   decodeOpenAICompletionsResult,
@@ -43,14 +42,14 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 
 export const DEFAULT_MAX_UPSTREAM_BODY_BYTES = 64 * 1024 * 1024;
-export const DEFAULT_MAX_UPSTREAM_ERROR_BODY_BYTES = 1024 * 1024;
+const DEFAULT_MAX_UPSTREAM_ERROR_BODY_BYTES = 1024 * 1024;
 
 const NON_SSE_SNIPPET_MAX_BYTES = 4096;
 const NON_SSE_SNIPPET_MAX_CHARS = 1024;
 
 const textDecoder = new TextDecoder();
 
-export type UpstreamBodyReadError =
+type UpstreamBodyReadError =
   | { readonly kind: 'transport'; readonly error: HttpStreamError }
   | { readonly kind: 'too-large'; readonly maxBytes: number };
 
@@ -58,7 +57,7 @@ export type UpstreamStreamDecoder<Item> = (
   body: ProtocolByteStream<HttpStreamError>,
 ) => ProtocolEventStream<Item, HttpStreamError>;
 
-export type UpstreamScalarDecoder<Value> = (
+type UpstreamScalarDecoder<Value> = (
   bytes: Uint8Array,
   response: HttpResponseFact<null>,
 ) => Result<Value, string>;
@@ -77,12 +76,12 @@ export type ParseResponseConfig<Op extends UpstreamOperation> =
     readonly maxErrorBytes?: number;
   };
 
-export interface ParsedUpstreamError {
+interface ParsedUpstreamError {
   readonly http: HttpResponseFact<null>;
   readonly error: ProtocolError;
 }
 
-export interface ParsedUpstreamResponse<Op extends UpstreamOperation> {
+interface ParsedUpstreamResponse<Op extends UpstreamOperation> {
   readonly http: HttpResponseFact | null;
   readonly outcome: UpstreamOutcome<Op>;
 }
@@ -99,20 +98,20 @@ const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8A
   return merged;
 };
 
-export const stripHttpResponseBody = (response: HttpResponseFact): HttpResponseFact<null> => ({
+const stripHttpResponseBody = (response: HttpResponseFact): HttpResponseFact<null> => ({
   status: response.status,
   headers: response.headers,
   body: null,
   startedAt: response.startedAt,
 });
 
-export const transportFailureError = (error: HttpStreamError): ProtocolError => ({
+const transportFailureError = (error: HttpStreamError): ProtocolError => ({
   body: error.message,
   source: 'upstream',
   status: 502,
 });
 
-export const readUpstreamBody = async (
+const readUpstreamBody = async (
   body: ManagedStream<Uint8Array, HttpStreamError> | null,
   scope: Pick<HostScope, 'read'>,
   maxBytes: number = DEFAULT_MAX_UPSTREAM_BODY_BYTES,
@@ -202,7 +201,7 @@ const readBodySnippet = async (
   return formatSnippet(chunks, totalBytes, truncated);
 };
 
-export const parseUpstreamErrorResponse = async (
+const parseUpstreamErrorResponse = async (
   response: HttpResponseFact<ManagedStream<Uint8Array, HttpStreamError> | null>,
   scope: Pick<HostScope, 'read'>,
   maxBytes: number = DEFAULT_MAX_UPSTREAM_ERROR_BODY_BYTES,
@@ -225,11 +224,11 @@ export const parseUpstreamErrorResponse = async (
   }
 
   const text = textDecoder.decode(read.value);
-  let body: JsonObject | string = text;
+  let body: JsonObject | readonly unknown[] | string = text;
   if (text.length > 0) {
     try {
-      const parsed = parseJSONWithRawNumbers(text);
-      if (isJsonObject(parsed)) {
+      const parsed: unknown = JSON.parse(text);
+      if (isJsonObject(parsed) || Array.isArray(parsed)) {
         body = parsed;
       }
     } catch {
@@ -438,22 +437,14 @@ export const decodeJsonBody = <Value>(
   return validated;
 };
 
-export const decodeJsonObjectBody = (label: string): UpstreamScalarDecoder<JsonObject> =>
+const decodeJsonObjectBody = (label: string): UpstreamScalarDecoder<JsonObject> =>
   decodeJsonBody(label, parsed => (
     isJsonObject(parsed)
       ? { ok: true, value: parsed }
       : { ok: false, error: `${label} response body must be a JSON object` }
   ));
 
-export const decodeRawBytesBody: UpstreamScalarDecoder<Uint8Array> = bytes => ({ ok: true, value: bytes });
-
-const decodeAudioTranscriptionsBody: UpstreamScalarDecoder<Uint8Array> = (bytes, response) => {
-  const result = decodeOpenAIAudioTranscriptionsResult(bytes, getHeader(response.headers, 'content-type'));
-  if (!result.ok) {
-    return { ok: false, error: `Invalid OpenAI Audio Transcriptions JSON response: ${formatErrorMessage(result.error)}` };
-  }
-  return result;
-};
+const decodeRawBytesBody: UpstreamScalarDecoder<Uint8Array> = bytes => ({ ok: true, value: bytes });
 
 const DEFAULT_PARSE_RESPONSE_CONFIGS: { readonly [Op in UpstreamOperation]: ParseResponseConfig<Op> } = {
   openaiChatCompletions: { decodeStream: decodeOpenAIChatCompletionsStream },
@@ -484,13 +475,27 @@ const DEFAULT_PARSE_RESPONSE_CONFIGS: { readonly [Op in UpstreamOperation]: Pars
   },
   openaiAudioTranscriptions: {
     decodeStream: decodeOpenAIAudioTranscriptionsStream,
-    decodeScalar: decodeAudioTranscriptionsBody,
+    decodeScalar: decodeRawBytesBody,
   },
   rerank: { decodeScalar: decodeRawBytesBody },
   decision: { decodeScalar: decodeRawBytesBody },
   alphaSearch: { decodeScalar: decodeJsonObjectBody('Alpha Search') },
 };
 
+const expectedChoicesFromChatPayload = (payload: UpstreamPayload<'openaiChatCompletions'> | undefined): number => {
+  const n = finiteJsonNumberValue(payload?.n);
+  return n !== undefined && Number.isInteger(n) && n > 0 ? n : 1;
+};
+
 export const defaultParseResponseConfig = <Op extends UpstreamOperation>(
   op: Op,
-): ParseResponseConfig<Op> => DEFAULT_PARSE_RESPONSE_CONFIGS[op];
+  payload?: UpstreamPayload<Op>,
+): ParseResponseConfig<Op> => {
+  if (op === 'openaiChatCompletions' && payload !== undefined) {
+    const expectedChoices = expectedChoicesFromChatPayload(payload as UpstreamPayload<'openaiChatCompletions'>);
+    return {
+      decodeStream: body => decodeOpenAIChatCompletionsStream(body, { expectedChoices }),
+    } as ParseResponseConfig<Op>;
+  }
+  return DEFAULT_PARSE_RESPONSE_CONFIGS[op];
+};

@@ -4,8 +4,8 @@ import {
   replaceSoleAccount,
   type ClaudeCodeAccountCredential,
 } from '../../../../state.ts';
-import type { JsonObject } from '@floway-dev/protocols/common';
-import type { UpstreamsRepoSlim } from '@floway-dev/upstream';
+import { isJsonObject } from '@floway-dev/protocols/common';
+import type { ProtocolError, UpstreamsRepoSlim } from '@floway-dev/upstream';
 
 // Credential-class terminal sentinels on upstream 400/403 bodies signaling a
 // permanently disabled or OAuth-banned organization. Mirrors sub2api
@@ -20,10 +20,10 @@ export interface ClaudeCodeTerminalSentinelMatch {
 
 export const detectClaudeCodeTerminalSentinel = (
   status: number,
-  body: JsonObject | string,
+  body: ProtocolError['body'],
 ): ClaudeCodeTerminalSentinelMatch | null => {
   if (status !== 400 && status !== 403) return null;
-  if (typeof body === 'string') return null;
+  if (!isJsonObject(body)) return null;
   const errorField = body.error;
   if (typeof errorField !== 'object' || errorField === null || Array.isArray(errorField)) return null;
   const { type, message } = errorField as { type?: unknown; message?: unknown };

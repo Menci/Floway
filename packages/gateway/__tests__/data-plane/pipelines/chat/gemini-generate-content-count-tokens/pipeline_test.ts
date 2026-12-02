@@ -20,6 +20,7 @@ import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import type { ApiKey, User } from '../../../../../src/repo/types.ts';
 import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../../repo/memory.ts';
+import { createStrictWaitUntil } from '../../strict-wait-until.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import {
   asEntry,
@@ -230,7 +231,7 @@ describe('chat/gemini-generate-content-count-tokens pipeline', () => {
     });
     const entry = asEntry(createGeminiGenerateContentCountTokensHttpPipeline({ body }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -243,13 +244,10 @@ describe('chat/gemini-generate-content-count-tokens pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
-    // 1. Direct contents payload with raw JSON float 1.0 (must preserve without arithmetic crash).
+    // 1. Direct contents payload with float 1.0 parses cleanly as standard JSON number.
     const res1 = await app.request('/v1beta/models/models/gemini-2.5-pro:countTokens', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -276,14 +274,21 @@ describe('chat/gemini-generate-content-count-tokens pipeline', () => {
     expect(seenPayloads[1]?.systemInstruction).toEqual({ parts: [{ text: '' }] });
     expect(seenPayloads[1]?.contents.map(c => c.role)).toEqual(['user', 'user']);
 
-    // 3. Empty generateContentRequest normalizes absent contents to [].
-    const resEmptyGcr = await app.request('/v1beta/models/gemini-2.5-pro:countTokens', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ generateContentRequest: {} }),
-    });
-    expect(resEmptyGcr.status).toBe(200);
-    expect(seenPayloads[2]?.contents).toEqual([]);
+    // 3. Empty and explicit-null payloads normalize missing/nullish contents to [].
+    for (const nullishBody of [
+      { generateContentRequest: {} },
+      { contents: null },
+      { generateContentRequest: null },
+      { generateContentRequest: { contents: null } },
+    ]) {
+      const resNullish = await app.request('/v1beta/models/gemini-2.5-pro:countTokens', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(nullishBody),
+      });
+      expect(resNullish.status).toBe(200);
+      expect(seenPayloads.at(-1)?.contents).toEqual([]);
+    }
 
     // 4. Non-array contents / non-object generateContentRequest -> 400 INVALID_ARGUMENT.
     for (const invalidBody of [
@@ -313,7 +318,7 @@ describe('chat/gemini-generate-content-count-tokens pipeline', () => {
     abortCtrl.abort('gone');
     expect((await abortPromise).status).toBe(499);
 
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
     expect(dumpStubs.stored.at(-1)?.record.meta.error).toBeNull();
     // Zero billing entries and zero performance rows for token counting.
     expect(await repo.usage.listAll()).toHaveLength(0);
@@ -376,7 +381,7 @@ describe('chat/gemini-generate-content-count-tokens pipeline', () => {
     });
     const entry = asEntry(createGeminiGenerateContentCountTokensHttpPipeline({ body }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -389,10 +394,7 @@ describe('chat/gemini-generate-content-count-tokens pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     // 1. Translated `{ input_tokens: 42 }` -> `{ totalTokens: 42 }`, stripping `stream` & unsupported Gemini fields.
@@ -458,7 +460,7 @@ describe('chat/gemini-generate-content-count-tokens pipeline', () => {
     });
     expect(resMissing.status).toBe(404);
 
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
     expect(await repo.usage.listAll()).toHaveLength(0);
     expect(await repo.performance.listAll()).toHaveLength(0);
   });

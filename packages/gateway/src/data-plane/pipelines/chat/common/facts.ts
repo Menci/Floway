@@ -1,12 +1,9 @@
 import type { ApiKey } from '../../../../repo/types.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import {
-  gatewayBaseFacts,
   gatewayOperationFacts,
   type ChatTargetApi,
   type GatewayAuth,
-  type GatewayBaseRequestFacts,
-  type GatewayBaseResponseFacts,
   type GatewayRequestFacts,
   type GatewayResponseFacts,
   type SelectedCandidate,
@@ -20,7 +17,6 @@ import type { UpstreamOperation, UpstreamOutcome, UpstreamPayload } from '@flowa
 export interface OpenAIChatCompletionsDelivery {
   readonly stream: boolean;
   readonly includeUsageChunk: boolean;
-  readonly expectedChoices: number;
 }
 
 export interface OpenAIResponsesHttpDelivery {
@@ -67,9 +63,6 @@ export interface ChatExtraRequestFacts {
   readonly targetApi: ChatTargetApi;
 }
 
-export type ChatBaseRequestFacts = GatewayBaseRequestFacts & ChatExtraRequestFacts;
-export type ChatBaseResponseFacts = GatewayBaseResponseFacts;
-
 export type ChatRequestFacts<
   Op extends UpstreamOperation,
   Delivery = never,
@@ -78,12 +71,6 @@ export type ChatRequestFacts<
 };
 
 export type ChatResponseFacts<Op extends UpstreamOperation> = GatewayResponseFacts<Op>;
-
-export const chatBaseFacts: FactSpace<
-  ChatBaseRequestFacts,
-  ChatBaseResponseFacts,
-  GatewayServices
-> = gatewayBaseFacts.extend<ChatExtraRequestFacts, object, GatewayServices>();
 
 const sharedChatOperationFacts = gatewayOperationFacts<UpstreamOperation>().extend<
   ChatExtraRequestFacts & { readonly delivery: unknown },

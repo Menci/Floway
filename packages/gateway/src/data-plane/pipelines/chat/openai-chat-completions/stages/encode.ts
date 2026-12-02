@@ -8,7 +8,6 @@ import {
   type OpenAIChatCompletionsDelivery,
 } from '../../common/facts.ts';
 import { DEFAULT_MAX_COLLECTED_RESPONSE_BYTES } from '../../common/lib/json-bytes.ts';
-import { createOpenAIChatCompletionsCompletenessValidator } from '../../common/lib/stream-completeness.ts';
 import {
   collectOpenAIChatCompletionsStream,
   isOpenAIChatCompletionsErrorEvent,
@@ -180,7 +179,6 @@ export const createOpenAIChatCompletionsEncodeStage = (
       HttpStreamError
     >(outcome.stream, async function* (inner, producer) {
       const cursor = producer.read(inner);
-      const completeness = createOpenAIChatCompletionsCompletenessValidator(delivery.expectedChoices);
       let sawError = false;
       yield* encodeSseByteStream(cursor, producer, {
         keepAlive: sseCommentFrame('keepalive'),
@@ -198,18 +196,10 @@ export const createOpenAIChatCompletionsEncodeStage = (
             producer.services.dump?.failed(errorMessage);
             return { frames, done: true };
           }
-          completeness.observe(event);
           return frames;
         },
         trailer: () => {
           if (sawError) return [];
-          if (!completeness.isComplete()) {
-            const error = new Error(completeness.incompleteMessage);
-            const payload = openaiInternalErrorPayload(toInternalDebugError(error));
-            producer.services.dump?.failed(error);
-            producer.services.dump?.clientFrame(eventFrame(payload));
-            return [serializeSseFrame(sseFrame(JSON.stringify(payload)))];
-          }
           producer.services.dump?.clientFrame(doneFrame());
           return [serializeSseFrame(sseFrame('[DONE]'))];
         },

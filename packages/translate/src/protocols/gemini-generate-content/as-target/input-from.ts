@@ -1,5 +1,3 @@
-import { klona } from 'klona/json';
-
 import type { GeminiGenerateContentInputAssistantTurn } from './assistant-turn.ts';
 import type { RestoredAssistantTurn } from '../../../composition/reading.ts';
 import type { IRInputAssistantItemWithCallIds, IRInputToolResultItemWithCallId, IRInputTurnWithCallIds } from '../../../composition/request/call-ids.ts';
@@ -14,13 +12,14 @@ import type {
   IRInputTool,
   IRInputToolChoice,
 } from '../../../ir/input/types.ts';
+import { cloneJsonValue } from '../../../shared/clone.ts';
 import { buildCustomToolInputSchema } from '../../../shared/custom-tool.ts';
 import { isDataURL, parseDataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
 import { generateContentServiceTierFromIR } from '../service-tier.ts';
-import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import { finiteJsonNumberValue, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentBlob,
   GeminiGenerateContentContent,
@@ -345,7 +344,7 @@ const buildConversation = (
     if (piece.kind === 'restored') {
       flushClientRun();
       hoisting = false;
-      appendModelParts(klona(piece.turn.flatMap(entry => entry.parts)));
+      appendModelParts(cloneJsonValue(piece.turn.flatMap(entry => entry.parts)));
       continue;
     }
     if (piece.kind === 'assistant') {
@@ -381,7 +380,7 @@ const buildConversation = (
 
 const toolFromIR = (tool: IRInputTool): GeminiGenerateContentFunctionDeclaration => {
   const schema = tool.type === 'function'
-    ? tool.parameters === undefined ? undefined : klona(tool.parameters)
+    ? tool.parameters === undefined ? undefined : cloneJsonValue(tool.parameters)
     : buildCustomToolInputSchema(tool.format);
   return {
     name: tool.name,
@@ -442,7 +441,7 @@ const thinkingLevelFromEffort = (effort: string): string => {
 const thinkingConfigFromSettings = (settings: IRInputSettings): GeminiGenerateContentThinkingConfig | undefined => {
   const includeThoughts = settings.reasoning_summary === undefined ? undefined : settings.reasoning_summary !== 'omitted';
   if (settings.reasoning_budget !== undefined) {
-    return settings.reasoning_budget === 0
+    return finiteJsonNumberValue(settings.reasoning_budget) === 0
       ? { thinkingBudget: 0 }
       : { thinkingBudget: settings.reasoning_budget, includeThoughts: includeThoughts ?? true };
   }
@@ -468,7 +467,7 @@ const outputFormatConfig = (format: IRInputOutputFormat | undefined): Partial<Ge
     if (format.schema === undefined) {
       throw new TranslateInputException('Cannot translate json_schema response format without a schema.');
     }
-    return { responseMimeType: 'application/json', responseJsonSchema: klona(format.schema) };
+    return { responseMimeType: 'application/json', responseJsonSchema: cloneJsonValue(format.schema) };
   }
   return format?.type === 'json_object' ? { responseMimeType: 'application/json' } : {};
 };

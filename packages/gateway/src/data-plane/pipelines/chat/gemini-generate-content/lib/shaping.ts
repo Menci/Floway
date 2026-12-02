@@ -1,5 +1,6 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import { applyGeminiGenerateContentRoleCompatibility } from '../../common/lib/role-compatibility.ts';
+import { chatTargetPicker } from '../../common/lib/target-picker.ts';
 import { FAST_SERVICE_TIER, isFastServiceTier, type AliasRules } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPart,
@@ -7,6 +8,18 @@ import type {
   GeminiGenerateContentStreamEvent,
   GeminiGenerateContentToolGroup,
 } from '@floway-dev/protocols/gemini-generate-content';
+
+export const geminiGenerateContentTargetPicker = chatTargetPicker([
+  'geminiGenerateContent',
+  'openaiChatCompletions',
+  'anthropicMessages',
+  'openaiResponses',
+]);
+
+export const geminiGenerateContentCountTokensTargetPicker = chatTargetPicker([
+  'geminiGenerateContent',
+  'anthropicMessages',
+]);
 
 // Gemini names its reasoning levels on `thinkingConfig.thinkingLevel` in
 // uppercase; `none` disables thinking with a zero budget. Open-string presets

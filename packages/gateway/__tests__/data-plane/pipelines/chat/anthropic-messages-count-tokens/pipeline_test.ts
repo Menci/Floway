@@ -11,6 +11,7 @@ import type { AuthVars } from '../../../../../src/middleware/auth.ts';
 import type { ApiKey, User } from '../../../../../src/repo/types.ts';
 import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../../repo/memory.ts';
+import { createStrictWaitUntil } from '../../strict-wait-until.ts';
 import { getHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
 import { asEntry } from '@floway-dev/pipeline';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
@@ -172,7 +173,7 @@ describe('chat/anthropic-messages-count-tokens pipeline', () => {
     });
     const entry = asEntry(createAnthropicMessagesCountTokensHttpPipeline({ body: bodyHolder.anthropic }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -185,10 +186,7 @@ describe('chat/anthropic-messages-count-tokens pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     const res = await app.request('/v1/messages/count_tokens', {
@@ -210,7 +208,7 @@ describe('chat/anthropic-messages-count-tokens pipeline', () => {
     ]);
     expect(getHeader(seen[0]!.headers, 'anthropic-beta')).toBeUndefined();
     expect(seen[0]?.payload.body.system).toBe('');
-    expect(JSON.stringify(seen[0]?.payload.body)).toContain('"temperature":1.0');
+    expect(seen[0]?.payload.body.temperature).toBe(1);
     expect(JSON.stringify(seen[0]?.payload.body.messages)).not.toContain('x-anthropic-billing-header');
     expect(JSON.stringify(seen[0]?.payload.body.messages)).toContain('Be helpful.');
 
@@ -236,7 +234,7 @@ describe('chat/anthropic-messages-count-tokens pipeline', () => {
     expect(badBodyRes.status).toBe(400);
     expect(seen).toHaveLength(1);
 
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
     expect(await repo.usage.listAll()).toHaveLength(0);
     expect(await repo.performance.listAll()).toHaveLength(0);
   });
@@ -316,7 +314,7 @@ describe('chat/anthropic-messages-count-tokens pipeline', () => {
     });
     const entry = asEntry(createAnthropicMessagesCountTokensHttpPipeline({ body: bodyHolder.anthropic }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -329,10 +327,7 @@ describe('chat/anthropic-messages-count-tokens pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     const okRes = await app.request('/v1/messages/count_tokens', {
@@ -381,7 +376,7 @@ describe('chat/anthropic-messages-count-tokens pipeline', () => {
     });
     expect(missingModelRes.status).toBe(404);
 
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
     expect(await repo.usage.listAll()).toHaveLength(0);
     expect(await repo.performance.listAll()).toHaveLength(0);
   });
@@ -440,7 +435,7 @@ describe('chat/anthropic-messages-count-tokens pipeline', () => {
     });
     const entry = asEntry(createAnthropicMessagesCountTokensHttpPipeline({ body: bodyHolder.anthropic }));
 
-    const background: Promise<unknown>[] = [];
+    const bg = createStrictWaitUntil();
     const app = new Hono<{ Variables: AuthVars }>();
     app.use('*', async (c, next) => {
       c.set('apiKey', apiKey);
@@ -453,10 +448,7 @@ describe('chat/anthropic-messages-count-tokens pipeline', () => {
       plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
       repo,
       runtimeLocation: 'TEST',
-      waitUntil: work => {
-        work.catch(() => undefined);
-        background.push(work);
-      },
+      waitUntil: bg.waitUntil,
     }));
 
     const res = await app.request(new Request('http://localhost/v1/messages/count_tokens', {
@@ -468,6 +460,6 @@ describe('chat/anthropic-messages-count-tokens pipeline', () => {
     expect(res.status).toBe(499);
     expect(await res.text()).toBe('');
 
-    await Promise.allSettled(background);
+    await bg.drainAndExpectNoErrors();
   });
 });
