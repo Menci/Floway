@@ -1,47 +1,28 @@
 import type { OpenAIResponsesInterceptor } from './types.ts';
-import type {
-  CanonicalOpenAIResponsesInputItem,
-  OpenAIResponsesInputContent,
-} from '@floway-dev/protocols/openai-responses';
-
-const mergeResponsesContent = (
-  prev: string | OpenAIResponsesInputContent[],
-  next: string | OpenAIResponsesInputContent[],
-): string | OpenAIResponsesInputContent[] => {
-  if (typeof prev === 'string' && typeof next === 'string') {
-    if (prev.length === 0) return next;
-    if (next.length === 0) return prev;
-    return `${prev}\n\n${next}`;
-  }
-  const prevParts = typeof prev === 'string' ? (prev.length > 0 ? [{ type: 'input_text' as const, text: prev }] : []) : prev;
-  const nextParts = typeof next === 'string' ? (next.length > 0 ? [{ type: 'input_text' as const, text: next }] : []) : next;
-  return [...prevParts, ...nextParts];
-};
+import { mergeConsecutive, mergeStringOrParts } from '../../shared/merge-consecutive.ts';
+import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
 const mergeConsecutiveInputMessages = (
   items: readonly CanonicalOpenAIResponsesInputItem[],
-): CanonicalOpenAIResponsesInputItem[] => {
-  const merged: CanonicalOpenAIResponsesInputItem[] = [];
-  for (const item of items) {
-    const prev = merged.at(-1);
+): CanonicalOpenAIResponsesInputItem[] =>
+  mergeConsecutive(items, (prev, next): CanonicalOpenAIResponsesInputItem | undefined => {
     if (
-      prev?.type === 'message'
-      && item.type === 'message'
-      && prev.phase === item.phase
-      && prev.role === item.role
-      && prev.role !== 'assistant'
-      && item.role !== 'assistant'
+      prev.type !== 'message'
+      || next.type !== 'message'
+      || prev.role === 'assistant'
+      || next.role === 'assistant'
+      || prev.role !== next.role
+      || prev.phase !== next.phase
+      || prev.status !== next.status
     ) {
-      merged[merged.length - 1] = {
-        ...prev,
-        content: mergeResponsesContent(prev.content, item.content),
-      };
-      continue;
+      return undefined;
     }
-    merged.push(item);
-  }
-  return merged;
-};
+    const { id: _droppedId, ...rest } = prev;
+    return {
+      ...rest,
+      content: mergeStringOrParts(prev.content, next.content, text => ({ type: 'input_text' as const, text })),
+    };
+  });
 
 export const withRoleCompatibilityApplied: OpenAIResponsesInterceptor = (ctx, _gatewayCtx, run) => {
   if (ctx.targetApi !== 'openaiResponses') return run();

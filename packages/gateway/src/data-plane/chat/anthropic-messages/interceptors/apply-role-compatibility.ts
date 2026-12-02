@@ -1,11 +1,11 @@
 import type { AnthropicMessagesPayloadInterceptor } from './types.ts';
+import { mergeConsecutive, mergeStringOrParts } from '../../shared/merge-consecutive.ts';
 import type {
   AnthropicMessagesAssistantMessage,
   AnthropicMessagesInputContentBlock,
   AnthropicMessagesMessage,
   AnthropicMessagesSystemMessage,
   AnthropicMessagesUserContentBlock,
-  AnthropicMessagesUserMessage,
 } from '@floway-dev/protocols/anthropic-messages';
 
 const SERVER_TOOL_RESULT_TYPES = new Set([
@@ -56,58 +56,35 @@ const disallowedContentSystemMessageIndexes = (messages: readonly AnthropicMessa
   return invalid;
 };
 
-const mergeStringOrBlocks = <TBlock>(
-  prev: string | TBlock[],
-  next: string | TBlock[],
-  toTextBlock: (text: string) => TBlock,
-): string | TBlock[] => {
-  if (typeof prev === 'string' && typeof next === 'string') {
-    if (prev.length === 0) return next;
-    if (next.length === 0) return prev;
-    return `${prev}\n\n${next}`;
-  }
-  const prevBlocks = typeof prev === 'string' ? (prev.length > 0 ? [toTextBlock(prev)] : []) : prev;
-  const nextBlocks = typeof next === 'string' ? (next.length > 0 ? [toTextBlock(next)] : []) : next;
-  return [...prevBlocks, ...nextBlocks];
-};
-
-const mergeConsecutiveMessages = (messages: readonly AnthropicMessagesMessage[]): AnthropicMessagesMessage[] => {
-  const merged: AnthropicMessagesMessage[] = [];
-  for (const message of messages) {
-    const prev = merged.at(-1);
-    if (prev?.role === 'user' && message.role === 'user') {
-      const combined: AnthropicMessagesUserMessage = {
+const mergeConsecutiveMessages = (messages: readonly AnthropicMessagesMessage[]): AnthropicMessagesMessage[] =>
+  mergeConsecutive(messages, (prev, next): AnthropicMessagesMessage | undefined => {
+    if (prev.role === 'user' && next.role === 'user') {
+      return {
         ...prev,
-        content: mergeStringOrBlocks<AnthropicMessagesUserContentBlock>(
+        content: mergeStringOrParts<AnthropicMessagesUserContentBlock>(
           prev.content,
-          message.content,
+          next.content,
           text => ({ type: 'text', text }),
         ),
       };
-      merged[merged.length - 1] = combined;
-      continue;
     }
     if (
-      prev?.role === 'system'
-      && message.role === 'system'
+      prev.role === 'system'
+      && next.role === 'system'
       && prev.output_config == null
-      && message.output_config == null
+      && next.output_config == null
     ) {
-      const combined: AnthropicMessagesSystemMessage = {
+      return {
         ...prev,
-        content: mergeStringOrBlocks<AnthropicMessagesInputContentBlock>(
+        content: mergeStringOrParts<AnthropicMessagesInputContentBlock>(
           prev.content,
-          message.content,
+          next.content,
           text => ({ type: 'text', text }),
         ),
       };
-      merged[merged.length - 1] = combined;
-      continue;
     }
-    merged.push(message);
-  }
-  return merged;
-};
+    return undefined;
+  });
 
 export const withRoleCompatibilityApplied: AnthropicMessagesPayloadInterceptor = (ctx, _gatewayCtx, run) => {
   if (ctx.targetApi !== 'anthropicMessages') return run();

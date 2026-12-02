@@ -164,3 +164,20 @@ test('merges hoisted instructions into the leading user message when both flags 
     { type: 'message', role: 'user', content: 'top rules\n\nhello\n\nmore rules' },
   ]);
 });
+
+test('keeps distinct status messages separate and drops stale id when merging', async () => {
+  assertEquals(
+    await applyRoles(
+      [
+        { type: 'message', id: 'msg_1', status: 'completed', role: 'user', content: 'u1' },
+        { type: 'message', id: 'msg_2', status: 'completed', role: 'user', content: 'u2' },
+        { type: 'message', id: 'msg_3', status: 'incomplete', role: 'user', content: 'u3' },
+      ],
+      new Set(['merge-consecutive-same-role-messages']),
+    ),
+    [
+      { type: 'message', status: 'completed', role: 'user', content: 'u1\n\nu2' },
+      { type: 'message', id: 'msg_3', status: 'incomplete', role: 'user', content: 'u3' },
+    ],
+  );
+});

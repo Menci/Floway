@@ -1,4 +1,5 @@
 import type { OpenAIChatCompletionsInterceptor } from './types.ts';
+import { mergeConsecutive, mergeStringOrParts } from '../../shared/merge-consecutive.ts';
 import type {
   OpenAIChatCompletionsDeveloperMessage,
   OpenAIChatCompletionsMessage,
@@ -6,55 +7,32 @@ import type {
   OpenAIChatCompletionsUserMessage,
 } from '@floway-dev/protocols/openai-chat-completions';
 
-const joinText = (prev: string, next: string): string => {
-  if (prev.length === 0) return next;
-  if (next.length === 0) return prev;
-  return `${prev}\n\n${next}`;
-};
+type MergeableChatMessage =
+  | OpenAIChatCompletionsUserMessage
+  | OpenAIChatCompletionsDeveloperMessage
+  | OpenAIChatCompletionsSystemMessage;
 
-const mergeContent = <TPart>(
-  prev: string | TPart[],
-  next: string | TPart[],
-  toTextPart: (text: string) => TPart,
-): string | TPart[] => {
-  if (typeof prev === 'string' && typeof next === 'string') return joinText(prev, next);
-  const prevParts = typeof prev === 'string' ? (prev.length > 0 ? [toTextPart(prev)] : []) : prev;
-  const nextParts = typeof next === 'string' ? (next.length > 0 ? [toTextPart(next)] : []) : next;
-  return [...prevParts, ...nextParts];
-};
+const isMergeableChatMessage = (message: OpenAIChatCompletionsMessage): message is MergeableChatMessage =>
+  message.role === 'user' || message.role === 'developer' || message.role === 'system';
 
-const mergeConsecutiveMessages = (messages: readonly OpenAIChatCompletionsMessage[]): OpenAIChatCompletionsMessage[] => {
-  const merged: OpenAIChatCompletionsMessage[] = [];
-  for (const message of messages) {
-    const prev = merged.at(-1);
-    if (prev?.role === 'user' && message.role === 'user' && prev.name === message.name) {
-      const combined: OpenAIChatCompletionsUserMessage = {
-        ...prev,
-        content: mergeContent(prev.content, message.content, text => ({ type: 'text', text })),
-      };
-      merged[merged.length - 1] = combined;
-      continue;
-    }
-    if (prev?.role === 'developer' && message.role === 'developer' && prev.name === message.name) {
-      const combined: OpenAIChatCompletionsDeveloperMessage = {
-        ...prev,
-        content: mergeContent(prev.content, message.content, text => ({ type: 'text', text })),
-      };
-      merged[merged.length - 1] = combined;
-      continue;
-    }
-    if (prev?.role === 'system' && message.role === 'system' && prev.name === message.name) {
-      const combined: OpenAIChatCompletionsSystemMessage = {
-        ...prev,
-        content: mergeContent(prev.content, message.content, text => ({ type: 'text', text })),
-      };
-      merged[merged.length - 1] = combined;
-      continue;
-    }
-    merged.push(message);
-  }
-  return merged;
-};
+const mergeTextContent = <TMessage extends MergeableChatMessage>(
+  prev: TMessage,
+  next: TMessage,
+): TMessage => ({
+  ...prev,
+  content: mergeStringOrParts(
+    prev.content as string | { type: string }[],
+    next.content as string | { type: string }[],
+    text => ({ type: 'text' as const, text }),
+  ),
+});
+
+const mergeConsecutiveMessages = (messages: readonly OpenAIChatCompletionsMessage[]): OpenAIChatCompletionsMessage[] =>
+  mergeConsecutive(messages, (prev, next): OpenAIChatCompletionsMessage | undefined => {
+    if (!isMergeableChatMessage(prev) || !isMergeableChatMessage(next)) return undefined;
+    if (prev.role !== next.role || prev.name !== next.name) return undefined;
+    return mergeTextContent(prev, next);
+  });
 
 export const withRoleCompatibilityApplied: OpenAIChatCompletionsInterceptor = (ctx, _gatewayCtx, run) => {
   if (ctx.targetApi !== 'openaiChatCompletions') return run();

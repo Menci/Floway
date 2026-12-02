@@ -1,29 +1,22 @@
 import type { GeminiGenerateContentShapeCleanup } from './types.ts';
+import { mergeConsecutive } from '../../shared/merge-consecutive.ts';
 import type { GeminiGenerateContentContent } from '@floway-dev/protocols/gemini-generate-content';
 
 const MERGEABLE_ROLES = new Set(['user', 'developer', 'system']);
 
 const mergeConsecutiveContents = (
   contents: readonly GeminiGenerateContentContent[],
-): GeminiGenerateContentContent[] => {
-  const merged: GeminiGenerateContentContent[] = [];
-  for (const content of contents) {
-    const role = content.role ?? 'user';
-    const prev = merged.at(-1);
-    const prevRole = prev ? (prev.role ?? 'user') : undefined;
-    if (prev && prevRole === role && MERGEABLE_ROLES.has(role)) {
-      const nextRole = prev.role ?? content.role;
-      merged[merged.length - 1] = {
-        ...prev,
-        ...(nextRole !== undefined ? { role: nextRole } : {}),
-        parts: [...(prev.parts ?? []), ...(content.parts ?? [])],
-      };
-      continue;
-    }
-    merged.push(content);
-  }
-  return merged;
-};
+): GeminiGenerateContentContent[] =>
+  mergeConsecutive(contents, (prev, next) => {
+    const role = next.role ?? 'user';
+    if ((prev.role ?? 'user') !== role || !MERGEABLE_ROLES.has(role)) return undefined;
+    const nextRole = prev.role ?? next.role;
+    return {
+      ...prev,
+      ...(nextRole !== undefined ? { role: nextRole } : {}),
+      parts: [...(prev.parts ?? []), ...(next.parts ?? [])],
+    };
+  });
 
 export const withRoleCompatibilityApplied: GeminiGenerateContentShapeCleanup = (ctx, _gatewayCtx, run) => {
   if (ctx.targetApi !== 'geminiGenerateContent') return run();
