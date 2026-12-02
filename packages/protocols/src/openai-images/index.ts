@@ -1,4 +1,4 @@
-import type { OpenAISseWireEvent } from '../common/decode-sse-events.ts';
+import type { SseWireEvent } from '../common/decode-sse-events.ts';
 import type { JsonObject } from '../common/json.ts';
 import type { MultipartFile } from '../common/multipart.ts';
 
@@ -51,6 +51,6 @@ export interface OpenAIImagesStreamEvent {
   [key: string]: unknown;
 }
 
-export type OpenAIImagesStreamItem = OpenAISseWireEvent<OpenAIImagesStreamEvent>;
+export type OpenAIImagesStreamItem = SseWireEvent<OpenAIImagesStreamEvent>;
 
-export { decodeOpenAIImagesEditsStream, decodeOpenAIImagesGenerationsStream } from './stream.ts';
+export { decodeOpenAIImagesStream } from './stream.ts';

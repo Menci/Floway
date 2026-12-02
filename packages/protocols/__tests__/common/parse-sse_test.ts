@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
+import { collect as collectItems, hangingAfterByteStream, resultByteStream } from './test-utils.ts';
 import { parseSseFrames, parseSSEStream } from '../../src/common/parse-sse.ts';
-import type { Result } from '@floway-dev/pipeline';
 import { assertEquals } from '@floway-dev/test-utils';
 
 interface Deferred<T> {
@@ -107,29 +107,49 @@ test('parseSSEStream keeps a pretty-printed bare JSON body as one raw frame', as
   }
 });
 
-test('parseSseFrames flushes split multi-byte UTF-8 and a trailing event without a blank line', async () => {
-  const bytes = new TextEncoder().encode('event: delta\ndata: {"text":"你好😀"}');
-  const split = bytes.indexOf(0xf0) + 2;
-  const body = async function* (): AsyncGenerator<Result<Uint8Array, never>> {
-    yield { ok: true, value: bytes.subarray(0, split) };
-    yield { ok: true, value: bytes.subarray(split) };
-  };
+const encoder = new TextEncoder();
 
-  expect(await Array.fromAsync(parseSseFrames(body()))).toEqual([
-    { ok: true, value: { type: 'sse', event: 'delta', data: '{"text":"你好😀"}' } },
+test('parseSseFrames decodes split multi-byte UTF-8, BOM, line endings, keepalives, bare JSON, and unflushed EOF lines', async () => {
+  const emojiBytes = encoder.encode('😀');
+  const splitUtf8 = await collectItems(parseSseFrames(resultByteStream([
+    { ok: true, value: new Uint8Array([0xef, 0xbb, 0xbf, ...encoder.encode('event: delta\rdata: "A'), ...emojiBytes.slice(0, 2)]) },
+    { ok: true, value: new Uint8Array([...emojiBytes.slice(2), ...encoder.encode('B"\r\r\n\ndata: second\r\n\r\ndata: trailing')]) },
+  ])));
+  expect(splitUtf8).toEqual([
+    { ok: true, value: { type: 'sse', event: 'delta', data: '"A😀B"' } },
+    { ok: true, value: { type: 'sse', data: 'second' } },
+    { ok: true, value: { type: 'sse', data: 'trailing' } },
+  ]);
+
+  const bareJson = '{\n  "error": {\n    "code": 503\n  }\n}';
+  const bareItems = await collectItems(parseSseFrames(resultByteStream([
+    { ok: true, value: encoder.encode(`\n\ndata: {"ok":true}\n\n${bareJson}\n`) },
+  ])));
+  expect(bareItems).toEqual([
+    { ok: true, value: { type: 'sse', data: '{"ok":true}' } },
+    { ok: true, value: { type: 'sse-raw', data: bareJson } },
   ]);
 });
 
-test('parseSseFrames stops immediately on an upstream Err without flushing partial trailing bytes', async () => {
-  const failure = { kind: 'transport', cause: new Error('reset') };
-  const body = async function* (): AsyncGenerator<Result<Uint8Array, typeof failure>> {
-    yield { ok: true, value: new TextEncoder().encode('data: {"ok":1}\n\ndata: {"partial":') };
-    yield { ok: false, error: failure };
-  };
-
-  const frames = await Array.fromAsync(parseSseFrames(body()));
-  expect(frames).toEqual([
-    { ok: true, value: { type: 'sse', data: '{"ok":1}' } },
-    { ok: false, error: failure },
+test('parseSseFrames propagates transport Err untouched and does not call source.return() on early stop', async () => {
+  const transportError = { kind: 'transport' as const, cause: new Error('ECONNRESET') };
+  const failed = await collectItems(parseSseFrames(resultByteStream([
+    { ok: true, value: encoder.encode('data: first\n\n') },
+    { ok: false, error: transportError },
+    { ok: true, value: encoder.encode('data: ignored\n\n') },
+  ])));
+  expect(failed).toEqual([
+    { ok: true, value: { type: 'sse', data: 'first' } },
+    { ok: false, error: transportError },
   ]);
+
+  const hanging = hangingAfterByteStream(encoder.encode('data: one\n\ndata: two\n\n'));
+  const seen = [];
+  for await (const item of parseSseFrames(hanging.stream)) {
+    seen.push(item);
+    break;
+  }
+  expect(seen).toEqual([{ ok: true, value: { type: 'sse', data: 'one' } }]);
+  expect(hanging.pulls()).toBe(1);
+  expect(hanging.returned()).toBe(false);
 });

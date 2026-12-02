@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { decodeChunked } from '../src/chunked.ts';
 import { HttpProtocolError } from '../src/errors.ts';
@@ -115,52 +115,5 @@ describe('decodeChunked — extensions and trailers (RFC 9112 §7.1.1, §7.1.2)'
     const err = await drainExpectError(decodeChunked(reader, head));
     expect(err).toBeInstanceOf(HttpProtocolError);
     expect((err as HttpProtocolError).code).toBe('CHUNK_TOO_LONG');
-  });
-});
-
-describe('decodeChunked — reader cleanup', () => {
-  it('cancels and releases the underlying reader on malformed chunk framing', async () => {
-    const cancel = vi.fn();
-    const source = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(enc('0x5\r\nhello\r\n0\r\n\r\n')); },
-      cancel,
-    });
-    const err = await drainExpectError(decodeChunked(source.getReader(), new Uint8Array(0)));
-    expect(err).toMatchObject({ code: 'CHUNK_BAD_SIZE' });
-    expect(cancel).toHaveBeenCalledTimes(1);
-    expect(source.locked).toBe(false);
-  });
-
-  it('releases the underlying reader lock on EOF and clean completion', async () => {
-    const eofSource = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(enc('5\r\nhel')); controller.close(); },
-    });
-    const err = await drainExpectError(decodeChunked(eofSource.getReader(), new Uint8Array(0)));
-    expect(err).toMatchObject({ code: 'EOF' });
-    expect(eofSource.locked).toBe(false);
-
-    const okSource = new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(enc('2\r\nok\r\n0\r\n\r\n')); },
-    });
-    expect(await drain(decodeChunked(okSource.getReader(), new Uint8Array(0)))).toBe('ok');
-    expect(okSource.locked).toBe(false);
-  });
-
-  it('cancels and unlocks the underlying reader when cancelled mid-read', async () => {
-    const cancel = vi.fn();
-    const reading = Promise.withResolvers<void>();
-    const source = new ReadableStream<Uint8Array>({
-      pull() { reading.resolve(); },
-      cancel,
-    }, { highWaterMark: 0 });
-    const decoded = decodeChunked(source.getReader(), new Uint8Array(0));
-    const reader = decoded.getReader();
-    const pending = reader.read();
-    await reading.promise;
-    const reason = new Error('abandoned');
-    await reader.cancel(reason);
-    await expect(pending).resolves.toEqual({ done: true, value: undefined });
-    expect(cancel).toHaveBeenCalledExactlyOnceWith(reason);
-    expect(source.locked).toBe(false);
   });
 });

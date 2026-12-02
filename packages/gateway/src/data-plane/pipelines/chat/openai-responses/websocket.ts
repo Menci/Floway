@@ -1,73 +1,77 @@
+import { createOpenAIResponsesWsSession } from './lib/stateful-store.ts';
+import { createCompleteResponseResourceStage } from './stages/complete-response-resource.ts';
+import { enterOpenAIResponsesBodyStage } from './stages/enter-body.ts';
+import { requireOpenAIResponsesWsSessionStage } from './stages/require-ws-session.ts';
+import { openAIResponsesStatefulSessionStage } from './stages/stateful-session.ts';
+import type { OpenAIResponsesWebSocketEntry } from '../../../websocket/serve-openai-responses-ws.ts';
+import type {
+  GatewayAuth,
+  SelectedCandidate,
+  UsageEntry,
+} from '../../common/facts.ts';
+import { createFailoverStage } from '../../common/stages/failover.ts';
+import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
+import { stripAuthHeadersStage } from '../../common/stages/strip-auth-headers.ts';
 import {
-  openaiResponsesFacts,
-  type OpenAIResponsesWebSocketEntry,
-} from './lib/facts.ts';
-import { openaiResponsesAffinityOutput } from './stages/affinity-output.ts';
-import { answerOpenAIResponsesWebSocketWarmup } from './stages/answer-websocket-warmup.ts';
-import { createBuildOpenAIResponsesAttemptTargetsStage } from './stages/build-attempt-targets.ts';
-import { openAIResponsesWebSocketClientOutput } from './stages/client-output-websocket.ts';
-import { encodeOpenAIResponsesWebSocket } from './stages/encode-websocket.ts';
-import { parseOpenAIResponsesWebSocket } from './stages/parse-websocket.ts';
-import { serializeOpenAIResponsesItems } from './stages/serialize-stream-items.ts';
-import { prepareOpenAIResponsesStatefulInput } from './stages/stateful-input.ts';
-import type { SelectedCandidate, UsageObservation } from '../../common/facts.ts';
-import { stripAuthenticationHeaders } from '../../common/stages/strip-auth-headers.ts';
-import type { ChatBodyPipeline } from '../common/facts.ts';
-import { createChatFailoverStage } from '../common/stages/chat-failover.ts';
-import { discoverChatCandidates } from '../common/stages/discover-chat-candidates.ts';
-import { createEnterChatBodyStage } from '../common/stages/enter-body.ts';
+  chatOperationFacts,
+  type ChatBodyPipeline,
+  type OpenAIResponsesWebSocketDelivery,
+  type OpenAIResponsesWsSession,
+} from '../common/facts.ts';
+import {
+  noViableCandidateFailure,
+  openaiResponsesServeFailureError,
+} from '../common/lib/protocol-errors.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { asEntry, optional, required, type Deferred } from '@floway-dev/pipeline';
-import type { JsonObject } from '@floway-dev/protocols/common';
-import type { UpstreamOutcome, UpstreamPlugin } from '@floway-dev/upstream';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import type { UpstreamOutcome } from '@floway-dev/upstream';
 
-export type {
-  OpenAIResponsesWebSocketEntry,
-  OpenAIResponsesWebSocketEntryFacts,
-  OpenAIResponsesWebSocketExitFacts,
-} from './lib/facts.ts';
-export { OpenAIResponsesInterruption } from './lib/interruption.ts';
+export { createOpenAIResponsesWsSession };
 
-const { compose } = openaiResponsesFacts;
-
-const failoverOpenAIResponses = createChatFailoverStage('openaiResponses');
-const enterOpenAIResponsesBody = createEnterChatBodyStage('openaiResponses');
-
-export interface CreateOpenAIResponsesWebSocketOptions {
-  readonly body: ChatBodyPipeline<'openaiResponses'>;
-  readonly plugins: readonly UpstreamPlugin[];
+export interface CreateOpenAIResponsesWebSocketEntryOptions {
+  readonly body: ChatBodyPipeline<'openaiResponses'> | (() => ChatBodyPipeline<'openaiResponses'>);
 }
 
 export const createOpenAIResponsesWebSocketEntry = (
-  options: CreateOpenAIResponsesWebSocketOptions,
-): OpenAIResponsesWebSocketEntry => asEntry(compose('openaiResponses.websocket', {
-  entry: {
-    'http.headers': required<HttpHeaders>(),
-    'serve.startedAt': required<number>(),
-    'ws.message': required<JsonObject>(),
-    'ws.responseId': optional<string>(),
-  },
-  exit: {
-    http: required<HttpResponseFact | null>(),
-    outcome: required<UpstreamOutcome<'openaiResponses'>>(),
-    usage: optional<Deferred<UsageObservation>>(),
-    candidate: optional<SelectedCandidate>(),
-  },
-  stages: [
-    stripAuthenticationHeaders,
-    parseOpenAIResponsesWebSocket,
-    encodeOpenAIResponsesWebSocket,
-    openAIResponsesWebSocketClientOutput,
-    prepareOpenAIResponsesStatefulInput,
-    discoverChatCandidates,
-    createBuildOpenAIResponsesAttemptTargetsStage(options.plugins),
-    failoverOpenAIResponses,
-    serializeOpenAIResponsesItems,
-    openaiResponsesAffinityOutput,
-    answerOpenAIResponsesWebSocketWarmup,
-  ],
-  ending: enterOpenAIResponsesBody,
-  targets: {
-    body: options.body,
-  },
-}));
+  options: CreateOpenAIResponsesWebSocketEntryOptions,
+): OpenAIResponsesWebSocketEntry =>
+  asEntry(
+    chatOperationFacts<'openaiResponses', OpenAIResponsesWebSocketDelivery>().compose(
+      'chat:openai-responses:websocket',
+      {
+        entry: {
+          'http.headers': required<HttpHeaders>(),
+          'serve.startedAt': required<number>(),
+          auth: required<GatewayAuth>(),
+          requestedModel: required<string>(),
+          payload: required<CanonicalOpenAIResponsesPayload>(),
+          delivery: required<OpenAIResponsesWebSocketDelivery>(),
+          'ws.responseId': required<string>(),
+          'ws.session': required<OpenAIResponsesWsSession>(),
+        },
+        exit: {
+          http: required<HttpResponseFact | null>(),
+          outcome: required<UpstreamOutcome<'openaiResponses'>>(),
+          selectedCandidate: optional<SelectedCandidate>(),
+          usage: optional<Deferred<readonly UsageEntry[]>>(),
+        },
+        stages: [
+          stripAuthHeadersStage,
+          requireOpenAIResponsesWsSessionStage,
+          createCompleteResponseResourceStage<OpenAIResponsesWebSocketDelivery>(),
+          createResolveCandidatesStage({ kind: 'chat' }),
+          openAIResponsesStatefulSessionStage,
+          createFailoverStage<'openaiResponses'>({
+            name: 'failover:openai-responses:ws',
+            onEmptyCandidates: ({ requestedModel, sawModel }) =>
+              openaiResponsesServeFailureError(noViableCandidateFailure(sawModel, requestedModel)),
+          }),
+        ],
+        ending: enterOpenAIResponsesBodyStage,
+        targets: {
+          body: options.body,
+        },
+      },
+    ),
+  );

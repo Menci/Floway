@@ -1,59 +1,34 @@
-import { claudeCodeMessagesFacts } from './lib/facts.ts';
-import { createAuthorizeAndRetryStage } from './stages/authorize-and-retry.ts';
-import { backfillRequiredFields } from './stages/backfill-required-fields.ts';
-import { detectShape } from './stages/detect-shape.ts';
-import { dial } from './stages/dial.ts';
-import { hoistUserSystemToMessages } from './stages/hoist-user-system-to-messages.ts';
-import { injectBillingBlock } from './stages/inject-billing-block.ts';
-import { injectDefaultTemplate } from './stages/inject-default-template.ts';
-import { injectIdentityBlock } from './stages/inject-identity-block.ts';
-import { createObserveQuotaStage } from './stages/observe-quota.ts';
-import { createObserveSentinelStage } from './stages/observe-sentinel.ts';
-import { observeStream } from './stages/observe-stream.ts';
-import { parseResponse } from './stages/parse-response.ts';
-import { stripHeaders } from './stages/strip-headers.ts';
-import { synthesizeMetadataUserId } from './stages/synthesize-metadata-user-id.ts';
-import type { ClaudeCodeService } from '../../../service.ts';
-import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { required } from '@floway-dev/pipeline';
+import { CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST } from './lib/shaping.ts';
+import { authorizeAndRetryStage } from './stages/authorize-and-retry.ts';
+import { observeQuotaStage } from './stages/observe-quota.ts';
+import { observeSentinelStage } from './stages/observe-sentinel.ts';
+import { shapeRequestStage } from './stages/shape-request.ts';
 import {
+  createHeaderFilterStage,
+  createParseResponseStage,
+  defaultParseResponseConfig,
   httpTerminal,
-  type UpstreamModelSnapshot,
-  type UpstreamOutcome,
-  type UpstreamPayload,
+  upstreamEntrySlots,
+  upstreamExitSlots,
+  upstreamOperationFacts,
   type UpstreamPipeline,
-  type UpstreamServices,
-  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const createAnthropicMessagesPipeline = (
-  service: ClaudeCodeService,
-): UpstreamPipeline<'anthropicMessages', UpstreamServices> => claudeCodeMessagesFacts.compose('claude-code.anthropicMessages', {
-  entry: {
-    'http.headers': required<HttpHeaders>(),
-    upstream: required<UpstreamSnapshot>(),
-    model: required<UpstreamModelSnapshot>(),
-    payload: required<UpstreamPayload<'anthropicMessages'>>(),
+export const claudeCodeAnthropicMessagesPipeline: UpstreamPipeline<'anthropicMessages'> = upstreamOperationFacts<'anthropicMessages'>().compose(
+  'claude-code:anthropic-messages',
+  {
+    entry: upstreamEntrySlots<'anthropicMessages'>(),
+    exit: upstreamExitSlots<'anthropicMessages'>(),
+    stages: [
+      createHeaderFilterStage(CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST, 'claude-code:header-filter'),
+      shapeRequestStage,
+      authorizeAndRetryStage,
+      observeSentinelStage,
+      observeQuotaStage,
+      createParseResponseStage(defaultParseResponseConfig('anthropicMessages'), {
+        name: 'claude-code:parse-response',
+      }),
+    ],
+    ending: httpTerminal,
   },
-  exit: {
-    http: required<HttpResponseFact | null>(),
-    outcome: required<UpstreamOutcome<'anthropicMessages'>>(),
-  },
-  stages: [
-    stripHeaders,
-    detectShape,
-    backfillRequiredFields,
-    synthesizeMetadataUserId,
-    hoistUserSystemToMessages,
-    injectBillingBlock,
-    injectIdentityBlock,
-    injectDefaultTemplate,
-    observeStream,
-    parseResponse,
-    createObserveSentinelStage(service),
-    dial,
-    createAuthorizeAndRetryStage(service),
-    createObserveQuotaStage(service),
-  ],
-  ending: httpTerminal,
-});
+);

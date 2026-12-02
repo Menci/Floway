@@ -1,21 +1,18 @@
+// Structured debug envelope for internal failures surfaced at pre-header HTTP
+// boundaries.
 export interface InternalDebugError {
   type: 'internal_error';
   name: string;
   message: string;
   stack?: string;
   cause?: unknown;
-  target_api?: string;
 }
 
-export const internalDebugErrorFields = ({ name, stack, cause, target_api }: InternalDebugError): Pick<InternalDebugError, 'name' | 'stack' | 'cause' | 'target_api'> => ({
+export const internalDebugErrorFields = ({ name, stack, cause }: InternalDebugError): Pick<InternalDebugError, 'name' | 'stack' | 'cause'> => ({
   name,
   ...(stack === undefined ? {} : { stack }),
   cause,
-  ...(target_api === undefined ? {} : { target_api }),
 });
-
-export const protocolErrorDebugFields = (diagnostic?: InternalDebugError) =>
-  diagnostic === undefined ? {} : { provider_specific_fields: internalDebugErrorFields(diagnostic) };
 
 const serializeCause = (cause: unknown): unknown => {
   if (!(cause instanceof Error)) return cause;
@@ -28,7 +25,7 @@ const serializeCause = (cause: unknown): unknown => {
   };
 };
 
-export const toInternalDebugError = (error: unknown, targetApi?: string): InternalDebugError => {
+export const toInternalDebugError = (error: unknown): InternalDebugError => {
   const known = error instanceof Error ? error : new Error(String(error));
 
   return {
@@ -37,6 +34,5 @@ export const toInternalDebugError = (error: unknown, targetApi?: string): Intern
     message: known.message,
     ...(known.stack === undefined ? {} : { stack: known.stack }),
     cause: serializeCause(known.cause),
-    ...(targetApi ? { target_api: targetApi } : {}),
   };
 };

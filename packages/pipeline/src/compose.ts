@@ -5,14 +5,13 @@ import type {
   FactShapeFromMap,
   KeyMap,
   Keys,
-  OptionalKeysOfMap,
-  ParsedSide,
-  ParsedThrough,
-  RequiredKeysOfMap,
+  ParsedHandoff,
+  ParsedIntoEdge,
 } from './declarations.ts';
-import { isObject } from './facts.ts';
+import { EMPTY_HANDLES, isObject, plainRecordEntries } from './facts.ts';
+import type { SpaceHandles } from './facts.ts';
 import { definitionOf } from './stage.ts';
-import type { IntoDeclarationUses, IntoEdgeUses, Stage, StageDefinition, StageUses } from './stage.ts';
+import type { IntoEdgeUses, Stage, StageDefinition, StageUses } from './stage.ts';
 
 declare const pipelineType: unique symbol;
 declare const entryType: unique symbol;
@@ -22,7 +21,7 @@ export interface PipelineReference<in S> {
   readonly [pipelineType]: { readonly services: (services: S) => void };
 }
 
-export interface PipelineContract<in I, out O, in S, out IK, out OK> extends PipelineReference<S> {
+export interface Pipeline<in I, out O, in S = object, out IK = keyof I, out OK = keyof O> extends PipelineReference<S> {
   readonly [pipelineType]: PipelineReference<S>[typeof pipelineType] & {
     readonly invoke: (facts: I) => O;
     readonly inputKeys: IK;
@@ -30,11 +29,11 @@ export interface PipelineContract<in I, out O, in S, out IK, out OK> extends Pip
   };
 }
 
-export type Pipeline<I, O, S = object> = PipelineContract<I, O, S, keyof I, keyof O>;
-
-export interface Entry<I, O, S = object> extends Pipeline<I, O, S> {
-  readonly [entryType]: true;
-}
+// Type alias (not a generic interface) so TypeScript checks `keyof I` directly
+// instead of short-circuiting on mutual assignability of `{ a }` and `{ a; extra? }`.
+export type Entry<I, O, S = object> = Pipeline<I, O, S, keyof I, keyof O> & {
+  readonly [entryType]: (inputKey: keyof I) => keyof I;
+};
 
 type TargetSource<S> = PipelineReference<S> | (() => PipelineReference<S>);
 type Targets<S> = Readonly<Record<string, TargetSource<S>>>;
@@ -47,18 +46,7 @@ type MatchesSpace<Space, Used> = [keyof Used] extends [keyof Space]
     : true
   : false;
 
-type Writes<Space, Used> = [keyof Used] extends [keyof Space]
-  ? [Used] extends [Pick<Required<Space>, keyof Used & keyof Space>] ? true : false
-  : false;
-
 type KnownKeys<K> = string extends K ? never : K;
-
-type IntoRequestConsumes<I extends IntoDeclarationUses> =
-  I extends { readonly kind: 'homogeneous'; readonly edge: infer U extends IntoEdgeUses }
-    ? KnownKeys<U['requestConsumes']>
-    : I extends { readonly kind: 'named'; readonly edges: infer Edges extends Readonly<Record<string, IntoEdgeUses>> }
-      ? KnownKeys<Edges[keyof Edges]['requestConsumes']>
-      : never;
 
 type ConsumesInSpace<Space, Consumed> = [KnownKeys<Consumed>] extends [keyof Space] ? true : false;
 
@@ -66,7 +54,6 @@ type CheckStageValues<Rq, Rs, Used extends StageUses> = false extends
   | MatchesSpace<Rq, Used['requestNeeds']>
   | MatchesSpace<Rq, Used['requestProvides']>
   | ConsumesInSpace<Rq, Used['requestConsumes']>
-  | ConsumesInSpace<Rq, IntoRequestConsumes<Used['into']>>
   | MatchesSpace<Rs, Used['responseNeeds']>
   | MatchesSpace<Rs, Used['responseProvides']>
   | ConsumesInSpace<Rs, Used['responseConsumes']>
@@ -91,110 +78,61 @@ type RequiredProperties<T> = { [K in keyof T]-?: object extends Pick<T, K> ? nev
 type Satisfies<Have, Need, Shared extends keyof Have & keyof Need = keyof Have & keyof Need> =
   [Pick<Have, Shared>] extends [Pick<Need, RequiredProperties<Need> | Shared>] ? true : false;
 
-type StageReqCons<T> = T extends Stage<never, infer U> ? KnownKeys<U['requestConsumes']> : never;
-type StageReqProvReq<T> = T extends Stage<never, infer U> ? keyof U['requestProvidesRequired'] & string : never;
-type StageReqProvOpt<T> = T extends Stage<never, infer U> ? keyof U['requestProvidesOptional'] & string : never;
+type StageResponseConsumes<T> = T extends Stage<never, infer U> ? KnownKeys<U['responseConsumes']> : never;
 
-type AdvanceReqState<
-  L extends readonly unknown[],
-  Req extends string,
-  Opt extends string,
-  Abs extends string,
-> = L extends readonly [infer H, ...infer T]
-  ? AdvanceReqState<
-    T,
-    Exclude<Req, StageReqCons<H>> | StageReqProvReq<H>,
-    Exclude<Exclude<Opt, StageReqCons<H>> | StageReqProvOpt<H>, Exclude<Req, StageReqCons<H>> | StageReqProvReq<H>>,
-    Exclude<Abs | StageReqCons<H>, StageReqProvReq<H> | StageReqProvOpt<H>>
-  >
-  : L extends readonly []
-    ? readonly [Req, Opt, Abs]
-    : readonly [
-      Exclude<Req, StageReqCons<L[number]>>,
-      Exclude<Opt | StageReqProvReq<L[number]> | StageReqProvOpt<L[number]>, Exclude<Req, StageReqCons<L[number]>>>,
-      Exclude<Abs, StageReqProvReq<L[number]> | StageReqProvOpt<L[number]>>,
-    ];
+type EdgeSuppliedValue<Rq, U extends IntoEdgeUses, K extends PropertyKey> =
+  K extends keyof U['requestProvidesRequired']
+    ? U['requestProvidesRequired'][K]
+    : K extends keyof U['requestProvidesOptional']
+      ? K extends keyof Rq
+        ? Rq[K] | U['requestProvidesOptional'][K]
+        : U['requestProvidesOptional'][K]
+      : K extends keyof Rq
+        ? Rq[K]
+        : never;
 
-type ResponseNeeds<T> = T extends Stage<never, infer U> ? keyof U['responseNeeds'] : never;
-type BeforeResponse<T, K> = T extends Stage<never, infer U>
-  ? Exclude<K, KnownKeys<U['responseReplaces']>> | ResponseNeeds<T>
-  : K;
+type CheckInput<Rq, I, IK, U extends IntoEdgeUses> =
+  [IK] extends [keyof Rq | keyof U['requestProvides']]
+    ? false extends {
+      [K in IK & keyof I]: [EdgeSuppliedValue<Rq, U, K>] extends [Required<I>[K]] ? true : false;
+    }[IK & keyof I]
+      ? false
+      : true
+    : false;
 
-// Every returned value needed below a stage is either supplied there or checked further upstream.
-type TargetResponseNeeds<L extends readonly unknown[], K> = L extends readonly [infer H, ...infer T]
-  ? TargetResponseNeeds<T, BeforeResponse<H, K>>
-  : K | ResponseNeeds<L[number]>;
-
-type EdgeReqValue<
-  Rq,
+type CheckOutput<
+  Rs,
+  O,
+  OK,
+  AllowedPassThrough extends string,
   U extends IntoEdgeUses,
-  K extends string,
-  PrePresent extends string,
-> = K extends keyof U['requestProvidesRequired']
-  ? U['requestProvidesRequired'][K]
-  : K extends keyof U['requestProvidesOptional']
-    ? K extends PrePresent & keyof Rq
-      ? Rq[K] | U['requestProvidesOptional'][K]
-      : U['requestProvidesOptional'][K]
-    : K extends keyof Rq
-      ? Rq[K]
-      : never;
-
-type EdgeSupplied<
-  Rq,
-  U extends IntoEdgeUses,
-  Req extends string,
-  Opt extends string,
-  EdgeCons extends string = KnownKeys<U['requestConsumes']>,
-  ProvReq extends string = keyof U['requestProvidesRequired'] & string,
-  ProvOpt extends string = keyof U['requestProvidesOptional'] & string,
-  PrePresent extends string = Exclude<Req | Opt, EdgeCons>,
-  FinalReq extends string = Exclude<Req, EdgeCons> | ProvReq,
-  FinalOpt extends string = Exclude<Exclude<Opt, EdgeCons> | ProvOpt, FinalReq>,
-> = {
-  readonly [K in FinalReq]-?: EdgeReqValue<Rq, U, K, PrePresent>;
-} & {
-  readonly [K in FinalOpt]?: EdgeReqValue<Rq, U, K, PrePresent>;
-};
-
-type CheckInput<
-  Rq,
-  I,
-  IK,
-  State extends readonly [string, string, string],
-  U extends IntoEdgeUses,
-  EdgeCons extends string = KnownKeys<U['requestConsumes']>,
-  ProvReq extends string = keyof U['requestProvidesRequired'] & string,
-  ProvOpt extends string = keyof U['requestProvidesOptional'] & string,
-  FinalPresent extends string = Exclude<State[0] | State[1], EdgeCons> | ProvReq | ProvOpt,
-  FinalAbsent extends string = Exclude<State[2] | EdgeCons, ProvReq | ProvOpt>,
-> = [IK] extends [FinalPresent | FinalAbsent]
-  ? [Pick<EdgeSupplied<Rq, U, State[0], State[1]>, IK & FinalPresent>] extends [I]
-      ? true
-      : false
-  : false;
-
-type CheckOutput<Rs, O, OK, K, U extends IntoEdgeUses> = false extends
+  PassThrough = Exclude<OK, KnownKeys<U['replaces']>>,
+> = false extends
   | Satisfies<O, U['needs']>
-  | Writes<Rs, Pick<Required<O>, OK & keyof O & Exclude<K, KnownKeys<U['replaces']>>>>
+  | ([PassThrough] extends [keyof Rs & AllowedPassThrough] ? true : false)
+  | (false extends {
+    [K in PassThrough & keyof O & keyof Rs]: [Required<O>[K]] extends [Rs[K]] ? true : false;
+  }[PassThrough & keyof O & keyof Rs]
+    ? false
+    : true)
   ? false
   : true;
 
 type Resolved<T> = T extends () => infer P ? P : T;
-type CheckTarget<Rq, Rs, State extends readonly [string, string, string], K, T, U extends IntoEdgeUses> =
-  Resolved<T> extends PipelineContract<infer I, infer O, never, infer IK, infer OK>
-    ? false extends CheckInput<Rq, I, IK, State, U> | CheckOutput<Rs, O, OK, K, U>
+type CheckTarget<Rq, Rs, AllowedPassThrough extends string, T, U extends IntoEdgeUses> =
+  Resolved<T> extends Pipeline<infer I, infer O, never, infer IK, infer OK>
+    ? false extends CheckInput<Rq, I, IK, U> | CheckOutput<Rs, O, OK, AllowedPassThrough, U>
       ? never
       : T
     : never;
 
 type TargetsUsed<E> = E extends Stage<never, infer Used> ? Used['into'] : { readonly kind: 'none' };
 
-type CheckTargets<Rq, Rs, State extends readonly [string, string, string], Need, E, T> =
+type CheckTargets<Rq, Rs, AllowedPassThrough extends string, E, T> =
   TargetsUsed<E> extends { readonly kind: 'homogeneous'; readonly edge: infer U extends IntoEdgeUses }
-    ? { readonly [K in keyof T]: CheckTarget<Rq, Rs, State, Need, T[K], U> }
+    ? { readonly [K in keyof T]: CheckTarget<Rq, Rs, AllowedPassThrough, T[K], U> }
     : TargetsUsed<E> extends { readonly kind: 'named'; readonly edges: infer Edges extends Readonly<Record<string, IntoEdgeUses>> }
-      ? { readonly [K in keyof T]: K extends keyof Edges ? CheckTarget<Rq, Rs, State, Need, T[K], Edges[K]> : never }
+      ? { readonly [K in keyof T]: K extends keyof Edges ? CheckTarget<Rq, Rs, AllowedPassThrough, T[K], Edges[K]> : never }
         & { readonly [K in keyof Edges]: K extends keyof T ? unknown : never }
       : { readonly [K in keyof T]: never };
 
@@ -218,8 +156,7 @@ export interface Compose<Rq, Rs, S> {
     readonly targets?: T & CheckTargets<
       Rq,
       Rs,
-      AdvanceReqState<NoInfer<L>, RequiredKeysOfMap<NoInfer<I>>, OptionalKeysOfMap<NoInfer<I>>, never>,
-      TargetResponseNeeds<NoInfer<L>, keyof NoInfer<O> & string>,
+      (keyof NoInfer<O> & string) | StageResponseConsumes<NoInfer<L>[number]>,
       NoInfer<E>,
       NoInfer<T>
     >;
@@ -228,13 +165,14 @@ export interface Compose<Rq, Rs, S> {
 
 interface Target {
   readonly assembly: Assembly;
-  readonly declaration: ParsedThrough;
+  readonly declaration: ParsedIntoEdge;
 }
 
 export interface Assembly {
   readonly name: string;
   readonly entry: Keys;
   readonly exit: Keys;
+  readonly handles: SpaceHandles;
   readonly stages: readonly StageDefinition[];
   readonly targets: ReadonlyMap<string, Target>;
 }
@@ -242,7 +180,6 @@ export interface Assembly {
 type Definition = Omit<Assembly, 'targets'> & {
   readonly supplied: ReadonlyMap<string, TargetSource<never>>;
   readonly available: Keys;
-  readonly consumed: ReadonlySet<string>;
 };
 
 const definitions = new WeakMap<object, Definition>();
@@ -254,13 +191,13 @@ const pipelineLabel = (value: unknown): string =>
     ? ` "${(value as { name: string }).name}"`
     : '';
 
-export const entryAssembly = (entry: PipelineReference<never> & { readonly [entryType]: true }): Assembly => {
+export const entryAssembly = (entry: PipelineReference<never> & { readonly [entryType]: unknown }): Assembly => {
   const assembly = isObject(entry) ? entries.get(entry) : undefined;
   if (!assembly) throw new TypeError(`Expected a checked entry for pipeline${pipelineLabel(entry)}`);
   return assembly;
 };
 
-const apply = (available: Map<string, boolean>, declaration: ParsedSide): void => {
+const apply = (available: Map<string, boolean>, declaration: ParsedHandoff): void => {
   for (const key of declaration.consumes) available.delete(key);
   for (const [key, isRequired] of declaration.provides) {
     available.set(key, isRequired || available.get(key) === true);
@@ -293,7 +230,7 @@ const match = (declared: Keys, derived: Keys, where: string): void => {
   }
 };
 
-const validateRequest = (name: string, entry: Keys, stages: readonly StageDefinition[]) => {
+const validateRequest = (name: string, entry: Keys, stages: readonly StageDefinition[]): Keys => {
   const external = new Map<string, boolean>();
   const available = new Map<string, boolean>();
   const consumed = new Set<string>();
@@ -314,16 +251,9 @@ const validateRequest = (name: string, entry: Keys, stages: readonly StageDefini
       for (const key of stage.through.request.consumes) consumed.add(key);
       apply(available, stage.through.request);
     }
-    if (stage.into) {
-      if (stage.into.kind === 'named') {
-        for (const declaration of stage.into.edges.values()) need(stage.name, declaration.request.needs);
-      } else {
-        need(stage.name, stage.into.edge.request.needs);
-      }
-    }
   }
   match(entry, external, `${name} entry`);
-  return { available, consumed };
+  return available;
 };
 
 const deriveAssemblyExit = (
@@ -345,6 +275,18 @@ const deriveAssemblyExit = (
     endingPaths.push(after);
   }
   if (ending.answer) endingPaths.push(ending.answer);
+
+  // When a homogeneous dynamic target map is empty and the ending declares no
+  // in-place return, derive the ending's exit shape from the edge's own
+  // response contract so empty plugin registries assemble cleanly.
+  if (endingPaths.length === 0 && ending.into?.kind === 'homogeneous' && targets.size === 0) {
+    const edgeResponse = ending.into.edge.response;
+    if (edgeResponse.needs.size > 0 || edgeResponse.provides.size > 0 || stages.every(stage => !stage.answer)) {
+      const after = new Map(edgeResponse.needs);
+      apply(after, edgeResponse);
+      endingPaths.push(after);
+    }
+  }
 
   let response: Keys | undefined = endingPaths.length > 0 ? join(endingPaths) : undefined;
   for (let index = stages.length - 2; index >= 0; index -= 1) {
@@ -400,19 +342,8 @@ const validateReachableResponses = (pending: ReadonlyMap<Definition, Assembly>):
 
 const parseTargets = (targets: Targets<never> | undefined, where: string): ReadonlyMap<string, TargetSource<never>> => {
   if (targets === undefined) return new Map();
-  if (typeof targets !== 'object' || targets === null || Array.isArray(targets)) {
-    throw new TypeError(`${where} targets must be a plain record`);
-  }
-  if (Object.getOwnPropertySymbols(targets).length > 0) {
-    throw new TypeError(`${where} targets must not contain symbol keys`);
-  }
   const map = new Map<string, TargetSource<never>>();
-  for (const key of Object.getOwnPropertyNames(targets)) {
-    const descriptor = Object.getOwnPropertyDescriptor(targets, key);
-    if (!descriptor || !('value' in descriptor)) {
-      throw new TypeError(`${where} targets must not contain accessor property "${key}"`);
-    }
-    const source: unknown = descriptor.value;
+  for (const [key, source] of plainRecordEntries(targets, `${where} targets`, 'plain record')) {
     if ((typeof source !== 'object' || source === null) && typeof source !== 'function') {
       throw new TypeError(`${where} target "${key}" must be a pipeline or target thunk`);
     }
@@ -429,7 +360,7 @@ interface ComposeOptions {
   readonly targets?: Targets<never>;
 }
 
-export const composeFor = <Rq, Rs, S>(): Compose<Rq, Rs, S> => ((name: string, options: ComposeOptions) => {
+export const composeFor = <Rq, Rs, S>(handles: SpaceHandles = EMPTY_HANDLES): Compose<Rq, Rs, S> => ((name: string, options: ComposeOptions) => {
   if (typeof name !== 'string' || !name) throw new TypeError('Pipeline name must be a non-empty string');
   const stages = options.stages.map(definitionOf);
   for (const stage of stages) {
@@ -451,18 +382,16 @@ export const composeFor = <Rq, Rs, S>(): Compose<Rq, Rs, S> => ((name: string, o
       for (const key of ending.into.edges.keys()) {
         if (!supplied.has(key)) throw new TypeError(`Ending "${ending.name}" has no target "${key}"`);
       }
-    } else if (supplied.size === 0 && stages.every(stage => !stage.answer)) {
-      throw new TypeError(`Ending "${ending.name}" requires at least one target or an in-place return`);
     }
   } else if (supplied.size > 0) {
     throw new TypeError(`Ending "${ending.name}" does not declare into targets`);
   }
 
-  const { available, consumed } = validateRequest(name, entry, stages);
-  if (!ending.into) validateSingleResponse({ name, entry, exit, stages, targets: new Map() });
+  const available = validateRequest(name, entry, stages);
+  if (!ending.into) validateSingleResponse({ name, entry, exit, handles, stages, targets: new Map() });
 
   const pipeline = Object.freeze({ name }) as Pipeline<never, never, S>;
-  definitions.set(pipeline, { name, entry, exit, stages, supplied, available, consumed });
+  definitions.set(pipeline, { name, entry, exit, handles, stages, supplied, available });
   return pipeline;
 }) as unknown as Compose<Rq, Rs, S>;
 
@@ -474,9 +403,9 @@ export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> =>
     const resolved = assemblies.get(definition) ?? pending.get(definition);
     if (resolved) return resolved;
 
-    const { name, entry, exit, stages, supplied, available, consumed } = definition;
+    const { name, entry, exit, handles, stages, supplied, available } = definition;
     const targets = new Map<string, Target>();
-    const assembly: Assembly = { name, entry, exit, stages, targets };
+    const assembly: Assembly = { name, entry, exit, handles, stages, targets };
     pending.set(definition, assembly);
 
     const ending = stages.at(-1)!;
@@ -490,8 +419,7 @@ export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> =>
         const request = `${name} into "${key}" request`;
         requireGuaranteed(after, linked.entry, request);
         for (const [fact, isRequired] of linked.entry) {
-          const provablyAbsent = !after.has(fact) && (consumed.has(fact) || declaration.request.consumes.has(fact));
-          if (!isRequired && !after.has(fact) && !provablyAbsent) {
+          if (!isRequired && !after.has(fact)) {
             throw new TypeError(`${request} does not provide or declare optional target key "${fact}"`);
           }
         }

@@ -1,50 +1,80 @@
-import { openaiChatCompletionsAffinityOutput } from './stages/affinity-output.ts';
-import { createBuildOpenAIChatCompletionsAttemptTargetsStage } from './stages/build-attempt-targets.ts';
+import { openaiChatCompletionsAffinityEgressStage } from './stages/affinity-egress.ts';
+import { openaiChatCompletionsAffinityIngressStage } from './stages/affinity-ingress.ts';
 import {
-  createEncodeOpenAIChatCompletionsStage,
-  encodeOpenAIChatCompletions,
-  type EncodeOpenAIChatCompletionsOptions,
+  createOpenAIChatCompletionsEncodeStage,
+  type OpenAIChatCompletionsEncodeStageOptions,
 } from './stages/encode.ts';
-import { parseOpenAIChatCompletions } from './stages/parse.ts';
+import { enterOpenAIChatCompletionsBodyStage } from './stages/enter-body.ts';
+import { parseOpenAIChatCompletionsStage } from './stages/parse.ts';
+import type {
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+} from '../../../http/serve-pipeline-http.ts';
+import type {
+  GatewayAuth,
+  SelectedCandidate,
+  UsageEntry,
+} from '../../common/facts.ts';
+import type { GatewayServices } from '../../common/services.ts';
+import { createFailoverStage } from '../../common/stages/failover.ts';
+import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import {
-  chatFactsFor,
-  chatHttpEntrySlots,
-  chatHttpExitSlots,
+  chatOperationFacts,
   type ChatBodyPipeline,
-  type ChatHttpPipeline,
+  type OpenAIChatCompletionsDelivery,
 } from '../common/facts.ts';
-import { createChatFailoverStage } from '../common/stages/chat-failover.ts';
-import { discoverChatCandidates } from '../common/stages/discover-chat-candidates.ts';
-import { createEnterChatBodyStage } from '../common/stages/enter-body.ts';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import {
+  noViableCandidateFailure,
+  openaiChatCompletionsServeFailureError,
+} from '../common/lib/protocol-errors.ts';
+import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
+import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
 
-const { compose } = chatFactsFor<'openaiChatCompletions'>();
-
-const failoverOpenAIChatCompletions = createChatFailoverStage('openaiChatCompletions');
-const enterOpenAIChatCompletionsBody = createEnterChatBodyStage('openaiChatCompletions');
-
-export interface CreateOpenAIChatCompletionsHttpOptions extends EncodeOpenAIChatCompletionsOptions {
-  readonly body: ChatBodyPipeline<'openaiChatCompletions'>;
-  readonly plugins: readonly UpstreamPlugin[];
+export interface CreateOpenAIChatCompletionsHttpPipelineOptions {
+  readonly body: ChatBodyPipeline<'openaiChatCompletions'> | (() => ChatBodyPipeline<'openaiChatCompletions'>);
+  readonly encode?: OpenAIChatCompletionsEncodeStageOptions;
 }
 
-export const createOpenAIChatCompletionsHttp = (
-  options: CreateOpenAIChatCompletionsHttpOptions,
-): ChatHttpPipeline => compose('openaiChatCompletions.http', {
-  entry: chatHttpEntrySlots(),
-  exit: chatHttpExitSlots(),
-  stages: [
-    parseOpenAIChatCompletions,
-    options.keepAliveIntervalMs !== undefined
-      ? createEncodeOpenAIChatCompletionsStage({ keepAliveIntervalMs: options.keepAliveIntervalMs })
-      : encodeOpenAIChatCompletions,
-    discoverChatCandidates,
-    createBuildOpenAIChatCompletionsAttemptTargetsStage(options.plugins),
-    failoverOpenAIChatCompletions,
-    openaiChatCompletionsAffinityOutput,
-  ],
-  ending: enterOpenAIChatCompletionsBody,
-  targets: {
-    body: options.body,
-  },
-});
+export const createOpenAIChatCompletionsHttpPipeline = (
+  options: CreateOpenAIChatCompletionsHttpPipelineOptions,
+): Pipeline<
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  GatewayServices,
+  keyof HttpPipelineEntryInput,
+  keyof HttpPipelineEntryOutput
+> =>
+  chatOperationFacts<'openaiChatCompletions', OpenAIChatCompletionsDelivery>().compose(
+    'chat:openai-chat-completions:http',
+    {
+      entry: {
+        'http.url': required<string>(),
+        'http.method': required<string>(),
+        'http.headers': required<HttpHeaders>(),
+        'http.body': required<Uint8Array | null>(),
+        'serve.startedAt': required<number>(),
+        auth: required<GatewayAuth>(),
+      },
+      exit: {
+        http: required<HttpResponseFact | null>(),
+        selectedCandidate: optional<SelectedCandidate>(),
+        usage: optional<Deferred<readonly UsageEntry[]>>(),
+      },
+      stages: [
+        parseOpenAIChatCompletionsStage,
+        createOpenAIChatCompletionsEncodeStage(options.encode),
+        createResolveCandidatesStage({ kind: 'chat' }),
+        openaiChatCompletionsAffinityIngressStage,
+        openaiChatCompletionsAffinityEgressStage,
+        createFailoverStage<'openaiChatCompletions'>({
+          name: 'failover:openai-chat-completions',
+          onEmptyCandidates: ({ requestedModel, sawModel }) =>
+            openaiChatCompletionsServeFailureError(noViableCandidateFailure(sawModel, requestedModel)),
+        }),
+      ],
+      ending: enterOpenAIChatCompletionsBodyStage,
+      targets: {
+        body: options.body,
+      },
+    },
+  );

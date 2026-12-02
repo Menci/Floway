@@ -35,8 +35,8 @@ const accumulate = (acc: Record<string, unknown>, key: string, value: unknown): 
   }
 
   if (isPlainArray(existing) && isPlainArray(value) && existing.every(isJsonObject) && value.every(isJsonObject)) {
-    const merged = [...existing] as Record<string, unknown>[];
-    for (const incoming of value as Record<string, unknown>[]) {
+    const merged = [...existing];
+    for (const incoming of value) {
       const idx = typeof incoming.index === 'number' ? incoming.index : -1;
       if (idx >= 0 && isJsonObject(merged[idx])) {
         const into = merged[idx];

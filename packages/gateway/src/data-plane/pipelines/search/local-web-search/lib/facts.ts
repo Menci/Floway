@@ -1,54 +1,45 @@
+import type { GatewayAuth } from '../../../common/facts.ts';
 import type {
-  SearchResponseLength,
-  WebSearchCallIR,
-  WebSearchFilters,
-  WebSearchOperation,
-} from '../../../../../tools/web-search/operations.ts';
-import type { WebSearchBackendRequest, WebSearchBackendResult } from '../../../../../tools/web-search/types.ts';
+  WebSearchBackend,
+  WebSearchBackendName,
+  WebSearchBackendRequest,
+  WebSearchBackendResult,
+  WebSearchFetchPageRequest,
+  WebSearchFetchPageResult,
+} from '../../../common/lib/web-search-types.ts';
 import type { GatewayServices } from '../../../common/services.ts';
-import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { defineFacts } from '@floway-dev/pipeline';
 
-export interface LocalWebSearchOptions {
-  readonly filters: WebSearchFilters;
-  readonly includeSearchActionSources: boolean;
-  readonly responseLength?: SearchResponseLength;
+export interface LocalWebSearchQueryRequestFacts {
+  readonly auth: GatewayAuth;
+  readonly backend: WebSearchBackend;
+  readonly backendName: WebSearchBackendName;
+  readonly request: Omit<WebSearchBackendRequest, 'signal'>;
 }
 
-export type WebSearchRequest =
-  | { readonly kind: 'provider'; readonly query: Omit<WebSearchBackendRequest, 'signal'> }
-  | (LocalWebSearchOptions & {
-    readonly kind: 'operations';
-    readonly operations:
-      | { readonly kind: 'single'; readonly operation: WebSearchOperation }
-      | { readonly kind: 'multi-search'; readonly searches: readonly Extract<WebSearchOperation, { kind: 'search' }>[] };
-  });
-
-export interface WebSearchAborted {
-  readonly kind: 'abort';
-  readonly cause: unknown;
+export interface LocalWebSearchQueryResponseFacts {
+  readonly result: WebSearchBackendResult;
 }
 
-export type WebSearchResult =
-  | WebSearchAborted
-  | { readonly kind: 'provider'; readonly result: WebSearchBackendResult }
-  | { readonly kind: 'operations'; readonly result: WebSearchCallIR };
+export const localWebSearchQueryFacts = defineFacts<
+  LocalWebSearchQueryRequestFacts,
+  LocalWebSearchQueryResponseFacts,
+  GatewayServices
+>();
 
-export interface LocalWebSearchRequestFacts {
-  'http.headers': HttpHeaders;
-  'serve.startedAt': number;
-  webSearch: WebSearchRequest;
+export interface LocalWebSearchFetchPageRequestFacts {
+  readonly auth: GatewayAuth;
+  readonly backend: WebSearchBackend;
+  readonly backendName: WebSearchBackendName;
+  readonly request: Omit<WebSearchFetchPageRequest, 'signal'>;
 }
 
-export interface LocalWebSearchResponseFacts {
-  http: HttpResponseFact | null;
-  webSearch: WebSearchResult;
+export interface LocalWebSearchFetchPageResponseFacts {
+  readonly result: WebSearchFetchPageResult;
 }
 
-export type LocalWebSearchServices = Pick<GatewayServices, 'localWebSearch'>;
-
-export const localWebSearchSpace = defineFacts<
-  LocalWebSearchRequestFacts,
-  LocalWebSearchResponseFacts,
-  LocalWebSearchServices
+export const localWebSearchFetchPageFacts = defineFacts<
+  LocalWebSearchFetchPageRequestFacts,
+  LocalWebSearchFetchPageResponseFacts,
+  GatewayServices
 >();

@@ -1,53 +1,56 @@
-import { jsonHttpResponse, localHttpHead } from '../../../common/lib/errors.ts';
-import { parseJsonRequestBody } from '../../../common/lib/parse-body.ts';
-import { alphaSearchSpace } from '../lib/facts.ts';
+import { gatewayOperationFacts } from '../../../common/facts.ts';
+import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { invalidRequestResponse } from '../../../common/lib/errors.ts';
+import { alphaSearchRequestSchema } from '../lib/request-schema.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
-import { isJsonObject, type JsonObject } from '@floway-dev/protocols/common';
+import type { JsonObject } from '@floway-dev/protocols/common';
 
-const { defineStage } = alphaSearchSpace;
-
-export const parseAlphaSearch = defineStage({
-  name: 'alphaSearch.parse',
+export const alphaSearchParseStage = gatewayOperationFacts<'alphaSearch'>().defineStage({
+  name: 'alpha-search:parse',
   through: {
     request: {
       needs: {
         'http.url': required<string>(),
         'http.method': required<string>(),
         'http.body': required<Uint8Array | null>(),
+        'serve.startedAt': required<number>(),
       },
       provides: {
         payload: required<JsonObject>(),
       },
-      consumes: ['http.url', 'http.method', 'http.body'],
+      consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
     },
-    response: { needs: {}, provides: {}, consumes: [] },
   },
   return: {
     provides: {
       http: required<HttpResponseFact | null>(),
     },
   },
-  async execute(facts, scope) {
+  execute: async (facts, scope) => {
+    const json = parseJsonBytes(facts['http.body'] ?? new Uint8Array(0));
+    if (!json.ok) {
+      scope.services.dump?.error('gateway');
+      return { http: invalidRequestResponse('Alpha Search request body must be valid JSON.', 'invalid_request_error') };
+    }
+
+    const validated = alphaSearchRequestSchema.safeParse(json.value);
+    if (!validated.success) {
+      const issue = validated.error.issues[0];
+      scope.services.dump?.error('gateway');
+      return { http: invalidRequestResponse(issue?.message ?? 'Invalid input', 'invalid_request_error') };
+    }
+
     const {
       'http.url': _url,
       'http.method': _method,
-      'http.body': body,
+      'http.body': _body,
+      'serve.startedAt': _startedAt,
       ...rest
     } = facts;
-    const invalid = (message: string) => {
-      scope.services.dump?.error('gateway');
-      return { http: jsonHttpResponse(localHttpHead(400), { error: message }) };
-    };
-    const parsed = parseJsonRequestBody(body);
-    if (!parsed.ok) return invalid('Malformed JSON in request body');
-    if (!isJsonObject(parsed.value)) return invalid('Alpha Search request body must be an object.');
-    if (typeof parsed.value.model === 'string' && parsed.value.model.length > 0) {
-      scope.services.dump?.requestedModel(parsed.value.model);
-    }
     return await scope.next({
       ...rest,
-      payload: parsed.value,
+      payload: validated.data as JsonObject,
     });
   },
 });

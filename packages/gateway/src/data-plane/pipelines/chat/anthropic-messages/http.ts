@@ -1,52 +1,78 @@
-import { anthropicMessagesAffinityOutput } from './stages/affinity-output.ts';
-import { createBuildAnthropicMessagesAttemptTargetsStage } from './stages/build-attempt-targets.ts';
+import { anthropicMessagesAffinityStage } from './stages/affinity.ts';
 import {
-  createEncodeAnthropicMessagesStage,
-  encodeAnthropicMessages,
-  type EncodeAnthropicMessagesOptions,
-} from './stages/encode.ts';
-import { parseAnthropicMessages } from './stages/parse.ts';
-import { serializeAnthropicMessagesItems } from './stages/serialize-stream-items.ts';
+  createEncodeAnthropicMessagesHttpStage,
+  type CreateEncodeAnthropicMessagesHttpStageOptions,
+} from './stages/encode-http.ts';
+import { enterAnthropicMessagesBodyStage } from './stages/enter-body.ts';
+import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
+import type {
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+} from '../../../http/serve-pipeline-http.ts';
+import type {
+  GatewayAuth,
+  SelectedCandidate,
+  UsageEntry,
+} from '../../common/facts.ts';
+import type { GatewayServices } from '../../common/services.ts';
+import { createFailoverStage } from '../../common/stages/failover.ts';
+import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import {
-  chatFactsFor,
-  chatHttpEntrySlots,
-  chatHttpExitSlots,
+  chatOperationFacts,
+  type AnthropicMessagesDelivery,
   type ChatBodyPipeline,
-  type ChatHttpPipeline,
 } from '../common/facts.ts';
-import { createChatFailoverStage } from '../common/stages/chat-failover.ts';
-import { discoverChatCandidates } from '../common/stages/discover-chat-candidates.ts';
-import { createEnterChatBodyStage } from '../common/stages/enter-body.ts';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import {
+  anthropicServeFailureError,
+  noViableCandidateFailure,
+} from '../common/lib/protocol-errors.ts';
+import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
+import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
 
-const { compose } = chatFactsFor<'anthropicMessages'>();
-
-const failoverAnthropicMessages = createChatFailoverStage('anthropicMessages');
-const enterAnthropicMessagesBody = createEnterChatBodyStage('anthropicMessages');
-
-export interface CreateAnthropicMessagesHttpOptions extends EncodeAnthropicMessagesOptions {
-  readonly body: ChatBodyPipeline<'anthropicMessages'>;
-  readonly plugins: readonly UpstreamPlugin[];
+export interface CreateAnthropicMessagesHttpPipelineOptions {
+  readonly body: ChatBodyPipeline<'anthropicMessages'> | (() => ChatBodyPipeline<'anthropicMessages'>);
+  readonly encode?: CreateEncodeAnthropicMessagesHttpStageOptions;
 }
 
-export const createAnthropicMessagesHttp = (
-  options: CreateAnthropicMessagesHttpOptions,
-): ChatHttpPipeline => compose('anthropicMessages.http', {
-  entry: chatHttpEntrySlots(),
-  exit: chatHttpExitSlots(),
-  stages: [
-    parseAnthropicMessages,
-    options.keepAliveIntervalMs !== undefined
-      ? createEncodeAnthropicMessagesStage({ keepAliveIntervalMs: options.keepAliveIntervalMs })
-      : encodeAnthropicMessages,
-    discoverChatCandidates,
-    createBuildAnthropicMessagesAttemptTargetsStage(options.plugins),
-    failoverAnthropicMessages,
-    serializeAnthropicMessagesItems,
-    anthropicMessagesAffinityOutput,
-  ],
-  ending: enterAnthropicMessagesBody,
-  targets: {
-    body: options.body,
-  },
-});
+export const createAnthropicMessagesHttpPipeline = (
+  options: CreateAnthropicMessagesHttpPipelineOptions,
+): Pipeline<
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  GatewayServices,
+  keyof HttpPipelineEntryInput,
+  keyof HttpPipelineEntryOutput
+> =>
+  chatOperationFacts<'anthropicMessages', AnthropicMessagesDelivery>().compose(
+    'chat:anthropic-messages:http',
+    {
+      entry: {
+        'http.url': required<string>(),
+        'http.method': required<string>(),
+        'http.headers': required<HttpHeaders>(),
+        'http.body': required<Uint8Array | null>(),
+        'serve.startedAt': required<number>(),
+        auth: required<GatewayAuth>(),
+      },
+      exit: {
+        http: required<HttpResponseFact | null>(),
+        selectedCandidate: optional<SelectedCandidate>(),
+        usage: optional<Deferred<readonly UsageEntry[]>>(),
+      },
+      stages: [
+        parseAnthropicMessagesHttpStage,
+        createEncodeAnthropicMessagesHttpStage(options.encode),
+        createResolveCandidatesStage({ kind: 'chat' }),
+        anthropicMessagesAffinityStage,
+        createFailoverStage<'anthropicMessages'>({
+          name: 'failover:anthropic-messages',
+          onEmptyCandidates: ({ requestedModel, sawModel }) =>
+            anthropicServeFailureError(noViableCandidateFailure(sawModel, requestedModel), 'generate'),
+        }),
+      ],
+      ending: enterAnthropicMessagesBodyStage,
+      targets: {
+        body: options.body,
+      },
+    },
+  );

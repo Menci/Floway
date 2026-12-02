@@ -1,23 +1,33 @@
-import { isOpenAIAudioTranscriptionDoneEvent, type OpenAIAudioTranscriptionStreamEvent, type OpenAIAudioTranscriptionStreamItem } from './index.ts';
-import { decodeOpenAISseWireEvents, type ProtocolByteStream, type ProtocolEventStream } from '../common/decode-sse-events.ts';
-import { protocolDecodeError } from '../common/parse-events.ts';
+import {
+  isOpenAIAudioTranscriptionDoneEvent,
+  type OpenAIAudioTranscriptionStreamEvent,
+  type OpenAIAudioTranscriptionStreamItem,
+} from './index.ts';
+import {
+  decodeOpenAISseWireEvents,
+  protocolDecodeError,
+  type ProtocolByteStream,
+  type ProtocolEventStream,
+} from '../common/decode-sse-events.ts';
 
-export const decodeOpenAIAudioTranscriptionsStream = async function* <Failure>(
-  body: ProtocolByteStream<Failure>,
-): ProtocolEventStream<OpenAIAudioTranscriptionStreamItem, Failure> {
-  for await (const item of decodeOpenAISseWireEvents<OpenAIAudioTranscriptionStreamEvent, Failure>(body, 'OpenAI Audio Transcriptions', {
-    event: isOpenAIAudioTranscriptionDoneEvent,
-    missing: 'OpenAI Transcriptions stream ended without a transcript.text.done event.',
-  })) {
+export const decodeOpenAIAudioTranscriptionsStream = async function* <TransportError = unknown>(
+  body: ProtocolByteStream<TransportError>,
+): ProtocolEventStream<OpenAIAudioTranscriptionStreamItem, TransportError> {
+  for await (const item of decodeOpenAISseWireEvents<OpenAIAudioTranscriptionStreamEvent, TransportError>(
+    body,
+    'OpenAI Audio Transcriptions',
+  )) {
     if (!item.ok) {
       yield item;
       return;
     }
     const { data, eventName } = item.value;
-    if (typeof data.type !== 'string' || data.type.length === 0) {
+    if (data.type !== undefined && typeof data.type !== 'string') {
       yield protocolDecodeError('Expected an OpenAI Audio Transcriptions SSE event type', data.type, data, eventName);
       return;
     }
     yield item;
+    if (isOpenAIAudioTranscriptionDoneEvent(data)) return;
   }
+  yield protocolDecodeError('OpenAI Transcriptions stream ended without a transcript.text.done event.');
 };

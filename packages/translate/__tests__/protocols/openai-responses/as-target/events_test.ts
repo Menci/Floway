@@ -5,7 +5,6 @@ import { appendEmittedField, collectEmittedFieldPlacements, createEmittedFieldSt
 import { referenceAssistantTurn } from '../../../../src/round-trip/reference/reference-selection.ts';
 import { restoreAssistantTurn } from '../../../../src/round-trip/reference/restore.ts';
 import { createRoundTripReaderCapture } from '../../../round-trip/test-helpers.ts';
-import { eventFrame } from '@floway-dev/protocols/common';
 import type { OpenAIResponsesOutputItemEx, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 type OutputMessage = Extract<OpenAIResponsesOutputItemEx, { type: 'message' }>;
@@ -34,11 +33,11 @@ const collectProvenance = async (events: readonly OpenAIResponsesStreamEventEx[]
   const capture = createRoundTripReaderCapture<'openaiResponses'>();
   const content = createEmittedFieldState(capture.builder, 'text');
   const appends: { text: string; referencePieceIds?: readonly number[] }[] = [];
-  const frames = (async function* () {
-    for (const event of events) yield eventFrame(event);
+  const stream = (async function* () {
+    yield* events;
   })();
 
-  for await (const record of readOpenAIResponsesEvents(frames, { roundTrip: capture.roundTrip })) {
+  for await (const record of readOpenAIResponsesEvents(stream, { roundTrip: capture.roundTrip })) {
     if (record.type !== 'write' || record.kind !== 'append' || record.path.at(-1) !== field) continue;
     appends.push({ text: record.value, ...(record.referencePieceIds === undefined ? {} : { referencePieceIds: record.referencePieceIds }) });
     appendEmittedField(capture.builder, content, record.value, record.referencePieceIds);

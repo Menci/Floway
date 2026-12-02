@@ -14,9 +14,10 @@
 // if `data` or `models` is an array. Gemini pages its listing, so the fetch
 // follows `nextPageToken` until the catalog is complete.
 
-import { ANTHROPIC_VERSION, type CustomUpstreamConfig } from './config.ts';
+import type { CustomUpstreamConfig } from './config.ts';
+import { customFetchModels } from './fetch.ts';
 import { BILLING_METRICS, canonicalizePricingSelector, type BillingMetric, type ModelKind, type ModelPricing, type OpaqueBlobCompatibilityScope, parseNonNegativeDecimalString, type PriceVector, type PricingSelector, validateModelPricing } from '@floway-dev/protocols/common';
-import { chatField, fetchUpstreamModels, joinBaseAndPath, type Fetcher, type UpstreamChatModelConfig, opaqueBlobCompatibilityScopeField } from '@floway-dev/upstream';
+import { chatField, fetchUpstreamModels, type Fetcher, type UpstreamChatModelConfig, opaqueBlobCompatibilityScopeField } from '@floway-dev/upstream';
 
 export interface CustomRawModel {
   id: string;
@@ -98,7 +99,7 @@ const parsePricing = (value: unknown): ModelPricing | undefined => {
 };
 
 const parseKind = (value: unknown): ModelKind | undefined => {
-  if (value === 'chat' || value === 'decision' || value === 'embedding' || value === 'image' || value === 'rerank' || value === 'transcription') return value;
+  if (value === 'chat' || value === 'embedding' || value === 'image' || value === 'rerank' || value === 'transcription') return value;
   return undefined;
 };
 
@@ -185,35 +186,16 @@ const parseCustomModelsPage = (value: unknown): CustomModelsPage | null => {
   return { data };
 };
 
-const catalogHeaders = ({ apiKey, modelsFetch }: CustomUpstreamConfig): [string, string][] => {
-  if (apiKey === '') return [];
-  switch (modelsFetch.authStyle) {
-  case 'bearer': return [['Authorization', `Bearer ${apiKey}`]];
-  case 'x-api-key': return [['x-api-key', apiKey], ['anthropic-version', ANTHROPIC_VERSION]];
-  case 'x-goog-api-key': return [['x-goog-api-key', apiKey]];
-  }
-};
-
 export const fetchCustomModels = async (config: CustomUpstreamConfig, fetcher: Fetcher): Promise<CustomModelsResponse> => {
-  const headers = catalogHeaders(config);
-  const endpoint = config.modelsFetch.endpoint ?? '/v1/models';
-  const baseUrl = joinBaseAndPath(config.baseUrl, endpoint);
   const data: CustomRawModel[] = [];
   let pageToken: string | undefined;
   do {
-    const pageUrl = pageToken === undefined ? baseUrl : withPageToken(baseUrl, pageToken);
     const page = await fetchUpstreamModels(
-      () => fetcher(pageUrl, { method: 'GET', headers }),
+      () => customFetchModels(config, fetcher, pageToken),
       parseCustomModelsPage,
     );
     data.push(...page.data);
     pageToken = page.nextPageToken;
   } while (pageToken !== undefined);
   return { data };
-};
-
-const withPageToken = (url: string, pageToken: string): string => {
-  const next = new URL(url);
-  next.searchParams.set('pageToken', pageToken);
-  return next.toString();
 };

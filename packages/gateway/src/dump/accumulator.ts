@@ -1,9 +1,9 @@
-import type { Context } from 'hono';
+// Per-request dump collector. Captures the client request snapshot, upstream
+// HTTP exchanges, delivered client response chunks/frames, and terminal
+// metadata, then writes the dump archive record when submitted to waitUntil.
 
-import { attemptTtftMs, type AttemptTiming } from './attempt-timing.ts';
 import { HttpCapture } from './http-capture.ts';
 import { getDumpBroker, getDumpStore } from './registry.ts';
-import type { RequestBody } from './request-body.ts';
 import type {
   DumpBody,
   DumpCapture,
@@ -20,24 +20,25 @@ import { encodeBodyForWire } from './wire.ts';
 import { getRepo } from '../repo/index.ts';
 import type { ApiKey, Repo, TokenUsage } from '../repo/types.ts';
 import { ulid } from '../shared/ulid.ts';
-import type { BackgroundScheduler } from '@floway-dev/platform';
 import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
 import {
   decodeForgivingBase64,
   doneFrame,
   eventFrame,
   isEventStreamMediaType,
+  isJsonObject,
   type ProtocolByteStream,
+  type ProtocolEventStream,
   type ProtocolFrame,
 } from '@floway-dev/protocols/common';
 import { decodeGeminiGenerateContentStream } from '@floway-dev/protocols/gemini-generate-content';
 import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
 import { decodeOpenAIResponsesStream } from '@floway-dev/protocols/openai-responses';
-import type { ChatTargetApi, TelemetryModelIdentity } from '@floway-dev/upstream';
+import type { TelemetryModelIdentity } from '@floway-dev/upstream';
 
-// Frozen at dump open so `write` never has to re-read a stream the handler
-// already consumed.
-interface RequestSnapshot {
+export type DumpTargetApi = NonNullable<DumpMetadata['targetApi']>;
+
+export interface DumpRequestSnapshot {
   readonly method: string;
   readonly path: string;
   readonly headers: ReadonlyArray<readonly [string, string]>;
@@ -45,55 +46,20 @@ interface RequestSnapshot {
   readonly streamError: string | null;
 }
 
-interface ResponseSnapshot {
+export interface DumpWriteResponseInput {
   readonly status: number;
   readonly headers: ReadonlyArray<readonly [string, string]>;
-  readonly rawCaptured: boolean;
-  readonly bytes: Uint8Array;
-  readonly payloadBytes: number;
-  readonly streamError: string | null;
+  readonly rawCaptured?: boolean;
+  readonly streamError?: string | null;
 }
 
-interface CandidateIdentity {
-  readonly upstream: { readonly id: string };
-  readonly model: { readonly id: string };
-  readonly targetApi?: ChatTargetApi;
-}
+const textEncoder = new TextEncoder();
 
-type HeaderLines = ReadonlyArray<readonly [string, string]>;
-type StatusFinalization = [status: number, headers: HeaderLines, metadata?: Promise<void> | undefined];
-type ResponseFinalization = [response: Response, metadata?: Promise<void> | undefined];
-
-const utf8Encoder = new TextEncoder();
-
-const isStatusFinalization = (args: StatusFinalization | ResponseFinalization): args is StatusFinalization =>
-  typeof args[0] === 'number';
-
-// Disjoint per-category input counts; missing categories stay null (not
-// measured) instead of zero so a recorded zero genuinely means upstream
-// reported zero.
 const tokenUsageInput = (usage: TokenUsage | null): number | null => {
   if (!usage) return null;
-  const { input, input_cache_read, input_cache_write, input_cache_write_1h, input_image } = usage;
-  if (
-    input === undefined
-    && input_cache_read === undefined
-    && input_cache_write === undefined
-    && input_cache_write_1h === undefined
-    && input_image === undefined
-  ) return null;
-  return (input ?? 0)
-    + (input_cache_read ?? 0)
-    + (input_cache_write ?? 0)
-    + (input_cache_write_1h ?? 0)
-    + (input_image ?? 0);
-};
-
-const tokenUsageOutput = (usage: TokenUsage | null): number | null => {
-  if (!usage) return null;
-  const { output, output_image } = usage;
-  if (output === undefined && output_image === undefined) return null;
-  return (output ?? 0) + (output_image ?? 0);
+  const { input, input_cache_read, input_cache_write } = usage;
+  if (input === undefined && input_cache_read === undefined && input_cache_write === undefined) return null;
+  return (input ?? 0) + (input_cache_read ?? 0) + (input_cache_write ?? 0);
 };
 
 const oneLineError = (err: unknown): string => {
@@ -101,78 +67,98 @@ const oneLineError = (err: unknown): string => {
   return msg.length > 500 ? `${msg.slice(0, 497)}…` : msg;
 };
 
-const headerPairs = (headers: Headers): Array<[string, string]> => {
-  const pairs: Array<[string, string]> = [];
-  headers.forEach((value, name) => { pairs.push([name, value]); });
-  return pairs;
+const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0]!;
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
 };
 
-const contentTypeOf = (headers: ReadonlyArray<readonly [string, string]>): string =>
-  headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? '';
+const decodeDumpBodyBytes = (body: DumpBody): Uint8Array =>
+  body.encoding === 'utf8' ? textEncoder.encode(body.data) : decodeForgivingBase64(body.data);
 
-const decodeCapturedBody = (body: DumpBody): Uint8Array =>
-  body.encoding === 'utf8' ? utf8Encoder.encode(body.data) : decodeForgivingBase64(body.data);
+const singleChunkStream = (bytes: Uint8Array): ProtocolByteStream<never> => (async function* () {
+  if (bytes.byteLength > 0) {
+    yield { ok: true, value: bytes };
+  }
+})();
 
-const decodeTargetApiStream = (
-  targetApi: ChatTargetApi,
-  source: ProtocolByteStream<never>,
-): AsyncIterable<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: unknown }> => {
+const decodeTargetStream = (
+  targetApi: DumpTargetApi,
+  bytes: Uint8Array,
+): ProtocolEventStream<unknown, never> => {
+  const stream = singleChunkStream(bytes);
   switch (targetApi) {
-  case 'anthropicMessages':
-    return decodeAnthropicMessagesStream(source);
-  case 'geminiGenerateContent':
-    return decodeGeminiGenerateContentStream(source);
-  case 'openaiChatCompletions':
-    return decodeOpenAIChatCompletionsStream(source);
-  case 'openaiResponses':
-    return decodeOpenAIResponsesStream(source);
+  case 'anthropicMessages': return decodeAnthropicMessagesStream(stream);
+  case 'geminiGenerateContent': return decodeGeminiGenerateContentStream(stream);
+  case 'openaiChatCompletions': return decodeOpenAIChatCompletionsStream(stream);
+  case 'openaiResponses': return decodeOpenAIResponsesStream(stream);
   }
 };
 
-// Derive the pre-translation upstream response offline from the last captured
-// HTTP exchange. Native and non-chat turns keep `targetApi === null` and omit
-// this field.
-const deriveUpstreamResponse = async (
-  targetApi: ChatTargetApi | null,
+const deriveUpstreamResponseFromExchange = async (
   exchange: DumpCapture['exchanges'][number] | undefined,
+  targetApi: DumpTargetApi | null,
   ts: number,
 ): Promise<StoredDumpUpstreamResponse | undefined> => {
   if (targetApi === null || exchange?.response == null) return undefined;
-  const { status, headers: rawHeaders, body: wireBody, complete } = exchange.response;
-  const headers: Array<[string, string]> = rawHeaders.map(([name, value]) => [name, value]);
-  const bytes = decodeCapturedBody(wireBody);
+  const { status, headers, body } = exchange.response;
+  const rawBytes = decodeDumpBodyBytes(body);
+  const contentType = headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? '';
 
-  if (status >= 200 && status < 300 && isEventStreamMediaType(contentTypeOf(headers))) {
-    if (bytes.byteLength === 0) return undefined;
-    const source: ProtocolByteStream<never> = (async function* () {
-      yield { ok: true as const, value: bytes };
-    })();
+  if (status >= 200 && status < 300 && isEventStreamMediaType(contentType)) {
     const events: DumpStreamEvent[] = [];
-    let clean = true;
-    for await (const item of decodeTargetApiStream(targetApi, source)) {
+    let errored = false;
+    for await (const item of decodeTargetStream(targetApi, rawBytes)) {
       if (!item.ok) {
-        clean = false;
+        errored = true;
+        if (item.error.kind === 'protocol' && item.error.event !== undefined) {
+          const failureEvent = item.error.event;
+          if (
+            targetApi === 'openaiResponses'
+            && typeof failureEvent.type !== 'string'
+            && (isJsonObject(failureEvent.notification) || isJsonObject(failureEvent.failed))
+          ) {
+            if (isJsonObject(failureEvent.notification)) {
+              events.push({ frame: eventFrame(failureEvent.notification), ts });
+            }
+            if (isJsonObject(failureEvent.failed)) {
+              events.push({ frame: eventFrame(failureEvent.failed), ts });
+            }
+          } else {
+            events.push({ frame: eventFrame(failureEvent), ts });
+          }
+        }
         break;
       }
       events.push({ frame: eventFrame(item.value), ts });
     }
-    if (clean && complete) {
-      events.push({ frame: doneFrame(), ts });
-    }
     if (events.length > 0) {
-      return { status, headers, body: { type: 'stream', events } };
+      if (!errored) events.push({ frame: doneFrame(), ts });
+      return {
+        status,
+        headers: headers.map(([k, v]) => [k, v]),
+        body: { type: 'stream', events },
+      };
     }
-    return { status, headers, body: { type: 'bytes', body: bytes } };
   }
 
   return {
     status,
-    headers,
-    body: bytes.byteLength === 0 ? { type: 'none' } : { type: 'bytes', body: bytes },
+    headers: headers.map(([k, v]) => [k, v]),
+    body: rawBytes.byteLength > 0 ? { type: 'bytes', body: rawBytes } : { type: 'none' },
   };
 };
 
-const resolveUpstreamRef = async (repo: Repo, id: string | null): Promise<DumpUpstreamRef | null> => {
+const resolveUpstreamRef = async (
+  repo: Pick<Repo, 'upstreams'>,
+  id: string | null,
+): Promise<DumpUpstreamRef | null> => {
   if (!id) return null;
   const upstream = await repo.upstreams.getById(id);
   if (!upstream) return null;
@@ -182,52 +168,68 @@ const resolveUpstreamRef = async (repo: Repo, id: string | null): Promise<DumpUp
 export class DumpAccumulator {
   readonly http = new HttpCapture();
   private readonly events: DumpStreamEvent[] = [];
+  private readonly responseChunks: Uint8Array[] = [];
+  private responseChunksByteLength = 0;
   private sentPayloadBytes = 0;
   private model: string | null = null;
   private upstreamId: string | null = null;
-  private targetApi: ChatTargetApi | null = null;
   private inputTokens: number | null = null;
   private outputTokens: number | null = null;
   private errorMeta: DumpErrorMeta | null = null;
+  private targetApi: DumpTargetApi | null = null;
+  private wantsStream = false;
+  private ttftMs: number | null = null;
+  private readonly metadataPromises: Promise<unknown>[] = [];
+  private readonly store = getDumpStore();
+  private readonly broker = getDumpBroker();
   private readonly preparedRequestBody: Promise<PreparedDumpRequestBody>;
 
   constructor(
     private readonly apiKey: ApiKey,
-    private readonly requestSnapshot: RequestSnapshot,
+    private readonly requestSnapshot: DumpRequestSnapshot,
     requestBody: Uint8Array,
     private readonly startedAt: number,
-    private readonly backgroundScheduler: BackgroundScheduler,
-    private readonly wantsStream: boolean = false,
-    private readonly timing: AttemptTiming = { upstreamCallStartedAt: null, firstOutputTokenAt: null },
-    private readonly repo?: Repo,
+    private readonly repo: Pick<Repo, 'upstreams'> = getRepo(),
   ) {
-    this.preparedRequestBody = getDumpStore().prepareRequestBody(requestBody);
-    // Preparation starts eagerly. Observe rejection until finalization awaits
-    // the original promise through the background scheduler.
-    void this.preparedRequestBody.catch(() => {});
+    this.preparedRequestBody = this.store.prepareRequestBody(requestBody);
+    // Avoid premature unhandledRejection while the upstream call is still running;
+    // `write()` awaits `this.preparedRequestBody` directly so any error surfaces
+    // to the host's waitUntil background error path.
+    void this.preparedRequestBody.catch(() => undefined);
   }
 
   requestedModel(model: string): void {
     this.model = model;
   }
 
-  firstOutput(startedAt: number): void {
-    if (this.timing.firstOutputTokenAt !== null) return;
-    this.timing.upstreamCallStartedAt = startedAt;
-    this.timing.firstOutputTokenAt = performance.now();
+  setWantsStream(wantsStream: boolean): void {
+    this.wantsStream = wantsStream;
   }
 
-  selectCandidate(candidate: CandidateIdentity): void {
-    this.model = candidate.model.id;
-    this.upstreamId = candidate.upstream.id;
-    this.targetApi = candidate.targetApi ?? null;
+  setTtftMs(ttftMs: number | null): void {
+    // First-write-wins so later ReAct rounds do not overwrite Round 1 TTFT.
+    if (this.ttftMs === null && ttftMs !== null) {
+      this.ttftMs = ttftMs;
+    }
   }
 
-  addUsage(usage: TokenUsage | null): void {
-    const input = tokenUsageInput(usage);
-    if (input !== null) this.inputTokens = (this.inputTokens ?? 0) + input;
-    const output = tokenUsageOutput(usage);
-    if (output !== null) this.outputTokens = (this.outputTokens ?? 0) + output;
+  setSelectedCandidate(candidate: {
+    readonly upstreamId: string;
+    readonly model: string;
+    readonly targetApi?: DumpTargetApi | null;
+  }): void {
+    this.upstreamId = candidate.upstreamId;
+    this.model = candidate.model;
+    if (candidate.targetApi !== undefined) {
+      this.targetApi = candidate.targetApi;
+    }
+  }
+
+  setUsage(identity: TelemetryModelIdentity, usage: TokenUsage | null): void {
+    this.model = identity.model;
+    this.upstreamId = identity.upstream;
+    this.inputTokens = tokenUsageInput(usage);
+    this.outputTokens = usage?.output ?? null;
   }
 
   error(kind: 'upstream' | 'gateway', upstream?: string): void {
@@ -239,177 +241,49 @@ export class DumpAccumulator {
     this.errorMeta = { kind: 'failed', reason: typeof reason === 'string' ? reason : oneLineError(reason) };
   }
 
-  markFailedIfUnset(reason: unknown): void {
-    if (this.errorMeta === null) this.failed(reason);
-  }
-
   clientFrame(frame: ProtocolFrame<unknown>): void {
     this.events.push({ frame, ts: Date.now() - this.startedAt });
+  }
+
+  recordResponseBodyChunk(chunk: Uint8Array): void {
+    if (chunk.byteLength === 0) return;
+    this.responseChunks.push(chunk.slice());
+    this.responseChunksByteLength += chunk.byteLength;
   }
 
   recordSentPayloadBytes(byteLength: number): void {
     this.sentPayloadBytes += byteLength;
   }
 
-  success(
-    identity: Pick<TelemetryModelIdentity, 'model' | 'upstream'>,
-    usage: TokenUsage | null,
-    targetApi?: ChatTargetApi,
-  ): void {
-    this.model = identity.model;
-    this.upstreamId = identity.upstream;
-    if (targetApi !== undefined) this.targetApi = targetApi;
-    this.addUsage(usage);
+  setMetadataPromise(promise: Promise<unknown>): void {
+    void promise.catch(() => undefined);
+    this.metadataPromises.push(promise);
   }
 
-  // Capture HTTP bytes on delivery so recording does not keep a canceled
-  // client response alive. WebSocket callers have already sent their frames.
-  finalize(status: number, headers: HeaderLines, metadata?: Promise<void>): void;
-  finalize(response: Response, metadata?: Promise<void>): Response;
-  finalize(...args: StatusFinalization | ResponseFinalization): void | Response {
-    if (isStatusFinalization(args)) {
-      const [status, headers, metadata] = args;
-      void metadata?.catch(() => undefined);
-      this.backgroundScheduler(this.write({
-        status,
-        headers: headers.map(([k, v]) => [k, v]),
-        rawCaptured: this.requestSnapshot.method !== 'WS',
-        bytes: new Uint8Array(),
-        payloadBytes: this.sentPayloadBytes,
-        streamError: null,
-      }, metadata));
-      return;
+  async write(response: DumpWriteResponseInput): Promise<void> {
+    if (this.metadataPromises.length > 0) {
+      await Promise.all(this.metadataPromises);
     }
 
-    const [response, metadata] = args;
-    const responseStatus = response.status;
-    const responseHeaders = headerPairs(response.headers);
-
-    if (response.body === null) {
-      this.finalize(responseStatus, responseHeaders, metadata);
-      return response;
-    }
-
-    const reader = response.body.getReader();
-    const captured = Promise.withResolvers<string | null>();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    let cancelled = false;
-    let finished = false;
-    let streamFailure: unknown;
-    let hasStreamFailure = false;
-    let outputController: ReadableStreamDefaultController<Uint8Array> | undefined;
-    const finish = (streamError: string | null): void => {
-      if (finished) return;
-      finished = true;
-      reader.releaseLock();
-      captured.resolve(streamError);
-    };
-    void reader.closed.then(undefined, error => {
-      if (cancelled || finished) return;
-      streamFailure = error;
-      hasStreamFailure = true;
-      finish(oneLineError(error));
-      try {
-        outputController?.error(error);
-      } catch {
-        // Output controller may already be closed or errored.
-      }
-    });
-    const forClient = new ReadableStream<Uint8Array>({
-      start(output) {
-        outputController = output;
-      },
-      async pull(output) {
-        if (cancelled || finished) {
-          if (hasStreamFailure) output.error(streamFailure);
-          else output.close();
-          return;
-        }
-        try {
-          const item = await reader.read();
-          if (cancelled || finished) return;
-          if (item.done) {
-            output.close();
-            finish(null);
-          } else {
-            chunks.push(item.value.slice());
-            total += item.value.byteLength;
-            output.enqueue(item.value);
-          }
-        } catch (error) {
-          if (cancelled || finished) return;
-          output.error(error);
-          finish(oneLineError(error));
-        }
-      },
-      async cancel(reason) {
-        if (cancelled || finished) return;
-        cancelled = true;
-        try {
-          await reader.cancel(reason);
-        } finally {
-          finish(reason === undefined ? 'Client canceled response' : oneLineError(reason));
-        }
-      },
-    }, { highWaterMark: 0 });
-    // The metadata dependency may reject before the captured body finishes.
-    void metadata?.catch(() => undefined);
-    this.backgroundScheduler((async () => {
-      const streamError = await captured.promise;
-      const bytes = new Uint8Array(total);
-      let offset = 0;
-      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-      await this.write({
-        status: responseStatus,
-        headers: responseHeaders,
-        rawCaptured: true,
-        bytes,
-        payloadBytes: bytes.byteLength,
-        streamError,
-      }, metadata);
-    })());
-
-    return new Response(forClient, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-    });
-  }
-
-  private async write(response: ResponseSnapshot, metadata?: Promise<void>): Promise<void> {
-    // ULID-from-completedAt keeps ids increasing with row creation time; the
-    // random tail provides the deterministic tie-breaker for one millisecond.
     const completedAt = Date.now();
     const recordId = ulid(completedAt);
+    const rawCaptured = response.rawCaptured ?? this.requestSnapshot.method !== 'WS';
+    const streamError = response.streamError ?? null;
+    const responseBytes = concatChunks(this.responseChunks, this.responseChunksByteLength);
+    const payloadBytes = rawCaptured ? responseBytes.byteLength : this.sentPayloadBytes;
 
-    // A rejected usage or metadata deferred (for example after a mid-stream
-    // panic) must never drop the dump record; preserve available candidate and
-    // error metadata and still persist to storage and broker.
-    if (metadata !== undefined) {
-      try {
-        await metadata;
-      } catch (error) {
-        this.markFailedIfUnset(error);
-      }
-    }
-
-    // Prefer the accumulator's frame log so dumps reflect the gateway's
-    // frame sequence regardless of negotiated wire shape; passthrough
-    // endpoints with no frames fall back to captured bytes.
     const responseBody: StoredDumpResponseBody = this.events.length > 0
       ? { type: 'stream', events: this.events }
-      : response.bytes.byteLength > 0 || response.streamError !== null
-        ? { type: 'bytes', body: response.bytes }
+      : responseBytes.byteLength > 0 || streamError !== null
+        ? { type: 'bytes', body: responseBytes }
         : { type: 'none' };
 
-    const ttftMs = this.wantsStream ? attemptTtftMs(this.timing) : null;
-    const repo = this.repo ?? getRepo();
     const lastExchange = this.http.exchanges.at(-1);
-    const [upstreamRef, upstream] = await Promise.all([
-      resolveUpstreamRef(repo, this.upstreamId ?? lastExchange?.upstreamId ?? null),
-      deriveUpstreamResponse(this.targetApi, lastExchange, completedAt - this.startedAt),
-    ]);
+    const upstream = await deriveUpstreamResponseFromExchange(
+      lastExchange,
+      this.targetApi,
+      Math.max(0, completedAt - this.startedAt),
+    );
 
     const meta: DumpMetadata = {
       id: recordId,
@@ -418,29 +292,31 @@ export class DumpAccumulator {
       method: this.requestSnapshot.method,
       path: this.requestSnapshot.path,
       status: response.status,
-      upstream: upstreamRef,
+      upstream: await resolveUpstreamRef(this.repo, this.upstreamId ?? lastExchange?.upstreamId ?? null),
       model: this.model,
       inputTokens: this.inputTokens,
       outputTokens: this.outputTokens,
       requestBytes: this.requestSnapshot.bodyByteLength,
-      responseBytes: response.payloadBytes,
+      responseBytes: payloadBytes,
       durationMs: completedAt - this.startedAt,
-      ttftMs,
+      ttftMs: this.wantsStream ? this.ttftMs : null,
       error: this.errorMeta
         ?? (this.requestSnapshot.streamError !== null ? { kind: 'failed', reason: this.requestSnapshot.streamError } : null)
-        ?? (response.streamError !== null ? { kind: 'failed', reason: response.streamError } : null),
+        ?? (streamError !== null ? { kind: 'failed', reason: streamError } : null),
       targetApi: this.targetApi,
     };
 
-    // Commit the row before publishing so subscribers fetching detail off the meta frame find it.
     const record: DumpWriteRecord = {
       capture: {
         exchanges: this.http.exchanges,
-        ...(response.rawCaptured ? {
+        ...(rawCaptured ? {
           response: {
-            body: encodeBodyForWire(response.bytes, contentTypeOf(response.headers)),
-            complete: response.streamError === null,
-            error: response.streamError,
+            body: encodeBodyForWire(
+              responseBytes,
+              response.headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? '',
+            ),
+            complete: streamError === null,
+            error: streamError,
           },
         } : {}),
       },
@@ -458,32 +334,37 @@ export class DumpAccumulator {
         ...(upstream !== undefined ? { upstream } : {}),
       },
     };
-    await getDumpStore().put(this.apiKey.id, record);
-    await getDumpBroker().publish(this.apiKey.id, meta);
+
+    await this.store.put(this.apiKey.id, record);
+    await this.broker.publish(this.apiKey.id, meta);
   }
 }
 
-// Returns null when the api key opts out of dumps; callers then skip all
-// per-request dump work. `method` is passed explicitly rather than read
-// off the request so the WebSocket OpenAI Responses path can record each turn
-// as `WS /v1/responses` rather than the upgrade's `GET`.
-export const openDumpAccumulator = (
-  c: Context,
-  method: string,
-  apiKey: ApiKey,
-  requestBody: RequestBody,
-  backgroundScheduler: BackgroundScheduler,
-  wantsStream: boolean = false,
-  timing?: AttemptTiming,
-  repo?: Repo,
-): DumpAccumulator | null => {
-  if (apiKey.dumpRetentionSeconds === null) return null;
-  const requestSnapshot: RequestSnapshot = {
-    method,
-    path: c.req.path,
-    headers: headerPairs(c.req.raw.headers),
-    bodyByteLength: requestBody.bytes.byteLength,
-    streamError: requestBody.streamError,
+export interface OpenDumpAccumulatorOptions {
+  readonly apiKey: ApiKey;
+  readonly method: string;
+  readonly path: string;
+  readonly headers: ReadonlyArray<readonly [string, string]>;
+  readonly requestBody: Uint8Array;
+  readonly requestStreamError?: string | null;
+  readonly startedAt?: number;
+  readonly repo?: Pick<Repo, 'upstreams'>;
+}
+
+export const openDumpAccumulator = (options: OpenDumpAccumulatorOptions): DumpAccumulator | null => {
+  if (options.apiKey.dumpRetentionSeconds === null) return null;
+  const requestSnapshot: DumpRequestSnapshot = {
+    method: options.method,
+    path: options.path,
+    headers: options.headers,
+    bodyByteLength: options.requestBody.byteLength,
+    streamError: options.requestStreamError ?? null,
   };
-  return new DumpAccumulator(apiKey, requestSnapshot, requestBody.bytes, Date.now(), backgroundScheduler, wantsStream, timing, repo);
+  return new DumpAccumulator(
+    options.apiKey,
+    requestSnapshot,
+    options.requestBody,
+    options.startedAt ?? Date.now(),
+    options.repo,
+  );
 };

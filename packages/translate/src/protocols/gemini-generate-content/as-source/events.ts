@@ -18,7 +18,6 @@ import { isCompleteJSONObject } from '../../../shared/json/object.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import type { GeminiGenerateContentInputAssistantTurnState, GeminiGenerateContentInputAssistantTurn } from '../as-target/assistant-turn.ts';
 import { generateContentServiceTierFromIR } from '../service-tier.ts';
-import { eventFrame, type EventFrame } from '@floway-dev/protocols/common';
 import {
   type GeminiGenerateContentCandidate,
   type GeminiGenerateContentGroundingChunk,
@@ -57,7 +56,7 @@ interface GeminiGenerateContentEventWriterOptions extends SourceEventWriterOptio
 export const writeGeminiGenerateContentEvents = async function* (
   records: AsyncIterable<IRRecord>,
   options: GeminiGenerateContentEventWriterOptions,
-): AsyncGenerator<EventFrame<GeminiGenerateContentStreamEvent>> {
+): AsyncGenerator<GeminiGenerateContentStreamEvent> {
   let metadata = { id: '', model: '' };
   let started = false;
   const queues = new Map<number, IRUnitQueue<GenerateContentUnit>>();
@@ -81,20 +80,23 @@ export const writeGeminiGenerateContentEvents = async function* (
   const appendPendingContent = (content: EmittedFieldState, text: string, spans: readonly TextProvenanceSpan[]): void =>
     replayTextProvenance(text, spans, (value, textFragmentIds) => appendEmittedField(options.roundTrip.builder, content, value, textFragmentIds));
 
-  const frameOf = (event: GeminiGenerateContentResult): EventFrame<GeminiGenerateContentStreamEvent> =>
-    eventFrame({ responseId: metadata.id, modelVersion: metadata.model, ...event });
-  const emit = (event: GeminiGenerateContentResult): EventFrame<GeminiGenerateContentStreamEvent> => {
-    const frame = frameOf(event);
-    nativeAccumulator.accept(frame.event);
-    return frame;
+  const eventOf = (event: GeminiGenerateContentResult): GeminiGenerateContentStreamEvent => ({
+    responseId: metadata.id,
+    modelVersion: metadata.model,
+    ...event,
+  });
+  const emit = (event: GeminiGenerateContentResult): GeminiGenerateContentStreamEvent => {
+    const item = eventOf(event);
+    nativeAccumulator.accept(item);
+    return item;
   };
-  const emitPart = (choice: number, part: GeminiGenerateContentPart): EventFrame<GeminiGenerateContentStreamEvent> =>
+  const emitPart = (choice: number, part: GeminiGenerateContentPart): GeminiGenerateContentStreamEvent =>
     emit({ candidates: [{ index: choice, content: { role: 'model', parts: [part] } }] });
-  const renderPart = (choice: number, part: GeminiGenerateContentPart): EventFrame<GeminiGenerateContentStreamEvent> => {
+  const renderPart = (choice: number, part: GeminiGenerateContentPart): GeminiGenerateContentStreamEvent => {
     if (part.thought !== true || options.includeThoughts === true) return emitPart(choice, part);
-    const full = frameOf({ candidates: [{ index: choice, content: { role: 'model', parts: [part] } }] });
-    nativeAccumulator.accept(full.event);
-    return frameOf({ candidates: [{ index: choice, content: { role: 'model', parts: [{ text: '', thought: true }] } }] });
+    const full = eventOf({ candidates: [{ index: choice, content: { role: 'model', parts: [part] } }] });
+    nativeAccumulator.accept(full);
+    return eventOf({ candidates: [{ index: choice, content: { role: 'model', parts: [{ text: '', thought: true }] } }] });
   };
   const addUnit = (choice: number, unit: GenerateContentUnit): void => {
     let queue = queues.get(choice);
@@ -210,7 +212,7 @@ export const writeGeminiGenerateContentEvents = async function* (
   };
 
   // Opens each choice's waiting units in IR order, until one still lacks what its part needs.
-  const openPendingUnits = function* (record: IRRecord, state: IROutput, collector: IRCollector): Generator<EventFrame<GeminiGenerateContentStreamEvent>> {
+  const openPendingUnits = function* (record: IRRecord, state: IROutput, collector: IRCollector): Generator<GeminiGenerateContentStreamEvent> {
     const endingChoice = record.type === 'choice_end' ? record : undefined;
     for (const [choice, queue] of queues) {
       const choiceEnding = endingChoice?.choice === choice ? endingChoice : undefined;
@@ -356,7 +358,7 @@ export const writeGeminiGenerateContentEvents = async function* (
 
   for await (const { record, collector } of consumeIRRecords(records)) {
     const { state } = collector;
-    if (record.type === 'error') { yield eventFrame({ error: geminiGenerateContentErrorFromIR(record.error) }); return; }
+    if (record.type === 'error') { yield { error: geminiGenerateContentErrorFromIR(record.error) }; return; }
     if (record.type === 'write' && record.path[0] === 'model' && typeof record.value === 'string') metadata.model = record.value;
     if (record.type === 'start') {
       if (state.model === undefined) throw new TypeError('GenerateContent output requires an IR model before start');

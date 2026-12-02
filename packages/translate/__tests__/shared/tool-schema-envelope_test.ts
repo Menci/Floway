@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 
 import { TranslateInputException } from '../../src/shared/input-error.ts';
 import { envelopeRootToolSchema, envelopeRootToolSchemas, hasRootToolSchemaCombinator, unwrapToolArguments } from '../../src/shared/tool-schema-envelope.ts';
+import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 
 test.each(['oneOf', 'anyOf', 'allOf'] as const)('envelopes a root %s and retargets local references', combinator => {
   const schema = { type: 'object', [combinator]: [{ $ref: '#/$defs/value' }], $defs: { value: { type: 'string' } } };
@@ -94,4 +95,10 @@ test.each([
   ['not json', 'not json'], ['{}', '{}'], ['{"arguments":null}', 'null'], ['{"arguments":true}', 'true'],
 ])('keeps malformed or scalar envelopes usable: %s', (wrapped, json) => {
   expect(unwrapToolArguments(wrapped)).toEqual({ json, objectArgument: false });
+});
+
+test('unwrapToolArguments degrades cleanly when JSON parsing throws a non-SyntaxError RangeError', () => {
+  const deeplyNested = `${'{"a":'.repeat(20_000)}1${'}'.repeat(20_000)}`;
+  expect(() => parseJSONWithRawNumbers(deeplyNested)).toThrow(RangeError);
+  expect(unwrapToolArguments(deeplyNested)).toEqual({ json: deeplyNested, objectArgument: false });
 });

@@ -13,7 +13,6 @@ import type { RoundTripWriter } from '../round-trip/writer.ts';
 import { restateError } from '../shared/api-error.ts';
 import { TranslateInputException } from '../shared/input-error.ts';
 import type { TranslateOptions, Translator } from '../types.ts';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
 
 export interface HttpErrorResponse {
   readonly status: number;
@@ -37,7 +36,7 @@ export interface SourceProtocol<Name extends AssistantTurnProtocol, Payload, Eve
     payload: Payload,
     records: AsyncIterable<IRRecord>,
     roundTrip: RoundTripWriter<Name>,
-  ) => AsyncIterable<ProtocolFrame<Event>>;
+  ) => AsyncIterable<Event>;
 }
 
 export interface TargetProtocol<Name extends AssistantTurnProtocol, Payload, Event, Context = void> {
@@ -56,7 +55,7 @@ export interface TargetProtocol<Name extends AssistantTurnProtocol, Payload, Eve
   ) => { readonly payload: Payload; readonly context: Context };
   /** Where request writing allocates names, this context preserves their logical identities for event reading. */
   readonly readEvents: (
-    frames: AsyncIterable<ProtocolFrame<Event>>,
+    events: AsyncIterable<Event>,
     context: Context,
     roundTripReader: RoundTripReader<Name>,
   ) => AsyncIterable<IRRecord>;
@@ -87,9 +86,9 @@ export const composeTranslation = <
         const restated = source.writeError(error, status);
         return restateError(restated.status ?? status, headers, restated.body);
       },
-      events: frames => {
+      events: events => {
         const coordinator = createRoundTripCoordinator(source.name, target.name, options.sidecarCodec);
-        return source.writeEvents(payload, target.readEvents(frames, context, coordinator.reader), coordinator.writer);
+        return source.writeEvents(payload, target.readEvents(events, context, coordinator.reader), coordinator.writer);
       },
     };
   } catch (error) {

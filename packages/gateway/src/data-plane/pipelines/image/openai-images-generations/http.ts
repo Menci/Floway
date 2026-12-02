@@ -1,58 +1,69 @@
-import { createOpenAIImagesGenerationsCore } from './lib/core.ts';
-import { parseOpenAIImagesGenerations } from './stages/parse.ts';
+import { createOpenAIImagesGenerationsEgressPipeline } from './egress.ts';
+import { openaiImagesGenerationsParseStage } from './stages/parse.ts';
+import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
 import {
-  gatewayFactsFor,
-  type GatewayHttpRequestFacts,
-  type HttpResponseExit,
+  gatewayOperationFacts,
+  type GatewayAuth,
   type SelectedCandidate,
-  type UsageObservation,
+  type UsageEntry,
 } from '../../common/facts.ts';
-import { createOpenAISseWireEncoder } from '../../common/lib/streaming.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import { createEncodeSseStage } from '../../common/stages/encode-sse.ts';
-import { createUnsupportedProviderStage } from '../../common/stages/unsupported-provider.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
+import { createFailoverStage } from '../../common/stages/failover.ts';
+import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
+import { createOpenAIImagesEncodeStage } from '../common/stages/encode.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
-
-const { compose } = gatewayFactsFor<'openaiImagesGenerations'>();
+import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createOpenAIImagesGenerationsHttpPipeline = (
-  plugins: readonly UpstreamPlugin[],
-): Pipeline<GatewayHttpRequestFacts, HttpResponseExit, GatewayServices> => {
-  const { stages, ending, targets } = createOpenAIImagesGenerationsCore(plugins);
-  const entry = {
+  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+): Pipeline<
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  GatewayServices,
+  keyof HttpPipelineEntryInput,
+  keyof HttpPipelineEntryOutput
+> => gatewayOperationFacts<'openaiImagesGenerations'>().compose('openai-images-generations:http', {
+  entry: {
     'http.url': required<string>(),
     'http.method': required<string>(),
     'http.headers': required<HttpHeaders>(),
     'http.body': required<Uint8Array | null>(),
     'serve.startedAt': required<number>(),
-  };
-  const exit = {
+    auth: required<GatewayAuth>(),
+  },
+  exit: {
     http: required<HttpResponseFact | null>(),
-    usage: optional<Deferred<UsageObservation>>(),
-    candidate: optional<SelectedCandidate>(),
-  };
-  const allStages = [
-    parseOpenAIImagesGenerations,
-    createEncodeSseStage<'openaiImagesGenerations'>({
-      name: 'openaiImagesGenerations.encode',
-      stream: createOpenAISseWireEncoder,
+    selectedCandidate: optional<SelectedCandidate>(),
+    usage: optional<Deferred<readonly UsageEntry[]>>(),
+  },
+  stages: [
+    openaiImagesGenerationsParseStage,
+    createOpenAIImagesEncodeStage<'openaiImagesGenerations'>('openai-images-generations:encode'),
+    createResolveCandidatesStage({
+      kind: 'image',
+      name: 'openai-images-generations:resolve-candidates',
+      filter: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
     }),
-    ...stages,
-  ] as const;
-  return Object.keys(targets).length > 0
-    ? compose('openaiImagesGenerations.http', {
-        entry,
-        exit,
-        stages: allStages,
-        ending,
-        targets,
-      })
-    : compose('openaiImagesGenerations.http', {
-        entry,
-        exit,
-        stages: allStages,
-        ending: createUnsupportedProviderStage('openaiImagesGenerations'),
-      });
-};
+    createFailoverStage<'openaiImagesGenerations'>({
+      name: 'openai-images-generations:failover',
+      onEmptyCandidates: ({ requestedModel, sawModel }) => ({
+        source: 'local',
+        status: sawModel ? 400 : 404,
+        body: {
+          error: {
+            type: 'api_error',
+            message: sawModel
+              ? `Model ${requestedModel} does not support the /images/generations endpoint.`
+              : `Model ${requestedModel} is not available on any configured upstream.`,
+          },
+        },
+      }),
+    }),
+  ],
+  ending: createEnterEgressStage<'openaiImagesGenerations'>('openai-images-generations:enter-egress'),
+  targets: {
+    egress: createOpenAIImagesGenerationsEgressPipeline(plugins),
+  },
+});

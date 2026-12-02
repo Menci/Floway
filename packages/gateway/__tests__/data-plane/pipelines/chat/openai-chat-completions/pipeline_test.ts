@@ -1,878 +1,1117 @@
-import { describe, expect, test } from 'vitest';
+import { Hono } from 'hono';
+import { describe, expect, it } from 'vitest';
 
+import { DATA_PLANE_HTTP_ROUTES_BY_ID } from '../../../../../src/data-plane/http/routes-table.ts';
+import { servePipelineHttp } from '../../../../../src/data-plane/http/serve-pipeline-http.ts';
+import type { ModelCandidate } from '../../../../../src/data-plane/models/resolution.ts';
+import { createAnthropicMessagesBodyPipeline } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/body.ts';
 import {
-  chatBodyEntrySlots,
-  chatBodyExitSlots,
-  chatFactsFor,
-  chatHttpEntrySlots,
-  chatHttpExitSlots,
+  chatOperationFacts,
+  type ChatBodyPipeline,
 } from '../../../../../src/data-plane/pipelines/chat/common/facts.ts';
-import { createChatFailoverStage } from '../../../../../src/data-plane/pipelines/chat/common/stages/chat-failover.ts';
-import { discoverChatCandidates } from '../../../../../src/data-plane/pipelines/chat/common/stages/discover-chat-candidates.ts';
-import { createEnterChatBodyStage } from '../../../../../src/data-plane/pipelines/chat/common/stages/enter-body.ts';
-import { createOpenAIChatCompletionsBody } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/body.ts';
-import { createOpenAIChatCompletionsEgress } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/egress.ts';
-import { openaiChatCompletionsAffinityOutput } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/stages/affinity-output.ts';
-import { createBuildOpenAIChatCompletionsAttemptTargetsStage } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/stages/build-attempt-targets.ts';
-import { disableOpenAIChatCompletionsForcedToolReasoning } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/stages/disable-reasoning-on-forced-tool-choice.ts';
-import { encodeOpenAIChatCompletions } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/stages/encode.ts';
-import { includeOpenAIChatCompletionsUsage } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/stages/include-usage.ts';
-import { normalizeOpenAIChatCompletionsEmptyToolsToolChoice } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/stages/normalize-empty-tools-tool-choice.ts';
-import { parseOpenAIChatCompletions } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/stages/parse.ts';
-import { routeOpenAIChatCompletions } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/stages/route.ts';
-import { stripOpenAIChatCompletionsPromptCacheKey } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/stages/strip-prompt-cache-key.ts';
-import { createTestGatewayServices, createTestHost, httpHead } from '../../common/helpers.ts';
-import {
-  anthropicTextEvents,
-  assembleThreeChatPipelines,
-  createMockUpstreamPipeline,
-  createMockUpstreamPlugin,
-  createStubChatBody,
-  jsonBytes,
-  readBodyText,
-  seedChatModel,
-  streamFromItems,
-  usageMetric,
-} from '../common/helpers.ts';
-import type { HttpHeaders } from '@floway-dev/http';
-import { asEntry, optional } from '@floway-dev/pipeline';
-import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
+import { createGeminiGenerateContentBodyPipeline } from '../../../../../src/data-plane/pipelines/chat/gemini-generate-content/body.ts';
+import { createOpenAIChatCompletionsBodyPipeline } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/body.ts';
+import { createOpenAIChatCompletionsHttpPipeline } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/http.ts';
 import type {
-  OpenAIChatCompletionsPayloadEx,
-  OpenAIChatCompletionsStreamEvent,
+  ChatTargetApi,
+  GatewayAuth,
+  SelectedCandidate,
+  UsageEntry,
+} from '../../../../../src/data-plane/pipelines/common/facts.ts';
+import { localWebSearchQueryEntry } from '../../../../../src/data-plane/pipelines/search/local-web-search/operation.ts';
+import { initDumpBroker, initDumpStore } from '../../../../../src/dump/registry.ts';
+import type { AuthVars } from '../../../../../src/middleware/auth.ts';
+import type { ApiKey, User } from '../../../../../src/repo/types.ts';
+import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
+import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
+import { InMemoryRepo } from '../../../../repo/memory.ts';
+import { createStrictWaitUntil } from '../../strict-wait-until.ts';
+import type { HttpHeaders, HttpResponseFact, HttpStreamError } from '@floway-dev/http';
+import {
+  asEntry,
+  optional,
+  required,
+  type Deferred,
+  type Result,
+} from '@floway-dev/pipeline';
+import {
+  createAnthropicMessagesUsage,
+  toAnthropicMessagesUsageDelta,
+  type AnthropicMessagesStreamEventEx,
+} from '@floway-dev/protocols/anthropic-messages';
+import type { AliasRules, ModelEndpoints, ProtocolStreamError } from '@floway-dev/protocols/common';
+import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
+import {
+  decodeOpenAIChatCompletionsStream,
+  type OpenAIChatCompletionsPayloadEx,
+  type OpenAIChatCompletionsStreamEvent,
 } from '@floway-dev/protocols/openai-chat-completions';
-import { createResponseCanary, stubUpstreamModelSnapshot, stubUpstreamSnapshot } from '@floway-dev/test-utils';
+import {
+  OPTIONAL_FLAG_IDS,
+  upstreamEntrySlots,
+  upstreamExitSlots,
+  upstreamOperationFacts,
+  type FlagDefaults,
+  type FlagId,
+  type UpstreamKind,
+  type UpstreamModel,
+  type UpstreamOutcome,
+  type UpstreamPayload,
+  type UpstreamPipeline,
+  type UpstreamPipelines,
+  type UpstreamPlugin,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
-const makeChunk = (
-  content: string,
-  options?: {
-    readonly finishReason?: 'stop' | null;
-    readonly usage?: OpenAIChatCompletionsStreamEvent['usage'];
-    readonly reasoningOpaque?: string;
-  },
-): OpenAIChatCompletionsStreamEvent => ({
-  id: 'chatcmpl_1',
-  object: 'chat.completion.chunk',
-  created: 1_700_000_000,
-  model: 'gpt-test',
-  choices: [
-    {
-      index: 0,
-      delta: {
-        ...(content.length > 0 ? { content } : {}),
-        ...(options?.reasoningOpaque !== undefined ? { reasoning_opaque: options.reasoningOpaque } : {}),
-      },
-      finish_reason: options?.finishReason ?? null,
-    },
-  ],
-  ...(options?.usage !== undefined ? { usage: options.usage } : {}),
+const SERVER_SECRET = 'ab'.repeat(32);
+
+const buildCustomUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
+  id: 'up-default',
+  kind: 'custom',
+  name: 'Custom',
+  enabled: true,
+  usageRefreshIntervalMinutes: 0,
+  sortOrder: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  config: { baseUrl: 'https://custom.test', apiKey: '', endpoints: {}, ingressHeadersRules: [] },
+  state: null,
+  flagOverrides: {},
+  disabledPublicModelIds: [],
+  proxyFallbackList: [],
+  modelPrefix: null,
+  hue: 210,
+  ...overrides,
 });
 
-describe('openaiChatCompletions pipeline', () => {
-  test('native streaming emits SSE events, honors include_usage, emits [DONE] on clean EOF, and records billing/performance', async () => {
-    const seenPayloads: OpenAIChatCompletionsPayloadEx[] = [];
-    const plugin = createMockUpstreamPlugin('custom', {
-      openaiChatCompletions: createMockUpstreamPipeline('openaiChatCompletions', async ({ payload, scope }) => {
-        seenPayloads.push(payload);
-        const stream = streamFromItems<OpenAIChatCompletionsStreamEvent>(scope, [
-          {
-            ok: true,
-            value: makeChunk('Hel', {
-              usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+const buildApiKey = (userId: number, overrides: Partial<ApiKey> = {}): ApiKey => ({
+  id: 'key_oai_chat',
+  userId,
+  name: 'oai-chat',
+  key: 'sk-oai-chat',
+  serverSecret: SERVER_SECRET,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  upstreamIds: null,
+  randomizeUpstreams: false,
+  deletedAt: null,
+  dumpRetentionSeconds: 3600,
+  openaiResponsesRetentionSeconds: 0,
+  ...overrides,
+});
+
+const ALL_FLAGS_OFF = Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults;
+
+const createStubPlugin = (
+  kind: UpstreamKind,
+  pipelines: UpstreamPipelines,
+): UpstreamPlugin => ({
+  kind,
+  defaultFlags: ALL_FLAGS_OFF,
+  pipelines,
+  getModels: async () => [],
+});
+
+const createChatProviderPipeline = (
+  handler: (
+    facts: {
+      readonly upstream: { readonly id: string };
+      readonly model: UpstreamModel;
+      readonly payload: OpenAIChatCompletionsPayloadEx;
+      readonly signal: AbortSignal;
+    },
+    emit: {
+      readonly stream: (
+        gen: (signal: AbortSignal) => AsyncGenerator<Result<OpenAIChatCompletionsStreamEvent, ProtocolStreamError<HttpStreamError>>, void, unknown>,
+        headers?: HttpHeaders,
+      ) => { readonly http: HttpResponseFact; readonly outcome: UpstreamOutcome<'openaiChatCompletions'> };
+      readonly error: (status: number, body: Record<string, unknown> | string, headers?: HttpHeaders) => {
+        readonly http: HttpResponseFact;
+        readonly outcome: UpstreamOutcome<'openaiChatCompletions'>;
+      };
+    },
+  ) => Promise<{ readonly http: HttpResponseFact | null; readonly outcome: UpstreamOutcome<'openaiChatCompletions'>; readonly usageModelKey?: string }>,
+): UpstreamPipeline<'openaiChatCompletions'> =>
+  upstreamOperationFacts<'openaiChatCompletions'>().compose('stub:openai-chat-completions', {
+    entry: upstreamEntrySlots<'openaiChatCompletions'>(),
+    exit: upstreamExitSlots<'openaiChatCompletions'>(),
+    stages: [],
+    ending: upstreamOperationFacts<'openaiChatCompletions'>().defineStage({
+      name: 'stub:openai-chat-completions:dial',
+      request: { needs: upstreamEntrySlots<'openaiChatCompletions'>() },
+      return: { provides: upstreamExitSlots<'openaiChatCompletions'>() },
+      execute: async (facts, scope) => await handler({ ...facts, signal: scope.signal }, {
+        stream: (gen, headers = []) => ({
+          http: { status: 200, headers, body: null, startedAt: performance.now() },
+          outcome: {
+            kind: 'stream',
+            stream: scope.createStream<OpenAIChatCompletionsStreamEvent, ProtocolStreamError<HttpStreamError>>(
+              producer => gen(producer.signal),
+            ),
+          },
+        }),
+        error: (status, body, headers = []) => ({
+          http: { status, headers, body: null, startedAt: performance.now() },
+          outcome: { kind: 'error', error: { source: 'upstream', status, headers, body } },
+        }),
+      }),
+    }),
+  });
+
+const createGeminiProviderPipeline = (
+  handler: (
+    gen: (signal: AbortSignal) => AsyncGenerator<Result<GeminiGenerateContentStreamEvent, ProtocolStreamError<HttpStreamError>>, void, unknown>,
+  ) => AsyncGenerator<Result<GeminiGenerateContentStreamEvent, ProtocolStreamError<HttpStreamError>>, void, unknown>,
+): UpstreamPipeline<'geminiGenerateContent'> =>
+  upstreamOperationFacts<'geminiGenerateContent'>().compose('stub:gemini-generate-content', {
+    entry: upstreamEntrySlots<'geminiGenerateContent'>(),
+    exit: upstreamExitSlots<'geminiGenerateContent'>(),
+    stages: [],
+    ending: upstreamOperationFacts<'geminiGenerateContent'>().defineStage({
+      name: 'stub:gemini-generate-content:dial',
+      request: { needs: upstreamEntrySlots<'geminiGenerateContent'>() },
+      return: { provides: upstreamExitSlots<'geminiGenerateContent'>() },
+      execute: async (_facts, scope) => ({
+        http: { status: 200, headers: [], body: null, startedAt: performance.now() },
+        outcome: {
+          kind: 'stream',
+          stream: scope.createStream<GeminiGenerateContentStreamEvent, ProtocolStreamError<HttpStreamError>>(
+            producer => handler(async function* () {
+              void producer.signal;
             }),
-          },
-          { ok: true, value: makeChunk('lo', { finishReason: 'stop' }) },
-          {
-            ok: true,
-            value: {
-              id: 'chatcmpl_1',
-              object: 'chat.completion.chunk',
-              created: 1_700_000_000,
-              model: 'gpt-test',
-              choices: [],
-              usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
-            },
-          },
-        ]);
-        return { http: httpHead(200), outcome: { kind: 'stream', stream } };
+          ),
+        },
       }),
-    });
-
-    const { openaiChatCompletionsHttp } = assembleThreeChatPipelines({ plugins: [plugin] });
-    const { repo, services } = createTestGatewayServices();
-    await seedChatModel(repo, {
-      upstreamId: 'up_openai',
-      modelId: 'gpt-test',
-      endpoints: { openaiChatCompletions: {} },
-    });
-
-    const { host, errors, flushBackground } = createTestHost();
-    const call = host.run(
-      openaiChatCompletionsHttp,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'gpt-test',
-          stream: true,
-          messages: [{ role: 'user', content: 'Say hello' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const result = await call;
-
-    expect(result.http?.status).toBe(200);
-    expect(result.candidate?.upstream.id).toBe('up_openai');
-    expect(result.candidate?.targetApi).toBeUndefined();
-
-    // include-usage injects stream_options.include_usage: true upstream while client omitted it
-    expect(seenPayloads[0]?.stream_options?.include_usage).toBe(true);
-
-    const sseText = await readBodyText(host, result.http?.body ?? null);
-    expect(sseText).toContain('"content":"Hel"');
-    expect(sseText).toContain('"content":"lo"');
-    // Client did not request include_usage, so usage-only trailing chunk is suppressed
-    expect(sseText).not.toContain('"prompt_tokens":10');
-    // Clean EOF appends [DONE]
-    expect(sseText).toContain('data: [DONE]\n\n');
-
-    host.discard(call);
-    host.close();
-    await flushBackground();
-    expect(errors).toEqual([]);
-
-    const usageRows = await repo.usage.listAll();
-    expect(usageRows).toHaveLength(1);
-    expect(usageMetric(usageRows[0], 'input_tokens')).toBe(10);
-    expect(usageMetric(usageRows[0], 'output_tokens')).toBe(4);
-
-    const perfRows = await repo.performance.listAll();
-    expect(perfRows).toHaveLength(1);
-    expect(perfRows[0]?.requests).toBe(1);
-    expect(perfRows[0]?.errorsNoOutput).toBe(0);
-    expect(perfRows[0]?.errorsWithOutput).toBe(0);
+    }),
   });
 
-  test('non-streaming collects chunks and records performance failure on 200 in-band error event', async () => {
-    const plugin = createMockUpstreamPlugin('custom', {
-      openaiChatCompletions: createMockUpstreamPipeline('openaiChatCompletions', async ({ payload, scope }) => {
-        const triggerError = payload.messages.some(m => m.content === 'fail');
-        const stream = streamFromItems<OpenAIChatCompletionsStreamEvent>(
-          scope,
-          triggerError
-            ? [
-                {
-                  ok: true,
-                  value: Object.assign(makeChunk(''), {
-                    choices: [],
-                    error: { message: 'Upstream exploded mid-stream', type: 'server_error' },
-                  }),
-                },
-              ]
-            : [
-                { ok: true, value: makeChunk('Hello ') },
-                { ok: true, value: makeChunk('world', { finishReason: 'stop' }) },
-              ],
-        );
-        return { http: httpHead(200), outcome: { kind: 'stream', stream } };
+const createAnthropicProviderPipeline = (
+  handler: () => AsyncGenerator<Result<AnthropicMessagesStreamEventEx, ProtocolStreamError<HttpStreamError>>, void, unknown>,
+): UpstreamPipeline<'anthropicMessages'> =>
+  upstreamOperationFacts<'anthropicMessages'>().compose('stub:anthropic-messages', {
+    entry: upstreamEntrySlots<'anthropicMessages'>(),
+    exit: upstreamExitSlots<'anthropicMessages'>(),
+    stages: [],
+    ending: upstreamOperationFacts<'anthropicMessages'>().defineStage({
+      name: 'stub:anthropic-messages:dial',
+      request: { needs: upstreamEntrySlots<'anthropicMessages'>() },
+      return: { provides: upstreamExitSlots<'anthropicMessages'>() },
+      execute: async (_facts, scope) => ({
+        http: { status: 200, headers: [], body: null, startedAt: performance.now() },
+        outcome: {
+          kind: 'stream',
+          stream: scope.createStream<AnthropicMessagesStreamEventEx, ProtocolStreamError<HttpStreamError>>(
+            () => handler(),
+          ),
+        },
       }),
-    });
-
-    const { openaiChatCompletionsHttp } = assembleThreeChatPipelines({ plugins: [plugin] });
-    const { repo, services } = createTestGatewayServices();
-    await seedChatModel(repo, {
-      upstreamId: 'up_openai',
-      modelId: 'gpt-test',
-      endpoints: { openaiChatCompletions: {} },
-    });
-
-    // Successful non-streaming collection
-    const h1 = createTestHost();
-    const okCall = h1.host.run(
-      openaiChatCompletionsHttp,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'gpt-test',
-          stream: false,
-          messages: [{ role: 'user', content: 'hi' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const okResult = await okCall;
-    expect(okResult.http?.status).toBe(200);
-    const okJson = JSON.parse(await readBodyText(h1.host, okResult.http?.body ?? null)) as {
-      choices: Array<{ message: { content: string } }>;
-    };
-    expect(okJson.choices[0]?.message.content).toBe('Hello world');
-    h1.host.discard(okCall);
-    h1.host.close();
-    await h1.flushBackground();
-    expect(h1.errors).toEqual([]);
-
-    // In-band 200 error event -> HTTP 502 + performance error recorded
-    const h2 = createTestHost();
-    const errCall = h2.host.run(
-      openaiChatCompletionsHttp,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'gpt-test',
-          stream: false,
-          messages: [{ role: 'user', content: 'fail' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const errResult = await errCall;
-    expect(errResult.http?.status).toBe(502);
-    const errBody = await readBodyText(h2.host, errResult.http?.body ?? null);
-    expect(errBody).toContain('Upstream exploded mid-stream');
-    h2.host.discard(errCall);
-    h2.host.close();
-    await h2.flushBackground();
-    expect(h2.errors).toEqual([]);
-
-    const perfRows = await repo.performance.listAll();
-    const totalErrors = perfRows.reduce((sum, row) => sum + row.errorsNoOutput + row.errorsWithOutput, 0);
-    expect(totalErrors).toBe(1);
-
-    // In-band error event with no prior usage must NOT bill a request; only the successful call is billed.
-    const usageRows = await repo.usage.listAll();
-    expect(usageRows).toHaveLength(1);
-    expect(usageRows[0]?.requests).toBe(1);
+    }),
   });
 
-  test('parse validation, body normalizers, role rewriting, alias rules, and exclusive cached-token normalization before metering', async () => {
-    const captured: OpenAIChatCompletionsPayloadEx[] = [];
-    const plugin = createMockUpstreamPlugin('custom', {
-      openaiChatCompletions: createMockUpstreamPipeline('openaiChatCompletions', async ({ payload, scope }) => {
-        captured.push(payload);
-        const stream = streamFromItems<OpenAIChatCompletionsStreamEvent>(scope, [
-          { ok: true, value: makeChunk('ok', { finishReason: 'stop' }) },
-          {
-            ok: true,
-            value: {
-              id: 'chatcmpl_exclusive',
-              object: 'chat.completion.chunk',
-              created: 1_700_000_000,
-              model: 'gpt-real',
-              choices: [],
-              usage: {
-                prompt_tokens: 20,
-                completion_tokens: 5,
-                total_tokens: 125,
-                prompt_tokens_details: { cached_tokens: 100 },
-              },
-            },
-          },
-        ]);
-        return { http: httpHead(200), outcome: { kind: 'stream', stream } };
-      }),
-    });
+const setupChatApp = async (options: {
+  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
+  readonly models: ReadonlyArray<{
+    readonly upstreamId: string;
+    readonly modelId: string;
+    readonly endpoints?: ModelEndpoints;
+    readonly enabledFlags?: readonly FlagId[];
+  }>;
+  readonly alias?: { readonly name: string; readonly targetModelId: string; readonly rules?: AliasRules };
+  readonly encode?: { readonly maxCollectionBytes?: number; readonly keepAliveIntervalMs?: number };
+}) => {
+  const dumpStubs = installDumpStubs(initDumpStore, initDumpBroker);
+  const repo = new InMemoryRepo();
+  const user: User = (await repo.users.getById(1))!;
+  const apiKey = buildApiKey(user.id);
+  await repo.apiKeys.save(apiKey);
 
-    const { openaiChatCompletionsHttp } = assembleThreeChatPipelines({ plugins: [plugin] });
-    const { repo, services } = createTestGatewayServices();
-    await seedChatModel(repo, {
-      upstreamId: 'up_norm',
-      modelId: 'gpt-real',
-      endpoints: { openaiChatCompletions: {} },
-      enabledFlags: [
-        'usage-exclusive-cached-tokens',
-        'rewrite-system-to-developer',
-        'disable-reasoning-on-forced-tool-choice',
-        'empty-tools-tool-choice-none',
-        'strip-prompt-cache-key',
-      ],
+  const byUpstream = new Map<string, UpstreamModel[]>();
+  for (const item of options.models) {
+    const list = byUpstream.get(item.upstreamId) ?? [];
+    list.push({
+      id: item.modelId,
+      upstreamModelId: item.modelId,
+      limits: { max_output_tokens: 1024 },
+      kind: 'chat',
+      endpoints: item.endpoints ?? { openaiChatCompletions: {} },
+      opaqueBlobCompatibilityScope: { bindToUpstream: true },
+      enabledFlags: item.enabledFlags ?? [],
     });
+    byUpstream.set(item.upstreamId, list);
+  }
+  let sortOrder = 0;
+  for (const [upstreamId, models] of byUpstream) {
+    await repo.upstreams.insert({
+      upstream: buildCustomUpstreamRecord({ id: upstreamId, name: upstreamId, sortOrder: sortOrder++ }),
+      modelsWrite: {
+        models: models.map(model => ({ model, source: 'auto' as const })),
+        cacheAction: { kind: 'set-fresh', revision: 1, fetchedAt: Date.now() },
+      },
+    });
+  }
+  if (options.alias !== undefined) {
     await repo.modelAliases.insert({
       id: 'alias_1',
-      name: 'gpt-alias',
+      name: options.alias.name,
       kind: 'chat',
       selection: 'first-available',
       displayName: null,
       visibleInModelsList: true,
-      targets: [
-        {
-          target_model_id: 'gpt-real',
-          rules: { reasoning: { effort: 'high' } },
-        },
-      ],
+      targets: [{ target_model_id: options.alias.targetModelId, rules: options.alias.rules ?? {} }],
       announcedMetadata: null,
       sortOrder: 0,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     });
+  }
 
-    // 1. Parse rejects null user with 400
-    const hBad = createTestHost();
-    const badCall = hBad.host.run(
-      openaiChatCompletionsHttp,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'gpt-alias',
-          user: null,
-          messages: [{ role: 'user', content: 'hi' }],
-        }),
-        'serve.startedAt': Date.now(),
+  const unusedBody = <Op extends ChatTargetApi>(op: Op): ChatBodyPipeline<Op> => {
+    const space = chatOperationFacts<Op>();
+    return space.compose(`unused:${op}`, {
+      entry: {
+        'http.headers': required<HttpHeaders>(),
+        auth: required<GatewayAuth>(),
+        requestedModel: required<string>(),
+        candidate: required<ModelCandidate>(),
+        payload: required<UpstreamPayload<Op>>(),
+        targetApi: optional<ChatTargetApi>(),
       },
-      { services },
-    );
-    const badRes = await badCall;
-    expect(badRes.http?.status).toBe(400);
-    hBad.host.discard(badCall);
-    hBad.host.close();
-    await hBad.flushBackground();
-    expect(hBad.errors).toEqual([]);
-
-    // 2. Full stage pipeline: alias rules + role rewrite + strip prompt_cache_key + empty tools normalization + exclusive cache folding
-    const hOk = createTestHost();
-    const okCall = hOk.host.run(
-      openaiChatCompletionsHttp,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'gpt-alias',
-          stream: false,
-          prompt_cache_key: 'cache-key-123',
-          tools: [],
-          tool_choice: 'auto',
-          messages: [
-            { role: 'system', content: 'Be helpful' },
-            { role: 'user', content: 'hi' },
-          ],
-        }),
-        'serve.startedAt': Date.now(),
+      exit: {
+        http: required<HttpResponseFact | null>(),
+        outcome: required<UpstreamOutcome<Op>>(),
+        selectedCandidate: optional<SelectedCandidate>(),
+        usage: optional<Deferred<readonly UsageEntry[]>>(),
       },
-      { services },
-    );
-    const okRes = await okCall;
-    expect(okRes.http?.status).toBe(200);
-    hOk.host.discard(okCall);
-    hOk.host.close();
-    await hOk.flushBackground();
-    expect(hOk.errors).toEqual([]);
-
-    expect(captured).toHaveLength(1);
-    const upstreamPayload = captured[0]!;
-    expect(upstreamPayload.messages[0]?.role).toBe('developer');
-    expect(upstreamPayload.prompt_cache_key).toBeUndefined();
-    expect(upstreamPayload.tools).toEqual([]);
-    expect(upstreamPayload.tool_choice).toBe('none');
-    expect(upstreamPayload.reasoning_effort).toBe('high');
-
-    // 3. Forced tool_choice disables reasoning when disable-reasoning-on-forced-tool-choice is enabled
-    const hForced = createTestHost();
-    const forcedCall = hForced.host.run(
-      openaiChatCompletionsHttp,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'gpt-real',
-          stream: false,
-          reasoning_effort: 'high',
-          tools: [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object' } } }],
-          tool_choice: { type: 'function', function: { name: 'lookup' } },
-          messages: [{ role: 'user', content: 'call lookup' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const forcedRes = await forcedCall;
-    expect(forcedRes.http?.status).toBe(200);
-    hForced.host.discard(forcedCall);
-    hForced.host.close();
-    await hForced.flushBackground();
-    expect(hForced.errors).toEqual([]);
-    expect(captured[1]?.reasoning_effort).toBe('none');
-
-    // Exclusive cached tokens (20 uncached + 100 cached) folded into inclusive prompt_tokens=120 BEFORE metering,
-    // so billable usage preserves uncached input_tokens=20 alongside input_cache_read_tokens=100.
-    const usageRows = await repo.usage.listAll();
-    expect(usageRows).toHaveLength(1);
-    expect(usageMetric(usageRows[0], 'input_tokens')).toBe(40);
-    expect(usageMetric(usageRows[0], 'input_cache_read_tokens')).toBe(200);
-  });
-
-  test('affinity wraps reasoning_opaque on turn 1 and prefers + unwraps the originating upstream on turn 2', async () => {
-    const order: string[] = [];
-    const seenOpaqueOnTurn2: Array<string | undefined> = [];
-
-    const plugin = createMockUpstreamPlugin('custom', {
-      openaiChatCompletions: createMockUpstreamPipeline('openaiChatCompletions', async ({ upstream, payload, scope }) => {
-        order.push(upstream.id);
-        const assistantMsg = payload.messages.find(m => m.role === 'assistant');
-        if (assistantMsg !== undefined && 'reasoning_opaque' in assistantMsg && typeof assistantMsg.reasoning_opaque === 'string') {
-          seenOpaqueOnTurn2.push(assistantMsg.reasoning_opaque);
-        }
-        const stream = streamFromItems<OpenAIChatCompletionsStreamEvent>(scope, [
-          {
-            ok: true,
-            value: makeChunk(`from:${upstream.id}`, {
-              finishReason: 'stop',
-              reasoningOpaque: `raw-opaque-${upstream.id}`,
-            }),
+      stages: [],
+      ending: space.defineStage({
+        name: `unused:${op}:ending`,
+        request: {
+          needs: {
+            'http.headers': required<HttpHeaders>(),
+            auth: required<GatewayAuth>(),
+            requestedModel: required<string>(),
+            candidate: required<ModelCandidate>(),
+            payload: required<UpstreamPayload<Op>>(),
+            targetApi: optional<ChatTargetApi>(),
           },
-        ]);
-        return { http: httpHead(200), outcome: { kind: 'stream', stream } };
+        },
+        return: {
+          provides: {
+            http: required<HttpResponseFact | null>(),
+            outcome: required<UpstreamOutcome<Op>>(),
+            selectedCandidate: optional<SelectedCandidate>(),
+            usage: optional<Deferred<readonly UsageEntry[]>>(),
+          },
+        },
+        execute: async () => { throw new Error(`unexpected ${op} invocation`); },
       }),
     });
+  };
+  const unusedResponses = unusedBody('openaiResponses');
 
-    const { openaiChatCompletionsHttp } = assembleThreeChatPipelines({ plugins: [plugin] });
-    const { repo, services } = createTestGatewayServices();
-    await seedChatModel(repo, {
-      upstreamId: 'up_a',
-      modelId: 'gpt-aff',
-      sortOrder: 0,
-      endpoints: { openaiChatCompletions: {} },
-    });
-    await seedChatModel(repo, {
-      upstreamId: 'up_b',
-      modelId: 'gpt-aff',
-      sortOrder: 1,
-      endpoints: { openaiChatCompletions: {} },
-    });
+  const bodies: {
+    anthropic?: ReturnType<typeof createAnthropicMessagesBodyPipeline>;
+    gemini?: ReturnType<typeof createGeminiGenerateContentBodyPipeline>;
+  } = {};
+  const chatBody = createOpenAIChatCompletionsBodyPipeline({
+    plugins: options.plugins,
+    targets: {
+      anthropicMessages: () => bodies.anthropic!,
+      openaiResponses: () => unusedResponses,
+      geminiGenerateContent: () => bodies.gemini!,
+    },
+  });
+  bodies.anthropic = createAnthropicMessagesBodyPipeline({
+    plugins: options.plugins,
+    targets: {
+      openaiChatCompletions: () => chatBody,
+      openaiResponses: () => unusedResponses,
+      geminiGenerateContent: () => bodies.gemini!,
+    },
+    subRequests: { localWebSearchQuery: localWebSearchQueryEntry },
+  });
+  bodies.gemini = createGeminiGenerateContentBodyPipeline({
+    plugins: options.plugins,
+    targets: {
+      openaiChatCompletions: () => chatBody,
+      anthropicMessages: () => bodies.anthropic!,
+      openaiResponses: () => unusedResponses,
+    },
+  });
 
-    const h1 = createTestHost();
-    const call1 = h1.host.run(
-      openaiChatCompletionsHttp,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'gpt-aff',
-          stream: false,
-          messages: [{ role: 'user', content: 'turn 1' }],
+  const httpPipeline = createOpenAIChatCompletionsHttpPipeline({
+    body: chatBody,
+    ...(options.encode !== undefined ? { encode: options.encode } : {}),
+  });
+  const entry = asEntry(httpPipeline);
+
+  const bg = createStrictWaitUntil();
+  const flush = (): Promise<void> => bg.drainAndExpectNoErrors();
+  const takeBackgroundErrors = (): Promise<unknown[]> => bg.takeErrors();
+
+  const app = new Hono<{ Variables: AuthVars }>();
+  app.use('*', async (c, next) => {
+    c.set('apiKey', apiKey);
+    c.set('user', user);
+    await next();
+  });
+  app.post('/v1/chat/completions', c => servePipelineHttp(c, {
+    entry,
+    panicResponse: DATA_PLANE_HTTP_ROUTES_BY_ID.openaiChatCompletions.panicResponse,
+    plugins: options.plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
+    repo,
+    runtimeLocation: 'TEST',
+    waitUntil: bg.waitUntil,
+  }));
+
+  return { app, repo, dumpStubs, flush, takeBackgroundErrors };
+};
+
+describe('chat/openai-chat-completions pipeline', () => {
+  it('streams SSE with keepalive comment, includeUsageChunk gating, [DONE], usage & performance recording, and dump frames', async () => {
+    const receivedPayloads: OpenAIChatCompletionsPayloadEx[] = [];
+    const plugins: Partial<Record<UpstreamKind, UpstreamPlugin>> = {
+      custom: createStubPlugin('custom', {
+        openaiChatCompletions: createChatProviderPipeline(async ({ payload }, emit) => {
+          receivedPayloads.push(payload);
+          return emit.stream(async function* () {
+            await new Promise(resolve => setTimeout(resolve, 25));
+            yield {
+              ok: true,
+              value: {
+                id: 'chatcmpl-1',
+                object: 'chat.completion.chunk',
+                created: 1,
+                model: 'gpt-4o',
+                choices: [{ index: 0, delta: { role: 'assistant', content: 'hello' }, finish_reason: null }],
+              },
+            };
+            yield {
+              ok: true,
+              value: {
+                id: 'chatcmpl-1',
+                object: 'chat.completion.chunk',
+                created: 1,
+                model: 'gpt-4o',
+                choices: [{ index: 0, delta: { content: ' world' }, finish_reason: 'stop' }],
+              },
+            };
+            yield {
+              ok: true,
+              value: {
+                id: 'chatcmpl-1',
+                object: 'chat.completion.chunk',
+                created: 1,
+                model: 'gpt-4o',
+                choices: [],
+                usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+              },
+            };
+          }, [['x-upstream-trace', 'trace-1']]);
         }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const res1 = await call1;
-    expect(res1.http?.status).toBe(200);
-    const json1 = JSON.parse(await readBodyText(h1.host, res1.http?.body ?? null)) as {
-      choices: Array<{ message: { reasoning_opaque?: string } }>;
+      }),
     };
-    const wrappedOpaque = json1.choices[0]?.message.reasoning_opaque;
-    expect(typeof wrappedOpaque).toBe('string');
-    const firstUpstream = res1.candidate!.upstream.id;
-    expect(wrappedOpaque).not.toBe(`raw-opaque-${firstUpstream}`);
-    h1.host.discard(call1);
-    h1.host.close();
-    await h1.flushBackground();
-    expect(h1.errors).toEqual([]);
 
-    // Flip sortOrder so the OTHER upstream would win without affinity
-    const otherUpstream = firstUpstream === 'up_a' ? 'up_b' : 'up_a';
-    const existingOther = await repo.upstreams.getById(otherUpstream);
-    await repo.upstreams.replace({
-      previous: existingOther!,
-      upstream: { ...existingOther!, sortOrder: -100 },
+    const { app, repo, dumpStubs, flush } = await setupChatApp({
+      plugins,
+      models: [{ upstreamId: 'up-1', modelId: 'gpt-4o' }],
+      encode: { keepAliveIntervalMs: 10 },
     });
 
-    // Turn 2 with wrapped reasoning_opaque should still prefer firstUpstream and unwrap back to raw-opaque
-    const h2 = createTestHost();
-    const call2 = h2.host.run(
-      openaiChatCompletionsHttp,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'gpt-aff',
-          stream: false,
-          messages: [
-            { role: 'user', content: 'turn 1' },
-            { role: 'assistant', content: 'reply', reasoning_opaque: wrappedOpaque },
-            { role: 'user', content: 'turn 2' },
-          ],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const res2 = await call2;
-    expect(res2.http?.status).toBe(200);
-    expect(res2.candidate?.upstream.id).toBe(firstUpstream);
-    expect(seenOpaqueOnTurn2).toEqual([`raw-opaque-${firstUpstream}`]);
-    h2.host.discard(call2);
-    h2.host.close();
-    await h2.flushBackground();
-    expect(h2.errors).toEqual([]);
+    // Without include_usage: usage chunk stripped on wire, keepalive comment emitted, billing still recorded.
+    const res1 = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    expect(res1.status).toBe(200);
+    expect(res1.headers.get('x-upstream-trace')).toBe('trace-1');
+    const text1 = await res1.text();
+    expect(text1).toContain(': keepalive\n\n');
+    expect(text1).toContain('"content":"hello"');
+    expect(text1).not.toContain('"choices":[]');
+    expect(text1).toContain('data: [DONE]\n\n');
+    expect(receivedPayloads[0]?.stream_options?.include_usage).toBe(true);
+
+    await flush();
+    const usages = await repo.usage.listAll();
+    expect(usages).toHaveLength(1);
+    expect(tokenCountsFromUsage(usages[0]!)).toEqual({ input: 10, output: 4 });
+    const perfs = await repo.performance.listAll();
+    expect(perfs).toHaveLength(1);
+    expect(perfs[0]).toMatchObject({ operation: 'chat', requests: 1, errorsNoOutput: 0 });
+    expect(dumpStubs.stored[0]?.record.meta.ttftMs).toBeGreaterThanOrEqual(0);
+    expect(dumpStubs.stored[0]?.record.response.body.type).toBe('stream');
+
+    // With include_usage: true: usage chunk appears on wire.
+    const res2 = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-4o',
+        stream: true,
+        stream_options: { include_usage: true },
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+    });
+    const text2 = await res2.text();
+    expect(text2).toContain('"choices":[]');
+    expect(text2).toContain('"prompt_tokens":10');
+    await flush();
   });
 
-  test('cross-protocol translation targets Anthropic Messages and Gemini GenerateContent, strips anthropic-beta, and sanitizes malformed decode errors', async () => {
-    const seenAnthropicHeaders: HttpHeaders[] = [];
-    const plugin = createMockUpstreamPlugin('custom', {
-      openaiChatCompletions: createMockUpstreamPipeline('openaiChatCompletions', async ({ payload, scope }) => {
-        const prompt = payload.messages[0]?.content;
-        if (prompt === 'malformed-native') {
-          return {
-            http: httpHead(200),
-            outcome: {
-              kind: 'stream',
-              stream: streamFromItems<OpenAIChatCompletionsStreamEvent>(scope, [
-                {
-                  ok: false,
-                  error: {
-                    kind: 'protocol',
-                    cause: new Error('malformed upstream SSE chunk'),
-                    event: { id: 'raw-chunk', choices: [] },
-                  },
-                },
-              ]),
-            },
-          };
-        }
-        return {
-          http: httpHead(200),
-          outcome: {
-            kind: 'stream',
-            stream: streamFromItems<OpenAIChatCompletionsStreamEvent>(scope, [
-              { ok: true, value: makeChunk('partial-only', { finishReason: 'stop' }) },
-            ]),
-          },
-        };
+  it('applies #799 role compatibility, vendor-deepseek/qwen/mistral normalizers, forced-tool-choice, empty tools, prompt_cache_key strip, and #801 safe usage normalization', async () => {
+    const seen: Record<string, OpenAIChatCompletionsPayloadEx> = {};
+    const plugins: Partial<Record<UpstreamKind, UpstreamPlugin>> = {
+      custom: createStubPlugin('custom', {
+        openaiChatCompletions: createChatProviderPipeline(async ({ model, payload }, emit) => {
+          seen[model.id] = payload;
+          return emit.stream(async function* () {
+            yield {
+              ok: true,
+              value: {
+                id: 'c-vendor',
+                object: 'chat.completion.chunk',
+                created: 1,
+                model: model.id,
+                choices: [{
+                  index: 0,
+                  delta: { role: 'assistant', reasoning_content: 'thought', content: 'answer' },
+                  finish_reason: 'stop',
+                }],
+                // Inconsistent cached tokens > prompt_tokens AND flat DeepSeek cache + reasoning_tokens on choice chunk.
+                usage: {
+                  prompt_tokens: 5,
+                  completion_tokens: 3,
+                  total_tokens: 8,
+                  prompt_cache_hit_tokens: 12,
+                  reasoning_tokens: 2,
+                } as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']>,
+              },
+            };
+          });
+        }),
       }),
-      anthropicMessages: createMockUpstreamPipeline('anthropicMessages', async ({ headers, model, payload, scope }) => {
-        seenAnthropicHeaders.push(headers);
-        if (JSON.stringify(payload.messages).includes('malformed-translated')) {
-          return {
-            http: httpHead(200),
-            outcome: {
-              kind: 'stream',
-              stream: streamFromItems<AnthropicMessagesStreamEventEx>(scope, [
-                {
-                  ok: false,
-                  error: {
-                    kind: 'protocol',
-                    cause: new Error('malformed anthropic SSE frame'),
-                    event: { foreign: 'raw-anthropic-chunk' },
-                    eventName: 'message_delta',
-                  },
-                },
-              ]),
-            },
-          };
-        }
-        const stream = streamFromItems<AnthropicMessagesStreamEventEx>(
-          scope,
-          anthropicTextEvents(model.upstreamModelId, 'from-anthropic', {
-            id: 'msg_tr_1',
-            inputTokens: 12,
-            outputTokens: 5,
-          }).map(value => ({ ok: true as const, value })),
-        );
-        return { http: httpHead(200), outcome: { kind: 'stream', stream } };
+    };
+
+    const { app, repo, flush } = await setupChatApp({
+      plugins,
+      models: [
+        {
+          upstreamId: 'up-ds',
+          modelId: 'deepseek-r1',
+          enabledFlags: [
+            'rewrite-all-system-to-user',
+            'disable-reasoning-on-forced-tool-choice',
+            'empty-tools-tool-choice-none',
+            'strip-prompt-cache-key',
+            'vendor-deepseek',
+          ],
+        },
+        {
+          upstreamId: 'up-qw',
+          modelId: 'qwen-3',
+          enabledFlags: ['disable-reasoning-on-forced-tool-choice', 'vendor-qwen'],
+        },
+        {
+          upstreamId: 'up-ms',
+          modelId: 'mistral-large',
+          enabledFlags: ['vendor-mistral'],
+        },
+      ],
+    });
+
+    // DeepSeek: #799 rewrite, forced tool choice -> thinking disabled, json_schema -> json_object, strip prompt_cache_key, inbound reasoning_content -> reasoning_text, #801 safe degradation.
+    const dsRes = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'deepseek-r1',
+        messages: [
+          { role: 'system', content: 'be brief' },
+          { role: 'assistant', content: 'prev', reasoning_text: 'r1', reasoning_opaque: 'op1' },
+          { role: 'user', content: 'go' },
+        ],
+        tools: [],
+        tool_choice: 'required',
+        prompt_cache_key: 'cache-k',
+        response_format: { type: 'json_schema', json_schema: { name: 'x', schema: {} } },
       }),
-      geminiGenerateContent: createMockUpstreamPipeline('geminiGenerateContent', async ({ scope }) => {
-        const stream = streamFromItems<GeminiGenerateContentStreamEvent>(scope, [
-          {
+    });
+    expect(dsRes.status).toBe(200);
+    const dsJson = await dsRes.json() as { choices: Array<{ message: { content: string; reasoning_text?: string } }>; usage: { prompt_tokens: number } };
+    expect(dsJson.choices[0]?.message.reasoning_text).toBe('thought');
+    expect(dsJson.choices[0]?.message.content).toBe('answer');
+    expect(dsJson.usage.prompt_tokens).toBe(17);
+
+    const dsOut = seen['deepseek-r1'] as unknown as Record<string, unknown>;
+    expect(dsOut.thinking).toEqual({ type: 'disabled' });
+    expect(dsOut.reasoning_effort).toBeUndefined();
+    expect(dsOut.tool_choice).toBe('none');
+    expect(dsOut.prompt_cache_key).toBeUndefined();
+    expect(dsOut.response_format).toEqual({ type: 'json_object' });
+    expect((dsOut.messages as Array<{ role: string; reasoning_content?: string; reasoning_opaque?: string }>).map(m => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
+    expect((dsOut.messages as Array<{ reasoning_content?: string; reasoning_opaque?: string }>)[2]?.reasoning_content).toBe('r1');
+    expect((dsOut.messages as Array<{ reasoning_opaque?: string }>)[2]?.reasoning_opaque).toBeUndefined();
+
+    // Qwen: reasoning_effort: 'none' -> enable_thinking: false.
+    const qwRes = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'qwen-3',
+        messages: [{ role: 'user', content: 'hi' }],
+        tool_choice: 'required',
+      }),
+    });
+    expect(qwRes.status).toBe(200);
+    expect((seen['qwen-3'] as unknown as Record<string, unknown>).enable_thinking).toBe(false);
+    expect(seen['qwen-3']?.reasoning_effort).toBeUndefined();
+
+    // Mistral: narrows fields and renames max_completion_tokens -> max_tokens.
+    const msRes = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'mistral-large',
+        messages: [{ role: 'user', content: 'hi' }],
+        max_completion_tokens: 256,
+        stream_options: { include_usage: true, continuous_usage_stats: true },
+        metadata: { user_id: 'secret' },
+      }),
+    });
+    expect(msRes.status).toBe(200);
+    const msOut = seen['mistral-large'] as unknown as Record<string, unknown>;
+    expect(msOut.max_tokens).toBe(256);
+    expect(msOut.max_completion_tokens).toBeUndefined();
+    expect(msOut.metadata).toBeUndefined();
+    expect(msOut.stream_options).toEqual({ include_usage: true });
+
+    await flush();
+    const usageRows = await repo.usage.listAll();
+    expect(usageRows).toHaveLength(3);
+  });
+
+  it('detects truncated stream before metering, handles clean stream without tokens, and retains usage on mid-stream abort', async () => {
+    let mode: 'truncated' | 'no-usage' | 'abort-after-usage' = 'truncated';
+
+    const plugins: Partial<Record<UpstreamKind, UpstreamPlugin>> = {
+      custom: createStubPlugin('custom', {
+        openaiChatCompletions: createChatProviderPipeline(async (_facts, emit) => emit.stream(async function* (signal) {
+          if (mode === 'truncated') {
+            yield {
+              ok: true,
+              value: {
+                id: 'c-trunc',
+                object: 'chat.completion.chunk',
+                created: 1,
+                model: 'gpt-4o',
+                choices: [{ index: 0, delta: { content: 'partial' }, finish_reason: null }],
+              },
+            };
+            yield {
+              ok: false,
+              error: {
+                kind: 'protocol',
+                cause: new Error('OpenAI Chat Completions stream ended before [DONE].'),
+              },
+            };
+            return;
+          }
+          if (mode === 'no-usage') {
+            yield {
+              ok: true,
+              value: {
+                id: 'c-nousage',
+                object: 'chat.completion.chunk',
+                created: 1,
+                model: 'gpt-4o',
+                choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }],
+              },
+            };
+            return;
+          }
+          yield {
             ok: true,
             value: {
-              candidates: [
-                {
-                  index: 0,
-                  content: { role: 'model', parts: [{ text: 'from-gemini' }] },
-                  finishReason: 'STOP',
-                },
-              ],
-              usageMetadata: { promptTokenCount: 15, candidatesTokenCount: 6, totalTokenCount: 21 },
+              id: 'c-abort',
+              object: 'chat.completion.chunk',
+              created: 1,
+              model: 'gpt-4o',
+              choices: [{ index: 0, delta: { content: 'part' }, finish_reason: null }],
             },
-          },
-        ]);
-        return { http: httpHead(200), outcome: { kind: 'stream', stream } };
+          };
+          yield {
+            ok: true,
+            value: {
+              id: 'c-abort',
+              object: 'chat.completion.chunk',
+              created: 1,
+              model: 'gpt-4o',
+              choices: [],
+              usage: { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12 },
+            },
+          };
+          await new Promise<void>(resolve => {
+            if (signal.aborted) { resolve(); return; }
+            signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          yield { ok: false, error: { kind: 'protocol', cause: new Error('aborted') } };
+        })),
       }),
-    });
-
-    const { openaiChatCompletionsHttp } = assembleThreeChatPipelines({ plugins: [plugin] });
-    const { repo, services } = createTestGatewayServices();
-    await seedChatModel(repo, {
-      upstreamId: 'up_native_err',
-      modelId: 'gpt-native',
-      endpoints: { openaiChatCompletions: {} },
-    });
-    await seedChatModel(repo, {
-      upstreamId: 'up_anthropic_only',
-      modelId: 'claude-only',
-      endpoints: { anthropicMessages: {} },
-    });
-    await seedChatModel(repo, {
-      upstreamId: 'up_gemini_only',
-      modelId: 'gemini-only',
-      endpoints: { geminiGenerateContent: {} },
-    });
-
-    // Chat Completions -> Anthropic Messages (also verifies anthropic-beta header is stripped)
-    const h1 = createTestHost();
-    const c1 = h1.host.run(
-      openaiChatCompletionsHttp,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [
-          ['content-type', 'application/json'],
-          ['anthropic-beta', 'interleaved-thinking-2025-05-14'],
-        ],
-        'http.body': jsonBytes({
-          model: 'claude-only',
-          stream: false,
-          messages: [{ role: 'user', content: 'hi' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const r1 = await c1;
-    expect(r1.http?.status).toBe(200);
-    expect(r1.candidate?.targetApi).toBe('anthropicMessages');
-    const body1 = JSON.parse(await readBodyText(h1.host, r1.http?.body ?? null)) as {
-      choices: Array<{ message: { content: string } }>;
     };
-    expect(body1.choices[0]?.message.content).toBe('from-anthropic');
-    expect(seenAnthropicHeaders[0]?.some(([k]) => k.toLowerCase() === 'anthropic-beta')).toBe(false);
-    h1.host.discard(c1);
-    h1.host.close();
-    await h1.flushBackground();
-    expect(h1.errors).toEqual([]);
 
-    // Chat Completions -> Gemini GenerateContent
-    const h2 = createTestHost();
-    const c2 = h2.host.run(
-      openaiChatCompletionsHttp,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'gemini-only',
-          stream: false,
-          messages: [{ role: 'user', content: 'hi' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const r2 = await c2;
-    expect(r2.http?.status).toBe(200);
-    expect(r2.candidate?.targetApi).toBe('geminiGenerateContent');
-    const body2 = JSON.parse(await readBodyText(h2.host, r2.http?.body ?? null)) as {
-      choices: Array<{ message: { content: string } }>;
-    };
-    expect(body2.choices[0]?.message.content).toBe('from-gemini');
-    h2.host.discard(c2);
-    h2.host.close();
-    await h2.flushBackground();
-    expect(h2.errors).toEqual([]);
+    const { app, repo, flush } = await setupChatApp({
+      plugins,
+      models: [{ upstreamId: 'up-1', modelId: 'gpt-4o' }],
+    });
 
-    // Streaming expectedChoices premature EOF (n: 2, only choice 0 finished) -> emits OpenAI error SSE, NOT [DONE]
-    const h3 = createTestHost();
-    const c3 = h3.host.run(
-      openaiChatCompletionsHttp,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'gpt-native',
-          stream: true,
-          n: 2,
-          messages: [{ role: 'user', content: 'two choices' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const r3 = await c3;
-    const sse3 = await readBodyText(h3.host, r3.http?.body ?? null);
-    expect(sse3).toContain('OpenAI Chat Completions stream ended before all choices finished.');
-    expect(sse3).not.toContain('data: [DONE]');
-    h3.host.discard(c3);
-    h3.host.close();
-    await h3.flushBackground();
-    expect(h3.errors).toEqual([]);
+    // 1. Truncated stream (n=2.0 raw number too): terminal Err emitted before metering -> zero billing, perf error.
+    mode = 'truncated';
+    const resTrunc = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"model":"gpt-4o","n":1.0,"messages":[{"role":"user","content":"hi"}]}',
+    });
+    expect(resTrunc.status).toBe(502);
+    await flush();
+    expect(await repo.usage.listAll()).toHaveLength(0);
+    expect((await repo.performance.listAll())[0]).toMatchObject({ requests: 1, errorsNoOutput: 1 });
 
-    // Malformed upstream SSE decode error (native & translated) synthesizes OpenAI internal error, never leaking raw non-error chunk
-    for (const [model, content, leakedMarker, expectedCause] of [
-      ['gpt-native', 'malformed-native', 'raw-chunk', 'malformed upstream SSE chunk'],
-      ['claude-only', 'malformed-translated', 'raw-anthropic-chunk', 'malformed anthropic SSE frame'],
-    ] as const) {
-      const hErr = createTestHost();
-      const cErr = hErr.host.run(
-        openaiChatCompletionsHttp,
-        {
-          'http.url': 'https://gateway.local/v1/chat/completions',
-          'http.method': 'POST',
-          'http.headers': [['content-type', 'application/json']],
-          'http.body': jsonBytes({
-            model,
-            stream: true,
-            messages: [{ role: 'user', content }],
-          }),
-          'serve.startedAt': Date.now(),
-        },
-        { services },
-      );
-      const rErr = await cErr;
-      const sseErr = await readBodyText(hErr.host, rErr.http?.body ?? null);
-      expect(sseErr).not.toContain(leakedMarker);
-      expect(sseErr).toContain('"error"');
-      expect(sseErr).toContain(expectedCause);
-      hErr.host.discard(cErr);
-      hErr.host.close();
-      await hErr.flushBackground();
-      expect(hErr.errors).toEqual([]);
-    }
+    // 2. Clean completion without usage tokens -> 1 empty-quantities request entry.
+    mode = 'no-usage';
+    const resNoUsage = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    expect(resNoUsage.status).toBe(200);
+    await flush();
+    const afterNoUsage = await repo.usage.listAll();
+    expect(afterNoUsage).toHaveLength(1);
+    expect(afterNoUsage[0]?.requests).toBe(1);
 
-    const usageRows = await repo.usage.listAll();
-    expect(usageRows.find(u => u.model === 'claude-only')).toBeDefined();
-    expect(usageMetric(usageRows.find(u => u.model === 'claude-only'), 'input_tokens')).toBe(12);
-    expect(usageMetric(usageRows.find(u => u.model === 'gemini-only'), 'input_tokens')).toBe(15);
+    // 3. Mid-stream abort after usage chunk -> usage retained, aborted perf excluded.
+    mode = 'abort-after-usage';
+    const abortController = new AbortController();
+    const resAbort = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-4o',
+        stream: true,
+        stream_options: { include_usage: true },
+        messages: [{ role: 'user', content: 'hi' }],
+      }),
+      signal: abortController.signal,
+    });
+    const reader = resAbort.body!.getReader();
+    await reader.read();
+    await reader.read();
+    abortController.abort('client-disconnected');
+    await reader.cancel('client-disconnected');
+    await flush();
+    const afterAbortUsage = await repo.usage.listAll();
+    expect(afterAbortUsage[0]?.requests).toBe(2);
+    expect(tokenCountsFromUsage(afterAbortUsage[0]!)).toEqual({ input: 9, output: 3 });
+    // Performance had 1 error (truncated) + 1 success (no-usage) = 2; aborted stream excluded.
+    const perfsAfterAbort = await repo.performance.listAll();
+    expect(perfsAfterAbort[0]?.requests).toBe(2);
   });
 
-  test('preserves response canary across OpenAI Chat Completions HTTP, body, and route stages', async () => {
-    const plugin = createMockUpstreamPlugin('custom', {
-      openaiChatCompletions: createMockUpstreamPipeline('openaiChatCompletions', async ({ scope }) => ({
-        http: httpHead(200),
-        outcome: {
-          kind: 'stream',
-          stream: streamFromItems<OpenAIChatCompletionsStreamEvent>(scope, [
-            { ok: true, value: makeChunk('canary-ok', { finishReason: 'stop' }) },
-          ]),
-        },
-      })),
-    });
-    const egress = createOpenAIChatCompletionsEgress([plugin]);
+  it('supports affinity roundtrip, pairwise translation to Gemini, failover, byte-bound overflow, mid-stream panic, and parse validation', async () => {
+    const calls: string[] = [];
+    const seenMessages: unknown[] = [];
+    let forceOverflow = false;
+    let forcePanic = false;
 
-    // 1. Body stages + route canary
-    const space = chatFactsFor<'openaiChatCompletions'>();
-    const bodyCanary = createResponseCanary(space, 'openai-body-canary');
-    const bodyEntry = asEntry(bodyCanary.space.compose('test.openai-chat.body-canary', {
-      entry: chatBodyEntrySlots<'openaiChatCompletions'>(),
-      exit: chatBodyExitSlots<'openaiChatCompletions'>(),
-      stages: [
-        bodyCanary.assert,
-        includeOpenAIChatCompletionsUsage,
-        disableOpenAIChatCompletionsForcedToolReasoning,
-        normalizeOpenAIChatCompletionsEmptyToolsToolChoice,
-        stripOpenAIChatCompletionsPromptCacheKey,
-        bodyCanary.inject,
-      ],
-      ending: routeOpenAIChatCompletions,
-      targets: {
-        native: egress,
-        anthropicMessages: createStubChatBody('anthropicMessages'),
-        openaiResponses: createStubChatBody('openaiResponses'),
-        geminiGenerateContent: createStubChatBody('geminiGenerateContent'),
-      },
-    }));
-
-    const { repo, services } = createTestGatewayServices();
-    await seedChatModel(repo, {
-      upstreamId: 'up_c',
-      modelId: 'gpt-canary',
-      endpoints: { openaiChatCompletions: {} },
-    });
-
-    const hBody = createTestHost();
-    const bodyCall = hBody.host.run(
-      bodyEntry,
-      {
-        'http.headers': [['content-type', 'application/json']],
-        upstream: stubUpstreamSnapshot({ id: 'up_c', kind: 'custom' }),
-        model: stubUpstreamModelSnapshot({ id: 'gpt-canary', upstreamModelId: 'gpt-canary' }),
-        target: 'openaiChatCompletions',
-        payload: {
-          model: 'gpt-canary',
-          stream: false,
-          messages: [{ role: 'user', content: 'hi' }],
-        },
-      },
-      { services },
-    );
-    const bodyRes = await bodyCall;
-    expect(bodyRes.http?.status).toBe(200);
-    if (bodyRes.outcome.kind === 'stream') {
-      for await (const _item of hBody.host.read(bodyRes.outcome.stream)) {
-        // drain
-      }
-    }
-    hBody.host.discard(bodyCall);
-    hBody.host.close();
-    await hBody.flushBackground();
-    expect(hBody.errors).toEqual([]);
-
-    // 2. HTTP pipeline stages canary (parse -> encode -> discover -> buildAttemptTargets -> failover -> affinityOutput -> canary.inject -> enterBody)
-    const bodyPipeline = createOpenAIChatCompletionsBody({
-      egress,
-      targets: {
-        anthropicMessages: createStubChatBody('anthropicMessages'),
-        openaiResponses: createStubChatBody('openaiResponses'),
-        geminiGenerateContent: createStubChatBody('geminiGenerateContent'),
-      },
-    });
-    const httpCanary = createResponseCanary(space, 'openai-http-canary');
-    const httpEntry = asEntry(httpCanary.space.compose('test.openai-chat.http-canary', {
-      entry: chatHttpEntrySlots(),
-      exit: {
-        ...chatHttpExitSlots(),
-        [httpCanary.key]: optional<symbol>(),
-      },
-      stages: [
-        parseOpenAIChatCompletions,
-        encodeOpenAIChatCompletions,
-        discoverChatCandidates,
-        createBuildOpenAIChatCompletionsAttemptTargetsStage([plugin]),
-        createChatFailoverStage('openaiChatCompletions'),
-        openaiChatCompletionsAffinityOutput,
-        httpCanary.inject,
-      ],
-      ending: createEnterChatBodyStage('openaiChatCompletions'),
-      targets: { body: bodyPipeline },
-    }));
-
-    const hHttp = createTestHost();
-    const httpCall = hHttp.host.run(
-      httpEntry,
-      {
-        'http.url': 'https://gateway.local/v1/chat/completions',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'gpt-canary',
-          stream: false,
-          messages: [{ role: 'user', content: 'hi' }],
+    const plugins: Partial<Record<UpstreamKind, UpstreamPlugin>> = {
+      custom: createStubPlugin('custom', {
+        openaiChatCompletions: createChatProviderPipeline(async ({ upstream, payload }, emit) => {
+          calls.push(upstream.id);
+          seenMessages.push(payload.messages);
+          if (upstream.id === 'up-fail') {
+            return emit.error(500, { error: { type: 'server_error', message: 'boom' } });
+          }
+          if (forceOverflow) {
+            return emit.stream(async function* () {
+              yield {
+                ok: true,
+                value: {
+                  id: 'c-big',
+                  object: 'chat.completion.chunk',
+                  created: 1,
+                  model: 'gpt-4o',
+                  choices: [{ index: 0, delta: { content: 'x'.repeat(9000) }, finish_reason: 'stop' }],
+                },
+              };
+            });
+          }
+          if (forcePanic) {
+            return emit.stream(async function* () {
+              yield {
+                ok: true,
+                value: {
+                  id: 'c-panic',
+                  object: 'chat.completion.chunk',
+                  created: 1,
+                  model: 'gpt-4o',
+                  choices: [{ index: 0, delta: { content: 'before' }, finish_reason: null }],
+                },
+              };
+              throw new Error('live upstream panic');
+            });
+          }
+          return emit.stream(async function* () {
+            yield {
+              ok: true,
+              value: {
+                id: 'c-aff',
+                object: 'chat.completion.chunk',
+                created: 1,
+                model: 'gpt-4o',
+                choices: [{
+                  index: 0,
+                  delta: { content: 'hi', reasoning_opaque: `raw-${upstream.id}` } as unknown as OpenAIChatCompletionsStreamEvent['choices'][number]['delta'],
+                  finish_reason: 'stop',
+                }],
+              },
+            };
+          });
         }),
-        'serve.startedAt': Date.now(),
+        geminiGenerateContent: createGeminiProviderPipeline(async function* () {
+          yield {
+            ok: true,
+            value: {
+              candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'from-gemini' }] }, finishReason: 'STOP' }],
+              usageMetadata: { promptTokenCount: 6, candidatesTokenCount: 2, totalTokenCount: 8 },
+            },
+          };
+        }),
+      }),
+    };
+
+    const { app, repo, flush, takeBackgroundErrors } = await setupChatApp({
+      plugins,
+      models: [
+        { upstreamId: 'up-fail', modelId: 'gpt-4o' },
+        { upstreamId: 'up-ok', modelId: 'gpt-4o' },
+        { upstreamId: 'up-gem', modelId: 'gemini-only', endpoints: { geminiGenerateContent: {} } },
+      ],
+      encode: { maxCollectionBytes: 8192 },
+    });
+
+    // 1. Parse validation: null prompt_cache_options -> 400.
+    const badRes = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', messages: [], prompt_cache_options: null }),
+    });
+    expect(badRes.status).toBe(400);
+    expect(await badRes.json()).toEqual({
+      error: {
+        message: "Invalid 'prompt_cache_options': expected an object when present.",
+        type: 'invalid_request_error',
+        param: 'prompt_cache_options',
+        code: null,
       },
-      { services },
-    );
-    const httpRes = await httpCall;
-    expect(httpRes.http?.status).toBe(200);
-    expect(httpRes[httpCanary.key]).toBe(httpCanary.token);
-    hHttp.host.discard(httpCall);
-    hHttp.host.close();
-    await hHttp.flushBackground();
-    expect(hHttp.errors).toEqual([]);
+    });
+
+    // 2. Failover from up-fail -> up-ok + affinity wrapping on egress + preferred reordering on Turn 2.
+    const turn1 = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: 'turn 1' }] }),
+    });
+    expect(turn1.status).toBe(200);
+    const turn1Json = await turn1.json() as { choices: Array<{ message: { content: string; reasoning_opaque: string } }> };
+    const wrappedOpaque = turn1Json.choices[0]!.message.reasoning_opaque;
+    expect(wrappedOpaque).not.toBe('raw-up-ok');
+    expect(calls).toEqual(['up-fail', 'up-ok']);
+
+    calls.length = 0;
+    const turn2 = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-4o',
+        messages: [
+          { role: 'user', content: 'turn 1' },
+          turn1Json.choices[0]!.message,
+          { role: 'user', content: 'turn 2' },
+        ],
+      }),
+    });
+    expect(turn2.status).toBe(200);
+    // Affinity preferred up-ok directly, skipping up-fail!
+    expect(calls).toEqual(['up-ok']);
+    expect((seenMessages.at(-1) as Array<{ reasoning_opaque?: string }>)[1]?.reasoning_opaque).toBe('raw-up-ok');
+
+    // 3. Pairwise cross-protocol translation: OpenAI Chat Completions -> Gemini GenerateContent.
+    const translatedRes = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gemini-only', messages: [{ role: 'user', content: 'translate me' }] }),
+    });
+    const translatedBodyText = await translatedRes.text();
+    expect(translatedRes.status, translatedBodyText).toBe(200);
+    const translatedJson = JSON.parse(translatedBodyText) as { choices: Array<{ message: { content: string } }> };
+    expect(translatedJson.choices[0]?.message.content).toBe('from-gemini');
+    await flush();
+    const gemUsage = (await repo.usage.listAll()).find(row => row.model === 'gemini-only');
+    expect(gemUsage).toBeDefined();
+    expect(tokenCountsFromUsage(gemUsage!)).toEqual({ input: 6, output: 2 });
+
+    // 4. Non-streaming byte-bound overflow -> ordinary 502 error (no RangeError panic).
+    forceOverflow = true;
+    const overflowRes = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: 'big' }] }),
+    });
+    expect(overflowRes.status).toBe(502);
+    expect((await overflowRes.json() as { error: { message: string } }).error.message).toContain('exceeded 8192 bytes');
+    forceOverflow = false;
+
+    // 5. Mid-stream panic after headers committed -> yields SSE error frame cleanly.
+    await flush();
+    forcePanic = true;
+    const panicRes = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', stream: true, messages: [{ role: 'user', content: 'panic' }] }),
+    });
+    expect(panicRes.status).toBe(200);
+    const panicBody = await panicRes.text();
+    expect(panicBody).toContain('"content":"before"');
+    expect(panicBody).toContain('live upstream panic');
+    expect(panicBody).not.toContain('[DONE]');
+    forcePanic = false;
+
+    const panicErrors = await takeBackgroundErrors();
+    expect(panicErrors.every(error => error instanceof Error && error.message.includes('live upstream panic'))).toBe(true);
+  });
+
+  it('rejects malformed non-error SSE chunks via real decoder, records dump.meta.error on Ok-delivered wire errors, and honors abort-first encoding', async () => {
+    const encoder = new TextEncoder();
+    const byteStream = (text: string) => (async function* () {
+      yield { ok: true as const, value: encoder.encode(text) };
+    })();
+
+    let mode:
+      | 'malformed-sse'
+      | 'wire-error-sse'
+      | 'ok-inband-error'
+      | 'abort-scalar'
+      | 'abort-collect' = 'malformed-sse';
+
+    const plugins: Partial<Record<UpstreamKind, UpstreamPlugin>> = {
+      custom: createStubPlugin('custom', {
+        openaiChatCompletions: createChatProviderPipeline(async ({ signal }, emit) => {
+          if (mode === 'abort-scalar') {
+            await new Promise<void>(resolve => {
+              if (signal.aborted) { resolve(); return; }
+              signal.addEventListener('abort', () => resolve(), { once: true });
+            });
+            return emit.error(500, { error: { type: 'server_error', message: 'after abort' } });
+          }
+          if (mode === 'malformed-sse') {
+            return emit.stream(async function* () {
+              yield* decodeOpenAIChatCompletionsStream<HttpStreamError>(byteStream('data: {"choices":"not-an-array","unexpected":true}\n\n'));
+            });
+          }
+          if (mode === 'wire-error-sse') {
+            return emit.stream(async function* () {
+              yield* decodeOpenAIChatCompletionsStream<HttpStreamError>(
+                byteStream('data: {"error":{"type":"rate_limit_error","message":"slow down"}}\n\n'),
+              );
+            });
+          }
+          if (mode === 'ok-inband-error') {
+            return emit.stream(async function* () {
+              yield {
+                ok: true,
+                value: {
+                  id: 'c-inband',
+                  object: 'chat.completion.chunk',
+                  created: 1,
+                  model: 'gpt-4o',
+                  choices: [],
+                  error: { message: 'in-band boom' },
+                } as unknown as OpenAIChatCompletionsStreamEvent,
+              };
+            });
+          }
+          return emit.stream(async function* (streamSignal) {
+            yield {
+              ok: true,
+              value: {
+                id: 'c-ab',
+                object: 'chat.completion.chunk',
+                created: 1,
+                model: 'gpt-4o',
+                choices: [{ index: 0, delta: { content: 'partial' }, finish_reason: null }],
+              },
+            };
+            await new Promise<void>(resolve => {
+              if (streamSignal.aborted) { resolve(); return; }
+              streamSignal.addEventListener('abort', () => resolve(), { once: true });
+            });
+            yield { ok: false, error: { kind: 'protocol', cause: new Error('aborted during collect') } };
+          });
+        }),
+      }),
+    };
+
+    const { app, dumpStubs, flush } = await setupChatApp({
+      plugins,
+      models: [{ upstreamId: 'up-1', modelId: 'gpt-4o' }],
+    });
+
+    // 1. Malformed non-error SSE chunk decoded by real decodeOpenAIChatCompletionsStream -> internal_error, NOT verbatim chunk.
+    mode = 'malformed-sse';
+    const malformedSse = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    expect(malformedSse.status).toBe(200);
+    const malformedSseText = await malformedSse.text();
+    expect(malformedSseText).toContain('"type":"internal_error"');
+    expect(malformedSseText).not.toContain('"unexpected":true');
+    expect(malformedSseText).not.toContain('[DONE]');
+    await flush();
+    expect(dumpStubs.stored.at(-1)?.record.meta.error).toBeTruthy();
+
+    const malformedCollect = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    expect(malformedCollect.status).toBe(502);
+    const malformedCollectJson = await malformedCollect.json() as { error: { type: string }; unexpected?: boolean };
+    expect(malformedCollectJson.error.type).toBe('internal_error');
+    expect(malformedCollectJson.unexpected).toBeUndefined();
+    await flush();
+    expect(dumpStubs.stored.at(-1)?.record.meta.error).toBeTruthy();
+
+    // 2. Genuine wire error SSE chunk decoded by real decoder -> preserved verbatim.
+    mode = 'wire-error-sse';
+    const wireErrCollect = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    expect(wireErrCollect.status).toBe(502);
+    expect(await wireErrCollect.json()).toEqual({ error: { type: 'rate_limit_error', message: 'slow down' } });
+    await flush();
+
+    // 3. Ok-delivered in-band error event populates dump.meta.error and omits [DONE].
+    mode = 'ok-inband-error';
+    const okInBandRes = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    expect(okInBandRes.status).toBe(200);
+    const okInBandText = await okInBandRes.text();
+    expect(okInBandText).toContain('in-band boom');
+    expect(okInBandText).not.toContain('[DONE]');
+    await flush();
+    expect(dumpStubs.stored.at(-1)?.record.meta.error).toEqual({ kind: 'failed', reason: 'in-band boom' });
+
+    // 4. Client abort on pre-header scalar error -> 499 and dump.meta.error remains null.
+    mode = 'abort-scalar';
+    const abortScalarCtrl = new AbortController();
+    const scalarPromise = app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: 'hi' }] }),
+      signal: abortScalarCtrl.signal,
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    abortScalarCtrl.abort('client gone');
+    const abortScalarRes = await scalarPromise;
+    expect(abortScalarRes.status).toBe(499);
+    await flush();
+    expect(dumpStubs.stored.at(-1)?.record.meta.error).toBeNull();
+
+    // 5. Client abort during non-streaming collection -> 499 and dump.meta.error remains null.
+    mode = 'abort-collect';
+    const abortCollectCtrl = new AbortController();
+    const collectPromise = app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: 'hi' }] }),
+      signal: abortCollectCtrl.signal,
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    abortCollectCtrl.abort('client gone');
+    const abortCollectRes = await collectPromise;
+    expect(abortCollectRes.status).toBe(499);
+    await flush();
+    expect(dumpStubs.stored.at(-1)?.record.meta.error).toBeNull();
+  });
+
+  it('completes cross-protocol translated n > 1 SSE streams cleanly with data: [DONE] rather than rejecting choice count', async () => {
+    const plugins: Partial<Record<UpstreamKind, UpstreamPlugin>> = {
+      custom: createStubPlugin('custom', {
+        anthropicMessages: createAnthropicProviderPipeline(async function* () {
+          yield {
+            ok: true,
+            value: {
+              type: 'message_start',
+              message: {
+                id: 'msg_n2',
+                type: 'message',
+                role: 'assistant',
+                model: 'claude-translated',
+                content: [],
+                stop_reason: null,
+                stop_details: null,
+                container: null,
+                diagnostics: null,
+                stop_sequence: null,
+                usage: createAnthropicMessagesUsage(10, 0),
+              },
+            },
+          };
+          yield { ok: true, value: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } } };
+          yield { ok: true, value: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Single translated choice' } } };
+          yield { ok: true, value: { type: 'content_block_stop', index: 0 } };
+          yield {
+            ok: true,
+            value: {
+              type: 'message_delta',
+              delta: { container: null, stop_reason: 'end_turn', stop_details: null, stop_sequence: null },
+              usage: toAnthropicMessagesUsageDelta(createAnthropicMessagesUsage(10, 4)),
+            },
+          };
+          yield { ok: true, value: { type: 'message_stop' } };
+        }),
+      }),
+    };
+
+    const { app, dumpStubs, flush } = await setupChatApp({
+      plugins,
+      models: [{ upstreamId: 'up-anth', modelId: 'claude-translated', endpoints: { anthropicMessages: {} } }],
+    });
+
+    const res = await app.request('/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-translated',
+        n: 2,
+        stream: true,
+        messages: [{ role: 'user', content: 'Say hello' }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const sseText = await res.text();
+    expect(sseText).toContain('Single translated choice');
+    expect(sseText).toContain('data: [DONE]');
+    expect(sseText).not.toContain('"type":"internal_error"');
+    await flush();
+    expect(dumpStubs.stored.at(-1)?.record.meta.error).toBeNull();
   });
 });

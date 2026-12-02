@@ -1,14 +1,17 @@
-import { isOpenAIResponsesTerminalEvent, type OpenAIResponsesResultEx, openaiResponsesResultToEvents, type OpenAIResponsesStreamEventEx } from './index.ts';
+import {
+  isOpenAIResponsesTerminalEvent,
+  type OpenAIResponsesResultEx,
+  openaiResponsesResultToEvents,
+  type OpenAIResponsesStreamEventEx,
+} from './index.ts';
 import { OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE } from './reassemble.ts';
-import { decodeSseEvents, type ProtocolByteStream, type ProtocolEventStream } from '../common/decode-sse-events.ts';
+import {
+  decodeSseEvents,
+  protocolDecodeError,
+  type ProtocolByteStream,
+  type ProtocolEventStream,
+} from '../common/decode-sse-events.ts';
 import { isJsonObject, type JsonObject } from '../common/json.ts';
-import { parseTargetStreamFrames, protocolDecodeError } from '../common/parse-events.ts';
-import { parseSSEStream } from '../common/parse-sse.ts';
-import { doneFrame, eventFrame, type ProtocolFrame } from '../common/sse.ts';
-
-export interface ParseOpenAIResponsesStreamOptions {
-  signal?: AbortSignal | undefined;
-}
 
 // Lifecycle wrappers, resource terminals, and error notifications carry no
 // content deltas. Unknown event types count as structured content so a new
@@ -28,7 +31,7 @@ const projectSseJsonEvent = (event: OpenAIResponsesStreamEventEx, eventName: str
 
 // Per OpenAI Responses spec every stream event carries a monotonic
 // `sequence_number`, but probes / fast-path completions on Copilot omit it
-// on the wire. This parser fills in the missing values with a per-stream
+// on the wire. This decoder fills in the missing values with a per-stream
 // counter so downstream consumers can always rely on the field being present
 // and increasing. When upstream does provide a number we adopt it and advance
 // the counter past it, so synthesized fill-ins continue the same sequence
@@ -48,11 +51,9 @@ const sequencer = () => {
 
 // Some OpenAI Responses upstreams (notably Copilot for short prompts) take a
 // "fast-path": they only emit `response.created` / `response.in_progress` and
-// a terminal `response.completed` / `response.incomplete` / `response.failed`,
-// skipping every content-bearing structured event. This parser expands the
-// terminal in place via `openaiResponsesResultToEvents` so downstream consumers
-// always observe one canonical full event sequence. Error notifications pass
-// through before the terminal response and do not suppress its expansion.
+// a terminal `response.completed` / `response.incomplete`, skipping every
+// content-bearing structured event. Expanding the terminal in place via
+// `openaiResponsesResultToEvents` presents one canonical event sequence.
 const normalizeEvents = () => {
   let sawStructured = false;
   const sentWrapperTypes = new Set<OpenAIResponsesStreamEventEx['type']>();
@@ -60,10 +61,9 @@ const normalizeEvents = () => {
 
   const normalize = function* (data: OpenAIResponsesStreamEventEx, eventName: string | undefined) {
     // A keep-alive `ping` is neither a delta event nor a state-machine event,
-    // so the OpenAI Responses event union admits no such member. Drop it off the raw
-    // body, before the body is projected into a typed event, so the union
-    // never has to name it; an upstream carries the name either in the JSON
-    // body or only in the SSE `event:` header.
+    // so the OpenAI Responses event union admits no such member. Drop it before
+    // projecting into a typed event; an upstream carries the name either in the
+    // JSON body or only in the SSE `event:` header.
     // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L459
     if (((data as { type?: string }).type ?? eventName) === 'ping') return;
 
@@ -73,11 +73,12 @@ const normalizeEvents = () => {
 
     if (!sawStructured && terminal && !structured && 'response' in event) {
       // Fast-path: terminal arrived before any content-bearing structured
-      // event. If wrappers were already sent downstream, keep them and
-      // synthesize only the missing item/content events plus terminal.
-      // `openaiResponsesResultToEvents` numbers from 0; re-stamp each frame
-      // through the per-stream sequencer so they continue the same sequence.
-      for (const expanded of openaiResponsesResultToEvents((event as { response: OpenAIResponsesResultEx }).response)) {
+      // event. Keep already-sent wrappers and synthesize only the missing
+      // item/content events plus terminal, re-stamped monotonically.
+      for (const expanded of openaiResponsesResultToEvents(
+        (event as { response: OpenAIResponsesResultEx }).response,
+        { terminal: event.type as 'response.completed' | 'response.incomplete' },
+      )) {
         if (sentWrapperTypes.has(expanded.event.type)) continue;
         yield stampNext(expanded.event);
       }
@@ -89,7 +90,9 @@ const normalizeEvents = () => {
       sawStructured = true;
     }
 
-    if (!sawStructured && (event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress')) sentWrapperTypes.add(event.type);
+    if (!sawStructured && (event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress')) {
+      sentWrapperTypes.add(event.type);
+    }
     yield stamp(event);
   };
 
@@ -110,10 +113,16 @@ const isExpandableOutputItem = (item: unknown): boolean => {
   switch (record.type) {
   case 'message':
     return typeof record.id === 'string' && Array.isArray(record.content) && record.content.every(part =>
-      isJsonObject(part) && (part.type === 'output_text' ? typeof part.text === 'string' : typeof part.refusal === 'string'));
+      isJsonObject(part) && (
+        part.type === 'output_text'
+          ? typeof part.text === 'string'
+          : part.type === 'refusal'
+            ? typeof part.refusal === 'string'
+            : typeof part.type === 'string'
+      ));
   case 'reasoning':
-    return typeof record.id === 'string' && Array.isArray(record.summary) && record.summary.every(part =>
-      isJsonObject(part) && typeof part.text === 'string');
+    return typeof record.id === 'string' && (record.summary == null || (Array.isArray(record.summary) && record.summary.every(part =>
+      isJsonObject(part) && typeof part.text === 'string')));
   case 'function_call':
     return typeof record.id === 'string' && typeof record.arguments === 'string';
   case 'custom_tool_call':
@@ -150,18 +159,21 @@ const requiredObjects = new Map([
   ['response.reasoning_summary_part.done', 'part'],
 ]);
 
-export const decodeOpenAIResponsesStream = async function* <Failure>(
-  body: ProtocolByteStream<Failure>,
-): ProtocolEventStream<OpenAIResponsesStreamEventEx, Failure> {
+export const decodeOpenAIResponsesStream = async function* <TransportError = unknown>(
+  body: ProtocolByteStream<TransportError>,
+): ProtocolEventStream<OpenAIResponsesStreamEventEx, TransportError> {
   const normalizer = normalizeEvents();
-  let ended = false;
   let notification: { data: JsonObject; eventName?: string } | undefined;
-  for await (const item of decodeSseEvents<OpenAIResponsesStreamEventEx, Failure>(body, {
+  for await (const item of decodeSseEvents<OpenAIResponsesStreamEventEx, TransportError>(body, {
     protocol: 'OpenAI Responses',
     malformedJsonEventName: 'response',
-    ignoreEvents: () => ended,
+    onDone: () => notification !== undefined,
   })) {
     if (!item.ok) {
+      if (notification !== undefined) {
+        yield responsesSseFailure({ notification: notification.data }, notification.eventName);
+        return;
+      }
       yield item;
       return;
     }
@@ -172,62 +184,56 @@ export const decodeOpenAIResponsesStream = async function* <Failure>(
       : wire.type === undefined
         ? (eventName !== undefined && eventName.length > 0 ? eventName : isJsonObject(wire.error) ? 'error' : undefined)
         : undefined;
+    if (notification !== undefined) {
+      if (type === 'ping') continue;
+      if (type === 'response.failed') {
+        const failed = wire.type === undefined ? { ...wire, type } : wire;
+        yield responsesSseFailure({ notification: notification.data, failed }, eventName ?? notification.eventName);
+        return;
+      }
+      yield responsesSseFailure({ notification: notification.data }, notification.eventName);
+      return;
+    }
     if (type === undefined) {
       yield protocolDecodeError('Expected an OpenAI Responses SSE event type', undefined, data, eventName);
       return;
     }
     if (type === 'error') {
-      notification ??= { ...item.value, data: wire.type === undefined ? { ...wire, type } : wire };
+      notification = { ...item.value, data: wire.type === undefined ? { ...wire, type } : wire };
       continue;
     }
     if (type === 'response.failed') {
       const failed = wire.type === undefined ? { ...wire, type } : wire;
-      yield responsesSseFailure(notification === undefined ? { failed } : { notification: notification.data, failed }, eventName);
+      yield responsesSseFailure({ failed }, eventName);
       return;
     }
-    const projected = projectSseJsonEvent(data, type);
+    let projected = projectSseJsonEvent(data, type);
     if (isOpenAIResponsesTerminalEvent(projected)) {
-      if (notification !== undefined) {
-        yield responsesSseFailure({ notification: notification.data }, notification.eventName);
-        return;
-      }
       const { response } = projected as { response?: unknown };
       const validOutputItem = normalizer.sawStructured ? isTerminalOutputItem : isExpandableOutputItem;
-      if (!isJsonObject(response) || !Array.isArray(response.output) || !response.output.every(validOutputItem)
-        || (response.status !== 'completed' && response.status !== 'incomplete')) {
+      if (!isJsonObject(response) || response.status === 'failed') {
         yield protocolDecodeError('Invalid terminal response resource in OpenAI Responses SSE', undefined, projected, eventName);
         return;
       }
+      const normalizedResponse = response.output == null ? { ...response, output: [] } : response;
+      if (!Array.isArray(normalizedResponse.output) || !normalizedResponse.output.every(validOutputItem)) {
+        yield protocolDecodeError('Invalid terminal response resource in OpenAI Responses SSE', undefined, projected, eventName);
+        return;
+      }
+      if (normalizedResponse !== response) {
+        projected = { ...wire, type, response: normalizedResponse } as unknown as OpenAIResponsesStreamEventEx;
+      }
     }
-    if (notification !== undefined) continue;
     const field = requiredObjects.get(type);
     if (field !== undefined && !isJsonObject(wire[field])) {
       yield protocolDecodeError(`Expected OpenAI Responses SSE ${type}.${field} to be an object`, wire[field], wire, eventName);
       return;
     }
     for (const event of normalizer.normalize(projected, eventName)) {
-      ended ||= isOpenAIResponsesTerminalEvent(event);
       yield { ok: true, value: event };
+      if (isOpenAIResponsesTerminalEvent(event)) return;
     }
   }
   if (notification !== undefined) yield responsesSseFailure({ notification: notification.data }, notification.eventName);
-  else if (!ended) yield protocolDecodeError(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
-};
-
-export const parseOpenAIResponsesStream = async function* (
-  body: ReadableStream<Uint8Array>,
-  options: ParseOpenAIResponsesStreamOptions = {},
-): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
-  const { normalize } = normalizeEvents();
-  for await (const frame of parseTargetStreamFrames<OpenAIResponsesStreamEventEx>(parseSSEStream(body, options), {
-    protocol: 'OpenAI Responses',
-    malformedJsonEventName: 'response',
-  })) {
-    if (frame.type === 'done') {
-      yield doneFrame();
-      return;
-    }
-    const eventName = frame.frame.type === 'sse' ? frame.frame.event : undefined;
-    for (const event of normalize(frame.data, eventName)) yield eventFrame(event);
-  }
+  else yield protocolDecodeError(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
 };

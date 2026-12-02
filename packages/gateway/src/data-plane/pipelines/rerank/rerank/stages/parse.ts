@@ -1,16 +1,18 @@
-import { gatewayFactsFor } from '../../../common/facts.ts';
-import { jsonHttpResponse, localHttpHead, openaiErrorPayload } from '../../../common/lib/errors.ts';
-import { parseJsonRequestBody } from '../../../common/lib/parse-body.ts';
+import { gatewayOperationFacts } from '../../../common/facts.ts';
+import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { invalidRequestResponse } from '../../../common/lib/errors.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
-import { parseRerankRequest, type CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
+import {
+  parseRerankRequest,
+  type CanonicalRerankRequest,
+  type ParsedRerankRequest,
+} from '@floway-dev/protocols/rerank';
 
-const { defineStage } = gatewayFactsFor<'rerank'>();
-
-export const createParseRerankStage = (dialect: RerankSourceProtocol) =>
-  defineStage({
-    name: `rerank.${dialect}.parse`,
+export const createRerankParseStage = (dialect: RerankSourceProtocol) =>
+  gatewayOperationFacts<'rerank'>().defineStage({
+    name: `rerank:${dialect}:parse`,
     through: {
       request: {
         needs: {
@@ -25,37 +27,35 @@ export const createParseRerankStage = (dialect: RerankSourceProtocol) =>
         },
         consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
       },
-      response: { needs: {}, provides: {}, consumes: [] },
     },
     return: {
       provides: {
         http: required<HttpResponseFact | null>(),
       },
     },
-    async execute(facts, scope) {
-      const {
-        'http.url': _url,
-        'http.method': _method,
-        'http.body': body,
-        'serve.startedAt': _startedAt,
-        ...rest
-      } = facts;
-      const invalid = (message: string) => {
+    execute: async (facts, scope) => {
+      const json = parseJsonBytes(facts['http.body'] ?? new Uint8Array(0));
+      if (!json.ok) {
         scope.services.dump?.error('gateway');
-        return { http: jsonHttpResponse(localHttpHead(400), openaiErrorPayload(message)) };
-      };
-      const parsedBody = parseJsonRequestBody(body);
-      if (!parsedBody.ok) return invalid('Rerank request body must be valid JSON');
+        return { http: invalidRequestResponse('Rerank request body must be valid JSON') };
+      }
 
-      let parsed: ReturnType<typeof parseRerankRequest>;
+      let parsed: ParsedRerankRequest;
       try {
-        parsed = parseRerankRequest(dialect, parsedBody.value);
+        parsed = parseRerankRequest(dialect, json.value);
       } catch (error) {
-        if (!(error instanceof Error)) throw error;
-        return invalid(error.message);
+        scope.services.dump?.error('gateway');
+        return { http: invalidRequestResponse(error instanceof Error ? error.message : String(error)) };
       }
 
       scope.services.dump?.requestedModel(parsed.model);
+      const {
+        'http.url': _url,
+        'http.method': _method,
+        'http.body': _body,
+        'serve.startedAt': _startedAt,
+        ...rest
+      } = facts;
       return await scope.next({
         ...rest,
         requestedModel: parsed.model,

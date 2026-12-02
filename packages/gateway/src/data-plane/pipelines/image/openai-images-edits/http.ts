@@ -1,58 +1,69 @@
-import { createOpenAIImagesEditsCore } from './lib/core.ts';
-import { parseOpenAIImagesEdits } from './stages/parse.ts';
+import { createOpenAIImagesEditsEgressPipeline } from './egress.ts';
+import { openaiImagesEditsParseStage } from './stages/parse.ts';
+import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
 import {
-  gatewayFactsFor,
-  type GatewayHttpRequestFacts,
-  type HttpResponseExit,
+  gatewayOperationFacts,
+  type GatewayAuth,
   type SelectedCandidate,
-  type UsageObservation,
+  type UsageEntry,
 } from '../../common/facts.ts';
-import { createOpenAISseWireEncoder } from '../../common/lib/streaming.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import { createEncodeSseStage } from '../../common/stages/encode-sse.ts';
-import { createUnsupportedProviderStage } from '../../common/stages/unsupported-provider.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
+import { createFailoverStage } from '../../common/stages/failover.ts';
+import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
+import { createOpenAIImagesEncodeStage } from '../common/stages/encode.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
-
-const { compose } = gatewayFactsFor<'openaiImagesEdits'>();
+import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createOpenAIImagesEditsHttpPipeline = (
-  plugins: readonly UpstreamPlugin[],
-): Pipeline<GatewayHttpRequestFacts, HttpResponseExit, GatewayServices> => {
-  const { stages, ending, targets } = createOpenAIImagesEditsCore(plugins);
-  const entry = {
+  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+): Pipeline<
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  GatewayServices,
+  keyof HttpPipelineEntryInput,
+  keyof HttpPipelineEntryOutput
+> => gatewayOperationFacts<'openaiImagesEdits'>().compose('openai-images-edits:http', {
+  entry: {
     'http.url': required<string>(),
     'http.method': required<string>(),
     'http.headers': required<HttpHeaders>(),
     'http.body': required<Uint8Array | null>(),
     'serve.startedAt': required<number>(),
-  };
-  const exit = {
+    auth: required<GatewayAuth>(),
+  },
+  exit: {
     http: required<HttpResponseFact | null>(),
-    usage: optional<Deferred<UsageObservation>>(),
-    candidate: optional<SelectedCandidate>(),
-  };
-  const allStages = [
-    parseOpenAIImagesEdits,
-    createEncodeSseStage<'openaiImagesEdits'>({
-      name: 'openaiImagesEdits.encode',
-      stream: createOpenAISseWireEncoder,
+    selectedCandidate: optional<SelectedCandidate>(),
+    usage: optional<Deferred<readonly UsageEntry[]>>(),
+  },
+  stages: [
+    openaiImagesEditsParseStage,
+    createOpenAIImagesEncodeStage<'openaiImagesEdits'>('openai-images-edits:encode'),
+    createResolveCandidatesStage({
+      kind: 'image',
+      name: 'openai-images-edits:resolve-candidates',
+      filter: candidate => candidate.model.endpoints.openaiImagesEdits !== undefined,
     }),
-    ...stages,
-  ] as const;
-  return Object.keys(targets).length > 0
-    ? compose('openaiImagesEdits.http', {
-        entry,
-        exit,
-        stages: allStages,
-        ending,
-        targets,
-      })
-    : compose('openaiImagesEdits.http', {
-        entry,
-        exit,
-        stages: allStages,
-        ending: createUnsupportedProviderStage('openaiImagesEdits'),
-      });
-};
+    createFailoverStage<'openaiImagesEdits'>({
+      name: 'openai-images-edits:failover',
+      onEmptyCandidates: ({ requestedModel, sawModel }) => ({
+        source: 'local',
+        status: sawModel ? 400 : 404,
+        body: {
+          error: {
+            type: 'api_error',
+            message: sawModel
+              ? `Model ${requestedModel} does not support the /images/edits endpoint.`
+              : `Model ${requestedModel} is not available on any configured upstream.`,
+          },
+        },
+      }),
+    }),
+  ],
+  ending: createEnterEgressStage<'openaiImagesEdits'>('openai-images-edits:enter-egress'),
+  targets: {
+    egress: createOpenAIImagesEditsEgressPipeline(plugins),
+  },
+});

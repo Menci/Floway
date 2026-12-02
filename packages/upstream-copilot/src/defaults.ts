@@ -6,7 +6,6 @@ import type { FlagDefaults, FlagOverrides, UpstreamModel } from '@floway-dev/ups
 export const COPILOT_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': false,
   'vendor-qwen': false,
-  'vendor-kimi': false,
   'vendor-mistral': false,
   'anthropic-messages-web-search-shim': true,
   'openai-responses-web-search-shim': true,
@@ -27,6 +26,7 @@ export const COPILOT_DEFAULT_FLAGS: FlagDefaults = {
   // basis.
   'rewrite-mid-conv-system-to-user': false,
   'rewrite-disallowed-mid-conv-system-to-user': false,
+  'rewrite-all-system-to-user': false,
   'rewrite-developer-to-system': false,
   'rewrite-system-to-developer': false,
   'strip-billing-attribution': true,

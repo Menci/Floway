@@ -1,80 +1,99 @@
-import { openAIResponsesFailureEvents } from './lib/stream-error.ts';
-import { billableUsageFromOpenAIResponsesEvent } from './lib/usage.ts';
-import { applyOpenAIResponsesAliasRules } from './stages/apply-alias-rules.ts';
-import { forceOpenAIResponsesStoreFalse } from './stages/force-store-false.ts';
-import { normalizeOpenAIResponsesExclusiveCachedTokens } from './stages/normalize-exclusive-cached-tokens.ts';
-import { applyOpenAIResponsesRoleCompatibility } from './stages/rewrite-roles.ts';
-import { stripOpenAIResponsesPromptCacheKey } from './stages/strip-prompt-cache-key.ts';
-import { operationTargetsFor } from '../../common/lib/plugins.ts';
-import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
-import { createDispatchProviderStage } from '../../common/stages/dispatch-provider.ts';
-import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
-import { storeUsage } from '../../common/stages/store-usage.ts';
-import { createUnsupportedProviderStage } from '../../common/stages/unsupported-provider.ts';
+import { isOpenAIResponsesFirstOutputToken } from './lib/first-output-token.ts';
+import { computeOpenAIResponsesUsageStage } from './stages/compute-usage.ts';
+import { shapeOpenAIResponsesEgressRequestStage } from './stages/shape-egress-request.ts';
+import type { ModelCandidate } from '../../../models/resolution.ts';
 import {
-  chatEgressEntrySlots,
-  chatEgressExitSlots,
-  chatFactsFor,
-  type ChatEgressPipeline,
-} from '../common/facts.ts';
-import { firstOutputTokenSignal } from '../common/lib/first-output-token.ts';
-import { chatUsageReader } from '../common/lib/usage-reader.ts';
-import { eventFrame } from '@floway-dev/protocols/common';
-import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+  gatewayOperationFacts,
+  type GatewayAuth,
+  type SelectedCandidate,
+  type UsageEntry,
+} from '../../common/facts.ts';
+import {
+  normalizeOpenAIResponsesResultUsage,
+  normalizeOpenAIResponsesUsageEvent,
+} from '../../common/lib/usage.ts';
+import type { GatewayServices } from '../../common/services.ts';
+import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
+import {
+  createProviderDispatchStage,
+  providerTargetsForOperation,
+} from '../../common/stages/provider-dispatch.ts';
+import { recordUsageStage } from '../../common/stages/record-usage.ts';
+import { createOpenAIResponsesCompletenessValidator } from '../common/lib/stream-completeness.ts';
+import { createNormalizeOpenAIUsageStage } from '../common/stages/normalize-usage.ts';
+import { createStreamCompletenessStage } from '../common/stages/stream-completeness.ts';
+import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
+import { required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import {
+  isOpenAIResponsesTerminalEvent,
+  type CanonicalOpenAIResponsesPayload,
+} from '@floway-dev/protocols/openai-responses';
+import type { UpstreamKind, UpstreamOutcome, UpstreamPlugin } from '@floway-dev/upstream';
 
-const { compose } = chatFactsFor<'openaiResponses'>();
+export interface OpenAIResponsesEgressEntry {
+  readonly 'http.headers': HttpHeaders;
+  readonly auth: GatewayAuth;
+  readonly candidate: ModelCandidate;
+  readonly payload: CanonicalOpenAIResponsesPayload;
+}
 
-const isOpenAIResponsesInBandErrorEvent = (event: OpenAIResponsesStreamEventEx): boolean =>
-  event.type === 'error'
-  || event.type === 'response.failed'
-  || (event.type === 'response.incomplete' && event.response.error !== null);
+export interface OpenAIResponsesEgressExit {
+  readonly http: HttpResponseFact | null;
+  readonly outcome: UpstreamOutcome<'openaiResponses'>;
+  readonly selectedCandidate: SelectedCandidate;
+  readonly usage: Deferred<readonly UsageEntry[]>;
+}
 
-const measureOpenAIResponsesPerformance = createMeasurePerformanceStage<'openaiResponses'>({
-  name: 'openaiResponses.measure-performance',
-  operation: 'chat',
-  isFirstOutput: event => firstOutputTokenSignal(eventFrame(event), 'openaiResponses') !== null,
-  isInBandErrorEvent: isOpenAIResponsesInBandErrorEvent,
-});
+export type OpenAIResponsesEgressPipeline = Pipeline<
+  OpenAIResponsesEgressEntry,
+  OpenAIResponsesEgressExit,
+  GatewayServices,
+  keyof OpenAIResponsesEgressEntry,
+  keyof OpenAIResponsesEgressExit
+>;
 
-const computeOpenAIResponsesUsage = createComputeUsageStage<'openaiResponses'>({
-  name: 'openaiResponses.compute-usage',
-  stream: chatUsageReader(
-    () => billableUsageFromOpenAIResponsesEvent,
-    event => event.type === 'response.completed',
-    error => openAIResponsesFailureEvents(error).failed,
-    isOpenAIResponsesInBandErrorEvent,
-  ),
-});
-
-export const createOpenAIResponsesEgress = (
-  plugins: readonly UpstreamPlugin[],
-): ChatEgressPipeline<'openaiResponses'> => {
-  const targets = operationTargetsFor(plugins, 'openaiResponses');
-  const entry = chatEgressEntrySlots<'openaiResponses'>();
-  const exit = chatEgressExitSlots<'openaiResponses'>();
-  const stages = [
-    measureOpenAIResponsesPerformance,
-    storeUsage,
-    computeOpenAIResponsesUsage,
-    normalizeOpenAIResponsesExclusiveCachedTokens,
-    applyOpenAIResponsesRoleCompatibility,
-    stripOpenAIResponsesPromptCacheKey,
-    forceOpenAIResponsesStoreFalse,
-    applyOpenAIResponsesAliasRules,
-  ];
-  return Object.keys(targets).length > 0
-    ? compose('openaiResponses.egress', {
-        entry,
-        exit,
-        stages,
-        ending: createDispatchProviderStage('openaiResponses'),
-        targets,
-      })
-    : compose('openaiResponses.egress', {
-        entry,
-        exit,
-        stages,
-        ending: createUnsupportedProviderStage('openaiResponses'),
-      });
-};
+export const createOpenAIResponsesEgressPipeline = (
+  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+): OpenAIResponsesEgressPipeline =>
+  gatewayOperationFacts<'openaiResponses'>().compose('chat:openai-responses:egress', {
+    entry: {
+      'http.headers': required<HttpHeaders>(),
+      auth: required<GatewayAuth>(),
+      candidate: required<ModelCandidate>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
+    },
+    exit: {
+      http: required<HttpResponseFact | null>(),
+      outcome: required<UpstreamOutcome<'openaiResponses'>>(),
+      selectedCandidate: required<SelectedCandidate>(),
+      usage: required<Deferred<readonly UsageEntry[]>>(),
+    },
+    stages: [
+      shapeOpenAIResponsesEgressRequestStage,
+      recordUsageStage,
+      createMeasurePerformanceStage<'openaiResponses'>({
+        name: 'measure-performance:openai-responses',
+        operation: 'chat',
+        isFirstOutputToken: isOpenAIResponsesFirstOutputToken,
+        isTerminalComplete: isOpenAIResponsesTerminalEvent,
+        // `response.failed` and `error` arrive as terminal `Err` items; only
+        // `response.incomplete` with a non-null `response.error` is an in-band
+        // error on an `Ok` frame.
+        isInBandError: event => event.type === 'response.incomplete' && event.response.error != null,
+      }),
+      computeOpenAIResponsesUsageStage,
+      createStreamCompletenessStage<'openaiResponses'>({
+        name: 'stream-completeness:openai-responses',
+        createValidator: () => createOpenAIResponsesCompletenessValidator(),
+      }),
+      createNormalizeOpenAIUsageStage<'openaiResponses'>({
+        name: 'normalize-usage:openai-responses',
+        normalizeResult: normalizeOpenAIResponsesResultUsage,
+        normalizeStreamItem: (event, options) => [normalizeOpenAIResponsesUsageEvent(event, options)],
+      }),
+    ],
+    ending: createProviderDispatchStage<'openaiResponses'>({
+      name: 'provider-dispatch:openai-responses',
+    }),
+    targets: providerTargetsForOperation(plugins, 'openaiResponses'),
+  });

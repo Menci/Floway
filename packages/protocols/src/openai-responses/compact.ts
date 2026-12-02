@@ -30,9 +30,10 @@ export type CanonicalOpenAIResponsesCompactPayload = Omit<OpenAIResponsesCompact
   input: CanonicalOpenAIResponsesInputItem[];
 };
 
-// A generation request can pivot to compact while still carrying generation
-// options. Send only compact wire fields. The upstream selects `model` at
-// dispatch and the gateway handles `store`.
+// Project a (possibly-wider) ResponsesPayload-shaped object into the strict
+// compact wire shape so generation-only fields cannot leak onto `/responses/compact`.
+// `model` and `store` are caller-supplied at dispatch (`model` is the resolved
+// upstream id; `store` is gateway-only).
 export const toCompactPayloadShape = (
   payload: Omit<CanonicalOpenAIResponsesPayload, 'model'> | Omit<CanonicalOpenAIResponsesCompactPayload, 'model'>,
 ): Omit<CanonicalOpenAIResponsesCompactPayload, 'model' | 'store'> => ({
@@ -72,26 +73,29 @@ const normalizeCompactionUsage = (usage: unknown): NonNullable<OpenAIResponsesCo
   const outputTokens = nonNegativeJsonInteger(usage.output_tokens);
   const totalTokens = nonNegativeJsonInteger(usage.total_tokens);
   if (inputTokens === undefined || outputTokens === undefined || totalTokens === undefined) return undefined;
+  const { input_tokens_details: rawInput, output_tokens_details: rawOutput, ...usageRest } = usage;
   const normalized: NonNullable<OpenAIResponsesCompactionResultEx['usage']> = {
-    ...usage, input_tokens: inputTokens, output_tokens: outputTokens, total_tokens: totalTokens,
+    ...usageRest, input_tokens: inputTokens, output_tokens: outputTokens, total_tokens: totalTokens,
   };
-  const input = usage.input_tokens_details;
-  if (input !== undefined) {
-    if (!isJsonObject(input)) return undefined;
-    const cachedTokens = nonNegativeJsonInteger(input.cached_tokens);
-    const cacheWriteTokens = nonNegativeJsonInteger(input.cache_write_tokens);
-    if (cachedTokens === undefined || (input.cache_write_tokens !== undefined && cacheWriteTokens === undefined)) return undefined;
+  if (rawInput != null) {
+    if (!isJsonObject(rawInput)) return undefined;
+    const { cached_tokens: rawCached, cache_write_tokens: rawCacheWrite, ...inputRest } = rawInput;
+    const cachedTokens = rawCached == null ? undefined : nonNegativeJsonInteger(rawCached);
+    const cacheWriteTokens = rawCacheWrite == null ? undefined : nonNegativeJsonInteger(rawCacheWrite);
+    if ((rawCached != null && cachedTokens === undefined)
+      || (rawCacheWrite != null && cacheWriteTokens === undefined)) return undefined;
     normalized.input_tokens_details = {
-      ...input, cached_tokens: cachedTokens,
+      ...inputRest,
+      cached_tokens: cachedTokens ?? 0,
       ...(cacheWriteTokens !== undefined && { cache_write_tokens: cacheWriteTokens }),
     };
   }
-  const output = usage.output_tokens_details;
-  if (output !== undefined) {
-    if (!isJsonObject(output)) return undefined;
-    const reasoningTokens = nonNegativeJsonInteger(output.reasoning_tokens);
-    if (reasoningTokens === undefined) return undefined;
-    normalized.output_tokens_details = { ...output, reasoning_tokens: reasoningTokens };
+  if (rawOutput != null) {
+    if (!isJsonObject(rawOutput)) return undefined;
+    const { reasoning_tokens: rawReasoning, ...outputRest } = rawOutput;
+    const reasoningTokens = rawReasoning == null ? undefined : nonNegativeJsonInteger(rawReasoning);
+    if (rawReasoning != null && reasoningTokens === undefined) return undefined;
+    normalized.output_tokens_details = { ...outputRest, reasoning_tokens: reasoningTokens ?? 0 };
   }
   return normalized;
 };
@@ -99,12 +103,13 @@ const normalizeCompactionUsage = (usage: unknown): NonNullable<OpenAIResponsesCo
 const normalizeCompactionResult = (body: unknown): OpenAIResponsesCompactionResultEx | undefined => {
   if (!isJsonObject(body) || typeof body.id !== 'string' || typeof body.object !== 'string'
     || !Array.isArray(body.output) || !body.output.every(item => isJsonObject(item) && typeof item.type === 'string')) return undefined;
-  const createdAt = finiteJsonNumberValue(body.created_at);
-  if (body.created_at !== undefined && createdAt === undefined) return undefined;
+  const { created_at: rawCreatedAt, ...rest } = body;
+  const createdAt = rawCreatedAt == null ? undefined : finiteJsonNumberValue(rawCreatedAt);
+  if (rawCreatedAt != null && createdAt === undefined) return undefined;
   const usage = body.usage == null ? body.usage : normalizeCompactionUsage(body.usage);
-  if (body.usage !== undefined && usage === undefined) return undefined;
+  if (body.usage != null && usage === undefined) return undefined;
   return {
-    ...body, id: body.id, object: body.object, output: body.output,
+    ...rest, id: body.id, object: body.object, output: body.output as OpenAIResponsesStoredItem[],
     ...(createdAt !== undefined && { created_at: createdAt }),
     ...(usage !== undefined && { usage }),
   };

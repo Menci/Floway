@@ -36,7 +36,7 @@ const UI_PRIMITIVE_FORBIDDEN_SOURCES = [
   './apps/web/src/components/usage',
 ];
 
-const RESTRICTED_IMPORT_PATTERNS = [
+const BASE_RESTRICTED_IMPORT_PATTERNS = [
   {
     group: ['@floway-dev/*/src/**'],
     message: 'Cross-package deep imports are forbidden. Use the package\'s public exports map.',
@@ -49,6 +49,14 @@ const RESTRICTED_IMPORT_PATTERNS = [
       '@floway-dev/platform-node/*',
     ],
     message: 'Platform implementations are deployment-target apps, not libraries. They are reachable only from their own entry.ts via relative imports.',
+  },
+];
+
+const RESTRICTED_IMPORT_PATTERNS = [
+  ...BASE_RESTRICTED_IMPORT_PATTERNS,
+  {
+    group: ['@floway-dev/pipeline/transport'],
+    message: '@floway-dev/pipeline/transport exposes secret unwrapping and is restricted to packages/pipeline and packages/http.',
   },
 ];
 
@@ -117,7 +125,6 @@ const commonConfig: Linter.Config = {
       zones: [
         { target: './apps/platform-cloudflare', from: './apps/platform-node', message: 'Platform-target apps cannot import each other; share via packages/.' },
         { target: './apps/platform-node', from: './apps/platform-cloudflare', message: 'Platform-target apps cannot import each other; share via packages/.' },
-        { target: './packages/gateway/src/data-plane/pipelines', from: './packages/gateway/src/upstreams/registry.ts', message: 'Gateway data-plane pipelines must treat upstream providers as opaque UpstreamPlugin contracts rather than importing the concrete upstream registry.' },
         // components/ui holds generic primitives. `no-restricted-imports` only
         // sees package specifiers, so the relative route into a domain module
         // is closed here instead.
@@ -235,14 +242,31 @@ const config: Linter.Config[] = [
     },
   },
   {
-    files: ['packages/gateway/src/data-plane/pipelines/**/*.ts'],
+    // `@floway-dev/pipeline/transport` is the secret-unwrapping boundary for
+    // transport implementations and the pipeline package's own tests.
+    files: ['packages/pipeline/**/*.ts', 'packages/http/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: BASE_RESTRICTED_IMPORT_PATTERNS }],
+    },
+  },
+  {
+    // Gateway data-plane pipelines, hosts, dump, and model refresh remain
+    // decoupled from concrete provider packages; provider plugins are injected
+    // at host/app assembly through `@floway-dev/upstream`.
+    files: [
+      'packages/gateway/src/data-plane/pipelines/**/*.ts',
+      'packages/gateway/src/data-plane/http/**/*.ts',
+      'packages/gateway/src/data-plane/websocket/**/*.ts',
+      'packages/gateway/src/dump/**/*.ts',
+      'packages/gateway/src/upstreams/models-refresh.ts',
+    ],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           ...RESTRICTED_IMPORT_PATTERNS,
           {
-            group: ['@floway-dev/upstream-*'],
-            message: 'Gateway data-plane pipelines must treat upstream providers as opaque UpstreamPlugin contracts.',
+            group: ['@floway-dev/upstream-*', '@floway-dev/upstream-*/*'],
+            message: 'Gateway data-plane pipelines, hosts, dump, and models-refresh must not import concrete provider packages; depend on @floway-dev/upstream contracts and injected plugins.',
           },
         ],
       }],

@@ -1,3 +1,5 @@
+import { freeze } from './facts.ts';
+
 declare const secretType: unique symbol;
 const values = new WeakMap<object, unknown>();
 const redacted = '[secret]';
@@ -12,6 +14,7 @@ class MarkedSecret<T> implements Secret<T> {
   declare readonly [secretType]: T;
 
   constructor(value: T) {
+    freeze(value);
     values.set(this, value);
     Object.freeze(this);
   }
@@ -32,5 +35,3 @@ export const revealSecret = <T>(value: Secret<T>): T => {
   if (!values.has(value)) throw new TypeError('Expected a pipeline secret');
   return values.get(value) as T;
 };
-
-export const secretValue = (object: object): unknown => values.get(object);

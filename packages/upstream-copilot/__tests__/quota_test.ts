@@ -1,8 +1,8 @@
 import { expect, test, vi } from 'vitest';
 
 import { parseCopilotQuotaHeaders, projectCopilotUsageResponse, putCopilotQuota, type CopilotUsageResponse } from '../src/quota.ts';
-import { assertEquals } from '@floway-dev/test-utils';
-import { initUpstreamRuntimeRepo } from '@floway-dev/upstream';
+import type { HttpHeaders } from '@floway-dev/http';
+import { assertEquals, stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
 
 const NOW = new Date('2026-08-01T19:42:34.000Z');
 
@@ -31,6 +31,16 @@ test('parseCopilotQuotaHeaders reads every bucket a live response reports', () =
   // `ent=-1` is the unlimited sentinel the REST body reports as a separate flag.
   assertEquals(snapshot?.quotas.chat.unlimited, true);
   assertEquals(snapshot?.quotas.chat.entitlement, -1);
+});
+
+test('parseCopilotQuotaHeaders reads HttpHeaders tuples directly', () => {
+  const headers: HttpHeaders = [
+    ['x-quota-snapshot-chat', 'ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2026-09-01T00%3A00%3A00Z&totRem=-1'],
+    ['x-quota-snapshot-premium_interactions', 'ent=300&ov=0.0&ovPerm=false&rem=90.0&rst=2026-09-01T00%3A00%3A00Z&totRem=270'],
+  ];
+  const snapshot = parseCopilotQuotaHeaders(headers, NOW);
+  assertEquals(snapshot?.quotas.chat.unlimited, true);
+  assertEquals(snapshot?.quotas.premium_interactions.quota_remaining, 270);
 });
 
 // A half-parsed bucket would render as a confident zero on the dashboard, so
@@ -100,10 +110,10 @@ test('projectCopilotUsageResponse drops a bucket whose cap or remainder is missi
 test('putCopilotQuota rejects malformed entitlement before writing state or metrics', async () => {
   const saveState = vi.fn();
   const recordUpstreamMetric = vi.fn();
-  initUpstreamRuntimeRepo(() => ({
+  const repo = stubUpstreamRuntimeRepo({
     recordUpstreamMetric,
     upstreams: { getById: vi.fn(), saveState },
-  }));
+  });
 
   await expect(putCopilotQuota('copilot', {
     observed_at: NOW.toISOString(),
@@ -111,7 +121,7 @@ test('putCopilotQuota rejects malformed entitlement before writing state or metr
     quotas: {
       malformed: { entitlement: -2, quota_remaining: 0, percent_remaining: 0, overage_count: 0, overage_permitted: false, unlimited: false },
     },
-  })).rejects.toThrow(TypeError);
+  }, repo)).rejects.toThrow(TypeError);
   expect(saveState).not.toHaveBeenCalled();
   expect(recordUpstreamMetric).not.toHaveBeenCalled();
 });

@@ -2,8 +2,8 @@ import { brotliCompressSync, constants, createBrotliCompress, zstdCompressSync }
 
 import { expect, test, vi } from 'vitest';
 
-import { isNodeContentDataError, nodeHttpContentDecoders } from '../src/http-content-decoders.ts';
-import { fetchOnStream, HttpTransportError } from '@floway-dev/http';
+import { nodeHttpContentDecoders } from '../src/http-content-decoders.ts';
+import { fetchOnStream } from '@floway-dev/http';
 
 test.each([
   ['br', brotliCompressSync],
@@ -43,25 +43,6 @@ test('a truncated Brotli response propagates the decoder error', async () => {
     },
   }).pipeThrough(nodeHttpContentDecoders.get('br')!());
   await expect(new Response(body).text()).rejects.toMatchObject({ code: 'Z_BUF_ERROR' });
-});
-
-test.each(['br', 'zstd'] as const)('corrupted %s payload over fetchOnStream classifies as HttpTransportError', async coding => {
-  const corrupted = new Uint8Array([0xff, 0xff, 0xff, 0xff, 0x00, 0x01]);
-  const response = await fetchOnStream({
-    readable: new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode(
-          `HTTP/1.1 200 OK\r\nContent-Encoding: ${coding}\r\nContent-Length: ${corrupted.byteLength}\r\n\r\n`,
-        ));
-        controller.enqueue(corrupted);
-        controller.close();
-      },
-    }),
-    writable: new WritableStream(),
-  }, { method: 'GET', path: '/', headers: [['Host', 'example.test']] }, undefined, nodeHttpContentDecoders);
-
-  await expect(response.text()).rejects.toBeInstanceOf(HttpTransportError);
-  expect(isNodeContentDataError(Object.assign(new Error('bad brotli'), { code: 'ERR_BROTLI_DECOMPRESSION_FAILED' }))).toBe(true);
 });
 
 test('Brotli emits a flushed event before EOF and propagates cancellation upstream', async () => {

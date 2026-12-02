@@ -1,49 +1,82 @@
-import type { HttpHeader, HttpHeaders, HttpHeaderValue } from './facts.ts';
-import type { FetchResponse } from './types.ts';
+import type { Secret } from '@floway-dev/pipeline';
+import { revealSecret } from '@floway-dev/pipeline/transport';
 
-export const getHeader = (headers: readonly HttpHeader[], name: string): HttpHeaderValue | undefined => {
-  const lowercase = name.toLowerCase();
-  return headers.find(([key]) => key.toLowerCase() === lowercase)?.[1];
+export type HttpHeaderEntry = readonly [string, string | Secret<string>];
+export type HttpHeaders = readonly HttpHeaderEntry[];
+
+export const hasHeader = (headers: HttpHeaders, name: string): boolean => {
+  const target = name.toLowerCase();
+  return headers.some(([key]) => key.toLowerCase() === target);
 };
 
-export const getHeaders = (headers: readonly HttpHeader[], name: string): HttpHeaderValue[] => {
-  const lowercase = name.toLowerCase();
-  return headers.filter(([key]) => key.toLowerCase() === lowercase).map(([, value]) => value);
+export const getHeaders = (headers: HttpHeaders, name: string): readonly string[] => {
+  const target = name.toLowerCase();
+  const values: string[] = [];
+  for (const [key, value] of headers) {
+    if (key.toLowerCase() !== target) continue;
+    if (typeof value !== 'string') {
+      throw new TypeError(`Header "${name}" carries a Secret value and cannot be read as a plain string`);
+    }
+    values.push(value);
+  }
+  return values;
 };
 
-export const hasHeader = (headers: readonly HttpHeader[], name: string): boolean => getHeader(headers, name) !== undefined;
+export const getHeader = (headers: HttpHeaders, name: string): string | undefined => {
+  const values = getHeaders(headers, name);
+  if (values.length === 0) return undefined;
+  return values.length === 1 ? values[0] : values.join(', ');
+};
 
-export const appendHeader = (headers: readonly HttpHeader[], name: string, value: HttpHeaderValue): HttpHeaders =>
-  [...headers, [name, value]];
-
-export const setHeader = (headers: readonly HttpHeader[], name: string, value: HttpHeaderValue): HttpHeaders => {
-  const lowercase = name.toLowerCase();
-  const updated: HttpHeaders = [];
+export const setHeader = (headers: HttpHeaders, name: string, value: string | Secret<string>): HttpHeaders => {
+  const target = name.toLowerCase();
+  const result: HttpHeaderEntry[] = [];
   let replaced = false;
   for (const entry of headers) {
-    if (entry[0].toLowerCase() !== lowercase) {
-      updated.push(entry);
-    } else if (!replaced) {
-      updated.push([entry[0], value]);
-      replaced = true;
+    if (entry[0].toLowerCase() === target) {
+      if (!replaced) {
+        result.push([name, value]);
+        replaced = true;
+      }
+    } else {
+      result.push(entry);
     }
   }
-  if (!replaced) updated.push([name, value]);
-  return updated;
+  if (!replaced) result.push([name, value]);
+  return result;
 };
 
-export const filterHeaders = (headers: readonly HttpHeader[], keep: (lowercaseName: string) => boolean): HttpHeaders =>
-  headers.filter(([name]) => keep(name.toLowerCase()));
+export const appendHeader = (headers: HttpHeaders, name: string, value: string | Secret<string>): HttpHeaders =>
+  [...headers, [name, value]];
 
-export const deleteHeader = (headers: readonly HttpHeader[], name: string): HttpHeaders => {
-  const lowercase = name.toLowerCase();
-  return filterHeaders(headers, key => key !== lowercase);
+export const deleteHeader = (headers: HttpHeaders, name: string): HttpHeaders => {
+  const target = name.toLowerCase();
+  return headers.filter(([key]) => key.toLowerCase() !== target);
 };
 
-export const responseHeaderEntries = ({ headers, headerLines }: FetchResponse): HttpHeaders => {
-  if (headerLines !== undefined) return headerLines.map(([name, value]) => [name, value]);
+export const filterHeaders = (
+  headers: HttpHeaders,
+  predicate: (name: string, value: string | Secret<string>) => boolean,
+): HttpHeaders => headers.filter(([name, value]) => predicate(name, value));
 
-  // Native Fetch combines repeated field lines other than Set-Cookie.
-  // https://fetch.spec.whatwg.org/#concept-header-list-sort-and-combine
-  return [...headers];
+export const headersFromWeb = (headers: Headers): HttpHeaders => {
+  const result: HttpHeaderEntry[] = [];
+  headers.forEach((value, name) => {
+    result.push([name, value]);
+  });
+  return result;
+};
+
+export const unwrapHeaders = (headers: HttpHeaders): [string, string][] =>
+  headers.map(([name, value]) => [name, typeof value === 'string' ? value : revealSecret(value)]);
+
+export const headersToWeb = (headers: HttpHeaders): Headers => {
+  const result = new Headers();
+  for (const [name, value] of headers) {
+    if (typeof value !== 'string') {
+      throw new TypeError(`Header "${name}" carries a Secret value and cannot be converted to Web Headers`);
+    }
+    result.append(name, value);
+  }
+  return result;
 };

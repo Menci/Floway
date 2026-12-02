@@ -1,234 +1,153 @@
-import type {
-  SearchResponseLength,
-  WebSearchCallIR,
-  WebSearchFilters,
-  WebSearchOperation,
-} from '../../../../tools/web-search/operations.ts';
-import type {
-  WebSearchBackendRequest,
-  WebSearchBackendResult,
-} from '../../../../tools/web-search/types.ts';
+import type { ApiKey } from '../../../../repo/types.ts';
+import type { ModelCandidate } from '../../../models/resolution.ts';
 import {
-  gatewayFactsFor,
-  type CandidateEntry,
-  type ChatDelivery,
-  type GatewayHttpRequestFacts,
+  gatewayOperationFacts,
+  type ChatTargetApi,
+  type GatewayAuth,
   type GatewayRequestFacts,
   type GatewayResponseFacts,
-  type HttpResponseExit,
   type SelectedCandidate,
-  type UsageObservation,
+  type UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import {
-  optional,
-  required,
-  type Deferred,
-  type Entry,
-  type FactSpace,
-  type Pipeline,
-} from '@floway-dev/pipeline';
-import type { AliasRules } from '@floway-dev/protocols/common';
-import type {
-  ChatTargetApi,
-  UpstreamModelSnapshot,
-  UpstreamOutcome,
-  UpstreamPayload,
-  UpstreamSnapshot,
-} from '@floway-dev/upstream';
+import type { Deferred, FactSpace, Pipeline } from '@floway-dev/pipeline';
+import type { UpstreamOperation, UpstreamOutcome, UpstreamPayload } from '@floway-dev/upstream';
 
-export interface ChatAttemptTarget<Op extends ChatTargetApi> extends CandidateEntry {
-  readonly operation: ChatTargetApi;
-  readonly payload: UpstreamPayload<Op>;
+export interface OpenAIChatCompletionsDelivery {
+  readonly stream: boolean;
+  readonly includeUsageChunk: boolean;
 }
 
-export interface ChatPrivateRequestFacts<Op extends ChatTargetApi> {
-  modelExists: boolean;
-  target: ChatTargetApi;
-  targets: readonly ChatAttemptTarget<Op>[];
+export interface OpenAIResponsesHttpDelivery {
+  readonly stream: boolean;
+  readonly createdAt: number;
 }
 
-export type ChatRequestFacts<Op extends ChatTargetApi> =
-  GatewayRequestFacts<Op> & ChatPrivateRequestFacts<Op>;
+export interface OpenAIResponsesWebSocketDelivery {
+  readonly createdAt: number;
+}
 
-export type ChatResponseFacts<Op extends ChatTargetApi> =
-  GatewayResponseFacts<Op>;
+export interface OpenAIResponsesCompactDelivery {
+  readonly createdAt: number;
+}
 
-export type ChatFactSpace<Op extends ChatTargetApi> = FactSpace<
-  ChatRequestFacts<Op>,
+export interface AnthropicMessagesDelivery {
+  readonly stream: boolean;
+}
+
+export interface GeminiGenerateContentDelivery {
+  readonly stream: boolean;
+}
+
+export interface OpenAICompletionsDelivery {
+  readonly stream: boolean;
+  readonly includeUsageChunk: boolean;
+}
+
+export type OpenAIResponsesStatePolicy = Pick<ApiKey, 'id' | 'openaiResponsesRetentionSeconds'>;
+
+// Connection-local WebSocket session backing for OpenAI Responses turns.
+// Carried solely on the optional `'ws.session'` request fact so WebSocket
+// warmup and stateful persistence inspect request facts without a mutable
+// per-run store shuttle on `GatewayServices`.
+export interface OpenAIResponsesWsSession<Store = unknown> {
+  createStore(apiKey: OpenAIResponsesStatePolicy, requestStartedAt: number, store: boolean | undefined): Store;
+  evictSnapshot(apiKeyId: string, id: string): void;
+  commitInterruptedSnapshot(responseId: string, outputItemIds: readonly string[]): Promise<void>;
+}
+
+export interface ChatExtraRequestFacts {
+  readonly 'ws.responseId': string;
+  readonly 'ws.session': OpenAIResponsesWsSession;
+  readonly targetApi: ChatTargetApi;
+}
+
+export type ChatRequestFacts<
+  Op extends UpstreamOperation,
+  Delivery = never,
+> = GatewayRequestFacts<Op> & ChatExtraRequestFacts & {
+  readonly delivery: Delivery;
+};
+
+export type ChatResponseFacts<Op extends UpstreamOperation> = GatewayResponseFacts<Op>;
+
+const sharedChatOperationFacts = gatewayOperationFacts<UpstreamOperation>().extend<
+  ChatExtraRequestFacts & { readonly delivery: unknown },
+  object,
+  GatewayServices
+>();
+
+export const chatOperationFacts = <
+  Op extends UpstreamOperation,
+  Delivery = never,
+>(): FactSpace<
+  ChatRequestFacts<Op, Delivery>,
+  ChatResponseFacts<Op>,
+  GatewayServices
+> => sharedChatOperationFacts as unknown as FactSpace<
+  ChatRequestFacts<Op, Delivery>,
   ChatResponseFacts<Op>,
   GatewayServices
 >;
 
-export const chatFactsFor = <Op extends ChatTargetApi>(): ChatFactSpace<Op> =>
-  gatewayFactsFor<Op>().extend<ChatPrivateRequestFacts<Op>, object, GatewayServices>();
-
-export interface ChatEgressEntryFacts<Op extends ChatTargetApi> {
+export interface ChatBodyEntry<Op extends ChatTargetApi> {
   readonly 'http.headers': HttpHeaders;
-  readonly upstream: UpstreamSnapshot;
-  readonly model: UpstreamModelSnapshot;
-  readonly aliasRules?: AliasRules;
+  readonly auth: GatewayAuth;
+  readonly requestedModel: string;
+  readonly candidate: ModelCandidate;
   readonly payload: UpstreamPayload<Op>;
+  readonly targetApi?: ChatTargetApi;
 }
 
-export interface ChatEgressExitFacts<Op extends ChatTargetApi> {
+export interface ChatBodyExit<Op extends ChatTargetApi> {
   readonly http: HttpResponseFact | null;
   readonly outcome: UpstreamOutcome<Op>;
-  readonly usage: Deferred<UsageObservation>;
-}
-
-export type ChatEgressPipeline<Op extends ChatTargetApi> = Pipeline<
-  ChatEgressEntryFacts<Op>,
-  ChatEgressExitFacts<Op>,
-  GatewayServices
->;
-
-export interface ChatBodyEntryFacts<Op extends ChatTargetApi> {
-  readonly 'http.headers': HttpHeaders;
-  readonly upstream: UpstreamSnapshot;
-  readonly model: UpstreamModelSnapshot;
-  readonly aliasRules?: AliasRules;
-  readonly target: ChatTargetApi;
-  readonly payload: UpstreamPayload<Op>;
-}
-
-export interface ChatBodyExitFacts<Op extends ChatTargetApi> {
-  readonly http: HttpResponseFact | null;
-  readonly outcome: UpstreamOutcome<Op>;
-  readonly usage?: Deferred<UsageObservation>;
+  readonly selectedCandidate?: SelectedCandidate;
+  readonly usage?: Deferred<readonly UsageEntry[]>;
 }
 
 export type ChatBodyPipeline<Op extends ChatTargetApi> = Pipeline<
-  ChatBodyEntryFacts<Op>,
-  ChatBodyExitFacts<Op>,
-  GatewayServices
+  ChatBodyEntry<Op>,
+  ChatBodyExit<Op>,
+  GatewayServices,
+  keyof ChatBodyEntry<Op>,
+  keyof ChatBodyExit<Op>
 >;
-
-export type ChatHttpPipeline = Pipeline<
-  GatewayHttpRequestFacts,
-  HttpResponseExit,
-  GatewayServices
->;
-
-export type ChatTargetRef<Op extends ChatTargetApi> =
-  | ChatBodyPipeline<Op>
-  | (() => ChatBodyPipeline<Op>);
 
 export interface ChatBodyTargets {
-  readonly anthropicMessages: ChatTargetRef<'anthropicMessages'>;
-  readonly geminiGenerateContent: ChatTargetRef<'geminiGenerateContent'>;
-  readonly openaiChatCompletions: ChatTargetRef<'openaiChatCompletions'>;
-  readonly openaiResponses: ChatTargetRef<'openaiResponses'>;
+  readonly openaiChatCompletions: () => ChatBodyPipeline<'openaiChatCompletions'>;
+  readonly openaiResponses: () => ChatBodyPipeline<'openaiResponses'>;
+  readonly anthropicMessages: () => ChatBodyPipeline<'anthropicMessages'>;
+  readonly geminiGenerateContent: () => ChatBodyPipeline<'geminiGenerateContent'>;
 }
 
-export interface AlphaSearchSubRequestEntryFacts {
+export type ChatCountTokensOp = 'anthropicMessagesCountTokens' | 'geminiGenerateContentCountTokens';
+
+export interface ChatCountTokensBodyEntry<Op extends ChatCountTokensOp> {
   readonly 'http.headers': HttpHeaders;
-  readonly 'serve.startedAt': number;
-  readonly payload: UpstreamPayload<'alphaSearch'>;
+  readonly auth: GatewayAuth;
+  readonly requestedModel: string;
+  readonly candidate: ModelCandidate;
+  readonly payload: UpstreamPayload<Op>;
+  readonly targetApi?: ChatTargetApi;
 }
 
-export interface AlphaSearchSubRequestExitFacts {
+export interface ChatCountTokensBodyExit<Op extends ChatCountTokensOp> {
   readonly http: HttpResponseFact | null;
-  readonly outcome: UpstreamOutcome<'alphaSearch'>;
-  readonly candidate?: SelectedCandidate;
-  readonly usage?: Deferred<UsageObservation>;
+  readonly outcome: UpstreamOutcome<Op>;
+  readonly selectedCandidate?: SelectedCandidate;
 }
 
-export type AlphaSearchSubRequestEntry = Entry<
-  AlphaSearchSubRequestEntryFacts,
-  AlphaSearchSubRequestExitFacts,
-  GatewayServices
+export type ChatCountTokensBodyPipeline<Op extends ChatCountTokensOp> = Pipeline<
+  ChatCountTokensBodyEntry<Op>,
+  ChatCountTokensBodyExit<Op>,
+  GatewayServices,
+  keyof ChatCountTokensBodyEntry<Op>,
+  keyof ChatCountTokensBodyExit<Op>
 >;
 
-export interface LocalWebSearchOptions {
-  filters: WebSearchFilters;
-  includeSearchActionSources: boolean;
-  responseLength?: SearchResponseLength;
+export interface ChatCountTokensBodyTargets {
+  readonly anthropicMessagesCountTokens: () => ChatCountTokensBodyPipeline<'anthropicMessagesCountTokens'>;
+  readonly geminiGenerateContentCountTokens: () => ChatCountTokensBodyPipeline<'geminiGenerateContentCountTokens'>;
 }
-
-export type LocalWebSearchRequest =
-  | { kind: 'provider'; query: Omit<WebSearchBackendRequest, 'signal'> }
-  | (LocalWebSearchOptions & {
-    kind: 'operations';
-    operations:
-      | { kind: 'single'; operation: WebSearchOperation }
-      | { kind: 'multi-search'; searches: Extract<WebSearchOperation, { kind: 'search' }>[] };
-  });
-
-export interface LocalWebSearchAborted {
-  kind: 'abort';
-  cause: unknown;
-}
-
-export type LocalWebSearchResult =
-  | LocalWebSearchAborted
-  | { kind: 'provider'; result: WebSearchBackendResult }
-  | { kind: 'operations'; result: WebSearchCallIR };
-
-export interface LocalWebSearchSubRequestEntryFacts {
-  readonly 'http.headers': HttpHeaders;
-  readonly 'serve.startedAt': number;
-  readonly webSearch: LocalWebSearchRequest;
-}
-
-export interface LocalWebSearchSubRequestExitFacts {
-  readonly http: HttpResponseFact | null;
-  readonly webSearch: LocalWebSearchResult;
-}
-
-export type LocalWebSearchSubRequestEntry = Entry<
-  LocalWebSearchSubRequestEntryFacts,
-  LocalWebSearchSubRequestExitFacts,
-  GatewayServices
->;
-
-export interface ChatSearchSubRequestEntries {
-  readonly alphaSearch: AlphaSearchSubRequestEntry;
-  readonly localWebSearch: LocalWebSearchSubRequestEntry;
-}
-
-export const chatHttpEntrySlots = () => ({
-  'http.url': required<string>(),
-  'http.method': required<string>(),
-  'http.headers': required<HttpHeaders>(),
-  'http.body': required<Uint8Array | null>(),
-  'serve.startedAt': required<number>(),
-}) as const;
-
-export const chatHttpExitSlots = () => ({
-  http: required<HttpResponseFact | null>(),
-  usage: optional<Deferred<UsageObservation>>(),
-  candidate: optional<SelectedCandidate>(),
-}) as const;
-
-export const chatBodyEntrySlots = <Op extends ChatTargetApi>() => ({
-  'http.headers': required<HttpHeaders>(),
-  upstream: required<UpstreamSnapshot>(),
-  model: required<UpstreamModelSnapshot>(),
-  aliasRules: optional<AliasRules>(),
-  target: required<ChatTargetApi>(),
-  payload: required<UpstreamPayload<Op>>(),
-}) as const;
-
-export const chatBodyExitSlots = <Op extends ChatTargetApi>() => ({
-  http: required<HttpResponseFact | null>(),
-  outcome: required<UpstreamOutcome<Op>>(),
-  usage: optional<Deferred<UsageObservation>>(),
-}) as const;
-
-export const chatEgressEntrySlots = <Op extends ChatTargetApi>() => ({
-  'http.headers': required<HttpHeaders>(),
-  upstream: required<UpstreamSnapshot>(),
-  model: required<UpstreamModelSnapshot>(),
-  aliasRules: optional<AliasRules>(),
-  payload: required<UpstreamPayload<Op>>(),
-}) as const;
-
-export const chatEgressExitSlots = <Op extends ChatTargetApi>() => ({
-  http: required<HttpResponseFact | null>(),
-  outcome: required<UpstreamOutcome<Op>>(),
-  usage: required<Deferred<UsageObservation>>(),
-}) as const;
-
-export type { ChatDelivery };

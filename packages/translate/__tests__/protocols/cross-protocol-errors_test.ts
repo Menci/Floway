@@ -9,7 +9,6 @@ import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { createRoundTripReaderCapture } from '../round-trip/test-helpers.ts';
 import { collect, iterate } from '../shared/iterables.ts';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
-import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   routeAnthropicMessagesViaGeminiGenerateContent,
   routeAnthropicMessagesViaOpenAIChatCompletions,
@@ -86,11 +85,10 @@ const verifyPhases = async <Payload, Source, Target>(
   expect(http?.headers.has('content-length')).toBe(false);
   expect(http?.headers.has('content-encoding')).toBe(false);
   expect(headers.get('content-type')).toBe('text/plain');
-  const frames = await collect(trip.events(iterate([eventFrame(event)])));
-  expect(frames).toHaveLength(1);
-  const [frame] = frames;
-  if (frame.type !== 'event') throw new Error('Expected the translated error event');
-  const source = frame.event as Record<string, unknown>;
+  const events = await collect(trip.events(iterate([event])));
+  expect(events).toHaveLength(1);
+  const [sourceEvent] = events;
+  const source = sourceEvent as Record<string, unknown>;
   const { sequence_number: _sequenceNumber, ...body } = source;
   expect(body).toEqual(expected);
 };
@@ -121,8 +119,8 @@ test.each([
     ...('type' in error ? { provider_specific_fields: { type: error.type } } : {}),
   };
   expect(responsesTrip.error(502, new Headers(), encoded)?.body).toEqual(expected);
-  expect(await collect(chatTrip.events(iterate([eventFrame({ type: 'error', error } as const)])))).toEqual([eventFrame({ error })]);
-  expect(await collect(responsesTrip.events(iterate([eventFrame(chatEvent(error))])))).toEqual([eventFrame({ ...expected, sequence_number: 0 })]);
+  expect(await collect(chatTrip.events(iterate([{ type: 'error', error } as const])))).toEqual([{ error }]);
+  expect(await collect(responsesTrip.events(iterate([chatEvent(error)])))).toEqual([{ ...expected, sequence_number: 0 }]);
 });
 
 test('Anthropic error envelopes drop the transport discriminant and keep outer request_id in both phases', async () => {
@@ -138,28 +136,28 @@ test('Anthropic error envelopes drop the transport discriminant and keep outer r
     provider_specific_fields: { type: 'overloaded_error', request_id: 'req_anth_1' },
   };
   expect(trip.error(529, new Headers(), new TextEncoder().encode(JSON.stringify(envelope)))?.body).toEqual(expected);
-  const frames = await collect(trip.events(iterate([eventFrame(envelope)])));
-  expect(frames).toEqual([eventFrame({ ...expected, sequence_number: 0 })]);
+  const events = await collect(trip.events(iterate([envelope])));
+  expect(events).toEqual([{ ...expected, sequence_number: 0 }]);
 });
 
 test('Responses flat errors remove transport discriminants before restatement', async () => {
   const trip = await requireTrip(routeOpenAIChatCompletionsViaOpenAIResponses(chat, options()));
   const error = { type: 'error' as const, sequence_number: 17, message: 'failed', code: null, param: null };
-  const frames = await collect(trip.events(iterate([eventFrame(error)])));
+  const events = await collect(trip.events(iterate([error])));
   expect(trip.error(502, new Headers(), new TextEncoder().encode(JSON.stringify(error)))?.body).toEqual({
     error: { message: 'failed', code: null, param: null },
   });
-  expect(frames).toEqual([eventFrame({ error: { message: 'failed', code: null, param: null } })]);
+  expect(events).toEqual([{ error: { message: 'failed', code: null, param: null } }]);
 });
 
 test('native target errors retain canonical object identity', async () => {
-  const chatRecords = await collect(readOpenAIChatCompletionsEvents(iterate([eventFrame(chatEvent(failure))]), {
+  const chatRecords = await collect(readOpenAIChatCompletionsEvents(iterate([chatEvent(failure)]), {
     roundTrip: createRoundTripReaderCapture<'openaiChatCompletions'>().roundTrip,
   }));
-  const messagesRecords = await collect(readAnthropicMessagesEvents(iterate([eventFrame(nestedEvent(failure))]), {
+  const messagesRecords = await collect(readAnthropicMessagesEvents(iterate([nestedEvent(failure)]), {
     roundTrip: createRoundTripReaderCapture<'anthropicMessages'>().roundTrip,
   }));
-  const responsesRecords = await collect(readOpenAIResponsesEvents(iterate([eventFrame(nestedEvent(failure))]), {
+  const responsesRecords = await collect(readOpenAIResponsesEvents(iterate([nestedEvent(failure)]), {
     roundTrip: createRoundTripReaderCapture<'openaiResponses'>().roundTrip,
   }));
   for (const records of [chatRecords, messagesRecords, responsesRecords]) {
@@ -194,8 +192,8 @@ test('maps Google RPC status errors across HTTP and stream phases onto client pr
       },
     },
   });
-  const messagesStream = await collect(messagesTrip.events(iterate([eventFrame(googleError)])));
-  expect(messagesStream).toEqual([eventFrame(messagesHttp?.body)]);
+  const messagesStream = await collect(messagesTrip.events(iterate([googleError])));
+  expect(messagesStream).toEqual([messagesHttp?.body]);
 });
 
 test.each([
@@ -207,9 +205,9 @@ test.each([
   const error = { message: 'too long', code: 'context_length_exceeded' };
   const http = trip.error(502, new Headers(), new TextEncoder().encode(JSON.stringify({ error })));
   expect(http?.status).toBe(400);
-  const frames: ProtocolFrame<unknown>[] = [];
-  for await (const frame of trip.events(iterate([eventFrame({ type: 'error', error } as const)]))) frames.push(frame);
-  expect(frames).toEqual([eventFrame(http?.body)]);
+  const events: unknown[] = [];
+  for await (const event of trip.events(iterate([{ type: 'error', error } as const]))) events.push(event);
+  expect(events).toEqual([http?.body]);
   expect(http?.body).toMatchObject(protocol === 'Messages'
     ? { error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG_MESSAGE } }
     : { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'too long' } });

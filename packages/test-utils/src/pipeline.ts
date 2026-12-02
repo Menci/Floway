@@ -1,96 +1,97 @@
-import { testFetcher } from './mock-fetch.ts';
-import { defineFacts, optional, required, type FactSpace } from '@floway-dev/pipeline';
-import type { Fetcher, UpstreamServices } from '@floway-dev/upstream';
+import { createHostScope, optional } from '@floway-dev/pipeline';
+import type { FactSpace, HostScope, ManagedStream, OptionalSlot, RootHostScope } from '@floway-dev/pipeline';
 
-export const RESPONSE_CANARY_KEY = '__floway_pipeline_response_canary__' as const;
+export const PIPELINE_CANARY_KEY = '__floway_test_canary__' as const;
 
-export interface ResponseCanaryFacts {
-  readonly [RESPONSE_CANARY_KEY]: symbol;
+export type WithCanaryFacts<Rs> = Rs & { readonly [PIPELINE_CANARY_KEY]: unknown };
+
+let canarySeq = 0;
+
+export const withCanarySpace = <Rq extends object, Rs extends object, S extends object>(
+  space: FactSpace<Rq, Rs, S>,
+): FactSpace<Rq, WithCanaryFacts<Rs>, S> =>
+  space.extend<Record<never, never>, { readonly [PIPELINE_CANARY_KEY]: unknown }>();
+
+export const withCanaryExit = <const M extends object>(
+  exit: M,
+): M & { readonly [PIPELINE_CANARY_KEY]: OptionalSlot<unknown> } => ({
+  ...exit,
+  [PIPELINE_CANARY_KEY]: optional<unknown>(),
+});
+
+export const withCanaryResponse = <T extends object>(
+  response: T,
+  canaryValue: unknown = `floway-canary-${++canarySeq}`,
+): T & { readonly [PIPELINE_CANARY_KEY]: unknown } => ({
+  ...response,
+  [PIPELINE_CANARY_KEY]: canaryValue,
+});
+
+export const stripCanary = <T extends object>(
+  facts: T,
+): Omit<T, typeof PIPELINE_CANARY_KEY> => {
+  const { [PIPELINE_CANARY_KEY]: _, ...rest } = facts as T & { readonly [PIPELINE_CANARY_KEY]?: unknown };
+  return rest as Omit<T, typeof PIPELINE_CANARY_KEY>;
+};
+
+export interface TestHostScope {
+  readonly host: RootHostScope;
+  readonly controller: AbortController;
+  readonly background: readonly Promise<unknown>[];
+  readonly errors: readonly unknown[];
+  readonly settle: () => Promise<void>;
+  readonly abort: (reason?: unknown) => void;
 }
 
-const emptySide = { needs: {}, provides: {}, consumes: [] } as const;
-const canarySpace = defineFacts<object, ResponseCanaryFacts>();
-
-export const injectResponseCanary = <T extends object>(
-  response: T,
-  token: symbol,
-): T & ResponseCanaryFacts => ({
-  ...response,
-  [RESPONSE_CANARY_KEY]: token,
-});
-
-export const assertResponseCanary = (
-  response: object,
-  token: symbol,
-): void => {
-  const value = Object.hasOwn(response, RESPONSE_CANARY_KEY)
-    ? (response as Readonly<Record<string, unknown>>)[RESPONSE_CANARY_KEY]
-    : undefined;
-  if (!Object.hasOwn(response, RESPONSE_CANARY_KEY) || !Object.is(value, token)) {
-    throw new Error(`Expected response to preserve canary key "${RESPONSE_CANARY_KEY}"`);
-  }
-};
-
-export const createResponseCanary = <Rq extends object, Rs extends object, S extends object = object>(
-  base: FactSpace<Rq, Rs, S>,
-  description = 'floway-response-canary',
-) => {
-  const token = Symbol(description);
-  const space = base.extend<object, ResponseCanaryFacts, S>();
-
-  const inject = canarySpace.defineStage({
-    name: 'canary.inject',
-    through: {
-      request: emptySide,
-      response: { needs: {}, provides: { [RESPONSE_CANARY_KEY]: required<symbol>() }, consumes: [] },
+export const createTestHostScope = (): TestHostScope => {
+  const controller = new AbortController();
+  const background: Promise<unknown>[] = [];
+  const errors: unknown[] = [];
+  const host = createHostScope({
+    signal: controller.signal,
+    waitUntil: work => {
+      background.push(work.catch(error => {
+        errors.push(error);
+      }));
     },
-    execute: async (facts, scope) => ({
-      ...(await scope.next(facts)),
-      [RESPONSE_CANARY_KEY]: token,
-    }),
   });
-
-  const strip = canarySpace.defineStage({
-    name: 'canary.strip',
-    through: {
-      request: emptySide,
-      response: {
-        needs: { [RESPONSE_CANARY_KEY]: optional<symbol>() },
-        provides: {},
-        consumes: [RESPONSE_CANARY_KEY],
-      },
-    },
-    execute: async (facts, scope) => {
-      const response = await scope.next(facts);
-      const { [RESPONSE_CANARY_KEY]: value, ...rest } = response;
-      if (Object.hasOwn(response, RESPONSE_CANARY_KEY) && !Object.is(value, token)) {
-        throw new Error(`Expected response to preserve canary key "${RESPONSE_CANARY_KEY}"`);
+  return {
+    host,
+    controller,
+    background,
+    errors,
+    settle: async () => {
+      for (;;) {
+        const snapshot = [...background];
+        await Promise.all(snapshot);
+        if (background.length === snapshot.length) break;
       }
-      return rest;
     },
-  });
-
-  const assert = canarySpace.defineStage({
-    name: 'canary.assert',
-    through: {
-      request: emptySide,
-      response: {
-        needs: { [RESPONSE_CANARY_KEY]: required<symbol>() },
-        provides: {},
-        consumes: [RESPONSE_CANARY_KEY],
-      },
+    abort: reason => {
+      controller.abort(reason);
     },
-    execute: async (facts, scope) => {
-      const response = await scope.next(facts);
-      assertResponseCanary(response, token);
-      const { [RESPONSE_CANARY_KEY]: _, ...rest } = response;
-      return rest;
-    },
-  });
-
-  return Object.freeze({ key: RESPONSE_CANARY_KEY, token, space, inject, strip, assert });
+  };
 };
 
-export const createTestUpstreamServices = (fetcher: Fetcher = testFetcher): UpstreamServices => ({
-  fetcher: () => Promise.resolve(fetcher),
-});
+export type CollectedStream<T, E> =
+  | { readonly ok: true; readonly items: readonly T[] }
+  | { readonly ok: false; readonly items: readonly T[]; readonly error: E };
+
+export const collectManagedStream = async <T, E>(
+  scope: Pick<HostScope, 'read'>,
+  stream: ManagedStream<T, E>,
+): Promise<CollectedStream<T, E>> => {
+  const items: T[] = [];
+  let terminalError: { readonly value: E } | undefined;
+  const cursor = scope.read(stream);
+  for await (const frame of cursor) {
+    if (!frame.ok) {
+      terminalError = { value: frame.error };
+    } else {
+      items.push(frame.value);
+    }
+  }
+  return terminalError === undefined
+    ? { ok: true, items }
+    : { ok: false, items, error: terminalError.value };
+};

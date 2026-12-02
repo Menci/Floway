@@ -1,69 +1,99 @@
 import type { DumpCapture } from './types.ts';
 import { encodeBodyForWire } from './wire.ts';
-import { isReplayableBody, toRequestInit, type Fetcher, type FetchResponse } from '@floway-dev/http';
+import { toRequestInit, type Fetcher, type FetchInit } from '@floway-dev/http';
+
+const textEncoder = new TextEncoder();
 
 const errorText = (error: unknown): string => error instanceof Error ? error.stack ?? error.message : String(error);
 
-const isNullBodyStatus = (status: number): boolean => status === 204 || status === 205 || status === 304;
+const readHeadersPairs = (headers: HeadersInit | undefined): Array<[string, string]> => {
+  if (headers === undefined) return [];
+  if (headers instanceof Headers) {
+    const out: Array<[string, string]> = [];
+    headers.forEach((value, name) => { out.push([name, value]); });
+    return out;
+  }
+  if (Array.isArray(headers)) {
+    return headers.map(([name, value]) => [name, value]);
+  }
+  return Object.entries(headers);
+};
+
+const contentTypeFromPairs = (headers: ReadonlyArray<readonly [string, string]>): string =>
+  headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? '';
+
+const toBodyBuffer = (bytes: Uint8Array | null): Uint8Array<ArrayBuffer> | null => {
+  if (bytes === null) return null;
+  return bytes.buffer instanceof ArrayBuffer
+    ? (bytes as Uint8Array<ArrayBuffer>)
+    : new Uint8Array(bytes);
+};
+
+const captureRequestPayload = async (
+  url: string,
+  init: FetchInit,
+): Promise<{
+  readonly method: string;
+  readonly headers: Array<[string, string]>;
+  readonly forwardHeaders: HeadersInit | undefined;
+  readonly bytes: Uint8Array;
+  readonly forwardBody: Uint8Array<ArrayBuffer> | null;
+}> => {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const body = init.body;
+
+  if (body == null) {
+    const headers = readHeadersPairs(init.headers);
+    return { method, headers, forwardHeaders: init.headers, bytes: new Uint8Array(0), forwardBody: null };
+  }
+  if (body instanceof Uint8Array) {
+    const headers = readHeadersPairs(init.headers);
+    return { method, headers, forwardHeaders: init.headers, bytes: body, forwardBody: toBodyBuffer(body) };
+  }
+  if (typeof body === 'string') {
+    const headers = readHeadersPairs(init.headers);
+    const bytes = textEncoder.encode(body);
+    return { method, headers, forwardHeaders: init.headers, bytes, forwardBody: toBodyBuffer(bytes) };
+  }
+  if (body instanceof ArrayBuffer) {
+    const headers = readHeadersPairs(init.headers);
+    const bytes = new Uint8Array(body);
+    return { method, headers, forwardHeaders: init.headers, bytes, forwardBody: bytes };
+  }
+  if (ArrayBuffer.isView(body)) {
+    const headers = readHeadersPairs(init.headers);
+    const bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+    return { method, headers, forwardHeaders: init.headers, bytes, forwardBody: toBodyBuffer(bytes) };
+  }
+
+  // ReadableStream, FormData, URLSearchParams, or caller-supplied Blob: materialize
+  // once through Request so synthesized Content-Type (e.g. multipart boundary) and
+  // exact wire bytes are captured and replayed to the inner fetcher.
+  const requestInit: RequestInit & { duplex: 'half' } = { ...toRequestInit(init), duplex: 'half' };
+  const request = new Request(url, requestInit);
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  return {
+    method: request.method,
+    headers: [...request.headers],
+    forwardHeaders: request.headers,
+    bytes,
+    forwardBody: bytes,
+  };
+};
 
 export class HttpCapture {
   readonly exchanges: DumpCapture['exchanges'] = [];
 
   wrapFetcher(fetcher: Fetcher, upstreamId: string): Fetcher {
     return async (url, init) => {
-      const rawBody = init.body;
-      let bytes: Uint8Array<ArrayBuffer>;
-      let requestMethod: string;
-      let requestHeaders: Headers;
-
-      if (rawBody === null || rawBody === undefined) {
-        const probe = new Request(url, {
-          ...(init.method !== undefined ? { method: init.method } : {}),
-          ...(init.headers !== undefined ? { headers: init.headers } : {}),
-        });
-        bytes = new Uint8Array();
-        requestMethod = probe.method;
-        requestHeaders = probe.headers;
-      } else if (rawBody instanceof Uint8Array) {
-        const probe = new Request(url, {
-          ...(init.method !== undefined ? { method: init.method } : {}),
-          ...(init.headers !== undefined ? { headers: init.headers } : {}),
-        });
-        bytes = new Uint8Array(rawBody);
-        requestMethod = probe.method;
-        requestHeaders = probe.headers;
-      } else {
-        const opened = isReplayableBody(rawBody) ? rawBody.open() : rawBody;
-        // Omit init.signal from the local capture Request so buffering the body
-        // does not fail with an abort before the underlying fetcher runs.
-        const { signal: _signal, ...initWithoutSignal } = init;
-        const requestInit: RequestInit & { duplex: 'half' } = {
-          ...toRequestInit(initWithoutSignal, opened),
-          duplex: 'half',
-        };
-        const request = new Request(url, requestInit);
-        requestMethod = request.method;
-        requestHeaders = request.headers;
-        bytes = new Uint8Array(await request.arrayBuffer());
-      }
-
-      // The Request validates the lines and supplies a missing Content-Type, but
-      // its Headers list combines fields that a socket can send separately.
-      const headers: Array<[string, string]> = Array.isArray(init.headers)
-        ? init.headers.map(([name, value]) => [name, value])
-        : [...requestHeaders];
-      const contentType = requestHeaders.get('content-type');
-      if (contentType !== null && !headers.some(([name]) => name.toLowerCase() === 'content-type')) {
-        headers.push(['content-type', contentType]);
-      }
-
+      const captured = await captureRequestPayload(url, init);
       const exchange: DumpCapture['exchanges'][number] = {
         upstreamId,
         request: {
           url,
-          method: requestMethod,
-          headers,
-          body: encodeBodyForWire(bytes, contentType ?? ''),
+          method: captured.method,
+          headers: captured.headers,
+          body: encodeBodyForWire(captured.bytes, contentTypeFromPairs(captured.headers)),
         },
         response: null,
         error: null,
@@ -72,8 +102,8 @@ export class HttpCapture {
       try {
         const response = await fetcher(url, {
           ...init,
-          headers,
-          body: rawBody == null ? null : bytes,
+          ...(captured.forwardHeaders === undefined ? {} : { headers: captured.forwardHeaders }),
+          body: captured.forwardBody,
         });
         const capture = new RawResponseCapture(response);
         Object.defineProperty(exchange, 'response', { enumerable: true, get: () => capture.snapshot() });
@@ -92,7 +122,7 @@ class RawResponseCapture {
   private cancelled = false;
   private error: string | null = null;
 
-  constructor(private readonly response: FetchResponse) {}
+  constructor(private readonly response: Response) {}
 
   snapshot(): NonNullable<DumpCapture['exchanges'][number]['response']> {
     const bytes = new Uint8Array(this.chunks.reduce((size, chunk) => size + chunk.byteLength, 0));
@@ -103,28 +133,22 @@ class RawResponseCapture {
     }
     return {
       status: this.response.status,
-      headers: Array.from(this.response.headerLines ?? this.response.headers, ([name, value]) => [name, value]),
+      headers: [...this.response.headers],
       body: encodeBodyForWire(bytes, this.response.headers.get('content-type') ?? ''),
       complete: this.complete,
       error: this.error,
     };
   }
 
-  wrap(): FetchResponse {
-    if (this.response.body === null || isNullBodyStatus(this.response.status)) {
+  wrap(): Response {
+    if (this.response.body === null) {
       this.complete = true;
-      if (this.response.body !== null) {
-        void this.response.body.cancel().catch(() => undefined);
-      }
       return this.response;
     }
     const reader = this.response.body.getReader();
     let released = false;
-    const finish = (): void => {
-      if (!released) {
-        released = true;
-        reader.releaseLock();
-      }
+    const finish = () => {
+      if (!released) { released = true; reader.releaseLock(); }
     };
     const stream = new ReadableStream<Uint8Array>({
       pull: async controller => {
@@ -136,7 +160,7 @@ class RawResponseCapture {
             finish();
             controller.close();
           } else {
-            if (value.byteLength > 0) this.chunks.push(value.slice());
+            this.chunks.push(value.slice());
             controller.enqueue(value);
           }
         } catch (error) {
@@ -148,18 +172,10 @@ class RawResponseCapture {
       },
       cancel: async reason => {
         this.cancelled = true;
-        if (reason !== undefined && this.error === null) this.error = errorText(reason);
-        try {
-          await reader.cancel(reason);
-        } finally {
-          finish();
-        }
+        if (reason !== undefined) this.error = errorText(reason);
+        try { await reader.cancel(reason); } finally { finish(); }
       },
     }, { highWaterMark: 0 });
-    const { status, statusText, headers, headerLines, classifyBodyFailure } = this.response;
-    return Object.assign(new Response(stream, { status, statusText, headers }), {
-      ...(headerLines !== undefined && { headerLines }),
-      ...(classifyBodyFailure !== undefined && { classifyBodyFailure: classifyBodyFailure.bind(this.response) }),
-    });
+    return new Response(stream, { status: this.response.status, statusText: this.response.statusText, headers: this.response.headers });
   }
 }

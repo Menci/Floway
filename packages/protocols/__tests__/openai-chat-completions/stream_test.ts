@@ -1,124 +1,213 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
-import { decodeOpenAIChatCompletionsStream, parseOpenAIChatCompletionsStream } from '../../src/openai-chat-completions/stream.ts';
-import { sseByteStream, sseFrame, sseFrameBody } from '../common/test-utils.ts';
-import type { Result } from '@floway-dev/pipeline';
-import { assertRejects } from '@floway-dev/test-utils';
+import { decodeOpenAIChatCompletionsStream } from '../../src/openai-chat-completions/stream.ts';
+import {
+  collect,
+  encodeSseFrames,
+  errorAfterByteStream,
+  hangingAfterByteStream,
+  resultByteStream,
+  sseByteStream,
+  sseFrame,
+} from '../common/test-utils.ts';
 
-const collect = async <T>(events: AsyncIterable<T>): Promise<T[]> => {
-  const collected: T[] = [];
-  for await (const event of events) collected.push(event);
-  return collected;
-};
-
-test('parseOpenAIChatCompletionsStream rejects upstream OpenAI Chat Completions SSE error payloads', async () => {
-  await assertRejects(
-    async () => {
-      await collect(parseOpenAIChatCompletionsStream(sseFrameBody(
-        sseFrame(
-          JSON.stringify({
-            error: {
-              type: 'server_error',
-              message: 'upstream chat failed',
-            },
-          }),
-        ),
-      )));
-    },
-    Error,
-    'upstream chat failed',
-  );
+const chatChunk = (overrides: Record<string, unknown> = {}) => ({
+  id: 'chatcmpl_1',
+  object: 'chat.completion.chunk',
+  created: 1,
+  model: 'gpt-test',
+  choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: null }],
+  ...overrides,
 });
 
-test('OpenAI Chat Completions completes at native EOF without a [DONE] sentinel', async () => {
-  const event = { id: 'chatcmpl_test', choices: [{ index: 0, delta: { content: 'hello' } }] };
-  let reachedEof = false;
-  const body = async function* () {
-    yield { ok: true, value: new TextEncoder().encode(`data: ${JSON.stringify(event)}`) } as const;
-    reachedEof = true;
+test('decodeOpenAIChatCompletionsStream completes immediately on [DONE] without pulling transport EOF or post-completion transport errors', async () => {
+  const chunk = chatChunk();
+  const payload = encodeSseFrames(sseFrame(JSON.stringify(chunk)), sseFrame('[DONE]'));
+
+  const hanging = hangingAfterByteStream(payload);
+  expect(await collect(decodeOpenAIChatCompletionsStream(hanging.stream))).toEqual([
+    { ok: true, value: chunk },
+  ]);
+  expect(hanging.pulls()).toBe(1);
+  expect(hanging.returned()).toBe(false);
+
+  const rst = errorAfterByteStream(payload, { kind: 'transport' as const, cause: new Error('ECONNRESET') });
+  expect(await collect(decodeOpenAIChatCompletionsStream(rst.stream))).toEqual([
+    { ok: true, value: chunk },
+  ]);
+  expect(rst.pulls()).toBe(1);
+  expect(rst.returned()).toBe(false);
+});
+
+test('decodeOpenAIChatCompletionsStream completes cleanly on normal EOF when all expected choices finished and normalizes omitted or null choice.delta', async () => {
+  const omittedAndNullDeltaChunk = {
+    id: 'chatcmpl_azure',
+    object: 'chat.completion.chunk',
+    created: 1,
+    model: 'gpt-test',
+    choices: [
+      { index: 0, finish_reason: 'stop' },
+      { index: 1, delta: null, finish_reason: 'stop' },
+    ],
   };
-  const decoded = await collect(decodeOpenAIChatCompletionsStream(body()));
-  expect(decoded).toEqual([{ ok: true, value: event }]);
-  expect(reachedEof).toBe(true);
-});
-
-test.each([
-  { field: 'choices', event: { choices: 42 } },
-  { field: 'choices[0]', event: { choices: [null] } },
-  { field: 'choices[0].delta', event: { choices: [{ index: 0, delta: null }] } },
-])('OpenAI Chat Completions rejects malformed $field before yielding a typed chunk', async ({ field, event }) => {
-  const body = sseByteStream(sseFrame(JSON.stringify(event), 'chat.completion.chunk'));
-  expect(await collect(decodeOpenAIChatCompletionsStream(body))).toMatchObject([
+  const items = await collect(decodeOpenAIChatCompletionsStream(
+    sseByteStream(sseFrame(JSON.stringify(omittedAndNullDeltaChunk))),
+    { expectedChoices: 2 },
+  ));
+  expect(items).toEqual([
     {
-      ok: false,
-      error: {
-        kind: 'protocol',
-        event,
-        eventName: 'chat.completion.chunk',
-        cause: { message: expect.stringContaining(field) },
+      ok: true,
+      value: {
+        ...omittedAndNullDeltaChunk,
+        choices: [
+          { index: 0, finish_reason: 'stop', delta: {} },
+          { index: 1, finish_reason: 'stop', delta: {} },
+        ],
       },
     },
   ]);
 });
 
-test('OpenAI Chat Completions preserves usage, annotation fields, and open wire strings', async () => {
-  const usage = { prompt_tokens: 4, completion_tokens: 20, total_tokens: 24 };
-  const empty = { choices: [], usage };
-  const placeholder = { choices: [{ index: 0 }], usage };
-  const filtered = { choices: [{ index: 0, content_filter_offsets: { check_offset: 2 } }] };
-  const delta = { choices: [{ index: 0, delta: { tool_calls: null, unknown_field: 'vendor extension' }, finish_reason: 'vendor_finish' }] };
-  const body = sseByteStream(...[empty, placeholder, filtered, delta].map(event => sseFrame(JSON.stringify(event))));
-  expect(await collect(decodeOpenAIChatCompletionsStream(body))).toEqual([
-    { ok: true, value: empty },
-    { ok: true, value: { ...placeholder, choices: [{ index: 0, delta: {} }] } },
-    { ok: true, value: { ...filtered, choices: [{ ...filtered.choices[0], delta: {} }] } },
-    { ok: true, value: delta },
+test('decodeOpenAIChatCompletionsStream enforces expectedChoices on EOF without [DONE] while accepting [DONE] unconditionally and omitted or null choices', async () => {
+  // [DONE] with finish_reason: null succeeds even with n: 2 producing only 1 choice.
+  const doneWithNullFinish = await collect(decodeOpenAIChatCompletionsStream(
+    sseByteStream(
+      sseFrame(JSON.stringify(chatChunk())),
+      sseFrame('[DONE]'),
+    ),
+    { expectedChoices: 2 },
+  ));
+  expect(doneWithNullFinish).toEqual([{ ok: true, value: chatChunk() }]);
+
+  // EOF without [DONE] with n: 2 when only choice 0 finished yields ProtocolDecodeError.
+  const incompleteMultiChoice = await collect(decodeOpenAIChatCompletionsStream(
+    sseByteStream(
+      sseFrame(JSON.stringify(chatChunk({ choices: [{ index: 0, delta: { content: 'a' }, finish_reason: 'stop' }] }))),
+    ),
+    { expectedChoices: 2 },
+  ));
+  expect(incompleteMultiChoice).toHaveLength(2);
+  expect(incompleteMultiChoice[0]?.ok).toBe(true);
+  const incompleteErr = incompleteMultiChoice[1]!;
+  expect(incompleteErr.ok).toBe(false);
+  if (!incompleteErr.ok) {
+    expect(incompleteErr.error.kind).toBe('protocol');
+    expect((incompleteErr.error.cause as Error).message).toBe(
+      'OpenAI Chat Completions stream ended before all choices finished.',
+    );
+  }
+
+  // EOF without [DONE] when all expectedChoices finished succeeds.
+  const allFinished = await collect(decodeOpenAIChatCompletionsStream(
+    sseByteStream(
+      sseFrame(JSON.stringify(chatChunk({ choices: [{ index: 0, delta: { content: 'a' }, finish_reason: 'stop' }] }))),
+      sseFrame(JSON.stringify(chatChunk({ choices: [{ index: 1, delta: { content: 'b' }, finish_reason: 'length' }] }))),
+    ),
+    { expectedChoices: 2 },
+  ));
+  expect(allFinished).toHaveLength(2);
+  expect(allFinished.every(item => item.ok)).toBe(true);
+
+  // Trailing usage-only chunks with omitted choices or choices: null normalize choices to [].
+  const usageOmittedChoices = {
+    id: 'chatcmpl_usage_1',
+    object: 'chat.completion.chunk',
+    created: 1,
+    model: 'gpt-test',
+    usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+  };
+  const usageNullChoices = {
+    id: 'chatcmpl_usage_2',
+    object: 'chat.completion.chunk',
+    created: 1,
+    model: 'gpt-test',
+    choices: null,
+    usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+  };
+  const trailingUsage = await collect(decodeOpenAIChatCompletionsStream(sseByteStream(
+    sseFrame(JSON.stringify(chatChunk({ choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: 'stop' }] }))),
+    sseFrame(JSON.stringify(usageOmittedChoices)),
+    sseFrame(JSON.stringify(usageNullChoices)),
+  )));
+  expect(trailingUsage).toEqual([
+    { ok: true, value: chatChunk({ choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: 'stop' }] }) },
+    { ok: true, value: { ...usageOmittedChoices, choices: [] } },
+    { ok: true, value: { ...usageNullChoices, choices: [] } },
   ]);
 });
 
-test.each(['transport', 'abort'] as const)('OpenAI Chat Completions preserves a %s failure after [DONE]', async kind => {
-  const failure = { kind, cause: new Error('source closed early') };
-  const body = async function* (): AsyncGenerator<Result<Uint8Array, typeof failure>> {
-    yield* sseByteStream(sseFrame('[DONE]'));
-    yield { ok: false, error: failure };
+test('decodeOpenAIChatCompletionsStream yields wire error events as terminal Err preserving payload', async () => {
+  const wireError = {
+    error: {
+      type: 'server_error',
+      code: 'backend_down',
+      message: 'upstream chat failed',
+    },
   };
-  const decoded = await collect(decodeOpenAIChatCompletionsStream(body()));
-  expect(decoded).toEqual([{ ok: false, error: failure }]);
-  expect(decoded[0]?.ok === false && decoded[0].error).toBe(failure);
+  const items = await collect(decodeOpenAIChatCompletionsStream(sseByteStream(
+    sseFrame(JSON.stringify(wireError), 'error'),
+    sseFrame(JSON.stringify(chatChunk())),
+  )));
+
+  expect(items).toHaveLength(1);
+  const first = items[0]!;
+  expect(first.ok).toBe(false);
+  if (!first.ok) {
+    expect(first.error.kind).toBe('protocol');
+    expect(first.error.event).toEqual(wireError);
+    expect(first.error.eventName).toBe('error');
+    expect((first.error.cause as Error).message).toContain('upstream chat failed');
+  }
 });
 
-test('OpenAI Chat Completions leaves bytes with their owner after malformed SSE', async () => {
-  let pulls = 0;
-  let closed = false;
-  const reader = {
-    [Symbol.asyncIterator]() { return this; },
-    next: async () => {
-      pulls++;
-      return {
-        done: false as const,
-        value: { ok: true as const, value: new TextEncoder().encode('event: chunk\ndata: {\n\n') },
-      };
-    },
-    return: async () => {
-      closed = true;
-      return { done: true as const, value: undefined };
-    },
-  };
-  const decoded = decodeOpenAIChatCompletionsStream(reader);
-  expect(await decoded.next()).toMatchObject({
-    done: false,
-    value: { ok: false, error: { kind: 'protocol', eventName: 'chunk', cause: { cause: expect.any(SyntaxError) } } },
+test('decodeOpenAIChatCompletionsStream rejects invalid choices shape and non-SyntaxError JSON.parse throws as protocol Err', async () => {
+  const invalidChoices = await collect(decodeOpenAIChatCompletionsStream(sseByteStream(
+    sseFrame(JSON.stringify({ id: '1', choices: 'not-array' })),
+  )));
+  expect(invalidChoices).toHaveLength(1);
+  expect(invalidChoices[0]?.ok).toBe(false);
+
+  const invalidDelta = await collect(decodeOpenAIChatCompletionsStream(sseByteStream(
+    sseFrame(JSON.stringify({ id: '1', choices: [{ index: 0, delta: 'bad' }] })),
+  )));
+  expect(invalidDelta).toHaveLength(1);
+  expect(invalidDelta[0]?.ok).toBe(false);
+
+  const parseSpy = vi.spyOn(JSON, 'parse').mockImplementationOnce(() => {
+    throw new RangeError('json stack overflow');
   });
-  expect(await decoded.next()).toEqual({ done: true, value: undefined });
-  expect(pulls).toBe(1);
-  expect(closed).toBe(false);
+  try {
+    const items = await collect(decodeOpenAIChatCompletionsStream(sseByteStream(
+      sseFrame('{"choices":[]}'),
+    )));
+    expect(items).toHaveLength(1);
+    const first = items[0]!;
+    expect(first.ok).toBe(false);
+    if (!first.ok) {
+      expect(first.error.kind).toBe('protocol');
+      expect((first.error.cause as Error).cause).toBeInstanceOf(RangeError);
+    }
+  } finally {
+    parseSpy.mockRestore();
+  }
 });
 
-test('OpenAI Chat Completions propagates an unexpected source rejection unchanged', async () => {
-  const failure = new Error('unexpected reader failure');
-  const body = async function* () {
-    yield* sseByteStream(sseFrame('[DONE]'));
-    throw failure;
+test('decodeOpenAIChatCompletionsStream propagates transport Err before completion and rethrows unexpected iterator throws', async () => {
+  const transportError = { kind: 'transport' as const, cause: new Error('reset') };
+  const items = await collect(decodeOpenAIChatCompletionsStream(resultByteStream([
+    { ok: true, value: encodeSseFrames(sseFrame(JSON.stringify(chatChunk()))) },
+    { ok: false, error: transportError },
+  ])));
+  expect(items).toEqual([
+    { ok: true, value: chatChunk() },
+    { ok: false, error: transportError },
+  ]);
+
+  const panic = new Error('unexpected stream panic');
+  const panickingStream = {
+    [Symbol.asyncIterator]: () => ({
+      next: () => Promise.reject(panic),
+    }),
   };
-  await expect(collect(decodeOpenAIChatCompletionsStream(body()))).rejects.toBe(failure);
+  await expect(collect(decodeOpenAIChatCompletionsStream(panickingStream))).rejects.toBe(panic);
 });

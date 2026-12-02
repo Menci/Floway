@@ -3,32 +3,31 @@ import { describe, expect, it } from 'vitest';
 import { writeAnthropicMessagesEvents, writeGeminiGenerateContentEvents, readAnthropicMessagesEvents, readOpenAIChatCompletionsEvents, readOpenAIResponsesEvents, writeOpenAIChatCompletionsEvents, writeOpenAIResponsesEvents } from './helpers.ts';
 import { createIRBuilder } from '../../src/ir/output/builder.ts';
 import { collectIR, completeIR } from '../ir/output/helpers.ts';
-import { collect, events, iterate } from '../shared/iterables.ts';
+import { collect, iterate } from '../shared/iterables.ts';
 import { reassembleAnthropicMessagesEvents, type AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { doneFrame, eventFrame } from '@floway-dev/protocols/common';
 import { reassembleGeminiGenerateContentEvents } from '@floway-dev/protocols/gemini-generate-content';
 import { reassembleOpenAIChatCompletionsEvents, type OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { openaiResponsesResultToEvents, reassembleOpenAIResponsesEvents, type OpenAIResponsesResultEx } from '@floway-dev/protocols/openai-responses';
 
 const options = { id: 'target', created: 1 };
-const chatFrame = (choices: any[], usage?: any) => eventFrame({ id: 'source', object: 'chat.completion.chunk', model: 'model', created: 1, choices, ...(usage === undefined ? {} : { usage }) } as OpenAIChatCompletionsStreamEvent);
+const chatEvent = (choices: any[], usage?: any): OpenAIChatCompletionsStreamEvent => ({ id: 'source', object: 'chat.completion.chunk', model: 'model', created: 1, choices, ...(usage === undefined ? {} : { usage }) } as OpenAIChatCompletionsStreamEvent);
 const chat = () => readOpenAIChatCompletionsEvents(iterate([
-  chatFrame([{ index: 0, delta: { reasoning_text: 'think' } }]),
-  chatFrame([{ index: 0, delta: { content: 'A😀' } }]),
-  chatFrame([{ index: 0, delta: { content: '中B', annotations: [{ type: 'url_citation', url_citation: { start_index: 1, end_index: 3, url: 'https://example.com', title: 'Source' } }] } }]),
-  chatFrame([{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name: 'tool', arguments: '{"a":' } }] } }]),
-  chatFrame([{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '1}' } }] }, finish_reason: 'tool_calls' }]),
-  chatFrame([], { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18, prompt_tokens_details: { cached_tokens: 3 }, completion_tokens_details: { reasoning_tokens: 2 } }), doneFrame(),
+  chatEvent([{ index: 0, delta: { reasoning_text: 'think' } }]),
+  chatEvent([{ index: 0, delta: { content: 'A😀' } }]),
+  chatEvent([{ index: 0, delta: { content: '中B', annotations: [{ type: 'url_citation', url_citation: { start_index: 1, end_index: 3, url: 'https://example.com', title: 'Source' } }] } }]),
+  chatEvent([{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name: 'tool', arguments: '{"a":' } }] } }]),
+  chatEvent([{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '1}' } }] }, finish_reason: 'tool_calls' }]),
+  chatEvent([], { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18, prompt_tokens_details: { cached_tokens: 3 }, completion_tokens_details: { reasoning_tokens: 2 } }),
 ]));
-const responseFrames = () => iterate([...openaiResponsesResultToEvents({
+const responseEvents = () => iterate(openaiResponsesResultToEvents({
   id: 'source', object: 'response', model: 'model', status: 'completed', error: null, incomplete_details: null,
   output: [
     { type: 'reasoning', id: 'r', summary: [{ type: 'summary_text', text: 'th' }, { type: 'summary_text', text: 'ink' }], content: [{ type: 'reasoning_text', text: 'detail' }], encrypted_content: 'sealed' },
     { type: 'message', id: 'm', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: 'A😀', annotations: [] }, { type: 'output_text', text: '中B', annotations: [] }] },
     { type: 'function_call', id: 'f', call_id: 'call', name: 'tool', arguments: '{"a":1}', status: 'completed' },
   ], usage: { input_tokens: 11, output_tokens: 7, total_tokens: 18, input_tokens_details: { cached_tokens: 3 }, output_tokens_details: { reasoning_tokens: 2 } },
-} as OpenAIResponsesResultEx), doneFrame()]);
-const responses = () => readOpenAIResponsesEvents(responseFrames());
+} as OpenAIResponsesResultEx).map(frame => frame.event));
+const responses = () => readOpenAIResponsesEvents(responseEvents());
 const messages = () => readAnthropicMessagesEvents(iterate([
   { type: 'message_start', message: { id: 'source', type: 'message', role: 'assistant', model: 'model', content: [], usage: { input_tokens: 6, output_tokens: 0, cache_read_input_tokens: 3, cache_creation_input_tokens: 2 } } },
   { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
@@ -45,24 +44,24 @@ const messages = () => readAnthropicMessagesEvents(iterate([
   { type: 'content_block_stop', index: 2 },
   { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 7 } },
   { type: 'message_stop' },
-].map(value => eventFrame(value as AnthropicMessagesStreamEventEx))));
+] as AnthropicMessagesStreamEventEx[]));
 
-const translateChatFrames = async (nativeFrames: readonly any[]) => {
-  const irFrames = await collect(readOpenAIChatCompletionsEvents(iterate(nativeFrames as any[])));
-  const chatFrames = await collect(writeOpenAIChatCompletionsEvents(iterate(irFrames)));
-  const responsesFrames = await collect(writeOpenAIResponsesEvents(iterate(irFrames)));
-  const messagesFrames = await collect(writeAnthropicMessagesEvents(iterate(irFrames)));
-  const generateContentFrames = await collect(writeGeminiGenerateContentEvents(iterate(irFrames)));
+const translateChatEvents = async (nativeEvents: readonly any[]) => {
+  const irRecords = await collect(readOpenAIChatCompletionsEvents(iterate(nativeEvents as any[])));
+  const chatEvents = await collect(writeOpenAIChatCompletionsEvents(iterate(irRecords)));
+  const responsesEvents = await collect(writeOpenAIResponsesEvents(iterate(irRecords)));
+  const messagesEvents = await collect(writeAnthropicMessagesEvents(iterate(irRecords)));
+  const generateContentEvents = await collect(writeGeminiGenerateContentEvents(iterate(irRecords)));
   return {
-    irFrames,
-    chatFrames,
-    chat: await reassembleOpenAIChatCompletionsEvents(events(iterate(chatFrames))),
-    responsesFrames,
-    responses: await reassembleOpenAIResponsesEvents(events(iterate(responsesFrames))),
-    messagesFrames,
-    messages: await reassembleAnthropicMessagesEvents(events(iterate(messagesFrames))),
-    generateContentFrames,
-    generateContent: await reassembleGeminiGenerateContentEvents(events(iterate(generateContentFrames))),
+    irRecords,
+    chatEvents,
+    chat: await reassembleOpenAIChatCompletionsEvents(iterate(chatEvents)),
+    responsesEvents,
+    responses: await reassembleOpenAIResponsesEvents(iterate(responsesEvents)),
+    messagesEvents,
+    messages: await reassembleAnthropicMessagesEvents(iterate(messagesEvents)),
+    generateContentEvents,
+    generateContent: await reassembleGeminiGenerateContentEvents(iterate(generateContentEvents)),
   };
 };
 
@@ -82,33 +81,32 @@ describe('output IR streaming', () => {
   });
 
   it('Responses output keeps split source text parts and completes item lifecycles', async () => {
-    const frames = await collect(writeOpenAIResponsesEvents(responses(), options));
-    const result = await reassembleOpenAIResponsesEvents(events(iterate(frames)));
+    const emitted = await collect(writeOpenAIResponsesEvents(responses(), options));
+    const result = await reassembleOpenAIResponsesEvents(iterate(emitted));
     const message = result.output.find(item => item.type === 'message');
     expect(message?.type === 'message' && message.content).toEqual([
       { type: 'output_text', text: 'A😀', annotations: [], logprobs: [] },
       { type: 'output_text', text: '中B', annotations: [], logprobs: [] },
     ]);
     expect(result.output.find(item => item.type === 'function_call')).toMatchObject({ name: 'tool', arguments: '{"a":1}' });
-    const sequence = frames.flatMap(frame => frame.type === 'event' ? [frame.event.sequence_number!] : []);
+    const sequence = emitted.map(event => event.sequence_number!);
     expect(sequence).toEqual(sequence.map((_, index) => index));
-    expect(frames.at(-1)?.type).toBe('event');
+    expect(emitted.at(-1)?.type).toBe('response.completed');
   });
 
-  it('translates raw Azure annotation frames into every target without carrying filter metadata', async () => {
-    const translated = await translateChatFrames([
-      eventFrame({ id: '', object: '', created: 0, model: '', prompt_filter_results: [{ prompt_index: 0 }], choices: [], usage: null } as any),
-      eventFrame({ id: 'chatcmpl-azure', object: 'chat.completion.chunk', created: 10, model: 'azure-model', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] } as any),
-      eventFrame({ id: 'chatcmpl-azure', object: 'chat.completion.chunk', created: 10, model: 'azure-model', choices: [{ index: 0, delta: { content: 'A' }, finish_reason: null }] } as any),
-      eventFrame({ id: '', object: '', created: 0, model: '', choices: [{ index: 0, finish_reason: null, content_filter_results: { hate: { filtered: false } }, content_filter_offsets: { check_offset: 1, start_offset: 1, end_offset: 1 } }], usage: null } as any),
-      eventFrame({ id: '', object: '', created: 0, model: '', choices: [{ index: 0, delta: {}, finish_reason: null, content_filter_results: { hate: { filtered: false } } }], usage: null } as any),
-      eventFrame({ id: 'chatcmpl-azure', object: 'chat.completion.chunk', created: 10, model: 'azure-model', choices: [{ index: 0, delta: { content: 'B' }, finish_reason: null }] } as any),
-      eventFrame({ id: 'chatcmpl-azure', object: 'chat.completion.chunk', created: 10, model: 'azure-model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] } as any),
-      eventFrame({ id: '', object: '', created: 0, model: '', choices: [{ index: 0, delta: null, finish_reason: null, content_filter_results: { hate: { filtered: false } } }], usage: null } as any),
-      eventFrame({ id: '', object: '', created: 0, model: '', choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } } as any),
-      doneFrame(),
+  it('translates raw Azure annotation events into every target without carrying filter metadata', async () => {
+    const translated = await translateChatEvents([
+      { id: '', object: '', created: 0, model: '', prompt_filter_results: [{ prompt_index: 0 }], choices: [], usage: null },
+      { id: 'chatcmpl-azure', object: 'chat.completion.chunk', created: 10, model: 'azure-model', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] },
+      { id: 'chatcmpl-azure', object: 'chat.completion.chunk', created: 10, model: 'azure-model', choices: [{ index: 0, delta: { content: 'A' }, finish_reason: null }] },
+      { id: '', object: '', created: 0, model: '', choices: [{ index: 0, finish_reason: null, content_filter_results: { hate: { filtered: false } }, content_filter_offsets: { check_offset: 1, start_offset: 1, end_offset: 1 } }], usage: null },
+      { id: '', object: '', created: 0, model: '', choices: [{ index: 0, delta: {}, finish_reason: null, content_filter_results: { hate: { filtered: false } } }], usage: null },
+      { id: 'chatcmpl-azure', object: 'chat.completion.chunk', created: 10, model: 'azure-model', choices: [{ index: 0, delta: { content: 'B' }, finish_reason: null }] },
+      { id: 'chatcmpl-azure', object: 'chat.completion.chunk', created: 10, model: 'azure-model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] },
+      { id: '', object: '', created: 0, model: '', choices: [{ index: 0, delta: null, finish_reason: null, content_filter_results: { hate: { filtered: false } } }], usage: null },
+      { id: '', object: '', created: 0, model: '', choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } },
     ]);
-    const start = translated.irFrames.find(record => record.type === 'start');
+    const start = translated.irRecords.find(record => record.type === 'start');
 
     expect(start).toEqual({ type: 'start', id: 'chatcmpl-azure', created: 10 });
     expect(translated.chat.choices[0]?.message.content).toBe('AB');
@@ -116,24 +114,24 @@ describe('output IR streaming', () => {
     expect(translated.messages.content.filter(block => block.type === 'text').map(block => block.type === 'text' ? block.text : '').join('')).toBe('AB');
     expect(translated.generateContent.candidates?.[0]?.content?.parts?.filter(part => part.text !== undefined && !part.thought).map(part => part.text).join('')).toBe('AB');
 
-    const chatStart = translated.chatFrames.find(frame => frame.type === 'event');
-    expect(chatStart?.type === 'event' && !('error' in chatStart.event) && chatStart.event.id).toBe('chatcmpl-azure');
-    const responseStart = translated.responsesFrames.find(frame => frame.type === 'event' && frame.event.type === 'response.created');
-    if (responseStart?.type !== 'event' || responseStart.event.type !== 'response.created') throw new Error('Expected a Responses opening event');
-    expect(responseStart.event.response.id).toMatch(/^resp_/);
-    expect(responseStart.event.response.created_at).toBe(10);
+    const chatStart = translated.chatEvents[0];
+    expect(chatStart !== undefined && !('error' in chatStart) && chatStart.id).toBe('chatcmpl-azure');
+    const responseStart = translated.responsesEvents.find(event => event.type === 'response.created');
+    if (responseStart?.type !== 'response.created') throw new Error('Expected a Responses opening event');
+    expect(responseStart.response.id).toMatch(/^resp_/);
+    expect(responseStart.response.created_at).toBe(10);
   });
 
   it('delivers text before pulling the upstream completion', async () => {
     let exhausted = false;
     const upstream = async function* () {
-      yield chatFrame([{ index: 0, delta: { content: 'first' } }]);
+      yield chatEvent([{ index: 0, delta: { content: 'first' } }]);
       exhausted = true;
-      yield chatFrame([{ index: 0, delta: {}, finish_reason: 'stop' }]); yield doneFrame();
+      yield chatEvent([{ index: 0, delta: {}, finish_reason: 'stop' }]);
     };
     const stream = writeOpenAIChatCompletionsEvents(readOpenAIChatCompletionsEvents(upstream()), options);
     let found = false;
-    for await (const frame of stream) if (frame.type === 'event' && !('error' in frame.event) && frame.event.choices[0]?.delta.content === 'first') {
+    for await (const event of stream) if (!('error' in event) && event.choices[0]?.delta.content === 'first') {
       expect(exhausted).toBe(false); found = true; break;
     }
     expect(found).toBe(true);
@@ -161,7 +159,7 @@ describe('output IR streaming', () => {
       b.event({ type: 'finish', status: 'completed' });
       yield* b.drain();
     };
-    const output = events(writeGeminiGenerateContentEvents(source(), options));
+    const output = writeGeminiGenerateContentEvents(source(), options);
     const result = [];
     for (const [choice, text] of ['a', 'b'].entries()) {
       const body = await output.next();
@@ -214,7 +212,7 @@ describe('output IR streaming', () => {
     b.event({ type: 'choice_end', choice: 0, finish_reason: 'tool_calls' });
     b.event({ type: 'finish', status: 'completed' });
 
-    const result = await reassembleGeminiGenerateContentEvents(events(writeGeminiGenerateContentEvents(iterate(b.drain()), options)));
+    const result = await reassembleGeminiGenerateContentEvents(writeGeminiGenerateContentEvents(iterate(b.drain()), options));
     expect(result.candidates?.[0].content?.parts).toEqual([
       { functionCall: { id: 'call', name: 'tool', args: {} } },
       { text: 'after tool' },
@@ -229,24 +227,24 @@ describe('output IR streaming', () => {
     const resultImage = { ...image, status: success ? 'completed' : 'failed', result: success ? 'YQ==' : null };
     const response: any = { id: 's', model: 'm', output: [resultImage, message], usage: null };
     const input: any[] = [{ type: 'response.created', response: { ...response, output: [] } }, { type: 'response.output_item.added', output_index: 0, item: image }, { type: 'response.output_item.added', output_index: 1, item: message }, { type: 'response.output_item.done', output_index: 1, item: message }, { type: 'response.output_item.done', output_index: 0, item: resultImage }, { type: 'response.completed', response }];
-    const frames = await collect(readOpenAIResponsesEvents(iterate(input.map(eventFrame))));
-    const ir = await collectIR(iterate(frames));
+    const records = await collect(readOpenAIResponsesEvents(iterate(input)));
+    const ir = await collectIR(iterate(records));
     const parts = ir.choices[0].items.flatMap(item => item.type === 'message' ? item.content : []);
     expect(parts.map(part => part.type)).toEqual(success ? ['image', 'text'] : ['text']);
-    expect(frames.filter(record => record.type === 'part_end')).toHaveLength(success ? 2 : 1);
+    expect(records.filter(record => record.type === 'part_end')).toHaveLength(success ? 2 : 1);
   });
 
   it.each([['Messages', writeAnthropicMessagesEvents, reassembleAnthropicMessagesEvents], ['GenerateContent', writeGeminiGenerateContentEvents, reassembleGeminiGenerateContentEvents]] as const)('allows configured JSON repair in %s', async (_name, adapter, reassemble) => {
-    const frames = completeIR([{ type: 'function_call', name: 'tool', call_id: 'c', arguments: '{"a":1' }]);
-    const output = adapter(iterate(frames), { ...options, parseToolArguments: text => JSON.parse(`${text}}`) });
-    const result: any = await (reassemble as any)(events<unknown>(output));
+    const records = completeIR([{ type: 'function_call', name: 'tool', call_id: 'c', arguments: '{"a":1' }]);
+    const output = adapter(iterate(records), { ...options, parseToolArguments: text => JSON.parse(`${text}}`) });
+    const result: any = await (reassemble as any)(output);
     expect(_name === 'Messages' ? result.content.find((block: any) => block.type === 'tool_use').input : result.candidates[0].content.parts.find((part: any) => part.functionCall).functionCall.args).toEqual({ a: 1 });
-    await expect((reassemble as any)(events<unknown>(adapter(iterate(frames), options)))).rejects.toThrow();
+    await expect((reassemble as any)(adapter(iterate(records), options))).rejects.toThrow();
   });
 
   it('waits for function names before Responses item creation', async () => {
-    const frames = await collect(writeOpenAIResponsesEvents(chat(), options));
-    const added = frames.flatMap(frame => frame.type === 'event' && frame.event.type === 'response.output_item.added' && frame.event.item.type === 'function_call' ? [frame.event.item] : []);
+    const emitted = await collect(writeOpenAIResponsesEvents(chat(), options));
+    const added = emitted.flatMap(event => event.type === 'response.output_item.added' && event.item.type === 'function_call' ? [event.item] : []);
     expect(added).toHaveLength(1);
     expect(added[0]).toMatchObject({ name: 'tool', call_id: 'call' });
   });
@@ -256,13 +254,13 @@ describe('output IR streaming', () => {
     const transcript = { type: 'response.audio.transcript.delta', delta: 'hello' };
     const response = { id: 's', model: 'm', output: [] };
     const input: any[] = [{ type: 'response.created', response }, ...(transcriptFirst ? [transcript, data] : [data, transcript]), { type: 'response.audio.done' }, { type: 'response.audio.transcript.done' }, { type: 'response.completed', response }];
-    const source = () => readOpenAIResponsesEvents(iterate(input.map(eventFrame)));
-    const messages = await reassembleAnthropicMessagesEvents(events(writeAnthropicMessagesEvents(source(), options)));
+    const source = () => readOpenAIResponsesEvents(iterate(input));
+    const messages = await reassembleAnthropicMessagesEvents(writeAnthropicMessagesEvents(source(), options));
     expect(messages.content.filter(block => block.type !== 'redacted_thinking')).toMatchObject([{ type: 'text', text: 'hello' }]);
-    const chat = await reassembleOpenAIChatCompletionsEvents(events(writeOpenAIChatCompletionsEvents(source(), { ...options, audioMetadata: () => ({ id: 'a', expires_at: 123 }) })));
+    const chat = await reassembleOpenAIChatCompletionsEvents(writeOpenAIChatCompletionsEvents(source(), { ...options, audioMetadata: () => ({ id: 'a', expires_at: 123 }) }));
     expect(chat.choices[0].message.audio).toEqual({ id: 'a', expires_at: 123, data: 'YQ==', transcript: 'hello' });
     expect(chat.choices[0].message.content).toBeNull();
-    await expect(reassembleGeminiGenerateContentEvents(events(writeGeminiGenerateContentEvents(source(), options)))).rejects.toThrow();
+    await expect(reassembleGeminiGenerateContentEvents(writeGeminiGenerateContentEvents(source(), options))).rejects.toThrow();
   });
 
 });

@@ -1,1076 +1,1429 @@
-import { describe, expect, test } from 'vitest';
+import { Hono } from 'hono';
+import { describe, expect, it } from 'vitest';
 
-import { createAnthropicMessagesEgress } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/egress.ts';
-import { answerClaudeCodeProbe } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/stages/answer-claude-code-probe.ts';
-import { disableAnthropicMessagesForcedToolReasoning } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/stages/disable-reasoning-on-forced-tool-choice.ts';
+import { DATA_PLANE_HTTP_ROUTES_BY_ID } from '../../../../../src/data-plane/http/routes-table.ts';
+import { servePipelineHttp } from '../../../../../src/data-plane/http/serve-pipeline-http.ts';
+import type { ModelCandidate } from '../../../../../src/data-plane/models/resolution.ts';
+import { createAnthropicMessagesBodyPipeline } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/body.ts';
+import { createAnthropicMessagesHttpPipeline } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/http.ts';
 import {
-  encodeWebSearchCitationPayload,
-  encodeWebSearchResultPayload,
-} from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/stages/hosted-tools/web-search.ts';
-import { createAnthropicMessagesHostedToolsStage } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/stages/hosted-tools.ts';
-import { normalizeAnthropicMessagesEmptyToolsToolChoice } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/stages/normalize-empty-tools-tool-choice.ts';
-import { routeAnthropicMessages } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/stages/route.ts';
-import { stripAnthropicMessagesBilling } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/stages/strip-billing-attribution.ts';
-import {
-  chatBodyEntrySlots,
-  chatBodyExitSlots,
-  chatFactsFor,
-  type LocalWebSearchRequest,
+  chatOperationFacts,
+  type ChatBodyPipeline,
 } from '../../../../../src/data-plane/pipelines/chat/common/facts.ts';
+import { createOpenAIResponsesBodyPipeline } from '../../../../../src/data-plane/pipelines/chat/openai-responses/body.ts';
+import {
+  type ChatTargetApi,
+  type GatewayAuth,
+  type GatewaySubRequestEntries,
+  type LocalWebSearchQueryEntry,
+  type SelectedCandidate,
+  type UsageEntry,
+} from '../../../../../src/data-plane/pipelines/common/facts.ts';
+import type { WebSearchBackendResult } from '../../../../../src/data-plane/pipelines/common/lib/web-search-types.ts';
 import type { GatewayServices } from '../../../../../src/data-plane/pipelines/common/services.ts';
-import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
+import { localWebSearchFetchPageEntry, localWebSearchQueryEntry } from '../../../../../src/data-plane/pipelines/search/local-web-search/operation.ts';
 import { initDumpBroker, initDumpStore } from '../../../../../src/dump/registry.ts';
-import { DEFAULT_WEB_SEARCH_CONFIG } from '../../../../../src/tools/web-search/config.ts';
+import type { AuthVars } from '../../../../../src/middleware/auth.ts';
+import type { ApiKey, User } from '../../../../../src/repo/types.ts';
+import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
 import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
-import { buildTestApiKey, createTestGatewayServices, createTestHost, httpHead } from '../../common/helpers.ts';
+import { InMemoryRepo } from '../../../../repo/memory.ts';
+import { createStrictWaitUntil } from '../../strict-wait-until.ts';
+import { getHeader, type HttpHeaders, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
 import {
-  anthropicTextEvents,
-  assembleThreeChatPipelines,
-  createMockLocalWebSearchEntry,
-  createMockUpstreamPipeline,
-  createMockUpstreamPlugin,
-  createStubChatBody,
-  jsonBytes,
-  readBodyText,
-  seedChatModel,
-  streamFromItems,
-  usageMetric,
-} from '../common/helpers.ts';
-import type { HttpHeaders } from '@floway-dev/http';
-import { asEntry, optional } from '@floway-dev/pipeline';
+  asEntry,
+  defineFacts,
+  optional,
+  required,
+  type Deferred,
+  type Result,
+} from '@floway-dev/pipeline';
 import {
-  ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   createAnthropicMessagesUsage,
   toAnthropicMessagesUsageDelta,
-  type AnthropicMessagesPayload,
   type AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
-import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { createResponseCanary, stubUpstreamModelSnapshot, stubUpstreamSnapshot } from '@floway-dev/test-utils';
-import type { ProtocolStreamError } from '@floway-dev/upstream';
+import type { ProtocolStreamError } from '@floway-dev/protocols/common';
+import type {
+  CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesStreamEventEx,
+} from '@floway-dev/protocols/openai-responses';
+import {
+  OPTIONAL_FLAG_IDS,
+  upstreamEntrySlots,
+  upstreamExitSlots,
+  upstreamOperationFacts,
+  type AnthropicMessagesRequestPayload,
+  type FlagDefaults,
+  type FlagId,
+  type UpstreamKind,
+  type UpstreamModel,
+  type UpstreamOutcome,
+  type UpstreamPayload,
+  type UpstreamPipeline,
+  type UpstreamPipelines,
+  type UpstreamPlugin,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
-const sampleAnthropicEvents = (model: string, text: string): AnthropicMessagesStreamEventEx[] =>
-  anthropicTextEvents(model, text, { id: 'msg_1', inputTokens: 18, outputTokens: 7 });
+const SERVER_SECRET = '34'.repeat(32);
+const ALL_FLAGS_OFF = Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults;
 
-describe('anthropicMessages pipeline', () => {
-  test('native streaming, non-streaming collection, in-band error performance failure, and body anthropic_beta rejection', async () => {
-    const plugin = createMockUpstreamPlugin('custom', {
-      anthropicMessages: createMockUpstreamPipeline('anthropicMessages', async ({ payload, scope }) => {
-        const fail = payload.messages.some(m => m.content === 'boom');
-        const stream = streamFromItems<AnthropicMessagesStreamEventEx>(
-          scope,
-          fail
-            ? [
-                {
-                  ok: true,
-                  value: {
-                    type: 'error',
-                    error: { type: 'overloaded_error', message: 'Anthropic overloaded' },
-                  },
-                },
-              ]
-            : sampleAnthropicEvents(payload.model, 'Hello from Claude').map(value => ({ ok: true as const, value })),
-        );
-        return { http: httpHead(200), outcome: { kind: 'stream', stream } };
+const buildCustomUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
+  id: 'up-default',
+  kind: 'custom',
+  name: 'Custom',
+  enabled: true,
+  usageRefreshIntervalMinutes: 0,
+  sortOrder: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  config: { baseUrl: 'https://custom.test', apiKey: '', endpoints: {}, ingressHeadersRules: [] },
+  state: null,
+  flagOverrides: {},
+  disabledPublicModelIds: [],
+  proxyFallbackList: [],
+  modelPrefix: null,
+  hue: 210,
+  ...overrides,
+});
+
+const buildApiKey = (userId: number): ApiKey => ({
+  id: 'key_anth_msg',
+  userId,
+  name: 'anth-msg',
+  key: 'sk-anth-msg',
+  serverSecret: SERVER_SECRET,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  upstreamIds: null,
+  randomizeUpstreams: false,
+  deletedAt: null,
+  dumpRetentionSeconds: 3600,
+  openaiResponsesRetentionSeconds: 0,
+});
+
+const createStubPlugin = (kind: UpstreamKind, pipelines: UpstreamPipelines): UpstreamPlugin => ({
+  kind,
+  defaultFlags: ALL_FLAGS_OFF,
+  pipelines,
+  getModels: async () => [],
+});
+
+const createAnthropicProvider = (
+  handler: (
+    facts: {
+      readonly 'http.headers': HttpHeaders;
+      readonly payload: AnthropicMessagesRequestPayload;
+    },
+    emit: {
+      readonly stream: (
+        gen: (signal: AbortSignal) => AsyncGenerator<Result<AnthropicMessagesStreamEventEx, ProtocolStreamError<HttpStreamError>>, void, unknown>,
+      ) => { readonly http: HttpResponseFact; readonly outcome: UpstreamOutcome<'anthropicMessages'> };
+    },
+  ) => Promise<{
+    readonly http: HttpResponseFact | null;
+    readonly outcome: UpstreamOutcome<'anthropicMessages'>;
+  }>,
+): UpstreamPipeline<'anthropicMessages'> =>
+  upstreamOperationFacts<'anthropicMessages'>().compose('stub:anthropic-messages', {
+    entry: upstreamEntrySlots<'anthropicMessages'>(),
+    exit: upstreamExitSlots<'anthropicMessages'>(),
+    stages: [],
+    ending: upstreamOperationFacts<'anthropicMessages'>().defineStage({
+      name: 'stub:anthropic-messages:dial',
+      request: { needs: upstreamEntrySlots<'anthropicMessages'>() },
+      return: { provides: upstreamExitSlots<'anthropicMessages'>() },
+      execute: async (facts, scope) => await handler(facts, {
+        stream: gen => ({
+          http: { status: 200, headers: [], body: null, startedAt: performance.now() },
+          outcome: {
+            kind: 'stream',
+            stream: scope.createStream<AnthropicMessagesStreamEventEx, ProtocolStreamError<HttpStreamError>>(
+              producer => gen(producer.signal),
+            ),
+          },
+        }),
+      }),
+    }),
+  });
+
+const createOpenAIResponsesProvider = (
+  handler: (
+    facts: {
+      readonly 'http.headers': HttpHeaders;
+      readonly payload: CanonicalOpenAIResponsesPayload;
+    },
+    emit: {
+      readonly stream: (
+        gen: (signal: AbortSignal) => AsyncGenerator<Result<OpenAIResponsesStreamEventEx, ProtocolStreamError<HttpStreamError>>, void, unknown>,
+      ) => { readonly http: HttpResponseFact; readonly outcome: UpstreamOutcome<'openaiResponses'> };
+    },
+  ) => Promise<{
+    readonly http: HttpResponseFact | null;
+    readonly outcome: UpstreamOutcome<'openaiResponses'>;
+  }>,
+): UpstreamPipeline<'openaiResponses'> =>
+  upstreamOperationFacts<'openaiResponses'>().compose('stub:openai-responses', {
+    entry: upstreamEntrySlots<'openaiResponses'>(),
+    exit: upstreamExitSlots<'openaiResponses'>(),
+    stages: [],
+    ending: upstreamOperationFacts<'openaiResponses'>().defineStage({
+      name: 'stub:openai-responses:dial',
+      request: { needs: upstreamEntrySlots<'openaiResponses'>() },
+      return: { provides: upstreamExitSlots<'openaiResponses'>() },
+      execute: async (facts, scope) => await handler(facts, {
+        stream: gen => ({
+          http: { status: 200, headers: [], body: null, startedAt: performance.now() },
+          outcome: {
+            kind: 'stream',
+            stream: scope.createStream<OpenAIResponsesStreamEventEx, ProtocolStreamError<HttpStreamError>>(
+              producer => gen(producer.signal),
+            ),
+          },
+        }),
+      }),
+    }),
+  });
+
+const unusedBody = <Op extends ChatTargetApi>(): (() => ChatBodyPipeline<Op>) => {
+  const space = chatOperationFacts<Op>();
+  const stub = space.compose(`stub:unused:${Math.random().toString(36).slice(2)}`, {
+    entry: {
+      'http.headers': required<HttpHeaders>(),
+      auth: required<GatewayAuth>(),
+      requestedModel: required<string>(),
+      candidate: required<ModelCandidate>(),
+      payload: required<UpstreamPayload<Op>>(),
+      targetApi: optional<ChatTargetApi>(),
+    },
+    exit: {
+      http: required<HttpResponseFact | null>(),
+      outcome: required<UpstreamOutcome<Op>>(),
+      selectedCandidate: optional<SelectedCandidate>(),
+      usage: optional<Deferred<readonly UsageEntry[]>>(),
+    },
+    stages: [],
+    ending: space.defineStage({
+      name: 'stub:unused:exec',
+      request: {
+        needs: {
+          'http.headers': required<HttpHeaders>(),
+          auth: required<GatewayAuth>(),
+          requestedModel: required<string>(),
+          candidate: required<ModelCandidate>(),
+          payload: required<UpstreamPayload<Op>>(),
+          targetApi: optional<ChatTargetApi>(),
+        },
+      },
+      return: {
+        provides: {
+          http: required<HttpResponseFact | null>(),
+          outcome: required<UpstreamOutcome<Op>>(),
+          selectedCandidate: optional<SelectedCandidate>(),
+          usage: optional<Deferred<readonly UsageEntry[]>>(),
+        },
+      },
+      execute: async () => {
+        throw new Error('Unexpected target translation');
+      },
+    }),
+  });
+  return () => stub;
+};
+
+const unusedSubRequests = (
+  localWebSearchQuery: LocalWebSearchQueryEntry = localWebSearchQueryEntry,
+): GatewaySubRequestEntries => ({
+  imageGenerations: (() => {
+    throw new Error('unexpected imageGenerations');
+  }) as unknown as GatewaySubRequestEntries['imageGenerations'],
+  imageEdits: (() => {
+    throw new Error('unexpected imageEdits');
+  }) as unknown as GatewaySubRequestEntries['imageEdits'],
+  alphaSearch: (() => {
+    throw new Error('unexpected alphaSearch');
+  }) as unknown as GatewaySubRequestEntries['alphaSearch'],
+  localWebSearchQuery,
+  localWebSearchFetchPage: localWebSearchFetchPageEntry,
+});
+
+const standardAnthropicEvents = (model: string, text: string): readonly AnthropicMessagesStreamEventEx[] => [
+  {
+    type: 'message_start',
+    message: {
+      id: 'msg_test_1',
+      type: 'message',
+      role: 'assistant',
+      model,
+      content: [],
+      stop_reason: null,
+      stop_details: null,
+      container: null,
+      diagnostics: null,
+      stop_sequence: null,
+      usage: createAnthropicMessagesUsage(15, 0),
+    },
+  },
+  { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } },
+  { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+  { type: 'content_block_stop', index: 0 },
+  {
+    type: 'message_delta',
+    delta: { container: null, stop_reason: 'end_turn', stop_details: null, stop_sequence: null },
+    usage: toAnthropicMessagesUsageDelta(createAnthropicMessagesUsage(15, 7)),
+  },
+  { type: 'message_stop' },
+];
+
+describe('chat/anthropic-messages pipeline', () => {
+  it('streams SSE with ping keepalive, non-streaming JSON, mid-stream onPanic api_error frame, and cheap collect overflow', async () => {
+    installDumpStubs(initDumpStore, initDumpBroker);
+    const repo = new InMemoryRepo();
+    const user: User = (await repo.users.getById(1))!;
+    const apiKey = buildApiKey(user.id);
+    await repo.apiKeys.save(apiKey);
+
+    const model: UpstreamModel = {
+      id: 'claude-sonnet-4-5',
+      upstreamModelId: 'claude-sonnet-4-5',
+      limits: {},
+      kind: 'chat',
+      endpoints: { anthropicMessages: {} },
+      opaqueBlobCompatibilityScope: { bindToUpstream: true },
+      enabledFlags: [],
+    };
+    await repo.upstreams.insert({
+      upstream: buildCustomUpstreamRecord({ id: 'up-anth', name: 'Anthropic' }),
+      modelsWrite: {
+        models: [{ model, source: 'auto' }],
+        cacheAction: { kind: 'set-fresh', revision: 1, fetchedAt: Date.now() },
+      },
+    });
+
+    let mode: 'slow-stream' | 'normal' | 'panic' | 'huge' = 'slow-stream';
+    const plugins: Partial<Record<UpstreamKind, UpstreamPlugin>> = {
+      custom: createStubPlugin('custom', {
+        anthropicMessages: createAnthropicProvider(async (_facts, emit) => emit.stream(async function* () {
+          if (mode === 'slow-stream') {
+            const events = standardAnthropicEvents('claude-sonnet-4-5', 'Hello Floway');
+            yield { ok: true, value: events[0]! };
+            await new Promise(resolve => setTimeout(resolve, 65));
+            for (const event of events.slice(1)) {
+              yield { ok: true, value: event };
+            }
+            return;
+          }
+          if (mode === 'panic') {
+            yield { ok: true, value: standardAnthropicEvents('claude-sonnet-4-5', '')[0]! };
+            throw new Error('simulated mid-stream stage panic');
+          }
+          if (mode === 'huge') {
+            for (const event of standardAnthropicEvents('claude-sonnet-4-5', 'x'.repeat(8192))) {
+              yield { ok: true, value: event };
+            }
+            return;
+          }
+          for (const event of standardAnthropicEvents('claude-sonnet-4-5', 'Sync answer')) {
+            yield { ok: true, value: event };
+          }
+        })),
+      }),
+    };
+
+    const body = createAnthropicMessagesBodyPipeline({
+      plugins,
+      targets: {
+        openaiResponses: unusedBody<'openaiResponses'>(),
+        openaiChatCompletions: unusedBody<'openaiChatCompletions'>(),
+        geminiGenerateContent: unusedBody<'geminiGenerateContent'>(),
+      },
+      subRequests: { localWebSearchQuery: localWebSearchQueryEntry },
+    });
+    const entry = asEntry(createAnthropicMessagesHttpPipeline({
+      body,
+      encode: { keepAliveIntervalMs: 20, maxCollectBytes: 4096 },
+    }));
+
+    const bg = createStrictWaitUntil();
+    const app = new Hono<{ Variables: AuthVars }>();
+    app.use('*', async (c, next) => {
+      c.set('apiKey', apiKey);
+      c.set('user', user);
+      await next();
+    });
+    app.post('/v1/messages', c => servePipelineHttp(c, {
+      entry,
+      panicResponse: DATA_PLANE_HTTP_ROUTES_BY_ID.anthropicMessages.panicResponse,
+      plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
+      repo,
+      runtimeLocation: 'TEST',
+      waitUntil: bg.waitUntil,
+    }));
+
+    // 1. Streaming SSE emits keepalive ping event and message_stop.
+    mode = 'slow-stream';
+    const sseRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-5',
+        max_tokens: 64,
+        stream: true,
+        messages: [{ role: 'user', content: 'Hi' }],
       }),
     });
-
-    const { anthropicMessagesHttp } = assembleThreeChatPipelines({ plugins: [plugin] });
-    const { repo, services } = createTestGatewayServices();
-    await seedChatModel(repo, {
-      upstreamId: 'up_claude',
-      modelId: 'claude-test',
-      endpoints: { anthropicMessages: {} },
-    });
-
-    // Reject body anthropic_beta with 400
-    const hBad = createTestHost();
-    const badCall = hBad.host.run(
-      anthropicMessagesHttp,
-      {
-        'http.url': 'https://gateway.local/v1/messages',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'claude-test',
-          max_tokens: 128,
-          anthropic_beta: ['test-beta'],
-          messages: [{ role: 'user', content: 'hi' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const badRes = await badCall;
-    expect(badRes.http?.status).toBe(400);
-    hBad.host.discard(badCall);
-    hBad.host.close();
-    await hBad.flushBackground();
-    expect(hBad.errors).toEqual([]);
-
-    // Streaming
-    const hStream = createTestHost();
-    const streamCall = hStream.host.run(
-      anthropicMessagesHttp,
-      {
-        'http.url': 'https://gateway.local/v1/messages',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'claude-test',
-          max_tokens: 128,
-          stream: true,
-          messages: [{ role: 'user', content: 'hi' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const streamRes = await streamCall;
-    expect(streamRes.http?.status).toBe(200);
-    const sseText = await readBodyText(hStream.host, streamRes.http?.body ?? null);
-    expect(sseText).toContain('event: message_start');
-    expect(sseText).toContain('Hello from Claude');
+    expect(sseRes.status).toBe(200);
+    const sseText = await sseRes.text();
+    expect(sseText).toContain('event: ping\ndata: {"type":"ping"}\n\n');
+    expect(sseText).toContain('Hello Floway');
     expect(sseText).toContain('event: message_stop');
-    hStream.host.discard(streamCall);
-    hStream.host.close();
-    await hStream.flushBackground();
-    expect(hStream.errors).toEqual([]);
 
-    // Successful non-streaming collection
-    const hNonStream = createTestHost();
-    const nonStreamCall = hNonStream.host.run(
-      anthropicMessagesHttp,
-      {
-        'http.url': 'https://gateway.local/v1/messages',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'claude-test',
-          max_tokens: 128,
-          stream: false,
-          messages: [{ role: 'user', content: 'hi' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const nonStreamRes = await nonStreamCall;
-    expect(nonStreamRes.http?.status).toBe(200);
-    const nonStreamJson = JSON.parse(await readBodyText(hNonStream.host, nonStreamRes.http?.body ?? null)) as {
-      content: Array<{ type: string; text?: string }>;
-    };
-    expect(nonStreamJson.content.find(b => b.type === 'text')?.text).toBe('Hello from Claude');
-    hNonStream.host.discard(nonStreamCall);
-    hNonStream.host.close();
-    await hNonStream.flushBackground();
-    expect(hNonStream.errors).toEqual([]);
+    // 2. Non-streaming JSON response + usage + performance.
+    mode = 'normal';
+    const jsonRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-5',
+        max_tokens: 64,
+        stream: false,
+        messages: [{ role: 'user', content: 'Hi' }],
+      }),
+    });
+    expect(jsonRes.status).toBe(200);
+    const jsonBody = await jsonRes.json() as { content: Array<{ type: string; text?: string }> };
+    expect(jsonBody.content.find(block => block.type === 'text')?.text).toBe('Sync answer');
+    await bg.drainAndExpectNoErrors();
 
-    // Non-streaming in-band error event -> 502 + performance error recorded, ZERO extra billed request
-    const hErr = createTestHost();
-    const errCall = hErr.host.run(
-      anthropicMessagesHttp,
-      {
-        'http.url': 'https://gateway.local/v1/messages',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'claude-test',
-          max_tokens: 128,
-          stream: false,
-          messages: [{ role: 'user', content: 'boom' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const errRes = await errCall;
-    expect(errRes.http?.status).toBe(502);
-    expect(await readBodyText(hErr.host, errRes.http?.body ?? null)).toContain('Anthropic overloaded');
-    hErr.host.discard(errCall);
-    hErr.host.close();
-    await hErr.flushBackground();
-    expect(hErr.errors).toEqual([]);
+    // 3. Mid-stream panic emits Anthropic SSE `event: error` with type `api_error`.
+    mode = 'panic';
+    const panicRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-5',
+        max_tokens: 64,
+        stream: true,
+        messages: [{ role: 'user', content: 'Boom' }],
+      }),
+    });
+    expect(panicRes.status).toBe(200);
+    const panicText = await panicRes.text();
+    expect(panicText).toContain('event: error');
+    expect(panicText).toContain('"type":"api_error"');
+    expect(panicText).toContain('simulated mid-stream stage panic');
+    const panicErrors = await bg.takeErrors();
+    expect(panicErrors.every(error => error instanceof Error && error.message.includes('simulated mid-stream stage panic'))).toBe(true);
 
-    const perfRows = await repo.performance.listAll();
-    const totalErrors = perfRows.reduce((sum, row) => sum + row.errorsNoOutput + row.errorsWithOutput, 0);
-    expect(totalErrors).toBe(1);
+    // 4. Non-streaming collect overflow returns clean 502 error JSON without RangeError.
+    mode = 'huge';
+    const hugeRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-5',
+        max_tokens: 64,
+        stream: false,
+        messages: [{ role: 'user', content: 'Big' }],
+      }),
+    });
+    expect(hugeRes.status).toBe(502);
+    const hugeJson = await hugeRes.json() as { error: { message: string } };
+    expect(hugeJson.error.message).toContain('maximum buffer size');
+
+    await bg.drainAndExpectNoErrors();
     const usageRows = await repo.usage.listAll();
     expect(usageRows).toHaveLength(1);
-    expect(usageRows[0]?.requests).toBe(2);
-    expect(usageMetric(usageRows[0], 'input_tokens')).toBe(36);
-    expect(usageMetric(usageRows[0], 'output_tokens')).toBe(14);
+    expect(usageRows[0]!.requests).toBe(3);
+    expect(tokenCountsFromUsage(usageRows[0]!).input).toBe(45);
+    expect(tokenCountsFromUsage(usageRows[0]!).output).toBe(21);
+    const perfRows = await repo.performance.listAll();
+    expect(perfRows.some(row => row.operation === 'chat')).toBe(true);
   });
 
-  test('enforces message_stop on both streaming and non-streaming Anthropic Messages responses', async () => {
-    const plugin = createMockUpstreamPlugin('custom', {
-      anthropicMessages: createMockUpstreamPipeline('anthropicMessages', async ({ payload, scope }) => {
-        const events = sampleAnthropicEvents(payload.model, 'truncated').filter(e => e.type !== 'message_stop');
-        return {
-          http: httpHead(200),
-          outcome: {
-            kind: 'stream',
-            stream: streamFromItems<AnthropicMessagesStreamEventEx>(
-              scope,
-              events.map(value => ({ ok: true as const, value })),
-            ),
-          },
-        };
-      }),
-    });
-
-    const { anthropicMessagesHttp } = assembleThreeChatPipelines({ plugins: [plugin] });
-    const { repo, services } = createTestGatewayServices();
-    await seedChatModel(repo, {
-      upstreamId: 'up_trunc',
-      modelId: 'claude-trunc',
-      endpoints: { anthropicMessages: {} },
-    });
-
-    // 1. Non-streaming missing message_stop -> HTTP 502 with ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE
-    const h1 = createTestHost();
-    const c1 = h1.host.run(
-      anthropicMessagesHttp,
-      {
-        'http.url': 'https://gateway.local/v1/messages',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'claude-trunc',
-          max_tokens: 64,
-          stream: false,
-          messages: [{ role: 'user', content: 'hi' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const r1 = await c1;
-    expect(r1.http?.status).toBe(502);
-    expect(await readBodyText(h1.host, r1.http?.body ?? null)).toContain(ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE);
-    h1.host.discard(c1);
-    h1.host.close();
-    await h1.flushBackground();
-    expect(h1.errors).toEqual([]);
-
-    // 2. Streaming missing message_stop -> emits SSE event: error with ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE
-    const h2 = createTestHost();
-    const c2 = h2.host.run(
-      anthropicMessagesHttp,
-      {
-        'http.url': 'https://gateway.local/v1/messages',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'claude-trunc',
-          max_tokens: 64,
-          stream: true,
-          messages: [{ role: 'user', content: 'hi' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const r2 = await c2;
-    expect(r2.http?.status).toBe(200);
-    const sse2 = await readBodyText(h2.host, r2.http?.body ?? null);
-    expect(sse2).toContain('event: error');
-    expect(sse2).toContain(ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE);
-    h2.host.discard(c2);
-    h2.host.close();
-    await h2.flushBackground();
-    expect(h2.errors).toEqual([]);
-  });
-
-  test('answers Claude Code probe locally without calling upstream and strips billing attribution when flagged', async () => {
-    let upstreamCalls = 0;
-    const seenHeaders: HttpHeaders[] = [];
-    const seenPayloads: AnthropicMessagesPayload[] = [];
-
-    const plugin = createMockUpstreamPlugin('custom', {
-      anthropicMessages: createMockUpstreamPipeline('anthropicMessages', async ({ headers, payload, scope }) => {
-        upstreamCalls += 1;
-        seenHeaders.push(headers);
-        seenPayloads.push(payload);
-        return {
-          http: httpHead(200),
-          outcome: {
-            kind: 'stream',
-            stream: streamFromItems<AnthropicMessagesStreamEventEx>(
-              scope,
-              sampleAnthropicEvents(payload.model, 'clean').map(value => ({ ok: true as const, value })),
-            ),
-          },
-        };
-      }),
-    });
-
-    const { anthropicMessagesHttp } = assembleThreeChatPipelines({ plugins: [plugin] });
-    const { repo, services } = createTestGatewayServices();
-    await seedChatModel(repo, {
-      upstreamId: 'up_cc',
-      modelId: 'claude-cc',
-      endpoints: { anthropicMessages: {} },
-      enabledFlags: ['strip-billing-attribution'],
-    });
-
-    // 1. Claude Code probe answered locally
-    const h1 = createTestHost();
-    const probeCall = h1.host.run(
-      anthropicMessagesHttp,
-      {
-        'http.url': 'https://gateway.local/v1/messages',
-        'http.method': 'POST',
-        'http.headers': [
-          ['content-type', 'application/json'],
-          ['user-agent', 'claude-cli/1.0.42 (external, cli)'],
-        ],
-        'http.body': jsonBytes({
-          model: 'claude-cc',
-          max_tokens: 1,
-          stream: false,
-          messages: [{ role: 'user', content: 'Hi' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const probeRes = await probeCall;
-    expect(probeRes.http?.status).toBe(200);
-    expect(upstreamCalls).toBe(0);
-    const probeBody = JSON.parse(await readBodyText(h1.host, probeRes.http?.body ?? null)) as {
-      stop_reason: string;
-    };
-    expect(probeBody.stop_reason).toBe('max_tokens');
-    h1.host.discard(probeCall);
-    h1.host.close();
-    await h1.flushBackground();
-    expect(h1.errors).toEqual([]);
-
-    // 2. Real request strips billing text & claude-code-20250219 beta header
-    const h2 = createTestHost();
-    const realCall = h2.host.run(
-      anthropicMessagesHttp,
-      {
-        'http.url': 'https://gateway.local/v1/messages',
-        'http.method': 'POST',
-        'http.headers': [
-          ['content-type', 'application/json'],
-          ['anthropic-beta', 'claude-code-20250219,prompt-caching-2024-07-31'],
-        ],
-        'http.body': jsonBytes({
-          model: 'claude-cc',
-          max_tokens: 64,
-          stream: false,
-          system: [
-            { type: 'text', text: 'x-anthropic-billing-header: cc_version=1.0; cch=abcde;' },
-            { type: 'text', text: 'Stay concise.' },
-          ],
-          messages: [{ role: 'user', content: 'Explain streams' }],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const realRes = await realCall;
-    expect(realRes.http?.status).toBe(200);
-    expect(upstreamCalls).toBe(1);
-    expect(seenPayloads[0]?.system).toEqual([{ type: 'text', text: 'Stay concise.' }]);
-    const betaHeader = seenHeaders[0]?.find(([k]) => k.toLowerCase() === 'anthropic-beta')?.[1];
-    expect(betaHeader).toBe('prompt-caching-2024-07-31');
-    h2.host.discard(realCall);
-    h2.host.close();
-    await h2.flushBackground();
-    expect(h2.errors).toEqual([]);
-  });
-
-  test('hosted-tools web search shim runs sub-request with isolated services, emits pause_turn + web_search_tool_result, and handles replay citations', async () => {
-    const subRequestCalls: Array<{ request: LocalWebSearchRequest; hadDump: boolean }> = [];
-    const seenPayloads: AnthropicMessagesPayload[] = [];
-
-    const localWebSearch = createMockLocalWebSearchEntry(async (request, subServices: Readonly<GatewayServices>) => {
-      subRequestCalls.push({ request, hadDump: subServices.dump !== undefined });
-      return {
-        kind: 'provider',
-        result: {
-          type: 'ok',
-          results: [
-            {
-              source: 'https://floway.example/docs',
-              title: 'Floway Docs',
-              content: [{ type: 'text', text: 'Floway pipeline v8 reference.' }],
-              pageAge: '1 day ago',
-            },
-          ],
-        },
-      };
-    });
-
-    const plugin = createMockUpstreamPlugin('custom', {
-      anthropicMessages: createMockUpstreamPipeline('anthropicMessages', async ({ payload, scope }) => {
-        seenPayloads.push(payload);
-        const isReplay = payload.messages.some(
-          m => m.role === 'user' && Array.isArray(m.content) && m.content.some(b => b.type === 'tool_result'),
-        );
-        const events: AnthropicMessagesStreamEventEx[] = isReplay
-          ? [
-              {
-                type: 'message_start',
-                message: {
-                  id: 'msg_ws_2',
-                  type: 'message',
-                  role: 'assistant',
-                  model: payload.model,
-                  content: [],
-                  stop_reason: null,
-                  stop_details: null,
-                  container: null,
-                  diagnostics: null,
-                  stop_sequence: null,
-                  usage: createAnthropicMessagesUsage(30, 0),
-                },
-              },
-              { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } },
-              {
-                type: 'content_block_delta',
-                index: 0,
-                delta: {
-                  type: 'citations_delta',
-                  citation: {
-                    type: 'search_result_location',
-                    source: 'https://floway.example/docs',
-                    title: 'Floway Docs',
-                    cited_text: 'Floway pipeline v8 reference.',
-                    search_result_index: 0,
-                    start_block_index: 0,
-                    end_block_index: 0,
-                  },
-                },
-              },
-              { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Cited answer.' } },
-              { type: 'content_block_stop', index: 0 },
-              {
-                type: 'message_delta',
-                delta: { container: null, stop_reason: 'end_turn', stop_details: null, stop_sequence: null },
-                usage: {
-                  ...toAnthropicMessagesUsageDelta(createAnthropicMessagesUsage(0, 8)),
-                  input_tokens: null,
-                },
-              },
-              { type: 'message_stop' },
-            ]
-          : [
-              {
-                type: 'message_start',
-                message: {
-                  id: 'msg_ws_1',
-                  type: 'message',
-                  role: 'assistant',
-                  model: payload.model,
-                  content: [],
-                  stop_reason: null,
-                  stop_details: null,
-                  container: null,
-                  diagnostics: null,
-                  stop_sequence: null,
-                  usage: createAnthropicMessagesUsage(20, 0),
-                },
-              },
-              {
-                type: 'content_block_start',
-                index: 0,
-                content_block: {
-                  type: 'tool_use',
-                  id: 'toolu_search_1',
-                  name: 'web_search',
-                  input: {},
-                  caller: { type: 'direct' },
-                },
-              },
-              {
-                type: 'content_block_delta',
-                index: 0,
-                delta: { type: 'input_json_delta', partial_json: '{"query":"floway pipeline"}' },
-              },
-              { type: 'content_block_stop', index: 0 },
-              {
-                type: 'message_delta',
-                delta: { container: null, stop_reason: 'tool_use', stop_details: null, stop_sequence: null },
-                usage: {
-                  ...toAnthropicMessagesUsageDelta(createAnthropicMessagesUsage(0, 9)),
-                  input_tokens: null,
-                },
-              },
-              { type: 'message_stop' },
-            ];
-        return {
-          http: httpHead(200),
-          outcome: {
-            kind: 'stream',
-            stream: streamFromItems<AnthropicMessagesStreamEventEx>(
-              scope,
-              events.map(value => ({ ok: true as const, value })),
-            ),
-          },
-        };
-      }),
-    });
-
-    const { anthropicMessagesHttp } = assembleThreeChatPipelines({
-      plugins: [plugin],
-      search: { localWebSearch },
-    });
+  it('extracts & isolates anthropic-beta, rejects body beta fields, applies shaping flags, answers Claude Code probe locally, and catches truncated streams before metering', async () => {
     installDumpStubs(initDumpStore, initDumpBroker);
-    const apiKey = buildTestApiKey({ id: 'key_ws', dumpRetentionSeconds: 3600 });
-    const dump = new DumpAccumulator(
-      apiKey,
-      { method: 'POST', path: '/v1/messages', headers: [], bodyByteLength: 0, streamError: null },
-      new Uint8Array(),
-      Date.now(),
-      () => {},
-      false,
-    );
-    const { repo, services } = createTestGatewayServices({ apiKey, dump });
+    const repo = new InMemoryRepo();
+    const user: User = (await repo.users.getById(1))!;
+    const apiKey = buildApiKey(user.id);
+    await repo.apiKeys.save(apiKey);
+
+    const nativeModel: UpstreamModel = {
+      id: 'claude-shaped',
+      upstreamModelId: 'claude-shaped',
+      limits: {},
+      kind: 'chat',
+      endpoints: { anthropicMessages: {} },
+      opaqueBlobCompatibilityScope: { bindToUpstream: true },
+      enabledFlags: [
+        'rewrite-all-system-to-user',
+        'strip-billing-attribution',
+        'disable-reasoning-on-forced-tool-choice',
+        'empty-tools-tool-choice-none',
+      ] as readonly FlagId[],
+    };
+    const translatedModel: UpstreamModel = {
+      id: 'gpt-via-anthropic',
+      upstreamModelId: 'gpt-via-anthropic',
+      limits: {},
+      kind: 'chat',
+      endpoints: { openaiResponses: {} },
+      opaqueBlobCompatibilityScope: { bindToUpstream: true },
+      enabledFlags: [],
+    };
+    await repo.upstreams.insert({
+      upstream: buildCustomUpstreamRecord({ id: 'up-multi', name: 'Multi' }),
+      modelsWrite: {
+        models: [
+          { model: nativeModel, source: 'auto' },
+          { model: translatedModel, source: 'auto' },
+        ],
+        cacheAction: { kind: 'set-fresh', revision: 1, fetchedAt: Date.now() },
+      },
+    });
+
+    const seenAnthropic: Array<{ readonly headers: HttpHeaders; readonly payload: AnthropicMessagesRequestPayload }> = [];
+    const seenResponses: Array<{ readonly headers: HttpHeaders; readonly payload: CanonicalOpenAIResponsesPayload }> = [];
+    let truncateNative = false;
+
+    const plugins: Partial<Record<UpstreamKind, UpstreamPlugin>> = {
+      custom: createStubPlugin('custom', {
+        anthropicMessages: createAnthropicProvider(async (facts, emit) => {
+          seenAnthropic.push({ headers: facts['http.headers'], payload: facts.payload });
+          return emit.stream(async function* () {
+            const events = standardAnthropicEvents('claude-shaped', 'ok');
+            if (truncateNative) {
+              // Omit message_stop so stream-completeness catches truncation before metering.
+              yield { ok: true, value: events[0]! };
+              yield { ok: true, value: events[1]! };
+              yield { ok: true, value: events[2]! };
+              return;
+            }
+            for (const event of events) yield { ok: true, value: event };
+          });
+        }),
+        openaiResponses: createOpenAIResponsesProvider(async (facts, emit) => {
+          seenResponses.push({ headers: facts['http.headers'], payload: facts.payload });
+          return emit.stream(async function* () {
+            const response = {
+              id: 'resp_translated_1',
+              object: 'response' as const,
+              model: 'gpt-via-anthropic',
+              status: 'completed' as const,
+              error: null,
+              incomplete_details: null,
+              output: [
+                {
+                  type: 'message' as const,
+                  id: 'msg_1',
+                  role: 'assistant' as const,
+                  status: 'completed' as const,
+                  content: [{ type: 'output_text' as const, text: 'from responses', annotations: [] }],
+                },
+              ],
+              usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 },
+            };
+            yield { ok: true, value: { type: 'response.created', sequence_number: 0, response: { ...response, status: 'in_progress', output: [] } } };
+            yield { ok: true, value: { type: 'response.output_item.added', sequence_number: 1, output_index: 0, item: { type: 'message', id: 'msg_1', role: 'assistant', status: 'in_progress', content: [] } } };
+            yield { ok: true, value: { type: 'response.output_text.delta', sequence_number: 2, item_id: 'msg_1', output_index: 0, content_index: 0, delta: 'from responses' } };
+            yield { ok: true, value: { type: 'response.output_item.done', sequence_number: 3, output_index: 0, item: response.output[0]! } };
+            yield { ok: true, value: { type: 'response.completed', sequence_number: 4, response } };
+          });
+        }),
+      }),
+    };
+
+    const holder: {
+      anthropic?: ChatBodyPipeline<'anthropicMessages'>;
+      responses?: ChatBodyPipeline<'openaiResponses'>;
+    } = {};
+    holder.responses = createOpenAIResponsesBodyPipeline({
+      plugins,
+      targets: {
+        anthropicMessages: () => holder.anthropic!,
+        openaiChatCompletions: unusedBody<'openaiChatCompletions'>(),
+        geminiGenerateContent: unusedBody<'geminiGenerateContent'>(),
+      },
+      subRequests: unusedSubRequests(),
+    });
+    holder.anthropic = createAnthropicMessagesBodyPipeline({
+      plugins,
+      targets: {
+        openaiResponses: () => holder.responses!,
+        openaiChatCompletions: unusedBody<'openaiChatCompletions'>(),
+        geminiGenerateContent: unusedBody<'geminiGenerateContent'>(),
+      },
+      subRequests: { localWebSearchQuery: localWebSearchQueryEntry },
+    });
+    const entry = asEntry(createAnthropicMessagesHttpPipeline({ body: holder.anthropic }));
+
+    const bg = createStrictWaitUntil();
+    const app = new Hono<{ Variables: AuthVars }>();
+    app.use('*', async (c, next) => {
+      c.set('apiKey', apiKey);
+      c.set('user', user);
+      await next();
+    });
+    app.post('/v1/messages', c => servePipelineHttp(c, {
+      entry,
+      panicResponse: DATA_PLANE_HTTP_ROUTES_BY_ID.anthropicMessages.panicResponse,
+      plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
+      repo,
+      runtimeLocation: 'TEST',
+      waitUntil: bg.waitUntil,
+    }));
+
+    // 1. Claude Code probe answered locally with zero upstream dial, zero-token usage row, and zero perf sample.
+    const probeRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'user-agent': 'claude-cli/2.1.226 (external, cli)',
+      },
+      body: JSON.stringify({
+        model: 'claude-shaped',
+        max_tokens: 1,
+        stream: false,
+        messages: [{ role: 'user', content: 'Hi' }],
+      }),
+    });
+    expect(probeRes.status, await probeRes.clone().text()).toBe(200);
+    expect(await probeRes.json()).toMatchObject({ stop_reason: 'max_tokens', model: 'claude-shaped' });
+    expect(seenAnthropic).toHaveLength(0);
+    await bg.drainAndExpectNoErrors();
+    expect(await repo.performance.listAll()).toHaveLength(0);
+    const probeUsage = await repo.usage.listAll();
+    expect(probeUsage).toHaveLength(1);
+    expect(probeUsage[0]!.requests).toBe(1);
+    expect(probeUsage[0]!.metrics).toEqual([]);
+
+    // 2. Reject body `anthropic_beta` and missing `messages` with 400.
+    const rejectBetaRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-shaped',
+        max_tokens: 64,
+        anthropic_beta: ['prompt-caching-2024-07-31'],
+        messages: [{ role: 'user', content: 'Hi' }],
+      }),
+    });
+    expect(rejectBetaRes.status).toBe(400);
+    const rejectMissingMessagesRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-shaped',
+        max_tokens: 64,
+      }),
+    });
+    expect(rejectMissingMessagesRes.status).toBe(400);
+    expect(seenAnthropic).toHaveLength(0);
+
+    // 3. Shaping flags + anthropic-beta extraction/header strip on native egress.
+    const shapedRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'anthropic-beta': 'prompt-caching-2024-07-31',
+      },
+      body: JSON.stringify({
+        model: 'claude-shaped',
+        max_tokens: 64,
+        stream: false,
+        system: [
+          { type: 'text', text: 'x-anthropic-billing-header: secret-tag' },
+          { type: 'text', text: 'Stay concise.' },
+        ],
+        thinking: { type: 'enabled', budget_tokens: 1024 },
+        tools: [],
+        tool_choice: { type: 'any' },
+        messages: [{ role: 'user', content: 'Test flags' }],
+      }),
+    });
+    expect(shapedRes.status).toBe(200);
+    expect(seenAnthropic).toHaveLength(1);
+    expect(seenAnthropic[0]?.payload.anthropicBeta).toEqual(['prompt-caching-2024-07-31']);
+    expect(getHeader(seenAnthropic[0]!.headers, 'anthropic-beta')).toBeUndefined();
+    expect(seenAnthropic[0]?.payload.body.system).toBe('');
+    expect(JSON.stringify(seenAnthropic[0]?.payload.body.messages)).not.toContain('x-anthropic-billing-header');
+    expect(JSON.stringify(seenAnthropic[0]?.payload.body.messages)).toContain('Stay concise.');
+    expect(seenAnthropic[0]?.payload.body.thinking).toEqual({ type: 'disabled' });
+    expect(seenAnthropic[0]?.payload.body.tools).toEqual([]);
+    expect(seenAnthropic[0]?.payload.body.tool_choice).toEqual({ type: 'none' });
+
+    // 4. Translation isolation: `anthropic-beta` never leaks to OpenAI Responses target,
+    // and floating-point integers (0.0, 1.0, 2048.0) in tool schemas and thinking budgets
+    // translate cleanly without raw-number wrapper objects or 500 TypeErrors.
+    const translatedRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'anthropic-beta': 'interleaved-thinking-2025-05-14',
+      },
+      body: '{"model":"gpt-via-anthropic","max_tokens":64.0,"stream":false,"thinking":{"type":"enabled","budget_tokens":2048.0},"tools":[{"name":"score","description":"rate","input_schema":{"type":"object","properties":{"value":{"type":"number","minimum":0.0,"maximum":1.0}}}}],"messages":[{"role":"user","content":"Translate me"}]}',
+    });
+    expect(translatedRes.status, await translatedRes.clone().text()).toBe(200);
+    expect(seenResponses).toHaveLength(1);
+    expect(getHeader(seenResponses[0]!.headers, 'anthropic-beta')).toBeUndefined();
+    expect((seenResponses[0]!.payload as unknown as Record<string, unknown>).betas).toBeUndefined();
+    expect(JSON.stringify(seenResponses[0]!.payload)).not.toContain('rawJSON');
+    expect(seenResponses[0]!.payload.tools).toEqual([
+      expect.objectContaining({
+        type: 'function',
+        name: 'score',
+        parameters: expect.objectContaining({
+          properties: { value: { type: 'number', minimum: 0, maximum: 1 } },
+        }),
+      }),
+    ]);
+
+    // 5. Truncated stream (missing message_stop) emits Err before metering and records performance error.
+    truncateNative = true;
+    const truncRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-shaped',
+        max_tokens: 64,
+        stream: true,
+        messages: [{ role: 'user', content: 'Truncate' }],
+      }),
+    });
+    expect(truncRes.status).toBe(200);
+    const truncText = await truncRes.text();
+    expect(truncText).toContain('event: error');
+
+    await bg.drainAndExpectNoErrors();
+    const perfRows = await repo.performance.listAll();
+    expect(perfRows.some(row => row.operation === 'chat' && (row.errorsWithOutput + row.errorsNoOutput) > 0)).toBe(true);
+  });
+
+  it('runs web-search-shim through isolated localWebSearchQuery sub-request and emits pause_turn + server_tool_use metrics', async () => {
+    installDumpStubs(initDumpStore, initDumpBroker);
+    const repo = new InMemoryRepo();
+    const user: User = (await repo.users.getById(1))!;
+    const apiKey = buildApiKey(user.id);
+    await repo.apiKeys.save(apiKey);
     await repo.webSearchConfig.save({
-      ...DEFAULT_WEB_SEARCH_CONFIG,
       backend: 'tavily',
       tavily: { apiKey: 'tvly-test-key' },
-    });
-    await seedChatModel(repo, {
-      upstreamId: 'up_ws',
-      modelId: 'claude-ws',
-      endpoints: { anthropicMessages: {} },
-      enabledFlags: ['anthropic-messages-web-search-shim'],
+      microsoftWebIq: { apiKey: '' },
+      jina: { apiKey: '' },
+      passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     });
 
-    // Round 1: Active web search execution
-    const h1 = createTestHost();
-    const call1 = h1.host.run(
-      anthropicMessagesHttp,
-      {
-        'http.url': 'https://gateway.local/v1/messages',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'claude-ws',
-          max_tokens: 256,
-          stream: false,
-          tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2 }],
-          messages: [{ role: 'user', content: 'Find floway docs' }],
-        }),
-        'serve.startedAt': Date.now(),
+    const model: UpstreamModel = {
+      id: 'claude-search',
+      upstreamModelId: 'claude-search',
+      limits: {},
+      kind: 'chat',
+      endpoints: { anthropicMessages: {} },
+      opaqueBlobCompatibilityScope: { bindToUpstream: true },
+      enabledFlags: ['anthropic-messages-web-search-shim'] as readonly FlagId[],
+    };
+    await repo.upstreams.insert({
+      upstream: buildCustomUpstreamRecord({ id: 'up-search', name: 'Search' }),
+      modelsWrite: {
+        models: [{ model, source: 'auto' }],
+        cacheAction: { kind: 'set-fresh', revision: 1, fetchedAt: Date.now() },
       },
-      { services },
-    );
-    const res1 = await call1;
-    expect(res1.http?.status).toBe(200);
-    const msg1 = JSON.parse(await readBodyText(h1.host, res1.http?.body ?? null)) as {
+    });
+
+    let subRequestDumpWasNull = false;
+    let subRequestFetcherWasUnwrapped = false;
+    const seenQueries: string[] = [];
+
+    const stubSearchSpace = defineFacts<
+      {
+        readonly auth: GatewayAuth;
+        readonly backend: unknown;
+        readonly backendName: string;
+        readonly request: { readonly query: string };
+      },
+      { readonly result: WebSearchBackendResult },
+      GatewayServices
+    >();
+    const stubLocalSearchQuery = asEntry(stubSearchSpace.compose('test:local-web-search:query', {
+      entry: {
+        auth: required<GatewayAuth>(),
+        backend: required<unknown>(),
+        backendName: required<string>(),
+        request: required<{ readonly query: string }>(),
+      },
+      exit: {
+        result: required<WebSearchBackendResult>(),
+      },
+      stages: [],
+      ending: stubSearchSpace.defineStage({
+        name: 'test:local-web-search:exec',
+        request: {
+          needs: {
+            auth: required<GatewayAuth>(),
+            backend: required<unknown>(),
+            backendName: required<string>(),
+            request: required<{ readonly query: string }>(),
+          },
+        },
+        return: {
+          provides: {
+            result: required<WebSearchBackendResult>(),
+          },
+        },
+        execute: async (facts, scope) => {
+          subRequestDumpWasNull = scope.services.dump === undefined;
+          subRequestFetcherWasUnwrapped = scope.services.fetcher === scope.services.unwrappedFetcher;
+          seenQueries.push(facts.request.query);
+          return {
+            result: {
+              type: 'ok',
+              results: [
+                {
+                  title: 'Floway Docs',
+                  source: 'https://floway.example/docs',
+                  content: [{ type: 'text', text: 'Floway pipeline documentation' }],
+                },
+              ],
+            },
+          };
+        },
+      }),
+    })) as unknown as LocalWebSearchQueryEntry;
+
+    const plugins: Partial<Record<UpstreamKind, UpstreamPlugin>> = {
+      custom: createStubPlugin('custom', {
+        anthropicMessages: createAnthropicProvider(async (_facts, emit) => emit.stream(async function* () {
+          yield {
+            ok: true,
+            value: {
+              type: 'message_start',
+              message: {
+                id: 'msg_ws_1',
+                type: 'message',
+                role: 'assistant',
+                model: 'claude-search',
+                content: [],
+                stop_reason: null,
+                stop_details: null,
+                container: null,
+                diagnostics: null,
+                stop_sequence: null,
+                usage: createAnthropicMessagesUsage(20, 0),
+              },
+            },
+          };
+          yield {
+            ok: true,
+            value: {
+              type: 'content_block_start',
+              index: 0,
+              content_block: { type: 'tool_use', id: 'toolu_ws_1', name: 'web_search', input: {} },
+            },
+          };
+          yield {
+            ok: true,
+            value: {
+              type: 'content_block_delta',
+              index: 0,
+              delta: { type: 'input_json_delta', partial_json: '{"query":"floway docs"}' },
+            },
+          };
+          yield { ok: true, value: { type: 'content_block_stop', index: 0 } };
+          yield {
+            ok: true,
+            value: {
+              type: 'message_delta',
+              delta: { container: null, stop_reason: 'tool_use', stop_details: null, stop_sequence: null },
+              usage: toAnthropicMessagesUsageDelta(createAnthropicMessagesUsage(20, 12)),
+            },
+          };
+          yield { ok: true, value: { type: 'message_stop' } };
+        })),
+      }),
+    };
+
+    const body = createAnthropicMessagesBodyPipeline({
+      plugins,
+      targets: {
+        openaiResponses: unusedBody<'openaiResponses'>(),
+        openaiChatCompletions: unusedBody<'openaiChatCompletions'>(),
+        geminiGenerateContent: unusedBody<'geminiGenerateContent'>(),
+      },
+      subRequests: { localWebSearchQuery: stubLocalSearchQuery },
+    });
+    const entry = asEntry(createAnthropicMessagesHttpPipeline({ body }));
+
+    const bg = createStrictWaitUntil();
+    const app = new Hono<{ Variables: AuthVars }>();
+    app.use('*', async (c, next) => {
+      c.set('apiKey', apiKey);
+      c.set('user', user);
+      await next();
+    });
+    app.post('/v1/messages', c => servePipelineHttp(c, {
+      entry,
+      panicResponse: DATA_PLANE_HTTP_ROUTES_BY_ID.anthropicMessages.panicResponse,
+      plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
+      repo,
+      runtimeLocation: 'TEST',
+      waitUntil: bg.waitUntil,
+    }));
+
+    const res = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-search',
+        max_tokens: 128,
+        stream: false,
+        tools: [{ type: 'web_search_20250305', name: 'web_search' }],
+        messages: [{ role: 'user', content: 'Find Floway docs' }],
+      }),
+    });
+
+    expect(res.status, await res.clone().text()).toBe(200);
+    const bodyJson = await res.json() as {
       stop_reason: string;
-      content: Array<{ type: string; id?: string; tool_use_id?: string; content?: Array<{ encrypted_content?: string }> }>;
+      content: Array<{ type: string; name?: string; tool_use_id?: string }>;
       usage: { server_tool_use?: { web_search_requests: number } };
     };
-    expect(msg1.stop_reason).toBe('pause_turn');
-    expect(msg1.content.map(b => b.type)).toEqual([
+    expect(seenQueries).toEqual(['floway docs']);
+    expect(subRequestDumpWasNull).toBe(true);
+    expect(subRequestFetcherWasUnwrapped).toBe(true);
+    expect(bodyJson.stop_reason).toBe('pause_turn');
+    expect(bodyJson.content.map(block => block.type)).toEqual([
       'redacted_thinking',
       'server_tool_use',
       'web_search_tool_result',
     ]);
-    expect(msg1.content[1]?.id).toBe('srvtoolu_search_1');
-    expect(msg1.usage.server_tool_use?.web_search_requests).toBe(1);
-    expect(subRequestCalls).toHaveLength(1);
-    expect(subRequestCalls[0]?.request).toEqual({
-      kind: 'provider',
-      query: {
-        query: 'floway pipeline',
-        allowedDomains: undefined,
-        blockedDomains: undefined,
-        userLocation: undefined,
-      },
-    });
-    // Sub-request services are isolated (parent dump must NOT leak into sub-request)
-    expect(subRequestCalls[0]?.hadDump).toBe(false);
-    h1.host.discard(call1);
-    h1.host.close();
-    await h1.flushBackground();
-    expect(h1.errors).toEqual([]);
+    expect(bodyJson.usage.server_tool_use?.web_search_requests).toBe(1);
 
-    // Round 2: Replay owned web_search_tool_result -> decoded to tool_result + citation rewritten back to web_search_result_location
-    const encryptedResult = encodeWebSearchResultPayload({
-      content: [{ type: 'text', text: 'Floway pipeline v8 reference.' }],
-    });
-    const h2 = createTestHost();
-    const call2 = h2.host.run(
-      anthropicMessagesHttp,
-      {
-        'http.url': 'https://gateway.local/v1/messages',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'claude-ws',
-          max_tokens: 256,
-          stream: false,
-          messages: [
-            { role: 'user', content: 'Find floway docs' },
-            {
-              role: 'assistant',
-              content: [
-                { type: 'server_tool_use', id: 'srvtoolu_search_1', name: 'web_search', input: { query: 'floway pipeline' } },
-                {
-                  type: 'web_search_tool_result',
-                  tool_use_id: 'srvtoolu_search_1',
-                  content: [
-                    {
-                      type: 'web_search_result',
-                      url: 'https://floway.example/docs',
-                      title: 'Floway Docs',
-                      encrypted_content: encryptedResult,
-                      page_age: '1 day ago',
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        }),
-        'serve.startedAt': Date.now(),
-      },
-      { services },
-    );
-    const res2 = await call2;
-    expect(res2.http?.status).toBe(200);
-    const msg2 = JSON.parse(await readBodyText(h2.host, res2.http?.body ?? null)) as {
-      content: Array<{
-        type: string;
-        citations?: Array<{ type: string; url?: string; encrypted_index?: string }>;
-      }>;
-    };
-    const textBlock = msg2.content.find(block => block.type === 'text');
-    const citation = textBlock?.citations?.[0];
-    expect(citation?.type).toBe('web_search_result_location');
-    expect(citation?.url).toBe('https://floway.example/docs');
-    expect(citation?.encrypted_index).toBe(encodeWebSearchCitationPayload({
-      search_result_index: 0,
-      start_block_index: 0,
-      end_block_index: 0,
-    }));
-    // Upstream received rewritten tool_use + user tool_result search_result block
-    expect(seenPayloads[1]?.messages[2]?.role).toBe('user');
-    h2.host.discard(call2);
-    h2.host.close();
-    await h2.flushBackground();
-    expect(h2.errors).toEqual([]);
+    await bg.drainAndExpectNoErrors();
   });
 
-  test('cross-protocol translation targets OpenAI Chat Completions and Gemini GenerateContent and strips anthropic-beta', async () => {
-    const seenHeaders: HttpHeaders[] = [];
-    const plugin = createMockUpstreamPlugin('custom', {
-      openaiChatCompletions: createMockUpstreamPipeline('openaiChatCompletions', async ({ headers, scope }) => {
-        seenHeaders.push(headers);
-        return {
-          http: httpHead(200),
-          outcome: {
-            kind: 'stream',
-            stream: streamFromItems<OpenAIChatCompletionsStreamEvent>(scope, [
-              {
-                ok: true,
-                value: {
-                  id: 'chatcmpl_tr',
-                  object: 'chat.completion.chunk',
-                  created: 1_700_000_000,
-                  model: 'gpt-backend',
-                  choices: [{ index: 0, delta: { content: 'via-openai' }, finish_reason: 'stop' }],
-                  usage: { prompt_tokens: 11, completion_tokens: 3, total_tokens: 14 },
-                },
-              },
-            ]),
-          },
-        };
-      }),
-      geminiGenerateContent: createMockUpstreamPipeline('geminiGenerateContent', async ({ headers, scope }) => {
-        seenHeaders.push(headers);
-        return {
-          http: httpHead(200),
-          outcome: {
-            kind: 'stream',
-            stream: streamFromItems<GeminiGenerateContentStreamEvent>(scope, [
-              {
-                ok: true,
-                value: {
-                  candidates: [
-                    {
-                      index: 0,
-                      content: { role: 'model', parts: [{ text: 'via-gemini' }] },
-                      finishReason: 'STOP',
-                    },
-                  ],
-                  usageMetadata: { promptTokenCount: 14, candidatesTokenCount: 5, totalTokenCount: 19 },
-                },
-              },
-            ]),
-          },
-        };
-      }),
-    });
-
-    const { anthropicMessagesHttp } = assembleThreeChatPipelines({ plugins: [plugin] });
-    const { repo, services } = createTestGatewayServices();
-    await seedChatModel(repo, {
-      upstreamId: 'up_oa',
-      modelId: 'gpt-backend',
-      endpoints: { openaiChatCompletions: {} },
-    });
-    await seedChatModel(repo, {
-      upstreamId: 'up_gem',
-      modelId: 'gemini-backend',
-      endpoints: { geminiGenerateContent: {} },
-    });
-
-    for (const [model, expectedTarget, expectedText] of [
-      ['gpt-backend', 'openaiChatCompletions', 'via-openai'],
-      ['gemini-backend', 'geminiGenerateContent', 'via-gemini'],
-    ] as const) {
-      const h = createTestHost();
-      const call = h.host.run(
-        anthropicMessagesHttp,
-        {
-          'http.url': 'https://gateway.local/v1/messages',
-          'http.method': 'POST',
-          'http.headers': [
-            ['content-type', 'application/json'],
-            ['anthropic-beta', 'interleaved-thinking-2025-05-14'],
-          ],
-          'http.body': jsonBytes({
-            model,
-            max_tokens: 64,
-            stream: false,
-            messages: [{ role: 'user', content: 'hi' }],
-          }),
-          'serve.startedAt': Date.now(),
-        },
-        { services },
-      );
-      const res = await call;
-      expect(res.http?.status).toBe(200);
-      expect(res.candidate?.targetApi).toBe(expectedTarget);
-      const body = JSON.parse(await readBodyText(h.host, res.http?.body ?? null)) as {
-        content: Array<{ type: string; text?: string }>;
-      };
-      expect(body.content.find(block => block.type === 'text')?.text).toBe(expectedText);
-      h.host.discard(call);
-      h.host.close();
-      await h.flushBackground();
-      expect(h.errors).toEqual([]);
-    }
-
-    for (const headers of seenHeaders) {
-      expect(headers.some(([name]) => name.toLowerCase() === 'anthropic-beta')).toBe(false);
-    }
-  });
-
-  test('hosted-tools web search shim terminates immediately on in-band error without invoking search, and obeys abort-first on cancelled search', async () => {
-    // 1. In-band error event before content_block_stop terminates iteration and never calls localWebSearch
-    let searchCallsAfterError = 0;
-    let tailDrainedAfterError = false;
-    const localWebSearch1 = createMockLocalWebSearchEntry(async () => {
-      searchCallsAfterError += 1;
-      return { kind: 'provider', result: { type: 'ok', results: [] } };
-    });
-    const plugin1 = createMockUpstreamPlugin('custom', {
-      anthropicMessages: createMockUpstreamPipeline('anthropicMessages', async ({ payload, scope }) => ({
-        http: httpHead(200),
-        outcome: {
-          kind: 'stream',
-          stream: scope.createStream<AnthropicMessagesStreamEventEx, ProtocolStreamError>(async function* () {
-            yield {
-              ok: true,
-              value: {
-                type: 'message_start',
-                message: {
-                  id: 'msg_err_ws',
-                  type: 'message',
-                  role: 'assistant',
-                  model: payload.model,
-                  content: [],
-                  stop_reason: null,
-                  stop_details: null,
-                  container: null,
-                  diagnostics: null,
-                  stop_sequence: null,
-                  usage: createAnthropicMessagesUsage(10, 0),
-                },
-              },
-            };
-            yield {
-              ok: true,
-              value: {
-                type: 'content_block_start',
-                index: 0,
-                content_block: {
-                  type: 'tool_use',
-                  id: 'toolu_err_1',
-                  name: 'web_search',
-                  input: {},
-                  caller: { type: 'direct' },
-                },
-              },
-            };
-            yield {
-              ok: true,
-              value: {
-                type: 'content_block_delta',
-                index: 0,
-                delta: { type: 'input_json_delta', partial_json: '{"query":"never run"}' },
-              },
-            };
-            yield {
-              ok: true,
-              value: {
-                type: 'error',
-                error: { type: 'overloaded_error', message: 'mid-search overload' },
-              },
-            };
-            yield { ok: true, value: { type: 'content_block_stop', index: 0 } };
-            tailDrainedAfterError = true;
-          }),
-        },
-      })),
-    });
-
-    const { anthropicMessagesHttp: http1 } = assembleThreeChatPipelines({
-      plugins: [plugin1],
-      search: { localWebSearch: localWebSearch1 },
-    });
-    const { repo: repo1, services: services1 } = createTestGatewayServices();
-    await repo1.webSearchConfig.save({
-      ...DEFAULT_WEB_SEARCH_CONFIG,
+  it('handles translated truncation, Ok error events through serialize/affinity/web-search-shim, abort-first 499, inconsistent 5m/1h cache usage, and web-search abort vs panic', async () => {
+    installDumpStubs(initDumpStore, initDumpBroker);
+    const repo = new InMemoryRepo();
+    const user: User = (await repo.users.getById(1))!;
+    const apiKey = buildApiKey(user.id);
+    await repo.apiKeys.save(apiKey);
+    await repo.webSearchConfig.save({
       backend: 'tavily',
-      tavily: { apiKey: 'tvly-test-key' },
+      tavily: { apiKey: 'tvly-key' },
+      microsoftWebIq: { apiKey: '' },
+      jina: { apiKey: '' },
+      passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     });
-    await seedChatModel(repo1, {
-      upstreamId: 'up_ws_err',
-      modelId: 'claude-ws-err',
+
+    const nativeModel: UpstreamModel = {
+      id: 'claude-edge',
+      upstreamModelId: 'claude-edge',
+      limits: {},
+      kind: 'chat',
       endpoints: { anthropicMessages: {} },
-      enabledFlags: ['anthropic-messages-web-search-shim'],
-    });
-
-    const h1 = createTestHost();
-    const c1 = h1.host.run(
-      http1,
-      {
-        'http.url': 'https://gateway.local/v1/messages',
-        'http.method': 'POST',
-        'http.headers': [['content-type', 'application/json']],
-        'http.body': jsonBytes({
-          model: 'claude-ws-err',
-          max_tokens: 128,
-          stream: true,
-          tools: [{ type: 'web_search_20250305', name: 'web_search' }],
-          messages: [{ role: 'user', content: 'search' }],
-        }),
-        'serve.startedAt': Date.now(),
+      opaqueBlobCompatibilityScope: { bindToUpstream: true },
+      enabledFlags: ['serialize-stream-items', 'anthropic-messages-web-search-shim'],
+    };
+    const translatedModel: UpstreamModel = {
+      id: 'gpt-edge-translated',
+      upstreamModelId: 'gpt-edge-translated',
+      limits: {},
+      kind: 'chat',
+      endpoints: { openaiResponses: {} },
+      opaqueBlobCompatibilityScope: { bindToUpstream: true },
+      enabledFlags: [],
+    };
+    await repo.upstreams.insert({
+      upstream: buildCustomUpstreamRecord({ id: 'up-edge', name: 'Edge' }),
+      modelsWrite: {
+        models: [
+          { model: nativeModel, source: 'auto' },
+          { model: translatedModel, source: 'auto' },
+        ],
+        cacheAction: { kind: 'set-fresh', revision: 1, fetchedAt: Date.now() },
       },
-      { services: services1 },
-    );
-    const r1 = await c1;
-    const sse1 = await readBodyText(h1.host, r1.http?.body ?? null);
-    expect(sse1).toContain('mid-search overload');
-    expect(searchCallsAfterError).toBe(0);
-    h1.host.discard(c1);
-    h1.host.close();
-    await h1.flushBackground();
-    expect(tailDrainedAfterError).toBe(true);
-    expect(h1.errors).toEqual([]);
-
-    // 2. Abort-first when localWebSearch returns a provider error while parent signal aborts
-    const h2 = createTestHost();
-    const abortReason = new Error('client disconnected during search');
-    const localWebSearch2 = createMockLocalWebSearchEntry(async () => {
-      h2.controller.abort(abortReason);
-      return {
-        kind: 'provider',
-        result: { type: 'error', errorCode: 'unavailable' },
-      };
     });
-    const plugin2 = createMockUpstreamPlugin('custom', {
-      anthropicMessages: createMockUpstreamPipeline('anthropicMessages', async ({ payload, scope }) => ({
-        http: httpHead(200),
-        outcome: {
-          kind: 'stream',
-          stream: streamFromItems<AnthropicMessagesStreamEventEx>(scope, [
-            {
+
+    let nativeMode:
+      | 'ok-error-interleaved'
+      | 'ok-error-mid-search'
+      | 'search-abort-err'
+      | 'search-abort-panic'
+      | 'inconsistent-cache'
+      | 'abort-scalar'
+      | 'abort-stream'
+      | 'complete-under-abort'
+      | 'truncated-under-abort' = 'ok-error-interleaved';
+    let activeAbortController: AbortController | undefined;
+
+    const searchSpace = defineFacts<
+      {
+        readonly auth: GatewayAuth;
+        readonly backend: unknown;
+        readonly backendName: 'exa' | 'tavily' | 'firecrawl';
+        readonly request: { readonly query: string };
+      },
+      { readonly result: WebSearchBackendResult }
+    >();
+    const stubSearchEntry: LocalWebSearchQueryEntry = asEntry(searchSpace.compose('test:edge-web-search', {
+      entry: {
+        auth: required<GatewayAuth>(),
+        backend: required<unknown>(),
+        backendName: required<'exa' | 'tavily' | 'firecrawl'>(),
+        request: required<{ readonly query: string }>(),
+      },
+      exit: {
+        result: required<WebSearchBackendResult>(),
+      },
+      stages: [],
+      ending: searchSpace.defineStage({
+        name: 'test:edge-web-search:exec',
+        request: {
+          needs: {
+            auth: required<GatewayAuth>(),
+            backend: required<unknown>(),
+            backendName: required<'exa' | 'tavily' | 'firecrawl'>(),
+            request: required<{ readonly query: string }>(),
+          },
+        },
+        return: {
+          provides: {
+            result: required<WebSearchBackendResult>(),
+          },
+        },
+        execute: async () => {
+          if (nativeMode === 'search-abort-err') {
+            activeAbortController?.abort(new Error('client aborted during search'));
+            return { result: { type: 'error', errorCode: 'unavailable' } };
+          }
+          if (nativeMode === 'search-abort-panic') {
+            activeAbortController?.abort(new Error('client aborted before panic'));
+            throw new Error('web search stage bug after abort');
+          }
+          return { result: { type: 'ok', results: [] } };
+        },
+      }),
+    }) as unknown as Parameters<typeof asEntry>[0]) as unknown as LocalWebSearchQueryEntry;
+
+    const plugins: Partial<Record<UpstreamKind, UpstreamPlugin>> = {
+      custom: createStubPlugin('custom', {
+        anthropicMessages: createAnthropicProvider(async (_facts, emit) => {
+          if (nativeMode === 'abort-scalar') {
+            activeAbortController?.abort(new Error('abort scalar'));
+            return {
+              http: { status: 502, headers: [], body: null, startedAt: performance.now() },
+              outcome: {
+                kind: 'error',
+                error: { source: 'upstream', status: 502, body: { error: { type: 'api_error', message: 'fail' } } },
+              },
+            };
+          }
+          if (nativeMode === 'abort-stream') {
+            return emit.stream(async function* () {
+              activeAbortController?.abort(new Error('abort stream'));
+              yield {
+                ok: false,
+                error: { kind: 'transport', message: 'reset', cause: new Error('reset') },
+              };
+            });
+          }
+          if (nativeMode === 'complete-under-abort') {
+            return emit.stream(async function* () {
+              const events = standardAnthropicEvents('claude-edge', 'finished cleanly');
+              for (const event of events) {
+                if (event.type === 'message_stop') {
+                  activeAbortController?.abort(new Error('abort at final frame'));
+                }
+                yield { ok: true, value: event };
+              }
+            });
+          }
+          if (nativeMode === 'truncated-under-abort') {
+            return emit.stream(async function* () {
+              yield { ok: true, value: standardAnthropicEvents('claude-edge', 'partial')[0]! };
+              activeAbortController?.abort(new Error('abort before message_stop'));
+            });
+          }
+          if (nativeMode === 'ok-error-interleaved') {
+            return emit.stream(async function* () {
+              const start = standardAnthropicEvents('claude-edge', '')[0]!;
+              yield { ok: true, value: start };
+              // Interleaved open blocks (block 1 buffered behind block 0) interrupted by an Ok error event.
+              yield { ok: true, value: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } } };
+              yield { ok: true, value: { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } } };
+              yield {
+                ok: true,
+                value: {
+                  type: 'error',
+                  error: { type: 'overloaded_error', message: 'Upstream overloaded' },
+                } as unknown as AnthropicMessagesStreamEventEx,
+              };
+            });
+          }
+          if (nativeMode === 'ok-error-mid-search') {
+            return emit.stream(async function* () {
+              const start = standardAnthropicEvents('claude-edge', '')[0]!;
+              yield { ok: true, value: start };
+              yield {
+                ok: true,
+                value: {
+                  type: 'content_block_start',
+                  index: 0,
+                  content_block: { type: 'tool_use', id: 'toolu_err_1', name: 'web_search', input: {} },
+                },
+              };
+              yield {
+                ok: true,
+                value: {
+                  type: 'error',
+                  error: { type: 'overloaded_error', message: 'Mid-search upstream error' },
+                } as unknown as AnthropicMessagesStreamEventEx,
+              };
+            });
+          }
+          if (nativeMode === 'search-abort-err' || nativeMode === 'search-abort-panic') {
+            return emit.stream(async function* () {
+              const start = standardAnthropicEvents('claude-edge', '')[0]!;
+              yield { ok: true, value: start };
+              yield {
+                ok: true,
+                value: {
+                  type: 'content_block_start',
+                  index: 0,
+                  content_block: { type: 'tool_use', id: 'toolu_ws_abort', name: 'web_search', input: {} },
+                },
+              };
+              yield {
+                ok: true,
+                value: {
+                  type: 'content_block_delta',
+                  index: 0,
+                  delta: { type: 'input_json_delta', partial_json: '{"query":"abort test"}' },
+                },
+              };
+              yield { ok: true, value: { type: 'content_block_stop', index: 0 } };
+              yield { ok: true, value: { type: 'message_stop' } };
+            });
+          }
+          // inconsistent-cache: 5m + 1h (70) !== flat cache_creation_input_tokens (50) must not throw RangeError.
+          return emit.stream(async function* () {
+            yield {
               ok: true,
               value: {
                 type: 'message_start',
                 message: {
-                  id: 'msg_abort_ws',
+                  id: 'msg_inconsistent_cache',
                   type: 'message',
                   role: 'assistant',
-                  model: payload.model,
+                  model: 'claude-edge',
                   content: [],
                   stop_reason: null,
                   stop_details: null,
                   container: null,
                   diagnostics: null,
                   stop_sequence: null,
-                  usage: createAnthropicMessagesUsage(10, 0),
+                  usage: {
+                    ...createAnthropicMessagesUsage(20, 0),
+                    cache_creation_input_tokens: 50,
+                    cache_creation: {
+                      ephemeral_5m_input_tokens: 40,
+                      ephemeral_1h_input_tokens: 30,
+                    },
+                  },
                 },
               },
-            },
-            {
+            };
+            yield { ok: true, value: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } } };
+            yield { ok: true, value: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Safe usage' } } };
+            yield { ok: true, value: { type: 'content_block_stop', index: 0 } };
+            yield {
               ok: true,
               value: {
-                type: 'content_block_start',
-                index: 0,
-                content_block: {
-                  type: 'tool_use',
-                  id: 'toolu_abort_1',
-                  name: 'web_search',
-                  input: {},
-                  caller: { type: 'direct' },
-                },
+                type: 'message_delta',
+                delta: { container: null, stop_reason: 'end_turn', stop_details: null, stop_sequence: null },
+                usage: toAnthropicMessagesUsageDelta(createAnthropicMessagesUsage(20, 6)),
               },
-            },
-            {
-              ok: true,
-              value: {
-                type: 'content_block_delta',
-                index: 0,
-                delta: { type: 'input_json_delta', partial_json: '{"query":"cancelled"}' },
-              },
-            },
-            { ok: true, value: { type: 'content_block_stop', index: 0 } },
-            { ok: true, value: { type: 'message_stop' } },
-          ]),
-        },
-      })),
-    });
-
-    const { anthropicMessagesBody: body2 } = assembleThreeChatPipelines({
-      plugins: [plugin2],
-      search: { localWebSearch: localWebSearch2 },
-    });
-    const { repo: repo2, services: services2 } = createTestGatewayServices();
-    await repo2.webSearchConfig.save({
-      ...DEFAULT_WEB_SEARCH_CONFIG,
-      backend: 'tavily',
-      tavily: { apiKey: 'tvly-test-key' },
-    });
-    const c2 = h2.host.run(
-      asEntry(body2),
-      {
-        'http.headers': [['content-type', 'application/json']],
-        upstream: stubUpstreamSnapshot({ id: 'up_ws_abort', kind: 'custom' }),
-        model: stubUpstreamModelSnapshot({
-          id: 'claude-ws-abort',
-          upstreamModelId: 'claude-ws-abort',
-          enabledFlags: ['anthropic-messages-web-search-shim'],
+            };
+            yield { ok: true, value: { type: 'message_stop' } };
+          });
         }),
-        target: 'anthropicMessages',
-        payload: {
-          model: 'claude-ws-abort',
-          max_tokens: 128,
-          tools: [{ type: 'web_search_20250305', name: 'web_search' }],
-          messages: [{ role: 'user', content: 'search' }],
-        },
-      },
-      { services: services2 },
-    );
-    const r2 = await c2;
-    expect(r2.outcome.kind).toBe('stream');
-    let sawAbortCause: unknown;
-    let sawProviderErrorResult = false;
-    if (r2.outcome.kind === 'stream') {
-      for await (const item of h2.host.read(r2.outcome.stream)) {
-        if (!item.ok) {
-          sawAbortCause = item.error.kind === 'abort' ? item.error.cause : undefined;
-          break;
-        }
-        if (item.value.type === 'content_block_start' && item.value.content_block.type === 'web_search_tool_result') {
-          sawProviderErrorResult = true;
-        }
-      }
-    }
-    expect(sawProviderErrorResult).toBe(false);
-    expect(sawAbortCause).toBe(abortReason);
-    h2.host.discard(c2);
-    h2.host.close();
-    await h2.flushBackground();
-    expect(h2.errors).toEqual([]);
-  });
+        // Translated target that emits a partial OpenAI Responses stream and closes without response.completed.
+        openaiResponses: createOpenAIResponsesProvider(async (_facts, emit) => emit.stream(async function* () {
+          yield {
+            ok: true,
+            value: {
+              type: 'response.created',
+              sequence_number: 0,
+              response: {
+                id: 'resp_trunc_1',
+                object: 'response',
+                model: 'gpt-edge-translated',
+                status: 'in_progress',
+                error: null,
+                incomplete_details: null,
+                output: [],
+              },
+            },
+          };
+          yield {
+            ok: true,
+            value: {
+              type: 'response.output_item.added',
+              sequence_number: 1,
+              output_index: 0,
+              item: { type: 'message', id: 'msg_t1', role: 'assistant', status: 'in_progress', content: [] },
+            },
+          };
+          yield {
+            ok: true,
+            value: {
+              type: 'response.output_text.delta',
+              sequence_number: 2,
+              item_id: 'msg_t1',
+              output_index: 0,
+              content_index: 0,
+              delta: 'partial translated text',
+            },
+          };
+        })),
+      }),
+    };
 
-  test('preserves response canary across ALL Anthropic Messages body stages including answerClaudeCodeProbe and hosted-tools', async () => {
-    const plugin = createMockUpstreamPlugin('custom', {
-      anthropicMessages: createMockUpstreamPipeline('anthropicMessages', async ({ payload, scope }) => ({
-        http: httpHead(200),
-        outcome: {
-          kind: 'stream',
-          stream: streamFromItems<AnthropicMessagesStreamEventEx>(
-            scope,
-            sampleAnthropicEvents(payload.model, 'canary-claude').map(value => ({ ok: true as const, value })),
-          ),
-        },
-      })),
-    });
-    const egress = createAnthropicMessagesEgress([plugin]);
-    const localWebSearch = createMockLocalWebSearchEntry(async () => ({
-      kind: 'provider',
-      result: { type: 'ok', results: [] },
-    }));
-
-    const space = chatFactsFor<'anthropicMessages'>();
-    const canary = createResponseCanary(space);
-    const entry = asEntry(canary.space.compose('test.anthropic.body-canary', {
-      entry: chatBodyEntrySlots<'anthropicMessages'>(),
-      exit: {
-        ...chatBodyExitSlots<'anthropicMessages'>(),
-        [canary.key]: optional<symbol>(),
-      },
-      stages: [
-        answerClaudeCodeProbe,
-        createAnthropicMessagesHostedToolsStage({ localWebSearch }),
-        stripAnthropicMessagesBilling,
-        disableAnthropicMessagesForcedToolReasoning,
-        normalizeAnthropicMessagesEmptyToolsToolChoice,
-        canary.inject,
-      ],
-      ending: routeAnthropicMessages,
+    const holder: {
+      anthropic?: ChatBodyPipeline<'anthropicMessages'>;
+      responses?: ChatBodyPipeline<'openaiResponses'>;
+    } = {};
+    holder.responses = createOpenAIResponsesBodyPipeline({
+      plugins,
       targets: {
-        native: egress,
-        openaiChatCompletions: createStubChatBody('openaiChatCompletions'),
-        openaiResponses: createStubChatBody('openaiResponses'),
-        geminiGenerateContent: createStubChatBody('geminiGenerateContent'),
+        anthropicMessages: () => holder.anthropic!,
+        openaiChatCompletions: unusedBody<'openaiChatCompletions'>(),
+        geminiGenerateContent: unusedBody<'geminiGenerateContent'>(),
       },
+      subRequests: unusedSubRequests(),
+    });
+    holder.anthropic = createAnthropicMessagesBodyPipeline({
+      plugins,
+      targets: {
+        openaiResponses: () => holder.responses!,
+        openaiChatCompletions: unusedBody<'openaiChatCompletions'>(),
+        geminiGenerateContent: unusedBody<'geminiGenerateContent'>(),
+      },
+      subRequests: { localWebSearchQuery: stubSearchEntry },
+    });
+    const entry = asEntry(createAnthropicMessagesHttpPipeline({ body: holder.anthropic }));
+
+    const bg = createStrictWaitUntil();
+    const app = new Hono<{ Variables: AuthVars }>();
+    app.use('*', async (c, next) => {
+      c.set('apiKey', apiKey);
+      c.set('user', user);
+      await next();
+    });
+    app.post('/v1/messages', c => servePipelineHttp(c, {
+      entry,
+      panicResponse: DATA_PLANE_HTTP_ROUTES_BY_ID.anthropicMessages.panicResponse,
+      plugins: plugins as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
+      repo,
+      runtimeLocation: 'TEST',
+      waitUntil: bg.waitUntil,
     }));
 
-    const { services } = createTestGatewayServices();
-    const { host, errors, flushBackground } = createTestHost();
-    const call = host.run(
-      entry,
-      {
-        'http.headers': [['content-type', 'application/json']],
-        upstream: stubUpstreamSnapshot({ id: 'up_c', kind: 'custom' }),
-        model: stubUpstreamModelSnapshot({ id: 'claude-canary', upstreamModelId: 'claude-canary' }),
-        target: 'anthropicMessages',
-        payload: {
-          model: 'claude-canary',
-          max_tokens: 64,
-          messages: [{ role: 'user', content: 'hi' }],
-        },
-      },
-      { services },
-    );
-    const result = await call;
-    expect(result.http?.status).toBe(200);
-    expect(result[canary.key]).toBe(canary.token);
-    if (result.outcome.kind === 'stream') {
-      for await (const _item of host.read(result.outcome.stream)) {
-        // drain
-      }
-    }
-    host.discard(call);
-    host.close();
-    await flushBackground();
-    expect(errors).toEqual([]);
+    // 1. Truncated translated stream caught in encode-http (both SSE trailer & non-streaming 502).
+    const truncSseRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-edge-translated',
+        max_tokens: 64,
+        stream: true,
+        messages: [{ role: 'user', content: 'Truncate translated sse' }],
+      }),
+    });
+    expect(truncSseRes.status).toBe(200);
+    const truncSseText = await truncSseRes.text();
+    expect(truncSseText).toContain('event: error');
+    expect(truncSseText).toContain('"type":"api_error"');
+
+    const truncJsonRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-edge-translated',
+        max_tokens: 64,
+        stream: false,
+        messages: [{ role: 'user', content: 'Truncate translated json' }],
+      }),
+    });
+    expect(truncJsonRes.status).toBe(502);
+
+    // 2. Ok { type: 'error' } flushes cleanly through serialize-stream + affinity + encode-http.
+    nativeMode = 'ok-error-interleaved';
+    const okErrRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-edge',
+        max_tokens: 64,
+        stream: true,
+        messages: [{ role: 'user', content: 'Interleaved error' }],
+      }),
+    });
+    expect(okErrRes.status).toBe(200);
+    const okErrSse = await okErrRes.text();
+    expect(okErrSse).toContain('event: error');
+    expect(okErrSse).toContain('Upstream overloaded');
+    expect(okErrSse).not.toContain('active item never closed');
+
+    // 3. Ok { type: 'error' } mid web-search tool block passes through immediately without deferral failure.
+    nativeMode = 'ok-error-mid-search';
+    const midSearchErrRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-edge',
+        max_tokens: 64,
+        stream: true,
+        tools: [{ type: 'web_search_20250305', name: 'web_search' }],
+        messages: [{ role: 'user', content: 'Search then error' }],
+      }),
+    });
+    expect(midSearchErrRes.status).toBe(200);
+    const midSearchErrSse = await midSearchErrRes.text();
+    expect(midSearchErrSse).toContain('Mid-search upstream error');
+    expect(midSearchErrSse).not.toContain('before its content block closed');
+
+    // 4. Inconsistent 5m/1h cache_creation usage degrades safely without RangeError.
+    nativeMode = 'inconsistent-cache';
+    const cacheRes = await app.request('/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-edge',
+        max_tokens: 64,
+        stream: false,
+        messages: [{ role: 'user', content: 'Cache split test' }],
+      }),
+    });
+    expect(cacheRes.status, await cacheRes.clone().text()).toBe(200);
+    await bg.drainAndExpectNoErrors();
+    const cacheUsage = (await repo.usage.listAll()).find(row => row.model === 'claude-edge');
+    expect(cacheUsage).toBeDefined();
+    expect(tokenCountsFromUsage(cacheUsage!)).toMatchObject({
+      // 15 (ok-error-interleaved) + 15 (ok-error-mid-search) + 20 (inconsistent-cache) = 50.
+      input: 50,
+      input_cache_write: 50,
+      output: 6,
+    });
+
+    // 5. Abort-first returns 499 empty body on scalar and non-streaming collection errors.
+    nativeMode = 'abort-scalar';
+    activeAbortController = new AbortController();
+    const scalarAbortRes = await app.request(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'claude-edge', max_tokens: 64, stream: false, messages: [{ role: 'user', content: 'abort' }] }),
+      signal: activeAbortController.signal,
+    }));
+    expect(scalarAbortRes.status).toBe(499);
+    expect(await scalarAbortRes.text()).toBe('');
+
+    nativeMode = 'abort-stream';
+    activeAbortController = new AbortController();
+    const streamAbortRes = await app.request(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'claude-edge', max_tokens: 64, stream: false, messages: [{ role: 'user', content: 'abort' }] }),
+      signal: activeAbortController.signal,
+    }));
+    expect(streamAbortRes.status).toBe(499);
+    expect(await streamAbortRes.text()).toBe('');
+
+    // Non-streaming complete stream ending with message_stop still returns 200 even when signal aborts at/before message_stop;
+    // a truncated stream without message_stop under abort returns 499.
+    nativeMode = 'complete-under-abort';
+    activeAbortController = new AbortController();
+    const completeUnderAbortRes = await app.request(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'claude-edge', max_tokens: 64, stream: false, messages: [{ role: 'user', content: 'complete abort' }] }),
+      signal: activeAbortController.signal,
+    }));
+    expect(completeUnderAbortRes.status).toBe(200);
+    const completeUnderAbortBody = await completeUnderAbortRes.json() as { content: Array<{ type: string; text?: string }> };
+    expect(completeUnderAbortBody.content.find(block => block.type === 'text')?.text).toBe('finished cleanly');
+
+    nativeMode = 'truncated-under-abort';
+    activeAbortController = new AbortController();
+    const truncatedUnderAbortRes = await app.request(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'claude-edge', max_tokens: 64, stream: false, messages: [{ role: 'user', content: 'truncated abort' }] }),
+      signal: activeAbortController.signal,
+    }));
+    expect(truncatedUnderAbortRes.status).toBe(499);
+    expect(await truncatedUnderAbortRes.text()).toBe('');
+
+    // 6. web-search-shim abort-first on backend error omits web_search_tool_result block.
+    nativeMode = 'search-abort-err';
+    activeAbortController = new AbortController();
+    const wsAbortErrRes = await app.request(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-edge',
+        max_tokens: 64,
+        stream: true,
+        tools: [{ type: 'web_search_20250305', name: 'web_search' }],
+        messages: [{ role: 'user', content: 'search abort err' }],
+      }),
+      signal: activeAbortController.signal,
+    }));
+    const wsAbortErrSse = await wsAbortErrRes.text();
+    expect(wsAbortErrSse).not.toContain('web_search_tool_result');
+    await bg.drainAndExpectNoErrors();
+
+    // 7. web-search-shim propagates stage panic even when signal is aborted (never swallowed).
+    nativeMode = 'search-abort-panic';
+    activeAbortController = new AbortController();
+    const wsAbortPanicSseRes = await app.request(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-edge',
+        max_tokens: 64,
+        stream: true,
+        tools: [{ type: 'web_search_20250305', name: 'web_search' }],
+        messages: [{ role: 'user', content: 'search abort panic sse' }],
+      }),
+      signal: activeAbortController.signal,
+    }));
+    await wsAbortPanicSseRes.text().catch(() => undefined);
+    const backgroundErrors = await bg.takeErrors();
+    expect(
+      backgroundErrors.some(error => error instanceof Error && error.message.includes('web search stage bug after abort')),
+    ).toBe(true);
+    expect(
+      backgroundErrors.every(error => error instanceof Error && error.message.includes('web search stage bug after abort')),
+    ).toBe(true);
+
+    // Non-streaming collection also propagates the live stage panic straight to panicResponse (500).
+    activeAbortController = new AbortController();
+    const wsAbortPanicJsonRes = await app.request(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-edge',
+        max_tokens: 64,
+        stream: false,
+        tools: [{ type: 'web_search_20250305', name: 'web_search' }],
+        messages: [{ role: 'user', content: 'search abort panic json' }],
+      }),
+      signal: activeAbortController.signal,
+    }));
+    expect(wsAbortPanicJsonRes.status).toBe(500);
+    expect(await wsAbortPanicJsonRes.text()).toContain('web search stage bug after abort');
+
+    await bg.drainAndExpectNoErrors();
   });
 });

@@ -1,23 +1,20 @@
+import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { localErrorResponse } from '../../../common/lib/errors.ts';
 import {
-  jsonHttpResponse,
-  localHttpHead,
-  openaiInternalErrorPayload,
-} from '../../../common/lib/errors.ts';
-import { parseJsonObjectRequestBody } from '../../../common/lib/parse-body.ts';
-import { chatFactsFor, type ChatDelivery } from '../../common/facts.ts';
+  chatOperationFacts,
+  type OpenAIChatCompletionsDelivery,
+} from '../../common/facts.ts';
+import { openaiLocalProtocolError } from '../../common/lib/protocol-errors.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
-import type { JsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import { toInternalDebugError } from '@floway-dev/upstream';
 
-const { defineStage } = chatFactsFor<'openaiChatCompletions'>();
-
-const isOpenAIChatCompletionsPayload = (value: JsonObject): value is OpenAIChatCompletionsPayloadEx =>
-  typeof value.model === 'string' && Array.isArray(value.messages);
-
-export const parseOpenAIChatCompletions = defineStage({
-  name: 'openaiChatCompletions.parse',
+export const parseOpenAIChatCompletionsStage = chatOperationFacts<
+  'openaiChatCompletions',
+  OpenAIChatCompletionsDelivery
+>().defineStage({
+  name: 'parse:openai-chat-completions',
   through: {
     request: {
       needs: {
@@ -27,79 +24,81 @@ export const parseOpenAIChatCompletions = defineStage({
         'serve.startedAt': required<number>(),
       },
       provides: {
-        payload: required<OpenAIChatCompletionsPayloadEx>(),
-        delivery: required<ChatDelivery>(),
         requestedModel: required<string>(),
+        payload: required<OpenAIChatCompletionsPayloadEx>(),
+        delivery: required<OpenAIChatCompletionsDelivery>(),
       },
       consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
     },
-    response: { needs: {}, provides: {}, consumes: [] },
+    response: {
+      needs: {
+        http: required<HttpResponseFact | null>(),
+      },
+    },
   },
   return: {
     provides: {
       http: required<HttpResponseFact | null>(),
     },
   },
-  async execute(facts, scope) {
-    const {
-      'http.url': _url,
-      'http.method': _method,
-      'http.body': body,
-      'serve.startedAt': _startedAt,
-      ...rest
-    } = facts;
-    const parsed = parseJsonObjectRequestBody(body);
+  execute: async (facts, scope) => {
+    const rawBody = facts['http.body'];
+    const parsed = parseJsonBytes(rawBody ?? new Uint8Array(0));
     if (!parsed.ok) {
-      scope.services.dump?.failed(parsed.error);
-      return {
-        http: jsonHttpResponse(localHttpHead(502), openaiInternalErrorPayload(toInternalDebugError(parsed.error))),
-      };
+      scope.services.dump?.error('gateway');
+      return localErrorResponse(openaiLocalProtocolError(400, `Invalid JSON request body: ${parsed.message}`), 'openai');
+    }
+    if (!isJsonObject(parsed.value)) {
+      scope.services.dump?.error('gateway');
+      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Chat Completions request body must be an object.'), 'openai');
     }
 
-    const raw = parsed.value;
-    const nullableField = raw.prompt_cache_options === null
+    const payload = parsed.value as unknown as OpenAIChatCompletionsPayloadEx;
+    const nullableField = payload.prompt_cache_options === null
       ? 'prompt_cache_options'
-      : raw.user === null
+      : payload.user === null
         ? 'user'
         : undefined;
     if (nullableField !== undefined) {
       scope.services.dump?.error('gateway');
-      return {
-        http: jsonHttpResponse(localHttpHead(400), {
-          error: {
-            message: `Invalid '${nullableField}': expected ${nullableField === 'user' ? 'a string' : 'an object'} when present.`,
-            type: 'invalid_request_error',
-            param: nullableField,
-            code: null,
-          },
-        }),
-      };
+      return localErrorResponse(openaiLocalProtocolError(
+        400,
+        `Invalid '${nullableField}': expected ${nullableField === 'user' ? 'a string' : 'an object'} when present.`,
+        { param: nullableField, code: null },
+      ), 'openai');
     }
 
-    if (!isOpenAIChatCompletionsPayload(raw)) {
+    if (typeof payload.model !== 'string' || payload.model.length === 0) {
       scope.services.dump?.error('gateway');
-      return {
-        http: jsonHttpResponse(localHttpHead(400), {
-          error: {
-            message: 'OpenAI Chat Completions request body must include model string and messages array.',
-            type: 'invalid_request_error',
-            param: typeof raw.model === 'string' ? 'messages' : 'model',
-            code: null,
-          },
-        }),
-      };
+      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Chat Completions request body must include a model string.', { param: 'model', code: null }), 'openai');
     }
 
-    scope.services.dump?.requestedModel(raw.model);
+    if (!Array.isArray(payload.messages)) {
+      scope.services.dump?.error('gateway');
+      return localErrorResponse(openaiLocalProtocolError(400, 'OpenAI Chat Completions request body must include a messages array.', { param: 'messages', code: null }), 'openai');
+    }
+
+    const stream = payload.stream === true;
+    const includeUsageChunk = payload.stream_options?.include_usage === true;
+
+    scope.services.dump?.requestedModel(payload.model);
+    scope.services.dump?.setWantsStream(stream);
+
+    const {
+      'http.url': _url,
+      'http.method': _method,
+      'http.body': _body,
+      'serve.startedAt': _startedAt,
+      ...rest
+    } = facts;
     return await scope.next({
       ...rest,
-      payload: raw,
+      requestedModel: payload.model,
+      payload,
       delivery: {
-        stream: raw.stream === true,
-        includeUsageChunk: raw.stream_options?.include_usage === true,
-        expectedChoices: raw.n ?? 1,
+        stream,
+        includeUsageChunk,
       },
-      requestedModel: raw.model,
     });
   },
 });

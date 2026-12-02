@@ -4,9 +4,26 @@ import { createFetcher } from '../../src/dial/fetcher.ts';
 import type { ProxyEntry } from '../../src/dial/proxy-catalog.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
-import { buildCustomUpstreamRecord } from '../test-utils/app.ts';
 import { ProxyDialError, type ProxyConfig, type SocketDial } from '@floway-dev/proxy';
-import { isReplayableBody, type ReplayableBody } from '@floway-dev/upstream';
+import type { UpstreamRecord } from '@floway-dev/upstream';
+
+const customUpstreamRecord = (id: string): UpstreamRecord => ({
+  id,
+  kind: 'custom',
+  name: id,
+  enabled: true,
+  usageRefreshIntervalMinutes: 0,
+  sortOrder: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  config: { baseUrl: 'https://custom.test', apiKey: '', endpoints: {}, ingressHeadersRules: [] },
+  state: null,
+  flagOverrides: {},
+  disabledPublicModelIds: [],
+  proxyFallbackList: [],
+  modelPrefix: null,
+  hue: 210,
+});
 
 const stubSocketDial: SocketDial = {
   connect: async () => {
@@ -17,12 +34,10 @@ const stubSocketDial: SocketDial = {
   },
 };
 
-// Backoff rows reference saved proxies and upstreams, so the fixtures the
-// fetcher dials through exist in the repository it records against.
 const seededRepo = async (): Promise<InMemoryRepo> => {
   const repo = new InMemoryRepo();
   for (const id of ['a', 'b']) await repo.proxies.insert({ id, name: id, url: `socks5://${id}:1`, dialTimeoutSeconds: null });
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'u' }));
+  await saveUpstreamForTest(repo.upstreams, customUpstreamRecord('u'));
   return repo;
 };
 
@@ -67,9 +82,6 @@ describe('createFetcher', () => {
     const fetcher = createFetcher({
       repo,
       upstreamId: 'u',
-      // No direct-fetch fallback — the only entry is the unknown id, so the
-      // call fails and the typed ProxyDialError surfaces directly (single-
-      // entry chains skip the AggregateError wrapper).
       fallbackList: [{ id: 'p_unknown' }],
       runtimeLocation: 'TEST',
       proxyById: new Map(),
@@ -84,8 +96,6 @@ describe('createFetcher', () => {
       name: 'ProxyDialError',
       stage: 'config',
     });
-    // The unknown-id failure is a control-plane race, not a dial-stage
-    // failure: backoff entries must stay untouched.
     const rows = await repo.proxyBackoffs.listForUpstream('u');
     expect(rows).toEqual([]);
   });
@@ -168,44 +178,40 @@ describe('createFetcher', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('rethrows AbortError without continuing the chain', async () => {
+  it('stops the fallback chain immediately when request signal is aborted without sniffing error classes', async () => {
     const repo = await seededRepo();
     const calls: string[] = [];
+    const controller = new AbortController();
+    const customCancelReason = new Error('cancelled mid-dial');
     const fetcher = createFetcher({
       repo,
       upstreamId: 'u',
-      fallbackList: [{ id: 'direct_fetch' }, { id: 'a' }],
+      fallbackList: [{ id: 'a' }, { id: 'direct_fetch' }],
       runtimeLocation: 'TEST',
       proxyById: new Map([['a', proxyA]]),
       runProxied: async (config: ProxyConfig) => {
         calls.push(`proxy:${config.host}`);
-        return new Response('proxy-should-not-be-called');
+        controller.abort(customCancelReason);
+        throw new ProxyDialError('interrupted during tcp-connect', 'tcp-connect', { cause: customCancelReason });
       },
       runDirectFetch: async () => {
         calls.push('direct');
-        throw new DOMException('client gone', 'AbortError');
+        return new Response('direct-should-not-be-called');
       },
       runDirectConnect: async () => new Response('direct connect'),
       socketDial: () => stubSocketDial,
     });
-    await expect(fetcher('https://api.openai.com', { method: 'GET' }))
-      .rejects.toMatchObject({ name: 'AbortError' });
-    expect(calls).toEqual(['direct']);
-    // No proxy was attempted, so backoff stays empty.
+    await expect(fetcher('https://api.openai.com', { method: 'GET', signal: controller.signal }))
+      .rejects.toThrow('interrupted during tcp-connect');
+    expect(calls).toEqual(['proxy:a']);
+    // Cancellation must not register dial backoff on the proxy.
     expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
   });
 
-  it('opens a fresh replayable body stream for each fallback attempt', async () => {
+  it('replays a Uint8Array request body identically across fallback attempts', async () => {
     const repo = await seededRepo();
-    let opens = 0;
     const observed: string[] = [];
-    const body: ReplayableBody = {
-      contentLength: 12,
-      open: () => {
-        opens += 1;
-        return new Blob(['request body']).stream();
-      },
-    };
+    const body = new TextEncoder().encode('request body');
     const fetcher = createFetcher({
       repo,
       upstreamId: 'u',
@@ -213,13 +219,13 @@ describe('createFetcher', () => {
       runtimeLocation: 'TEST',
       proxyById: new Map([['a', proxyA]]),
       runProxied: async (_config, _target, request) => {
-        if (request.body instanceof Uint8Array || request.body === undefined) throw new Error('expected replayable body');
-        observed.push(await new Response(request.body.open()).text());
+        if (!(request.body instanceof Uint8Array)) throw new Error('expected Uint8Array body');
+        observed.push(new TextDecoder().decode(request.body));
         throw new ProxyDialError('proxy unavailable', 'tcp-connect');
       },
       runDirectFetch: async (_url, init) => {
-        if (!isReplayableBody(init.body)) throw new Error('expected replayable body');
-        observed.push(await new Response(init.body.open()).text());
+        if (!(init.body instanceof Uint8Array)) throw new Error('expected Uint8Array body');
+        observed.push(new TextDecoder().decode(init.body));
         return new Response('direct');
       },
       runDirectConnect: async () => new Response('direct connect'),
@@ -230,15 +236,9 @@ describe('createFetcher', () => {
 
     expect(await response.text()).toBe('direct');
     expect(observed).toEqual(['request body', 'request body']);
-    expect(opens).toBe(2);
   });
 
   it('does not discard a healthy Response when the success-path backoff clear rejects', async () => {
-    // Pre-record a failure so recordDialSuccess has a row to DELETE; then
-    // wedge the backoff repo so the clear write rejects mid-call. The
-    // Response we already hold MUST reach the caller — bookkeeping
-    // failures cannot shadow request outcomes (mirrors the failure
-    // path's existing log-and-swallow policy).
     const repo = await seededRepo();
     await repo.proxyBackoffs.recordDialFailure('a', 'u', 'old');
     const original = repo.proxyBackoffs.recordDialSuccess.bind(repo.proxyBackoffs);
@@ -284,8 +284,6 @@ describe('createFetcher', () => {
     });
 
     expect(await (await fetcher('https://api.openai.com', { method: 'GET' })).text()).toBe('ok');
-    // A saved upstream's cooldown on 'a' does not steer this dial, and the
-    // failure on 'a' plus the success on 'b' leave the table untouched.
     expect(calls).toEqual(['a', 'b']);
     expect(await repo.proxyBackoffs.listAll()).toEqual(before);
   });

@@ -77,7 +77,7 @@ export const openaiChatCompletionsTargetProtocol: TargetProtocol<
       context: flattened.context,
     };
   },
-  readEvents: (frames, context, roundTripReader) =>
-    readOpenAIChatCompletionsEvents(frames, { ...context, roundTrip: roundTripReader }),
+  readEvents: (events, context, roundTripReader) =>
+    readOpenAIChatCompletionsEvents(events, { ...context, roundTrip: roundTripReader }),
   readError: readOpenAIChatCompletionsErrorBody,
 };

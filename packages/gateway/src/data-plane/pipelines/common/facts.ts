@@ -1,100 +1,183 @@
+import type { UsageEntry } from './lib/usage.ts';
+import type {
+  WebSearchBackend,
+  WebSearchBackendName,
+  WebSearchBackendRequest,
+  WebSearchBackendResult,
+  WebSearchFetchPageRequest,
+  WebSearchFetchPageResult,
+} from './lib/web-search-types.ts';
 import type { GatewayServices } from './services.ts';
-import type { UsageQuantities } from '../../../repo/types.ts';
+import type { ApiKey, User } from '../../../repo/types.ts';
+import type { ModelCandidate } from '../../models/resolution.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { defineFacts, type Deferred, type FactSpace } from '@floway-dev/pipeline';
-import type { AliasRules, PricingRuntimeFacts } from '@floway-dev/protocols/common';
+import type { Deferred, Entry, FactSpace } from '@floway-dev/pipeline';
+import type { AliasRules, JsonObject } from '@floway-dev/protocols/common';
+import type { OpenAIImagesEditsPayload, OpenAIImagesGenerationsPayload } from '@floway-dev/protocols/openai-images';
 import {
-  upstreamFactsFor,
-  type ChatTargetApi,
-  type UpstreamModelSnapshot,
+  upstreamBaseFacts,
+  type UpstreamBaseRequestFacts,
+  type UpstreamBaseResponseFacts,
+  type UpstreamModel,
   type UpstreamOperation,
-  type UpstreamRequestFacts,
-  type UpstreamResponseFacts,
+  type UpstreamOutcome,
+  type UpstreamPayload,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export interface CandidateEntry {
-  readonly upstream: UpstreamSnapshot;
-  readonly model: UpstreamModelSnapshot;
-  readonly rules?: AliasRules;
+export type { UsageEntry } from './lib/usage.ts';
+
+export const CHAT_TARGET_APIS = [
+  'anthropicMessages',
+  'geminiGenerateContent',
+  'openaiResponses',
+  'openaiChatCompletions',
+] as const;
+
+export type ChatTargetApi = typeof CHAT_TARGET_APIS[number];
+
+export interface GatewayAuth {
+  readonly apiKey: ApiKey;
+  readonly user: User;
 }
 
 export interface SelectedCandidate {
   readonly upstream: UpstreamSnapshot;
-  readonly model: UpstreamModelSnapshot;
+  readonly model: UpstreamModel;
   readonly targetApi?: ChatTargetApi;
-  readonly aliasRules?: AliasRules;
+  readonly rules?: AliasRules;
 }
 
-export interface MeasuredUsage {
-  readonly quantities: UsageQuantities;
-  readonly pricingFacts: PricingRuntimeFacts;
-  readonly reported: boolean;
+export interface GatewayBaseExtraRequestFacts {
+  readonly 'serve.startedAt': number;
+  readonly auth: GatewayAuth;
+  readonly requestedModel: string;
+  readonly candidates: readonly ModelCandidate[];
+  readonly sawModel: boolean;
+  readonly candidate: ModelCandidate;
 }
 
-export type UsageObservation =
-  | { readonly kind: 'observed'; readonly usage: readonly [] }
-  | { readonly kind: 'observed'; readonly usage: readonly MeasuredUsage[]; readonly modelKey: string }
-  | { readonly kind: 'upstream-error' }
-  | { readonly kind: 'local' };
-
-export interface ChatDelivery {
-  readonly stream: boolean;
-  readonly includeUsageChunk?: boolean;
-  readonly expectedChoices?: number;
-  readonly createdAt?: number;
+export interface GatewayBaseExtraResponseFacts {
+  readonly selectedCandidate: SelectedCandidate;
+  readonly usage: Deferred<readonly UsageEntry[]>;
 }
 
-export interface GatewayHttpRequestFacts {
-  'http.url': string;
-  'http.method': string;
-  'http.headers': HttpHeaders;
-  'http.body': Uint8Array | null;
-  'serve.startedAt': number;
-}
+export type GatewayBaseRequestFacts = UpstreamBaseRequestFacts & GatewayBaseExtraRequestFacts;
+export type GatewayBaseResponseFacts = UpstreamBaseResponseFacts & GatewayBaseExtraResponseFacts;
 
-export interface GatewayHttpResponseFacts {
-  http: HttpResponseFact | null;
-  usage: Deferred<UsageObservation>;
-  candidate: SelectedCandidate;
-}
+export type GatewayRequestFacts<Op extends UpstreamOperation> = GatewayBaseRequestFacts & {
+  readonly payload: UpstreamPayload<Op>;
+};
 
-export interface HttpResponseExit {
-  readonly http: HttpResponseFact | null;
-  readonly usage?: Deferred<UsageObservation>;
-  readonly candidate?: SelectedCandidate;
-}
+export type GatewayResponseFacts<Op extends UpstreamOperation> = GatewayBaseResponseFacts & {
+  readonly outcome: UpstreamOutcome<Op>;
+};
 
-export interface GatewayPrivateRequestFacts {
-  'serve.startedAt': number;
-  requestedModel: string;
-  candidates: readonly CandidateEntry[];
-  aliasRules: AliasRules;
-  delivery: ChatDelivery;
-}
+export const gatewayBaseFacts: FactSpace<
+  GatewayBaseRequestFacts,
+  GatewayBaseResponseFacts,
+  GatewayServices
+> = upstreamBaseFacts.extend<
+  GatewayBaseExtraRequestFacts,
+  GatewayBaseExtraResponseFacts,
+  GatewayServices
+>();
 
-export interface GatewayPrivateResponseFacts {
-  usage: Deferred<UsageObservation>;
-  candidate: SelectedCandidate;
-}
+const sharedGatewayOperationFacts = gatewayBaseFacts.extend<
+  { readonly payload: UpstreamPayload<UpstreamOperation> },
+  { readonly outcome: UpstreamOutcome<UpstreamOperation> },
+  GatewayServices
+>({
+  handles: {
+    response: {
+      outcome: [['stream']],
+    },
+  },
+});
 
-export type GatewayRequestFacts<Op extends UpstreamOperation> =
-  UpstreamRequestFacts<Op> & GatewayPrivateRequestFacts;
-
-export type GatewayResponseFacts<Op extends UpstreamOperation> =
-  UpstreamResponseFacts<Op> & GatewayPrivateResponseFacts;
-
-export type GatewayFactSpace<Op extends UpstreamOperation> = FactSpace<
+export const gatewayOperationFacts = <Op extends UpstreamOperation>(): FactSpace<
+  GatewayRequestFacts<Op>,
+  GatewayResponseFacts<Op>,
+  GatewayServices
+> => sharedGatewayOperationFacts as unknown as FactSpace<
   GatewayRequestFacts<Op>,
   GatewayResponseFacts<Op>,
   GatewayServices
 >;
 
-export const gatewayHttpFacts = defineFacts<
-  GatewayHttpRequestFacts,
-  GatewayHttpResponseFacts,
+export type OpenAIImagesGenerationsOperationEntry = Entry<
+  {
+    readonly 'http.headers': HttpHeaders;
+    readonly auth: GatewayAuth;
+    readonly requestedModel: string;
+    readonly payload: OpenAIImagesGenerationsPayload;
+  },
+  {
+    readonly http: HttpResponseFact | null;
+    readonly outcome: UpstreamOutcome<'openaiImagesGenerations'>;
+  },
   GatewayServices
->();
+>;
 
-export const gatewayFactsFor = <Op extends UpstreamOperation>(): GatewayFactSpace<Op> =>
-  upstreamFactsFor<Op>().extend<GatewayPrivateRequestFacts, GatewayPrivateResponseFacts, GatewayServices>();
+export type OpenAIImagesEditsOperationEntry = Entry<
+  {
+    readonly 'http.headers': HttpHeaders;
+    readonly auth: GatewayAuth;
+    readonly requestedModel: string;
+    readonly payload: OpenAIImagesEditsPayload;
+  },
+  {
+    readonly http: HttpResponseFact | null;
+    readonly outcome: UpstreamOutcome<'openaiImagesEdits'>;
+  },
+  GatewayServices
+>;
+
+export type AlphaSearchOperationEntry = Entry<
+  {
+    readonly 'http.headers': HttpHeaders;
+    readonly auth: GatewayAuth;
+    readonly requestedModel: string;
+    readonly upstreamId: string;
+    readonly payload: JsonObject;
+  },
+  {
+    readonly http: HttpResponseFact | null;
+    readonly outcome: UpstreamOutcome<'alphaSearch'>;
+  },
+  GatewayServices
+>;
+
+export type LocalWebSearchQueryEntry = Entry<
+  {
+    readonly auth: GatewayAuth;
+    readonly backend: WebSearchBackend;
+    readonly backendName: WebSearchBackendName;
+    readonly request: Omit<WebSearchBackendRequest, 'signal'>;
+  },
+  {
+    readonly result: WebSearchBackendResult;
+  },
+  GatewayServices
+>;
+
+export type LocalWebSearchFetchPageEntry = Entry<
+  {
+    readonly auth: GatewayAuth;
+    readonly backend: WebSearchBackend;
+    readonly backendName: WebSearchBackendName;
+    readonly request: Omit<WebSearchFetchPageRequest, 'signal'>;
+  },
+  {
+    readonly result: WebSearchFetchPageResult;
+  },
+  GatewayServices
+>;
+
+export interface GatewaySubRequestEntries {
+  readonly imageGenerations: OpenAIImagesGenerationsOperationEntry;
+  readonly imageEdits: OpenAIImagesEditsOperationEntry;
+  readonly alphaSearch: AlphaSearchOperationEntry;
+  readonly localWebSearchQuery: LocalWebSearchQueryEntry;
+  readonly localWebSearchFetchPage: LocalWebSearchFetchPageEntry;
+}

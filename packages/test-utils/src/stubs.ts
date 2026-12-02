@@ -1,11 +1,9 @@
+import { testFetcher } from './mock-fetch.ts';
 import {
-  toUpstreamModelSnapshot,
   type FlagId,
-  type InternalModel,
-  type PerformanceTelemetryContext,
-  type TelemetryModelIdentity,
   type UpstreamModel,
-  type UpstreamModelSnapshot,
+  type UpstreamRuntimeRepo,
+  type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -16,52 +14,31 @@ export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): Upstr
   kind: 'chat',
   endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
   opaqueBlobCompatibilityScope: { bindToUpstream: true },
-  enabledFlags: new Set<FlagId>(),
+  enabledFlags: [] as readonly FlagId[],
   ...overrides,
 });
 
-export const stubInternalModel = (
-  overrides: Partial<InternalModel> = {},
-): InternalModel => ({
-  id: 'test-model',
-  limits: {},
-  kind: 'chat',
-  endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
-  ...overrides,
-});
-
-export const stubUpstreamSnapshot = (
-  overrides: Partial<UpstreamSnapshot> = {},
-): UpstreamSnapshot => ({
+export const stubUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}): UpstreamSnapshot => ({
   id: 'test-upstream',
   kind: 'custom',
   name: 'Test Upstream',
+  enabled: true,
+  usageRefreshIntervalMinutes: 0,
   config: {},
   proxyFallbackList: [],
   ...overrides,
 });
 
-export const stubUpstreamModelSnapshot = (
-  overrides: Partial<UpstreamModelSnapshot> = {},
-): UpstreamModelSnapshot => ({
-  ...toUpstreamModelSnapshot(stubUpstreamModel()),
-  ...overrides,
+export const stubUpstreamRuntimeRepo = (overrides: Partial<UpstreamRuntimeRepo> = {}): UpstreamRuntimeRepo => ({
+  recordUpstreamMetric: overrides.recordUpstreamMetric ?? (async () => {}),
+  upstreams: overrides.upstreams ?? {
+    getById: async () => null,
+    saveState: async () => {},
+  },
 });
 
-export const testTelemetryModelIdentity: TelemetryModelIdentity = {
-  model: 'test-model',
-  upstream: 'test-upstream',
-  modelKey: 'test-model-key',
-  pricing: null,
-};
-
-export const mockPerfTelemetryContext = (
-  overrides: Partial<PerformanceTelemetryContext> = {},
-): PerformanceTelemetryContext => ({
-  keyId: 'test-key',
-  model: 'test-model',
-  upstream: 'test-upstream',
-  operation: 'chat',
-  runtimeLocation: 'SJC',
-  ...overrides,
+export const stubUpstreamServices = (overrides: Partial<UpstreamServices> = {}): UpstreamServices => ({
+  fetcher: overrides.fetcher ?? (async () => testFetcher),
+  repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
+  ...(overrides.imageProcessor === undefined ? {} : { imageProcessor: overrides.imageProcessor }),
 });

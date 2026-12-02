@@ -3,7 +3,6 @@ import type { FlagDefaults } from '@floway-dev/upstream';
 export const AZURE_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': false,
   'vendor-qwen': false,
-  'vendor-kimi': false,
   'vendor-mistral': false,
   'anthropic-messages-web-search-shim': true,
   'openai-responses-web-search-shim': true,
@@ -19,6 +18,7 @@ export const AZURE_DEFAULT_FLAGS: FlagDefaults = {
   'openai-responses-null-unresolved-function-call-namespace': true,
   'rewrite-mid-conv-system-to-user': false,
   'rewrite-disallowed-mid-conv-system-to-user': false,
+  'rewrite-all-system-to-user': false,
   'rewrite-developer-to-system': false,
   'rewrite-system-to-developer': false,
   'strip-billing-attribution': true,

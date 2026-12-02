@@ -1,17 +1,18 @@
 import { trackBackground } from './background-tracker.ts';
-import { createAllUpstreamPlugins } from './plugins.ts';
-import { app } from '../../src/app.ts';
-import { initUpstreamPlugins } from '../../src/data-plane/pipelines/common/lib/plugins.ts';
+import { createApp } from '../../src/app.ts';
+import type { WebSearchConfig } from '../../src/data-plane/pipelines/common/lib/web-search-types.ts';
 import { getRepo, initRepo } from '../../src/repo/index.ts';
 import type { ApiKey, User } from '../../src/repo/types.ts';
 import { initBackgroundSchedulerResolver } from '../../src/runtime/background.ts';
-import type { WebSearchConfig } from '../../src/tools/web-search/types.ts';
 import { refreshModels } from '../../src/upstreams/models-refresh.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
-import { createInMemoryImageProcessor, initEnv, initExternalResourceFetcher, initFileStore, initImageProcessor, initSocketDial, MemoryFileStore } from '@floway-dev/platform';
+import { createInMemoryImageProcessor, initEnv, initExternalResourceFetcher, initFileStore, initSocketDial, MemoryFileStore } from '@floway-dev/platform';
 import type { UserPreferences } from '@floway-dev/protocols/common';
 import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
+import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
+
+export const testApp = createApp({ imageProcessor: createInMemoryImageProcessor() });
 
 interface SetupOptions {
   // `null` models an unset ADMIN_KEY — the platform EnvGetter contract says
@@ -181,7 +182,6 @@ export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestC
   initRepo(repo);
   initExternalResourceFetcher(() => Promise.resolve(new Response(null, { status: 404 })));
   initFileStore(new MemoryFileStore());
-  initImageProcessor(createInMemoryImageProcessor());
   // Direct-connect egress terminates in userspace TLS, which no in-process
   // stub can serve, so these suites pin `MOCKED_FETCH_EGRESS` on any upstream
   // they actually dial. Installing a refusing dial keeps the default transport
@@ -201,7 +201,7 @@ export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestC
     return adminKey ?? undefined;
   });
 
-  initUpstreamPlugins(createAllUpstreamPlugins());
+  clearInProcessCopilotTokenCache();
 
   // The default API key is owned by a non-admin user so tests can assert
   // "non-admin via API key" behavior straight away. Tests that need an
@@ -370,7 +370,7 @@ export function sseOpenAIResponsesResponse(response: Record<string, unknown>): R
 }
 
 export async function requestApp(path: string, init: RequestInit): Promise<Response> {
-  return await app.request(path, init);
+  return await testApp.request(path, init);
 }
 
 export const requestAppWithWarmModels = async (path: string, init: RequestInit): Promise<Response> => {

@@ -1,45 +1,21 @@
-import { tryDecodeURIComponent } from 'hono/utils/url';
-
-import { jsonHttpResponse, localHttpHead } from '../../../common/lib/errors.ts';
-import { parseJsonObjectRequestBody } from '../../../common/lib/parse-body.ts';
-import { chatFactsFor, type ChatDelivery } from '../../common/facts.ts';
+import { parseGeminiModelActionPathname } from '../../../../http/routes-table.ts';
+import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { localErrorResponse } from '../../../common/lib/errors.ts';
 import {
-  geminiGenerateContentInternalErrorPayload,
-  geminiGenerateContentRpcErrorPayload,
-} from '../lib/errors.ts';
+  chatOperationFacts,
+  type GeminiGenerateContentDelivery,
+} from '../../common/facts.ts';
+import { geminiLocalProtocolError } from '../../common/lib/protocol-errors.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
-import { toInternalDebugError } from '@floway-dev/upstream';
 
-const { defineStage } = chatFactsFor<'geminiGenerateContent'>();
-
-const isGeminiGenerateContentPayload = (value: unknown): value is GeminiGenerateContentPayload =>
-  isJsonObject(value) && (value.contents === undefined || Array.isArray(value.contents));
-
-const parseGeminiModelAction = (
-  url: string,
-): { readonly model: string; readonly stream: boolean } | { readonly error: string } => {
-  const raw = /^\/v1(?:beta)?\/models\/(.+)$/.exec(new URL(url, 'http://localhost').pathname)?.[1];
-  if (raw === undefined) return { error: 'Missing Gemini model action.' };
-  const modelAction = tryDecodeURIComponent(raw);
-  const separator = modelAction.lastIndexOf(':');
-  if (separator <= 0 || separator === modelAction.length - 1) {
-    return { error: `Unknown Gemini model action: ${modelAction}` };
-  }
-  const action = modelAction.slice(separator + 1);
-  if (action !== 'generateContent' && action !== 'streamGenerateContent') {
-    return { error: `Unknown Gemini model action: ${action}` };
-  }
-  return {
-    model: modelAction.slice(0, separator).replace(/^models\//, ''),
-    stream: action === 'streamGenerateContent',
-  };
-};
-
-export const parseGeminiGenerateContent = defineStage({
-  name: 'geminiGenerateContent.parse',
+export const parseGeminiGenerateContentStage = chatOperationFacts<
+  'geminiGenerateContent',
+  GeminiGenerateContentDelivery
+>().defineStage({
+  name: 'parse:gemini-generate-content',
   through: {
     request: {
       needs: {
@@ -49,62 +25,71 @@ export const parseGeminiGenerateContent = defineStage({
         'serve.startedAt': required<number>(),
       },
       provides: {
-        payload: required<GeminiGenerateContentPayload>(),
-        delivery: required<ChatDelivery>(),
         requestedModel: required<string>(),
+        payload: required<GeminiGenerateContentPayload>(),
+        delivery: required<GeminiGenerateContentDelivery>(),
       },
       consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
     },
-    response: { needs: {}, provides: {}, consumes: [] },
+    response: {
+      needs: {
+        http: required<HttpResponseFact | null>(),
+      },
+    },
   },
   return: {
     provides: {
       http: required<HttpResponseFact | null>(),
     },
   },
-  async execute(facts, scope) {
+  execute: async (facts, scope) => {
+    const pathname = new URL(facts['http.url']).pathname;
+    const actionInfo = parseGeminiModelActionPathname(pathname);
+    if (actionInfo === null) {
+      scope.services.dump?.error('gateway');
+      return localErrorResponse(geminiLocalProtocolError(404, 'Missing Gemini model action.'), 'gemini');
+    }
+    if (actionInfo.kind === 'invalid') {
+      scope.services.dump?.error('gateway');
+      return localErrorResponse(geminiLocalProtocolError(404, `Unknown Gemini model action: ${actionInfo.raw}`), 'gemini');
+    }
+    if (actionInfo.action !== 'generateContent' && actionInfo.action !== 'streamGenerateContent') {
+      scope.services.dump?.error('gateway');
+      return localErrorResponse(geminiLocalProtocolError(404, `Unknown Gemini model action: ${actionInfo.action}`), 'gemini');
+    }
+
+    const parsed = parseJsonBytes(facts['http.body'] ?? new Uint8Array(0));
+    if (!parsed.ok) {
+      scope.services.dump?.error('gateway');
+      return localErrorResponse(geminiLocalProtocolError(400, `Invalid JSON request body: ${parsed.message}`), 'gemini');
+    }
+    if (!isJsonObject(parsed.value)) {
+      scope.services.dump?.error('gateway');
+      return localErrorResponse(geminiLocalProtocolError(400, 'Gemini generateContent request body must be an object.'), 'gemini');
+    }
+    if (!Array.isArray(parsed.value.contents)) {
+      scope.services.dump?.error('gateway');
+      return localErrorResponse(geminiLocalProtocolError(400, 'Gemini generateContent request body must include a contents array.'), 'gemini');
+    }
+
+    const payload = parsed.value as unknown as GeminiGenerateContentPayload;
+    const stream = actionInfo.action === 'streamGenerateContent';
+
+    scope.services.dump?.requestedModel(actionInfo.model);
+    scope.services.dump?.setWantsStream(stream);
+
     const {
-      'http.url': url,
+      'http.url': _url,
       'http.method': _method,
-      'http.body': body,
+      'http.body': _body,
       'serve.startedAt': _startedAt,
       ...rest
     } = facts;
-    const route = parseGeminiModelAction(url);
-    if ('error' in route) {
-      scope.services.dump?.error('gateway');
-      return {
-        http: jsonHttpResponse(localHttpHead(404), geminiGenerateContentRpcErrorPayload(404, route.error)),
-      };
-    }
-
-    scope.services.dump?.requestedModel(route.model);
-    const parsed = parseJsonObjectRequestBody(body);
-    if (!parsed.ok) {
-      scope.services.dump?.failed(parsed.error);
-      return {
-        http: jsonHttpResponse(
-          localHttpHead(500),
-          geminiGenerateContentInternalErrorPayload(500, toInternalDebugError(parsed.error)),
-        ),
-      };
-    }
-
-    if (!isGeminiGenerateContentPayload(parsed.value)) {
-      scope.services.dump?.error('gateway');
-      return {
-        http: jsonHttpResponse(
-          localHttpHead(400),
-          geminiGenerateContentRpcErrorPayload(400, 'Gemini generateContent request body contents must be an array.'),
-        ),
-      };
-    }
-
     return await scope.next({
       ...rest,
-      payload: parsed.value,
-      delivery: { stream: route.stream },
-      requestedModel: route.model,
+      requestedModel: actionInfo.model,
+      payload,
+      delivery: { stream },
     });
   },
 });

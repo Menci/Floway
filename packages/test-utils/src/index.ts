@@ -9,18 +9,18 @@ export {
 } from './assert.ts';
 export { jsonResponse, readJsonRequest, sseResponse, testFetcher, withMockedFetch } from './mock-fetch.ts';
 export {
-  assertResponseCanary,
-  createResponseCanary,
-  createTestUpstreamServices,
-  injectResponseCanary,
-  RESPONSE_CANARY_KEY,
-  type ResponseCanaryFacts,
+  collectManagedStream,
+  createTestHostScope,
+  PIPELINE_CANARY_KEY,
+  stripCanary,
+  withCanaryExit,
+  withCanaryResponse,
+  withCanarySpace,
 } from './pipeline.ts';
+export type { CollectedStream, TestHostScope, WithCanaryFacts } from './pipeline.ts';
 export {
-  mockPerfTelemetryContext,
-  stubInternalModel,
   stubUpstreamModel,
-  stubUpstreamModelSnapshot,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamServices,
   stubUpstreamSnapshot,
-  testTelemetryModelIdentity,
 } from './stubs.ts';

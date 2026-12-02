@@ -1,82 +1,62 @@
-import { anthropicMessagesCountTokensSpace } from './lib/facts.ts';
-import { prepareAnthropicMessagesCountTokens } from './stages/prepare.ts';
-import type { UsageObservation } from '../../common/facts.ts';
-import { operationTargetsFor } from '../../common/lib/plugins.ts';
+import { shapeAnthropicMessagesCountTokensEgressStage } from './stages/shape-egress.ts';
+import type { ModelCandidate } from '../../../models/resolution.ts';
+import {
+  gatewayOperationFacts,
+  type SelectedCandidate,
+} from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
-import { createDispatchProviderStage } from '../../common/stages/dispatch-provider.ts';
-import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
-import { createUnsupportedProviderStage } from '../../common/stages/unsupported-provider.ts';
+import {
+  createProviderDispatchStage,
+  providerTargetsForOperation,
+} from '../../common/stages/provider-dispatch.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
-import type { AnthropicMessagesCountTokensPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { AliasRules } from '@floway-dev/protocols/common';
+import { required, type Pipeline } from '@floway-dev/pipeline';
 import type {
-  UpstreamModelSnapshot,
+  AnthropicMessagesRequestPayload,
+  UpstreamKind,
   UpstreamOutcome,
   UpstreamPlugin,
-  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export interface AnthropicMessagesCountTokensEgressEntry {
   readonly 'http.headers': HttpHeaders;
-  readonly upstream: UpstreamSnapshot;
-  readonly model: UpstreamModelSnapshot;
-  readonly aliasRules?: AliasRules;
-  readonly payload: AnthropicMessagesCountTokensPayload;
+  readonly candidate: ModelCandidate;
+  readonly payload: AnthropicMessagesRequestPayload;
 }
 
 export interface AnthropicMessagesCountTokensEgressExit {
   readonly http: HttpResponseFact | null;
   readonly outcome: UpstreamOutcome<'anthropicMessagesCountTokens'>;
-  readonly usage?: Deferred<UsageObservation>;
+  readonly selectedCandidate: SelectedCandidate;
 }
 
-const { compose } = anthropicMessagesCountTokensSpace;
-
-export const createAnthropicMessagesCountTokensEgressPipeline = (
-  plugins: readonly UpstreamPlugin[],
-): Pipeline<
+export type AnthropicMessagesCountTokensEgressPipeline = Pipeline<
   AnthropicMessagesCountTokensEgressEntry,
   AnthropicMessagesCountTokensEgressExit,
-  GatewayServices
-> => {
-  const targets = operationTargetsFor(plugins, 'anthropicMessagesCountTokens');
-  const stages = [
-    prepareAnthropicMessagesCountTokens,
-    createMeasurePerformanceStage<'anthropicMessagesCountTokens'>({
-      name: 'anthropicMessagesCountTokens.measure-performance',
-      operation: 'chat',
+  GatewayServices,
+  keyof AnthropicMessagesCountTokensEgressEntry,
+  keyof AnthropicMessagesCountTokensEgressExit
+>;
+
+// Intentionally omits `computeUsage`, `recordUsage`, and `measurePerformance`:
+// token counting is neither billed nor recorded as a generation latency sample.
+export const createAnthropicMessagesCountTokensEgressPipeline = (
+  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+): AnthropicMessagesCountTokensEgressPipeline =>
+  gatewayOperationFacts<'anthropicMessagesCountTokens'>().compose('chat:anthropic-messages-count-tokens:egress', {
+    entry: {
+      'http.headers': required<HttpHeaders>(),
+      candidate: required<ModelCandidate>(),
+      payload: required<AnthropicMessagesRequestPayload>(),
+    },
+    exit: {
+      http: required<HttpResponseFact | null>(),
+      outcome: required<UpstreamOutcome<'anthropicMessagesCountTokens'>>(),
+      selectedCandidate: required<SelectedCandidate>(),
+    },
+    stages: [shapeAnthropicMessagesCountTokensEgressStage],
+    ending: createProviderDispatchStage<'anthropicMessagesCountTokens'>({
+      name: 'provider-dispatch:anthropic-messages-count-tokens',
     }),
-    createComputeUsageStage<'anthropicMessagesCountTokens'>({
-      name: 'anthropicMessagesCountTokens.compute-usage',
-      emptyBillable: true,
-    }),
-  ];
-  const entry = {
-    'http.headers': required<HttpHeaders>(),
-    upstream: required<UpstreamSnapshot>(),
-    model: required<UpstreamModelSnapshot>(),
-    aliasRules: optional<AliasRules>(),
-    payload: required<AnthropicMessagesCountTokensPayload>(),
-  };
-  const exit = {
-    http: required<HttpResponseFact | null>(),
-    outcome: required<UpstreamOutcome<'anthropicMessagesCountTokens'>>(),
-    usage: optional<Deferred<UsageObservation>>(),
-  };
-  return Object.keys(targets).length > 0
-    ? compose('anthropicMessagesCountTokens.egress', {
-        entry,
-        exit,
-        stages,
-        ending: createDispatchProviderStage('anthropicMessagesCountTokens'),
-        targets,
-      })
-    : compose('anthropicMessagesCountTokens.egress', {
-        entry,
-        exit,
-        stages,
-        ending: createUnsupportedProviderStage('anthropicMessagesCountTokens'),
-      });
-};
+    targets: providerTargetsForOperation(plugins, 'anthropicMessagesCountTokens'),
+  });

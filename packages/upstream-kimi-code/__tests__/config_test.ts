@@ -2,12 +2,14 @@ import { expect, test } from 'vitest';
 
 import { config, record } from './fixtures.ts';
 import { assertKimiCodeUpstreamRecord, kimiCodeStateSurvivesConfigChange, parseKimiCodeUpstreamConfig } from '../src/config.ts';
+import { toUpstreamSnapshot } from '@floway-dev/upstream';
 
 test('Kimi Code config chooses a coding region and requires a credential', () => {
   expect(parseKimiCodeUpstreamConfig(config)).toEqual(config);
   expect(parseKimiCodeUpstreamConfig({ ...config, region: 'overseas' }).region).toBe('overseas');
   for (const invalid of [{ ...config, region: 'elsewhere' }, { ...config, apiKey: '' }]) expect(() => parseKimiCodeUpstreamConfig(invalid)).toThrow();
   expect(assertKimiCodeUpstreamRecord(record()).config).toEqual(config);
+  expect(assertKimiCodeUpstreamRecord(toUpstreamSnapshot(record())).config).toEqual(config);
   expect(() => assertKimiCodeUpstreamRecord(record({ kind: 'custom' }))).toThrow(TypeError);
 });
 

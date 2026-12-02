@@ -7,20 +7,19 @@ import type { RoundTripReader } from '../../../../src/round-trip/reader.ts';
 import { appendEmittedField, collectEmittedFieldPlacements, createEmittedFieldState, createReferenceBuilder } from '../../../../src/round-trip/reference/reference-builder.ts';
 import { referenceAssistantTurn } from '../../../../src/round-trip/reference/reference-selection.ts';
 import { restoreAssistantTurn } from '../../../../src/round-trip/reference/restore.ts';
-import { doneFrame, eventFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 
-const chunk = (choices: OpenAIChatCompletionsStreamEvent['choices']) => eventFrame<OpenAIChatCompletionsStreamEvent>({
+const chunk = (choices: OpenAIChatCompletionsStreamEvent['choices']): OpenAIChatCompletionsStreamEvent => ({
   id: 'chatcmpl', object: 'chat.completion.chunk', created: 1, model: 'model', choices,
 });
 
-const drain = async (frames: ReturnType<typeof chunk>[]): Promise<Map<number, OpenAIChatCompletionsInputAssistantTurn>> => {
+const drain = async (events: OpenAIChatCompletionsStreamEvent[]): Promise<Map<number, OpenAIChatCompletionsInputAssistantTurn>> => {
   const turns = new Map<number, OpenAIChatCompletionsInputAssistantTurn>();
   const roundTrip: RoundTripReader<'openaiChatCompletions'> = {
     builder: createReferenceBuilder(),
     onAssistantTurn: (choice, turn) => { turns.set(choice, turn); },
   };
-  for await (const _record of readOpenAIChatCompletionsEvents((async function* () { yield* frames; yield doneFrame(); })(), { roundTrip })) {}
+  for await (const _record of readOpenAIChatCompletionsEvents((async function* () { yield* events; })(), { roundTrip })) {}
   return turns;
 };
 
@@ -37,7 +36,7 @@ test('finalizes each Chat choice independently while another choice has partial 
   expect(turns.get(1)).toMatchObject({ role: 'assistant', audio: { id: 'audio' } });
 });
 
-const traceTools = async (frames: ReturnType<typeof chunk>[], options: { prefix?: string; customToolNames?: ReadonlySet<string>; originalToolNames?: ReadonlyMap<string, { readonly namespace: string; readonly name: string }> } = {}) => {
+const traceTools = async (events: OpenAIChatCompletionsStreamEvent[], options: { prefix?: string; customToolNames?: ReadonlySet<string>; originalToolNames?: ReadonlyMap<string, { readonly namespace: string; readonly name: string }> } = {}) => {
   const builder = createReferenceBuilder();
   const content = createEmittedFieldState(builder, 'text');
   let text = options.prefix ?? '';
@@ -49,7 +48,7 @@ const traceTools = async (frames: ReturnType<typeof chunk>[], options: { prefix?
     builder,
     onAssistantTurn: (...args) => { captured = args; },
   };
-  for await (const record of readOpenAIChatCompletionsEvents((async function* () { yield* frames; yield doneFrame(); })(), {
+  for await (const record of readOpenAIChatCompletionsEvents((async function* () { yield* events; })(), {
     roundTrip,
     ...(options.customToolNames === undefined ? {} : { customToolNames: options.customToolNames }),
     ...(options.originalToolNames === undefined ? {} : { originalToolNames: options.originalToolNames }),

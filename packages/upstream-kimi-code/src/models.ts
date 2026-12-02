@@ -20,7 +20,7 @@ import { fetchUpstreamModels, UpstreamModelsUnavailableError, type Fetcher, type
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 const isContextCappedVariant = (publicId: string): boolean => publicId.endsWith('-256k');
 
-const projectCatalog = (value: unknown, enabledFlags: ReadonlySet<FlagId>): UpstreamModel[] => {
+const projectCatalog = (value: unknown, enabledFlags: readonly FlagId[]): UpstreamModel[] => {
   const body = object(value, 'Kimi Code models');
   if (!Array.isArray(body.data)) throw new TypeError('Kimi Code models.data must be an array');
   const models = body.data.flatMap(value => {
@@ -109,7 +109,7 @@ const projectCatalog = (value: unknown, enabledFlags: ReadonlySet<FlagId>): Upst
   });
 };
 
-export const fetchKimiCodeModels = (config: KimiCodeUpstreamConfig, fetcher: Fetcher, enabledFlags: ReadonlySet<FlagId>): Promise<UpstreamModel[]> =>
+export const fetchKimiCodeModels = (config: KimiCodeUpstreamConfig, fetcher: Fetcher, enabledFlags: readonly FlagId[]): Promise<UpstreamModel[]> =>
   fetchUpstreamModels(
     () => kimiCodeFetch(config, '/models', { method: 'GET' }, fetcher),
     value => {

@@ -1,8 +1,6 @@
-import { ollamaFactsFor } from '../../../common/facts.ts';
 import { required } from '@floway-dev/pipeline';
-import type { UpstreamPayload } from '@floway-dev/upstream';
-
-const { defineStage } = ollamaFactsFor<'openaiChatCompletions'>();
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import { upstreamOperationFacts } from '@floway-dev/upstream';
 
 /**
  * Ollama's Chat Completions shim reads the output cap from the legacy
@@ -11,29 +9,32 @@ const { defineStage } = ollamaFactsFor<'openaiChatCompletions'>();
  * decode and the caller's cap is silently ignored.
  *
  * Rename whenever the modern spelling is the only one present, regardless of
- * where the payload came from: a payload that also carries `max_tokens` is left
- * untouched, since the caller already stated what Ollama reads.
+ * where the payload came from: the translator emits it for every cross-protocol
+ * request, and a native Chat Completions caller may equally send it alone. A
+ * payload that also carries `max_tokens` is left untouched, since the caller
+ * already said what Ollama reads.
  *
  * References:
  * - https://github.com/ollama/ollama/blob/9a4b136efefecb51b428d22e79b0f3d15769a1f8/openai/openai.go#L110-L125
  * - https://github.com/ollama/ollama/blob/9a4b136efefecb51b428d22e79b0f3d15769a1f8/openai/openai.go#L753-L755
  */
-export const renameOutputCap = defineStage({
-  name: 'ollama.openaiChatCompletions.rename-output-cap',
+export const renameOutputCapStage = upstreamOperationFacts<'openaiChatCompletions'>().defineStage({
+  name: 'ollama-rename-output-cap',
   through: {
     request: {
-      needs: { payload: required<UpstreamPayload<'openaiChatCompletions'>>() },
-      provides: { payload: required<UpstreamPayload<'openaiChatCompletions'>>() },
-      consumes: [],
+      needs: { payload: required<OpenAIChatCompletionsPayloadEx>() },
+      provides: { payload: required<OpenAIChatCompletionsPayloadEx>() },
     },
-    response: { needs: {}, provides: {}, consumes: [] },
   },
-  async execute(facts, scope) {
-    const { payload } = facts;
-    const { max_completion_tokens: cap, ...rest } = payload;
-    if (cap === undefined || payload.max_tokens !== undefined) {
-      return await scope.next(facts);
+  execute: async (facts, scope) => {
+    const cap = facts.payload.max_completion_tokens;
+    if (cap !== undefined && facts.payload.max_tokens === undefined) {
+      const { max_completion_tokens: _modern, ...rest } = facts.payload;
+      return await scope.next({
+        ...facts,
+        payload: { ...rest, max_tokens: cap },
+      });
     }
-    return await scope.next({ ...facts, payload: { ...rest, max_tokens: cap } });
+    return await scope.next(facts);
   },
 });

@@ -46,19 +46,4 @@ export const validateUpstreamPath = (raw: unknown, field: string): ValidatePathO
   return { ok: true, value };
 };
 
-export const joinBaseAndPath = (baseUrl: string, path: string): string => {
-  const url = new URL(baseUrl);
-  const queryStart = path.indexOf('?');
-  const pathPart = queryStart === -1 ? path : path.slice(0, queryStart);
-  const pathQuery = queryStart === -1 ? '' : path.slice(queryStart + 1);
-  const basePath = url.pathname.replace(/\/+$/, '');
-  if (pathPart.length > 0) {
-    url.pathname = basePath + (pathPart.startsWith('/') ? pathPart : `/${pathPart}`);
-  } else {
-    url.pathname = basePath || '/';
-  }
-  if (pathQuery.length > 0) {
-    url.search = url.search.length > 0 ? `${url.search}&${pathQuery}` : `?${pathQuery}`;
-  }
-  return url.toString();
-};
+export const joinBaseAndPath = (baseUrl: string, path: string): string => baseUrl.replace(/\/+$/, '') + path;

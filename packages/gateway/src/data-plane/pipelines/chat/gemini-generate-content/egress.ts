@@ -1,71 +1,89 @@
-import { applyGeminiGenerateContentAliasRules } from './stages/apply-alias-rules.ts';
-import { operationTargetsFor } from '../../common/lib/plugins.ts';
-import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
-import { createDispatchProviderStage } from '../../common/stages/dispatch-provider.ts';
+import { isGeminiGenerateContentOutputEvent } from './lib/usage.ts';
+import { computeGeminiGenerateContentUsageStage } from './stages/compute-usage.ts';
+import { shapeGeminiGenerateContentStage } from './stages/shape.ts';
+import type { ModelCandidate } from '../../../models/resolution.ts';
+import {
+  gatewayOperationFacts,
+  type GatewayAuth,
+  type UsageEntry,
+} from '../../common/facts.ts';
+import type { GatewayServices } from '../../common/services.ts';
 import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
-import { storeUsage } from '../../common/stages/store-usage.ts';
-import { createUnsupportedProviderStage } from '../../common/stages/unsupported-provider.ts';
 import {
-  chatEgressEntrySlots,
-  chatEgressExitSlots,
-  chatFactsFor,
-  type ChatEgressPipeline,
-} from '../common/facts.ts';
-import { firstOutputTokenSignal } from '../common/lib/first-output-token.ts';
-import { chatUsageReader } from '../common/lib/usage-reader.ts';
-import { eventFrame } from '@floway-dev/protocols/common';
+  createProviderDispatchStage,
+  providerTargetsForOperation,
+} from '../../common/stages/provider-dispatch.ts';
+import { recordUsageStage } from '../../common/stages/record-usage.ts';
+import { createGeminiGenerateContentCompletenessValidator } from '../common/lib/stream-completeness.ts';
+import { createStreamCompletenessStage } from '../common/stages/stream-completeness.ts';
+import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
+import { required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
 import {
-  billableUsageFromGeminiGenerateContentEvent,
   isGeminiGenerateContentErrorEvent,
+  isGeminiGenerateContentPromptBlockReason,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import type {
+  UpstreamKind,
+  UpstreamOutcome,
+  UpstreamPayload,
+  UpstreamPlugin,
+} from '@floway-dev/upstream';
 
-const { compose } = chatFactsFor<'geminiGenerateContent'>();
+export interface GeminiGenerateContentEgressEntry {
+  readonly 'http.headers': HttpHeaders;
+  readonly auth: GatewayAuth;
+  readonly candidate: ModelCandidate;
+  readonly payload: UpstreamPayload<'geminiGenerateContent'>;
+}
 
-const measureGeminiGenerateContentPerformance = createMeasurePerformanceStage<'geminiGenerateContent'>({
-  name: 'geminiGenerateContent.measure-performance',
-  operation: 'chat',
-  isFirstOutput: event => firstOutputTokenSignal(eventFrame(event), 'geminiGenerateContent') !== null,
-  isInBandErrorEvent: event => isGeminiGenerateContentErrorEvent(event),
-});
+export interface GeminiGenerateContentEgressExit {
+  readonly http: HttpResponseFact | null;
+  readonly outcome: UpstreamOutcome<'geminiGenerateContent'>;
+  readonly usage: Deferred<readonly UsageEntry[]>;
+}
 
-const computeGeminiGenerateContentUsage = createComputeUsageStage<'geminiGenerateContent'>({
-  name: 'geminiGenerateContent.compute-usage',
-  stream: chatUsageReader(
-    () => billableUsageFromGeminiGenerateContentEvent,
-    () => false,
-    undefined,
-    event => isGeminiGenerateContentErrorEvent(event),
-  ),
-});
+export type GeminiGenerateContentEgressPipeline = Pipeline<
+  GeminiGenerateContentEgressEntry,
+  GeminiGenerateContentEgressExit,
+  GatewayServices,
+  keyof GeminiGenerateContentEgressEntry,
+  keyof GeminiGenerateContentEgressExit
+>;
 
-const dispatchGeminiGenerateContent = createDispatchProviderStage('geminiGenerateContent');
-const unsupportedGeminiGenerateContent = createUnsupportedProviderStage('geminiGenerateContent');
-
-export const createGeminiGenerateContentEgress = (
-  plugins: readonly UpstreamPlugin[],
-): ChatEgressPipeline<'geminiGenerateContent'> => {
-  const targets = operationTargetsFor(plugins, 'geminiGenerateContent');
-  const entry = chatEgressEntrySlots<'geminiGenerateContent'>();
-  const exit = chatEgressExitSlots<'geminiGenerateContent'>();
-  const stages = [
-    measureGeminiGenerateContentPerformance,
-    storeUsage,
-    computeGeminiGenerateContentUsage,
-    applyGeminiGenerateContentAliasRules,
-  ];
-  return Object.keys(targets).length > 0
-    ? compose('geminiGenerateContent.egress', {
-        entry,
-        exit,
-        stages,
-        ending: dispatchGeminiGenerateContent,
-        targets,
-      })
-    : compose('geminiGenerateContent.egress', {
-        entry,
-        exit,
-        stages,
-        ending: unsupportedGeminiGenerateContent,
-      });
-};
+export const createGeminiGenerateContentEgressPipeline = (
+  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+): GeminiGenerateContentEgressPipeline =>
+  gatewayOperationFacts<'geminiGenerateContent'>().compose('chat:gemini-generate-content:egress', {
+    entry: {
+      'http.headers': required<HttpHeaders>(),
+      auth: required<GatewayAuth>(),
+      candidate: required<ModelCandidate>(),
+      payload: required<UpstreamPayload<'geminiGenerateContent'>>(),
+    },
+    exit: {
+      http: required<HttpResponseFact | null>(),
+      outcome: required<UpstreamOutcome<'geminiGenerateContent'>>(),
+      usage: required<Deferred<readonly UsageEntry[]>>(),
+    },
+    stages: [
+      recordUsageStage,
+      createMeasurePerformanceStage<'geminiGenerateContent'>({
+        operation: 'chat',
+        isFirstOutputToken: isGeminiGenerateContentOutputEvent,
+        isTerminalComplete: event =>
+          !isGeminiGenerateContentErrorEvent(event)
+          && 'promptFeedback' in event
+          && isGeminiGenerateContentPromptBlockReason(event.promptFeedback?.blockReason),
+      }),
+      computeGeminiGenerateContentUsageStage,
+      createStreamCompletenessStage<'geminiGenerateContent'>({
+        name: 'stream-completeness:gemini-generate-content',
+        createValidator: () => createGeminiGenerateContentCompletenessValidator(),
+      }),
+      shapeGeminiGenerateContentStage,
+    ],
+    ending: createProviderDispatchStage<'geminiGenerateContent'>({
+      name: 'provider-dispatch:gemini-generate-content',
+    }),
+    targets: providerTargetsForOperation(plugins, 'geminiGenerateContent'),
+  });

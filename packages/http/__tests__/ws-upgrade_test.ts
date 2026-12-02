@@ -9,7 +9,6 @@ import { sha1 } from '@noble/hashes/legacy.js';
 import { describe, expect, it } from 'vitest';
 
 import { makeFakeDuplex } from './test-utils.ts';
-import { HttpProtocolError, HttpResponseError } from '../src/errors.ts';
 import { wsUpgradeAndFrame } from '../src/ws-upgrade.ts';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -115,9 +114,7 @@ describe('wsUpgradeAndFrame — handshake', () => {
     const upgrade = wsUpgradeAndFrame(fake, { host: 'h', path: '/' });
     await new Promise(r => setTimeout(r, 0));
     fake.respond('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
-    const err = await upgrade.catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(HttpResponseError);
-    expect(err).toMatchObject({
+    await expect(upgrade).rejects.toMatchObject({
       name: 'HttpProtocolError',
       code: 'BAD_STATUS_LINE',
     });
@@ -135,9 +132,7 @@ describe('wsUpgradeAndFrame — handshake', () => {
       '',
       '',
     ].join('\r\n'));
-    const err = await upgrade.catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(HttpResponseError);
-    expect(err).toMatchObject({
+    await expect(upgrade).rejects.toMatchObject({
       code: 'BAD_HEADERS',
     });
   });
@@ -160,33 +155,18 @@ describe('wsUpgradeAndFrame — handshake', () => {
       '',
       '',
     ].join('\r\n'));
-    const err = await upgrade.catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(HttpResponseError);
-    expect(err).toMatchObject({
+    await expect(upgrade).rejects.toMatchObject({
       code: 'BAD_HEADERS',
     });
   });
 
-  it('rejects EOF before the upgrade response head as HttpResponseError', async () => {
-    const fake = makeFakeDuplex();
-    const upgrade = wsUpgradeAndFrame(fake, { host: 'h', path: '/' });
-    await fake.firstWrite();
-    fake.endResponse();
-    const err = await upgrade.catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(HttpResponseError);
-    expect(err).toMatchObject({ code: 'EOF' });
-  });
-
   it('rejects a caller attempt to override Host', async () => {
     const fake = makeFakeDuplex();
-    const err = await wsUpgradeAndFrame(fake, {
+    await expect(wsUpgradeAndFrame(fake, {
       host: 'h',
       path: '/',
       additionalHeaders: { Host: 'other.example' },
-    }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(HttpProtocolError);
-    expect(err).not.toBeInstanceOf(HttpResponseError);
-    expect(err).toMatchObject({
+    })).rejects.toMatchObject({
       code: 'BAD_HEADERS',
     });
   });
@@ -204,49 +184,7 @@ describe('wsUpgradeAndFrame — handshake', () => {
   };
 
   it('rejects a path containing CR (CRLF injection prevention)', async () => {
-    const err = await tryUpgrade({ path: '/foo\rEvil: 1' });
-    expect(err).toBeInstanceOf(HttpProtocolError);
-    expect(err).not.toBeInstanceOf(HttpResponseError);
-    expect(err).toMatchObject({ code: 'BAD_HEADERS' });
-  });
-
-  it('rejects with the caller abort reason and releases both locks when aborted during handshake', async () => {
-    const fake = makeFakeDuplex();
-    const ac = new AbortController();
-    const reason = new Error('ws upgrade cancelled');
-    const upgrade = wsUpgradeAndFrame(fake, { host: 'h', path: '/', signal: ac.signal });
-    await fake.firstWrite();
-    ac.abort(reason);
-    await expect(upgrade).rejects.toBe(reason);
-    expect(fake.readable.locked).toBe(false);
-    expect(fake.writable.locked).toBe(false);
-  });
-
-  it('rejects instead of framing when the signal aborts after the 101 response is buffered', async () => {
-    let written = new Uint8Array(0);
-    const firstWrite = Promise.withResolvers<void>();
-    const writable = new WritableStream<Uint8Array>({
-      write(chunk) {
-        const next = new Uint8Array(written.byteLength + chunk.byteLength);
-        next.set(written);
-        next.set(chunk, written.byteLength);
-        written = next;
-        firstWrite.resolve();
-      },
-    });
-    const ac = new AbortController();
-    const reason = new Error('aborted right after 101');
-    const readable = new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        await firstWrite.promise;
-        const key = parseUpgradeRequest(written).headers.get('sec-websocket-key')!;
-        controller.enqueue(enc(standardHandshakeReply(key)));
-        ac.abort(reason);
-      },
-    });
-    await expect(wsUpgradeAndFrame({ readable, writable }, { host: 'h', path: '/', signal: ac.signal })).rejects.toBe(reason);
-    expect(readable.locked).toBe(false);
-    expect(writable.locked).toBe(false);
+    expect(await tryUpgrade({ path: '/foo\rEvil: 1' })).toMatchObject({ code: 'BAD_HEADERS' });
   });
 });
 
@@ -299,25 +237,9 @@ describe('wsUpgradeAndFrame — frame layer round-trip', () => {
     out.set(payload, 6);
     fake.respond(out);
     const reader = stream.readable.getReader();
-    const err = await reader.read().catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(HttpResponseError);
-    expect(err).toMatchObject({
+    await expect(reader.read()).rejects.toMatchObject({
       code: 'BAD_HEADERS',
     });
-  });
-
-  it('rejects a truncated server frame with HttpResponseError EOF', async () => {
-    const fake = makeFakeDuplex();
-    const upgrade = wsUpgradeAndFrame(fake, { host: 'h', path: '/' });
-    await completeHandshake(fake);
-    const stream = await upgrade;
-    // Binary frame claiming 10 payload bytes, followed by only 2 bytes and EOF.
-    fake.respond(new Uint8Array([0x82, 10, 0x01, 0x02]));
-    fake.endResponse();
-    const reader = stream.readable.getReader();
-    const err = await reader.read().catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(HttpResponseError);
-    expect(err).toMatchObject({ code: 'EOF' });
   });
 
   it('reassembles a fragmented binary message before surfacing to the consumer', async () => {
@@ -415,9 +337,7 @@ describe('wsUpgradeAndFrame — frame layer round-trip', () => {
       (lo >>> 24) & 0xff, (lo >>> 16) & 0xff, (lo >>> 8) & 0xff, lo & 0xff,
     ]));
     const reader = stream.readable.getReader();
-    const err = await reader.read().catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(HttpResponseError);
-    expect(err).toMatchObject({
+    await expect(reader.read()).rejects.toMatchObject({
       code: 'WS_MESSAGE_TOO_LARGE',
     });
   });
@@ -433,9 +353,7 @@ describe('wsUpgradeAndFrame — frame layer round-trip', () => {
     const half = 40 * 1024 * 1024;
     fake.respond(buildServerFrame(0x2, new Uint8Array(half), false));
     fake.respond(buildServerFrame(0x0, new Uint8Array(half), true));
-    const err = await reader.read().catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(HttpResponseError);
-    expect(err).toMatchObject({
+    await expect(reader.read()).rejects.toMatchObject({
       code: 'WS_MESSAGE_TOO_LARGE',
     });
   });

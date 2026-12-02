@@ -1,99 +1,69 @@
-import { measureRerankResult } from './lib/usage.ts';
-import { createEncodeRerankStage } from './stages/encode.ts';
-import { normalizeRerankResponse } from './stages/normalize-response.ts';
-import { createParseRerankStage } from './stages/parse.ts';
+import { createRerankEgressPipeline } from './egress.ts';
+import { createRerankEncodeStage } from './stages/encode.ts';
+import { rerankFilterCandidatesStage } from './stages/filter-candidates.ts';
+import { createRerankParseStage } from './stages/parse.ts';
+import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
 import {
-  gatewayFactsFor,
-  type GatewayHttpRequestFacts,
-  type HttpResponseExit,
+  gatewayOperationFacts,
+  type GatewayAuth,
   type SelectedCandidate,
-  type UsageObservation,
+  type UsageEntry,
 } from '../../common/facts.ts';
-import { localHttpHead, openaiErrorPayload } from '../../common/lib/errors.ts';
-import { operationTargetsFor } from '../../common/lib/plugins.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
-import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
-import { createDispatchProviderStage } from '../../common/stages/dispatch-provider.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
-import { storeUsage } from '../../common/stages/store-usage.ts';
-import { createUnsupportedProviderStage } from '../../common/stages/unsupported-provider.ts';
+import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
-import { rerankRequestIncompatibility } from '@floway-dev/protocols/rerank';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
-
-const { compose } = gatewayFactsFor<'rerank'>();
+import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createRerankHttpPipeline = (
-  plugins: readonly UpstreamPlugin[],
   dialect: RerankSourceProtocol,
-): Pipeline<GatewayHttpRequestFacts, HttpResponseExit, GatewayServices> => {
-  const targets = operationTargetsFor(plugins, 'rerank');
-  const entry = {
+  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+): Pipeline<
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  GatewayServices,
+  keyof HttpPipelineEntryInput,
+  keyof HttpPipelineEntryOutput
+> => gatewayOperationFacts<'rerank'>().compose(`rerank:${dialect}:http`, {
+  entry: {
     'http.url': required<string>(),
     'http.method': required<string>(),
     'http.headers': required<HttpHeaders>(),
     'http.body': required<Uint8Array | null>(),
     'serve.startedAt': required<number>(),
-  };
-  const exit = {
+    auth: required<GatewayAuth>(),
+  },
+  exit: {
     http: required<HttpResponseFact | null>(),
-    usage: optional<Deferred<UsageObservation>>(),
-    candidate: optional<SelectedCandidate>(),
-  };
-  const stages = [
-    createParseRerankStage(dialect),
-    createEncodeRerankStage(dialect),
-    createDiscoverCandidatesStage<'rerank'>({
-      name: `rerank.${dialect}.discover-candidates`,
-      kind: 'rerank',
-      supports: ({ upstream, model }) =>
-        Object.hasOwn(targets, upstream.kind)
-        && model.endpoints.rerank !== undefined
-        && model.rerankTarget !== undefined,
-      incompatibility: ({ model }, request) => {
-        if (model.rerankTarget === undefined) throw new Error(`Rerank model ${model.id} has no outbound target`);
-        return rerankRequestIncompatibility(model.rerankTarget.protocol, request);
-      },
-      onEmpty: ({ requestedModel, exists, incompatibilities }) => {
-        const message = incompatibilities.length > 0
-          ? `Model ${requestedModel} does not support this rerank request: ${incompatibilities.join('; ')}.`
-          : exists
-            ? `Model ${requestedModel} does not support rerank.`
-            : `Model ${requestedModel} is not available on any configured upstream.`;
-        return {
-          http: localHttpHead(exists ? 400 : 404),
-          outcome: { kind: 'error', source: 'local', error: openaiErrorPayload(message) },
-        };
-      },
+    selectedCandidate: optional<SelectedCandidate>(),
+    usage: optional<Deferred<readonly UsageEntry[]>>(),
+  },
+  stages: [
+    createRerankParseStage(dialect),
+    createRerankEncodeStage(dialect),
+    createResolveCandidatesStage({ kind: 'rerank', name: `rerank:${dialect}:resolve-candidates` }),
+    rerankFilterCandidatesStage,
+    createFailoverStage<'rerank'>({
+      name: `rerank:${dialect}:failover`,
+      onEmptyCandidates: ({ requestedModel, sawModel }) => ({
+        source: 'local',
+        status: sawModel ? 400 : 404,
+        body: {
+          error: {
+            type: 'api_error',
+            message: sawModel
+              ? `Model ${requestedModel} does not support rerank.`
+              : `Model ${requestedModel} is not available on any configured upstream.`,
+          },
+        },
+      }),
     }),
-    createFailoverStage<'rerank'>({ name: `rerank.${dialect}.failover` }),
-    createMeasurePerformanceStage<'rerank'>({
-      name: `rerank.${dialect}.measure-performance`,
-      operation: 'rerank',
-    }),
-    normalizeRerankResponse,
-    storeUsage,
-    createComputeUsageStage<'rerank'>({
-      name: `rerank.${dialect}.compute-usage`,
-      result: measureRerankResult,
-    }),
-  ] as const;
-  return Object.keys(targets).length > 0
-    ? compose(`rerank.${dialect}.http`, {
-        entry,
-        exit,
-        stages,
-        ending: createDispatchProviderStage('rerank'),
-        targets,
-      })
-    : compose(`rerank.${dialect}.http`, {
-        entry,
-        exit,
-        stages,
-        ending: createUnsupportedProviderStage('rerank'),
-      });
-};
+  ],
+  ending: createEnterEgressStage<'rerank'>('rerank:enter-egress'),
+  targets: {
+    egress: createRerankEgressPipeline(plugins),
+  },
+});

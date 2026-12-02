@@ -1,10 +1,10 @@
-import { type AddressableIdEntry, listedRealModels, loadAddressableSurfaces } from '../../data-plane/models/lib/addressable.ts';
-import { mergeAliasesIntoModels } from '../../data-plane/models/lib/alias.ts';
+import { type AddressableIdEntry, listedRealModels, loadAddressableSurfaces } from '../../data-plane/models/addressable.ts';
+import { mergeAliasesIntoModels } from '../../data-plane/models/alias.ts';
+import type { CatalogUpstreamMeta } from '../../data-plane/models/catalog.ts';
 import { toPublicModel } from '../../data-plane/models/load.ts';
 import { effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
 import type { CtxWithQuery } from '../../middleware/zod-validator.ts';
 import { getRepo } from '../../repo/index.ts';
-import type { CatalogUpstreamMeta } from '../../upstreams/catalog.ts';
 import type { modelsQuery } from '../schemas.ts';
 import type { PublicModel, PublicModelsResponse } from '@floway-dev/protocols/common';
 import type { InternalModel, UpstreamKind } from '@floway-dev/upstream';

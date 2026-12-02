@@ -1,51 +1,45 @@
 import { parseClaudeCodeQuotaHeaders } from '../../../../quota.ts';
-import type { ClaudeCodeService } from '../../../../service.ts';
-import { claudeCodeMessagesFacts } from '../lib/facts.ts';
-import { filterHeaders, type HttpResponseFact } from '@floway-dev/http';
+import { persistClaudeCodeQuotaSnapshot } from '../lib/quota-persist.ts';
+import { resolveClaudeCodeUpstreamModelId } from '../lib/shaping.ts';
+import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
-import type { UpstreamModelSnapshot, UpstreamSnapshot } from '@floway-dev/upstream';
+import {
+  upstreamOperationFacts,
+  type UpstreamModel,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
-export const createObserveQuotaStage = (service: ClaudeCodeService) => claudeCodeMessagesFacts.defineStage({
-  name: 'claude-code.anthropicMessages.observe-quota',
+export const observeQuotaStage = upstreamOperationFacts<'anthropicMessages'>().defineStage({
+  name: 'claude-code:observe-quota',
   through: {
     request: {
       needs: {
         upstream: required<UpstreamSnapshot>(),
-        model: required<UpstreamModelSnapshot>(),
+        model: required<UpstreamModel>(),
       },
-      provides: {},
-      consumes: [],
     },
     response: {
-      needs: { http: required<HttpResponseFact | null>() },
-      provides: {},
-      consumes: [],
+      needs: {
+        http: required<HttpResponseFact | null>(),
+      },
     },
   },
-  async execute(facts, scope) {
-    const answer = await scope.next(facts);
-    const { http } = answer;
-    if (http === null || ((http.status < 200 || http.status >= 300) && http.status !== 429)) return answer;
+  execute: async (facts, scope) => {
+    const back = await scope.next(facts);
+    const response = back.http;
+    if (response === null) return back;
+    const isQuotaBearingStatus = (response.status >= 200 && response.status < 300) || response.status === 429;
+    if (!isQuotaBearingStatus) return back;
 
-    const headers = new Headers();
-    for (const [name, value] of filterHeaders(http.headers, name => name.startsWith('anthropic-ratelimit-'))) {
-      if (typeof value !== 'string') throw new TypeError(`Claude Code quota response header ${name} must be a string`);
-      headers.append(name, value);
-    }
-    const snapshot = parseClaudeCodeQuotaHeaders(headers);
-    if (Object.keys(snapshot.raw).length === 0) return answer;
+    const snapshot = parseClaudeCodeQuotaHeaders(response.headers);
+    if (Object.keys(snapshot.raw).length === 0) return back;
 
-    const { id } = facts.upstream;
-    const modelId = facts.model.upstreamModelId;
+    const upstreamId = facts.upstream.id;
+    const modelId = resolveClaudeCodeUpstreamModelId(facts.model);
     const fetchedAt = Date.now();
-    scope.detach(async ({ log }) => {
-      try {
-        await service.persistQuota(id, modelId, snapshot, fetchedAt, log);
-      } catch (error) {
-        log.withField('upstream_id', id).withError(error).warn('claude_code_quota_persist_failed');
-        throw error;
-      }
+    scope.detach(async workerScope => {
+      await persistClaudeCodeQuotaSnapshot(workerScope.services.repo, upstreamId, modelId, snapshot, fetchedAt);
     });
-    return answer;
+    return back;
   },
 });

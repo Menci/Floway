@@ -1,74 +1,57 @@
 import type { SelectedCandidate } from '../../../common/facts.ts';
+import { encodeUtf8 } from '../../../common/lib/body-reader.ts';
+import { openaiInternalErrorPayload, renderProtocolError } from '../../../common/lib/errors.ts';
+import { mergeForwardedHttpHeaders } from '../../../common/lib/headers.ts';
+import { encodeSseByteStream, serializeSseFrame } from '../../../common/lib/sse.ts';
 import {
-  errorHttpResponse,
-  jsonHttpResponse,
-  localHttpHead,
-  openaiInternalErrorPayload,
-} from '../../../common/lib/errors.ts';
-import { clientFrame } from '../../../common/lib/streaming.ts';
-import { chatFactsFor, type ChatDelivery } from '../../common/facts.ts';
-import { encodeChatSse, recordChatError } from '../../common/lib/chat-sse.ts';
-import { collectChatStream, type ChatCollectionError } from '../../common/lib/collect.ts';
-import type { HttpResponseFact } from '@floway-dev/http';
+  chatOperationFacts,
+  type OpenAIChatCompletionsDelivery,
+} from '../../common/facts.ts';
+import { DEFAULT_MAX_COLLECTED_RESPONSE_BYTES } from '../../common/lib/json-bytes.ts';
+import {
+  collectOpenAIChatCompletionsStream,
+  isOpenAIChatCompletionsErrorEvent,
+} from '../lib/collect.ts';
+import type { HttpResponseFact, HttpStreamError } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';
-import { doneFrame, eventFrame, sseCommentFrame, sseFrame } from '@floway-dev/protocols/common';
 import {
-  createOpenAIChatCompletionsEventAccumulator,
+  doneFrame,
+  eventFrame,
+  sseCommentFrame,
+  sseFrame,
+  type ProtocolStreamError,
+} from '@floway-dev/protocols/common';
+import {
   openaiChatCompletionsErrorPayloadMessage,
   openaiChatCompletionsProtocolFrameToSSEFrame,
+  type OpenAIChatCompletionsStreamEvent,
 } from '@floway-dev/protocols/openai-chat-completions';
-import {
-  toInternalDebugError,
-  type ProtocolStreamError,
-  type UpstreamOutcome,
-} from '@floway-dev/upstream';
+import { toInternalDebugError, type UpstreamOutcome } from '@floway-dev/upstream';
 
-const { defineStage } = chatFactsFor<'openaiChatCompletions'>();
-
-export interface EncodeOpenAIChatCompletionsOptions {
+export interface OpenAIChatCompletionsEncodeStageOptions {
+  readonly maxCollectionBytes?: number;
   readonly keepAliveIntervalMs?: number;
 }
 
-const collectionError = (error: ProtocolStreamError, aborted: boolean, reason: unknown): ChatCollectionError => {
-  if (aborted) {
-    return {
-      status: 499,
-      outcome: {
-        kind: 'error',
-        source: 'local',
-        error: openaiInternalErrorPayload(toInternalDebugError(reason)),
-      },
-    };
-  }
-  return {
-    status: 502,
-    outcome: {
-      kind: 'error',
-      source: 'upstream',
-      error: error.kind === 'protocol'
-        && error.event !== undefined
-        && openaiChatCompletionsErrorPayloadMessage(error.event) !== null
-        ? error.event
-        : openaiInternalErrorPayload(toInternalDebugError(error.cause)),
-    },
-  };
-};
+const errorCauseFromStreamError = (err: ProtocolStreamError<HttpStreamError>): unknown =>
+  err.kind === 'protocol' ? err.cause : (err.cause ?? new Error(err.message));
 
-export const createEncodeOpenAIChatCompletionsStage = (
-  options?: EncodeOpenAIChatCompletionsOptions,
-) => defineStage({
-  name: 'openaiChatCompletions.encode',
+export const createOpenAIChatCompletionsEncodeStage = (
+  options?: OpenAIChatCompletionsEncodeStageOptions,
+) => chatOperationFacts<'openaiChatCompletions', OpenAIChatCompletionsDelivery>().defineStage({
+  name: 'encode:openai-chat-completions',
   through: {
     request: {
-      needs: { delivery: required<ChatDelivery>() },
-      provides: {},
-      consumes: [],
+      needs: {
+        delivery: required<OpenAIChatCompletionsDelivery>(),
+      },
+      consumes: ['delivery'],
     },
     response: {
       needs: {
         http: required<HttpResponseFact | null>(),
         outcome: required<UpstreamOutcome<'openaiChatCompletions'>>(),
-        candidate: optional<SelectedCandidate>(),
+        selectedCandidate: optional<SelectedCandidate>(),
       },
       provides: {
         http: required<HttpResponseFact | null>(),
@@ -76,91 +59,182 @@ export const createEncodeOpenAIChatCompletionsStage = (
       consumes: ['outcome'],
     },
   },
-  async execute(facts, scope) {
-    const { http, outcome, ...answer } = await scope.next(facts);
+  execute: async (facts, scope) => {
+    const { delivery, ...forward } = facts;
+    const back = await scope.next(forward);
+    const { outcome, ...rest } = back;
+    const startedAt = back.http?.startedAt ?? performance.now();
 
     if (outcome.kind === 'error') {
-      recordChatError(scope.services, outcome, scope.signal, answer.candidate);
-      return { ...answer, http: errorHttpResponse(http, outcome, scope.signal.aborted) };
-    }
-
-    if (!facts.delivery.stream) {
-      const accumulator = createOpenAIChatCompletionsEventAccumulator();
-      const collected = await collectChatStream(
-        'OpenAI Chat Completions',
-        http,
-        outcome.stream,
-        scope,
-        {
-          accept(event) {
-            const message = openaiChatCompletionsErrorPayloadMessage(event);
-            if (message !== null) {
-              return collectionError({ kind: 'protocol', cause: new Error(message), event: { ...event } }, false, undefined);
-            }
-            accumulator.accept(event);
+      if (scope.signal.aborted) {
+        return {
+          ...rest,
+          http: {
+            status: 499,
+            headers: [],
+            body: new Uint8Array(0),
+            startedAt,
           },
-          finish: () => ({ kind: 'result', result: accumulator.result() }),
-        },
-        (error, aborted) => collectionError(error, aborted, scope.signal.reason),
-      );
-      if (collected.outcome.kind === 'error') {
-        recordChatError(scope.services, collected.outcome, scope.signal, answer.candidate);
-        return { ...answer, http: errorHttpResponse(collected.http, collected.outcome, scope.signal.aborted) };
+        };
       }
-      return { ...answer, http: jsonHttpResponse(collected.http ?? localHttpHead(200), collected.outcome.result) };
+      const rendered = renderProtocolError(outcome.error, back.http, 'openai');
+      scope.services.dump?.error(
+        outcome.error.source === 'upstream' ? 'upstream' : 'gateway',
+        outcome.error.source === 'upstream' ? back.selectedCandidate?.upstream.id : undefined,
+      );
+      return {
+        ...rest,
+        http: {
+          status: rendered.status,
+          headers: rendered.headers,
+          body: rendered.body,
+          startedAt,
+        },
+      };
     }
 
-    const head = http ?? localHttpHead(200);
-    const expectedChoices = facts.delivery.expectedChoices ?? 1;
-    return {
-      ...answer,
-      http: encodeChatSse(head, outcome.stream, scope, {
-        protocol: 'openaiChatCompletions',
+    if (outcome.kind === 'result') {
+      return {
+        ...rest,
+        http: {
+          status: back.http?.status ?? 200,
+          headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
+          body: encodeUtf8(JSON.stringify(outcome.value)),
+          startedAt,
+        },
+      };
+    }
+
+    if (!delivery.stream) {
+      const cursor = scope.read(outcome.stream);
+      const collected = await collectOpenAIChatCompletionsStream(
+        cursor,
+        options?.maxCollectionBytes ?? DEFAULT_MAX_COLLECTED_RESPONSE_BYTES,
+      );
+      if (collected.kind === 'ok') {
+        return {
+          ...rest,
+          http: {
+            status: back.http?.status ?? 200,
+            headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
+            body: encodeUtf8(JSON.stringify(collected.value)),
+            startedAt,
+          },
+        };
+      }
+      if (scope.signal.aborted) {
+        return {
+          ...rest,
+          http: {
+            status: 499,
+            headers: [],
+            body: new Uint8Array(0),
+            startedAt,
+          },
+        };
+      }
+      if (collected.kind === 'wire-error') {
+        scope.services.dump?.failed(collected.cause);
+        const rendered = renderProtocolError({ source: 'upstream', status: 502, body: collected.body }, back.http, 'openai');
+        return {
+          ...rest,
+          http: {
+            status: rendered.status,
+            headers: rendered.headers,
+            body: rendered.body,
+            startedAt,
+          },
+        };
+      }
+      if (collected.kind === 'overflow') {
+        const message = `Upstream OpenAI Chat Completions response exceeded ${collected.maxBytes} bytes.`;
+        scope.services.dump?.failed(message);
+        const rendered = renderProtocolError({ source: 'upstream', status: 502, body: message }, back.http, 'openai');
+        return {
+          ...rest,
+          http: {
+            status: rendered.status,
+            headers: rendered.headers,
+            body: rendered.body,
+            startedAt,
+          },
+        };
+      }
+      scope.services.dump?.failed(collected.cause);
+      return {
+        ...rest,
+        http: {
+          status: 502,
+          headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
+          body: encodeUtf8(JSON.stringify(openaiInternalErrorPayload(toInternalDebugError(collected.cause)))),
+          startedAt,
+        },
+      };
+    }
+
+    const encodedStream = scope.wrapStream<
+      OpenAIChatCompletionsStreamEvent,
+      ProtocolStreamError<HttpStreamError>,
+      Uint8Array,
+      HttpStreamError
+    >(outcome.stream, async function* (inner, producer) {
+      const cursor = producer.read(inner);
+      let sawError = false;
+      yield* encodeSseByteStream(cursor, producer, {
         keepAlive: sseCommentFrame('keepalive'),
         ...(options?.keepAliveIntervalMs !== undefined ? { keepAliveIntervalMs: options.keepAliveIntervalMs } : {}),
-        encoder: () => {
-          const finishedChoices = new Set<number>();
-          return {
-            event(event) {
-              for (const { index, finish_reason: reason } of event.choices) {
-                if (reason != null && Number.isInteger(index) && index >= 0 && index < expectedChoices) {
-                  finishedChoices.add(index);
-                }
-              }
-              const wire = openaiChatCompletionsProtocolFrameToSSEFrame(eventFrame(event), {
-                includeUsageChunk: facts.delivery.includeUsageChunk === true,
-              });
-              return wire === null ? null : clientFrame(event, wire);
-            },
-            isInBandError: event => openaiChatCompletionsErrorPayloadMessage(event),
-            error(failure) {
-              const event = failure.kind === 'protocol'
-                && failure.event !== undefined
-                && openaiChatCompletionsErrorPayloadMessage(failure.event) !== null
-                ? failure.event
-                : openaiInternalErrorPayload(toInternalDebugError(failure.cause));
-              return [clientFrame(event, sseFrame(JSON.stringify(event)))];
-            },
-            done() {
-              if (finishedChoices.size !== expectedChoices) {
-                return {
-                  error: {
-                    kind: 'protocol',
-                    cause: new Error('OpenAI Chat Completions stream ended before all choices finished.'),
-                  },
-                };
-              }
-              return [{ frame: doneFrame(), wire: sseFrame('[DONE]') }];
-            },
-            panic(error) {
-              const event = openaiInternalErrorPayload(toInternalDebugError(error));
-              return [clientFrame(event, sseFrame(JSON.stringify(event)))];
-            },
-          };
+        encode: event => {
+          const frame = eventFrame(event);
+          producer.services.dump?.clientFrame(frame);
+          const sse = openaiChatCompletionsProtocolFrameToSSEFrame(frame, {
+            includeUsageChunk: delivery.includeUsageChunk,
+          });
+          const frames = sse === null ? [] : [serializeSseFrame(sse)];
+          const errorMessage = openaiChatCompletionsErrorPayloadMessage(event);
+          if (errorMessage !== null) {
+            sawError = true;
+            producer.services.dump?.failed(errorMessage);
+            return { frames, done: true };
+          }
+          return frames;
         },
-      }),
+        trailer: () => {
+          if (sawError) return [];
+          producer.services.dump?.clientFrame(doneFrame());
+          return [serializeSseFrame(sseFrame('[DONE]'))];
+        },
+        onError: err => {
+          sawError = true;
+          const cause = errorCauseFromStreamError(err);
+          const payload = err.kind === 'protocol' && err.event !== undefined && isOpenAIChatCompletionsErrorEvent(err.event)
+            ? err.event
+            : openaiInternalErrorPayload(toInternalDebugError(cause));
+          producer.services.dump?.failed(cause);
+          producer.services.dump?.clientFrame(eventFrame(payload));
+          return [serializeSseFrame(sseFrame(JSON.stringify(payload)))];
+        },
+        onPanic: panic => {
+          const payload = openaiInternalErrorPayload(toInternalDebugError(panic));
+          producer.services.dump?.clientFrame(eventFrame(payload));
+          return [serializeSseFrame(sseFrame(JSON.stringify(payload)))];
+        },
+      });
+    });
+
+    return {
+      ...rest,
+      http: {
+        status: back.http?.status ?? 200,
+        headers: mergeForwardedHttpHeaders(
+          [
+            ['content-type', 'text/event-stream; charset=utf-8'],
+            ['cache-control', 'no-cache'],
+          ],
+          back.http?.headers,
+        ),
+        body: encodedStream,
+        startedAt,
+      },
     };
   },
 });
-
-export const encodeOpenAIChatCompletions = createEncodeOpenAIChatCompletionsStage();

@@ -3,11 +3,30 @@ import { expect, test } from 'vitest';
 import { installDumpStubs } from './test-fixtures.ts';
 import { DumpAccumulator } from '../../src/dump/accumulator.ts';
 import { initDumpBroker, initDumpStore } from '../../src/dump/registry.ts';
-import { initRepo } from '../../src/repo/index.ts';
 import type { ApiKey } from '../../src/repo/types.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
-import { buildCustomUpstreamRecord } from '../test-utils/app.ts';
+import { eventFrame } from '@floway-dev/protocols/common';
+import type { UpstreamRecord } from '@floway-dev/upstream';
+
+const customUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
+  id: 'up-1',
+  kind: 'custom',
+  name: 'Primary',
+  enabled: true,
+  usageRefreshIntervalMinutes: 0,
+  sortOrder: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  config: { baseUrl: 'https://custom.test', apiKey: '', endpoints: {}, ingressHeadersRules: [] },
+  state: null,
+  flagOverrides: {},
+  disabledPublicModelIds: [],
+  proxyFallbackList: [],
+  modelPrefix: null,
+  hue: 210,
+  ...overrides,
+});
 
 const buildApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   id: 'key_dump_acc_test',
@@ -24,339 +43,156 @@ const buildApiKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   ...overrides,
 });
 
-const makeSnapshot = (path = '/v1/chat/completions') => ({
-  method: 'POST',
-  path,
-  headers: [['content-type', 'application/json']] as Array<[string, string]>,
+const makeSnapshot = (method = 'POST') => ({
+  method,
+  path: '/v1/chat/completions',
+  headers: [['content-type', 'application/json']] as ReadonlyArray<readonly [string, string]>,
   bodyByteLength: 2,
   streamError: null,
 });
 
-test('DumpAccumulator stamps TTFT on a streamed record when first token arrived', async () => {
-  const repo = new InMemoryRepo();
-  initRepo(repo);
+test('DumpAccumulator stamps TTFT on a streamed record and leaves it null when non-streaming', async () => {
   const stubs = installDumpStubs(initDumpStore, initDumpBroker);
-  const tasks: Promise<unknown>[] = [];
-  const scheduler = (p: Promise<unknown>) => { tasks.push(p); };
-
-  const attempt = { upstreamCallStartedAt: 100, firstOutputTokenAt: 250 };
-  const dump = new DumpAccumulator(
-    buildApiKey(),
-    makeSnapshot(),
-    new Uint8Array([123, 125]),
-    Date.now(),
-    scheduler,
-    true,
-    attempt,
-    repo,
-  );
-
-  dump.finalize(200, []);
-  await Promise.all(tasks);
-
-  expect(stubs.stored).toHaveLength(1);
-  expect(stubs.stored[0]!.record.meta.ttftMs).toBe(150);
-});
-
-test('DumpAccumulator leaves TTFT absent on a non-streaming record', async () => {
   const repo = new InMemoryRepo();
-  initRepo(repo);
-  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
-  const tasks: Promise<unknown>[] = [];
-  const scheduler = (p: Promise<unknown>) => { tasks.push(p); };
 
-  const attempt = { upstreamCallStartedAt: 100, firstOutputTokenAt: 250 };
-  const dump = new DumpAccumulator(
-    buildApiKey(),
-    makeSnapshot(),
-    new Uint8Array([123, 125]),
-    Date.now(),
-    scheduler,
-    false,
-    attempt,
-    repo,
-  );
+  const streamed = new DumpAccumulator(buildApiKey(), makeSnapshot(), new Uint8Array([123, 125]), Date.now(), repo);
+  streamed.setWantsStream(true);
+  streamed.setTtftMs(150);
+  // First-write-wins: later rounds in a multi-round turn must not overwrite round-1 TTFT.
+  streamed.setTtftMs(900);
+  await streamed.write({ status: 200, headers: [['content-type', 'text/event-stream']] });
 
-  dump.finalize(200, []);
-  await Promise.all(tasks);
-
-  expect(stubs.stored).toHaveLength(1);
-  expect(stubs.stored[0]!.record.meta.ttftMs).toBeNull();
-});
-
-test('DumpAccumulator still persists and publishes when metadata promise rejects after a stream panic', async () => {
-  const repo = new InMemoryRepo();
-  initRepo(repo);
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up_panic', name: 'Panic Upstream' }));
-  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
-  const tasks: Promise<unknown>[] = [];
-  const scheduler = (p: Promise<unknown>) => { tasks.push(p); };
-
-  const dump = new DumpAccumulator(
-    buildApiKey(),
-    makeSnapshot(),
-    new Uint8Array([123, 125]),
-    Date.now(),
-    scheduler,
-    true,
-    undefined,
-    repo,
-  );
-
-  dump.selectCandidate({ upstream: { id: 'up_panic' }, model: { id: 'gpt-5' }, targetApi: 'openaiChatCompletions' });
-  dump.failed(new Error('mid-stream panic'));
-
-  const rejectedMetadata = Promise.reject(new Error('usage deferred rejected'));
-  const wrapped = dump.finalize(new Response('data: partial\n\n', { status: 200 }), rejectedMetadata);
-  expect(await wrapped.text()).toBe('data: partial\n\n');
-  await Promise.all(tasks);
-
-  expect(stubs.stored).toHaveLength(1);
-  expect(stubs.published).toHaveLength(1);
-  const meta = stubs.stored[0]!.record.meta;
-  expect(meta.model).toBe('gpt-5');
-  expect(meta.upstream).toMatchObject({ id: 'up_panic', name: 'Panic Upstream' });
-  expect(meta.targetApi).toBe('openaiChatCompletions');
-  // Pre-existing failed error is preserved rather than overwritten by the deferred rejection.
-  expect(meta.error).toEqual({ kind: 'failed', reason: 'mid-stream panic' });
-});
-
-test('DumpAccumulator derives record.response.upstream offline for translated SSE turns and omits it on native turns', async () => {
-  const repo = new InMemoryRepo();
-  initRepo(repo);
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up_translated', name: 'Translated Upstream' }));
-  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
-  const tasks: Promise<unknown>[] = [];
-  const scheduler = (p: Promise<unknown>) => { tasks.push(p); };
-
-  const translatedDump = new DumpAccumulator(
-    buildApiKey(),
-    makeSnapshot('/v1/messages'),
-    new Uint8Array([123, 125]),
-    Date.now(),
-    scheduler,
-    true,
-    undefined,
-    repo,
-  );
-  const sseBody = [
-    'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"gpt-5","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":null}]}\n\n',
-    'data: [DONE]\n\n',
-  ].join('');
-  const fetcher = translatedDump.http.wrapFetcher(
-    async () => new Response(sseBody, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
-    'up_translated',
-  );
-  const upstreamResponse = await fetcher('https://custom.example.com/v1/chat/completions', { method: 'POST' });
-  await upstreamResponse.text();
-
-  translatedDump.selectCandidate({
-    upstream: { id: 'up_translated' },
-    model: { id: 'gpt-5' },
-    targetApi: 'openaiChatCompletions',
-  });
-  translatedDump.finalize(200, [['content-type', 'text/event-stream']]);
-  await Promise.all(tasks.splice(0));
-
-  const nativeDump = new DumpAccumulator(
-    buildApiKey(),
-    makeSnapshot('/v1/chat/completions'),
-    new Uint8Array([123, 125]),
-    Date.now(),
-    scheduler,
-    true,
-    undefined,
-    repo,
-  );
-  const nativeFetcher = nativeDump.http.wrapFetcher(
-    async () => new Response(sseBody, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
-    'up_translated',
-  );
-  await (await nativeFetcher('https://custom.example.com/v1/chat/completions', { method: 'POST' })).text();
-  nativeDump.selectCandidate({ upstream: { id: 'up_translated' }, model: { id: 'gpt-5' } });
-  nativeDump.finalize(200, [['content-type', 'text/event-stream']]);
-
-  await Promise.all(tasks);
+  const nonStreamed = new DumpAccumulator(buildApiKey(), makeSnapshot(), new Uint8Array([123, 125]), Date.now(), repo);
+  nonStreamed.setWantsStream(false);
+  nonStreamed.setTtftMs(150);
+  await nonStreamed.write({ status: 200, headers: [['content-type', 'application/json']] });
 
   expect(stubs.stored).toHaveLength(2);
-  const translatedRecord = stubs.stored[0]!.record;
-  expect(translatedRecord.meta.targetApi).toBe('openaiChatCompletions');
-  expect(translatedRecord.response.upstream).toBeDefined();
-  expect(translatedRecord.response.upstream?.status).toBe(200);
-  expect(translatedRecord.response.upstream?.body.type).toBe('stream');
-  if (translatedRecord.response.upstream?.body.type === 'stream') {
-    const events = translatedRecord.response.upstream.body.events;
-    expect(events).toHaveLength(2);
-    expect(events[0]!.frame.type).toBe('event');
-    expect(events[1]!.frame.type).toBe('done');
-  }
-
-  const nativeRecord = stubs.stored[1]!.record;
-  expect(nativeRecord.meta.targetApi).toBeNull();
-  expect(nativeRecord.response.upstream).toBeUndefined();
+  expect(stubs.stored[0]!.record.meta.ttftMs).toBe(150);
+  expect(stubs.stored[1]!.record.meta.ttftMs).toBeNull();
 });
 
-test('DumpAccumulator derives byte upstream body for translated non-2xx responses', async () => {
-  const repo = new InMemoryRepo();
-  initRepo(repo);
+test('DumpAccumulator derives response.upstream from exchanges.at(-1) and meta.targetApi from selectedCandidate', async () => {
   const stubs = installDumpStubs(initDumpStore, initDumpBroker);
-  const tasks: Promise<unknown>[] = [];
-  const scheduler = (p: Promise<unknown>) => { tasks.push(p); };
-
-  const dump = new DumpAccumulator(
-    buildApiKey(),
-    makeSnapshot('/v1/chat/completions'),
-    new Uint8Array([123, 125]),
-    Date.now(),
-    scheduler,
-    false,
-    undefined,
-    repo,
-  );
-  const fetcher = dump.http.wrapFetcher(
-    async () => new Response('{"error":"rate_limited"}', { status: 429, headers: { 'content-type': 'application/json' } }),
-    'up_err',
-  );
-  await (await fetcher('https://anthropic.example/v1/messages', { method: 'POST' })).text();
-  dump.selectCandidate({ upstream: { id: 'up_err' }, model: { id: 'claude' }, targetApi: 'anthropicMessages' });
-  dump.error('upstream', 'up_err');
-  dump.finalize(429, [['content-type', 'application/json']]);
-
-  await Promise.all(tasks);
-
-  expect(stubs.stored).toHaveLength(1);
-  const upstream = stubs.stored[0]!.record.response.upstream;
-  expect(upstream?.status).toBe(429);
-  expect(upstream?.body.type).toBe('bytes');
-  if (upstream?.body.type === 'bytes') {
-    expect(new TextDecoder().decode(upstream.body.body)).toBe('{"error":"rate_limited"}');
-  }
-});
-
-test('DumpAccumulator accumulates token usage across multiple billable rounds', async () => {
   const repo = new InMemoryRepo();
-  initRepo(repo);
-  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
-  const tasks: Promise<unknown>[] = [];
-  const scheduler = (p: Promise<unknown>) => { tasks.push(p); };
+  await saveUpstreamForTest(repo.upstreams, customUpstreamRecord({ id: 'up-1', name: 'Primary' }));
 
-  const dump = new DumpAccumulator(
-    buildApiKey(),
-    makeSnapshot(),
-    new Uint8Array([123, 125]),
-    Date.now(),
-    scheduler,
-    false,
-    undefined,
-    repo,
-  );
-  dump.addUsage({ input: 100, input_cache_read: 50, input_cache_write: 10, output: 20 });
-  dump.addUsage({ input: 200, input_cache_write_1h: 5, input_image: 15, output: 30, output_image: 8 });
-  dump.finalize(200, []);
+  const dump = new DumpAccumulator(buildApiKey(), makeSnapshot(), new Uint8Array([123, 125]), Date.now(), repo);
+  dump.setWantsStream(true);
+  dump.setSelectedCandidate({ upstreamId: 'up-1', model: 'gpt-4o', targetApi: 'openaiChatCompletions' });
 
-  await Promise.all(tasks);
-
-  expect(stubs.stored[0]!.record.meta.inputTokens).toBe(380);
-  expect(stubs.stored[0]!.record.meta.outputTokens).toBe(58);
-});
-
-test('DumpAccumulator propagates storage and broker failures to the background scheduler', async () => {
-  const repo = new InMemoryRepo();
-  initRepo(repo);
-  const storageError = new Error('disk full');
-  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
-  stubs.failOn('put', storageError);
-
-  const tasks: Promise<unknown>[] = [];
-  const dump = new DumpAccumulator(
-    buildApiKey(),
-    makeSnapshot(),
-    new Uint8Array([123, 125]),
-    Date.now(),
-    p => { tasks.push(p); },
-    false,
-    undefined,
-    repo,
-  );
-  dump.finalize(200, []);
-
-  expect(tasks).toHaveLength(1);
-  await expect(tasks[0]).rejects.toBe(storageError);
-});
-
-test('DumpAccumulator records client cancellation instead of complete when canceled mid-pull', async () => {
-  const repo = new InMemoryRepo();
-  initRepo(repo);
-  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
-  const tasks: Promise<unknown>[] = [];
-  const dump = new DumpAccumulator(
-    buildApiKey(),
-    makeSnapshot(),
-    new Uint8Array([123, 125]),
-    Date.now(),
-    p => { tasks.push(p); },
-    true,
-    undefined,
-    repo,
-  );
-
-  const pullStarted = Promise.withResolvers<void>();
-  const upstreamStream = new ReadableStream<Uint8Array>({
-    pull() {
-      pullStarted.resolve();
-      return new Promise(() => {});
-    },
+  const sseChunk = JSON.stringify({
+    id: 'chatcmpl-1',
+    object: 'chat.completion.chunk',
+    created: 1,
+    model: 'gpt-4o',
+    choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }],
   });
-  const wrapped = dump.finalize(new Response(upstreamStream, {
-    status: 200,
-    headers: { 'content-type': 'text/event-stream' },
+  const fetcher = dump.http.wrapFetcher(
+    async () => new Response(`data: ${sseChunk}\n\ndata: [DONE]\n\n`, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }),
+    'up-1',
+  );
+  const upstreamRes = await fetcher('https://upstream.test/v1/chat/completions', { method: 'POST', body: '{}' });
+  await upstreamRes.text();
+
+  dump.clientFrame(eventFrame({ type: 'message_start' }));
+  dump.recordResponseBodyChunk(new TextEncoder().encode('event: message_start\ndata: {}\n\n'));
+  dump.setMetadataPromise(Promise.resolve().then(() => {
+    dump.setUsage(
+      { model: 'gpt-4o', upstream: 'up-1', modelKey: 'gpt-4o', pricing: null },
+      { input: 10, output: 5 },
+    );
   }));
 
-  const clientReader = wrapped.body!.getReader();
-  const pendingRead = clientReader.read();
-  await pullStarted.promise;
-
-  await clientReader.cancel('client disconnected');
-  await pendingRead;
-  await Promise.all(tasks);
+  await dump.write({ status: 200, headers: [['content-type', 'text/event-stream']] });
 
   expect(stubs.stored).toHaveLength(1);
-  const record = stubs.stored[0]!.record;
-  expect(record.capture?.response?.complete).toBe(false);
-  expect(record.capture?.response?.error).toBe('client disconnected');
-  expect(record.meta.error).toEqual({ kind: 'failed', reason: 'client disconnected' });
-});
-
-test('DumpAccumulator rejects immediately without hanging when finalizing an already-errored stream', async () => {
-  const repo = new InMemoryRepo();
-  initRepo(repo);
-  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
-  const tasks: Promise<unknown>[] = [];
-  const dump = new DumpAccumulator(
-    buildApiKey(),
-    makeSnapshot(),
-    new Uint8Array([123, 125]),
-    Date.now(),
-    p => { tasks.push(p); },
-    true,
-    undefined,
-    repo,
-  );
-
-  const err = new Error('stream errored before pull');
-  const alreadyErroredStream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.error(err);
+  const stored = stubs.stored[0]!.record;
+  expect(stored.meta.targetApi).toBe('openaiChatCompletions');
+  expect(stored.meta.upstream).toMatchObject({ id: 'up-1', name: 'Primary', kind: 'custom' });
+  expect(stored.meta.inputTokens).toBe(10);
+  expect(stored.meta.outputTokens).toBe(5);
+  expect(stored.response.body.type).toBe('stream');
+  expect(stored.response.upstream).toMatchObject({
+    status: 200,
+    body: {
+      type: 'stream',
+      events: [
+        expect.objectContaining({ frame: expect.objectContaining({ type: 'event' }) }),
+        expect.objectContaining({ frame: expect.objectContaining({ type: 'done' }) }),
+      ],
     },
   });
+});
 
-  const wrapped = dump.finalize(new Response(alreadyErroredStream, { status: 200 }));
-  await expect(wrapped.text()).rejects.toBe(err);
-  await Promise.all(tasks);
+test('DumpAccumulator derives non-JSON upstream error bytes and rejects write on storage failure', async () => {
+  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+  const repo = new InMemoryRepo();
 
-  expect(stubs.stored).toHaveLength(1);
-  const record = stubs.stored[0]!.record;
-  expect(record.capture?.response?.complete).toBe(false);
-  expect(record.capture?.response?.error).toBe('stream errored before pull');
-  expect(record.meta.error).toEqual({ kind: 'failed', reason: 'stream errored before pull' });
+  const dump = new DumpAccumulator(buildApiKey(), makeSnapshot(), new Uint8Array([123, 125]), Date.now(), repo);
+  dump.setSelectedCandidate({ upstreamId: 'up-err', model: 'gpt-4o', targetApi: 'openaiChatCompletions' });
+  const fetcher = dump.http.wrapFetcher(
+    async () => new Response('upstream gateway timeout', { status: 504, headers: { 'content-type': 'text/plain' } }),
+    'up-err',
+  );
+  const res = await fetcher('https://upstream.test/v1/chat/completions', { method: 'POST', body: '{}' });
+  await res.text();
+  dump.error('upstream', 'up-err');
+  await dump.write({ status: 504, headers: [['content-type', 'application/json']] });
+
+  expect(stubs.stored[0]!.record.response.upstream).toMatchObject({
+    status: 504,
+    body: { type: 'bytes' },
+  });
+
+  // Storage failure rejects with the original error rather than swallowing it.
+  const storeFailure = new Error('disk full');
+  initDumpStore({
+    ...stubs.store,
+    put: async () => { throw storeFailure; },
+  });
+  const failingDump = new DumpAccumulator(buildApiKey(), makeSnapshot(), new Uint8Array([123, 125]), Date.now(), repo);
+  await expect(failingDump.write({ status: 200, headers: [] })).rejects.toBe(storeFailure);
+});
+
+test('DumpAccumulator splits OpenAI Responses SSE notification and failed events into individual upstream frames', async () => {
+  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+  const repo = new InMemoryRepo();
+  await saveUpstreamForTest(repo.upstreams, customUpstreamRecord({ id: 'up-resp', name: 'Responses' }));
+
+  const dump = new DumpAccumulator(buildApiKey(), makeSnapshot(), new Uint8Array([123, 125]), Date.now(), repo);
+  dump.setWantsStream(true);
+  dump.setSelectedCandidate({ upstreamId: 'up-resp', model: 'gpt-5', targetApi: 'openaiResponses' });
+
+  const sseBody = [
+    'event: error',
+    'data: {"type":"error","code":"server_error","message":"upstream failed"}',
+    '',
+    'event: response.failed',
+    'data: {"type":"response.failed","response":{"id":"resp_up_1","object":"response","status":"failed","output":[],"error":{"code":"server_error","message":"upstream failed"}}}',
+    '',
+  ].join('\n');
+  const fetcher = dump.http.wrapFetcher(
+    async () => new Response(sseBody, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }),
+    'up-resp',
+  );
+  const res = await fetcher('https://upstream.test/v1/responses', { method: 'POST', body: '{}' });
+  await res.text();
+  dump.failed('upstream failed');
+  await dump.write({ status: 200, headers: [['content-type', 'text/event-stream']] });
+
+  const upstream = stubs.stored[0]!.record.response.upstream;
+  expect(upstream?.body.type).toBe('stream');
+  if (upstream?.body.type === 'stream') {
+    expect(upstream.body.events.map(e => (e.frame.type === 'event' ? (e.frame.event as { type?: string }).type : e.frame.type))).toEqual([
+      'error',
+      'response.failed',
+    ]);
+  }
 });

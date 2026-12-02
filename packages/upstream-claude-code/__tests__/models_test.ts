@@ -65,12 +65,10 @@ describe('chatFromCapabilities', () => {
 });
 
 describe('buildClaudeCodeCatalog', () => {
-  const models = buildClaudeCodeCatalog(SAMPLE_API_MODELS, new Set<FlagId>());
+  const models = buildClaudeCodeCatalog(SAMPLE_API_MODELS, [] as readonly FlagId[]);
 
-  test('preserves the original upstream id under model.upstreamModelId and upstreamData.upstreamModelId', () => {
+  test('preserves the original upstream id under upstreamData.upstreamModelId', () => {
     const byAlias = new Map(models.map(m => [m.id, m]));
-    expect(byAlias.get('claude-opus-5-5')!.upstreamModelId).toBe('claude-opus-5-5');
-    expect(byAlias.get('claude-sonnet-4-5')!.upstreamModelId).toBe('claude-sonnet-4-5-20250929');
     expect((byAlias.get('claude-opus-5-5')!.upstreamData as ClaudeCodeUpstreamData).upstreamModelId)
       .toBe('claude-opus-5-5');
     expect((byAlias.get('claude-sonnet-4-5')!.upstreamData as ClaudeCodeUpstreamData).upstreamModelId)

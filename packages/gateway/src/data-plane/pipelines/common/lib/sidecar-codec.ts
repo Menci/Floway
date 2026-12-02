@@ -37,16 +37,16 @@ const mapCBORValue = (value: unknown, transform: (value: unknown) => unknown): u
   return mapped;
 };
 
-export const encodeCBORValue = (value: unknown): Uint8Array => encoder.encode(mapCBORValue(value, value => {
-  if (value instanceof SidecarTaggedValue) return new Tag(value.value, value.tag);
-  if (rawJSON.isRawJSON(value)) return new Tag(value.rawJSON, RAW_JSON_TAG);
-  if (typeof value === 'string' && value.length >= 22) {
-    const decodedBase64 = decodeCanonicalBase64(value);
+export const encodeCBORValue = (value: unknown): Uint8Array => encoder.encode(mapCBORValue(value, item => {
+  if (item instanceof SidecarTaggedValue) return new Tag(item.value, item.tag);
+  if (rawJSON.isRawJSON(item)) return new Tag(item.rawJSON, RAW_JSON_TAG);
+  if (typeof item === 'string' && item.length >= 22) {
+    const decodedBase64 = decodeCanonicalBase64(item);
     if (decodedBase64) return new Tag(decodedBase64, 22);
-    const decodedBase64url = decodeCanonicalBase64url(value);
+    const decodedBase64url = decodeCanonicalBase64url(item);
     if (decodedBase64url) return new Tag(decodedBase64url, 21);
   }
-  return value;
+  return item;
 }));
 
 const restoreCBORValue = (value: unknown): unknown => {
@@ -72,7 +72,8 @@ const restoreCBORValue = (value: unknown): unknown => {
   return value;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 type AuthenticatedSidecar = Record<string, unknown> & { domain: number };
 
@@ -80,7 +81,13 @@ const hasValidDomain = (envelope: Record<string, unknown>): envelope is Authenti
   typeof envelope.domain === 'number' && Number.isInteger(envelope.domain);
 
 export const createSidecarCodecFactory = (secret: string): SidecarCodecFactory => {
-  const cryptoKey = crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  const cryptoKey = crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify'],
+  );
   const decodeCache = new Map<string, Promise<AuthenticatedSidecar | undefined>>();
   const decodeEnvelope = async (encoded: string): Promise<AuthenticatedSidecar | undefined> => {
     let buffer: Uint8Array;

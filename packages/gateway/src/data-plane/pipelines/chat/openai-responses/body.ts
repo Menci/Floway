@@ -1,54 +1,171 @@
-import type { OpenAIResponsesSubRequestEntries } from './lib/facts.ts';
-import { applyOpenAIResponsesCollaboration } from './stages/apply-collaboration.ts';
-import { compactOpenAIResponsesHistory } from './stages/compact-history.ts';
-import { disableOpenAIResponsesReasoningOnForcedToolChoice } from './stages/disable-reasoning-on-forced-tool-choice.ts';
+import { createOpenAIResponsesEgressPipeline } from './egress.ts';
+import { collaborationShimStage } from './stages/collaboration-shim.ts';
+import { compactTriggerStage } from './stages/compact-trigger.ts';
 import { createOpenAIResponsesHostedToolsStage } from './stages/hosted-tools.ts';
-import { lowerOpenAIResponsesAgentMessage } from './stages/lower-agent-message.ts';
-import { lowerOpenAIResponsesStandaloneToolOutput } from './stages/lower-standalone-tool-output.ts';
-import { normalizeOpenAIResponsesAssistantInput } from './stages/normalize-assistant-input.ts';
-import { normalizeOpenAIResponsesEmptyToolsToolChoice } from './stages/normalize-empty-tools-tool-choice.ts';
-import { nullOpenAIResponsesUnresolvedFunctionCallNamespace } from './stages/null-unresolved-function-call-namespace.ts';
-import { routeOpenAIResponses } from './stages/route.ts';
+import { shapeOpenAIResponsesBodyRequestStage } from './stages/shape-body-request.ts';
+import type { ModelCandidate } from '../../../models/resolution.ts';
+import type {
+  ChatTargetApi,
+  GatewayAuth,
+  GatewaySubRequestEntries,
+  SelectedCandidate,
+  UsageEntry,
+} from '../../common/facts.ts';
+import { SidecarDomain } from '../../common/lib/sidecar-codec.ts';
 import {
-  chatBodyEntrySlots,
-  chatBodyExitSlots,
-  chatFactsFor,
+  chatOperationFacts,
   type ChatBodyPipeline,
   type ChatBodyTargets,
-  type ChatEgressPipeline,
 } from '../common/facts.ts';
+import { openaiResponsesInputProtocolError } from '../common/lib/protocol-errors.ts';
+import { createChatBodyDispatchStage } from '../common/stages/dispatch-body.ts';
+import { createPairwiseTranslateStage } from '../common/stages/translate.ts';
+import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
+import { optional, required, type Deferred } from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import {
+  routeOpenAIResponsesViaAnthropicMessages,
+  routeOpenAIResponsesViaGeminiGenerateContent,
+  routeOpenAIResponsesViaOpenAIChatCompletions,
+} from '@floway-dev/translate';
+import type { UpstreamKind, UpstreamOutcome, UpstreamPlugin } from '@floway-dev/upstream';
 
-export type { OpenAIResponsesSubRequestEntries } from './lib/facts.ts';
-
-const { compose } = chatFactsFor<'openaiResponses'>();
-
-export interface CreateOpenAIResponsesBodyOptions {
-  readonly egress: ChatEgressPipeline<'openaiResponses'>;
-  readonly targets: Omit<ChatBodyTargets, 'openaiResponses'>;
-  readonly subRequests: OpenAIResponsesSubRequestEntries;
+export interface CreateOpenAIResponsesBodyPipelineOptions {
+  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
+  readonly targets: Pick<ChatBodyTargets, 'openaiChatCompletions' | 'anthropicMessages' | 'geminiGenerateContent'>;
+  readonly subRequests: GatewaySubRequestEntries;
 }
 
-export const createOpenAIResponsesBody = (
-  options: CreateOpenAIResponsesBodyOptions,
-): ChatBodyPipeline<'openaiResponses'> => compose('openaiResponses.body', {
-  entry: chatBodyEntrySlots<'openaiResponses'>(),
-  exit: chatBodyExitSlots<'openaiResponses'>(),
-  stages: [
-    normalizeOpenAIResponsesAssistantInput,
-    lowerOpenAIResponsesAgentMessage,
-    lowerOpenAIResponsesStandaloneToolOutput,
-    compactOpenAIResponsesHistory,
-    applyOpenAIResponsesCollaboration,
-    createOpenAIResponsesHostedToolsStage(options.subRequests),
-    nullOpenAIResponsesUnresolvedFunctionCallNamespace,
-    disableOpenAIResponsesReasoningOnForcedToolChoice,
-    normalizeOpenAIResponsesEmptyToolsToolChoice,
-  ],
-  ending: routeOpenAIResponses,
-  targets: {
-    native: options.egress,
-    anthropicMessages: options.targets.anthropicMessages,
-    openaiChatCompletions: options.targets.openaiChatCompletions,
-    geminiGenerateContent: options.targets.geminiGenerateContent,
-  },
+const translateEntrySlots = () => ({
+  'http.headers': required<HttpHeaders>(),
+  auth: required<GatewayAuth>(),
+  requestedModel: required<string>(),
+  candidate: required<ModelCandidate>(),
+  payload: required<CanonicalOpenAIResponsesPayload>(),
 });
+
+const translateExitSlots = () => ({
+  http: required<HttpResponseFact | null>(),
+  outcome: required<UpstreamOutcome<'openaiResponses'>>(),
+  selectedCandidate: optional<SelectedCandidate>(),
+  usage: optional<Deferred<readonly UsageEntry[]>>(),
+});
+
+export const createOpenAIResponsesBodyPipeline = (
+  options: CreateOpenAIResponsesBodyPipelineOptions,
+): ChatBodyPipeline<'openaiResponses'> => {
+  const egress = createOpenAIResponsesEgressPipeline(options.plugins);
+
+  const viaOpenAIChatCompletions = chatOperationFacts<'openaiResponses'>().compose(
+    'openai-responses:translate:openai-chat-completions',
+    {
+      entry: translateEntrySlots(),
+      exit: translateExitSlots(),
+      stages: [],
+      ending: createPairwiseTranslateStage({
+        sourceOp: 'openaiResponses',
+        targetOp: 'openaiChatCompletions',
+        targetApi: 'openaiChatCompletions',
+        translate: async (payload, _candidate, scope) => {
+          const sidecarCodec = scope.services.sidecarCodec.codecFor(SidecarDomain.TranslatedAssistantTurn);
+          return await routeOpenAIResponsesViaOpenAIChatCompletions(payload, { sidecarCodec });
+        },
+        onInputError: openaiResponsesInputProtocolError,
+      }),
+      targets: { target: options.targets.openaiChatCompletions },
+    },
+  );
+
+  const viaAnthropicMessages = chatOperationFacts<'openaiResponses'>().compose(
+    'openai-responses:translate:anthropic-messages',
+    {
+      entry: translateEntrySlots(),
+      exit: translateExitSlots(),
+      stages: [],
+      ending: createPairwiseTranslateStage({
+        sourceOp: 'openaiResponses',
+        targetOp: 'anthropicMessages',
+        targetApi: 'anthropicMessages',
+        translate: async (payload, candidate, scope) => {
+          const sidecarCodec = scope.services.sidecarCodec.codecFor(SidecarDomain.TranslatedAssistantTurn);
+          const trip = await routeOpenAIResponsesViaAnthropicMessages(payload, {
+            sidecarCodec,
+            fallbackMaxOutputTokens: candidate.model.limits.max_output_tokens,
+          });
+          if (trip.type === 'input-error') return trip;
+          return {
+            ...trip,
+            target: {
+              body: trip.target as AnthropicMessagesPayload,
+              anthropicBeta: [],
+            },
+          };
+        },
+        onInputError: openaiResponsesInputProtocolError,
+      }),
+      targets: { target: options.targets.anthropicMessages },
+    },
+  );
+
+  const viaGeminiGenerateContent = chatOperationFacts<'openaiResponses'>().compose(
+    'openai-responses:translate:gemini-generate-content',
+    {
+      entry: translateEntrySlots(),
+      exit: translateExitSlots(),
+      stages: [],
+      ending: createPairwiseTranslateStage({
+        sourceOp: 'openaiResponses',
+        targetOp: 'geminiGenerateContent',
+        targetApi: 'geminiGenerateContent',
+        translate: async (payload, _candidate, scope) => {
+          const sidecarCodec = scope.services.sidecarCodec.codecFor(SidecarDomain.TranslatedAssistantTurn);
+          const trip = await routeOpenAIResponsesViaGeminiGenerateContent(payload, { sidecarCodec });
+          if (trip.type === 'input-error') return trip;
+          const { model: _droppedModel, ...body } = trip.target;
+          return {
+            ...trip,
+            target: body,
+          };
+        },
+        onInputError: openaiResponsesInputProtocolError,
+      }),
+      targets: { target: options.targets.geminiGenerateContent },
+    },
+  );
+
+  return chatOperationFacts<'openaiResponses'>().compose('chat:openai-responses:body', {
+    entry: {
+      'http.headers': required<HttpHeaders>(),
+      auth: required<GatewayAuth>(),
+      requestedModel: required<string>(),
+      candidate: required<ModelCandidate>(),
+      payload: required<CanonicalOpenAIResponsesPayload>(),
+      targetApi: optional<ChatTargetApi>(),
+    },
+    exit: {
+      http: required<HttpResponseFact | null>(),
+      outcome: required<UpstreamOutcome<'openaiResponses'>>(),
+      selectedCandidate: optional<SelectedCandidate>(),
+      usage: optional<Deferred<readonly UsageEntry[]>>(),
+    },
+    stages: [
+      shapeOpenAIResponsesBodyRequestStage,
+      compactTriggerStage,
+      collaborationShimStage,
+      createOpenAIResponsesHostedToolsStage({
+        subRequests: options.subRequests,
+      }),
+    ],
+    ending: createChatBodyDispatchStage({
+      name: 'openai-responses:route-target',
+      sourceOp: 'openaiResponses',
+    }),
+    targets: {
+      native: egress,
+      openaiChatCompletions: viaOpenAIChatCompletions,
+      anthropicMessages: viaAnthropicMessages,
+      geminiGenerateContent: viaGeminiGenerateContent,
+    },
+  });
+};

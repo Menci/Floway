@@ -1,12 +1,11 @@
 import { createLogg } from '@guiiai/logg';
 
-import { Call } from './cancellation.ts';
 import { entryAssembly } from './compose.ts';
 import type { Assembly, Entry } from './compose.ts';
 import { Custody, requireResource, resourceOf, resourcesIn } from './custody.ts';
 import type { Resource } from './custody.ts';
-import { checkEntry, checkExit, checkHandoff, checkInPlace, requireKeys } from './declarations.ts';
-import type { ParsedSide, ParsedThrough } from './declarations.ts';
+import { checkEntry, checkExit, checkHandoff, requireKeys } from './declarations.ts';
+import type { ParsedIntoEdge, ParsedSide } from './declarations.ts';
 import { DeferredResource } from './deferred.ts';
 import { freezeFacts, isObject } from './facts.ts';
 import type {
@@ -15,6 +14,7 @@ import type {
   RootHostScope,
   RunCallOptions,
   StageDefinition,
+  WorkerScope,
 } from './stage.ts';
 import { StreamResource } from './stream.ts';
 import type { StreamGenerator } from './stream.ts';
@@ -22,13 +22,44 @@ import type { Deferred, Facts, Handle, ManagedStream, Read } from './values.ts';
 
 type CallKind = 'continuation' | 'run';
 
+// Tracks whether caller code observed a child call promise via await/.then/.catch
+// while preventing premature unhandledRejection events on unawaited calls before
+// discard or scope teardown forwards their panic to waitUntil.
+class TrackedPromise<T> extends Promise<T> {
+  static override get [Symbol.species](): PromiseConstructor {
+    return Promise;
+  }
+
+  #onObserve: (() => void) | undefined;
+
+  constructor(
+    executor: (resolve: (value: T | PromiseLike<T>) => void, reject: (reason?: unknown) => void) => void,
+    onObserve?: () => void,
+  ) {
+    super(executor);
+    this.#onObserve = onObserve;
+    super.then(undefined, () => undefined);
+  }
+
+  override then<TResult1 = T, TResult2 = never>(
+    onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+  ): Promise<TResult1 | TResult2> {
+    this.#onObserve?.();
+    return super.then(onfulfilled, onrejected);
+  }
+}
+
 interface CallRecord {
   readonly kind: CallKind;
-  readonly call: Call;
+  readonly controller: AbortController;
   readonly declaration: ParsedSide | undefined;
   state: 'pending' | 'fulfilled' | 'rejected';
   discarded: boolean;
-  outcome: Promise<Facts>;
+  observed: boolean;
+  forwarded: boolean;
+  error: unknown;
+  rawOutcome: Promise<void> | undefined;
   facts: Facts | undefined;
   answerResources: Set<Resource> | undefined;
 }
@@ -36,10 +67,9 @@ interface CallRecord {
 interface StageRun {
   readonly services: object;
   readonly waitUntil: (work: Promise<unknown>) => void;
-  readonly call: Call;
+  readonly signal: AbortSignal;
   readonly assembly: Assembly;
   readonly position: number;
-  readonly isRootRun: boolean;
   readonly definition: StageDefinition;
   readonly request: Facts;
   readonly log: ReturnType<typeof createLogg>;
@@ -62,7 +92,6 @@ class CallOwner {
     readonly parentSignal: AbortSignal,
     readonly waitUntil: (work: Promise<unknown>) => void,
     readonly custody: Custody,
-    readonly ownerCall?: Call,
   ) {}
 
   get active(): boolean { return this.#active; }
@@ -78,7 +107,7 @@ class CallOwner {
     if (resource instanceof StreamResource) {
       return resource.read(this.custody, () => {
         this.requireActive();
-        if (resource.heldBy(this.custody)) this.custody.discard(resource, this.waitUntil, this.ownerCall);
+        if (resource.heldBy(this.custody)) this.custody.discard(resource, this.waitUntil);
       });
     }
     if (resource instanceof DeferredResource) return resource.read(this.custody);
@@ -89,7 +118,7 @@ class CallOwner {
     this.requireActive();
     const record = isObject(promise) ? this.#callsByPromise.get(promise) : undefined;
     if (!record) throw new TypeError('Expected the original promise of a child call from this scope');
-    record.call.abort(reason);
+    if (!record.controller.signal.aborted) record.controller.abort(reason);
     return Object.freeze({
       discard: (): void => { this.#discardCall(record); },
     });
@@ -100,7 +129,7 @@ class CallOwner {
     if (isObject(target)) {
       const resource = resourceOf(target);
       if (resource) {
-        this.custody.discardHandle(resource, this.waitUntil, this.ownerCall);
+        this.custody.discard(resource, this.waitUntil);
         return;
       }
       const record = this.#callsByPromise.get(target as Promise<unknown>);
@@ -129,72 +158,83 @@ class CallOwner {
     facts: Facts,
     services: object,
     kind: CallKind,
-    continuation?: ParsedThrough,
+    continuation?: ParsedIntoEdge,
     stageRequest?: Facts,
   ): Promise<Facts> {
     this.requireActive();
     const where = kind === 'run' ? `Pipeline "${assembly.name}" entry` : `${this.label} child`;
-    freezeFacts(facts, kind === 'run' ? where : `${where} request`);
-    if (continuation) {
-      requireKeys(stageRequest!, continuation.request.needs, `${where} request`);
-      checkHandoff(stageRequest!, facts, continuation.request, `${where} request`);
+    freezeFacts(facts, kind === 'run' ? where : `${where} request`, assembly.handles.request);
+    if (kind === 'run') {
+      checkEntry(facts, assembly.entry, where);
+    } else {
+      checkHandoff(stageRequest!, facts, continuation!.request, `${where} request`);
+      if (position === 0) requireKeys(facts, assembly.entry, `Pipeline "${assembly.name}" entry`);
     }
+
     const incoming = new Custody();
-    const inputResources = resourcesIn(facts);
+    const inputResources = resourcesIn(facts, assembly.handles.request);
     this.custody.transfer(inputResources, incoming);
-    const child = new Call(this.parentSignal, this.ownerCall?.retain());
+
+    const controller = new AbortController();
+    const signal = AbortSignal.any([this.parentSignal, controller.signal]);
     const returned = new Custody();
     const record: CallRecord = {
       kind,
-      call: child,
+      controller,
       declaration: continuation?.response,
       state: 'pending',
       discarded: false,
-      outcome: undefined as unknown as Promise<Facts>,
+      observed: false,
+      forwarded: false,
+      error: undefined,
+      rawOutcome: undefined,
       facts: undefined,
       answerResources: undefined,
     };
-    const outcome = execute({
+
+    const rawOutcome = execute({
       services,
       waitUntil: this.waitUntil,
-      call: child,
+      signal,
       assembly,
       position,
-      isRootRun: kind === 'run',
       request: facts,
     }, incoming, returned).then(result => {
       record.state = 'fulfilled';
+      record.rawOutcome = undefined;
       try {
         if (record.discarded || !this.#active) {
-          returned.discardHeld(this.waitUntil, this.ownerCall);
+          returned.discardHeld(this.waitUntil);
           return result;
         }
         if (continuation) requireKeys(result, continuation.response.needs, `${where} response`);
-        const outputResources = resourcesIn(result);
+        const outputResources = resourcesIn(result, assembly.handles.response);
         returned.transfer(outputResources, this.custody);
-        if (inputResources.size > 0) {
-          for (const resource of outputResources) {
-            if (inputResources.has(resource)) resource.retainCall(child);
-          }
-        }
         record.facts = result;
         record.answerResources = outputResources;
         return result;
       } catch (error) {
-        returned.discardHeld(this.waitUntil, this.ownerCall);
+        returned.discardHeld(this.waitUntil);
         record.state = 'rejected';
-        this.#activeCalls.delete(record);
+        record.error = error;
         throw error;
-      } finally {
-        child.release();
       }
     }, (error: unknown) => {
       record.state = 'rejected';
-      this.#activeCalls.delete(record);
-      child.release();
+      record.rawOutcome = undefined;
+      record.error = error;
       throw error;
     });
-    record.outcome = outcome;
+    const settled = rawOutcome.then(() => undefined);
+    void settled.catch(() => undefined);
+    record.rawOutcome = settled;
+
+    const outcome = new TrackedPromise<Facts>((resolve, reject) => {
+      rawOutcome.then(resolve, reject);
+    }, () => {
+      record.observed = true;
+    });
+
     this.#activeCalls.add(record);
     this.#callsByPromise.set(outcome, record);
     return outcome;
@@ -205,10 +245,12 @@ class CallOwner {
     this.#active = false;
     const undiscardedCount = this.#activeCalls.size;
     for (const record of this.#activeCalls) {
-      if (record.state === 'pending' && !record.discarded) {
+      if (!record.discarded) {
         record.discarded = true;
-        this.waitUntil(record.outcome.then(() => undefined));
+        this.#forwardUnobservedFailure(record);
       }
+      record.rawOutcome = undefined;
+      record.error = undefined;
       record.facts = undefined;
       record.answerResources = undefined;
     }
@@ -216,20 +258,46 @@ class CallOwner {
     return undiscardedCount;
   }
 
+  teardown(normal: boolean): { readonly undiscardedCalls: number; readonly leakedHandles: number } {
+    if (!this.#active) return { undiscardedCalls: 0, leakedHandles: 0 };
+    const undiscardedCalls = this.close();
+    if (normal) {
+      this.custody.drainAutoDrainable(this.waitUntil);
+      const leakedHandles = this.custody.size;
+      this.custody.discardHeld(this.waitUntil);
+      return { undiscardedCalls, leakedHandles };
+    }
+    this.custody.discardHeld(this.waitUntil);
+    return { undiscardedCalls: 0, leakedHandles: 0 };
+  }
+
   #discardCall(record: CallRecord): void {
     this.requireActive();
     if (record.discarded) return;
     record.discarded = true;
     this.#activeCalls.delete(record);
-    if (record.state === 'pending') {
-      this.waitUntil(record.outcome.then(() => undefined));
+    if (record.state === 'pending' || record.state === 'rejected') {
+      this.#forwardUnobservedFailure(record);
+      record.rawOutcome = undefined;
+      record.error = undefined;
       return;
     }
-    if (record.state === 'fulfilled') {
-      const resources = record.answerResources;
-      record.facts = undefined;
-      record.answerResources = undefined;
-      if (resources) this.custody.discardResources(resources, this.waitUntil, this.ownerCall);
+    const resources = record.answerResources;
+    record.rawOutcome = undefined;
+    record.error = undefined;
+    record.facts = undefined;
+    record.answerResources = undefined;
+    if (resources) this.custody.discardResources(resources, this.waitUntil);
+  }
+
+  #forwardUnobservedFailure(record: CallRecord): void {
+    if (record.forwarded) return;
+    if (record.state === 'pending') {
+      record.forwarded = true;
+      if (record.rawOutcome) this.waitUntil(record.rawOutcome);
+    } else if (record.state === 'rejected' && !record.observed) {
+      record.forwarded = true;
+      this.waitUntil(Promise.reject(record.error));
     }
   }
 }
@@ -242,19 +310,18 @@ class Executor {
   constructor(readonly stage: StageRun, readonly custody = new Custody()) {
     this.#owner = new CallOwner(
       `Stage "${stage.definition.name}" scope`,
-      stage.call.signal,
+      stage.signal,
       stage.waitUntil,
       custody,
-      stage.call,
     );
   }
 
   scope() {
     const { stage } = this;
-    const workerScope = Object.freeze({ log: stage.log, services: stage.services });
+    const workerScope: WorkerScope<object> = Object.freeze({ log: stage.log, services: stage.services });
     const base = {
       ...workerScope,
-      signal: stage.call.signal,
+      signal: stage.signal,
       read: this.#owner.read,
       discard: this.#owner.discard,
       abort: this.#owner.abort,
@@ -273,19 +340,12 @@ class Executor {
         if (!(resource instanceof DeferredResource)) throw new TypeError('Expected a pipeline deferred handle');
         return this.#createDeferred(scope => factory(inner, scope), resource);
       },
-      detach: (worker: (scope: typeof workerScope) => Promise<unknown>): void => {
+      detach: (worker: (scope: WorkerScope<object>) => Promise<unknown>): void => {
         this.#owner.requireActive();
-        let work: unknown;
-        try {
-          work = worker(workerScope);
-        } catch (error) {
-          stage.waitUntil(Promise.reject(error));
-          return;
+        if (typeof worker !== 'function') {
+          throw new TypeError('A pipeline detach worker must be a function');
         }
-        if (typeof work !== 'object' || work === null || typeof (work as { then?: unknown }).then !== 'function') {
-          throw new TypeError('A pipeline detach worker must return a Promise');
-        }
-        stage.waitUntil(work as Promise<unknown>);
+        stage.waitUntil(Promise.resolve().then(() => worker(workerScope)));
       },
     };
     const { through, into } = stage.definition;
@@ -324,18 +384,23 @@ class Executor {
 
   answer(facts: Facts, holder: Custody): void {
     const where = `Stage "${this.stage.definition.name}" response`;
-    freezeFacts(facts, where);
+    freezeFacts(facts, where, this.stage.assembly.handles.response);
 
     let pendingCount = 0;
+    let rejectedCount = 0;
     let runCount = 0;
     const continuations: CallRecord[] = [];
     for (const record of this.#owner.activeCalls) {
       if (record.state === 'pending') pendingCount += 1;
+      else if (record.state === 'rejected') rejectedCount += 1;
       else if (record.kind === 'run') runCount += 1;
-      else if (record.state === 'fulfilled') continuations.push(record);
+      else continuations.push(record);
     }
     if (pendingCount > 0) {
       throw new Error(`Stage "${this.stage.definition.name}" returned with ${pendingCount} undiscarded pending child call(s)`);
+    }
+    if (rejectedCount > 0) {
+      throw new Error(`Stage "${this.stage.definition.name}" returned with ${rejectedCount} undiscarded rejected child call(s)`);
     }
     if (runCount > 0) {
       throw new Error(`Stage "${this.stage.definition.name}" returned with ${runCount} undiscarded sub-request run(s)`);
@@ -345,41 +410,52 @@ class Executor {
     }
     if (continuations.length === 1) {
       const [sole] = continuations;
-      checkHandoff(sole!.facts!, facts, sole!.declaration!, where);
+      const hasLiveHandles = this.#hasRemainingLiveHandles(sole!.answerResources);
+      try {
+        checkHandoff(sole!.facts!, facts, sole!.declaration!, where);
+      } catch (handoffError) {
+        if (this.stage.definition.answer && !hasLiveHandles) {
+          checkExit(facts, this.stage.definition.answer, where);
+        } else {
+          throw handoffError;
+        }
+      }
     } else {
       if (!this.stage.definition.answer) {
         throw new TypeError(`${where} does not match an in-place return or an answered continuation`);
       }
-      checkInPlace(facts, this.stage.definition.answer, where);
+      checkExit(facts, this.stage.definition.answer, where);
     }
     if (this.stage.position === 0) {
       checkExit(facts, this.stage.assembly.exit, `Pipeline "${this.stage.assembly.name}" exit`);
     }
 
-    const resources = resourcesIn(facts);
+    const resources = resourcesIn(facts, this.stage.assembly.handles.response);
     this.custody.checkTransfer(resources);
     const leaked = this.custody.unfulfilledCount(resources);
     if (leaked > 0) this.#leakHandles(leaked);
 
     this.#owner.close();
-    this.custody.drainAutoDrainable(this.stage.waitUntil, this.stage.call, resources);
+    this.custody.drainAutoDrainable(this.stage.waitUntil, resources);
     this.custody.transfer(resources, holder);
   }
 
   exit = (normal: boolean): void => {
-    const undiscardedCalls = this.#owner.close();
-    if (normal) {
-      this.custody.drainAutoDrainable(this.stage.waitUntil, this.stage.call);
-      const leakedHandles = this.custody.size;
-      this.custody.discardHeld(this.stage.waitUntil, this.stage.call);
-      if (undiscardedCalls > 0) {
-        throw new Error(`Stage "${this.stage.definition.name}" producer exited with ${undiscardedCalls} undiscarded child call(s)`);
-      }
-      if (leakedHandles > 0) this.#leakHandles(leakedHandles);
-      return;
+    const { undiscardedCalls, leakedHandles } = this.#owner.teardown(normal);
+    if (!normal) return;
+    if (undiscardedCalls > 0) {
+      throw new Error(`Stage "${this.stage.definition.name}" producer exited with ${undiscardedCalls} undiscarded child call(s)`);
     }
-    this.custody.discardHeld(this.stage.waitUntil, this.stage.call);
+    if (leakedHandles > 0) this.#leakHandles(leakedHandles);
   };
+
+  #hasRemainingLiveHandles(answerResources: ReadonlySet<Resource> | undefined): boolean {
+    if (!answerResources) return false;
+    for (const resource of answerResources) {
+      if (resource.heldBy(this.custody) && !resource.autoDrainOnExit) return true;
+    }
+    return false;
+  }
 
   #leakHandles(outstanding: number): never {
     throw new Error(`Stage "${this.stage.definition.name}" leaked ${outstanding} stream or deferred handle(s)`);
@@ -399,28 +475,23 @@ class Executor {
 
   #createStream(factory: Factory<StreamGenerator>, inner?: Resource): ManagedStream<unknown, unknown> {
     const { producer, output } = this.#prepare(factory, inner);
-    const finish = this.stage.call.retain();
     try {
       return new StreamResource(this.custody, {
         generator: output,
         exit: producer.exit,
-        finish,
       }).handle;
     } catch (error) {
       producer.exit(false);
-      finish();
       throw error;
     }
   }
 
   #createDeferred(factory: Factory<Promise<unknown>>, inner?: Resource): Deferred<unknown> {
     const { producer, output } = this.#prepare(factory, inner);
-    const finish = this.stage.call.retain();
     try {
-      return new DeferredResource(this.custody, output, producer.exit, finish).handle;
+      return new DeferredResource(this.custody, output, producer.exit).handle;
     } catch (error) {
       producer.exit(false);
-      finish();
       throw error;
     }
   }
@@ -431,11 +502,6 @@ const execute = async (stage: Omit<StageRun, 'definition' | 'log'>, incoming: Cu
   const log = createLogg(definition.name).useGlobalConfig();
   const executor = new Executor({ ...stage, definition, log }, incoming);
   try {
-    if (stage.position === 0) {
-      const where = `Pipeline "${stage.assembly.name}" entry`;
-      if (stage.isRootRun) checkEntry(stage.request, stage.assembly.entry, where);
-      else requireKeys(stage.request, stage.assembly.entry, where);
-    }
     requireKeys(stage.request, definition.requestNeeds, `Stage "${definition.name}" request`);
     const result = await definition.execute(stage.request, executor.scope() as never);
     executor.answer(result, holder);
@@ -466,13 +532,10 @@ export const createHostScope = (options: HostScopeOptions): RootHostScope => {
     run: owner.startRun,
     close(): void {
       if (!owner.active) return;
-      const undiscardedRuns = owner.close();
-      custody.drainAutoDrainable(options.waitUntil);
-      const leakedHandles = custody.size;
-      custody.discardHeld(options.waitUntil);
-      if (undiscardedRuns > 0 || leakedHandles > 0) {
+      const { undiscardedCalls, leakedHandles } = owner.teardown(true);
+      if (undiscardedCalls > 0 || leakedHandles > 0) {
         const parts: string[] = [];
-        if (undiscardedRuns > 0) parts.push(`${undiscardedRuns} undiscarded run(s)`);
+        if (undiscardedCalls > 0) parts.push(`${undiscardedCalls} undiscarded run(s)`);
         if (leakedHandles > 0) parts.push(`${leakedHandles} leaked handle(s)`);
         throw new Error(`HostScope closed with ${parts.join(' and ')}`);
       }

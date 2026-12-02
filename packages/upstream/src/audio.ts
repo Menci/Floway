@@ -1,24 +1,32 @@
-import { serializeMultipartBody, uploadFile } from './multipart.ts';
+import { encodeMultipartFormData, type EncodedHttpBody, type MultipartFormField } from './multipart.ts';
 import type { OpenAIAudioTranscriptionsPayload } from '@floway-dev/protocols/openai-audio';
 
-export type OpenAIAudioTranscriptionsModelField =
+type OpenAIAudioTranscriptionModelField =
   | { readonly type: 'replace'; readonly value: string }
   | { readonly type: 'omit' };
 
-export const serializeOpenAIAudioTranscriptionsBody = async (
-  request: OpenAIAudioTranscriptionsPayload,
-  modelField: OpenAIAudioTranscriptionsModelField,
-): Promise<{ body: Uint8Array<ArrayBuffer>; contentType: string }> => {
-  const form = new FormData();
-  for (const entry of request.entries) {
+const serializeOpenAIAudioTranscriptionBody = (
+  payload: OpenAIAudioTranscriptionsPayload,
+  modelField: OpenAIAudioTranscriptionModelField,
+): EncodedHttpBody => {
+  const fields: MultipartFormField[] = [];
+  for (const entry of payload.entries) {
     if (entry.name === 'model') {
-      if (modelField.type === 'replace') form.append(entry.name, modelField.value);
-    } else if (typeof entry.value === 'string') {
-      form.append(entry.name, entry.value);
+      if (modelField.type === 'replace') {
+        fields.push({ name: entry.name, value: modelField.value });
+      }
     } else {
-      const file = uploadFile(entry.value);
-      form.append(entry.name, file, file.name);
+      fields.push(entry);
     }
   }
-  return await serializeMultipartBody(form);
+  return encodeMultipartFormData(fields);
 };
+
+export const serializeModelFieldOpenAIAudioTranscriptionBody = (
+  payload: OpenAIAudioTranscriptionsPayload,
+  model: string,
+): EncodedHttpBody => serializeOpenAIAudioTranscriptionBody(payload, { type: 'replace', value: model });
+
+export const serializeModelPathOpenAIAudioTranscriptionBody = (
+  payload: OpenAIAudioTranscriptionsPayload,
+): EncodedHttpBody => serializeOpenAIAudioTranscriptionBody(payload, { type: 'omit' });

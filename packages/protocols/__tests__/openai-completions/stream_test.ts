@@ -1,57 +1,116 @@
 import { expect, test } from 'vitest';
 
-import { decodeOpenAICompletionsStream } from '../../src/openai-completions/index.ts';
-import { sseByteStream, sseFrame } from '../common/test-utils.ts';
-import type { Result } from '@floway-dev/pipeline';
+import { decodeOpenAICompletionsStream } from '../../src/openai-completions/stream.ts';
+import {
+  collect,
+  encodeSseFrames,
+  errorAfterByteStream,
+  hangingAfterByteStream,
+  resultByteStream,
+  sseByteStream,
+  sseFrame,
+} from '../common/test-utils.ts';
 
-test('OpenAI Completions completes on [DONE] and requires it before EOF', async () => {
-  const chunk = { id: 'cmpl_1', object: 'text_completion', created: 1, model: 'm', choices: [{ index: 0, text: 'hi', finish_reason: 'stop' }] };
-  expect(await Array.fromAsync(decodeOpenAICompletionsStream(sseByteStream(sseFrame(JSON.stringify(chunk)), sseFrame('[DONE]'))))).toEqual([
-    { ok: true, value: chunk },
-  ]);
+const completionChunk = {
+  id: 'cmpl_1',
+  object: 'text_completion',
+  created: 1,
+  model: 'gpt-test',
+  choices: [{ index: 0, text: 'hello', finish_reason: 'stop' }],
+};
 
-  expect(await Array.fromAsync(decodeOpenAICompletionsStream(sseByteStream(sseFrame(JSON.stringify(chunk)))))).toMatchObject([
-    { ok: true, value: chunk },
-    { ok: false, error: { kind: 'protocol', cause: { message: expect.stringContaining('[DONE]') } } },
+test('decodeOpenAICompletionsStream completes immediately on [DONE] without pulling transport EOF or post-completion errors', async () => {
+  const payload = encodeSseFrames(
+    sseFrame(JSON.stringify(completionChunk)),
+    sseFrame('[DONE]'),
+  );
+
+  const hanging = hangingAfterByteStream(payload);
+  expect(await collect(decodeOpenAICompletionsStream(hanging.stream))).toEqual([
+    { ok: true, value: completionChunk },
   ]);
+  expect(hanging.pulls()).toBe(1);
+  expect(hanging.returned()).toBe(false);
+
+  const rst = errorAfterByteStream(payload, { kind: 'transport' as const, cause: new Error('ECONNRESET') });
+  expect(await collect(decodeOpenAICompletionsStream(rst.stream))).toEqual([
+    { ok: true, value: completionChunk },
+  ]);
+  expect(rst.pulls()).toBe(1);
+  expect(rst.returned()).toBe(false);
 });
 
-test('OpenAI Completions stops immediately on malformed JSON and propagates transport errors after [DONE]', async () => {
-  const bad = sseByteStream(sseFrame('{not json'), sseFrame('[DONE]'));
-  expect(await Array.fromAsync(decodeOpenAICompletionsStream(bad))).toMatchObject([
-    { ok: false, error: { kind: 'protocol', cause: { cause: expect.any(SyntaxError) } } },
-  ]);
+test('decodeOpenAICompletionsStream yields terminal Err on EOF without [DONE]', async () => {
+  const items = await collect(decodeOpenAICompletionsStream(sseByteStream(
+    sseFrame(JSON.stringify(completionChunk)),
+  )));
+  expect(items).toHaveLength(2);
+  expect(items[0]).toEqual({ ok: true, value: completionChunk });
+  const err = items[1]!;
+  expect(err.ok).toBe(false);
+  if (!err.ok) {
+    expect(err.error.kind).toBe('protocol');
+    expect((err.error.cause as Error).message).toBe('OpenAI Completions stream ended without a [DONE] sentinel.');
+  }
+});
 
-  const failure = { kind: 'transport', cause: new Error('closed') };
-  const lateFailure = async function* (): AsyncGenerator<Result<Uint8Array, typeof failure>> {
-    yield* sseByteStream(sseFrame('[DONE]'));
-    yield { ok: false, error: failure };
+test('decodeOpenAICompletionsStream yields wire errors, invalid choices, and transport Err cleanly', async () => {
+  const wireError = { error: { type: 'server_error', code: 'overloaded', message: 'busy' } };
+  const errItems = await collect(decodeOpenAICompletionsStream(sseByteStream(
+    sseFrame(JSON.stringify(wireError), 'error'),
+  )));
+  expect(errItems).toHaveLength(1);
+  const first = errItems[0]!;
+  expect(first.ok).toBe(false);
+  if (!first.ok) {
+    expect(first.error.kind).toBe('protocol');
+    expect(first.error.event).toEqual(wireError);
+    expect(first.error.eventName).toBe('error');
+  }
+
+  const badChoices = await collect(decodeOpenAICompletionsStream(sseByteStream(
+    sseFrame(JSON.stringify({ id: 'cmpl_bad', choices: [42] })),
+  )));
+  expect(badChoices).toHaveLength(1);
+  expect(badChoices[0]?.ok).toBe(false);
+
+  const transportError = { kind: 'transport' as const, cause: new Error('eof') };
+  expect(await collect(decodeOpenAICompletionsStream(resultByteStream([
+    { ok: false, error: transportError },
+  ])))).toEqual([{ ok: false, error: transportError }]);
+});
+
+test('decodeOpenAICompletionsStream normalizes omitted and null choices on trailing usage chunks while rejecting non-array choices', async () => {
+  const omittedChoices = {
+    id: 'cmpl_usage_1',
+    object: 'text_completion',
+    created: 1,
+    model: 'gpt-test',
+    usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
   };
-  expect(await Array.fromAsync(decodeOpenAICompletionsStream(lateFailure()))).toEqual([{ ok: false, error: failure }]);
-});
-
-test.each([
-  { field: 'choices', event: { choices: 42 } },
-  { field: 'choices[0]', event: { choices: [null] } },
-  { field: 'choices[0]', event: { choices: [42] } },
-])('OpenAI Completions rejects malformed $field before yielding a typed chunk', async ({ field, event }) => {
-  const body = sseByteStream(sseFrame(JSON.stringify(event), 'text_completion'), sseFrame('[DONE]'));
-  expect(await Array.fromAsync(decodeOpenAICompletionsStream(body))).toMatchObject([
-    {
-      ok: false,
-      error: {
-        kind: 'protocol',
-        event,
-        eventName: 'text_completion',
-        cause: { message: expect.stringContaining(field) },
-      },
-    },
+  const nullChoices = {
+    id: 'cmpl_usage_2',
+    object: 'text_completion',
+    created: 1,
+    model: 'gpt-test',
+    choices: null,
+    usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+  };
+  const items = await collect(decodeOpenAICompletionsStream(sseByteStream(
+    sseFrame(JSON.stringify(completionChunk)),
+    sseFrame(JSON.stringify(omittedChoices)),
+    sseFrame(JSON.stringify(nullChoices)),
+    sseFrame('[DONE]'),
+  )));
+  expect(items).toEqual([
+    { ok: true, value: completionChunk },
+    { ok: true, value: { ...omittedChoices, choices: [] } },
+    { ok: true, value: { ...nullChoices, choices: [] } },
   ]);
-});
 
-test('OpenAI Completions accepts empty choices on a usage chunk', async () => {
-  const usageChunk = { id: 'cmpl_1', object: 'text_completion', created: 1, model: 'm', choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } };
-  expect(await Array.fromAsync(decodeOpenAICompletionsStream(sseByteStream(sseFrame(JSON.stringify(usageChunk)), sseFrame('[DONE]'))))).toEqual([
-    { ok: true, value: usageChunk },
-  ]);
+  const invalidChoices = await collect(decodeOpenAICompletionsStream(sseByteStream(
+    sseFrame(JSON.stringify({ id: 'cmpl_bad', choices: 'not-array' })),
+  )));
+  expect(invalidChoices).toHaveLength(1);
+  expect(invalidChoices[0]?.ok).toBe(false);
 });

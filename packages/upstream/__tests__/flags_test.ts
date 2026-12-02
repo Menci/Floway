@@ -1,14 +1,24 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
-import { resolveEffectiveFlags } from '../src/flags.ts';
-import { assertEquals } from '@floway-dev/test-utils';
+import { OPTIONAL_FLAG_IDS, resolveEffectiveFlags } from '../src/flags.ts';
 
 // Layer precedence is one rule applied consistently: later layers win, a `true`
 // adds, a `false` removes (including a flag an earlier layer added), and an
-// absent key inherits. Each row is one position in that order.
+// absent key inherits.
 test.each([
   ['a later layer forces off an earlier true', [{ 'strip-prompt-cache-key': true }, { 'strip-prompt-cache-key': false }], []],
   ['undefined layers are skipped', [undefined, { 'strip-prompt-cache-key': true }, undefined], ['strip-prompt-cache-key']],
+  [
+    'preserves rewrite-all-system-to-user alongside other flags in canonical order',
+    [{ 'strip-prompt-cache-key': true }, { 'rewrite-all-system-to-user': true }],
+    ['rewrite-all-system-to-user', 'strip-prompt-cache-key'],
+  ],
 ])('provider flags: resolveEffectiveFlags — %s', (_label, layers, expected) => {
-  assertEquals([...resolveEffectiveFlags(layers as Parameters<typeof resolveEffectiveFlags>[0])].sort(), expected);
+  const result = resolveEffectiveFlags(layers as Parameters<typeof resolveEffectiveFlags>[0]);
+  expect(Array.isArray(result)).toBe(true);
+  expect(result).toEqual(expected);
+});
+
+test('OPTIONAL_FLAG_IDS includes rewrite-all-system-to-user', () => {
+  expect(OPTIONAL_FLAG_IDS).toContain('rewrite-all-system-to-user');
 });

@@ -101,8 +101,8 @@ export const geminiGenerateContentTargetProtocol: TargetProtocol<
       },
     };
   },
-  readEvents: (frames, context, roundTripReader) =>
-    readGeminiGenerateContentEvents(frames, {
+  readEvents: (events, context, roundTripReader) =>
+    readGeminiGenerateContentEvents(events, {
       ...context,
       roundTrip: roundTripReader,
     }),

@@ -21,8 +21,8 @@ import type { Result } from '@floway-dev/pipeline';
 
 const isRecord = isJsonObject;
 
-const requiredString = (value: unknown, field: string, Invalid: new (message: string) => Error = Error): string => {
-  if (typeof value !== 'string' || value.length === 0) throw new Invalid(`${field} must be a non-empty string`);
+const requiredString = (value: unknown, field: string, ErrorClass: new (message: string) => Error = Error): string => {
+  if (typeof value !== 'string' || value.length === 0) throw new ErrorClass(`${field} must be a non-empty string`);
   return value;
 };
 

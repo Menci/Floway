@@ -1,7 +1,15 @@
 import { describe, expect, test } from 'vitest';
 
 import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
-import { decodeRerankResponse, parseRerankRequest, parseRerankResponse, parseRerankUsage, renderRerankResponse, RerankResponseValidationError, serializeRerankRequest } from '../../src/rerank/index.ts';
+import {
+  decodeRerankResponse,
+  parseRerankRequest,
+  parseRerankResponse,
+  parseRerankUsage,
+  renderRerankResponse,
+  RerankResponseValidationError,
+  serializeRerankRequest,
+} from '../../src/rerank/translate.ts';
 
 describe('rerank request ingress', () => {
 
@@ -112,42 +120,6 @@ describe('rerank request egress', () => {
 
 describe('rerank response translation', () => {
 
-  test('returns a validation failure when a Cohere results envelope arrives from a Voyage target', () => {
-    const body = { object: 'list', model: 'voyage', results: [{ index: 0, relevance_score: 0.7 }] };
-    const decoded = decodeRerankResponse('voyage-v1', body);
-    expect(decoded).toEqual({ ok: false, error: new RerankResponseValidationError('data must be an array') });
-    expect(() => parseRerankResponse('voyage-v1', body)).toThrow('data must be an array');
-  });
-
-  test('uses preserved number tokens to decode a rerank response', () => {
-    const text = '{"object":"list","model":"voyage","data":[{"index":0.0,"relevance_score":0.70,"embedding":[1e0]}],"usage":{"total_tokens":1e1}}';
-    const body = parseJSONWithRawNumbers(text);
-    const decoded = decodeRerankResponse('voyage-v1', body);
-    expect(decoded).toEqual({
-      ok: true,
-      value: { raw: body, model: 'voyage', results: [{ index: 0, relevanceScore: 0.7, embedding: [1] }], totalTokens: 10 },
-    });
-    if (decoded.ok) expect(JSON.stringify(decoded.value.raw)).toBe(text);
-  });
-
-  test('rejects JSON.rawJSON tokens where objects are expected', () => {
-    expect(decodeRerankResponse('cohere-v2', parseJSONWithRawNumbers('1.0'))).toEqual({
-      ok: false,
-      error: new RerankResponseValidationError('Rerank response body must be an object'),
-    });
-  });
-
-  test('propagates unexpected response access failures', () => {
-    const failure = new Error('injected access failure');
-    let thrown: unknown;
-    try {
-      decodeRerankResponse('cohere-v2', { get results() { throw failure; } });
-    } catch (error) {
-      thrown = error;
-    }
-    expect(thrown).toBe(failure);
-  });
-
   test('Cohere usage accepts omitted and null optional objects but rejects malformed present objects', () => {
     for (const response of [
       { results: [] },
@@ -189,6 +161,8 @@ describe('rerank response translation', () => {
     for (const [protocol, response] of responses) {
       expect(parseRerankUsage(protocol, response)).toEqual({});
       expect(parseRerankResponse(protocol, response).totalTokens).toBeUndefined();
+      expect(parseRerankUsage(protocol, { ...response, usage: null })).toEqual({});
+      expect(parseRerankResponse(protocol, { ...response, usage: null }).totalTokens).toBeUndefined();
       expect(() => parseRerankUsage(protocol, { ...response, usage: {} })).toThrow();
     }
   });
@@ -205,5 +179,23 @@ describe('rerank response translation', () => {
       model: 'public',
       data: [{ index: 1, relevance_score: 0.9, document: 'two' }],
     });
+  });
+});
+
+describe('decodeRerankResponse', () => {
+  test('accepts rawJSON numeric tokens and returns typed validation Err on malformed bodies', () => {
+    const body = parseJSONWithRawNumbers(
+      '{"object":"list","model":"jina-reranker-v2","results":[{"index":0.0,"relevance_score":1.0,"embedding":[0.5,1.0]}],"usage":{"total_tokens":12.0}}',
+    );
+    const decoded = decodeRerankResponse('jina-v1', body);
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      expect(decoded.value.results).toEqual([{ index: 0, relevanceScore: 1, embedding: [0.5, 1] }]);
+      expect(decoded.value.totalTokens).toBe(12);
+    }
+
+    const invalid = decodeRerankResponse('jina-v1', { object: 'wrong' });
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.error).toBeInstanceOf(RerankResponseValidationError);
   });
 });

@@ -7,15 +7,14 @@ import { TranslateInputException } from '../../src/shared/input-error.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { iterate } from '../shared/iterables.ts';
 import { expectTrip } from '../trip.ts';
-import { collectAnthropicMessagesProtocolEventsToResult, type AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
+import { reassembleAnthropicMessagesEvents, type AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import { reassembleGeminiGenerateContentEvents, type GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { collectOpenAIResponsesProtocolEventsToResult, toOpenAIResponsesInputItems, type OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
+import { reassembleOpenAIResponsesEvents, toOpenAIResponsesInputItems, type OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
 import { routeAnthropicMessagesViaOpenAIChatCompletions, routeGeminiGenerateContentViaOpenAIChatCompletions, routeOpenAIResponsesViaOpenAIChatCompletions } from '@floway-dev/translate';
 
-const nativeFrames = (mode: 'legacy' | 'modern' | 'mixed', name: string, arguments_ = '{"x":1}'): ProtocolFrame<OpenAIChatCompletionsStreamEvent>[] => {
-  const chunk = (delta: OpenAIChatCompletionsAssistantDeltaEx, finish_reason: 'function_call' | 'tool_calls' | null = null) => eventFrame({
+const nativeEvents = (mode: 'legacy' | 'modern' | 'mixed', name: string, arguments_ = '{"x":1}'): OpenAIChatCompletionsStreamEvent[] => {
+  const chunk = (delta: OpenAIChatCompletionsAssistantDeltaEx, finish_reason: 'function_call' | 'tool_calls' | null = null): OpenAIChatCompletionsStreamEvent => ({
     id: 'chat-native', object: 'chat.completion.chunk' as const, model: 'native-model', created: 1,
     choices: [{ index: 0, delta, finish_reason }],
   });
@@ -26,7 +25,6 @@ const nativeFrames = (mode: 'legacy' | 'modern' | 'mixed', name: string, argumen
       ...(mode === 'legacy' ? {} : { tool_calls: [{ index: 0, id: 'native-modern', type: 'function' as const, function: { name, arguments: arguments_ } }] }),
     }),
     chunk({}, mode === 'legacy' ? 'function_call' : 'tool_calls'),
-    doneFrame(),
   ];
 };
 
@@ -66,7 +64,7 @@ test('Gemini matches ID-less legacy responses by public name and explicit modern
   };
   for (const [index, mode] of (['legacy', 'modern', 'legacy'] as const).entries()) {
     const trip = expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions(payload, context));
-    const result = await collectGeminiGenerateContentProtocolEventsToResult(trip.events(iterate(nativeFrames(mode, 'lookup'))));
+    const result = await reassembleGeminiGenerateContentEvents(trip.events(iterate(nativeEvents(mode, 'lookup'))));
     const content = result.candidates?.[0]?.content;
     const call = content?.parts?.find(part => part.functionCall !== undefined)?.functionCall;
     if (content === undefined || call === undefined || payload.contents === undefined) throw new Error('Expected a public Gemini invocation');
@@ -80,7 +78,7 @@ test('Gemini keeps modern IDs separate when a vendor stream includes both call f
   const context = { sidecarCodec: createTestSidecarCodec() };
   const source: GeminiGenerateContentRequest = { model: 'model', contents: [{ role: 'user', parts: [{ text: 'Call lookup' }] }] };
   const trip = expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions(source, context));
-  const result = await collectGeminiGenerateContentProtocolEventsToResult(trip.events(iterate(nativeFrames('mixed', 'lookup'))));
+  const result = await reassembleGeminiGenerateContentEvents(trip.events(iterate(nativeEvents('mixed', 'lookup'))));
   const content = result.candidates?.[0]?.content;
   if (content === undefined) throw new Error('Expected a public Gemini assistant content');
   const calls = content.parts?.flatMap(part => part.functionCall === undefined ? [] : [part.functionCall]);
@@ -116,7 +114,7 @@ test('Anthropic Messages answers a restored legacy call via authenticated source
     tools: [{ name: 'lookup', input_schema: { type: 'object', properties: { x: { type: 'integer' } } } }],
   };
   const trip = expectTrip(await routeAnthropicMessagesViaOpenAIChatCompletions(payload, context));
-  const result = await collectAnthropicMessagesProtocolEventsToResult(trip.events(iterate(nativeFrames('legacy', 'lookup'))));
+  const result = await reassembleAnthropicMessagesEvents(trip.events(iterate(nativeEvents('legacy', 'lookup'))));
   const call = result.content.find(block => block.type === 'tool_use');
   if (call === undefined) throw new Error('Expected a public Messages tool invocation');
   payload.messages.push(
@@ -139,7 +137,7 @@ test('Anthropic Messages separates modern and legacy results on a mixed restored
     tools: [{ name: 'lookup', input_schema: { type: 'object', properties: { x: { type: 'integer' } } } }],
   };
   const trip = expectTrip(await routeAnthropicMessagesViaOpenAIChatCompletions(payload, context));
-  const result = await collectAnthropicMessagesProtocolEventsToResult(trip.events(iterate(nativeFrames('mixed', 'lookup'))));
+  const result = await reassembleAnthropicMessagesEvents(trip.events(iterate(nativeEvents('mixed', 'lookup'))));
   const calls = result.content.filter(block => block.type === 'tool_use');
   expect(calls).toHaveLength(2);
   const legacyCall = calls.find(call => call.id !== 'native-modern');
@@ -189,7 +187,7 @@ test('OpenAI Responses answers a restored legacy call via authenticated source c
     tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: { x: { type: 'integer' } } } }],
   };
   const trip = expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(payload, context));
-  const result = await collectOpenAIResponsesProtocolEventsToResult(trip.events(iterate(nativeFrames('legacy', 'lookup'))));
+  const result = await reassembleOpenAIResponsesEvents(trip.events(iterate(nativeEvents('legacy', 'lookup'))));
   const call = result.output.find(item => item.type === 'function_call');
   if (call === undefined) throw new Error('Expected a public Responses function call');
   const replay = expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions({

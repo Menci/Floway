@@ -5,12 +5,6 @@ import type { OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from './in
 export const isOpenAIResponsesTerminalEvent = (event: Pick<OpenAIResponsesStreamEventEx, 'type'>): boolean =>
   event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed';
 
-export const isOpenAIResponsesErrorEvent = (value: unknown): value is Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> => {
-  if (value === null || typeof value !== 'object' || !('type' in value) || value.type !== 'error') return false;
-  return ('message' in value && typeof value.message === 'string')
-    || ('error' in value && value.error !== null && typeof value.error === 'object' && 'message' in value.error && typeof value.error.message === 'string');
-};
-
 // Typed accessor for the `response` payload carried on lifecycle envelopes
 // (`response.queued`, `response.created`, `response.in_progress`, `response.completed`,
 // `response.incomplete`, `response.failed`). Returns null on every other

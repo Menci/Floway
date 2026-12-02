@@ -1,5 +1,4 @@
-export { copilotUpstreamModule, createCopilotPlugin } from './plugin.ts';
-export type { CopilotPluginOptions } from './runtime.ts';
+export { copilotUpstreamPlugin } from './upstream.ts';
 
 export {
   clearInProcessCopilotTokenCache,

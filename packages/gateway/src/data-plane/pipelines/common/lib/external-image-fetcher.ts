@@ -1,5 +1,4 @@
-import { isCausedBy } from '@floway-dev/http';
-import { getExternalResourceFetcher } from '@floway-dev/platform';
+import { getExternalResourceFetcher, type ExternalResourceFetcher } from '@floway-dev/platform';
 
 const MAX_REDIRECTS = 5;
 const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
@@ -7,17 +6,20 @@ const FETCH_TIMEOUT_MS = 30_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 export type ExternalImageFetchResult =
-  | { type: 'success'; finalUrl: URL; status: number; mediaType: string | null; data: Uint8Array }
-  | { type: 'invalid-url' }
-  | { type: 'invalid-redirect'; status: number; reason: 'missing-location' | 'invalid-location' | 'too-many-redirects' }
-  | { type: 'http-error'; status: number }
-  | { type: 'too-large'; limitBytes: number }
-  | { type: 'empty-body' }
-  | { type: 'timeout' }
-  | { type: 'aborted'; reason: unknown }
-  | { type: 'transport-error'; error: unknown };
+  | { readonly type: 'success'; readonly finalUrl: URL; readonly status: number; readonly mediaType: string | null; readonly data: Uint8Array }
+  | { readonly type: 'invalid-url' }
+  | { readonly type: 'invalid-redirect'; readonly status: number; readonly reason: 'missing-location' | 'invalid-location' | 'too-many-redirects' }
+  | { readonly type: 'http-error'; readonly status: number }
+  | { readonly type: 'too-large'; readonly limitBytes: number }
+  | { readonly type: 'empty-body' }
+  | { readonly type: 'timeout' }
+  | { readonly type: 'transport-error'; readonly error: unknown };
 
 export type ExternalImageFetcher = (url: string, signal?: AbortSignal) => Promise<ExternalImageFetchResult>;
+
+export interface CreateExternalImageFetcherOptions {
+  readonly fetchResource?: ExternalResourceFetcher;
+}
 
 const parseExternalUrl = (value: string, base?: URL): URL | null => {
   try {
@@ -31,21 +33,21 @@ const parseExternalUrl = (value: string, base?: URL): URL | null => {
   }
 };
 
-const contentLengthExceedsLimit = (response: Response): boolean => {
+const contentLengthExceedsLimit = (response: Response, maxBytes: number): boolean => {
   const raw = response.headers.get('content-length');
   if (raw === null) return false;
   const value = Number(raw);
-  return Number.isFinite(value) && value > MAX_IMAGE_BYTES;
+  return Number.isFinite(value) && value > maxBytes;
 };
 
 type BoundedBodyResult =
-  | { type: 'success'; data: Uint8Array }
+  | { readonly type: 'success'; readonly data: Uint8Array }
   | Extract<ExternalImageFetchResult, { type: 'too-large' | 'empty-body' }>;
 
-const readBoundedBody = async (response: Response): Promise<BoundedBodyResult> => {
-  if (contentLengthExceedsLimit(response)) {
+const readBoundedBody = async (response: Response, maxBytes: number): Promise<BoundedBodyResult> => {
+  if (contentLengthExceedsLimit(response, maxBytes)) {
     await response.body?.cancel();
-    return { type: 'too-large', limitBytes: MAX_IMAGE_BYTES };
+    return { type: 'too-large', limitBytes: maxBytes };
   }
   if (response.body === null) return { type: 'empty-body' };
 
@@ -53,13 +55,13 @@ const readBoundedBody = async (response: Response): Promise<BoundedBodyResult> =
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
-    while (true) {
+    for (;;) {
       const next = await reader.read();
       if (next.done) break;
       total += next.value.byteLength;
-      if (total > MAX_IMAGE_BYTES) {
+      if (total > maxBytes) {
         await reader.cancel();
-        return { type: 'too-large', limitBytes: MAX_IMAGE_BYTES };
+        return { type: 'too-large', limitBytes: maxBytes };
       }
       chunks.push(next.value);
     }
@@ -77,29 +79,36 @@ const readBoundedBody = async (response: Response): Promise<BoundedBodyResult> =
   return { type: 'success', data };
 };
 
-const fetchExternalImage = async (initialUrl: URL, downstreamSignal?: AbortSignal): Promise<ExternalImageFetchResult> => {
-  if (downstreamSignal?.aborted) return { type: 'aborted', reason: downstreamSignal.reason };
-  const timeoutSignal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
-  const signal = downstreamSignal === undefined
+const fetchExternalImage = async (
+  initialUrl: URL,
+  callerSignal: AbortSignal | undefined,
+  fetchResource: ExternalResourceFetcher,
+  timeoutMs: number,
+  maxBytes: number,
+): Promise<ExternalImageFetchResult> => {
+  if (callerSignal?.aborted) {
+    return { type: 'transport-error', error: callerSignal.reason };
+  }
+
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = callerSignal === undefined
     ? timeoutSignal
-    : AbortSignal.any([downstreamSignal, timeoutSignal]);
+    : AbortSignal.any([callerSignal, timeoutSignal]);
   let url = initialUrl;
 
   try {
     for (let redirectCount = 0; ; redirectCount++) {
-      if (downstreamSignal?.aborted) return { type: 'aborted', reason: downstreamSignal.reason };
-      const response = await getExternalResourceFetcher()(url, signal);
+      if (callerSignal?.aborted) {
+        return { type: 'transport-error', error: callerSignal.reason };
+      }
+      const response = await fetchResource(url, signal);
       if (!REDIRECT_STATUSES.has(response.status)) {
         if (!response.ok) {
           await response.body?.cancel();
-          if (downstreamSignal?.aborted) return { type: 'aborted', reason: downstreamSignal.reason };
           return { type: 'http-error', status: response.status };
         }
-        const body = await readBoundedBody(response);
-        if (body.type !== 'success') {
-          if (downstreamSignal?.aborted) return { type: 'aborted', reason: downstreamSignal.reason };
-          return body;
-        }
+        const body = await readBoundedBody(response, maxBytes);
+        if (body.type !== 'success') return body;
         return {
           type: 'success',
           finalUrl: url,
@@ -110,7 +119,6 @@ const fetchExternalImage = async (initialUrl: URL, downstreamSignal?: AbortSigna
       }
 
       await response.body?.cancel();
-      if (downstreamSignal?.aborted) return { type: 'aborted', reason: downstreamSignal.reason };
       if (redirectCount >= MAX_REDIRECTS) {
         return { type: 'invalid-redirect', status: response.status, reason: 'too-many-redirects' };
       }
@@ -121,42 +129,97 @@ const fetchExternalImage = async (initialUrl: URL, downstreamSignal?: AbortSigna
       url = redirected;
     }
   } catch (error) {
-    if (downstreamSignal?.aborted) return { type: 'aborted', reason: downstreamSignal.reason };
-    return isCausedBy(error, timeoutSignal.reason) ? { type: 'timeout' } : { type: 'transport-error', error };
+    if (timeoutSignal.aborted) return { type: 'timeout' };
+    return { type: 'transport-error', error };
   }
 };
 
-export const createExternalImageFetcher = (defaultSignal?: AbortSignal): ExternalImageFetcher => {
-  const requests = new Map<string, Promise<ExternalImageFetchResult>>();
-  const fetchWithCache = async (url: URL, signal: AbortSignal | undefined): Promise<ExternalImageFetchResult> => {
-    for (;;) {
-      if (signal?.aborted) return { type: 'aborted', reason: signal.reason };
-      const cached = requests.get(url.href);
-      if (cached !== undefined) {
-        const result = await cached;
-        if (result.type === 'aborted' && !signal?.aborted) continue;
-        return result;
-      }
-      const request = fetchExternalImage(url, signal).then(result => {
-        if (result.type === 'aborted' && requests.get(url.href) === request) {
-          requests.delete(url.href);
-        }
-        return result;
-      }, error => {
-        if (requests.get(url.href) === request) {
-          requests.delete(url.href);
-        }
-        throw error;
-      });
-      requests.set(url.href, request);
-      return await request;
+interface InFlightExternalImage {
+  readonly controller: AbortController;
+  readonly promise: Promise<ExternalImageFetchResult>;
+  waiters: number;
+  settled: boolean;
+}
+
+// Request-scoped deduplicating external image fetcher reusable across parent
+// runs and `scope.run` sub-requests. Each in-flight URL uses a flight-owned
+// AbortController shared across concurrent waiters; aborting one caller races
+// only that caller's signal and aborts + evicts the shared flight only when the
+// last active waiter aborts.
+export const createExternalImageFetcher = (
+  options?: CreateExternalImageFetcherOptions,
+): ExternalImageFetcher => {
+  const flights = new Map<string, InFlightExternalImage>();
+
+  return (value, callerSignal) => {
+    if (callerSignal?.aborted) {
+      return Promise.resolve({ type: 'transport-error', error: callerSignal.reason });
     }
-  };
-  return (value, callSignal) => {
-    const signal = callSignal ?? defaultSignal;
-    if (signal?.aborted) return Promise.resolve({ type: 'aborted', reason: signal.reason });
     const url = parseExternalUrl(value);
     if (url === null) return Promise.resolve({ type: 'invalid-url' });
-    return fetchWithCache(url, signal);
+
+    const href = url.href;
+    let flight = flights.get(href);
+    if (flight === undefined) {
+      const controller = new AbortController();
+      const fetchResource = options?.fetchResource ?? getExternalResourceFetcher();
+      const created: InFlightExternalImage = {
+        controller,
+        waiters: 0,
+        settled: false,
+        promise: fetchExternalImage(url, controller.signal, fetchResource, FETCH_TIMEOUT_MS, MAX_IMAGE_BYTES).then(result => {
+          created.settled = true;
+          if (controller.signal.aborted && flights.get(href) === created) {
+            flights.delete(href);
+          }
+          return result;
+        }),
+      };
+      flights.set(href, created);
+      flight = created;
+    }
+
+    if (flight.settled) {
+      return flight.promise;
+    }
+
+    const activeFlight = flight;
+    if (callerSignal === undefined) {
+      activeFlight.waiters += 1;
+      return activeFlight.promise.finally(() => {
+        activeFlight.waiters -= 1;
+      });
+    }
+    activeFlight.waiters += 1;
+    return new Promise<ExternalImageFetchResult>(resolve => {
+      let finished = false;
+      const finish = (result: ExternalImageFetchResult): void => {
+        if (finished) return;
+        finished = true;
+        callerSignal.removeEventListener('abort', onAbort);
+        activeFlight.waiters -= 1;
+        resolve(result);
+      };
+      const onAbort = (): void => {
+        if (finished) return;
+        finished = true;
+        callerSignal.removeEventListener('abort', onAbort);
+        activeFlight.waiters -= 1;
+        if (activeFlight.waiters === 0 && !activeFlight.settled) {
+          if (flights.get(href) === activeFlight) {
+            flights.delete(href);
+          }
+          activeFlight.controller.abort(callerSignal.reason);
+        }
+        resolve({ type: 'transport-error', error: callerSignal.reason });
+      };
+
+      callerSignal.addEventListener('abort', onAbort, { once: true });
+      if (callerSignal.aborted) {
+        onAbort();
+        return;
+      }
+      void activeFlight.promise.then(finish);
+    });
   };
 };

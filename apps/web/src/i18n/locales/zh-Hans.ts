@@ -362,15 +362,11 @@ const zhHansCN = {
           entries: {
             'vendor-deepseek': {
               label: 'DeepSeek 兼容',
-              description: 'DeepSeek 的“OpenAI 兼容 API”在思考字段和结构化输出等方面采用了非标准格式。\n开启此开关，以在 OpenAI 规范格式与 DeepSeek 非标准格式之间双向转换请求和响应，包括转换思考开关 (`thinking`) 与思考内容 (`reasoning_text`)、归一化缓存 Token 用量，以及将不支持的 `json_schema` 格式化模式降级为 `json_object`。\n当上游为 **DeepSeek chat completions API** 时应开启。',
+              description: 'DeepSeek 的“OpenAI 兼容 API”在思考字段和结构化输出等方面采用了非标准格式。\n开启此开关，以在 OpenAI 规范格式与 DeepSeek 非标准格式之间双向转换请求和响应，包括转换思考开关 (`thinking`) 与思考内容 (`reasoning_text`)，以及将不支持的 `json_schema` 格式化模式降级为 `json_object`。\n当上游为 **DeepSeek chat completions API** 时应开启。',
             },
             'vendor-qwen': {
               label: '阿里云百炼兼容',
               description: '阿里云百炼的“OpenAI 兼容 - Chat API”在禁用思考的控制方式上采用了非标准格式。\n开启此开关，以将 OpenAI 规范格式中的“禁用思考”请求 (`reasoning_effort: "none"`) 转换为 Qwen 使用的顶层字段 (`enable_thinking: false`)。\n当上游为**阿里云百炼（Qwen）chat completions API** 时应开启。',
-            },
-            'vendor-kimi': {
-              label: 'Kimi 兼容',
-              description: 'Kimi 的 API 在缓存 Token 用量统计方面采用了非标准格式。\n开启此开关，以将 Kimi 响应中的扁平缓存 Token 字段 (`cached_tokens`) 归一化为 OpenAI 规范格式 (`prompt_tokens_details.cached_tokens`)。\n当上游为 **Kimi（月之暗面）chat completions API** 时应开启。',
             },
             'vendor-mistral': {
               label: 'Mistral 兼容',
@@ -431,6 +427,10 @@ const zhHansCN = {
             'rewrite-disallowed-mid-conv-system-to-user': {
               label: '将位置不合法的 system 角色改写为 user',
               description: '一些模型（如 Claude）仅允许在轮次边界使用行内 `system` 消息：包含正文的 system 消息组必须紧跟 `user` 轮次或服务端工具续接，并且后面只能是 `assistant` 轮次或请求结束。\n开启此开关后，Floway 会保留位置合法的行内 system 消息，仅将位置不合法且包含正文的 system 消息改写为 `user`。仅包含 directive 的 system 消息保持不变。',
+            },
+            'rewrite-all-system-to-user': {
+              label: '改写所有 system 角色为 user',
+              description: '开启此开关后，Floway 会在转发请求前将所有 `system` 和 `developer` 指令改写为 `user` 消息。非空的顶层系统指令会移到开头的 `user` 消息。如果移动了顶层系统指令，或对话原本不以 `user` 消息开头，Floway 会在开头发送一条空的系统指令。',
             },
             'rewrite-developer-to-system': {
               label: '改写 developer 角色为 system',

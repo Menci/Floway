@@ -1,90 +1,87 @@
-import { openaiCompletionsUsageOptions } from './lib/usage.ts';
-import { encodeOpenAICompletions } from './stages/encode.ts';
-import { includeOpenAICompletionsUsage } from './stages/include-usage.ts';
-import { parseOpenAICompletions } from './stages/parse.ts';
 import {
-  gatewayFactsFor,
-  type GatewayHttpRequestFacts,
-  type HttpResponseExit,
-  type SelectedCandidate,
-  type UsageObservation,
+  createOpenAICompletionsEgressPipeline,
+  type OpenAICompletionsEgressPipeline,
+} from './egress.ts';
+import {
+  createOpenAICompletionsEncodeStage,
+  type OpenAICompletionsEncodeStageOptions,
+} from './stages/encode.ts';
+import { parseOpenAICompletionsStage } from './stages/parse.ts';
+import type {
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+} from '../../../http/serve-pipeline-http.ts';
+import type {
+  GatewayAuth,
+  SelectedCandidate,
+  UsageEntry,
 } from '../../common/facts.ts';
-import { isOpenAIErrorPayload, localHttpHead, openaiErrorPayload } from '../../common/lib/errors.ts';
-import { operationTargetsFor } from '../../common/lib/plugins.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
-import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
-import { createDispatchProviderStage } from '../../common/stages/dispatch-provider.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
-import { storeUsage } from '../../common/stages/store-usage.ts';
-import { createUnsupportedProviderStage } from '../../common/stages/unsupported-provider.ts';
+import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
+import {
+  chatOperationFacts,
+  type OpenAICompletionsDelivery,
+} from '../common/facts.ts';
+import { openaiLocalProtocolError } from '../common/lib/protocol-errors.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
-const { compose } = gatewayFactsFor<'openaiCompletions'>();
+export interface CreateOpenAICompletionsHttpPipelineOptions {
+  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
+  readonly egress?: OpenAICompletionsEgressPipeline | (() => OpenAICompletionsEgressPipeline);
+  readonly encode?: OpenAICompletionsEncodeStageOptions;
+}
 
 export const createOpenAICompletionsHttpPipeline = (
-  plugins: readonly UpstreamPlugin[],
-): Pipeline<GatewayHttpRequestFacts, HttpResponseExit, GatewayServices> => {
-  const targets = operationTargetsFor(plugins, 'openaiCompletions');
-  const entry = {
-    'http.url': required<string>(),
-    'http.method': required<string>(),
-    'http.headers': required<HttpHeaders>(),
-    'http.body': required<Uint8Array | null>(),
-    'serve.startedAt': required<number>(),
-  };
-  const exit = {
-    http: required<HttpResponseFact | null>(),
-    usage: optional<Deferred<UsageObservation>>(),
-    candidate: optional<SelectedCandidate>(),
-  };
-  const stages = [
-    parseOpenAICompletions,
-    encodeOpenAICompletions,
-    includeOpenAICompletionsUsage,
-    createDiscoverCandidatesStage<'openaiCompletions'>({
-      name: 'openaiCompletions.discover-candidates',
-      kind: 'chat',
-      supports: ({ upstream, model }) =>
-        Object.hasOwn(targets, upstream.kind) && model.endpoints.openaiCompletions !== undefined,
-      onEmpty: ({ requestedModel, exists }) => ({
-        http: localHttpHead(exists ? 400 : 404),
-        outcome: {
-          kind: 'error',
-          source: 'local',
-          error: openaiErrorPayload(
-            exists
-              ? `Model ${requestedModel} does not support the /completions endpoint.`
-              : `Model ${requestedModel} is not available on any configured upstream.`,
+  options: CreateOpenAICompletionsHttpPipelineOptions,
+): Pipeline<
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  GatewayServices,
+  keyof HttpPipelineEntryInput,
+  keyof HttpPipelineEntryOutput
+> => {
+  const egress = options.egress ?? createOpenAICompletionsEgressPipeline(options.plugins);
+
+  return chatOperationFacts<'openaiCompletions', OpenAICompletionsDelivery>().compose(
+    'chat:openai-completions:http',
+    {
+      entry: {
+        'http.url': required<string>(),
+        'http.method': required<string>(),
+        'http.headers': required<HttpHeaders>(),
+        'http.body': required<Uint8Array | null>(),
+        'serve.startedAt': required<number>(),
+        auth: required<GatewayAuth>(),
+      },
+      exit: {
+        http: required<HttpResponseFact | null>(),
+        selectedCandidate: optional<SelectedCandidate>(),
+        usage: optional<Deferred<readonly UsageEntry[]>>(),
+      },
+      stages: [
+        parseOpenAICompletionsStage,
+        createOpenAICompletionsEncodeStage(options.encode),
+        createResolveCandidatesStage({
+          kind: 'chat',
+          filter: candidate => candidate.model.endpoints.openaiCompletions !== undefined,
+        }),
+        createFailoverStage<'openaiCompletions'>({
+          name: 'failover:openai-completions',
+          onEmptyCandidates: ({ requestedModel, sawModel }) => (
+            sawModel
+              ? openaiLocalProtocolError(400, `Model ${requestedModel} does not support the /completions endpoint.`)
+              : openaiLocalProtocolError(404, `Model ${requestedModel} is not available on any configured upstream.`)
           ),
-        },
-      }),
-    }),
-    createFailoverStage<'openaiCompletions'>({ name: 'openaiCompletions.failover' }),
-    createMeasurePerformanceStage<'openaiCompletions'>({
-      name: 'openaiCompletions.measure-performance',
-      operation: 'text_completion',
-      isFirstOutput: event => Array.isArray(event.choices) && event.choices.some(choice => typeof choice.text === 'string' && choice.text.length > 0),
-      isInBandErrorEvent: event => isOpenAIErrorPayload(event),
-    }),
-    storeUsage,
-    createComputeUsageStage<'openaiCompletions'>(openaiCompletionsUsageOptions),
-  ] as const;
-  return Object.keys(targets).length > 0
-    ? compose('openaiCompletions.http', {
-        entry,
-        exit,
-        stages,
-        ending: createDispatchProviderStage('openaiCompletions'),
-        targets,
-      })
-    : compose('openaiCompletions.http', {
-        entry,
-        exit,
-        stages,
-        ending: createUnsupportedProviderStage('openaiCompletions'),
-      });
+        }),
+      ],
+      ending: createEnterEgressStage<'openaiCompletions'>('enter-egress:openai-completions'),
+      targets: {
+        egress,
+      },
+    },
+  );
 };

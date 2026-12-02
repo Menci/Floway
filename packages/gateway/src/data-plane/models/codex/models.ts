@@ -18,8 +18,8 @@ import { resolveCodexCatalog, type CatalogModel, type CodexCatalog, type CodexCa
 import { synthesizeCatalogEntry } from './synthesize.ts';
 import { getRepo } from '../../../repo/index.ts';
 import type { User } from '../../../repo/types.ts';
-import type { AddressableIdEntry } from '../lib/addressable.ts';
-import { mergeAliasesIntoModels } from '../lib/alias.ts';
+import type { AddressableIdEntry } from '../addressable.ts';
+import { mergeAliasesIntoModels } from '../alias.ts';
 import { loadModelListingCatalog } from '../load.ts';
 import { chatgptCodexModelMetadata } from '@floway-dev/upstream-chatgpt';
 

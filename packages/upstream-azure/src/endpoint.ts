@@ -1,10 +1,10 @@
+import type { AzureUpstreamConfig } from './config.ts';
 import { joinBaseAndPath, nonEmptyStringField } from '@floway-dev/upstream';
 
-// https://learn.microsoft.com/en-us/azure/foundry/openai/reference
 const AZURE_ENDPOINT_HOST_SUFFIXES = ['.openai.azure.com', '.services.ai.azure.com'];
 
-const trimTrailingSlash = (value: string): string => value.replace(/\/+$/, '');
-const isFoundryProjectRootPath = (path: string): boolean => /^\/api\/projects\/[^/]+$/.test(path);
+export const trimTrailingSlash = (value: string): string => value.replace(/\/+$/, '');
+export const isFoundryProjectRootPath = (path: string): boolean => /^\/api\/projects\/[^/]+$/.test(path);
 const isAnthropicBasePath = (path: string): boolean => path === '/anthropic' || path === '/anthropic/v1' || path === '/anthropic/v1/messages';
 const isAzureEndpointHost = (hostname: string): boolean =>
   AZURE_ENDPOINT_HOST_SUFFIXES.some(suffix => hostname.endsWith(suffix) && hostname.length > suffix.length);
@@ -47,7 +47,7 @@ export const azureEndpointField = (value: unknown, label: string): string => {
   return url;
 };
 
-const azureOpenAIV1BaseUrl = (endpoint: string): string => {
+export const azureOpenAiV1BaseUrl = (endpoint: string): string => {
   const url = new URL(trimTrailingSlash(endpoint));
   const path = trimTrailingSlash(url.pathname);
   if (path.endsWith('/openai/v1')) {
@@ -60,8 +60,17 @@ const azureOpenAIV1BaseUrl = (endpoint: string): string => {
   return trimTrailingSlash(url.href);
 };
 
-// https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-models-claude
-const azureAnthropicBaseUrl = (endpoint: string): string => {
+// Microsoft-Decision-1's decision endpoint lives on the resource host, not
+// under the OpenAI v1 base: <host>/providers/microsoft/v1/systemone. Every
+// admitted endpoint shape reduces to its resource host here.
+// https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision
+export const azureResourceRootUrl = (endpoint: string): string => {
+  const url = new URL(trimTrailingSlash(endpoint));
+  url.pathname = '';
+  return trimTrailingSlash(url.href);
+};
+
+export const azureAnthropicBaseUrl = (endpoint: string): string => {
   const url = new URL(trimTrailingSlash(endpoint));
   if (url.hostname.endsWith('.openai.azure.com')) {
     url.hostname = `${url.hostname.slice(0, -'.openai.azure.com'.length)}.services.ai.azure.com`;
@@ -73,27 +82,29 @@ const azureAnthropicBaseUrl = (endpoint: string): string => {
   return trimTrailingSlash(url.href);
 };
 
-export const azureOpenAIUrl = (endpoint: string, path: string): string =>
-  joinBaseAndPath(azureOpenAIV1BaseUrl(endpoint), path);
-
-export const azureAnthropicMessagesUrl = (endpoint: string, path: string): string =>
-  joinBaseAndPath(azureAnthropicBaseUrl(endpoint), path);
-
-// gpt-image-2 and the gpt-image-1 family are exposed under Azure's preview lifecycle.
-// https://learn.microsoft.com/en-us/azure/foundry/openai/reference-preview-latest
-export const azureOpenAIImagesUrl = (endpoint: string, path: '/images/generations' | '/images/edits'): string => {
-  const url = new URL(azureOpenAIUrl(endpoint, path));
-  url.searchParams.set('api-version', 'preview');
-  return url.href;
+export const azureOpenAiV1Url = (config: AzureUpstreamConfig, path: string, query?: string): string => {
+  const url = joinBaseAndPath(azureOpenAiV1BaseUrl(config.endpoint), path);
+  if (query === undefined) return url;
+  // Append per-endpoint query through URL.searchParams so a path that carries
+  // a query suffix does not produce `path?a?b`.
+  const parsed = new URL(url);
+  for (const [key, value] of new URLSearchParams(query).entries()) {
+    parsed.searchParams.append(key, value);
+  }
+  return parsed.href;
 };
 
+export const azureAnthropicUrl = (config: AzureUpstreamConfig, path: string): string =>
+  joinBaseAndPath(azureAnthropicBaseUrl(config.endpoint), path);
+
 // Azure selects the transcription deployment in the operation path, so the
-// multipart body omits `model`. The 2025-04-01-preview route covers both
-// Whisper and GPT transcription deployments on the resource host.
+// multipart body must omit `model`. The 2025-04 preview route covers both
+// Whisper and GPT transcription deployments; all configured endpoint shapes
+// reduce to their resource host before this operation-specific path is set.
 // https://github.com/Azure/azure-rest-api-specs/blob/b0a48bcbffead733affe03944ef09f5e8d12f8c8/specification/cognitiveservices/OpenAI.Inference/models/audio/audio_transcription.tsp#L119-L126
 // https://github.com/Azure/azure-rest-api-specs/blob/928047803788f7377fa003a26ba2bdc2e0fcccc0/specification/cognitiveservices/OpenAI.Inference/routes/audio_transcription.tsp#L19-L49
-export const azureOpenAIAudioTranscriptionUrl = (endpoint: string, deployment: string): string => {
-  const url = new URL(endpoint);
+export const azureAudioTranscriptionUrl = (config: AzureUpstreamConfig, deployment: string): string => {
+  const url = new URL(config.endpoint);
   url.pathname = `/openai/deployments/${encodeURIComponent(deployment)}/audio/transcriptions`;
   url.search = '';
   url.hash = '';
@@ -101,13 +112,7 @@ export const azureOpenAIAudioTranscriptionUrl = (endpoint: string, deployment: s
   return url.href;
 };
 
-// Microsoft-Decision-1's decision endpoint lives on the resource host, not
-// under the OpenAI v1 base: <host>/providers/microsoft/v1/systemone.
-// https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision#call-the-decision-api
-const AZURE_DECISION_PATH = '/providers/microsoft/v1/systemone';
-
-export const azureDecisionUrl = (endpoint: string, path = AZURE_DECISION_PATH): string => {
-  const url = new URL(trimTrailingSlash(endpoint));
-  url.pathname = '';
-  return joinBaseAndPath(trimTrailingSlash(url.href), path);
-};
+// The decision contract is resource-scoped, so the path is absolute from the
+// resource host rather than relative to the OpenAI v1 base.
+export const azureDecisionUrl = (config: AzureUpstreamConfig, path: string): string =>
+  joinBaseAndPath(azureResourceRootUrl(config.endpoint), path);

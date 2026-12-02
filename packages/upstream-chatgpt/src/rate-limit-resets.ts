@@ -4,7 +4,7 @@ import {
   CHATGPT_RATE_LIMIT_RESET_CREDITS_PATH,
   CHATGPT_USER_AGENT,
 } from './constants.ts';
-import type { Fetcher } from '@floway-dev/upstream';
+import { encodeJsonBody, type Fetcher } from '@floway-dev/upstream';
 
 // Keep the backend's open-string values intact. The official app-server maps
 // unknown reset types and statuses onto `unknown`, but Floway is already the
@@ -69,8 +69,7 @@ const instantString = (record: Record<string, unknown>, key: string, where: stri
 
 export const parseChatGPTRateLimitResetCredits = (value: unknown): ChatGPTRateLimitResetCredits => {
   if (!isRecord(value)) throw new TypeError('ChatGPT reset-credit response must be an object');
-  const availableCount = value.available_count;
-  if (typeof availableCount !== 'number' || !Number.isSafeInteger(availableCount) || availableCount < 0) {
+  if (!Number.isSafeInteger(value.available_count) || (value.available_count as number) < 0) {
     throw new TypeError('ChatGPT reset-credit response.available_count must be a non-negative integer');
   }
   if (!Array.isArray(value.credits)) throw new TypeError('ChatGPT reset-credit response.credits must be an array');
@@ -87,7 +86,7 @@ export const parseChatGPTRateLimitResetCredits = (value: unknown): ChatGPTRateLi
       description: nullableString(entry, 'description', where),
     };
   });
-  return { available_count: availableCount, credits };
+  return { available_count: value.available_count as number, credits };
 };
 
 export const parseChatGPTRateLimitResetOutcome = (value: unknown): ChatGPTRateLimitResetOutcome => {
@@ -106,8 +105,7 @@ const jsonFrom = async (response: Response, operation: 'list' | 'consume'): Prom
   const body = await response.text();
   if (!response.ok) throw new ChatGPTRateLimitResetRequestError(operation, response.status, body);
   try {
-    const parsed: unknown = JSON.parse(body);
-    return parsed;
+    return JSON.parse(body) as unknown;
   } catch (cause) {
     throw new Error(`ChatGPT reset-credit ${operation} returned malformed JSON`, { cause });
   }
@@ -140,7 +138,7 @@ export const consumeChatGPTRateLimitResetCredit = async (opts: {
   const response = await opts.fetcher(`${CHATGPT_BACKEND_BASE}${CHATGPT_RATE_LIMIT_RESET_CREDITS_CONSUME_PATH}`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ redeem_request_id: opts.idempotencyKey, credit_id: opts.creditId }),
+    body: new Uint8Array(encodeJsonBody({ redeem_request_id: opts.idempotencyKey, credit_id: opts.creditId })),
     signal: opts.signal,
   });
   return parseChatGPTRateLimitResetOutcome(await jsonFrom(response, 'consume'));

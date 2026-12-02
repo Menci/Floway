@@ -12,14 +12,14 @@ describe('fetchChatGPTCatalog', () => {
   test.each([{ supports_search_tool: 'true' }, { experimental_supported_tools: 'clock' }, { experimental_supported_tools: [''] }, { service_tiers: 'ultrafast' }, { service_tiers: [{ id: 'ultrafast' }] }, { additional_speed_tiers: [false] }])('rejects malformed capabilities %j at refresh and after persistence', async codex => {
     const model = { slug: 'm', display_name: 'M', context_window: 100 };
     await expect(fetchChatGPTCatalog({ accessToken: 'at', accountId: null, fetcher: async () => okJson({ models: [{ ...model, ...codex }] }) })).rejects.toThrow();
-    const cached = chatgptRawToUpstreamModel({ ...model, id: model.slug }, new Set());
+    const cached = chatgptRawToUpstreamModel({ ...model, id: model.slug }, []);
     expect(() => chatgptCodexModelMetadata({ ...cached, upstreamData: { contextWindow: 100, codex } })).toThrow();
   });
 
   test('keeps explicit false capabilities and an empty tool list', async () => {
     const codex = { supports_search_tool: false, experimental_supported_tools: [], default_verbosity: null };
     const [raw] = await fetchChatGPTCatalog({ accessToken: 'at', accountId: null, fetcher: async () => okJson({ models: [{ slug: 'm', display_name: 'M', context_window: 100, ...codex }] }) });
-    expect(chatgptCodexModelMetadata(chatgptRawToUpstreamModel(raw!, new Set()))).toEqual({ context_window: 100, ...codex });
+    expect(chatgptCodexModelMetadata(chatgptRawToUpstreamModel(raw!, []))).toEqual({ context_window: 100, ...codex });
   });
 
   test('calls /codex/models with auth + identity headers, returns parsed catalog from {models: [...]}', async () => {
@@ -62,7 +62,7 @@ describe('fetchChatGPTCatalog', () => {
       models: [{ slug: 'future-model', display_name: 'Future', context_window: 272000, max_context_window: null }],
     }));
     const [raw] = await fetchChatGPTCatalog({ accessToken: 'at', accountId: null, fetcher: directFetcher });
-    const model = chatgptRawToUpstreamModel(raw, new Set());
+    const model = chatgptRawToUpstreamModel(raw, []);
     expect(model.limits).toEqual({});
     expect(chatgptCodexModelMetadata(model)).toEqual({ context_window: 272000 });
   });
@@ -79,7 +79,7 @@ describe('fetchChatGPTCatalog', () => {
     const catalog = await fetchChatGPTCatalog({ accessToken: 'at', accountId: 'acc', fetcher: directFetcher });
     expect(catalog).toHaveLength(4);
     expect(catalog[0].input_modalities).toEqual(['text', 'video', 'image', 'audio']);
-    const models = catalog.map(raw => chatgptRawToUpstreamModel(raw, new Set()));
+    const models = catalog.map(raw => chatgptRawToUpstreamModel(raw, []));
     expect(models[0].chat?.modalities).toEqual({ input: ['text', 'image', 'audio'], output: ['text'] });
     expect(models[1].chat?.modalities).toEqual({ input: ['text'], output: ['text'] });
     expect(models[2].chat?.modalities).toEqual({ input: ['audio'], output: ['text'] });
@@ -92,11 +92,10 @@ describe('fetchChatGPTCatalog', () => {
     }));
     await expect(fetchChatGPTCatalog({ accessToken: 'at', accountId: 'acc', fetcher: directFetcher })).rejects.toThrow();
   });
-
 });
 
 describe('chatgptRawToUpstreamModel', () => {
-  const noFlags: ReadonlySet<FlagId> = new Set();
+  const noFlags: readonly FlagId[] = [];
 
   test('exposes the maximum publicly and retains the default in private provider data', () => {
     const m = chatgptRawToUpstreamModel({ id: 'gpt-5.4', display_name: 'GPT-5.4', context_window: 272000, max_context_window: 872000 }, noFlags);

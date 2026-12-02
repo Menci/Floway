@@ -1,52 +1,98 @@
 import { expect, test } from 'vitest';
 
-import { decodeOpenAIAudioTranscriptionsStream } from '../../src/openai-audio/index.ts';
-import { sseByteStream, sseFrame } from '../common/test-utils.ts';
+import { decodeOpenAIAudioTranscriptionsStream } from '../../src/openai-audio/stream.ts';
+import {
+  collect,
+  encodeSseFrames,
+  errorAfterByteStream,
+  hangingAfterByteStream,
+  resultByteStream,
+  sseByteStream,
+  sseFrame,
+} from '../common/test-utils.ts';
 
-test('OpenAI Audio Transcriptions preserves wire event names and recognizes transcript completion', async () => {
-  const delta = { type: 'transcript.text.delta', delta: 'hello' };
-  const done = { type: 'transcript.text.done', text: 'hello', usage: { type: 'duration', seconds: 1 } };
-  const body = sseByteStream(sseFrame(JSON.stringify(delta)), sseFrame(JSON.stringify(done), 'transcript.text.done'));
-  expect(await Array.fromAsync(decodeOpenAIAudioTranscriptionsStream(body))).toEqual([
-    { ok: true, value: { data: delta } },
-    { ok: true, value: { data: done, eventName: 'transcript.text.done' } },
-  ]);
-});
+const deltaEvent = { type: 'transcript.text.delta', delta: 'hello' };
+const doneEvent = { type: 'transcript.text.done', text: 'hello' };
 
-test('OpenAI Audio Transcriptions requires a complete transcript', async () => {
-  const body = sseByteStream(sseFrame('{"type":"transcript.text.delta","delta":"hello"}'), sseFrame('[DONE]'));
-  const decoded = await Array.fromAsync(decodeOpenAIAudioTranscriptionsStream(body));
-  expect(decoded.at(-1)).toMatchObject({
-    ok: false,
-    error: { kind: 'protocol', cause: { message: expect.stringContaining('transcript.text.done') } },
-  });
-});
-
-test('OpenAI Audio Transcriptions returns a terminal error on malformed wire JSON without yielding further items', async () => {
-  const body = sseByteStream(sseFrame('not json', 'transcript.text.delta'), sseFrame('{"type":"transcript.text.done","text":"hi"}'));
-  expect(await Array.fromAsync(decodeOpenAIAudioTranscriptionsStream(body))).toMatchObject([
-    { ok: false, error: { kind: 'protocol', eventName: 'transcript.text.delta', cause: { cause: expect.any(SyntaxError) } } },
-  ]);
-});
-
-test.each([
-  { label: 'missing type', event: { delta: 'hello' }, cause: undefined },
-  { label: 'empty type', event: { type: '' }, cause: '' },
-  { label: 'non-string type', event: { type: 42 }, cause: 42 },
-])('OpenAI Audio Transcriptions rejects an event with $label before yielding further items', async ({ event, cause }) => {
-  const body = sseByteStream(
-    sseFrame(JSON.stringify(event), 'transcript.text.delta'),
-    sseFrame('{"type":"transcript.text.done","text":"hello"}'),
+test('decodeOpenAIAudioTranscriptionsStream completes immediately on transcript.text.done without waiting for EOF or post-completion errors', async () => {
+  const payload = encodeSseFrames(
+    sseFrame(JSON.stringify(deltaEvent), 'transcript.text.delta'),
+    sseFrame(JSON.stringify(doneEvent), 'transcript.text.done'),
   );
-  expect(await Array.fromAsync(decodeOpenAIAudioTranscriptionsStream(body))).toMatchObject([
-    {
-      ok: false,
-      error: {
-        kind: 'protocol',
-        event,
-        eventName: 'transcript.text.delta',
-        cause: { cause, message: expect.stringContaining('event type') },
-      },
-    },
+
+  const hanging = hangingAfterByteStream(payload);
+  expect(await collect(decodeOpenAIAudioTranscriptionsStream(hanging.stream))).toEqual([
+    { ok: true, value: { data: deltaEvent, eventName: 'transcript.text.delta' } },
+    { ok: true, value: { data: doneEvent, eventName: 'transcript.text.done' } },
   ]);
+  expect(hanging.pulls()).toBe(1);
+  expect(hanging.returned()).toBe(false);
+
+  const rst = errorAfterByteStream(payload, { kind: 'transport' as const, cause: new Error('ECONNRESET') });
+  expect(await collect(decodeOpenAIAudioTranscriptionsStream(rst.stream))).toEqual([
+    { ok: true, value: { data: deltaEvent, eventName: 'transcript.text.delta' } },
+    { ok: true, value: { data: doneEvent, eventName: 'transcript.text.done' } },
+  ]);
+  expect(rst.pulls()).toBe(1);
+  expect(rst.returned()).toBe(false);
+});
+
+test('decodeOpenAIAudioTranscriptionsStream ignores [DONE] and requires transcript.text.done', async () => {
+  const withDone = await collect(decodeOpenAIAudioTranscriptionsStream(sseByteStream(
+    sseFrame(JSON.stringify(deltaEvent), 'transcript.text.delta'),
+    sseFrame('[DONE]'),
+    sseFrame(JSON.stringify(doneEvent), 'transcript.text.done'),
+  )));
+  expect(withDone).toEqual([
+    { ok: true, value: { data: deltaEvent, eventName: 'transcript.text.delta' } },
+    { ok: true, value: { data: doneEvent, eventName: 'transcript.text.done' } },
+  ]);
+
+  const truncated = await collect(decodeOpenAIAudioTranscriptionsStream(sseByteStream(
+    sseFrame(JSON.stringify(deltaEvent)),
+    sseFrame('[DONE]'),
+  )));
+  expect(truncated).toHaveLength(2);
+  expect(truncated[0]).toEqual({ ok: true, value: { data: deltaEvent } });
+  const err = truncated[1]!;
+  expect(err.ok).toBe(false);
+  if (!err.ok) {
+    expect(err.error.kind).toBe('protocol');
+    expect((err.error.cause as Error).message).toBe('OpenAI Transcriptions stream ended without a transcript.text.done event.');
+  }
+});
+
+test('decodeOpenAIAudioTranscriptionsStream yields wire errors, missing types, and transport Err cleanly', async () => {
+  const wireError = { type: 'error', code: 'audio_invalid', message: 'bad audio' };
+  const errItems = await collect(decodeOpenAIAudioTranscriptionsStream(sseByteStream(
+    sseFrame(JSON.stringify(wireError), 'error'),
+  )));
+  expect(errItems).toHaveLength(1);
+  const first = errItems[0]!;
+  expect(first.ok).toBe(false);
+  if (!first.ok) {
+    expect(first.error.kind).toBe('protocol');
+    expect(first.error.event).toEqual(wireError);
+    expect(first.error.eventName).toBe('error');
+  }
+
+  const nonStringType = await collect(decodeOpenAIAudioTranscriptionsStream(sseByteStream(
+    sseFrame(JSON.stringify({ type: 123 })),
+  )));
+  expect(nonStringType).toHaveLength(1);
+  expect(nonStringType[0]?.ok).toBe(false);
+
+  const pingAndDone = await collect(decodeOpenAIAudioTranscriptionsStream(sseByteStream(
+    sseFrame('{}', 'ping'),
+    sseFrame(JSON.stringify(doneEvent), 'transcript.text.done'),
+  )));
+  expect(pingAndDone).toEqual([
+    { ok: true, value: { data: {}, eventName: 'ping' } },
+    { ok: true, value: { data: doneEvent, eventName: 'transcript.text.done' } },
+  ]);
+
+  const transportError = { kind: 'transport' as const, cause: new Error('reset') };
+  expect(await collect(decodeOpenAIAudioTranscriptionsStream(resultByteStream([
+    { ok: false, error: transportError },
+  ])))).toEqual([{ ok: false, error: transportError }]);
 });

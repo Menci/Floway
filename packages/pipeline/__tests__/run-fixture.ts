@@ -1,69 +1,45 @@
-import { createHostScope, defineFacts, optional, required } from '../src/index.ts';
-import type { FactSpace } from '../src/index.ts';
+import { createHostScope } from '../src/index.ts';
+import type { RootHostScope } from '../src/index.ts';
 
-export const emptySide = { needs: {}, provides: {}, consumes: [] } as const;
+export interface TestHost<S> {
+  readonly host: RootHostScope;
+  readonly services: S;
+  readonly controller: AbortController;
+  readonly background: Promise<unknown>[];
+  readonly errors: unknown[];
+  readonly settle: () => Promise<void>;
+  readonly abort: (reason?: unknown) => void;
+}
 
-export const hostFor = <S extends object>(services: S) => {
+export const hostFor = <S>(services: S): TestHost<S> => {
   const controller = new AbortController();
   const background: Promise<unknown>[] = [];
   const errors: unknown[] = [];
-  const waitUntil = (work: Promise<unknown>): void => {
-    background.push(work.catch(error => { errors.push(error); }));
-  };
-  const host = createHostScope({ signal: controller.signal, waitUntil });
-  const settle = async (): Promise<void> => {
-    let seen = 0;
-    while (seen < background.length) {
-      const batch = background.slice(seen);
-      seen = background.length;
-      await Promise.all(batch);
-    }
-  };
-  return { controller, host, services, background, errors, settle };
-};
-
-export const RESPONSE_CANARY_KEY = '__floway_pipeline_response_canary__' as const;
-
-export interface ResponseCanaryFacts {
-  readonly [RESPONSE_CANARY_KEY]: symbol;
-}
-
-const canarySpace = defineFacts<object, ResponseCanaryFacts>();
-
-export const createResponseCanary = <Rq extends object, Rs extends object, S extends object = object>(
-  base: FactSpace<Rq, Rs, S>,
-  description = 'floway-response-canary',
-) => {
-  const token = Symbol(description);
-  const space = base.extend<object, ResponseCanaryFacts, S>();
-
-  const inject = canarySpace.defineStage({
-    name: 'canary.inject',
-    through: {
-      request: emptySide,
-      response: { needs: {}, provides: { [RESPONSE_CANARY_KEY]: required<symbol>() }, consumes: [] },
-    },
-    execute: async (facts, scope) => ({
-      ...(await scope.next(facts)),
-      [RESPONSE_CANARY_KEY]: token,
-    }),
-  });
-
-  const strip = canarySpace.defineStage({
-    name: 'canary.strip',
-    through: {
-      request: emptySide,
-      response: {
-        needs: { [RESPONSE_CANARY_KEY]: optional<symbol>() },
-        provides: {},
-        consumes: [RESPONSE_CANARY_KEY],
-      },
-    },
-    execute: async (facts, scope) => {
-      const { [RESPONSE_CANARY_KEY]: _, ...rest } = await scope.next(facts);
-      return rest;
+  const host = createHostScope({
+    signal: controller.signal,
+    waitUntil: work => {
+      background.push(work.catch(error => {
+        errors.push(error);
+      }));
     },
   });
-
-  return Object.freeze({ token, space, inject, strip });
+  return {
+    host,
+    services,
+    controller,
+    background,
+    errors,
+    settle: async () => {
+      while (true) {
+        const snapshot = [...background];
+        await Promise.all(snapshot);
+        if (background.length === snapshot.length) break;
+      }
+    },
+    abort: reason => { controller.abort(reason); },
+  };
 };
+
+export const flushMacrotask = (): Promise<void> => new Promise(resolve => {
+  setTimeout(resolve, 0);
+});

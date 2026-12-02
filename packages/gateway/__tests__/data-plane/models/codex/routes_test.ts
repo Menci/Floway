@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
-import { mountCodexRoutes } from '../../../../src/data-plane/models/codex/routes.ts';
+import { mountDataPlane } from '../../../../src/data-plane/routes.ts';
 import { type AuthVars, authMiddleware } from '../../../../src/middleware/auth.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import { buildChatGPTUpstreamRecord, requestApp, setupAppTest, warmModelsForTest } from '../../../test-utils/app.ts';
@@ -10,7 +10,7 @@ import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 const buildCodexApp = () => {
   const app = new Hono<{ Variables: AuthVars }>();
   app.use('*', authMiddleware);
-  mountCodexRoutes(app);
+  mountDataPlane(app);
   return app;
 };
 
@@ -137,5 +137,17 @@ describe('Codex model-provider routes', () => {
     expect(bySlug).not.toHaveProperty('hidden-codex');
     const storedModels = await repo.upstreamModels.listByUpstream('up_chatgpt');
     expect(storedModels.find(entry => entry.model.id === 'gpt-6.1-sol')?.model.limits.max_context_window_tokens).toBe(872000);
+  });
+
+  it('owns the namespaced alpha-search path', async () => {
+    const { apiKey } = await setupAppTest();
+    const response = await buildCodexApp().request('/azure-api.codex/alpha/search', {
+      method: 'POST',
+      body: JSON.stringify({ commands: {} }),
+      headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ output: expect.any(String) });
   });
 });

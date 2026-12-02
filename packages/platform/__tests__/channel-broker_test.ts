@@ -1,7 +1,6 @@
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { iterateReadableStream } from '../src/channel-broker.ts';
-import { assertEquals } from '@floway-dev/test-utils';
 
 test('iterateReadableStream releases its reader after every pending read observes an error', async () => {
   let controller!: ReadableStreamDefaultController<string>;
@@ -16,12 +15,12 @@ test('iterateReadableStream releases its reader after every pending read observe
   controller.error(error);
 
   const results = await Promise.allSettled([first, second]);
-  assertEquals(results.map(result => result.status), ['rejected', 'rejected']);
-  assertEquals((results[0] as PromiseRejectedResult).reason, error);
-  assertEquals((results[1] as PromiseRejectedResult).reason, error);
-  assertEquals(stream.locked, false);
-  assertEquals(await iter.return?.('terminal'), { done: true, value: 'terminal' });
-  assertEquals(stream.locked, false);
+  expect(results.map(result => result.status)).toEqual(['rejected', 'rejected']);
+  expect((results[0] as PromiseRejectedResult).reason).toEqual(error);
+  expect((results[1] as PromiseRejectedResult).reason).toEqual(error);
+  expect(stream.locked).toEqual(false);
+  expect(await iter.return?.('terminal')).toEqual({ done: true, value: 'terminal' });
+  expect(stream.locked).toEqual(false);
 });
 
 test('iterateReadableStream releases its reader before pending cancellation finishes', async () => {
@@ -40,16 +39,16 @@ test('iterateReadableStream releases its reader before pending cancellation fini
   const returned = iter.return?.('subscriber done')!;
   let returnSettled = false;
   void returned.then(() => { returnSettled = true; });
-  assertEquals((await pendingRead).done, true);
+  expect((await pendingRead).done).toEqual(true);
   await Promise.resolve();
 
-  assertEquals(cancelReason, 'subscriber done');
-  assertEquals(stream.locked, false);
-  assertEquals(returnSettled, false);
+  expect(cancelReason).toEqual('subscriber done');
+  expect(stream.locked).toEqual(false);
+  expect(returnSettled).toEqual(false);
 
   resolveCancellation();
-  assertEquals(await returned, { done: true, value: 'subscriber done' });
-  assertEquals(await iter.return?.('already done'), { done: true, value: 'already done' });
+  expect(await returned).toEqual({ done: true, value: 'subscriber done' });
+  expect(await iter.return?.('already done')).toEqual({ done: true, value: 'already done' });
 });
 
 test('iterateReadableStream propagates one cancellation rejection to concurrent returns', async () => {
@@ -67,12 +66,12 @@ test('iterateReadableStream propagates one cancellation rejection to concurrent 
   const first = iter.return?.('first')!;
   const second = iter.return?.('second')!;
 
-  assertEquals(cancelReason, 'first');
-  assertEquals(stream.locked, false);
+  expect(cancelReason).toEqual('first');
+  expect(stream.locked).toEqual(false);
   rejectCancellation(error);
 
   const results = await Promise.allSettled([first, second]);
-  assertEquals(results.map(result => result.status), ['rejected', 'rejected']);
-  assertEquals((results[0] as PromiseRejectedResult).reason, error);
-  assertEquals((results[1] as PromiseRejectedResult).reason, error);
+  expect(results.map(result => result.status)).toEqual(['rejected', 'rejected']);
+  expect((results[0] as PromiseRejectedResult).reason).toEqual(error);
+  expect((results[1] as PromiseRejectedResult).reason).toEqual(error);
 });

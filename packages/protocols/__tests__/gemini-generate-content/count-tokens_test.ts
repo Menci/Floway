@@ -1,21 +1,16 @@
 import { expect, test } from 'vitest';
 
 import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
-import { decodeGeminiGenerateContentCountTokensResult } from '../../src/gemini-generate-content/index.ts';
+import { decodeGeminiGenerateContentCountTokensResult } from '../../src/gemini-generate-content/count-tokens.ts';
 
-test('Gemini countTokens preserves extensions and checks totalTokens', () => {
-  const valid = { totalTokens: 2, cachedContentTokenCount: 1 };
-  expect(decodeGeminiGenerateContentCountTokensResult(valid)).toEqual({ ok: true, value: valid });
-  for (const invalid of [{}, { totalTokens: -1 }, { totalTokens: '3' }, { totalTokens: 2.5 }, parseJSONWithRawNumbers('1.0')]) {
-    expect(decodeGeminiGenerateContentCountTokensResult(invalid)).toMatchObject({ ok: false, error: expect.any(Error) });
-  }
+test('decodeGeminiGenerateContentCountTokensResult accepts non-negative integers including rawJSON tokens', () => {
+  const decoded = decodeGeminiGenerateContentCountTokensResult(parseJSONWithRawNumbers('{"totalTokens":17.0,"cachedContentTokenCount":4}'));
+  expect(decoded).toEqual({ ok: true, value: { totalTokens: 17, cachedContentTokenCount: 4 } });
 });
 
-test('Gemini countTokens normalizes its known count and preserves unknown numeric tokens', () => {
-  const text = '{"totalTokens":1.0,"cachedContentTokenCount":2e0}';
-  expect(decodeGeminiGenerateContentCountTokensResult(JSON.parse(text)).ok).toBe(true);
-  const decoded = decodeGeminiGenerateContentCountTokensResult(parseJSONWithRawNumbers(text));
-  if (!decoded.ok) throw decoded.error;
-  expect(decoded.value.totalTokens).toBe(1);
-  expect(JSON.stringify(decoded.value)).toBe('{"totalTokens":1,"cachedContentTokenCount":2e0}');
+test('decodeGeminiGenerateContentCountTokensResult rejects invalid totalTokens payloads', () => {
+  expect(decodeGeminiGenerateContentCountTokensResult({ totalTokens: -1 }).ok).toBe(false);
+  expect(decodeGeminiGenerateContentCountTokensResult({ totalTokens: 2.5 }).ok).toBe(false);
+  expect(decodeGeminiGenerateContentCountTokensResult({}).ok).toBe(false);
+  expect(decodeGeminiGenerateContentCountTokensResult('bad').ok).toBe(false);
 });

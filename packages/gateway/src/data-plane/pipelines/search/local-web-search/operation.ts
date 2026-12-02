@@ -1,43 +1,49 @@
-import {
-  localWebSearchSpace,
-  type LocalWebSearchOptions,
-  type LocalWebSearchRequestFacts,
-  type LocalWebSearchResponseFacts,
-  type LocalWebSearchServices,
-  type WebSearchAborted,
-  type WebSearchRequest,
-  type WebSearchResult,
-} from './lib/facts.ts';
-import { executeLocalWebSearch } from './stages/execute.ts';
-import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { asEntry, required, type Entry } from '@floway-dev/pipeline';
+import { localWebSearchFetchPageFacts, localWebSearchQueryFacts } from './lib/facts.ts';
+import { executeLocalWebSearchFetchPageStage } from './stages/execute-fetch-page.ts';
+import { executeLocalWebSearchQueryStage } from './stages/execute-query.ts';
+import type {
+  GatewayAuth,
+  LocalWebSearchFetchPageEntry,
+  LocalWebSearchQueryEntry,
+} from '../../common/facts.ts';
+import type {
+  WebSearchBackend,
+  WebSearchBackendName,
+  WebSearchBackendRequest,
+  WebSearchBackendResult,
+  WebSearchFetchPageRequest,
+  WebSearchFetchPageResult,
+} from '../../common/lib/web-search-types.ts';
+import { asEntry, required } from '@floway-dev/pipeline';
 
-export type {
-  LocalWebSearchOptions,
-  LocalWebSearchRequestFacts,
-  LocalWebSearchResponseFacts,
-  LocalWebSearchServices,
-  WebSearchAborted,
-  WebSearchRequest,
-  WebSearchResult,
-};
+export const localWebSearchQueryEntry: LocalWebSearchQueryEntry = asEntry(
+  localWebSearchQueryFacts.compose('local-web-search:query', {
+    entry: {
+      auth: required<GatewayAuth>(),
+      backend: required<WebSearchBackend>(),
+      backendName: required<WebSearchBackendName>(),
+      request: required<Omit<WebSearchBackendRequest, 'signal'>>(),
+    },
+    exit: {
+      result: required<WebSearchBackendResult>(),
+    },
+    stages: [],
+    ending: executeLocalWebSearchQueryStage,
+  }),
+);
 
-const { compose } = localWebSearchSpace;
-
-export const createLocalWebSearchOperation = (): Entry<
-  LocalWebSearchRequestFacts,
-  LocalWebSearchResponseFacts,
-  LocalWebSearchServices
-> => asEntry(compose('localWebSearch.operation', {
-  entry: {
-    'http.headers': required<HttpHeaders>(),
-    'serve.startedAt': required<number>(),
-    webSearch: required<WebSearchRequest>(),
-  },
-  exit: {
-    http: required<HttpResponseFact | null>(),
-    webSearch: required<WebSearchResult>(),
-  },
-  stages: [],
-  ending: executeLocalWebSearch,
-}));
+export const localWebSearchFetchPageEntry: LocalWebSearchFetchPageEntry = asEntry(
+  localWebSearchFetchPageFacts.compose('local-web-search:fetch-page', {
+    entry: {
+      auth: required<GatewayAuth>(),
+      backend: required<WebSearchBackend>(),
+      backendName: required<WebSearchBackendName>(),
+      request: required<Omit<WebSearchFetchPageRequest, 'signal'>>(),
+    },
+    exit: {
+      result: required<WebSearchFetchPageResult>(),
+    },
+    stages: [],
+    ending: executeLocalWebSearchFetchPageStage,
+  }),
+);

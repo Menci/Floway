@@ -181,8 +181,41 @@ export const createAnthropicMessagesEventAccumulator = (): AnthropicMessagesEven
       if (deltaUsage?.cache_creation !== undefined) {
         if (deltaUsage.cache_creation === null) usage.cache_creation = null;
         else {
-          const tokens = splitAnthropicMessagesCacheCreationTokens({ cache_creation: deltaUsage.cache_creation, ...(usage.cache_creation_input_tokens === null ? {} : { cache_creation_input_tokens: usage.cache_creation_input_tokens }) });
-          usage.cache_creation = { ephemeral_5m_input_tokens: tokens.cacheWrite, ephemeral_1h_input_tokens: tokens.cacheWrite1h };
+          const flat = usage.cache_creation_input_tokens;
+          const w5m = deltaUsage.cache_creation.ephemeral_5m_input_tokens;
+          const w1h = deltaUsage.cache_creation.ephemeral_1h_input_tokens;
+          const isNonNegInt = (value: number | null | undefined): value is number =>
+            value !== null && value !== undefined && Number.isSafeInteger(value) && value >= 0;
+          const consistent = (flat === null || isNonNegInt(flat))
+            && (w5m === undefined || isNonNegInt(w5m))
+            && (w1h === undefined || isNonNegInt(w1h))
+            && (flat === null
+              || (w5m !== undefined && w1h !== undefined
+                ? w5m + w1h === flat
+                : w5m !== undefined
+                  ? w5m <= flat
+                  : w1h !== undefined
+                    ? w1h <= flat
+                    : true));
+          if (consistent) {
+            const tokens = splitAnthropicMessagesCacheCreationTokens({
+              cache_creation: deltaUsage.cache_creation,
+              ...(flat === null ? {} : { cache_creation_input_tokens: flat }),
+            });
+            usage.cache_creation = {
+              ephemeral_5m_input_tokens: tokens.cacheWrite,
+              ephemeral_1h_input_tokens: tokens.cacheWrite1h,
+            };
+          } else if (isNonNegInt(w5m) || isNonNegInt(w1h)) {
+            usage.cache_creation = {
+              ephemeral_5m_input_tokens: isNonNegInt(w5m) ? w5m : 0,
+              ephemeral_1h_input_tokens: isNonNegInt(w1h) ? w1h : 0,
+            };
+          } else if (isNonNegInt(flat)) {
+            usage.cache_creation = { ephemeral_5m_input_tokens: flat, ephemeral_1h_input_tokens: 0 };
+          } else {
+            usage.cache_creation = null;
+          }
         }
       }
       if (deltaUsage?.service_tier != null) usage.service_tier = deltaUsage.service_tier;

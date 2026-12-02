@@ -11,12 +11,12 @@ const done = (): IteratorReturnResult<void> => ({ done: true, value: undefined }
 interface Producer {
   readonly generator: StreamGenerator;
   readonly exit: (normal: boolean) => void;
-  readonly finish: () => void;
 }
 
 export class StreamResource extends Resource<ManagedStream<unknown, unknown>> {
   #producer: Producer | undefined;
   #pending: Promise<void> = Promise.resolve();
+  #done = false;
   #yieldedError = false;
   #errDelivered = false;
   #hasPanic = false;
@@ -36,28 +36,20 @@ export class StreamResource extends Resource<ManagedStream<unknown, unknown>> {
 
   read(holder: Custody, onDiscard: () => void): StreamCursor<unknown, unknown> {
     this.open(holder);
-    let finished = false;
     return {
       [Symbol.asyncIterator]() { return this; },
       discard: () => { onDiscard(); },
       next: async () => {
         if (this.discarded) this.checkHolder(holder);
         if (this.#hasPanic) throw this.#panic;
-        if (!finished) this.checkHolder(holder);
-        if (finished) return done();
+        if (this.#done) return done();
+        this.checkHolder(holder);
         return await this.#schedule(async () => {
-          try {
-            const item = await this.#pull();
-            if (item.done) {
-              finished = true;
-            } else if (!item.value.ok) {
-              this.#errDelivered = true;
-            }
-            return item;
-          } catch (error) {
-            finished = true;
-            throw error;
-          }
+          if (this.#hasPanic) throw this.#panic;
+          if (this.#done) return done();
+          const item = await this.#pull();
+          if (!item.done && !item.value.ok) this.#errDelivered = true;
+          return item;
         });
       },
       return: async () => done(),
@@ -68,7 +60,7 @@ export class StreamResource extends Resource<ManagedStream<unknown, unknown>> {
     return this.#schedule(async () => {
       if (this.#hasPanic || !this.#producer) return;
       while (!(await this.#pull()).done) {
-        // Discard drives the producer solely via next() without generator.return().
+        // Drive the generator solely through next() without introducing a generator.return() path.
       }
     });
   }
@@ -92,13 +84,7 @@ export class StreamResource extends Resource<ManagedStream<unknown, unknown>> {
       throw error;
     }
     if (item.done) {
-      try {
-        this.#end(producer, true);
-      } catch (error) {
-        this.#hasPanic = true;
-        this.#panic = error;
-        throw error;
-      }
+      this.#end(producer, true);
       return item;
     }
     try {
@@ -125,11 +111,17 @@ export class StreamResource extends Resource<ManagedStream<unknown, unknown>> {
   #end(producer: Producer, normal: boolean): void {
     this.#producer = undefined;
     this.release();
-    try {
-      producer.exit(normal);
-    } finally {
-      this.settle();
-      producer.finish();
+    if (normal) {
+      try {
+        producer.exit(true);
+      } catch (error) {
+        this.#hasPanic = true;
+        this.#panic = error;
+        throw error;
+      }
+      this.#done = true;
+    } else {
+      producer.exit(false);
     }
   }
 }

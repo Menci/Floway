@@ -1,50 +1,80 @@
-import { geminiGenerateContentAffinityOutput } from './stages/affinity-output.ts';
-import { createBuildGeminiGenerateContentAttemptTargetsStage } from './stages/build-attempt-targets.ts';
+import { geminiGenerateContentAffinityEgressStage } from './stages/affinity-egress.ts';
+import { geminiGenerateContentAffinityIngressStage } from './stages/affinity-ingress.ts';
 import {
-  createEncodeGeminiGenerateContentStage,
-  encodeGeminiGenerateContent,
-  type EncodeGeminiGenerateContentOptions,
+  createGeminiGenerateContentEncodeStage,
+  type GeminiGenerateContentEncodeStageOptions,
 } from './stages/encode.ts';
-import { parseGeminiGenerateContent } from './stages/parse.ts';
+import { enterGeminiGenerateContentBodyStage } from './stages/enter-body.ts';
+import { parseGeminiGenerateContentStage } from './stages/parse.ts';
+import type {
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+} from '../../../http/serve-pipeline-http.ts';
+import type {
+  GatewayAuth,
+  SelectedCandidate,
+  UsageEntry,
+} from '../../common/facts.ts';
+import type { GatewayServices } from '../../common/services.ts';
+import { createFailoverStage } from '../../common/stages/failover.ts';
+import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import {
-  chatFactsFor,
-  chatHttpEntrySlots,
-  chatHttpExitSlots,
+  chatOperationFacts,
   type ChatBodyPipeline,
-  type ChatHttpPipeline,
+  type GeminiGenerateContentDelivery,
 } from '../common/facts.ts';
-import { createChatFailoverStage } from '../common/stages/chat-failover.ts';
-import { discoverChatCandidates } from '../common/stages/discover-chat-candidates.ts';
-import { createEnterChatBodyStage } from '../common/stages/enter-body.ts';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import {
+  geminiServeFailureError,
+  noViableCandidateFailure,
+} from '../common/lib/protocol-errors.ts';
+import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
+import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
 
-const { compose } = chatFactsFor<'geminiGenerateContent'>();
-
-const failoverGeminiGenerateContent = createChatFailoverStage('geminiGenerateContent');
-const enterGeminiGenerateContentBody = createEnterChatBodyStage('geminiGenerateContent');
-
-export interface CreateGeminiGenerateContentHttpOptions extends EncodeGeminiGenerateContentOptions {
-  readonly body: ChatBodyPipeline<'geminiGenerateContent'>;
-  readonly plugins: readonly UpstreamPlugin[];
+export interface CreateGeminiGenerateContentHttpPipelineOptions {
+  readonly body: ChatBodyPipeline<'geminiGenerateContent'> | (() => ChatBodyPipeline<'geminiGenerateContent'>);
+  readonly encode?: GeminiGenerateContentEncodeStageOptions;
 }
 
-export const createGeminiGenerateContentHttp = (
-  options: CreateGeminiGenerateContentHttpOptions,
-): ChatHttpPipeline => compose('geminiGenerateContent.http', {
-  entry: chatHttpEntrySlots(),
-  exit: chatHttpExitSlots(),
-  stages: [
-    parseGeminiGenerateContent,
-    options.keepAliveIntervalMs !== undefined
-      ? createEncodeGeminiGenerateContentStage({ keepAliveIntervalMs: options.keepAliveIntervalMs })
-      : encodeGeminiGenerateContent,
-    discoverChatCandidates,
-    createBuildGeminiGenerateContentAttemptTargetsStage(options.plugins),
-    failoverGeminiGenerateContent,
-    geminiGenerateContentAffinityOutput,
-  ],
-  ending: enterGeminiGenerateContentBody,
-  targets: {
-    body: options.body,
-  },
-});
+export const createGeminiGenerateContentHttpPipeline = (
+  options: CreateGeminiGenerateContentHttpPipelineOptions,
+): Pipeline<
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  GatewayServices,
+  keyof HttpPipelineEntryInput,
+  keyof HttpPipelineEntryOutput
+> =>
+  chatOperationFacts<'geminiGenerateContent', GeminiGenerateContentDelivery>().compose(
+    'chat:gemini-generate-content:http',
+    {
+      entry: {
+        'http.url': required<string>(),
+        'http.method': required<string>(),
+        'http.headers': required<HttpHeaders>(),
+        'http.body': required<Uint8Array | null>(),
+        'serve.startedAt': required<number>(),
+        auth: required<GatewayAuth>(),
+      },
+      exit: {
+        http: required<HttpResponseFact | null>(),
+        selectedCandidate: optional<SelectedCandidate>(),
+        usage: optional<Deferred<readonly UsageEntry[]>>(),
+      },
+      stages: [
+        parseGeminiGenerateContentStage,
+        createGeminiGenerateContentEncodeStage(options.encode),
+        createResolveCandidatesStage({ kind: 'chat' }),
+        geminiGenerateContentAffinityIngressStage,
+        geminiGenerateContentAffinityEgressStage,
+        createFailoverStage<'geminiGenerateContent'>({
+          name: 'failover:gemini-generate-content',
+          onEmptyCandidates: ({ requestedModel, sawModel }) =>
+            geminiServeFailureError(noViableCandidateFailure(sawModel, requestedModel), 'generate'),
+        }),
+      ],
+      ending: enterGeminiGenerateContentBodyStage,
+      targets: {
+        body: options.body,
+      },
+    },
+  );

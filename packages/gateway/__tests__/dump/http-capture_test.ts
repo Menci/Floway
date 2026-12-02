@@ -1,15 +1,15 @@
 import { expect, test } from 'vitest';
 
 import { HttpCapture } from '../../src/dump/http-capture.ts';
-import type { FetchResponse, ReplayableBody } from '@floway-dev/http';
 import { parseSSEStream } from '@floway-dev/protocols/common';
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
 
-test('captures the serialized provider request and raw malformed SSE before parsing', async () => {
+test('captures serialized Uint8Array provider request and raw malformed SSE before parsing', async () => {
   const capture = new HttpCapture();
   const raw = ': keepalive\r\ndata: {broken json}\r\n\r\ndata: tail\n\n';
   const requestBody = { model: 'resolved-model', messages: [{ role: 'user', content: '上游' }] };
+  const bodyBytes = utf8(JSON.stringify(requestBody));
   const fetcher = capture.wrapFetcher(async (url, init) => {
     expect(url).toBe('https://upstream.test/chat');
     expect(new TextDecoder().decode(init.body as Uint8Array)).toBe(JSON.stringify(requestBody));
@@ -18,7 +18,7 @@ test('captures the serialized provider request and raw malformed SSE before pars
   const response = await fetcher('https://upstream.test/chat', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: utf8(JSON.stringify(requestBody)),
+    body: bodyBytes,
   });
   await expect((async () => { for await (const frame of parseSSEStream(response.body!)) JSON.parse(frame.data); })()).rejects.toThrow();
   expect(capture.exchanges[0]?.request.body).toEqual({ encoding: 'utf8', data: JSON.stringify(requestBody) });
@@ -27,39 +27,26 @@ test('captures the serialized provider request and raw malformed SSE before pars
   expect(capture.exchanges[0]?.response?.complete).toBe(false);
 });
 
-test('captures ReplayableBody even when init.signal is aborted before the underlying fetcher inspects it', async () => {
+test('captures ReadableStream request bodies and replays buffered bytes to the inner fetcher', async () => {
   const capture = new HttpCapture();
-  const controller = new AbortController();
-  controller.abort(new Error('already aborted'));
-  const payload = utf8('{"ok":true}');
-  const replayable: ReplayableBody = {
-    contentLength: payload.byteLength,
-    open: () => new ReadableStream<Uint8Array>({
-      start(streamController) {
-        streamController.enqueue(payload);
-        streamController.close();
-      },
-    }),
-  };
-  let receivedSignalAborted = false;
-  let receivedBytes: Uint8Array | null = null;
-  const fetcher = capture.wrapFetcher(async (_url, init) => {
-    receivedSignalAborted = init.signal?.aborted ?? false;
-    receivedBytes = init.body as Uint8Array;
-    return new Response('done', { status: 200, headers: { 'content-type': 'text/plain' } });
-  }, 'upstream-replay');
-
-  const response = await fetcher('https://upstream.test/replay', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: replayable,
-    signal: controller.signal,
+  const bodyStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(utf8('chunk-1:'));
+      controller.enqueue(utf8('chunk-2'));
+      controller.close();
+    },
   });
-
-  expect(await response.text()).toBe('done');
-  expect(receivedSignalAborted).toBe(true);
-  expect(new TextDecoder().decode(receivedBytes!)).toBe('{"ok":true}');
-  expect(capture.exchanges[0]?.request.body).toEqual({ encoding: 'utf8', data: '{"ok":true}' });
+  const fetcher = capture.wrapFetcher(async (_url, init) => {
+    expect(new TextDecoder().decode(init.body as Uint8Array)).toBe('chunk-1:chunk-2');
+    return new Response('ok', { headers: { 'content-type': 'text/plain' } });
+  }, 'u');
+  const response = await fetcher('https://upstream.test/upload', {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain' },
+    body: bodyStream,
+  });
+  expect(await response.text()).toBe('ok');
+  expect(capture.exchanges[0]?.request.body).toEqual({ encoding: 'utf8', data: 'chunk-1:chunk-2' });
 });
 
 test('preserves bytes received before a network failure and propagates the original error', async () => {
@@ -77,50 +64,6 @@ test('preserves bytes received before a network failure and propagates the origi
   await expect(response.text()).rejects.toBe(failure);
   expect(capture.exchanges[0]?.response).toMatchObject({ body: { encoding: 'utf8', data: 'data: partial\n' }, complete: false });
   expect(capture.exchanges[0]?.response?.error).toContain('socket reset');
-});
-
-test('canceling the wrapped response stream marks the capture incomplete and cancels the underlying reader', async () => {
-  const capture = new HttpCapture();
-  let underlyingCancelled = false;
-  const upstream = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      controller.enqueue(utf8('chunk-1'));
-    },
-    cancel() {
-      underlyingCancelled = true;
-    },
-  }, { highWaterMark: 0 });
-  const fetcher = capture.wrapFetcher(async () => new Response(upstream, { headers: { 'content-type': 'text/plain' } }), 'u');
-  const response = await fetcher('https://upstream.test', {});
-  const reader = response.body!.getReader();
-  const first = await reader.read();
-  expect(new TextDecoder().decode(first.value)).toBe('chunk-1');
-  await reader.cancel(new Error('client aborted'));
-
-  expect(underlyingCancelled).toBe(true);
-  expect(capture.exchanges[0]?.response).toMatchObject({
-    body: { encoding: 'utf8', data: 'chunk-1' },
-    complete: false,
-  });
-  expect(capture.exchanges[0]?.response?.error).toContain('client aborted');
-});
-
-test('preserves headerLines and classifyBodyFailure on wrapped responses', async () => {
-  const capture = new HttpCapture();
-  const customResponse: FetchResponse = Object.assign(
-    new Response('ok', { status: 200, headers: { 'content-type': 'text/plain' } }),
-    {
-      headerLines: [['X-Custom', 'one'], ['X-Custom', 'two']] as Array<[string, string]>,
-      classifyBodyFailure: (cause: unknown) => ({ kind: 'abort' as const, cause }),
-    },
-  );
-  const fetcher = capture.wrapFetcher(async () => customResponse, 'u');
-  const response = await fetcher('https://upstream.test', {});
-  expect(await response.text()).toBe('ok');
-  expect(response.headerLines).toEqual([['X-Custom', 'one'], ['X-Custom', 'two']]);
-  const sampleCause = new Error('any');
-  expect(response.classifyBodyFailure?.(sampleCause)).toEqual({ kind: 'abort', cause: sampleCause });
-  expect(capture.exchanges[0]?.response?.headers).toEqual([['X-Custom', 'one'], ['X-Custom', 'two']]);
 });
 
 test('records every retry independently including empty response and dial failure', async () => {

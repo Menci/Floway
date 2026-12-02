@@ -1,28 +1,26 @@
 // Stable identities for every admin-toggleable per-upstream behavior flag.
-// Interceptor code references a flag by id; the dependency goes interceptor
-// → flag, never the other way. The dashboard owns presentation and translated
-// copy, while this package owns the ids shared by providers and persisted
-// overrides.
+// Stages reference a flag by id; the dependency goes stage → flag, never the
+// other way. The dashboard owns presentation and translated copy, while this
+// package owns the ids shared by providers and persisted overrides.
 //
-// Vendor-style flags (`vendor-deepseek`, `vendor-qwen`, `vendor-kimi`, `vendor-mistral`) are
-// mutually exclusive per model: a vendor interceptor translates the
-// gateway's OpenAI-canonical request and response shape into the vendor's
-// wire dialect; with no vendor flag set, behavior defaults to the OpenAI
-// standard and no vendor rewrite runs.
+// Vendor-style flags (`vendor-deepseek`, `vendor-qwen`, `vendor-mistral`) are
+// mutually exclusive per model: a vendor shaping stage translates Floway's
+// OpenAI-canonical request and response shape into the vendor's wire dialect;
+// with no vendor flag set, behavior defaults to the OpenAI standard and no
+// vendor rewrite runs.
 //
-// Defaults are NOT declared in this catalog. Each provider owns the
-// decision of which flags default on for its own upstream (and, when
-// per-model differentiation matters, per model). Vendor-specific
-// knowledge lives inside the provider package that talks to that vendor. See
-// `UpstreamModule.defaultFlags` in `provider.ts` for the module surface, and
+// Defaults are NOT declared in this catalog. Each provider owns the decision of
+// which flags default on for its own upstream (and, when per-model
+// differentiation matters, per model). Vendor-specific knowledge lives inside
+// the provider package that talks to that vendor. See
+// `UpstreamPlugin.defaultFlags` in `upstream.ts` for the plugin surface, and
 // each provider package's `defaults.ts` for the per-kind constants themselves.
-// Per-model deltas are provider-internal: `createXxxProvider` computes them
-// once and stakes the result into `UpstreamModel.enabledFlags`.
+// Per-model deltas are provider-internal and resolve into
+// `UpstreamModel.enabledFlags`.
 
 export const OPTIONAL_FLAG_IDS = [
   'vendor-deepseek',
   'vendor-qwen',
-  'vendor-kimi',
   'vendor-mistral',
   'anthropic-messages-web-search-shim',
   'openai-responses-web-search-shim',
@@ -38,6 +36,7 @@ export const OPTIONAL_FLAG_IDS = [
   'openai-responses-null-unresolved-function-call-namespace',
   'rewrite-mid-conv-system-to-user',
   'rewrite-disallowed-mid-conv-system-to-user',
+  'rewrite-all-system-to-user',
   'rewrite-developer-to-system',
   'rewrite-system-to-developer',
   'strip-billing-attribution',
@@ -66,7 +65,7 @@ export type FlagDefaults = Readonly<Record<FlagId, boolean>>;
 // Used by operator override storage (upstream-level
 // `UpstreamRecord.flagOverrides`, per-model
 // `UpstreamModelConfig.flagOverrides`) and by the per-model default
-// deltas a provider computes inside its `create`.
+// deltas a provider computes during catalog projection.
 export type FlagOverrides = Partial<Record<FlagId, boolean>>;
 
 // Shape validator + canonicalizer shared by every entry point that
@@ -126,11 +125,11 @@ export const parseFlagOverridesWire = (value: unknown): FlagOverrides =>
 // survive an upstream-wide operator override. Operators who genuinely
 // want to opt out of a provider's per-model call switch the row to
 // Manual and override there — explicit and visible in the dashboard.
-// The function itself doesn't enforce this order; each provider's
-// `createXxx` composes its layer list in this shape.
+// The function itself does not enforce this order; each provider's
+// `getModels` composes its layer list in this shape.
 export const resolveEffectiveFlags = (
   layers: readonly (FlagOverrides | undefined)[],
-): ReadonlySet<FlagId> => {
+): readonly FlagId[] => {
   const effective = new Set<FlagId>();
   for (const layer of layers) {
     if (!layer) continue;
@@ -139,5 +138,5 @@ export const resolveEffectiveFlags = (
       else effective.delete(id);
     }
   }
-  return effective;
+  return OPTIONAL_FLAG_IDS.filter(id => effective.has(id));
 };

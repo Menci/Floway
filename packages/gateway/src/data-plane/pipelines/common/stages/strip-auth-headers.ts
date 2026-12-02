@@ -1,28 +1,30 @@
-import { filterHeaders, type HttpHeaders } from '@floway-dev/http';
-import { defineFacts, required } from '@floway-dev/pipeline';
+import { gatewayBaseFacts } from '../facts.ts';
+import { filterHeaders } from '@floway-dev/http';
+import type { HttpHeaders } from '@floway-dev/http';
+import { required } from '@floway-dev/pipeline';
 
-const FLOWAY_AUTH_HEADERS: ReadonlySet<string> = new Set([
+const GATEWAY_AUTH_HEADERS: ReadonlySet<string> = new Set([
   'authorization',
   'x-api-key',
   'x-goog-api-key',
   'x-floway-session',
-  'cookie',
 ]);
 
-const { defineStage } = defineFacts<{ 'http.headers': HttpHeaders }, object>();
-
-export const stripAuthenticationHeaders = defineStage({
-  name: 'strip-authentication-headers',
+// Strips Floway authentication credentials once at unified HTTP/WebSocket
+// ingress before dispatching to handler pipelines and providers.
+export const stripAuthHeadersStage = gatewayBaseFacts.defineStage({
+  name: 'strip-auth-headers',
   through: {
     request: {
       needs: { 'http.headers': required<HttpHeaders>() },
       provides: { 'http.headers': required<HttpHeaders>() },
-      consumes: [],
     },
-    response: { needs: {}, provides: {}, consumes: [] },
   },
-  async execute(facts, scope) {
-    const headers = filterHeaders(facts['http.headers'], name => !FLOWAY_AUTH_HEADERS.has(name));
-    return await scope.next(headers.length === facts['http.headers'].length ? facts : { ...facts, 'http.headers': headers });
-  },
+  execute: async (facts, scope) => await scope.next({
+    ...facts,
+    'http.headers': filterHeaders(
+      facts['http.headers'],
+      name => !GATEWAY_AUTH_HEADERS.has(name.toLowerCase()),
+    ),
+  }),
 });

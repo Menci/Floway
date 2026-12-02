@@ -1,7 +1,5 @@
 // Portable runtime-fetch and HTTP/1.1-over-stream request contracts.
 
-import type { HttpStreamError } from './facts.ts';
-
 /**
  * A duplex byte transport. Both halves are owned by the caller; the
  * primitives in this package borrow them through getReader/getWriter and
@@ -12,34 +10,18 @@ export interface DuplexStream {
   writable: WritableStream<Uint8Array>;
 }
 
-export interface ReplayableBody {
-  readonly contentLength: number;
-  open(): ReadableStream<Uint8Array>;
-}
-
 // Callers thread cancellation as `AbortSignal | undefined`, so the slot admits
 // an explicit `undefined`; `toRequestInit` drops it before a runtime `fetch`,
 // whose own `RequestInit` does not.
 export type FetchInit = Omit<RequestInit, 'body' | 'signal'> & {
-  body?: BodyInit | ReplayableBody | null;
+  body?: BodyInit | null | undefined;
   signal?: AbortSignal | null | undefined;
 };
 
-/** Additional information available from the transport that produced a Fetch response. */
-export type FetchResponse = Response & {
-  readonly headerLines?: HttpHeaderLines;
-  readonly classifyBodyFailure?: (cause: unknown) => HttpStreamError | undefined;
-};
-
-export type Fetcher = (url: string, init: FetchInit) => Promise<FetchResponse>;
-
-/** A codec can identify rejection causes produced by invalid encoded input. */
-export type HttpContentDecoder = ReadableWritablePair<Uint8Array, Uint8Array> & {
-  readonly isDataError?: (cause: unknown) => boolean;
-};
+export type Fetcher = (url: string, init: FetchInit) => Promise<Response>;
 
 /** Runtime codecs supplementing the portable gzip/deflate response decoders. */
-export type HttpContentDecoders = ReadonlyMap<string, () => HttpContentDecoder>;
+export type HttpContentDecoders = ReadonlyMap<string, () => ReadableWritablePair<Uint8Array, Uint8Array>>;
 
 /**
  * Request header block in wire order. A name may repeat, because a repeated
@@ -59,7 +41,7 @@ export type HttpHeaderLines = readonly (readonly [name: string, value: string])[
  * transport; this package has no knowledge of the dial target).
  *
  * Caller-supplied `Content-Length`, `Transfer-Encoding`, and
- * `Connection` are stripped: the body's measured or declared length is
+ * `Connection` are stripped: the body's measured length is
  * the source of truth, and this layer is one-shot per duplex (it always
  * emits `Connection: close`) so a `keep-alive` would mislead the server
  * into reusing a transport we plan to tear down.
@@ -69,8 +51,8 @@ export interface HttpRequest {
   /** Path + query string, e.g. `/v1/messages?stream=true`. */
   path: string;
   headers: HttpHeaderLines;
-  /** Optional bytes or a fresh-stream factory with an exact content length. */
-  body?: Uint8Array | ReplayableBody;
+  /** Optional request body bytes. */
+  body?: Uint8Array | undefined;
 }
 
 /**

@@ -2,7 +2,6 @@ import { v5 as uuidV5 } from 'uuid';
 
 import type {
   CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesPromptCacheOptions,
   OpenAIResponsesInputAdditionalToolsItem,
   CanonicalOpenAIResponsesInputItem,
   OpenAIResponsesInputMessage,
@@ -10,13 +9,10 @@ import type {
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
-type CacheOptions = OpenAIResponsesPromptCacheOptions | null;
+export type ChatGPTResponsesBody = Omit<CanonicalOpenAIResponsesPayload, 'model'>;
 
-export type ChatGPTResponsesBody<Cache extends CacheOptions = OpenAIResponsesPromptCacheOptions> =
-  Omit<CanonicalOpenAIResponsesPayload, 'model' | 'prompt_cache_options'> & { prompt_cache_options?: Cache };
-
-export interface ChatGPTResponsesLiteRequest<Cache extends CacheOptions = OpenAIResponsesPromptCacheOptions> {
-  body: ChatGPTResponsesBody<Cache>;
+export interface ChatGPTResponsesLiteRequest {
+  body: ChatGPTResponsesBody;
   movedFields: {
     tools?: OpenAIResponsesTool[];
     instructions?: string;
@@ -123,7 +119,7 @@ const makeBaseInstructionsMessage = (
 const removeInputImageDetail = <T extends { type: string }>(part: T): T => {
   if (part.type !== 'input_image' || !('detail' in part)) return part;
   const next = { ...part };
-  Reflect.deleteProperty(next, 'detail');
+  delete (next as { detail?: unknown }).detail;
   return next;
 };
 
@@ -134,12 +130,10 @@ const removeInputImageDetails = <T extends { type: string }>(parts: T[]): T[] =>
 
 const removeLiteImageDetail = (item: CanonicalOpenAIResponsesInputItem): CanonicalOpenAIResponsesInputItem => {
   if (item.type === 'message' && Array.isArray(item.content)) {
-    if (item.role === 'assistant') {
-      const content = removeInputImageDetails(item.content);
-      return content === item.content ? item : { ...item, content };
-    }
     const content = removeInputImageDetails(item.content);
-    return content === item.content ? item : { ...item, content };
+    // The role conditions `content`'s shape, so an assistant turn keeps its
+    // refusal arm while a client role cannot gain one here.
+    return content === item.content ? item : { ...item, content } as CanonicalOpenAIResponsesInputItem;
   }
   if ((item.type === 'function_call_output' || item.type === 'custom_tool_call_output') && Array.isArray(item.output)) {
     const output = removeInputImageDetails(item.output);
@@ -148,11 +142,11 @@ const removeLiteImageDetail = (item: CanonicalOpenAIResponsesInputItem): Canonic
   return item;
 };
 
-export const encodeChatGPTResponsesLiteRequest = <Cache extends CacheOptions>(
-  body: ChatGPTResponsesBody<Cache>,
+export const encodeChatGPTResponsesLiteRequest = (
+  body: ChatGPTResponsesBody,
   threadId: string,
-): ChatGPTResponsesLiteRequest<Cache> => {
-  const next: ChatGPTResponsesBody<Cache> = { ...body };
+): ChatGPTResponsesLiteRequest => {
+  const next: ChatGPTResponsesBody = { ...body };
   const topLevelTools = Array.isArray(body.tools) ? body.tools : [];
   const input: CanonicalOpenAIResponsesInputItem[] = [...body.input];
   const threadNamespace = uuidV5(threadId, UUID_NAMESPACE_OID);
@@ -190,15 +184,18 @@ export const encodeChatGPTResponsesLiteRequest = <Cache extends CacheOptions>(
   };
 };
 
-// A Standard caller's top-level fields were moved into Lite input items. Show
-// those fields in its response resource; preserve output items, event families,
-// and all other response fields. Positional Lite callers move no top-level
-// fields and bypass this projection entirely.
-export const projectMovedChatGPTResponsesEventFields = (
+export const projectMovedChatGPTResponsesEvent = (
   event: OpenAIResponsesStreamEventEx,
   movedFields: ChatGPTResponsesLiteRequest['movedFields'],
 ): OpenAIResponsesStreamEventEx => {
-  if ('response' in event && Object.keys(movedFields).length > 0) {
+  if (
+    event.type === 'response.queued'
+    || event.type === 'response.created'
+    || event.type === 'response.in_progress'
+    || event.type === 'response.completed'
+    || event.type === 'response.incomplete'
+    || event.type === 'response.failed'
+  ) {
     return { ...event, response: { ...event.response, ...movedFields } };
   }
   return event;

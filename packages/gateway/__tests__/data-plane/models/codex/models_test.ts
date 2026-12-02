@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 
+import type { AddressableIdEntry } from '../../../../src/data-plane/models/addressable.ts';
+import type { CatalogUpstreamMeta } from '../../../../src/data-plane/models/catalog.ts';
 import { assembleCodexCatalog } from '../../../../src/data-plane/models/codex/models.ts';
-import type { AddressableIdEntry } from '../../../../src/data-plane/models/lib/addressable.ts';
-import type { CatalogUpstreamMeta } from '../../../../src/upstreams/catalog.ts';
 import { stubUpstreamModel } from '@floway-dev/test-utils';
 import type { InternalModel } from '@floway-dev/upstream';
 

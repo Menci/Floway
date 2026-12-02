@@ -6,7 +6,7 @@ import { applyMigrations } from './src/migrate.ts';
 import { startScheduledMaintenance } from './src/scheduled-maintenance.ts';
 import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
 import {
-  app,
+  createApp,
   initBackgroundSchedulerResolver,
   initRepo,
   initOpenAIResponsesWebSocketUpgradeResolver,
@@ -26,7 +26,8 @@ initBackgroundSchedulerResolver(_c => promise => {
 initOpenAIResponsesWebSocketUpgradeResolver((c, events) =>
   upgradeWebSocket(c, events, { onError: err => console.error('[websocket]', err) }));
 
-const { db } = bootstrapNodePlatform();
+const { db, imageProcessor } = bootstrapNodePlatform();
+const app = createApp({ imageProcessor });
 const port = Number(getEnvOptional('PORT', '8788'));
 const scheduledRuntimeLocation = getEnvOptional('RUNTIME_LOCATION', 'LOCAL').toUpperCase() || 'LOCAL';
 const hostname = getEnvOptional('HOST', '127.0.0.1');

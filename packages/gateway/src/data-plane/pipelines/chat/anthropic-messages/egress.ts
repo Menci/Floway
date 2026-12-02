@@ -1,70 +1,86 @@
-import { createAnthropicMessagesBillableUsageReader } from './lib/usage.ts';
-import { applyAnthropicMessagesAliasRules } from './stages/apply-alias-rules.ts';
-import { rewriteAnthropicMessagesRoles } from './stages/rewrite-roles.ts';
-import { operationTargetsFor } from '../../common/lib/plugins.ts';
-import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
-import { createDispatchProviderStage } from '../../common/stages/dispatch-provider.ts';
-import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
-import { storeUsage } from '../../common/stages/store-usage.ts';
-import { createUnsupportedProviderStage } from '../../common/stages/unsupported-provider.ts';
+import { isAnthropicMessagesFirstOutputToken } from './lib/first-output-token.ts';
+import { computeAnthropicMessagesUsageStage } from './stages/compute-usage.ts';
+import { shapeAnthropicMessagesEgressRequestStage } from './stages/shape-egress-request.ts';
+import type { ModelCandidate } from '../../../models/resolution.ts';
 import {
-  chatEgressEntrySlots,
-  chatEgressExitSlots,
-  chatFactsFor,
-  type ChatEgressPipeline,
-} from '../common/facts.ts';
-import { firstOutputTokenSignal } from '../common/lib/first-output-token.ts';
-import { chatUsageReader } from '../common/lib/usage-reader.ts';
-import { eventFrame } from '@floway-dev/protocols/common';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+  gatewayOperationFacts,
+  type GatewayAuth,
+  type SelectedCandidate,
+  type UsageEntry,
+} from '../../common/facts.ts';
+import type { GatewayServices } from '../../common/services.ts';
+import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
+import {
+  createProviderDispatchStage,
+  providerTargetsForOperation,
+} from '../../common/stages/provider-dispatch.ts';
+import { recordUsageStage } from '../../common/stages/record-usage.ts';
+import { createAnthropicMessagesCompletenessValidator } from '../common/lib/stream-completeness.ts';
+import { createStreamCompletenessStage } from '../common/stages/stream-completeness.ts';
+import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
+import { required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import type {
+  AnthropicMessagesRequestPayload,
+  UpstreamKind,
+  UpstreamOutcome,
+  UpstreamPlugin,
+} from '@floway-dev/upstream';
 
-const { compose } = chatFactsFor<'anthropicMessages'>();
+export interface AnthropicMessagesEgressEntry {
+  readonly 'http.headers': HttpHeaders;
+  readonly auth: GatewayAuth;
+  readonly candidate: ModelCandidate;
+  readonly payload: AnthropicMessagesRequestPayload;
+}
 
-const measureAnthropicMessagesPerformance = createMeasurePerformanceStage<'anthropicMessages'>({
-  name: 'anthropicMessages.measure-performance',
-  operation: 'chat',
-  isFirstOutput: event => firstOutputTokenSignal(eventFrame(event), 'anthropicMessages') !== null,
-  isInBandErrorEvent: event => event.type === 'error',
-});
+export interface AnthropicMessagesEgressExit {
+  readonly http: HttpResponseFact | null;
+  readonly outcome: UpstreamOutcome<'anthropicMessages'>;
+  readonly selectedCandidate: SelectedCandidate;
+  readonly usage: Deferred<readonly UsageEntry[]>;
+}
 
-const computeAnthropicMessagesUsage = createComputeUsageStage<'anthropicMessages'>({
-  name: 'anthropicMessages.compute-usage',
-  stream: chatUsageReader(
-    createAnthropicMessagesBillableUsageReader,
-    event => event.type === 'message_stop',
-    undefined,
-    event => event.type === 'error',
-  ),
-});
+export type AnthropicMessagesEgressPipeline = Pipeline<
+  AnthropicMessagesEgressEntry,
+  AnthropicMessagesEgressExit,
+  GatewayServices,
+  keyof AnthropicMessagesEgressEntry,
+  keyof AnthropicMessagesEgressExit
+>;
 
-const dispatchAnthropicMessages = createDispatchProviderStage('anthropicMessages');
-const unsupportedAnthropicMessages = createUnsupportedProviderStage('anthropicMessages');
-
-export const createAnthropicMessagesEgress = (
-  plugins: readonly UpstreamPlugin[],
-): ChatEgressPipeline<'anthropicMessages'> => {
-  const targets = operationTargetsFor(plugins, 'anthropicMessages');
-  const entry = chatEgressEntrySlots<'anthropicMessages'>();
-  const exit = chatEgressExitSlots<'anthropicMessages'>();
-  const stages = [
-    measureAnthropicMessagesPerformance,
-    storeUsage,
-    computeAnthropicMessagesUsage,
-    rewriteAnthropicMessagesRoles,
-    applyAnthropicMessagesAliasRules,
-  ];
-  return Object.keys(targets).length > 0
-    ? compose('anthropicMessages.egress', {
-        entry,
-        exit,
-        stages,
-        ending: dispatchAnthropicMessages,
-        targets,
-      })
-    : compose('anthropicMessages.egress', {
-        entry,
-        exit,
-        stages,
-        ending: unsupportedAnthropicMessages,
-      });
-};
+export const createAnthropicMessagesEgressPipeline = (
+  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+): AnthropicMessagesEgressPipeline =>
+  gatewayOperationFacts<'anthropicMessages'>().compose('chat:anthropic-messages:egress', {
+    entry: {
+      'http.headers': required<HttpHeaders>(),
+      auth: required<GatewayAuth>(),
+      candidate: required<ModelCandidate>(),
+      payload: required<AnthropicMessagesRequestPayload>(),
+    },
+    exit: {
+      http: required<HttpResponseFact | null>(),
+      outcome: required<UpstreamOutcome<'anthropicMessages'>>(),
+      selectedCandidate: required<SelectedCandidate>(),
+      usage: required<Deferred<readonly UsageEntry[]>>(),
+    },
+    stages: [
+      shapeAnthropicMessagesEgressRequestStage,
+      recordUsageStage,
+      createMeasurePerformanceStage<'anthropicMessages'>({
+        name: 'measure-performance:anthropic-messages',
+        operation: 'chat',
+        isFirstOutputToken: isAnthropicMessagesFirstOutputToken,
+        isTerminalComplete: event => event.type === 'message_stop',
+      }),
+      computeAnthropicMessagesUsageStage,
+      createStreamCompletenessStage<'anthropicMessages'>({
+        name: 'stream-completeness:anthropic-messages',
+        createValidator: () => createAnthropicMessagesCompletenessValidator(),
+      }),
+    ],
+    ending: createProviderDispatchStage<'anthropicMessages'>({
+      name: 'provider-dispatch:anthropic-messages',
+    }),
+    targets: providerTargetsForOperation(plugins, 'anthropicMessages'),
+  });

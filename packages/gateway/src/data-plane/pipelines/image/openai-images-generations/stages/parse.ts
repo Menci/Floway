@@ -1,60 +1,65 @@
-import { gatewayFactsFor } from '../../../common/facts.ts';
-import { jsonHttpResponse, localHttpHead, openaiErrorPayload } from '../../../common/lib/errors.ts';
-import { readJsonModelFromBody } from '../../../common/lib/parse-body.ts';
+import { gatewayOperationFacts } from '../../../common/facts.ts';
+import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { invalidRequestResponse } from '../../../common/lib/errors.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
+import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload } from '@floway-dev/protocols/openai-images';
 
-const { defineStage } = gatewayFactsFor<'openaiImagesGenerations'>();
-
-export const parseOpenAIImagesGenerations = defineStage({
-  name: 'openaiImagesGenerations.parse',
+export const openaiImagesGenerationsParseStage = gatewayOperationFacts<'openaiImagesGenerations'>().defineStage({
+  name: 'openai-images-generations:parse',
   through: {
     request: {
       needs: {
         'http.url': required<string>(),
         'http.method': required<string>(),
         'http.body': required<Uint8Array | null>(),
+        'serve.startedAt': required<number>(),
       },
       provides: {
+        requestedModel: required<string>(),
         payload: required<OpenAIImagesGenerationsPayload>(),
       },
-      consumes: ['http.url', 'http.method', 'http.body'],
+      consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
     },
-    response: { needs: {}, provides: {}, consumes: [] },
   },
   return: {
     provides: {
       http: required<HttpResponseFact | null>(),
     },
   },
-  async execute(facts, scope) {
+  execute: async (facts, scope) => {
+    const parsed = parseJsonBytes(facts['http.body'] ?? new Uint8Array(0));
+    if (!parsed.ok) {
+      scope.services.dump?.error('gateway');
+      return { http: invalidRequestResponse('OpenAI Images Generations request body must be valid JSON.') };
+    }
+    if (!isJsonObject(parsed.value)) {
+      scope.services.dump?.error('gateway');
+      return { http: invalidRequestResponse('OpenAI Images Generations request body must be an object.') };
+    }
+    const { model } = parsed.value;
+    if (typeof model !== 'string' || model.length === 0) {
+      scope.services.dump?.error('gateway');
+      return { http: invalidRequestResponse('OpenAI Images Generations request body must include a model string.') };
+    }
+
+    scope.services.dump?.requestedModel(model);
+    if (parsed.value.stream === true) {
+      scope.services.dump?.setWantsStream(true);
+    }
+
     const {
       'http.url': _url,
       'http.method': _method,
-      'http.body': body,
+      'http.body': _body,
+      'serve.startedAt': _startedAt,
       ...rest
     } = facts;
-    const parsed = readJsonModelFromBody(body, 'OpenAI Images Generations');
-    if (!parsed.ok) {
-      scope.services.dump?.error('gateway');
-      return { http: jsonHttpResponse(localHttpHead(400), openaiErrorPayload(parsed.error)) };
-    }
-    const { model, body: requestBody } = parsed.value;
-    scope.services.dump?.requestedModel(model);
-    const { prompt } = requestBody;
-    if (typeof prompt !== 'string') {
-      scope.services.dump?.error('gateway');
-      return {
-        http: jsonHttpResponse(
-          localHttpHead(400),
-          openaiErrorPayload('OpenAI Images Generations request body must include a prompt string.'),
-        ),
-      };
-    }
     return await scope.next({
       ...rest,
-      payload: { ...requestBody, model, prompt },
+      requestedModel: model,
+      payload: parsed.value as OpenAIImagesGenerationsPayload,
     });
   },
 });

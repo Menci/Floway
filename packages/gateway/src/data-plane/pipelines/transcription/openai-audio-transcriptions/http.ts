@@ -1,91 +1,69 @@
-import { openaiAudioTranscriptionsUsageOptions } from './lib/usage.ts';
-import { parseOpenAIAudioTranscriptions } from './stages/parse.ts';
+import { createOpenAIAudioTranscriptionsEgressPipeline } from './egress.ts';
+import { openaiAudioTranscriptionsEncodeStage } from './stages/encode.ts';
+import { openaiAudioTranscriptionsParseStage } from './stages/parse.ts';
+import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
 import {
-  gatewayFactsFor,
-  type GatewayHttpRequestFacts,
-  type HttpResponseExit,
+  gatewayOperationFacts,
+  type GatewayAuth,
   type SelectedCandidate,
-  type UsageObservation,
+  type UsageEntry,
 } from '../../common/facts.ts';
-import { isOpenAIErrorPayload, localHttpHead, openaiErrorPayload } from '../../common/lib/errors.ts';
-import { operationTargetsFor } from '../../common/lib/plugins.ts';
-import { createOpenAISseWireEncoder } from '../../common/lib/streaming.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
-import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
-import { createDispatchProviderStage } from '../../common/stages/dispatch-provider.ts';
-import { createEncodeSseStage } from '../../common/stages/encode-sse.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
-import { storeUsage } from '../../common/stages/store-usage.ts';
-import { createUnsupportedProviderStage } from '../../common/stages/unsupported-provider.ts';
+import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
-
-const { compose } = gatewayFactsFor<'openaiAudioTranscriptions'>();
+import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createOpenAIAudioTranscriptionsHttpPipeline = (
-  plugins: readonly UpstreamPlugin[],
-): Pipeline<GatewayHttpRequestFacts, HttpResponseExit, GatewayServices> => {
-  const targets = operationTargetsFor(plugins, 'openaiAudioTranscriptions');
-  const entry = {
+  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+): Pipeline<
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  GatewayServices,
+  keyof HttpPipelineEntryInput,
+  keyof HttpPipelineEntryOutput
+> => gatewayOperationFacts<'openaiAudioTranscriptions'>().compose('openai-audio-transcriptions:http', {
+  entry: {
     'http.url': required<string>(),
     'http.method': required<string>(),
     'http.headers': required<HttpHeaders>(),
     'http.body': required<Uint8Array | null>(),
     'serve.startedAt': required<number>(),
-  };
-  const exit = {
+    auth: required<GatewayAuth>(),
+  },
+  exit: {
     http: required<HttpResponseFact | null>(),
-    usage: optional<Deferred<UsageObservation>>(),
-    candidate: optional<SelectedCandidate>(),
-  };
-  const stages = [
-    parseOpenAIAudioTranscriptions,
-    createEncodeSseStage<'openaiAudioTranscriptions'>({
-      name: 'openaiAudioTranscriptions.encode',
-      stream: createOpenAISseWireEncoder,
-    }),
-    createDiscoverCandidatesStage<'openaiAudioTranscriptions'>({
-      name: 'openaiAudioTranscriptions.discover-candidates',
+    selectedCandidate: optional<SelectedCandidate>(),
+    usage: optional<Deferred<readonly UsageEntry[]>>(),
+  },
+  stages: [
+    openaiAudioTranscriptionsParseStage,
+    openaiAudioTranscriptionsEncodeStage,
+    createResolveCandidatesStage({
       kind: 'transcription',
-      supports: ({ upstream, model }) =>
-        Object.hasOwn(targets, upstream.kind) && model.endpoints.openaiAudioTranscriptions !== undefined,
-      onEmpty: ({ requestedModel, exists }) => ({
-        http: localHttpHead(exists ? 400 : 404),
-        outcome: {
-          kind: 'error',
-          source: 'local',
-          error: openaiErrorPayload(
-            exists
+      name: 'openai-audio-transcriptions:resolve-candidates',
+      filter: candidate => candidate.model.endpoints.openaiAudioTranscriptions !== undefined,
+    }),
+    createFailoverStage<'openaiAudioTranscriptions'>({
+      name: 'openai-audio-transcriptions:failover',
+      onEmptyCandidates: ({ requestedModel, sawModel }) => ({
+        source: 'local',
+        status: sawModel ? 400 : 404,
+        body: {
+          error: {
+            type: 'api_error',
+            message: sawModel
               ? `Model ${requestedModel} does not support the /audio/transcriptions endpoint.`
               : `Model ${requestedModel} is not available on any configured upstream.`,
-          ),
+          },
         },
       }),
     }),
-    createFailoverStage<'openaiAudioTranscriptions'>({ name: 'openaiAudioTranscriptions.failover' }),
-    createMeasurePerformanceStage<'openaiAudioTranscriptions'>({
-      name: 'openaiAudioTranscriptions.measure-performance',
-      operation: 'audio_transcription',
-      isInBandErrorEvent: ({ data }) => isOpenAIErrorPayload(data),
-    }),
-    storeUsage,
-    createComputeUsageStage<'openaiAudioTranscriptions'>(openaiAudioTranscriptionsUsageOptions),
-  ] as const;
-  return Object.keys(targets).length > 0
-    ? compose('openaiAudioTranscriptions.http', {
-        entry,
-        exit,
-        stages,
-        ending: createDispatchProviderStage('openaiAudioTranscriptions'),
-        targets,
-      })
-    : compose('openaiAudioTranscriptions.http', {
-        entry,
-        exit,
-        stages,
-        ending: createUnsupportedProviderStage('openaiAudioTranscriptions'),
-      });
-};
+  ],
+  ending: createEnterEgressStage<'openaiAudioTranscriptions'>('openai-audio-transcriptions:enter-egress'),
+  targets: {
+    egress: createOpenAIAudioTranscriptionsEgressPipeline(plugins),
+  },
+});

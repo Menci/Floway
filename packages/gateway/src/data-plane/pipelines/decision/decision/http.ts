@@ -1,105 +1,71 @@
-import { measureDecisionResult } from './lib/usage.ts';
-import { normalizeDecisionResponse } from './stages/normalize-response.ts';
-import { createParseDecisionStage } from './stages/parse.ts';
+import { createDecisionEgressPipeline } from './egress.ts';
+import { createDecisionEncodeStage } from './stages/encode.ts';
+import { createDecisionParseStage } from './stages/parse.ts';
+import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
 import {
-  gatewayFactsFor,
-  type GatewayHttpRequestFacts,
-  type HttpResponseExit,
+  gatewayOperationFacts,
+  type GatewayAuth,
   type SelectedCandidate,
-  type UsageObservation,
+  type UsageEntry,
 } from '../../common/facts.ts';
-import { allowsBody, encodedHttpResponse, jsonHttpResponse, localHttpHead, openaiErrorPayload } from '../../common/lib/errors.ts';
-import { operationTargetsFor } from '../../common/lib/plugins.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
-import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
-import { createDispatchProviderStage } from '../../common/stages/dispatch-provider.ts';
-import { createEncodeJsonStage } from '../../common/stages/encode-json.ts';
+import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
-import { storeUsage } from '../../common/stages/store-usage.ts';
-import { createUnsupportedProviderStage } from '../../common/stages/unsupported-provider.ts';
-import { getHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
+import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
+import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
 import type { DecisionProtocol } from '@floway-dev/protocols/common';
-import { renderDecisionResponse } from '@floway-dev/protocols/decision';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
-
-const { compose } = gatewayFactsFor<'decision'>();
+import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createDecisionHttpPipeline = (
-  plugins: readonly UpstreamPlugin[],
   dialect: DecisionProtocol,
-): Pipeline<GatewayHttpRequestFacts, HttpResponseExit, GatewayServices> => {
-  const targets = operationTargetsFor(plugins, 'decision');
-  const entry = {
+  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+): Pipeline<
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  GatewayServices,
+  keyof HttpPipelineEntryInput,
+  keyof HttpPipelineEntryOutput
+> => gatewayOperationFacts<'decision'>().compose(`decision:${dialect}:http`, {
+  entry: {
     'http.url': required<string>(),
     'http.method': required<string>(),
     'http.headers': required<HttpHeaders>(),
     'http.body': required<Uint8Array | null>(),
     'serve.startedAt': required<number>(),
-  };
-  const exit = {
+    auth: required<GatewayAuth>(),
+  },
+  exit: {
     http: required<HttpResponseFact | null>(),
-    usage: optional<Deferred<UsageObservation>>(),
-    candidate: optional<SelectedCandidate>(),
-  };
-  const stages = [
-    createParseDecisionStage(dialect),
-    createEncodeJsonStage<'decision'>({
-      name: `decision.${dialect}.encode`,
-      encodeResult: (result, head) => {
-        if (result instanceof Uint8Array) {
-          const contentType = getHeader(head.headers, 'content-type') === undefined ? 'application/json' : undefined;
-          return encodedHttpResponse(head, allowsBody(head.status) ? result : null, contentType);
-        }
-        return jsonHttpResponse(head, renderDecisionResponse(dialect, result));
-      },
-    }),
-    createDiscoverCandidatesStage<'decision'>({
-      name: `decision.${dialect}.discover-candidates`,
+    selectedCandidate: optional<SelectedCandidate>(),
+    usage: optional<Deferred<readonly UsageEntry[]>>(),
+  },
+  stages: [
+    createDecisionParseStage(dialect),
+    createDecisionEncodeStage(dialect),
+    createResolveCandidatesStage({
       kind: 'decision',
-      supports: ({ upstream, model }) =>
-        Object.hasOwn(targets, upstream.kind)
-        && model.endpoints.decision !== undefined
-        && model.decisionTarget !== undefined,
-      onEmpty: ({ requestedModel, exists }) => ({
-        http: localHttpHead(exists ? 400 : 404),
-        outcome: {
-          kind: 'error',
-          source: 'local',
-          error: openaiErrorPayload(
-            exists
+      name: `decision:${dialect}:resolve-candidates`,
+      filter: candidate => candidate.model.endpoints.decision !== undefined && candidate.model.decisionTarget !== undefined,
+    }),
+    createFailoverStage<'decision'>({
+      name: `decision:${dialect}:failover`,
+      onEmptyCandidates: ({ requestedModel, sawModel }) => ({
+        source: 'local',
+        status: sawModel ? 400 : 404,
+        body: {
+          error: {
+            type: 'api_error',
+            message: sawModel
               ? `Model ${requestedModel} does not support decision.`
               : `Model ${requestedModel} is not available on any configured upstream.`,
-          ),
+          },
         },
       }),
     }),
-    createFailoverStage<'decision'>({ name: `decision.${dialect}.failover` }),
-    createMeasurePerformanceStage<'decision'>({
-      name: `decision.${dialect}.measure-performance`,
-      operation: 'decision',
-    }),
-    normalizeDecisionResponse,
-    storeUsage,
-    createComputeUsageStage<'decision'>({
-      name: `decision.${dialect}.compute-usage`,
-      result: measureDecisionResult,
-    }),
-  ] as const;
-  return Object.keys(targets).length > 0
-    ? compose(`decision.${dialect}.http`, {
-        entry,
-        exit,
-        stages,
-        ending: createDispatchProviderStage('decision'),
-        targets,
-      })
-    : compose(`decision.${dialect}.http`, {
-        entry,
-        exit,
-        stages,
-        ending: createUnsupportedProviderStage('decision'),
-      });
-};
+  ],
+  ending: createEnterEgressStage<'decision'>('decision:enter-egress'),
+  targets: {
+    egress: createDecisionEgressPipeline(plugins),
+  },
+});

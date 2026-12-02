@@ -1,14 +1,12 @@
 // HTTP/1.1 response-head parser + body-framing decoders + the
 // wire-faithful → Web Response bridge.
 
-import { isCausedBy } from './abort.ts';
 import { copy } from './bytes.ts';
 import { decodeChunked } from './chunked.ts';
-import { HttpResponseError, HttpTransportError, UnsupportedContentEncodingError } from './errors.ts';
+import { HttpProtocolError } from './errors.ts';
 import { STATUS_LINE, TCHAR, trimFieldValueOws, validateFieldValueBytes } from './grammar.ts';
 import { readHeadSection } from './read-head-section.ts';
-import { mapReadableFailure, trackReadableFailure } from './readable.ts';
-import type { FetchResponse, HttpContentDecoder, HttpContentDecoders, RawHttpResponse } from './types.ts';
+import type { HttpContentDecoders, RawHttpResponse } from './types.ts';
 
 /**
  * Bridge a wire-faithful {@link RawHttpResponse} to a Web `Response`. The
@@ -20,45 +18,30 @@ import type { FetchResponse, HttpContentDecoder, HttpContentDecoders, RawHttpRes
  * `parseHttpResponse` transparently skips 1xx interim heads, so anything
  * reaching this function should already be a final 2xx..5xx response.
  */
-export const toWebResponse = (
-  raw: RawHttpResponse,
-  contentDecoders?: HttpContentDecoders,
-): FetchResponse => {
+export const toWebResponse = (raw: RawHttpResponse, contentDecoders?: HttpContentDecoders): Response => {
   if (raw.status < 200 || raw.status > 599) {
-    const error = new HttpResponseError(
+    // Web Response only models the 200..599 final-status range. A 1xx
+    // slipped through is a programmer error inside this package, not an
+    // upstream-shaped failure — but the protocol-error class is still the
+    // right surface for the caller.
+    throw new HttpProtocolError(
       `status ${raw.status} is outside the Web Response constructible range 200..599`,
       'BAD_STATUS_LINE',
       { rfc: 'WHATWG Fetch §response-class' },
     );
-    void raw.body.cancel(error).catch(() => {});
-    throw error;
   }
-  const { status } = raw;
-  // The parsed status is final. Fetch requires a null body on 204, 205, and 304.
-  // https://fetch.spec.whatwg.org/#null-body-status
-  if (status === 204 || status === 205 || status === 304) {
-    void raw.body.cancel().catch(() => {});
-    return webResponse(raw, null, raw.headers);
+  // RFC 9110 §15.3.5 + §15.4.5: 204 No Content and 304 Not Modified MUST
+  // NOT carry a body. The Web Response constructor also refuses a non-null
+  // body for these statuses, so we cancel the body stream (in case the
+  // parser fell back to until-EOF framing on a misbehaving upstream) and
+  // construct with `null`.
+  if (raw.status === 204 || raw.status === 304) {
+    raw.body.cancel().catch(() => {});
+    return new Response(null, { status: raw.status, statusText: raw.statusText, headers: raw.headers });
   }
   const headers = new Headers(raw.headers);
-  return webResponse(raw, decodeContentEncoding(raw.body, headers, contentDecoders), headers);
-};
-
-export const toSocketWebResponse = (raw: RawHttpResponse, contentDecoders?: HttpContentDecoders): FetchResponse => {
-  try {
-    return toWebResponse(raw, contentDecoders);
-  } catch (error) {
-    if (!(error instanceof UnsupportedContentEncodingError)) throw error;
-    // The head is already usable. Report the unavailable decoder through the body.
-    const body = new ReadableStream<Uint8Array>({ start(controller) { controller.error(error); } });
-    return webResponse(raw, body, raw.headers);
-  }
-};
-
-const webResponse = (raw: RawHttpResponse, body: ReadableStream<Uint8Array> | null, headers: Headers): FetchResponse => {
-  const { status, statusText } = raw;
-  const headerLines = raw.headerLines.filter(([name]) => headers.has(name));
-  return Object.assign(new Response(body, { status, statusText, headers }), { headerLines });
+  const body = decodeContentEncoding(raw.body, headers, contentDecoders);
+  return new Response(body, { status: raw.status, statusText: raw.statusText, headers });
 };
 
 // Native fetch transparently decodes gzip/deflate responses, but the socket
@@ -67,36 +50,10 @@ const webResponse = (raw: RawHttpResponse, body: ReadableStream<Uint8Array> | nu
 // the advertised body rather than a content coding.
 // Additional codecs come from the runtime, without importing its APIs here or
 // changing the caller's Accept-Encoding. Each factory owns one decoding stream.
-const nativeDecoder = (encoding: 'gzip' | 'deflate'): HttpContentDecoder => {
-  const { readable, writable } = new DecompressionStream(encoding);
-  return {
-    readable,
-    writable: writable as WritableStream<Uint8Array>,
-    // Both decompression and its final flush reject invalid encoded bytes with TypeError.
-    // https://compression.spec.whatwg.org/#decompress-and-enqueue-a-chunk
-    // https://compression.spec.whatwg.org/#decompress-flush-and-enqueue
-    isDataError: cause => cause instanceof TypeError,
-  };
-};
-
-const portableContentDecoders: HttpContentDecoders = new Map([
-  ['gzip', () => nativeDecoder('gzip')],
-  ['deflate', () => nativeDecoder('deflate')],
+const portableContentDecoders = new Map([
+  ['gzip', () => new DecompressionStream('gzip')],
+  ['deflate', () => new DecompressionStream('deflate')],
 ]);
-
-const decodeBody = (body: ReadableStream<Uint8Array>, codec: HttpContentDecoder): ReadableStream<Uint8Array> => {
-  const { isDataError } = codec;
-  if (isDataError === undefined) return body.pipeThrough(codec);
-
-  // pipeThrough also propagates source failures. Record that error before it
-  // crosses the codec so a source TypeError retains its own provenance.
-  const input = trackReadableFailure(body);
-  return mapReadableFailure(input.body.pipeThrough(codec), cause => {
-    const { failure } = input;
-    if (failure !== undefined && (cause === failure.cause || isCausedBy(cause, failure.cause))) return failure.cause;
-    return isDataError(cause) ? new HttpTransportError(cause) : cause;
-  });
-};
 
 const decodeContentEncoding = (
   body: ReadableStream<Uint8Array>,
@@ -114,13 +71,14 @@ const decodeContentEncoding = (
       const factory = contentDecoders?.get(coding) ?? portableContentDecoders.get(coding);
       if (factory === undefined) {
         const supported = [...new Set([...portableContentDecoders.keys(), ...(contentDecoders?.keys() ?? [])])];
-        throw new UnsupportedContentEncodingError(
+        throw new HttpProtocolError(
           `socket transport cannot decode upstream Content-Encoding ${JSON.stringify(coding)}; supported codings are ${supported.join(', ')}`,
+          'UNSUPPORTED_CONTENT_ENCODING',
         );
       }
       return factory;
     });
-    for (const factory of factories) body = decodeBody(body, factory());
+    for (const factory of factories) body = body.pipeThrough(factory() as never);
   } catch (error) {
     void body.cancel(error).catch(() => {});
     throw error;
@@ -191,11 +149,11 @@ const readResponseHead = async (
   const { statusLine, lines, remainder } = await readHeadSection(reader, preBuffered, {
     maxBytes: HEADER_BUFFER_CAP,
     decodeContext: 'response headers',
-    eofError: receivedBytes => new HttpResponseError(
+    eofError: receivedBytes => new HttpProtocolError(
       `unexpected EOF before headers; got ${receivedBytes} bytes`,
       'EOF',
     ),
-    overflowError: maxBytes => new HttpResponseError(
+    overflowError: maxBytes => new HttpProtocolError(
       `HTTP/1.1 response headers exceeded ${maxBytes} bytes without a terminator`,
       'HEADER_BUFFER_OVERFLOW',
     ),
@@ -211,7 +169,7 @@ const readResponseHead = async (
   //     would silently absorb the extra SP into the reason in lenient
   //     parsers; llhttp's strict mode rejects it.
   if (!statusLine.startsWith('HTTP/')) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `status line does not begin with HTTP/: ${JSON.stringify(statusLine)}`,
       'BAD_STATUS_LINE',
       { rfc: 'RFC 9112 §4' },
@@ -219,7 +177,7 @@ const readResponseHead = async (
   }
   const m = STATUS_LINE.exec(statusLine);
   if (!m) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `bad status line: ${JSON.stringify(statusLine)}`,
       'BAD_STATUS_LINE',
       { rfc: 'RFC 9112 §4' },
@@ -252,7 +210,7 @@ const readResponseHead = async (
   // tens of thousands of entries into the Headers map.
   const MAX_HEADER_COUNT = 100;
   if (lines.length > MAX_HEADER_COUNT) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `HTTP/1.1 response has ${lines.length} header lines (max ${MAX_HEADER_COUNT})`,
       'TOO_MANY_HEADERS',
     );
@@ -262,7 +220,7 @@ const readResponseHead = async (
     // is deprecated and MUST be rejected.
     const first = line.charCodeAt(0);
     if (first === 0x20 || first === 0x09) {
-      throw new HttpResponseError(
+      throw new HttpProtocolError(
         'obs-fold not supported (RFC 9112 §5.2)',
         'OBS_FOLD',
         { rfc: 'RFC 9112 §5.2' },
@@ -270,7 +228,7 @@ const readResponseHead = async (
     }
     const idx = line.indexOf(':');
     if (idx < 0) {
-      throw new HttpResponseError(
+      throw new HttpProtocolError(
         `header line missing colon: ${JSON.stringify(line)}`,
         'BAD_HEADERS',
         { rfc: 'RFC 9112 §5' },
@@ -278,14 +236,14 @@ const readResponseHead = async (
     }
     const name = line.slice(0, idx);
     if (!TCHAR.test(name)) {
-      throw new HttpResponseError(
+      throw new HttpProtocolError(
         `invalid header name: ${JSON.stringify(name)}`,
         'BAD_HEADERS',
         { rfc: 'RFC 9110 §5.1' },
       );
     }
     const value = trimFieldValueOws(line.slice(idx + 1));
-    validateFieldValueBytes(value, hex => new HttpResponseError(
+    validateFieldValueBytes(value, hex => new HttpProtocolError(
       `invalid control byte 0x${hex} in header value for ${JSON.stringify(name)}`,
       'BAD_HEADERS',
       { rfc: 'RFC 9110 §5.5' },
@@ -310,7 +268,7 @@ const finalizeResponse = (
   // Content-Length is an error (the sender is broken or actively
   // smuggling). Reject loud rather than picking one.
   if (rawTransferEncodings.length > 0 && rawContentLengths.length > 0) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       'HTTP/1.1 response has both Transfer-Encoding and Content-Length',
       'CL_AND_TE',
       { rfc: 'RFC 9112 §6.3' },
@@ -319,7 +277,7 @@ const finalizeResponse = (
   // RFC 9112 §6.3: multiple Content-Length values are an error unless
   // every value is the same single token. We forbid duplicates outright.
   if (rawContentLengths.length > 1) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `HTTP/1.1 response has ${rawContentLengths.length} Content-Length headers`,
       'MULTIPLE_CL',
       { rfc: 'RFC 9112 §6.3' },
@@ -335,14 +293,14 @@ const finalizeResponse = (
     .filter(t => t !== '');
   const teIsChunked = teTokens.length > 0 && teTokens[teTokens.length - 1] === 'chunked';
   if (teTokens.length > 0 && !teIsChunked) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `HTTP/1.1 response has Transfer-Encoding without chunked: ${teTokens.join(',')}`,
       'TE_NOT_CHUNKED',
       { rfc: 'RFC 9112 §6.1' },
     );
   }
   if (teTokens.filter(t => t === 'chunked').length > 1) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       'HTTP/1.1 response has chunked listed more than once in Transfer-Encoding',
       'TE_DOUBLE_CHUNKED',
       { rfc: 'RFC 9112 §6.1' },
@@ -361,7 +319,7 @@ const finalizeResponse = (
   } else if (contentLength !== null) {
     const total = parseInt(contentLength, 10);
     if (!Number.isFinite(total) || total < 0 || String(total) !== contentLength) {
-      throw new HttpResponseError(
+      throw new HttpProtocolError(
         `HTTP/1.1 response has malformed Content-Length: ${JSON.stringify(contentLength)}`,
         'BAD_CL',
         { rfc: 'RFC 9112 §6.2' },
@@ -375,31 +333,6 @@ const finalizeResponse = (
   return { status, statusText, headers, headerLines: lines, body };
 };
 
-const makeReaderGuard = (reader: ReadableStreamDefaultReader<Uint8Array>) => {
-  let released = false;
-  let closing: Promise<void> | undefined;
-  const release = (): void => {
-    if (released) return;
-    released = true;
-    reader.releaseLock();
-  };
-  const close = (reason?: unknown): Promise<void> => {
-    if (closing !== undefined) return closing;
-    if (released) return Promise.resolve();
-    closing = (async () => {
-      try {
-        await reader.cancel(reason);
-      } catch {
-        // Underlying transport may already be closed or errored.
-      } finally {
-        release();
-      }
-    })();
-    return closing;
-  };
-  return { release, close };
-};
-
 // Body framing — Content-Length. Frames the body to exactly `total` bytes:
 // surfaces TRAILING_BODY_BYTES if the transport delivers more (the next
 // message of a keep-alive connection in our non-keep-alive world means the
@@ -410,17 +343,14 @@ const lengthBody = (
   total: number,
 ): ReadableStream<Uint8Array> => {
   let consumed = 0;
-  let cancelled = false;
-  const guard = makeReaderGuard(reader);
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       if (head.byteLength > total) {
-        const error = new HttpResponseError(
+        controller.error(new HttpProtocolError(
           `trailing bytes after Content-Length boundary (${head.byteLength - total} extra in head)`,
           'TRAILING_BODY_BYTES',
-        );
-        await guard.close(error);
-        if (!cancelled) controller.error(error);
+        ));
+        try { await reader.cancel(); } catch { /* reader already cancelled */ }
         return;
       }
       if (head.byteLength) {
@@ -428,8 +358,8 @@ const lengthBody = (
         consumed += head.byteLength;
       }
       if (consumed >= total) {
-        await guard.close();
-        if (!cancelled) controller.close();
+        controller.close();
+        try { await reader.cancel(); } catch { /* reader already cancelled */ }
       }
     },
     async pull(controller) {
@@ -439,24 +369,14 @@ const lengthBody = (
       // and bypass back-pressure (mirrors `untilEofBody` and the chunked
       // decoder's data branch). A 20 MiB JSON body under a slow consumer
       // would otherwise pin its full size in memory.
-      let result: ReadableStreamReadResult<Uint8Array>;
-      try {
-        result = await reader.read();
-      } catch (err) {
-        if (cancelled) return;
-        guard.release();
-        throw err;
-      }
-      if (cancelled) return;
-      if (result.done) {
-        guard.release();
-        controller.error(new HttpResponseError(
+      const { value, done } = await reader.read();
+      if (done) {
+        controller.error(new HttpProtocolError(
           `upstream EOF after ${consumed}/${total} body bytes`,
           'EOF',
         ));
         return;
       }
-      const { value } = result;
       const remain = total - consumed;
       if (value.byteLength <= remain) {
         controller.enqueue(copy(value));
@@ -464,22 +384,20 @@ const lengthBody = (
       } else {
         controller.enqueue(copy(value.subarray(0, remain)));
         consumed += remain;
-        const error = new HttpResponseError(
+        controller.error(new HttpProtocolError(
           `trailing bytes after Content-Length boundary (${value.byteLength - remain} extra)`,
           'TRAILING_BODY_BYTES',
-        );
-        await guard.close(error);
-        if (!cancelled) controller.error(error);
+        ));
+        try { await reader.cancel(); } catch { /* reader already cancelled */ }
         return;
       }
       if (consumed >= total) {
-        await guard.close();
-        if (!cancelled) controller.close();
+        controller.close();
+        try { await reader.cancel(); } catch { /* reader already cancelled */ }
       }
     },
-    async cancel(reason) {
-      cancelled = true;
-      await guard.close(reason);
+    cancel(reason) {
+      reader.cancel(reason).catch(() => {});
     },
   });
 };
@@ -488,32 +406,17 @@ const untilEofBody = (
   reader: ReadableStreamDefaultReader<Uint8Array>,
   head: Uint8Array,
 ): ReadableStream<Uint8Array> => {
-  let cancelled = false;
-  const guard = makeReaderGuard(reader);
   return new ReadableStream<Uint8Array>({
     start(controller) {
       if (head.byteLength) controller.enqueue(head);
     },
     async pull(controller) {
-      let result: ReadableStreamReadResult<Uint8Array>;
-      try {
-        result = await reader.read();
-      } catch (err) {
-        if (cancelled) return;
-        guard.release();
-        throw err;
-      }
-      if (cancelled) return;
-      if (result.done) {
-        guard.release();
-        controller.close();
-      } else {
-        controller.enqueue(copy(result.value));
-      }
+      const { value, done } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(copy(value));
     },
-    async cancel(reason) {
-      cancelled = true;
-      await guard.close(reason);
+    cancel(reason) {
+      reader.cancel(reason).catch(() => {});
     },
   });
 };

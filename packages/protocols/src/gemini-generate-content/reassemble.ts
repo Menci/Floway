@@ -68,7 +68,7 @@ export const createGeminiGenerateContentEventAccumulator = (): GeminiGenerateCon
       const index = incoming.index ?? 0;
       const state = candidates.get(index) ?? { candidate: { index }, extras: {} };
       candidates.set(index, state);
-      if (incoming.content !== undefined) {
+      if (incoming.content != null) {
         const content = state.content ??= { parts: [] };
         if (incoming.content.role !== undefined) content.role = incoming.content.role;
         for (const part of incoming.content.parts ?? []) appendGeminiGenerateContentPart(content.parts, part);

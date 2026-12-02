@@ -5,7 +5,7 @@ import {
   importClaudeCodeFromCredentialsJson,
   importClaudeCodeFromSetupTokenCallback,
 } from '../../src/auth/import.ts';
-import { jsonResponse, readJsonRequest } from '@floway-dev/test-utils';
+import { jsonResponse } from '@floway-dev/test-utils';
 import { directFetcher } from '@floway-dev/upstream';
 
 const profileResponse = {
@@ -116,7 +116,7 @@ describe('importClaudeCodeFromSetupTokenCallback', () => {
 
     const result = await importClaudeCodeFromSetupTokenCallback({ code: 'CODE', pkceVerifier: 'VER', state: 'STATE', fetcher: directFetcher });
 
-    const exchangeBody = await readJsonRequest(fetchSpy.mock.calls[0]![1] as RequestInit) as { expires_in?: unknown };
+    const exchangeBody = JSON.parse((fetchSpy.mock.calls[0][1] as RequestInit).body as string);
     expect(exchangeBody.expires_in).toBe(31536000);
 
     // Degraded identity: deterministic UUID + nulls.

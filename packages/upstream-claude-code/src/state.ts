@@ -20,7 +20,6 @@
 //   cache short-circuits the refresh path for this kind.
 
 import { assertClaudeCodeQuotaSnapshot, type ClaudeCodeQuotaSnapshot } from './quota.ts';
-import { isRecord } from '@floway-dev/upstream';
 
 // Short-lived OAuth access token minted by exchanging the stored refreshToken
 // against /v1/oauth/token. The refreshToken itself stays on
@@ -114,33 +113,35 @@ const CREDENTIAL_KEYS = ['accountUuid', 'tokenKind', 'refreshToken', 'state', 's
 const STATE_KEYS = ['accounts'] as const;
 
 const assertClaudeCodeAccessTokenEntry = (value: unknown, where: string): void => {
-  if (!isRecord(value)) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TypeError(`${where} must be a plain object`);
   }
-  assertOnlyKeys(value, ACCESS_TOKEN_KEYS, where);
-  if (typeof value.token !== 'string' || value.token === '') {
+  const obj = value as Record<string, unknown>;
+  assertOnlyKeys(obj, ACCESS_TOKEN_KEYS, where);
+  if (typeof obj.token !== 'string' || obj.token === '') {
     throw new TypeError(`${where}.token must be a non-empty string`);
   }
-  if (typeof value.expiresAt !== 'number' || !Number.isFinite(value.expiresAt)) {
+  if (typeof obj.expiresAt !== 'number' || !Number.isFinite(obj.expiresAt)) {
     throw new TypeError(`${where}.expiresAt must be a finite number`);
   }
-  if (typeof value.refreshedAt !== 'string' || value.refreshedAt === '') {
+  if (typeof obj.refreshedAt !== 'string' || obj.refreshedAt === '') {
     throw new TypeError(`${where}.refreshedAt must be a non-empty string`);
   }
 };
 
 const assertClaudeCodeQuotaSnapshotEntry = (value: unknown, where: string): void => {
-  if (!isRecord(value)) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TypeError(`${where} must be a plain object`);
   }
-  assertOnlyKeys(value, QUOTA_SNAPSHOT_KEYS, where);
-  if (typeof value.fetchedAt !== 'number' || !Number.isFinite(value.fetchedAt)) {
+  const obj = value as Record<string, unknown>;
+  assertOnlyKeys(obj, QUOTA_SNAPSHOT_KEYS, where);
+  if (typeof obj.fetchedAt !== 'number' || !Number.isFinite(obj.fetchedAt)) {
     throw new TypeError(`${where}.fetchedAt must be a finite number`);
   }
-  if (value.modelId !== undefined && (typeof value.modelId !== 'string' || value.modelId === '')) {
+  if (obj.modelId !== undefined && (typeof obj.modelId !== 'string' || obj.modelId === '')) {
     throw new TypeError(`${where}.modelId must be a non-empty string`);
   }
-  assertClaudeCodeQuotaSnapshot(value.data, `${where}.data`);
+  assertClaudeCodeQuotaSnapshot(obj.data, `${where}.data`);
 };
 
 // `data` is intentionally untyped: the upstream's /api/oauth/usage body
@@ -148,79 +149,82 @@ const assertClaudeCodeQuotaSnapshotEntry = (value: unknown, where: string): void
 // hadPriorUtilizationData, ...) on its own schedule. We require only that
 // it is a non-null object so the dashboard can walk it safely.
 const assertClaudeCodeUsageProbeSnapshotEntry = (value: unknown, where: string): void => {
-  if (!isRecord(value)) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TypeError(`${where} must be a plain object`);
   }
-  assertOnlyKeys(value, USAGE_PROBE_SNAPSHOT_KEYS, where);
-  if (typeof value.fetchedAt !== 'number' || !Number.isFinite(value.fetchedAt)) {
+  const obj = value as Record<string, unknown>;
+  assertOnlyKeys(obj, USAGE_PROBE_SNAPSHOT_KEYS, where);
+  if (typeof obj.fetchedAt !== 'number' || !Number.isFinite(obj.fetchedAt)) {
     throw new TypeError(`${where}.fetchedAt must be a finite number`);
   }
-  if (!isRecord(value.data)) {
+  if (typeof obj.data !== 'object' || obj.data === null || Array.isArray(obj.data)) {
     throw new TypeError(`${where}.data must be a plain object`);
   }
 };
 
 const assertClaudeCodeAccountCredential = (value: unknown, where: string): void => {
-  if (!isRecord(value)) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TypeError(`${where} must be a plain object`);
   }
-  assertOnlyKeys(value, CREDENTIAL_KEYS, where);
-  if (typeof value.accountUuid !== 'string' || value.accountUuid === '') {
+  const obj = value as Record<string, unknown>;
+  assertOnlyKeys(obj, CREDENTIAL_KEYS, where);
+  if (typeof obj.accountUuid !== 'string' || obj.accountUuid === '') {
     throw new TypeError(`${where}.accountUuid must be a non-empty string`);
   }
-  if (value.tokenKind !== 'oauth' && value.tokenKind !== 'setup-token') {
-    throw new TypeError(`${where}.tokenKind must be one of 'oauth' | 'setup-token', got ${String(value.tokenKind)}`);
+  if (obj.tokenKind !== 'oauth' && obj.tokenKind !== 'setup-token') {
+    throw new TypeError(`${where}.tokenKind must be one of 'oauth' | 'setup-token', got ${String(obj.tokenKind)}`);
   }
   // Refresh-token presence is keyed off `tokenKind`. `oauth` requires a
   // non-empty rotating refresh token; `setup-token` carries `null` because
   // the long-lived bearer has no refresh counterpart.
-  if (value.tokenKind === 'setup-token') {
-    if (value.refreshToken !== null) {
+  if (obj.tokenKind === 'setup-token') {
+    if (obj.refreshToken !== null) {
       throw new TypeError(`${where}.refreshToken must be null for setup-token`);
     }
-  } else if (typeof value.refreshToken !== 'string' || value.refreshToken === '') {
+  } else if (typeof obj.refreshToken !== 'string' || obj.refreshToken === '') {
     throw new TypeError(`${where}.refreshToken must be a non-empty string for oauth`);
   }
-  if (value.state !== 'active' && value.state !== 'session_terminated' && value.state !== 'refresh_failed') {
-    throw new TypeError(`${where}.state must be one of 'active' | 'session_terminated' | 'refresh_failed', got ${String(value.state)}`);
+  if (obj.state !== 'active' && obj.state !== 'session_terminated' && obj.state !== 'refresh_failed') {
+    throw new TypeError(`${where}.state must be one of 'active' | 'session_terminated' | 'refresh_failed', got ${String(obj.state)}`);
   }
   // Terminal states carry the upstream's terminal message; 'active' must not.
   // This split keeps the access-token module from inventing a fallback string
   // when it surfaces ClaudeCodeOAuthSessionTerminatedError.
-  if (value.state === 'active') {
-    if (value.stateMessage !== undefined) {
+  if (obj.state === 'active') {
+    if (obj.stateMessage !== undefined) {
       throw new TypeError(`${where}.stateMessage must be absent on active state`);
     }
-  } else if (typeof value.stateMessage !== 'string' || value.stateMessage === '') {
+  } else if (typeof obj.stateMessage !== 'string' || obj.stateMessage === '') {
     throw new TypeError(`${where}.stateMessage must be a non-empty string on terminal state`);
   }
-  if (typeof value.stateUpdatedAt !== 'string' || value.stateUpdatedAt === '') {
+  if (typeof obj.stateUpdatedAt !== 'string' || obj.stateUpdatedAt === '') {
     throw new TypeError(`${where}.stateUpdatedAt must be a non-empty ISO string`);
   }
-  if (value.accessToken !== null) {
-    assertClaudeCodeAccessTokenEntry(value.accessToken, `${where}.accessToken`);
+  if (obj.accessToken !== null) {
+    assertClaudeCodeAccessTokenEntry(obj.accessToken, `${where}.accessToken`);
   }
-  if (value.quotaSnapshot !== null) {
-    assertClaudeCodeQuotaSnapshotEntry(value.quotaSnapshot, `${where}.quotaSnapshot`);
+  if (obj.quotaSnapshot !== null) {
+    assertClaudeCodeQuotaSnapshotEntry(obj.quotaSnapshot, `${where}.quotaSnapshot`);
   }
-  if (value.usageProbeSnapshot !== null) {
-    assertClaudeCodeUsageProbeSnapshotEntry(value.usageProbeSnapshot, `${where}.usageProbeSnapshot`);
+  if (obj.usageProbeSnapshot !== null) {
+    assertClaudeCodeUsageProbeSnapshotEntry(obj.usageProbeSnapshot, `${where}.usageProbeSnapshot`);
   }
 };
 
 export function assertClaudeCodeUpstreamState(value: unknown): asserts value is ClaudeCodeUpstreamState {
-  if (!isRecord(value)) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TypeError('ClaudeCodeUpstreamState must be a plain object');
   }
-  assertOnlyKeys(value, STATE_KEYS, 'ClaudeCodeUpstreamState');
-  if (!Array.isArray(value.accounts)) {
+  const obj = value as Record<string, unknown>;
+  assertOnlyKeys(obj, STATE_KEYS, 'ClaudeCodeUpstreamState');
+  if (!Array.isArray(obj.accounts)) {
     throw new TypeError('ClaudeCodeUpstreamState.accounts must be an array');
   }
-  if (value.accounts.length !== 1) {
-    throw new TypeError(`ClaudeCodeUpstreamState.accounts must hold exactly one account (got ${value.accounts.length})`);
+  if (obj.accounts.length !== 1) {
+    throw new TypeError(`ClaudeCodeUpstreamState.accounts must hold exactly one account (got ${obj.accounts.length})`);
   }
-  for (let i = 0; i < value.accounts.length; i++) {
-    assertClaudeCodeAccountCredential(value.accounts[i], `ClaudeCodeUpstreamState.accounts[${i}]`);
+  for (let i = 0; i < obj.accounts.length; i++) {
+    assertClaudeCodeAccountCredential(obj.accounts[i], `ClaudeCodeUpstreamState.accounts[${i}]`);
   }
 }
 

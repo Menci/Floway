@@ -1,35 +1,26 @@
-import { defineFacts } from '@floway-dev/pipeline';
+import type { FactSpace } from '@floway-dev/pipeline';
 import {
-  upstreamFactsFor,
+  upstreamOperationFacts,
   type UpstreamOperation,
   type UpstreamRequestFacts,
   type UpstreamResponseFacts,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
-export interface CopilotPrivateRequestFacts {
-  'copilot.modelId': string;
+export interface CopilotRequestExtra {
+  readonly 'copilot.rawModelId': string;
 }
 
-export interface CopilotPrivateResponseFacts {
-  'copilot.dispatched': true;
-}
+export type CopilotRequestFacts<Op extends UpstreamOperation> = UpstreamRequestFacts<Op> & CopilotRequestExtra;
 
-export type CopilotCommonRequestFacts = Pick<
-  UpstreamRequestFacts<'openaiEmbeddings'>,
-  'http.headers' | 'http.url' | 'http.method' | 'http.body' | 'upstream' | 'model'
-> & CopilotPrivateRequestFacts;
+const sharedCopilotOperationFacts = upstreamOperationFacts<UpstreamOperation>().extend<CopilotRequestExtra>();
 
-export type CopilotCommonResponseFacts = Pick<
-  UpstreamResponseFacts<'openaiEmbeddings'>,
-  'http' | 'http.error'
-> & CopilotPrivateResponseFacts;
-
-export const copilotCommonFacts = defineFacts<
-  CopilotCommonRequestFacts,
-  CopilotCommonResponseFacts,
+export const copilotOperationFacts = <Op extends UpstreamOperation>(): FactSpace<
+  CopilotRequestFacts<Op>,
+  UpstreamResponseFacts<Op>,
   UpstreamServices
->();
-
-export const copilotFactsFor = <Op extends UpstreamOperation>() =>
-  upstreamFactsFor<Op>().extend<CopilotPrivateRequestFacts, CopilotPrivateResponseFacts, UpstreamServices>();
+> => sharedCopilotOperationFacts as unknown as FactSpace<
+  CopilotRequestFacts<Op>,
+  UpstreamResponseFacts<Op>,
+  UpstreamServices
+>;

@@ -3,7 +3,6 @@ import type { FlagDefaults } from '@floway-dev/upstream';
 export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
   'vendor-deepseek': false,
   'vendor-qwen': false,
-  'vendor-kimi': false,
   'vendor-mistral': false,
   'anthropic-messages-web-search-shim': false,
   'openai-responses-web-search-shim': false,
@@ -19,6 +18,7 @@ export const CHATGPT_DEFAULT_FLAGS: FlagDefaults = {
   'openai-responses-null-unresolved-function-call-namespace': true,
   'rewrite-mid-conv-system-to-user': false,
   'rewrite-disallowed-mid-conv-system-to-user': false,
+  'rewrite-all-system-to-user': false,
   'rewrite-developer-to-system': false,
   // Codex's OpenAI Responses Lite wire carries base instructions as leading developer
   // messages. Use the same representation for system-role input.

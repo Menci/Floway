@@ -118,7 +118,9 @@ export interface SocketDialOptions {
  * off). `prefix`, when present, is bytes the dialer wants prepended to
  * the very first record the orchestrator emits next.
  */
-export interface DialResult extends DialedSocket {
+export interface DialResult {
+  readable: ReadableStream<Uint8Array>;
+  writable: WritableStream<Uint8Array>;
   prefix?: Uint8Array;
 }
 

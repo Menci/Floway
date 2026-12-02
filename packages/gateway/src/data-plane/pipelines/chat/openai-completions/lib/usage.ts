@@ -1,87 +1,78 @@
 import {
-  foldsExclusiveCacheTokens,
   openAICacheTokensFromUsage,
-  requestOnlyUsageMeasurement,
-  tokenUsage,
-  tokenUsageMeasurement,
-  type UsageMeasurement,
-} from '../../../common/lib/telemetry/usage.ts';
-import type { ComputeUsageOptions } from '../../../common/stages/compute-usage.ts';
+  shouldFoldExclusiveCacheTokens,
+} from '../../../common/lib/usage.ts';
 import {
   billableServiceTier,
-  isJsonObject,
-  isOpenAIUsageOnlyEventShape,
   splitInclusiveInputTokens,
+  type BillableUsage,
 } from '@floway-dev/protocols/common';
-import type { OpenAICompletionsResult, OpenAICompletionsStreamEvent } from '@floway-dev/protocols/openai-completions';
 
-type CompletionWithTier<T> = T & { readonly service_tier?: unknown };
+const nonNegativeSafeInt = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 
-const serviceTierOf = (value: { readonly service_tier?: unknown }): string | null | undefined => {
-  const tier = value.service_tier;
-  return tier === null || typeof tier === 'string' ? tier : undefined;
-};
-
-const measureCompletionsUsage = (
+export const billableUsageFromOpenAICompletionsUsage = (
   usage: unknown,
-  tier: string | null | undefined,
-  exclusive: boolean,
+  serviceTier: string | null | undefined,
+  declaredExclusive: boolean,
   identity: string,
-): readonly UsageMeasurement[] | undefined => {
-  if (!isJsonObject(usage)) return undefined;
-  const { prompt_tokens: input, completion_tokens: output, total_tokens: total } = usage;
-  if (typeof input !== 'number' || typeof output !== 'number') return undefined;
-  const { cacheRead, cacheWrite } = openAICacheTokensFromUsage(usage);
-  const fold = foldsExclusiveCacheTokens(
-    exclusive,
+  warn: (message: string) => void,
+): BillableUsage | null => {
+  if (!usage || typeof usage !== 'object') return null;
+  const record = usage as {
+    readonly prompt_tokens?: unknown;
+    readonly completion_tokens?: unknown;
+    readonly total_tokens?: unknown;
+  };
+  const promptTokens = nonNegativeSafeInt(record.prompt_tokens);
+  const completionTokens = nonNegativeSafeInt(record.completion_tokens);
+  if (promptTokens === null || completionTokens === null) return null;
+
+  const { cacheRead: rawCacheRead, cacheWrite: rawCacheWrite } = openAICacheTokensFromUsage(usage);
+  const cacheRead = nonNegativeSafeInt(rawCacheRead);
+  const cacheWrite = nonNegativeSafeInt(rawCacheWrite);
+  const tier = billableServiceTier(serviceTier);
+
+  if (cacheRead === null || cacheWrite === null) {
+    warn(`Ignoring invalid cached-token counts in OpenAI Completions usage for ${identity}: cacheRead=${String(rawCacheRead)} cacheWrite=${String(rawCacheWrite)}`);
+    return {
+      input: promptTokens,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cacheWrite1h: 0,
+      output: completionTokens,
+      ...(tier !== null ? { tier } : {}),
+    };
+  }
+
+  const totalTokens = typeof record.total_tokens === 'number' ? record.total_tokens : undefined;
+  const fold = shouldFoldExclusiveCacheTokens(
+    declaredExclusive,
     {
-      inputTokens: input,
-      outputTokens: output,
-      totalTokens: typeof total === 'number' ? total : undefined,
+      inputTokens: promptTokens,
+      outputTokens: completionTokens,
+      totalTokens,
       cacheRead,
       cacheWrite,
     },
     identity,
+    warn,
   );
-  const split = splitInclusiveInputTokens(
-    fold ? input + cacheRead + cacheWrite : input,
+  const inclusivePrompt = fold ? promptTokens + cacheRead + cacheWrite : promptTokens;
+  let input: number;
+  if (cacheRead + cacheWrite > inclusivePrompt) {
+    warn(`OpenAI Completions cache counts (${cacheRead} + ${cacheWrite}) exceed prompt_tokens (${inclusivePrompt}) for ${identity}; clamping non-cached input to 0`);
+    input = 0;
+  } else {
+    input = splitInclusiveInputTokens(inclusivePrompt, cacheRead, cacheWrite).input;
+  }
+
+  return {
+    input,
     cacheRead,
     cacheWrite,
-  );
-  return [
-    tokenUsageMeasurement(tokenUsage({
-      input: split.input,
-      input_cache_read: split.cacheRead,
-      input_cache_write: split.cacheWrite,
-      output,
-      tier: billableServiceTier(tier),
-    })),
-  ];
-};
-
-export const openaiCompletionsUsageOptions: ComputeUsageOptions<'openaiCompletions'> = {
-  name: 'openaiCompletions.compute-usage',
-  result: (value, { upstream, model }) => {
-    const exclusive = model.enabledFlags.includes('usage-exclusive-cached-tokens');
-    const identity = `${upstream.id}/${model.id}`;
-    const completion: CompletionWithTier<OpenAICompletionsResult> = value;
-    return measureCompletionsUsage(completion.usage, serviceTierOf(completion), exclusive, identity)
-      ?? [requestOnlyUsageMeasurement()];
-  },
-  stream: ({ upstream, model }) => {
-    const exclusive = model.enabledFlags.includes('usage-exclusive-cached-tokens');
-    const identity = `${upstream.id}/${model.id}`;
-    let usage: unknown;
-    let tier: string | null | undefined;
-    return {
-      frame(event: CompletionWithTier<OpenAICompletionsStreamEvent>) {
-        const eventTier = serviceTierOf(event);
-        if (eventTier !== undefined) tier = eventTier;
-        if (isOpenAIUsageOnlyEventShape(event)) usage = event.usage;
-        return undefined;
-      },
-      done: () => measureCompletionsUsage(usage, tier, exclusive, identity) ?? [requestOnlyUsageMeasurement()],
-      error: () => measureCompletionsUsage(usage, tier, exclusive, identity),
-    };
-  },
+    cacheWrite1h: 0,
+    output: completionTokens,
+    ...(tier !== null ? { tier } : {}),
+  };
 };

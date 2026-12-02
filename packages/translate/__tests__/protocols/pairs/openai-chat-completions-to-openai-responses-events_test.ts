@@ -6,10 +6,30 @@ import { buildSourceEventsFor, buildTargetPayloadFor, emptyPayload, pairs } from
 import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
 import { testOutputTranslation } from '../fixtures.ts';
 import { structuredResponsesFixture } from '../openai-responses/fixtures.ts';
-import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import { collectOpenAIChatCompletionsProtocolEventsToResult, parseOpenAIChatCompletionsStream, openaiChatCompletionsProtocolFrameToSSEFrame as writeChatFrame } from '@floway-dev/protocols/openai-chat-completions';
-import { parseOpenAIResponsesStream, collectOpenAIResponsesProtocolEventsToResult, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
+import { eventFrame } from '@floway-dev/protocols/common';
+import {
+  decodeOpenAIChatCompletionsStream,
+  openaiChatCompletionsProtocolFrameToSSEFrame as writeChatFrame,
+  reassembleOpenAIChatCompletionsEvents,
+} from '@floway-dev/protocols/openai-chat-completions';
+import {
+  decodeOpenAIResponsesStream,
+  reassembleOpenAIResponsesEvents,
+  type OpenAIResponsesResultEx,
+  type OpenAIResponsesStreamEventEx,
+} from '@floway-dev/protocols/openai-responses';
 import { assertEquals, assertRejects } from '@floway-dev/test-utils';
+
+const sseBytes = async function* (text: string) {
+  yield { ok: true as const, value: new TextEncoder().encode(text) };
+};
+
+const okEvents = async function* <T, E>(items: AsyncIterable<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E }>) {
+  for await (const item of items) {
+    if (!item.ok) throw new Error(`Unexpected decode error: ${String(item.error)}`);
+    yield item.value;
+  }
+};
 
 const makeResponse = (status: OpenAIResponsesResultEx['status']): OpenAIResponsesResultEx => ({
   id: 'resp_123',
@@ -34,43 +54,43 @@ const makeResponse = (status: OpenAIResponsesResultEx['status']): OpenAIResponse
   },
 });
 
-const toProtocolFrame = (event: OpenAIResponsesStreamEventEx): ProtocolFrame<OpenAIResponsesStreamEventEx> => eventFrame({ ...event, sequence_number: 0 });
+const withSequence = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => ({ ...event, sequence_number: 0 });
 
 const includeUsageChunk = { includeUsageChunk: true };
 
-const translate = (frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>) => buildSourceEventsFor(
+const translate = (events: AsyncIterable<OpenAIResponsesStreamEventEx>) => buildSourceEventsFor(
   pairs.chatToResponses[0], pairs.chatToResponses[1], emptyPayload.chat,
   { sidecarCodec: createTestSidecarCodec() },
-  structuredResponsesFixture(frames),
+  structuredResponsesFixture(events),
 );
 
-const collect = async <T>(frames: AsyncIterable<T>): Promise<T[]> => {
+const collect = async <T>(events: AsyncIterable<T>): Promise<T[]> => {
   const collected = [];
-  for await (const frame of frames) collected.push(frame);
+  for await (const event of events) collected.push(event);
   return collected;
 };
 
 test('response.created service_tier survives when the terminal response omits it', async () => {
   async function* stream() {
-    yield toProtocolFrame({
+    yield withSequence({
       type: 'response.created',
       response: { ...makeResponse('in_progress'), service_tier: 'priority' },
     });
-    yield toProtocolFrame({
+    yield withSequence({
       type: 'response.completed',
       response: makeResponse('completed'),
     });
   }
 
-  const frames = await collect(translate(stream()));
-  const events = frames.flatMap(frame => frame.type === 'event' && !('error' in frame.event) ? [frame.event] : []);
+  const emitted = await collect(translate(stream()));
+  const events = emitted.filter(event => !('error' in event));
   assertEquals(events[0].service_tier, 'priority');
   assertEquals(events.at(-1)?.service_tier, 'priority');
 });
 
 test('OpenAI Responses to OpenAI Chat Completions translation rejects malformed inclusive cache counts', async () => {
   async function* stream() {
-    yield toProtocolFrame({
+    yield withSequence({
       type: 'response.completed',
       response: {
         ...makeResponse('completed'),
@@ -93,7 +113,7 @@ test('OpenAI Responses to OpenAI Chat Completions translation rejects malformed 
 test('translateToSourceEvents streams independent text before deferred reasoning and retains usage', async () => {
   async function* stream() {
     yield* [
-      toProtocolFrame({
+      withSequence({
         type: 'response.created',
         response: {
           ...makeResponse('in_progress'),
@@ -101,19 +121,19 @@ test('translateToSourceEvents streams independent text before deferred reasoning
           output: [],
         },
       }),
-      toProtocolFrame({
+      withSequence({
         type: 'response.output_item.added',
         output_index: 0,
         item: { type: 'reasoning', id: 'rs_0', summary: [] },
       }),
-      toProtocolFrame({
+      withSequence({
         type: 'response.output_text.delta',
         item_id: 'msg_1',
         output_index: 1,
         content_index: 0,
         delta: 'answer',
       }),
-      toProtocolFrame({
+      withSequence({
         type: 'response.output_item.done',
         output_index: 0,
         item: {
@@ -122,7 +142,7 @@ test('translateToSourceEvents streams independent text before deferred reasoning
           summary: [{ type: 'summary_text', text: 'trace' }],
         },
       }),
-      toProtocolFrame({
+      withSequence({
         type: 'response.completed',
         response: {
           ...makeResponse('completed'),
@@ -143,11 +163,8 @@ test('translateToSourceEvents streams independent text before deferred reasoning
     ];
   }
 
-  const frames = await collect(translate(stream()));
-  const events = [];
-  for (const frame of frames) {
-    if (frame.type === 'event' && !('error' in frame.event)) events.push(frame.event);
-  }
+  const emitted = await collect(translate(stream()));
+  const events = emitted.filter(event => !('error' in event));
 
   assertEquals(
     events.slice(0, -1).map(event => event.choices[0]?.delta),
@@ -188,7 +205,6 @@ test('translateToSourceEvents streams independent text before deferred reasoning
   });
   assertEquals(events.at(-2)?.service_tier, 'priority');
   assertEquals(events.at(-1)?.service_tier, 'priority');
-  assertEquals(frames.at(-1)?.type, 'done');
 });
 
 test.each(['flat error', 'nested error', 'failed response'])('translateToSourceEvents preserves the error provider namespace and colliding loose fields (%s)', async path => {
@@ -206,12 +222,11 @@ test.each(['flat error', 'nested error', 'failed response'])('translateToSourceE
       ? { type: 'error', error }
       : { type: 'response.failed', response: { ...makeResponse('failed'), error } };
   async function* stream() {
-    yield toProtocolFrame(event);
+    yield withSequence(event);
   }
-  const frames = await collect(translate(stream()));
-  expect(frames).toHaveLength(1);
-  if (frames[0].type !== 'event') throw new Error('expected error event frame');
-  const translated = (frames[0].event as unknown as { error: Record<string, unknown> }).error;
+  const emitted = await collect(translate(stream()));
+  expect(emitted).toHaveLength(1);
+  const translated = (emitted[0] as unknown as { error: Record<string, unknown> }).error;
   expect(translated).toEqual({
     message: error.message,
     ...(path === 'flat error' ? {} : { type: error.type }),
@@ -221,7 +236,7 @@ test.each(['flat error', 'nested error', 'failed response'])('translateToSourceE
       name_1: error.name, stack_1: error.stack, cause_1: error.cause, target_api_1: error.target_api,
     },
   });
-  const sse = writeChatFrame(frames[0], includeUsageChunk);
+  const sse = writeChatFrame(eventFrame(emitted[0]), includeUsageChunk);
   if (sse === null) throw new Error('expected error SSE frame');
   expect(JSON.parse(sse.data)).toEqual({ error: translated });
 });
@@ -249,20 +264,20 @@ test.each([
     { type: 'response.completed', response },
   ];
   const upstreamSSE = events.map((event, sequence_number) => `event: ${event.type}\ndata: ${JSON.stringify({ ...event, sequence_number })}\n\n`).join('');
-  const upstream = await collectOpenAIResponsesProtocolEventsToResult(parseOpenAIResponsesStream(new Response(upstreamSSE).body!));
+  const upstream = await reassembleOpenAIResponsesEvents(okEvents(decodeOpenAIResponsesStream(sseBytes(upstreamSSE))));
   let clientSSE = '';
-  for await (const frame of translate(parseOpenAIResponsesStream(new Response(upstreamSSE).body!))) {
-    const sse = writeChatFrame(frame, includeUsageChunk);
+  for await (const event of translate(okEvents(decodeOpenAIResponsesStream(sseBytes(upstreamSSE))))) {
+    const sse = writeChatFrame(eventFrame(event), includeUsageChunk);
     if (sse) clientSSE += `data: ${sse.data}\n\n`;
   }
-  const client = await collectOpenAIChatCompletionsProtocolEventsToResult(parseOpenAIChatCompletionsStream(new Response(clientSSE).body!));
+  const client = await reassembleOpenAIChatCompletionsEvents(okEvents(decodeOpenAIChatCompletionsStream(sseBytes(clientSSE))));
   expect(client.choices[0].finish_reason).toBe('tool_calls');
   const replay = await buildTargetPayloadFor(openaiChatCompletionsSourceProtocol, openaiResponsesTargetProtocol, { model: response.model, stream: true, messages: [client.choices[0].message, { role: 'tool', tool_call_id: custom.call_id, content: 'edited' }] }, { sidecarCodec: createTestSidecarCodec() });
   expect(replay.input.slice(0, -1)).toEqual(upstream.output);
   expect(replay.input.at(-1)).toEqual({ type: 'custom_tool_call_output', call_id: custom.call_id, output: 'edited' });
 });
 
-testOutputTranslation('openai-chat-completions', 'openai-responses', (frames, codec) => {
+testOutputTranslation('openai-chat-completions', 'openai-responses', (events, codec) => {
   const [source, target] = pairs.chatToResponses;
-  return buildSourceEventsFor(source, target, emptyPayload.chat, { sidecarCodec: codec }, structuredResponsesFixture(frames));
+  return buildSourceEventsFor(source, target, emptyPayload.chat, { sidecarCodec: codec }, structuredResponsesFixture(events));
 });

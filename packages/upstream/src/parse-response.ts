@@ -1,250 +1,501 @@
-import { toInternalDebugError, type InternalDebugError } from './error.ts';
-import type { ProtocolError, ProtocolResult, ProtocolStream, ProtocolStreamError } from './pipeline-facts.ts';
-import { getHeader, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
+import type {
+  ProtocolError,
+  UpstreamOperation,
+  UpstreamOutcome,
+  UpstreamPayload,
+  UpstreamResult,
+  UpstreamStreamItem,
+} from './upstream.ts';
+import { getHeader } from '@floway-dev/http';
+import type { HttpResponseFact, HttpStreamError, HttpTransportResult } from '@floway-dev/http';
 import type { HostScope, ManagedStream, ProducerScope, Result } from '@floway-dev/pipeline';
-import { isEventStreamMediaType, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import {
+  decodeAnthropicMessagesCountTokensResult,
+  decodeAnthropicMessagesStream,
+} from '@floway-dev/protocols/anthropic-messages';
+import {
+  finiteJsonNumberValue,
+  isEventStreamMediaType,
+  isJsonObject,
+  parseJSONWithRawNumbers,
+} from '@floway-dev/protocols/common';
+import type {
+  JsonObject,
+  ProtocolByteStream,
+  ProtocolEventStream,
+  ProtocolStreamError,
+} from '@floway-dev/protocols/common';
+import {
+  decodeGeminiGenerateContentCountTokensResult,
+  decodeGeminiGenerateContentStream,
+} from '@floway-dev/protocols/gemini-generate-content';
+import { decodeOpenAIAudioTranscriptionsStream } from '@floway-dev/protocols/openai-audio';
+import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
+import {
+  decodeOpenAICompletionsResult,
+  decodeOpenAICompletionsStream,
+} from '@floway-dev/protocols/openai-completions';
+import { decodeOpenAIImagesStream } from '@floway-dev/protocols/openai-images';
+import {
+  decodeOpenAIResponsesCompactionResult,
+  decodeOpenAIResponsesStream,
+} from '@floway-dev/protocols/openai-responses';
 
-export type FormatProtocolError<Body = unknown> = (status: number | null, message: string, diagnostic?: InternalDebugError) => Body;
+export const DEFAULT_MAX_UPSTREAM_BODY_BYTES = 64 * 1024 * 1024;
+const DEFAULT_MAX_UPSTREAM_ERROR_BODY_BYTES = 1024 * 1024;
 
-type HttpByteStream = ManagedStream<Uint8Array, HttpStreamError>;
-type ByteResults = AsyncIterable<Result<Uint8Array, HttpStreamError>>;
-type StreamItems<Event> = AsyncGenerator<Result<Event, ProtocolStreamError>, void, unknown>;
+const NON_SSE_SNIPPET_MAX_BYTES = 4096;
+const NON_SSE_SNIPPET_MAX_CHARS = 1024;
 
-export type ProtocolStreamDecoder<Event> = (source: ByteResults) => StreamItems<Event>;
+const textDecoder = new TextDecoder();
 
-type HttpHead = Omit<HttpResponseFact, 'body'>;
-type HttpWithoutBody = HttpHead & { body: null };
+type UpstreamBodyReadError =
+  | { readonly kind: 'transport'; readonly error: HttpStreamError }
+  | { readonly kind: 'too-large'; readonly maxBytes: number };
 
-export interface ParsedResponse<Outcome> {
-  http: HttpWithoutBody | null;
-  outcome: Outcome | ProtocolError;
+export type UpstreamStreamDecoder<Item> = (
+  body: ProtocolByteStream<HttpStreamError>,
+) => ProtocolEventStream<Item, HttpStreamError>;
+
+type UpstreamScalarDecoder<Value> = (
+  bytes: Uint8Array,
+  response: HttpResponseFact<null>,
+) => Result<Value, string>;
+
+export type ParseResponseConfig<Op extends UpstreamOperation> =
+  | {
+    readonly decodeStream: UpstreamStreamDecoder<UpstreamStreamItem<Op>>;
+    readonly decodeScalar?: UpstreamScalarDecoder<UpstreamResult<Op>>;
+    readonly maxBodyBytes?: number;
+    readonly maxErrorBytes?: number;
+  }
+  | {
+    readonly decodeStream?: never;
+    readonly decodeScalar: UpstreamScalarDecoder<UpstreamResult<Op>>;
+    readonly maxBodyBytes?: number;
+    readonly maxErrorBytes?: number;
+  };
+
+interface ParsedUpstreamError {
+  readonly http: HttpResponseFact<null>;
+  readonly error: ProtocolError;
 }
 
-const messageOf = (cause: unknown): string => cause instanceof Error ? cause.message : String(cause);
+interface ParsedUpstreamResponse<Op extends UpstreamOperation> {
+  readonly http: HttpResponseFact | null;
+  readonly outcome: UpstreamOutcome<Op>;
+}
 
-const ioError = <Body>(
-  error: HttpStreamError,
-  status: number | null,
-  format: FormatProtocolError<Body>,
-): ProtocolError<Body> => {
-  if (error.kind === 'abort') return { kind: 'error', source: 'local', error: format(499, 'Upstream request cancelled') };
-  const diagnostic = toInternalDebugError(error.cause);
-  return { kind: 'error', source: 'upstream', error: format(status, diagnostic.message, diagnostic) };
-};
-
-export const httpDialError = <Body>(
-  error: HttpStreamError,
-  format: FormatProtocolError<Body>,
-): ProtocolError<Body> => ioError(error, null, format);
-
-const parseJson = (text: string, rawNumbers: boolean): Result<unknown, SyntaxError> => {
-  try {
-    return { ok: true, value: rawNumbers ? parseJSONWithRawNumbers(text) : JSON.parse(text) };
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return { ok: false, error };
-  }
-};
-
-export const parseJsonBody = (bytes: Uint8Array): Result<unknown, SyntaxError> =>
-  parseJson(new TextDecoder().decode(bytes), false);
-
-export const parseJsonBodyWithRawNumbers = (bytes: Uint8Array): Result<unknown, SyntaxError> =>
-  parseJson(new TextDecoder().decode(bytes), true);
-
-const bodyLimitExceeded = (limit: number): RangeError => new RangeError(`Upstream response body exceeds ${limit} bytes`);
-
-export const readUpstreamBody = async (
-  body: HttpResponseFact['body'],
-  scope: HostScope,
-  maxBodyBytes: number,
-): Promise<Result<Uint8Array, HttpStreamError>> => {
-  if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 0) {
-    throw new RangeError(`Invalid upstream response body limit: ${maxBodyBytes}`);
-  }
-  if (body === null) return { ok: true, value: new Uint8Array() };
-  if (body instanceof Uint8Array) {
-    if (body.byteLength > maxBodyBytes) throw bodyLimitExceeded(maxBodyBytes);
-    return { ok: true, value: body };
-  }
-
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  const cursor = scope.read(body);
-  for await (const chunk of cursor) {
-    if (!chunk.ok) return chunk;
-    const bytes = chunk.value.byteLength;
-    if (bytes > maxBodyBytes - length) {
-      cursor.discard();
-      throw bodyLimitExceeded(maxBodyBytes);
-    }
-    if (bytes === 0) continue;
-    chunks.push(chunk.value);
-    length += bytes;
-  }
-  if (chunks.length === 1) return { ok: true, value: chunks[0]! };
-  const bytes = new Uint8Array(length);
+const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0]!;
+  const merged = new Uint8Array(totalBytes);
   let offset = 0;
   for (const chunk of chunks) {
-    bytes.set(chunk, offset);
+    merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return { ok: true, value: bytes };
+  return merged;
 };
 
-const isSuccessful = ({ status }: HttpHead): boolean => status >= 200 && status < 300;
-
-const badGatewayHead = (http: HttpWithoutBody): HttpWithoutBody => ({
-  ...http,
-  status: 502,
-  statusText: 'Bad Gateway',
+const stripHttpResponseBody = (response: HttpResponseFact): HttpResponseFact<null> => ({
+  status: response.status,
+  headers: response.headers,
+  body: null,
+  startedAt: response.startedAt,
 });
 
-const parseErrorResponse = async (
-  response: HttpResponseFact,
-  http: HttpWithoutBody,
-  scope: HostScope,
-  format: FormatProtocolError,
-  maxBodyBytes: number,
-): Promise<ParsedResponse<never>> => {
-  const body = await readUpstreamBody(response.body, scope, maxBodyBytes);
-  if (!body.ok) {
-    if (body.error.kind === 'abort') return { http: null, outcome: httpDialError(body.error, format) };
-    return { http, outcome: ioError(body.error, http.status, format) };
+const transportFailureError = (error: HttpStreamError): ProtocolError => ({
+  body: error.message,
+  source: 'upstream',
+  status: 502,
+});
+
+const readUpstreamBody = async (
+  body: ManagedStream<Uint8Array, HttpStreamError> | null,
+  scope: Pick<HostScope, 'read'>,
+  maxBytes: number = DEFAULT_MAX_UPSTREAM_BODY_BYTES,
+): Promise<Result<Uint8Array, UpstreamBodyReadError>> => {
+  if (body === null) return { ok: true, value: new Uint8Array(0) };
+
+  const cursor = scope.read(body);
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  let exceeded = false;
+
+  try {
+    for await (const frame of cursor) {
+      if (!frame.ok) {
+        return { ok: false, error: { kind: 'transport', error: frame.error } };
+      }
+      totalBytes += frame.value.byteLength;
+      if (totalBytes > maxBytes) {
+        exceeded = true;
+        break;
+      }
+      if (frame.value.byteLength > 0) {
+        chunks.push(frame.value);
+      }
+    }
+  } finally {
+    if (exceeded) {
+      cursor.discard();
+    }
   }
-  const text = new TextDecoder().decode(body.value);
-  const parsed = parseJson(text, false);
-  return {
-    http,
-    outcome: { kind: 'error', source: 'upstream', error: parsed.ok ? parsed.value : format(http.status, text) },
-  };
+
+  if (exceeded) {
+    return { ok: false, error: { kind: 'too-large', maxBytes } };
+  }
+
+  return { ok: true, value: concatChunks(chunks, totalBytes) };
 };
 
-const BODY_SNIPPET_CHARS = 1024;
-// Account for a leading 3-byte UTF-8 BOM alongside worst-case 4-byte codepoints
-// so a single bounded slice always crosses BODY_SNIPPET_CHARS without decoding
-// an entire multi-megabyte chunk.
-const MAX_SNIPPET_BYTES = (BODY_SNIPPET_CHARS + 1) * 4 + 3;
-
-const truncateSnippet = (text: string): string => {
-  const lastCode = text.charCodeAt(BODY_SNIPPET_CHARS - 1);
-  const cut = lastCode >= 0xd800 && lastCode <= 0xdbff ? BODY_SNIPPET_CHARS - 1 : BODY_SNIPPET_CHARS;
-  return `${text.slice(0, cut)}...[truncated]`;
+const formatSnippet = (chunks: readonly Uint8Array[], totalBytes: number, truncatedByBytes: boolean): string => {
+  const text = textDecoder.decode(concatChunks(chunks, totalBytes));
+  if (text.length === 0) return '<empty>';
+  if (text.length > NON_SSE_SNIPPET_MAX_CHARS) {
+    return `${text.slice(0, NON_SSE_SNIPPET_MAX_CHARS)}...[truncated]`;
+  }
+  return truncatedByBytes ? `${text}...[truncated]` : text;
 };
 
 const readBodySnippet = async (
-  body: HttpResponseFact['body'],
-  scope: HostScope,
-): Promise<Result<string, HttpStreamError>> => {
-  const decoder = new TextDecoder();
-  let text = '';
-  if (body instanceof Uint8Array) {
-    text = body.byteLength > MAX_SNIPPET_BYTES
-      ? decoder.decode(body.subarray(0, MAX_SNIPPET_BYTES), { stream: true })
-      : decoder.decode(body);
-  } else if (body !== null) {
-    const cursor = scope.read(body);
-    let truncated = false;
-    for await (const item of cursor) {
-      if (!item.ok) return item;
-      const slice = item.value.byteLength > MAX_SNIPPET_BYTES ? item.value.subarray(0, MAX_SNIPPET_BYTES) : item.value;
-      text += decoder.decode(slice, { stream: true });
-      if (text.length > BODY_SNIPPET_CHARS) {
+  body: ManagedStream<Uint8Array, HttpStreamError> | null,
+  scope: Pick<HostScope, 'read'>,
+  maxBytes: number = NON_SSE_SNIPPET_MAX_BYTES,
+): Promise<string> => {
+  if (body === null) return '<empty>';
+
+  const cursor = scope.read(body);
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  let truncated = false;
+  let stoppedEarly = false;
+
+  try {
+    for await (const frame of cursor) {
+      if (!frame.ok) {
+        return totalBytes === 0 ? '<unreadable>' : formatSnippet(chunks, totalBytes, true);
+      }
+      if (frame.value.byteLength === 0) continue;
+      const remaining = maxBytes - totalBytes;
+      if (frame.value.byteLength >= remaining) {
+        if (remaining > 0) {
+          chunks.push(frame.value.byteLength === remaining ? frame.value : frame.value.subarray(0, remaining));
+          totalBytes += remaining;
+        }
         truncated = true;
-        cursor.discard();
+        stoppedEarly = true;
         break;
       }
+      chunks.push(frame.value);
+      totalBytes += frame.value.byteLength;
     }
-    if (!truncated) text += decoder.decode();
-  }
-  if (text.length === 0) return { ok: true, value: '<empty>' };
-  if (text.length > BODY_SNIPPET_CHARS) text = truncateSnippet(text);
-  return { ok: true, value: text };
-};
-
-const parseStream = async function* <Event>(
-  source: HttpByteStream,
-  scope: HostScope,
-  decode: ProtocolStreamDecoder<Event>,
-): StreamItems<Event> {
-  const cursor = scope.read(source);
-  const readState: { current: 'reading' | 'err-delivered' | 'done' } = { current: 'reading' };
-  const bytes: ByteResults = {
-    [Symbol.asyncIterator]: () => ({
-      async next() {
-        const item = await cursor.next();
-        if (item.done) readState.current = 'done';
-        else if (!item.value.ok) readState.current = 'err-delivered';
-        return item;
-      },
-    }),
-  };
-
-  for await (const item of decode(bytes)) {
-    yield item;
-    if (!item.ok) {
-      if (readState.current === 'reading') cursor.discard();
-      return;
+  } finally {
+    if (stoppedEarly) {
+      cursor.discard();
     }
   }
-  if (readState.current === 'err-delivered') {
-    throw new Error('The protocol decoder returned normally after receiving an HTTP body error');
-  }
-  if (readState.current === 'reading') {
-    throw new Error('The protocol decoder returned before reading the HTTP body to native done');
-  }
+
+  if (totalBytes === 0) return '<empty>';
+  return formatSnippet(chunks, totalBytes, truncated);
 };
 
-export const parseUpstreamResult = async <Output>(
-  response: HttpResponseFact,
-  scope: HostScope,
-  decode: (body: Uint8Array, head: HttpWithoutBody) => Result<Output, unknown>,
-  format: FormatProtocolError,
-  limits: { maxResultBodyBytes: number; maxErrorBodyBytes: number },
-): Promise<ParsedResponse<ProtocolResult<Output>>> => {
-  const http: HttpWithoutBody = { ...response, body: null };
-  if (!isSuccessful(http)) {
-    return await parseErrorResponse(response, http, scope, format, limits.maxErrorBodyBytes);
-  }
-  const body = await readUpstreamBody(response.body, scope, limits.maxResultBodyBytes);
-  if (!body.ok) {
-    if (body.error.kind === 'abort') return { http: null, outcome: httpDialError(body.error, format) };
-    return { http: badGatewayHead(http), outcome: ioError(body.error, 502, format) };
-  }
-  const parsed = decode(body.value, http);
-  if (!parsed.ok) {
+const parseUpstreamErrorResponse = async (
+  response: HttpResponseFact<ManagedStream<Uint8Array, HttpStreamError> | null>,
+  scope: Pick<HostScope, 'read'>,
+  maxBytes: number = DEFAULT_MAX_UPSTREAM_ERROR_BODY_BYTES,
+): Promise<ParsedUpstreamError> => {
+  const http = stripHttpResponseBody(response);
+  const read = await readUpstreamBody(response.body, scope, maxBytes);
+  if (!read.ok) {
+    const body = read.error.kind === 'transport'
+      ? read.error.error.message
+      : `Upstream error response body exceeded ${read.error.maxBytes} bytes`;
     return {
-      http: badGatewayHead(http),
-      outcome: { kind: 'error', source: 'upstream', error: format(502, messageOf(parsed.error)) },
+      http,
+      error: {
+        body,
+        source: 'upstream',
+        status: response.status,
+        headers: response.headers,
+      },
     };
   }
-  return { http, outcome: { kind: 'result', result: parsed.value } };
+
+  const text = textDecoder.decode(read.value);
+  let body: JsonObject | readonly unknown[] | string = text;
+  if (text.length > 0) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (isJsonObject(parsed) || Array.isArray(parsed)) {
+        body = parsed;
+      }
+    } catch {
+      // Non-JSON upstream error bodies travel as raw text for protocol envelope synthesis.
+    }
+  }
+
+  return {
+    http,
+    error: {
+      body,
+      source: 'upstream',
+      status: response.status,
+      headers: response.headers,
+    },
+  };
 };
 
-export const parseUpstreamStream = async <Event>(
-  response: HttpResponseFact,
-  scope: ProducerScope,
-  decode: ProtocolStreamDecoder<Event>,
-  format: FormatProtocolError,
-  maxErrorBodyBytes: number,
-): Promise<ParsedResponse<ProtocolStream<Event>>> => {
-  const http: HttpWithoutBody = { ...response, body: null };
-  if (!isSuccessful(http)) {
-    return await parseErrorResponse(response, http, scope, format, maxErrorBodyBytes);
+const wrapDecodedStream = <Item>(
+  body: ManagedStream<Uint8Array, HttpStreamError>,
+  decode: UpstreamStreamDecoder<Item>,
+  scope: Pick<ProducerScope<object>, 'wrapStream'>,
+): ManagedStream<Item, ProtocolStreamError<HttpStreamError>> =>
+  scope.wrapStream<Uint8Array, HttpStreamError, Item, ProtocolStreamError<HttpStreamError>>(
+    body,
+    async function* (inner, producer) {
+      const cursor = producer.read(inner);
+      try {
+        for await (const item of decode(cursor)) {
+          yield item;
+          if (!item.ok) return;
+        }
+      } finally {
+        cursor.discard();
+      }
+    },
+  );
+
+export const parseStreamResponse = async <Op extends UpstreamOperation>(
+  httpResult: HttpTransportResult,
+  decode: UpstreamStreamDecoder<UpstreamStreamItem<Op>>,
+  scope: Pick<ProducerScope<object>, 'read' | 'wrapStream'>,
+  options?: { readonly maxErrorBytes?: number },
+): Promise<ParsedUpstreamResponse<Op>> => {
+  if (!httpResult.ok) {
+    return {
+      http: null,
+      outcome: { kind: 'error', error: transportFailureError(httpResult.error) },
+    };
   }
-  const { body } = response;
-  const contentType = getHeader(http.headers, 'content-type');
-  if (body === null || typeof contentType !== 'string' || !isEventStreamMediaType(contentType)) {
-    const snippet = await readBodySnippet(body, scope);
-    if (!snippet.ok) {
-      if (snippet.error.kind === 'abort') return { http: null, outcome: httpDialError(snippet.error, format) };
-      return { http: badGatewayHead(http), outcome: ioError(snippet.error, 502, format) };
+
+  const response = httpResult.value;
+  if (response.status < 200 || response.status >= 300) {
+    const parsed = await parseUpstreamErrorResponse(response, scope, options?.maxErrorBytes);
+    return {
+      http: parsed.http,
+      outcome: { kind: 'error', error: parsed.error },
+    };
+  }
+
+  const contentType = getHeader(response.headers, 'content-type') ?? '';
+  if (!isEventStreamMediaType(contentType)) {
+    const snippet = await readBodySnippet(response.body, scope);
+    return {
+      http: stripHttpResponseBody(response),
+      outcome: {
+        kind: 'error',
+        error: {
+          body: `Upstream returned ${response.status} with content-type "${contentType || 'unknown'}" but stream is required (expected text/event-stream). Body: ${snippet}`,
+          source: 'upstream',
+          status: 502,
+        },
+      },
+    };
+  }
+
+  if (response.body === null) {
+    return {
+      http: stripHttpResponseBody(response),
+      outcome: {
+        kind: 'error',
+        error: {
+          body: 'Upstream returned a streaming response with no body.',
+          source: 'upstream',
+          status: 502,
+        },
+      },
+    };
+  }
+
+  return {
+    http: stripHttpResponseBody(response),
+    outcome: { kind: 'stream', stream: wrapDecodedStream(response.body, decode, scope) },
+  };
+};
+
+export const parseResponse = async <Op extends UpstreamOperation>(
+  httpResult: HttpTransportResult,
+  scope: Pick<ProducerScope<object>, 'read' | 'wrapStream'>,
+  config: ParseResponseConfig<Op>,
+): Promise<ParsedUpstreamResponse<Op>> => {
+  if (config.decodeStream !== undefined && config.decodeScalar === undefined) {
+    return await parseStreamResponse<Op>(
+      httpResult,
+      config.decodeStream,
+      scope,
+      config.maxErrorBytes === undefined ? undefined : { maxErrorBytes: config.maxErrorBytes },
+    );
+  }
+
+  if (!httpResult.ok) {
+    return {
+      http: null,
+      outcome: { kind: 'error', error: transportFailureError(httpResult.error) },
+    };
+  }
+
+  const response = httpResult.value;
+  if (response.status < 200 || response.status >= 300) {
+    const parsed = await parseUpstreamErrorResponse(response, scope, config.maxErrorBytes);
+    return {
+      http: parsed.http,
+      outcome: { kind: 'error', error: parsed.error },
+    };
+  }
+
+  const contentType = getHeader(response.headers, 'content-type') ?? '';
+  if (config.decodeStream !== undefined && isEventStreamMediaType(contentType)) {
+    if (response.body === null) {
+      return {
+        http: stripHttpResponseBody(response),
+        outcome: {
+          kind: 'error',
+          error: {
+            body: 'Upstream returned a streaming response with no body.',
+            source: 'upstream',
+            status: 502,
+          },
+        },
+      };
     }
-    const mediaType = typeof contentType === 'string' ? contentType : 'unknown';
-    const message = `Upstream returned ${http.status} with content-type "${mediaType}" but a stream is required. Body: ${snippet.value}`;
-    return { http: badGatewayHead(http), outcome: { kind: 'error', source: 'upstream', error: format(502, message) } };
+    return {
+      http: stripHttpResponseBody(response),
+      outcome: { kind: 'stream', stream: wrapDecodedStream(response.body, config.decodeStream, scope) },
+    };
   }
-  if (body instanceof Uint8Array) throw new Error('A streaming upstream response requires an unopened HTTP body stream');
-  const stream = scope.wrapStream(body, (inner, producer) => parseStream(inner, producer, decode));
-  return { http, outcome: { kind: 'stream', stream } };
+
+  const http = stripHttpResponseBody(response);
+  const read = await readUpstreamBody(response.body, scope, config.maxBodyBytes);
+  if (!read.ok) {
+    const body = read.error.kind === 'transport'
+      ? read.error.error.message
+      : `Upstream response body exceeded ${read.error.maxBytes} bytes`;
+    return {
+      http,
+      outcome: {
+        kind: 'error',
+        error: {
+          body,
+          source: 'upstream',
+          status: 502,
+        },
+      },
+    };
+  }
+
+  const decoded = config.decodeScalar!(read.value, http);
+  if (!decoded.ok) {
+    return {
+      http,
+      outcome: {
+        kind: 'error',
+        error: {
+          body: decoded.error,
+          source: 'upstream',
+          status: 502,
+        },
+      },
+    };
+  }
+
+  return {
+    http,
+    outcome: { kind: 'result', value: decoded.value },
+  };
+};
+
+const formatErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+export const decodeJsonBody = <Value>(
+  label: string,
+  validate: (parsed: unknown) => Result<Value, unknown>,
+): UpstreamScalarDecoder<Value> => bytes => {
+  const text = textDecoder.decode(bytes);
+  let parsed: unknown;
+  try {
+    parsed = parseJSONWithRawNumbers(text);
+  } catch (error) {
+    return { ok: false, error: `Invalid ${label} JSON response: ${formatErrorMessage(error)}` };
+  }
+  const validated = validate(parsed);
+  if (!validated.ok) {
+    return { ok: false, error: formatErrorMessage(validated.error) };
+  }
+  return validated;
+};
+
+const decodeJsonObjectBody = (label: string): UpstreamScalarDecoder<JsonObject> =>
+  decodeJsonBody(label, parsed => (
+    isJsonObject(parsed)
+      ? { ok: true, value: parsed }
+      : { ok: false, error: `${label} response body must be a JSON object` }
+  ));
+
+const decodeRawBytesBody: UpstreamScalarDecoder<Uint8Array> = bytes => ({ ok: true, value: bytes });
+
+const DEFAULT_PARSE_RESPONSE_CONFIGS: { readonly [Op in UpstreamOperation]: ParseResponseConfig<Op> } = {
+  openaiChatCompletions: { decodeStream: decodeOpenAIChatCompletionsStream },
+  openaiResponses: { decodeStream: decodeOpenAIResponsesStream },
+  openaiResponsesCompact: {
+    decodeScalar: decodeJsonBody('OpenAI Responses compaction', decodeOpenAIResponsesCompactionResult),
+  },
+  anthropicMessages: { decodeStream: decodeAnthropicMessagesStream },
+  anthropicMessagesCountTokens: {
+    decodeScalar: decodeJsonBody('Anthropic Messages count_tokens', decodeAnthropicMessagesCountTokensResult),
+  },
+  geminiGenerateContent: { decodeStream: decodeGeminiGenerateContentStream },
+  geminiGenerateContentCountTokens: {
+    decodeScalar: decodeJsonBody('Gemini countTokens', decodeGeminiGenerateContentCountTokensResult),
+  },
+  openaiCompletions: {
+    decodeStream: decodeOpenAICompletionsStream,
+    decodeScalar: decodeJsonBody('OpenAI Completions', decodeOpenAICompletionsResult),
+  },
+  openaiEmbeddings: { decodeScalar: decodeJsonObjectBody('OpenAI Embeddings') },
+  openaiImagesGenerations: {
+    decodeStream: decodeOpenAIImagesStream,
+    decodeScalar: decodeJsonObjectBody('OpenAI Images Generations'),
+  },
+  openaiImagesEdits: {
+    decodeStream: decodeOpenAIImagesStream,
+    decodeScalar: decodeJsonObjectBody('OpenAI Images Edits'),
+  },
+  openaiAudioTranscriptions: {
+    decodeStream: decodeOpenAIAudioTranscriptionsStream,
+    decodeScalar: decodeRawBytesBody,
+  },
+  rerank: { decodeScalar: decodeRawBytesBody },
+  decision: { decodeScalar: decodeRawBytesBody },
+  alphaSearch: { decodeScalar: decodeJsonObjectBody('Alpha Search') },
+};
+
+const expectedChoicesFromChatPayload = (payload: UpstreamPayload<'openaiChatCompletions'> | undefined): number => {
+  const n = finiteJsonNumberValue(payload?.n);
+  return n !== undefined && Number.isInteger(n) && n > 0 ? n : 1;
+};
+
+export const defaultParseResponseConfig = <Op extends UpstreamOperation>(
+  op: Op,
+  payload?: UpstreamPayload<Op>,
+): ParseResponseConfig<Op> => {
+  if (op === 'openaiChatCompletions' && payload !== undefined) {
+    const expectedChoices = expectedChoicesFromChatPayload(payload as UpstreamPayload<'openaiChatCompletions'>);
+    return {
+      decodeStream: body => decodeOpenAIChatCompletionsStream(body, { expectedChoices }),
+    } as ParseResponseConfig<Op>;
+  }
+  return DEFAULT_PARSE_RESPONSE_CONFIGS[op];
 };

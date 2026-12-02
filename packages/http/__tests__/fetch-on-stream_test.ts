@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { makeFakeDuplex } from './test-utils.ts';
 import { fetchOnStream } from '../src/fetch-on-stream.ts';
@@ -182,44 +182,12 @@ describe('fetchOnStream — request-line smuggling defense (RFC 9110 §9.1 / RFC
 });
 
 describe('fetchOnStream — request body serialization', () => {
-  it('writes a declared-length stream without changing its HTTP framing', async () => {
+  it('writes a multi-chunk Uint8Array body with exact Content-Length', async () => {
     const fake = makeFakeDuplex();
-    const chunks = ['streamed ', 'body'];
-    let pulls = 0;
-    const body = {
-      contentLength: 13,
-      open: () => new ReadableStream<Uint8Array>({
-        pull(controller) {
-          const chunk = chunks[pulls++];
-          if (chunk === undefined) controller.close();
-          else controller.enqueue(new TextEncoder().encode(chunk));
-        },
-      }),
-    };
-    const promise = fetchOnStream(
-      { readable: fake.readable, writable: fake.writable },
-      { method: 'POST', path: '/', headers: [['Host', 'h']], body },
-    );
-    fake.respond('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
-    fake.endResponse();
-
-    await promise;
-
-    const text = decodeAscii(fake.written());
-    expect(text).toContain('Content-Length: 13\r\n');
-    expect(text.endsWith('\r\n\r\nstreamed body')).toBe(true);
-    expect(pulls).toBe(3);
-  });
-
-  it('does not pull the next body chunk while the writer is backpressured', async () => {
-    const fake = makeFakeDuplex();
-    const blocked = Promise.withResolvers<void>();
-    let pulls = 0;
-    let writes = 0;
+    const writes: number[] = [];
     const writable = new WritableStream<Uint8Array>({
       async write(chunk) {
-        writes += 1;
-        if (writes === 2) await blocked.promise;
+        writes.push(chunk.byteLength);
         const writer = fake.writable.getWriter();
         try {
           await writer.write(chunk);
@@ -228,53 +196,42 @@ describe('fetchOnStream — request body serialization', () => {
         }
       },
     });
-    const body = {
-      contentLength: 2,
-      open: () => new ReadableStream<Uint8Array>({
-        pull(controller) {
-          pulls += 1;
-          if (pulls <= 2) controller.enqueue(new Uint8Array([0x60 + pulls]));
-          else controller.close();
-        },
-      }, { highWaterMark: 0 }),
-    };
+    const body = new Uint8Array(40000);
+    body.fill(0x61);
     const promise = fetchOnStream(
       { readable: fake.readable, writable },
       { method: 'POST', path: '/', headers: [['Host', 'h']], body },
     );
-
-    await vi.waitFor(() => expect(writes).toBe(2));
-    expect(pulls).toBe(1);
-    blocked.resolve();
     fake.respond('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
     fake.endResponse();
 
     await promise;
-    expect(pulls).toBe(3);
+
+    const text = decodeAscii(fake.written());
+    expect(text).toContain('Content-Length: 40000\r\n');
+    expect(text.endsWith(`\r\n\r\n${'a'.repeat(40000)}`)).toBe(true);
+    // 1 head write + 3 body writes (16384 + 16384 + 7232).
+    expect(writes.slice(1)).toEqual([16384, 16384, 7232]);
   });
 
-  it.each([
-    { contentLength: 2, payload: 'one', title: 'exceeds' },
-    { contentLength: 4, payload: 'one', title: 'ends before' },
-  ])('rejects a stream that $title its declared length', async ({ contentLength, payload }) => {
+  it('emits Content-Length: 0 for an empty Uint8Array body', async () => {
     const fake = makeFakeDuplex();
-    const body = {
-      contentLength,
-      open: () => new Blob([payload]).stream(),
-    };
-
-    await expect(fetchOnStream(
+    const promise = fetchOnStream(
       { readable: fake.readable, writable: fake.writable },
-      { method: 'POST', path: '/', headers: [['Host', 'h']], body },
-    )).rejects.toThrow(RangeError);
+      { method: 'POST', path: '/', headers: [['Host', 'h']], body: new Uint8Array(0) },
+    );
+    fake.respond('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
+    fake.endResponse();
+
+    await promise;
+
+    const text = decodeAscii(fake.written());
+    expect(text).toContain('Content-Length: 0\r\n');
   });
 
-  it('cancels the source with the original writer failure', async () => {
+  it('releases the writer lock when writing the body rejects', async () => {
     const fake = makeFakeDuplex();
     const failure = new Error('socket write failed');
-    const cancel = vi.fn(() => {
-      throw new Error('source cancellation failed');
-    });
     let writes = 0;
     const writable = new WritableStream<Uint8Array>({
       write() {
@@ -283,26 +240,20 @@ describe('fetchOnStream — request body serialization', () => {
       },
     });
 
-    const promise = fetchOnStream(
+    await expect(fetchOnStream(
       { readable: fake.readable, writable },
       {
         method: 'POST',
         path: '/',
         headers: [['Host', 'h']],
-        body: {
-          contentLength: 1,
-          open: () => new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(new Uint8Array([1]));
-            },
-            cancel,
-          }),
-        },
+        body: new Uint8Array([1, 2, 3]),
       },
-    );
+    )).rejects.toBe(failure);
 
-    await expect(promise).rejects.toBe(failure);
-    expect(cancel).toHaveBeenCalledWith(failure);
+    expect(() => {
+      const w = writable.getWriter();
+      w.releaseLock();
+    }).not.toThrow();
   });
 });
 
@@ -325,105 +276,5 @@ describe('fetchOnStream — writer-lock release on rejected calls', () => {
       const w = fake.writable.getWriter();
       w.releaseLock();
     }).not.toThrow();
-  });
-});
-
-describe('fetchOnStream — replayable upload cancellation', () => {
-  it.each(['abort', 'upload'] as const)('preserves the winning %s rejection and releases the locks', async winner => {
-    const fake = makeFakeDuplex();
-    const caller = new AbortController();
-    const entered = Promise.withResolvers<void>();
-    const cancel = vi.fn();
-    let uploadController: ReadableStreamDefaultController<Uint8Array>;
-    const upload = new ReadableStream<Uint8Array>({
-      start(controller) { uploadController = controller; },
-      pull() { entered.resolve(); },
-      cancel,
-    }, { highWaterMark: 0 });
-    const result = fetchOnStream(fake, {
-      method: 'POST', path: '/', headers: [], body: { contentLength: 10, open: () => upload },
-    }, undefined, undefined, caller.signal);
-    await entered.promise;
-    expect(upload.locked).toBe(true);
-    expect(fake.writable.locked).toBe(true);
-    const programmerError = new Error('upload source failed');
-    const abort = new Error('client aborted');
-    if (winner === 'upload') uploadController!.error(programmerError);
-    caller.abort(abort);
-    await expect(result).rejects.toBe(winner === 'upload' ? programmerError : abort);
-    expect(upload.locked).toBe(false);
-    expect(fake.writable.locked).toBe(false);
-    if (winner === 'abort') expect(cancel).toHaveBeenCalledExactlyOnceWith(abort);
-  });
-
-  it('cancels the response body and unlocks readable when response construction throws', async () => {
-    const fake = makeFakeDuplex();
-    fake.respond('HTTP/1.1 700 Out Of Range\r\nContent-Length: 4\r\n\r\nbody');
-    await expect(fetchOnStream(fake, { method: 'GET', path: '/', headers: [['Host', 'h']] })).rejects.toMatchObject({
-      name: 'HttpProtocolError',
-      code: 'BAD_STATUS_LINE',
-    });
-    expect(fake.readable.locked).toBe(false);
-  });
-
-  it('rejects before taking the writer lock when signal is already aborted', async () => {
-    const fake = makeFakeDuplex();
-    const ac = new AbortController();
-    const reason = new Error('pre-aborted');
-    ac.abort(reason);
-    await expect(
-      fetchOnStream(fake, { method: 'GET', path: '/', headers: [['Host', 'h']] }, undefined, undefined, ac.signal),
-    ).rejects.toBe(reason);
-    expect(fake.written()).toHaveLength(0);
-    expect(fake.writable.locked).toBe(false);
-    expect(fake.readable.locked).toBe(false);
-  });
-
-  it('aborts between 16 KiB chunks when writing a Uint8Array body', async () => {
-    const fake = makeFakeDuplex();
-    const ac = new AbortController();
-    const reason = new Error('aborted mid-body');
-    let writes = 0;
-    const writable = new WritableStream<Uint8Array>({
-      write() {
-        writes += 1;
-        // Write 1 is request head; write 2 is the first 16 KiB chunk of the 32 KiB body.
-        if (writes === 2) ac.abort(reason);
-      },
-    });
-    await expect(
-      fetchOnStream(
-        { readable: fake.readable, writable },
-        { method: 'POST', path: '/', headers: [['Host', 'h']], body: new Uint8Array(32 * 1024) },
-        undefined,
-        undefined,
-        ac.signal,
-      ),
-    ).rejects.toBe(reason);
-    expect(writes).toBe(2);
-    expect(writable.locked).toBe(false);
-    expect(fake.readable.locked).toBe(false);
-  });
-
-  it('aborts before parsing the response when signal aborts during the request write', async () => {
-    const ac = new AbortController();
-    const reason = new Error('aborted before response');
-    const pull = vi.fn();
-    const readable = new ReadableStream<Uint8Array>({ pull }, { highWaterMark: 0 });
-    const writable = new WritableStream<Uint8Array>({
-      write() { ac.abort(reason); },
-    });
-    await expect(
-      fetchOnStream(
-        { readable, writable },
-        { method: 'GET', path: '/', headers: [['Host', 'h']] },
-        undefined,
-        undefined,
-        ac.signal,
-      ),
-    ).rejects.toBe(reason);
-    expect(pull).not.toHaveBeenCalled();
-    expect(writable.locked).toBe(false);
-    expect(readable.locked).toBe(false);
   });
 });

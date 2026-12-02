@@ -1,5 +1,5 @@
 import { normalizeGitHubHost } from './github-host.ts';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
 
 export interface CopilotUpstreamUser {
   login: string;
@@ -14,9 +14,12 @@ export interface CopilotUpstreamConfig {
   user: CopilotUpstreamUser;
 }
 
-export type CopilotAuth = Readonly<{ id: string } & Pick<CopilotUpstreamConfig, 'githubHost' | 'githubToken'>>;
-
 export type CopilotUpstreamRecord = UpstreamRecord & {
+  kind: 'copilot';
+  config: CopilotUpstreamConfig;
+};
+
+export type CopilotUpstreamSnapshot = UpstreamSnapshot & {
   kind: 'copilot';
   config: CopilotUpstreamConfig;
 };
@@ -79,30 +82,29 @@ export const parseCopilotUpstreamConfig = (value: unknown, err: FieldErrorBuilde
   };
 };
 
-type CopilotConfigSource = Pick<UpstreamRecord, 'id' | 'kind' | 'config'>;
-
-const storedCopilotConfig = (record: CopilotConfigSource): Record<string, unknown> => {
-  if (record.kind !== 'copilot') throw new Error(`Expected copilot upstream record, got ${record.kind}`);
-  if (!isRecord(record.config)) throw malformedConfig('config', 'an object');
-  return record.config;
+const parseStoredConfig = (config: unknown): CopilotUpstreamConfig => {
+  if (!isRecord(config)) throw malformedConfig('config', 'an object');
+  return {
+    githubHost: githubHostField(config.githubHost, malformedConfig),
+    githubToken: stringField(config.githubToken, 'githubToken', malformedConfig),
+    user: copilotUserField(config.user, malformedConfig),
+  };
 };
 
-const storedCopilotAuth = (config: Record<string, unknown>): Omit<CopilotAuth, 'id'> => ({
-  githubHost: githubHostField(config.githubHost, malformedConfig),
-  githubToken: stringField(config.githubToken, 'githubToken', malformedConfig),
-});
-
-export const readCopilotAuth = (record: CopilotConfigSource): CopilotAuth =>
-  ({ id: record.id, ...storedCopilotAuth(storedCopilotConfig(record)) });
-
 export const assertCopilotUpstreamRecord = (record: UpstreamRecord): CopilotUpstreamRecord => {
-  const config = storedCopilotConfig(record);
+  if (record.kind !== 'copilot') throw new Error(`Expected copilot upstream record, got ${record.kind}`);
   return {
     ...record,
     kind: 'copilot',
-    config: {
-      ...storedCopilotAuth(config),
-      user: copilotUserField(config.user, malformedConfig),
-    },
+    config: parseStoredConfig(record.config),
+  };
+};
+
+export const assertCopilotUpstreamSnapshot = (snapshot: UpstreamSnapshot): CopilotUpstreamSnapshot => {
+  if (snapshot.kind !== 'copilot') throw new Error(`Expected copilot upstream snapshot, got ${snapshot.kind}`);
+  return {
+    ...snapshot,
+    kind: 'copilot',
+    config: parseStoredConfig(snapshot.config),
   };
 };

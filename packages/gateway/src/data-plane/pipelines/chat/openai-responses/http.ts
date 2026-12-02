@@ -1,56 +1,80 @@
-import { openaiResponsesAffinityOutput } from './stages/affinity-output.ts';
-import { createBuildOpenAIResponsesAttemptTargetsStage } from './stages/build-attempt-targets.ts';
-import { openAIResponsesHttpClientOutput } from './stages/client-output.ts';
+import { createCompleteResponseResourceStage } from './stages/complete-response-resource.ts';
 import {
-  createEncodeOpenAIResponsesStage,
-  encodeOpenAIResponses,
-  type EncodeOpenAIResponsesOptions,
-} from './stages/encode.ts';
-import { parseOpenAIResponses } from './stages/parse.ts';
-import { serializeOpenAIResponsesItems } from './stages/serialize-stream-items.ts';
-import { prepareOpenAIResponsesStatefulInput } from './stages/stateful-input.ts';
+  createEncodeOpenAIResponsesHttpStage,
+  type CreateEncodeOpenAIResponsesHttpStageOptions,
+} from './stages/encode-http.ts';
+import { enterOpenAIResponsesBodyStage } from './stages/enter-body.ts';
+import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
+import { openAIResponsesStatefulSessionStage } from './stages/stateful-session.ts';
+import type {
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+} from '../../../http/serve-pipeline-http.ts';
+import type {
+  GatewayAuth,
+  SelectedCandidate,
+  UsageEntry,
+} from '../../common/facts.ts';
+import type { GatewayServices } from '../../common/services.ts';
+import { createFailoverStage } from '../../common/stages/failover.ts';
+import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import {
-  chatFactsFor,
-  chatHttpEntrySlots,
-  chatHttpExitSlots,
+  chatOperationFacts,
   type ChatBodyPipeline,
-  type ChatHttpPipeline,
+  type OpenAIResponsesHttpDelivery,
 } from '../common/facts.ts';
-import { createChatFailoverStage } from '../common/stages/chat-failover.ts';
-import { discoverChatCandidates } from '../common/stages/discover-chat-candidates.ts';
-import { createEnterChatBodyStage } from '../common/stages/enter-body.ts';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+import {
+  noViableCandidateFailure,
+  openaiResponsesServeFailureError,
+} from '../common/lib/protocol-errors.ts';
+import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
+import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
 
-const { compose } = chatFactsFor<'openaiResponses'>();
-
-const failoverOpenAIResponses = createChatFailoverStage('openaiResponses');
-const enterOpenAIResponsesBody = createEnterChatBodyStage('openaiResponses');
-
-export interface CreateOpenAIResponsesHttpOptions extends EncodeOpenAIResponsesOptions {
-  readonly body: ChatBodyPipeline<'openaiResponses'>;
-  readonly plugins: readonly UpstreamPlugin[];
+export interface CreateOpenAIResponsesHttpPipelineOptions {
+  readonly body: ChatBodyPipeline<'openaiResponses'> | (() => ChatBodyPipeline<'openaiResponses'>);
+  readonly encode?: CreateEncodeOpenAIResponsesHttpStageOptions;
 }
 
-export const createOpenAIResponsesHttp = (
-  options: CreateOpenAIResponsesHttpOptions,
-): ChatHttpPipeline => compose('openaiResponses.http', {
-  entry: chatHttpEntrySlots(),
-  exit: chatHttpExitSlots(),
-  stages: [
-    parseOpenAIResponses,
-    options.keepAliveIntervalMs !== undefined
-      ? createEncodeOpenAIResponsesStage({ keepAliveIntervalMs: options.keepAliveIntervalMs })
-      : encodeOpenAIResponses,
-    openAIResponsesHttpClientOutput,
-    prepareOpenAIResponsesStatefulInput,
-    discoverChatCandidates,
-    createBuildOpenAIResponsesAttemptTargetsStage(options.plugins),
-    failoverOpenAIResponses,
-    serializeOpenAIResponsesItems,
-    openaiResponsesAffinityOutput,
-  ],
-  ending: enterOpenAIResponsesBody,
-  targets: {
-    body: options.body,
-  },
-});
+export const createOpenAIResponsesHttpPipeline = (
+  options: CreateOpenAIResponsesHttpPipelineOptions,
+): Pipeline<
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  GatewayServices,
+  keyof HttpPipelineEntryInput,
+  keyof HttpPipelineEntryOutput
+> =>
+  chatOperationFacts<'openaiResponses', OpenAIResponsesHttpDelivery>().compose(
+    'chat:openai-responses:http',
+    {
+      entry: {
+        'http.url': required<string>(),
+        'http.method': required<string>(),
+        'http.headers': required<HttpHeaders>(),
+        'http.body': required<Uint8Array | null>(),
+        'serve.startedAt': required<number>(),
+        auth: required<GatewayAuth>(),
+      },
+      exit: {
+        http: required<HttpResponseFact | null>(),
+        selectedCandidate: optional<SelectedCandidate>(),
+        usage: optional<Deferred<readonly UsageEntry[]>>(),
+      },
+      stages: [
+        parseOpenAIResponsesHttpStage,
+        createEncodeOpenAIResponsesHttpStage(options.encode),
+        createCompleteResponseResourceStage<OpenAIResponsesHttpDelivery>(),
+        createResolveCandidatesStage({ kind: 'chat' }),
+        openAIResponsesStatefulSessionStage,
+        createFailoverStage<'openaiResponses'>({
+          name: 'failover:openai-responses',
+          onEmptyCandidates: ({ requestedModel, sawModel }) =>
+            openaiResponsesServeFailureError(noViableCandidateFailure(sawModel, requestedModel)),
+        }),
+      ],
+      ending: enterOpenAIResponsesBodyStage,
+      targets: {
+        body: options.body,
+      },
+    },
+  );

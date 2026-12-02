@@ -1,21 +1,24 @@
-import type { Call } from './cancellation.ts';
-import { isNonemptyTypedArray, objectChildren } from './facts.ts';
+import type { HandlePathSpec } from './facts.ts';
 import type { Facts, Handle } from './values.ts';
 
 const resources = new WeakMap<object, Resource>();
 
+const isObjectValue = (value: unknown): value is object =>
+  (typeof value === 'object' && value !== null) || typeof value === 'function';
+
+const ownDataProperty = (target: object, key: string): unknown => {
+  const descriptor = Object.getOwnPropertyDescriptor(target, key);
+  return descriptor && 'value' in descriptor ? descriptor.value : undefined;
+};
+
 export abstract class Resource<H extends Handle = Handle> {
   readonly handle = Object.freeze({}) as H;
   #holder: Custody | undefined;
-  #lastHolder: Custody | undefined;
   #opened = false;
   #discarded = false;
-  #settled = false;
-  #settlement: (() => void)[] | undefined;
 
   protected constructor(readonly kind: 'stream' | 'deferred', holder: Custody) {
     this.#holder = holder;
-    this.#lastHolder = holder;
     resources.set(this.handle, this);
     holder.add(this);
   }
@@ -24,7 +27,6 @@ export abstract class Resource<H extends Handle = Handle> {
   get autoDrainOnExit(): boolean { return false; }
 
   heldBy(holder: Custody): boolean { return this.#holder === holder; }
-  releasedFrom(holder: Custody): boolean { return this.#holder === undefined && this.#lastHolder === holder; }
 
   checkHolder(holder: Custody): void {
     if (!this.heldBy(holder)) throw new Error(`Cannot access a ${this.kind} without custody`);
@@ -38,7 +40,6 @@ export abstract class Resource<H extends Handle = Handle> {
   transfer(to: Custody): void {
     this.release();
     this.#holder = to;
-    this.#lastHolder = to;
     to.add(this);
   }
 
@@ -60,17 +61,6 @@ export abstract class Resource<H extends Handle = Handle> {
     return this.drain();
   }
 
-  retainCall(call: Call): void {
-    if (!this.#settled) (this.#settlement ??= []).push(call.retain());
-  }
-
-  protected settle(): void {
-    this.#settled = true;
-    const callbacks = this.#settlement;
-    this.#settlement = undefined;
-    if (callbacks) for (const release of callbacks) release();
-  }
-
   protected abstract drain(): Promise<void>;
 }
 
@@ -82,18 +72,31 @@ export const requireResource = (handle: Handle): Resource => {
   return resource;
 };
 
-export const resourcesIn = (facts: Facts): Set<Resource> => {
-  const pending: object[] = [facts];
-  const seen = new WeakSet<object>();
+export const resourcesIn = (facts: Facts, handlePaths: HandlePathSpec): Set<Resource> => {
   const found = new Set<Resource>();
-  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
-    if (seen.has(current)) continue;
-    seen.add(current);
-    const resource = resourceOf(current);
-    if (resource) {
-      found.add(resource);
-    } else if (!isNonemptyTypedArray(current)) {
-      for (const child of objectChildren(current)) pending.push(child);
+  for (const key of Object.getOwnPropertyNames(facts)) {
+    const value = ownDataProperty(facts, key);
+    if (!isObjectValue(value)) continue;
+    const direct = resourceOf(value);
+    if (direct) {
+      found.add(direct);
+      continue;
+    }
+    const paths = handlePaths.paths.get(key);
+    if (!paths) continue;
+    for (const segments of paths) {
+      let current: unknown = value;
+      for (const segment of segments) {
+        if (!isObjectValue(current)) {
+          current = undefined;
+          break;
+        }
+        current = ownDataProperty(current, segment);
+      }
+      if (isObjectValue(current)) {
+        const nested = resourceOf(current);
+        if (nested) found.add(nested);
+      }
     }
   }
   return found;
@@ -126,38 +129,27 @@ export class Custody {
     return count;
   }
 
-  discard(resource: Resource, waitUntil: (work: Promise<unknown>) => void, call?: Call): void {
-    const work = resource.discard(this);
-    waitUntil(call ? work.finally(call.retain()) : work);
-  }
-
-  discardHandle(resource: Resource, waitUntil: (work: Promise<unknown>) => void, call?: Call): void {
-    if (resource.heldBy(this)) {
-      this.discard(resource, waitUntil, call);
-      return;
-    }
-    if (resource.releasedFrom(this)) return;
-    resource.checkHolder(this);
+  discard(resource: Resource, waitUntil: (work: Promise<unknown>) => void): void {
+    waitUntil(resource.discard(this));
   }
 
   drainAutoDrainable(
     waitUntil: (work: Promise<unknown>) => void,
-    call?: Call,
     excluding?: ReadonlySet<Resource>,
   ): void {
     for (const resource of [...this.#held]) {
       if (excluding?.has(resource)) continue;
-      if (resource.autoDrainOnExit) this.discard(resource, waitUntil, call);
+      if (resource.autoDrainOnExit) this.discard(resource, waitUntil);
     }
   }
 
-  discardResources(resources: Iterable<Resource>, waitUntil: (work: Promise<unknown>) => void, call?: Call): void {
+  discardResources(resources: Iterable<Resource>, waitUntil: (work: Promise<unknown>) => void): void {
     for (const resource of resources) {
-      if (resource.heldBy(this)) this.discard(resource, waitUntil, call);
+      if (resource.heldBy(this)) this.discard(resource, waitUntil);
     }
   }
 
-  discardHeld(waitUntil: (work: Promise<unknown>) => void, call?: Call): void {
-    for (const resource of [...this.#held]) this.discard(resource, waitUntil, call);
+  discardHeld(waitUntil: (work: Promise<unknown>) => void): void {
+    for (const resource of [...this.#held]) this.discard(resource, waitUntil);
   }
 }

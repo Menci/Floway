@@ -12,7 +12,7 @@ import { sha1 } from '@noble/hashes/legacy.js';
 
 import { signalAbortReason } from './abort.ts';
 import { base64EncodeBytes, concat, copy, utf8Bytes } from './bytes.ts';
-import { HttpProtocolError, HttpResponseError } from './errors.ts';
+import { HttpProtocolError } from './errors.ts';
 import { STATUS_LINE, TCHAR, trimFieldValueOws, validateFieldValueBytes, validateRequestTargetBytes } from './grammar.ts';
 import { readHeadSection } from './read-head-section.ts';
 import type { DuplexStream } from './types.ts';
@@ -88,9 +88,9 @@ interface FrameHeader {
 }
 
 /**
- * Caller-supplied request violations throw {@link HttpProtocolError}; peer
- * upgrade response violations throw {@link HttpResponseError}. Post-upgrade
- * frame violations surface on the returned readable as {@link HttpResponseError}.
+ * Errors during the handshake throw {@link HttpProtocolError}. Errors
+ * after the handshake surface on the returned readable / writable
+ * (ReadableStream errored, WritableStream rejected write).
  */
 export const wsUpgradeAndFrame = async (
   transport: DuplexStream,
@@ -113,26 +113,16 @@ export const wsUpgradeAndFrame = async (
 
   // The pre-handshake teardown path needs to release both locks so the
   // caller can destroy the underlying socket cleanly.
-  let releasingHandshake: Promise<void> | undefined;
-  const releaseLocksAndCancel = (cause?: unknown): Promise<void> => {
-    releasingHandshake ??= (async () => {
-      try { writer.releaseLock(); } catch { /* lock already released */ }
-      try {
-        await reader.cancel(cause);
-      } catch { /* underlying stream may already be closed or errored */ } finally {
-        try { reader.releaseLock(); } catch { /* lock already released */ }
-      }
-    })();
-    return releasingHandshake;
+  const releaseLocksAndCancel = (cause?: unknown): void => {
+    void reader.cancel(cause).catch(() => {});
+    try { writer.releaseLock(); } catch { /* lock already released */ }
   };
 
   let abortDetach: (() => void) | null = null;
-  let abortedReason: Error | undefined;
   if (opts.signal) {
     const signal = opts.signal;
     const onAbort = (): void => {
-      abortedReason = signalAbortReason(signal);
-      void releaseLocksAndCancel(abortedReason);
+      releaseLocksAndCancel(signalAbortReason(signal));
     };
     signal.addEventListener('abort', onAbort, { once: true });
     abortDetach = (): void => signal.removeEventListener('abort', onAbort);
@@ -143,7 +133,6 @@ export const wsUpgradeAndFrame = async (
 
     const { headers, remainder } = await readUpgradeResponse(reader);
     validateUpgradeResponse(headers, expectedAccept, opts.subprotocols);
-    if (abortedReason !== undefined) throw abortedReason;
 
     abortDetach?.();
     abortDetach = null;
@@ -157,8 +146,7 @@ export const wsUpgradeAndFrame = async (
     );
   } catch (err) {
     abortDetach?.();
-    await releaseLocksAndCancel(err);
-    if (abortedReason !== undefined) throw abortedReason;
+    releaseLocksAndCancel(err);
     throw err;
   }
 };
@@ -236,11 +224,11 @@ const readUpgradeResponse = async (
   const { statusLine, lines, remainder } = await readHeadSection(reader, new Uint8Array(0), {
     maxBytes: WS_HEAD_BUFFER_CAP,
     decodeContext: 'WS upgrade response head',
-    eofError: receivedBytes => new HttpResponseError(
+    eofError: receivedBytes => new HttpProtocolError(
       `WS upgrade: unexpected EOF before response head; got ${receivedBytes} bytes`,
       'EOF',
     ),
-    overflowError: maxBytes => new HttpResponseError(
+    overflowError: maxBytes => new HttpProtocolError(
       `WS upgrade response head exceeded ${maxBytes} bytes without a terminator`,
       'HEADER_BUFFER_OVERFLOW',
     ),
@@ -250,7 +238,7 @@ const readUpgradeResponse = async (
   // server's reason phrase in a debug log.
   const m = STATUS_LINE.exec(statusLine);
   if (!m) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `WS upgrade: bad status line ${JSON.stringify(statusLine)}`,
       'BAD_STATUS_LINE',
       { rfc: 'RFC 9112 §4' },
@@ -258,7 +246,7 @@ const readUpgradeResponse = async (
   }
   const status = parseInt(m[1]!, 10);
   if (status !== 101) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `WS upgrade replied ${status} ${JSON.stringify(m[2]!)}`,
       'BAD_STATUS_LINE',
       { rfc: 'RFC 6455 §4.1' },
@@ -268,7 +256,7 @@ const readUpgradeResponse = async (
   for (const line of lines) {
     const idx = line.indexOf(':');
     if (idx < 0) {
-      throw new HttpResponseError(
+      throw new HttpProtocolError(
         `WS upgrade: header line missing colon: ${JSON.stringify(line)}`,
         'BAD_HEADERS',
         { rfc: 'RFC 9112 §5' },
@@ -290,7 +278,7 @@ const validateUpgradeResponse = (
   // Token comparisons are case-insensitive; Connection may be a comma list.
   const upgrade = headers.get('upgrade');
   if (upgrade?.toLowerCase() !== 'websocket') {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `WS upgrade: missing or wrong Upgrade header: ${JSON.stringify(upgrade ?? '')}`,
       'BAD_HEADERS',
       { rfc: 'RFC 6455 §4.1' },
@@ -302,7 +290,7 @@ const validateUpgradeResponse = (
     .map(s => s.trim().toLowerCase())
     .includes('upgrade');
   if (!hasUpgradeToken) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `WS upgrade: Connection header missing Upgrade token: ${JSON.stringify(connection)}`,
       'BAD_HEADERS',
       { rfc: 'RFC 6455 §4.1' },
@@ -310,7 +298,7 @@ const validateUpgradeResponse = (
   }
   const accept = headers.get('sec-websocket-accept');
   if (accept !== expectedAccept) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `WS upgrade: Sec-WebSocket-Accept mismatch (got ${JSON.stringify(accept ?? '')}, expected ${JSON.stringify(expectedAccept)})`,
       'BAD_HEADERS',
       { rfc: 'RFC 6455 §4.1' },
@@ -322,7 +310,7 @@ const validateUpgradeResponse = (
   const selected = headers.get('sec-websocket-protocol');
   if (selected !== undefined) {
     if (!offeredSubprotocols?.includes(selected)) {
-      throw new HttpResponseError(
+      throw new HttpProtocolError(
         `WS upgrade: server selected subprotocol ${JSON.stringify(selected)} not offered by client`,
         'BAD_HEADERS',
         { rfc: 'RFC 6455 §4.1' },
@@ -348,16 +336,12 @@ const frameDuplexOnTransport = (
   // pinning the closed-over streams.
   let detachAbortListener: (() => void) | null = null;
 
-  const releaseFrameWriter = (): void => {
-    try { frameWriter.releaseLock(); } catch { /* lock already released */ }
-  };
-
   const closePlain = (cause?: unknown): void => {
     if (plainClosed) return;
     plainClosed = true;
     detachAbortListener?.();
     detachAbortListener = null;
-    if (cause !== undefined) {
+    if (cause) {
       try { plainController.error(cause); } catch { /* already closed */ }
     } else {
       try { plainController.close(); } catch { /* already closed */ }
@@ -367,8 +351,8 @@ const frameDuplexOnTransport = (
     // path that doesn't originate from the consumer's writable.close — server
     // close frame, transport EOF, signal abort, internal frame error — leaks
     // the transport's write half locked under our frameWriter.
-    const finishWrite = cause !== undefined ? frameWriter.abort(cause) : frameWriter.close();
-    void finishWrite.catch(() => {}).finally(releaseFrameWriter);
+    if (cause) void frameWriter.abort(cause).catch(() => {});
+    else void frameWriter.close().catch(() => {});
   };
 
   const sendCloseFrame = async (code: number, reason: string): Promise<void> => {
@@ -434,7 +418,7 @@ const frameDuplexOnTransport = (
     }
     if (opcode === 0x0) {
       if (!inMessage) {
-        throw new HttpResponseError(
+        throw new HttpProtocolError(
           'WS frame: continuation frame with no message in progress',
           'BAD_HEADERS',
           { rfc: 'RFC 6455 §5.4' },
@@ -442,7 +426,7 @@ const frameDuplexOnTransport = (
       }
     } else if (opcode === 0x1 || opcode === 0x2) {
       if (inMessage) {
-        throw new HttpResponseError(
+        throw new HttpProtocolError(
           `WS frame: new message (opcode ${opcode}) started while a previous message was in progress`,
           'BAD_HEADERS',
           { rfc: 'RFC 6455 §5.4' },
@@ -450,7 +434,7 @@ const frameDuplexOnTransport = (
       }
       inMessage = true;
     } else {
-      throw new HttpResponseError(
+      throw new HttpProtocolError(
         `WS frame: reserved opcode 0x${opcode.toString(16)}`,
         'BAD_HEADERS',
         { rfc: 'RFC 6455 §5.2' },
@@ -492,8 +476,8 @@ const frameDuplexOnTransport = (
       detachAbortListener = null;
       void reader.cancel(reason).catch(() => {});
       void sendCloseFrame(WS_CLOSE_NORMAL, '').then(() => {
-        const finishWrite = reason instanceof Error ? frameWriter.abort(reason) : frameWriter.close();
-        return finishWrite.catch(() => {}).finally(releaseFrameWriter);
+        if (reason instanceof Error) return frameWriter.abort(reason).catch(() => {});
+        return frameWriter.close().catch(() => {});
       });
     },
   });
@@ -515,7 +499,7 @@ const frameDuplexOnTransport = (
           continue;
         }
         if (header.masked) {
-          throw new HttpResponseError(
+          throw new HttpProtocolError(
             'WS frame: server-to-client frame is masked (RFC 6455 §5.1)',
             'BAD_HEADERS',
             { rfc: 'RFC 6455 §5.1' },
@@ -526,7 +510,7 @@ const frameDuplexOnTransport = (
         // Control frames (opcode ≥ 0x8) are already capped at 125 bytes by
         // tryParseFrameHeader and never enter the cross-continuation total.
         if (header.opcode < 0x8 && messageSize + header.payloadLen > WS_MAX_MESSAGE_SIZE) {
-          throw new HttpResponseError(
+          throw new HttpProtocolError(
             `WS message exceeded ${WS_MAX_MESSAGE_SIZE} bytes across continuation frames`,
             'WS_MESSAGE_TOO_LARGE',
           );
@@ -535,7 +519,7 @@ const frameDuplexOnTransport = (
         while (buffer.byteLength < total) {
           const { value, done } = await reader.read();
           if (done) {
-            throw new HttpResponseError(
+            throw new HttpProtocolError(
               `WS frame: unexpected EOF after ${buffer.byteLength}/${total} bytes`,
               'EOF',
             );
@@ -569,11 +553,11 @@ const frameDuplexOnTransport = (
     },
     async close() {
       await sendCloseFrame(WS_CLOSE_NORMAL, '');
-      try { await frameWriter.close(); } catch { /* peer already gone */ } finally { releaseFrameWriter(); }
+      try { await frameWriter.close(); } catch { /* peer already gone */ }
     },
     async abort(reason) {
       await sendCloseFrame(WS_CLOSE_INTERNAL_ERROR, String(reason ?? ''));
-      try { await frameWriter.abort(reason); } catch { /* peer already gone */ } finally { releaseFrameWriter(); }
+      try { await frameWriter.abort(reason); } catch { /* peer already gone */ }
     },
   });
 
@@ -591,7 +575,7 @@ const frameDuplexOnTransport = (
 };
 
 // Try to parse a frame header off `buf`. Returns null if more bytes are
-// needed. Throws HttpResponseError on a structurally bad header (e.g. a
+// needed. Throws HttpProtocolError on a structurally bad header (e.g. a
 // 64-bit length with the high bit set, which RFC 6455 §5.2 forbids).
 const tryParseFrameHeader = (buf: Uint8Array): FrameHeader | null => {
   if (buf.byteLength < 2) return null;
@@ -600,7 +584,7 @@ const tryParseFrameHeader = (buf: Uint8Array): FrameHeader | null => {
   const fin = (b0 & 0x80) !== 0;
   const rsv = b0 & 0x70;
   if (rsv !== 0) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `WS frame: non-zero reserved bits 0x${rsv.toString(16)}`,
       'BAD_HEADERS',
       { rfc: 'RFC 6455 §5.2' },
@@ -626,7 +610,7 @@ const tryParseFrameHeader = (buf: Uint8Array): FrameHeader | null => {
     // arrays) cap at 2^32 anyway, so a payload above MAX_SAFE_INTEGER
     // would not survive the rest of the pipeline.
     if ((buf[2]! & 0x80) !== 0) {
-      throw new HttpResponseError(
+      throw new HttpProtocolError(
         'WS frame: 64-bit length with MSB set',
         'BAD_HEADERS',
         { rfc: 'RFC 6455 §5.2' },
@@ -635,7 +619,7 @@ const tryParseFrameHeader = (buf: Uint8Array): FrameHeader | null => {
     let n = 0;
     for (let i = 0; i < 8; i++) n = (n * 256) + buf[2 + i]!;
     if (!Number.isSafeInteger(n)) {
-      throw new HttpResponseError(
+      throw new HttpProtocolError(
         `WS frame: 64-bit length ${n} is not a safe integer`,
         'BAD_HEADERS',
         { rfc: 'RFC 6455 §5.2' },
@@ -647,14 +631,14 @@ const tryParseFrameHeader = (buf: Uint8Array): FrameHeader | null => {
   if (masked) headerLen += 4;
   // RFC 6455 §5.5: control frames (opcodes 0x8..0xF) MUST have payload <= 125.
   if (opcode >= 0x8 && payloadLen > WS_SHORT_LEN_MAX) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `WS frame: control frame opcode 0x${opcode.toString(16)} with payload length ${payloadLen}`,
       'BAD_HEADERS',
       { rfc: 'RFC 6455 §5.5' },
     );
   }
   if (opcode >= 0x8 && !fin) {
-    throw new HttpResponseError(
+    throw new HttpProtocolError(
       `WS frame: control frame opcode 0x${opcode.toString(16)} with FIN=0`,
       'BAD_HEADERS',
       { rfc: 'RFC 6455 §5.5' },

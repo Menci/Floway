@@ -21,16 +21,20 @@
 // operator's browser fetch an image from ollama.com on every dashboard visit,
 // and the Copilot card next to this one names its account without one.
 
-import { type OllamaUpstreamConfig } from './config.ts';
+import type { OllamaUpstreamConfig } from './config.ts';
 import { ollamaFetchMe } from './fetch.ts';
-import { type OllamaAccountEntry, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
-import { isJsonObject } from '@floway-dev/protocols/common';
-import { type Fetcher, getUpstreamRuntimeRepo, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { readOllamaUpstreamState, type OllamaAccountEntry, type OllamaUpstreamState } from './state.ts';
+import { encodeJsonBody, type Fetcher, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // A subscription changes on a billing boundary at most, so this refreshes on a
 // wholly different cadence from the usage windows beside it: an upstream
 // serving traffic re-reads its account once a day.
 export const OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+export const isOllamaAccountProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
+  const account = state.account;
+  return account === null || now - account.fetchedAt >= OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS;
+};
 
 const optionalString = (value: unknown): string | null =>
   typeof value === 'string' && value !== '' ? value : null;
@@ -41,7 +45,7 @@ export const fetchOllamaAccount = async (
 ): Promise<OllamaAccountEntry> => {
   const response = await ollamaFetchMe(
     config,
-    { method: 'POST', headers: new Headers({ accept: 'application/json' }), body: '{}' },
+    { method: 'POST', headers: new Headers({ accept: 'application/json' }), body: encodeJsonBody({}) },
     fetcher,
   );
   const rawText = await response.text();
@@ -52,27 +56,26 @@ export const fetchOllamaAccount = async (
   try {
     parsed = JSON.parse(rawText);
   } catch (cause) {
-    throw new Error(`Ollama /api/me returned a non-JSON body (${response.status})`, { cause });
+    throw new Error(`Ollama /api/me returned a non-JSON body (${response.status})`, { cause: cause as Error });
   }
-  if (!isJsonObject(parsed)) {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new Error(`Ollama /api/me returned a non-object body (${response.status})`);
   }
+  const body = parsed as Record<string, unknown>;
   return {
     fetchedAt: Date.now(),
-    plan: optionalString(parsed.Plan),
-    name: optionalString(parsed.Name),
-    email: optionalString(parsed.Email),
+    plan: optionalString(body.Plan),
+    name: optionalString(body.Name),
+    email: optionalString(body.Email),
   };
 };
 
 const persistAccountEntry = async (
+  repo: UpstreamRuntimeRepo,
   upstreamId: string,
   entry: OllamaAccountEntry,
-  repo: UpstreamRuntimeRepo,
-  expectedVersion?: number,
 ): Promise<void> => {
-  await repo.upstreams.saveState(upstreamId, (current, version) => {
-    if (expectedVersion !== undefined && version !== expectedVersion) return current;
+  await repo.upstreams.saveState(upstreamId, current => {
     const state = readOllamaUpstreamState(current);
     // Races resolve by read time rather than by write order, as the usage slot
     // beside this one does, and equal stamps mean equally fresh rather than a
@@ -86,14 +89,9 @@ export const refreshOllamaAccount = async (
   upstreamId: string,
   config: OllamaUpstreamConfig,
   fetcher: Fetcher,
-  persistence?: { repo: UpstreamRuntimeRepo; version?: number },
+  repo: UpstreamRuntimeRepo,
 ): Promise<OllamaAccountEntry> => {
   const entry = await fetchOllamaAccount(config, fetcher);
-  await persistAccountEntry(upstreamId, entry, persistence?.repo ?? getUpstreamRuntimeRepo(), persistence?.version);
+  await persistAccountEntry(repo, upstreamId, entry);
   return entry;
-};
-
-export const isOllamaAccountProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
-  const account = state.account;
-  return account === null || now - account.fetchedAt >= OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS;
 };

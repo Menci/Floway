@@ -27,42 +27,46 @@ const createSseDecoder = () => {
   };
 
   return {
-    feed(bytes: Uint8Array) {
-      parser.feed(decoder.decode(bytes, { stream: true }));
+    feed: (chunk: Uint8Array): SseReadableFrame[] => {
+      parser.feed(decoder.decode(chunk, { stream: true }));
       return takePendingFrames();
     },
-    finish() {
+    finish: (): SseReadableFrame[] => {
       const finalChunk = decoder.decode();
       if (finalChunk) parser.feed(finalChunk);
-      // Some upstreams close immediately after their final data line.
+      // Preserve the contract that a final data line is consumable even when
+      // its peer closes without writing the terminating blank line.
       parser.feed('\n\n');
       return takePendingFrames();
     },
   };
 };
 
-export const parseSseFrames = async function* <Failure>(
-  body: AsyncIterable<Result<Uint8Array, Failure>>,
-): AsyncGenerator<Result<SseReadableFrame, Failure>, void, unknown> {
-  const decoder = createSseDecoder();
-  // The caller owns the source and discards it if decoding stops early.
+export const parseSseFrames = async function* <TransportError = unknown>(
+  body: AsyncIterable<Result<Uint8Array, TransportError>>,
+): AsyncGenerator<Result<SseReadableFrame, TransportError>, void, unknown> {
+  const sse = createSseDecoder();
+  // Pull manually rather than via `for await` so a caller that returns early
+  // upon protocol completion neither reads another chunk nor invokes
+  // `iterator.return()` on the underlying transport stream.
   const source = body[Symbol.asyncIterator]();
   while (true) {
-    const item = await source.next();
-    if (item.done) break;
-    if (!item.value.ok) {
-      yield item.value;
+    const step = await source.next();
+    if (step.done) break;
+    const chunk = step.value;
+    if (!chunk.ok) {
+      yield chunk;
       return;
     }
-    for (const frame of decoder.feed(item.value.value)) yield { ok: true, value: frame };
+    for (const frame of sse.feed(chunk.value)) yield { ok: true, value: frame };
   }
-  for (const frame of decoder.finish()) yield { ok: true, value: frame };
+  for (const frame of sse.finish()) yield { ok: true, value: frame };
 };
 
 export const parseSSEStream = async function* (body: ReadableStream<Uint8Array>, options: ParseSSEStreamOptions = {}): AsyncGenerator<SseReadableFrame> {
   const reader = body.getReader();
   const { signal } = options;
-  const decoder = createSseDecoder();
+  const sse = createSseDecoder();
   let cancelPromise: Promise<void> | undefined;
 
   const cancelReader = (reason?: unknown): Promise<void> => {
@@ -88,10 +92,10 @@ export const parseSSEStream = async function* (body: ReadableStream<Uint8Array>,
       if (signal?.aborted) return;
       if (done) break;
 
-      yield* decoder.feed(value);
+      yield* sse.feed(value);
     }
 
-    yield* decoder.finish();
+    yield* sse.finish();
   } finally {
     signal?.removeEventListener('abort', cancelReaderOnAbort);
     await (cancelPromise ?? reader.cancel());

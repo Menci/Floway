@@ -1,4 +1,4 @@
-import type { OpenAISseWireEvent } from '../common/decode-sse-events.ts';
+import type { SseWireEvent } from '../common/decode-sse-events.ts';
 import { isJsonObject } from '../common/json.ts';
 import type { MultipartFile } from '../common/multipart.ts';
 
@@ -16,7 +16,7 @@ export interface OpenAIAudioTranscriptionStreamEvent {
   [key: string]: unknown;
 }
 
-export type OpenAIAudioTranscriptionStreamItem = OpenAISseWireEvent<OpenAIAudioTranscriptionStreamEvent>;
+export type OpenAIAudioTranscriptionStreamItem = SseWireEvent<OpenAIAudioTranscriptionStreamEvent>;
 
 export interface OpenAIAudioTranscriptionDoneEvent extends OpenAIAudioTranscriptionStreamEvent {
   type: 'transcript.text.done';
@@ -29,4 +29,3 @@ export const isOpenAIAudioTranscriptionDoneEvent = (event: unknown): event is Op
   && typeof event.text === 'string';
 
 export { decodeOpenAIAudioTranscriptionsStream } from './stream.ts';
-export { decodeOpenAIAudioTranscriptionsResult } from './transcriptions-result.ts';

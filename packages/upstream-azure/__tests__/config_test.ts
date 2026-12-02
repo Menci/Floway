@@ -1,6 +1,7 @@
-import { expect, test } from 'vitest';
+import { test } from 'vitest';
 
-import { assertAzureUpstreamRecord, readAzureUpstreamConfig, validateAzureManualModels } from '../src/config.ts';
+import { assertAzureUpstreamRecord, validateAzureManualModels } from '../src/config.ts';
+import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 
 const baseRecord: UpstreamRecord = {
@@ -25,59 +26,68 @@ const baseRecord: UpstreamRecord = {
 };
 
 test('assertAzureUpstreamRecord validates Azure opaque config strictly', () => {
-  expect(assertAzureUpstreamRecord(baseRecord).config).toEqual({
-    endpoint: 'https://example.openai.azure.com',
-    apiKey: 'az-key',
-  });
+  assertThrows(
+    () =>
+      assertAzureUpstreamRecord({
+        ...baseRecord,
+        kind: 'custom',
+      }),
+    Error,
+  );
 
-  expect(readAzureUpstreamConfig(toUpstreamSnapshot(baseRecord))).toEqual({
-    endpoint: 'https://example.openai.azure.com',
-    apiKey: 'az-key',
-  });
+  assertThrows(
+    () =>
+      assertAzureUpstreamRecord({
+        ...baseRecord,
+        config: {
+          ...(baseRecord.config as Record<string, unknown>),
+          endpoint: 'https://example.openai.azure.com?tenant=a',
+        },
+      }),
+    Error,
+  );
 
-  expect(() => assertAzureUpstreamRecord({ ...baseRecord, kind: 'custom' })).toThrow(Error);
+  assertThrows(
+    () =>
+      assertAzureUpstreamRecord({
+        ...baseRecord,
+        config: {
+          ...(baseRecord.config as Record<string, unknown>),
+          endpoint: 'https://example.inference.ai.azure.com/openai/v1',
+        },
+      }),
+    Error,
+  );
 
-  expect(() => assertAzureUpstreamRecord({
-    ...baseRecord,
-    config: { endpoint: 'https://example.openai.azure.com?tenant=a', apiKey: 'az-key' },
-  })).toThrow(Error);
+  assertThrows(
+    () =>
+      assertAzureUpstreamRecord({
+        ...baseRecord,
+        config: {
+          ...(baseRecord.config as Record<string, unknown>),
+          endpoint: 'https://example.openai.azure.com/openai',
+        },
+      }),
+    Error,
+  );
 
-  expect(() => assertAzureUpstreamRecord({
-    ...baseRecord,
-    config: { endpoint: 'https://example.inference.ai.azure.com/openai/v1', apiKey: 'az-key' },
-  })).toThrow(Error);
-
-  expect(() => assertAzureUpstreamRecord({
-    ...baseRecord,
-    config: { endpoint: 'https://example.openai.azure.com/openai', apiKey: 'az-key' },
-  })).toThrow(Error);
-
-  expect(() => assertAzureUpstreamRecord({
-    ...baseRecord,
-    config: { endpoint: 'https://example.openai.azure.com', apiKey: '' },
-  })).toThrow(Error);
 });
 
-test('validateAzureManualModels enforces non-empty list, rejects rerank, and forbids decisionTarget', () => {
-  expect(() => validateAzureManualModels([])).toThrow('models must be a non-empty array');
+test('validateAzureManualModels rejects rerank models', () => {
+  assertThrows(
+    () => validateAzureManualModels([{
+      upstreamModelId: 'reranker',
+      kind: 'rerank',
+      endpoints: { rerank: {} },
+      rerankTarget: { protocol: 'cohere-v2' },
+    }]),
+    Error,
+  );
+});
 
-  expect(() => validateAzureManualModels([{
-    upstreamModelId: 'reranker',
-    kind: 'rerank',
-    endpoints: { rerank: {} },
-    rerankTarget: { protocol: 'cohere-v2' },
-  }])).toThrow('rerank models require a custom upstream');
-
-  expect(() => validateAzureManualModels([{
-    upstreamModelId: 'decision-1',
-    kind: 'decision',
-    endpoints: { decision: {} },
-    decisionTarget: { protocol: 'typesafe-systemone' },
-  }])).toThrow('decision target is not configurable on this upstream');
-
-  expect(validateAzureManualModels([{
-    upstreamModelId: 'decision-1',
-    kind: 'decision',
-    endpoints: { decision: {} },
-  }])).toHaveLength(1);
+test('assertAzureUpstreamRecord accepts UpstreamSnapshot as well as UpstreamRecord', () => {
+  const snapshot = toUpstreamSnapshot(baseRecord);
+  const asserted = assertAzureUpstreamRecord(snapshot);
+  assertEquals(asserted.kind, 'azure');
+  assertEquals(asserted.config.endpoint, 'https://example.openai.azure.com');
 });

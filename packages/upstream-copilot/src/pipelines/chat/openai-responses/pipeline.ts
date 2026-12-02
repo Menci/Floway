@@ -1,78 +1,109 @@
-import { dial } from './stages/dial.ts';
-import { guardToolArgumentWhitespace } from './stages/guard-tool-argument-whitespace.ts';
-import { itemIdMembrane } from './stages/item-id-membrane.ts';
-import { parse } from './stages/parse.ts';
-import { selectModel } from './stages/select-model.ts';
-import { stripImageGeneration } from './stages/strip-image-generation.ts';
-import { normalizeDeepSeek } from './stages/vendor-deepseek-normalize.ts';
-import { normalizeQwen } from './stages/vendor-qwen-normalize.ts';
-import type { CopilotRuntime } from '../../../runtime.ts';
-import { copilotFactsFor } from '../../common/facts.ts';
-import { createAuthorize } from '../../common/stages/authorize.ts';
-import { setIdentityHeaders } from '../../common/stages/set-identity-headers.ts';
-import { stripClientHeaders } from '../../common/stages/strip-client-headers.ts';
-import { createResponsesCompressImages } from '../common/stages/responses-compress-images.ts';
-import { createResponsesFillEmptyNamespaceDescriptions } from '../common/stages/responses-fill-empty-namespace-descriptions.ts';
-import { createResponsesSetInitiatorHeader } from '../common/stages/responses-set-initiator-header.ts';
-import { createResponsesSetVisionHeader } from '../common/stages/responses-set-vision-header.ts';
-import { createResponsesStripServiceTier } from '../common/stages/responses-strip-service-tier.ts';
-import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required } from '@floway-dev/pipeline';
+import { abortOnResponsesToolArgumentWhitespaceStage } from './stages/abort-on-tool-argument-whitespace.ts';
+import { createOpenAIResponsesCompressImagesStage } from './stages/compress-images.ts';
+import { createOpenAIResponsesItemIdMembraneStage } from './stages/item-id-membrane.ts';
+import { createOpenAIResponsesShapeStage } from './stages/shape-request.ts';
+import { COMPACTION_TRIGGER, compactionResponse } from '../../../compaction.ts';
+import { copilotOperationFacts } from '../../common/facts.ts';
+import { copilotBaseHeadersStage } from '../../common/stages/base-headers.ts';
+import { createCopilotShapedDialStage } from '../../common/stages/shaped-dial.ts';
 import {
+  decodeOpenAIResponsesCompactionResult,
+  isOpenAIResponsesCompactionItem,
+  type OpenAIResponsesResultEx,
+} from '@floway-dev/protocols/openai-responses';
+import {
+  decodeJsonBody,
+  encodeJsonBody,
   httpTerminal,
-  type UpstreamModelSnapshot,
-  type UpstreamOutcome,
-  type UpstreamPayload,
+  upstreamEntrySlots,
+  upstreamExitSlots,
   type UpstreamPipeline,
-  type UpstreamServices,
-  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-const space = copilotFactsFor<'openaiResponses'>();
-const fillEmptyNamespaceDescriptions = createResponsesFillEmptyNamespaceDescriptions<'openaiResponses'>(
-  'copilot.openaiResponses.fillEmptyNamespaceDescriptions',
-);
-const stripServiceTier = createResponsesStripServiceTier<'openaiResponses'>(
-  'copilot.openaiResponses.stripServiceTier',
-);
-const setVisionHeader = createResponsesSetVisionHeader<'openaiResponses'>(
-  'copilot.openaiResponses.setVisionHeader',
-);
-const setInitiatorHeader = createResponsesSetInitiatorHeader<'openaiResponses'>(
-  'copilot.openaiResponses.setInitiatorHeader',
-);
-
-export const createOpenAIResponsesPipeline = (
-  runtime: CopilotRuntime,
-): UpstreamPipeline<'openaiResponses', UpstreamServices> => space.compose('copilot.openaiResponses', {
-  entry: {
-    'http.headers': required<HttpHeaders>(),
-    upstream: required<UpstreamSnapshot>(),
-    model: required<UpstreamModelSnapshot>(),
-    payload: required<UpstreamPayload<'openaiResponses'>>(),
+const dialOpenAIResponsesStage = createCopilotShapedDialStage<'openaiResponses'>({
+  name: 'copilot:openai-responses:dial',
+  op: 'openaiResponses',
+  prepare: facts => {
+    const { model: _ignored, ...wireBody } = facts.payload;
+    return {
+      ok: true,
+      value: {
+        path: '/responses',
+        headers: facts['http.headers'],
+        contentType: 'application/json',
+        body: encodeJsonBody({ ...wireBody, stream: true, model: facts['copilot.rawModelId'] }),
+        usageModelKey: facts['copilot.rawModelId'],
+      },
+    };
   },
-  exit: {
-    http: required<HttpResponseFact | null>(),
-    outcome: required<UpstreamOutcome<'openaiResponses'>>(),
-    usageModelKey: optional<string>(),
-  },
-  stages: [
-    stripClientHeaders,
-    selectModel,
-    setIdentityHeaders,
-    normalizeDeepSeek,
-    normalizeQwen,
-    createResponsesCompressImages<'openaiResponses'>('copilot.openaiResponses.compressImages', runtime),
-    fillEmptyNamespaceDescriptions,
-    stripServiceTier,
-    stripImageGeneration,
-    itemIdMembrane,
-    guardToolArgumentWhitespace,
-    setVisionHeader,
-    setInitiatorHeader,
-    parse,
-    dial,
-    createAuthorize(runtime),
-  ],
-  ending: httpTerminal,
 });
+
+// Copilot has no native /responses/compact endpoint; drive /responses with
+// stream:false + COMPACTION_TRIGGER and reshape the returned ResponseResource
+// into the `response.compaction` envelope.
+const dialOpenAIResponsesCompactStage = createCopilotShapedDialStage<'openaiResponsesCompact'>({
+  name: 'copilot:openai-responses-compact:dial',
+  op: 'openaiResponsesCompact',
+  prepare: facts => {
+    const { model: _ignored, ...wireBody } = facts.payload;
+    const input = wireBody.input;
+    const triggered = {
+      ...wireBody,
+      input: [...input, COMPACTION_TRIGGER],
+      stream: false,
+      model: facts['copilot.rawModelId'],
+    };
+    return {
+      ok: true,
+      value: {
+        path: '/responses',
+        headers: facts['http.headers'],
+        contentType: 'application/json',
+        body: encodeJsonBody(triggered),
+        usageModelKey: facts['copilot.rawModelId'],
+        parse: {
+          decodeScalar: decodeJsonBody('OpenAI Responses compaction', parsed => {
+            const decoded = decodeOpenAIResponsesCompactionResult(parsed);
+            if (!decoded.ok) return decoded;
+            if (!decoded.value.output.some(isOpenAIResponsesCompactionItem)) {
+              return { ok: false, error: "Copilot's compaction trigger turn returned no compaction output item" };
+            }
+            return {
+              ok: true,
+              value: compactionResponse(input, decoded.value as unknown as OpenAIResponsesResultEx),
+            };
+          }),
+        },
+      },
+    };
+  },
+});
+
+export const copilotOpenAIResponsesPipeline: UpstreamPipeline<'openaiResponses'> =
+  copilotOperationFacts<'openaiResponses'>().compose('copilot:openai-responses', {
+    entry: upstreamEntrySlots<'openaiResponses'>(),
+    exit: upstreamExitSlots<'openaiResponses'>(),
+    stages: [
+      copilotBaseHeadersStage,
+      createOpenAIResponsesShapeStage('openaiResponses'),
+      createOpenAIResponsesCompressImagesStage<'openaiResponses'>(),
+      createOpenAIResponsesItemIdMembraneStage('openaiResponses'),
+      abortOnResponsesToolArgumentWhitespaceStage,
+      dialOpenAIResponsesStage,
+    ],
+    ending: httpTerminal,
+  });
+
+export const copilotOpenAIResponsesCompactPipeline: UpstreamPipeline<'openaiResponsesCompact'> =
+  copilotOperationFacts<'openaiResponsesCompact'>().compose('copilot:openai-responses-compact', {
+    entry: upstreamEntrySlots<'openaiResponsesCompact'>(),
+    exit: upstreamExitSlots<'openaiResponsesCompact'>(),
+    stages: [
+      copilotBaseHeadersStage,
+      createOpenAIResponsesShapeStage('openaiResponsesCompact'),
+      createOpenAIResponsesCompressImagesStage<'openaiResponsesCompact'>('copilot:openai-responses-compact:compress-images'),
+      createOpenAIResponsesItemIdMembraneStage('openaiResponsesCompact'),
+      dialOpenAIResponsesCompactStage,
+    ],
+    ending: httpTerminal,
+  });

@@ -1,79 +1,104 @@
-import { applyTopLevelCacheControl } from './stages/apply-top-level-cache-control.ts';
-import { dial } from './stages/dial.ts';
-import { handleSpeedFast } from './stages/handle-speed-fast.ts';
-import { parse } from './stages/parse.ts';
-import { promoteThinkingDisplay } from './stages/promote-thinking-display.ts';
-import { rewriteContextWindowError } from './stages/rewrite-context-window-error.ts';
-import { selectModel } from './stages/select-model.ts';
-import { setClaudeAgentHeaders } from './stages/set-claude-agent-headers.ts';
-import { setCompactHeaders } from './stages/set-compact-headers.ts';
-import { setInteractionIdHeader } from './stages/set-interaction-id-header.ts';
-import { stripCacheControlExtensions } from './stages/strip-cache-control-extensions.ts';
-import { stripEagerInputStreaming } from './stages/strip-eager-input-streaming.ts';
-import type { CopilotRuntime } from '../../../runtime.ts';
-import { copilotFactsFor } from '../../common/facts.ts';
-import { createAuthorize } from '../../common/stages/authorize.ts';
-import { setIdentityHeaders } from '../../common/stages/set-identity-headers.ts';
-import { createStripClientHeaders } from '../../common/stages/strip-client-headers.ts';
-import { createAnthropicCompressImages } from '../common/stages/anthropic-compress-images.ts';
-import { createAnthropicNormalizeBeta } from '../common/stages/anthropic-normalize-beta.ts';
-import { createAnthropicSetInitiatorHeader } from '../common/stages/anthropic-set-initiator-header.ts';
-import { createAnthropicSetVisionHeader } from '../common/stages/anthropic-set-vision-header.ts';
-import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required } from '@floway-dev/pipeline';
+import { createAnthropicMessagesCompressImagesStage } from './stages/compress-images.ts';
+import { rewriteContextWindowErrorStage } from './stages/rewrite-context-window-error.ts';
+import { shapeAnthropicMessagesCountTokensStage } from './stages/shape-count-tokens.ts';
+import { shapeAnthropicMessagesStage } from './stages/shape-messages.ts';
+import { copilotOperationFacts } from '../../common/facts.ts';
+import { copilotBaseHeadersStage } from '../../common/stages/base-headers.ts';
+import { createCopilotShapedDialStage } from '../../common/stages/shaped-dial.ts';
+import type { Result } from '@floway-dev/pipeline';
+import type { AnthropicMessagesCountTokensResult } from '@floway-dev/protocols/anthropic-messages';
+import { isJsonObject, nonNegativeJsonInteger } from '@floway-dev/protocols/common';
 import {
+  decodeJsonBody,
+  encodeJsonBody,
+  headersForAnthropicMessagesCall,
   httpTerminal,
-  type UpstreamModelSnapshot,
-  type UpstreamOutcome,
-  type UpstreamPayload,
+  upstreamEntrySlots,
+  upstreamExitSlots,
   type UpstreamPipeline,
-  type UpstreamServices,
-  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-const space = copilotFactsFor<'anthropicMessages'>();
-const stripAnthropicClientHeaders = createStripClientHeaders(
-  'copilot.anthropicMessages.stripClientHeaders',
-  name => name === 'anthropic-beta',
-);
-const setVisionHeader = createAnthropicSetVisionHeader<'anthropicMessages'>('copilot.anthropicMessages.setVisionHeader');
-const setInitiatorHeader = createAnthropicSetInitiatorHeader<'anthropicMessages'>('copilot.anthropicMessages.setInitiatorHeader');
-const normalizeAnthropicBeta = createAnthropicNormalizeBeta<'anthropicMessages'>('copilot.anthropicMessages.normalizeAnthropicBeta');
+// Copilot's Anthropic count_tokens endpoint can report either standard
+// `input_tokens` or Copilot's `total_tokens` field; preserve the parsed object verbatim.
+const decodeCopilotAnthropicMessagesCountTokensResult = (
+  body: unknown,
+): Result<AnthropicMessagesCountTokensResult, Error> => {
+  if (isJsonObject(body)) {
+    const inputTokens = nonNegativeJsonInteger(body.input_tokens);
+    if (inputTokens !== undefined) return { ok: true, value: body as AnthropicMessagesCountTokensResult };
+    const totalTokens = nonNegativeJsonInteger(body.total_tokens);
+    if (totalTokens !== undefined) return { ok: true, value: body as AnthropicMessagesCountTokensResult };
+  }
+  return {
+    ok: false,
+    error: new Error('Copilot Anthropic Messages count_tokens response must contain a non-negative integer input_tokens or total_tokens'),
+  };
+};
 
-export const createAnthropicMessagesPipeline = (
-  runtime: CopilotRuntime,
-): UpstreamPipeline<'anthropicMessages', UpstreamServices> => space.compose('copilot.anthropicMessages', {
-  entry: {
-    'http.headers': required<HttpHeaders>(),
-    upstream: required<UpstreamSnapshot>(),
-    model: required<UpstreamModelSnapshot>(),
-    payload: required<UpstreamPayload<'anthropicMessages'>>(),
+const dialAnthropicMessagesStage = createCopilotShapedDialStage<'anthropicMessages'>({
+  name: 'copilot:anthropic-messages:dial',
+  op: 'anthropicMessages',
+  prepare: facts => {
+    const { model: _ignored, ...wireBody } = facts.payload.body;
+    return {
+      ok: true,
+      value: {
+        path: '/v1/messages',
+        headers: headersForAnthropicMessagesCall(facts['http.headers'], facts.payload.anthropicBeta),
+        contentType: 'application/json',
+        body: encodeJsonBody({ ...wireBody, stream: true, model: facts['copilot.rawModelId'] }),
+        usageModelKey: facts['copilot.rawModelId'],
+      },
+    };
   },
-  exit: {
-    http: required<HttpResponseFact | null>(),
-    outcome: required<UpstreamOutcome<'anthropicMessages'>>(),
-    usageModelKey: optional<string>(),
-  },
-  stages: [
-    stripAnthropicClientHeaders,
-    selectModel,
-    setIdentityHeaders,
-    rewriteContextWindowError,
-    setCompactHeaders,
-    setClaudeAgentHeaders,
-    setInteractionIdHeader,
-    createAnthropicCompressImages<'anthropicMessages'>('copilot.anthropicMessages.compressImages', runtime),
-    handleSpeedFast,
-    promoteThinkingDisplay,
-    applyTopLevelCacheControl,
-    stripCacheControlExtensions,
-    stripEagerInputStreaming,
-    setVisionHeader,
-    setInitiatorHeader,
-    normalizeAnthropicBeta,
-    parse,
-    dial,
-    createAuthorize(runtime),
-  ],
-  ending: httpTerminal,
 });
+
+const dialAnthropicMessagesCountTokensStage = createCopilotShapedDialStage<'anthropicMessagesCountTokens'>({
+  name: 'copilot:anthropic-messages-count-tokens:dial',
+  op: 'anthropicMessagesCountTokens',
+  prepare: facts => {
+    const { model: _ignored, ...wireBody } = facts.payload.body;
+    return {
+      ok: true,
+      value: {
+        path: '/v1/messages/count_tokens',
+        headers: headersForAnthropicMessagesCall(facts['http.headers'], facts.payload.anthropicBeta),
+        contentType: 'application/json',
+        body: encodeJsonBody({ ...wireBody, model: facts['copilot.rawModelId'] }),
+        parse: {
+          decodeScalar: decodeJsonBody(
+            'Copilot Anthropic Messages count_tokens',
+            decodeCopilotAnthropicMessagesCountTokensResult,
+          ),
+        },
+      },
+    };
+  },
+});
+
+export const copilotAnthropicMessagesPipeline: UpstreamPipeline<'anthropicMessages'> =
+  copilotOperationFacts<'anthropicMessages'>().compose('copilot:anthropic-messages', {
+    entry: upstreamEntrySlots<'anthropicMessages'>(),
+    exit: upstreamExitSlots<'anthropicMessages'>(),
+    stages: [
+      copilotBaseHeadersStage,
+      rewriteContextWindowErrorStage,
+      shapeAnthropicMessagesStage,
+      createAnthropicMessagesCompressImagesStage<'anthropicMessages'>(),
+      dialAnthropicMessagesStage,
+    ],
+    ending: httpTerminal,
+  });
+
+export const copilotAnthropicMessagesCountTokensPipeline: UpstreamPipeline<'anthropicMessagesCountTokens'> =
+  copilotOperationFacts<'anthropicMessagesCountTokens'>().compose('copilot:anthropic-messages-count-tokens', {
+    entry: upstreamEntrySlots<'anthropicMessagesCountTokens'>(),
+    exit: upstreamExitSlots<'anthropicMessagesCountTokens'>(),
+    stages: [
+      copilotBaseHeadersStage,
+      shapeAnthropicMessagesCountTokensStage,
+      createAnthropicMessagesCompressImagesStage<'anthropicMessagesCountTokens'>('copilot:anthropic-messages-count-tokens:compress-images'),
+      dialAnthropicMessagesCountTokensStage,
+    ],
+    ending: httpTerminal,
+  });

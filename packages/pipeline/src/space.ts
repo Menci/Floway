@@ -1,3 +1,5 @@
+import { isObject } from './facts.ts';
+
 declare const factSpaceBrand: unique symbol;
 
 export interface FactSpaceRef<Rq, Rs, S = object> {
@@ -7,3 +9,12 @@ export interface FactSpaceRef<Rq, Rs, S = object> {
     readonly services: (services: S) => S;
   };
 }
+
+const spaces = new WeakSet<object>();
+
+export const registerFactSpace = (space: object): void => {
+  spaces.add(space);
+};
+
+export const isFactSpace = (value: unknown): value is FactSpaceRef<unknown, unknown, unknown> =>
+  isObject(value) && spaces.has(value);

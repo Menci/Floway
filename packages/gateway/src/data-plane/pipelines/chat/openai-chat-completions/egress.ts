@@ -1,75 +1,81 @@
-import { billableUsageFromOpenAIChatCompletionsEvent } from './lib/usage.ts';
-import { applyOpenAIChatCompletionsAliasRules } from './stages/apply-alias-rules.ts';
-import { normalizeOpenAIChatCompletionsExclusiveCachedTokens } from './stages/normalize-exclusive-cached-tokens.ts';
-import { normalizeOpenAIChatCompletionsUsageChunks } from './stages/normalize-usage-chunks.ts';
-import { rewriteOpenAIChatCompletionsRoles } from './stages/rewrite-roles.ts';
-import { operationTargetsFor } from '../../common/lib/plugins.ts';
-import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
-import { createDispatchProviderStage } from '../../common/stages/dispatch-provider.ts';
-import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
-import { storeUsage } from '../../common/stages/store-usage.ts';
-import { createUnsupportedProviderStage } from '../../common/stages/unsupported-provider.ts';
+import { isOpenAIChatCompletionsOutputEvent } from './lib/usage.ts';
+import { computeOpenAIChatCompletionsUsageStage } from './stages/compute-usage.ts';
+import { shapeOpenAIChatCompletionsStage } from './stages/shape.ts';
+import type { ModelCandidate } from '../../../models/resolution.ts';
 import {
-  chatEgressEntrySlots,
-  chatEgressExitSlots,
-  chatFactsFor,
-  type ChatEgressPipeline,
-} from '../common/facts.ts';
-import { firstOutputTokenSignal } from '../common/lib/first-output-token.ts';
-import { chatUsageReader } from '../common/lib/usage-reader.ts';
-import { eventFrame } from '@floway-dev/protocols/common';
-import { openaiChatCompletionsErrorPayloadMessage } from '@floway-dev/protocols/openai-chat-completions';
-import type { UpstreamPlugin } from '@floway-dev/upstream';
+  gatewayOperationFacts,
+  type GatewayAuth,
+  type UsageEntry,
+} from '../../common/facts.ts';
+import { normalizeOpenAIChatCompletionsUsageEvent } from '../../common/lib/usage.ts';
+import type { GatewayServices } from '../../common/services.ts';
+import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
+import {
+  createProviderDispatchStage,
+  providerTargetsForOperation,
+} from '../../common/stages/provider-dispatch.ts';
+import { recordUsageStage } from '../../common/stages/record-usage.ts';
+import { createNormalizeOpenAIUsageStage } from '../common/stages/normalize-usage.ts';
+import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
+import { required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import type {
+  UpstreamKind,
+  UpstreamOutcome,
+  UpstreamPayload,
+  UpstreamPlugin,
+} from '@floway-dev/upstream';
 
-const { compose } = chatFactsFor<'openaiChatCompletions'>();
+export interface OpenAIChatCompletionsEgressEntry {
+  readonly 'http.headers': HttpHeaders;
+  readonly auth: GatewayAuth;
+  readonly candidate: ModelCandidate;
+  readonly payload: UpstreamPayload<'openaiChatCompletions'>;
+}
 
-const measureOpenAIChatCompletionsPerformance = createMeasurePerformanceStage<'openaiChatCompletions'>({
-  name: 'openaiChatCompletions.measure-performance',
-  operation: 'chat',
-  isFirstOutput: event => firstOutputTokenSignal(eventFrame(event), 'openaiChatCompletions') !== null,
-  isInBandErrorEvent: event => openaiChatCompletionsErrorPayloadMessage(event) !== null,
-});
+export interface OpenAIChatCompletionsEgressExit {
+  readonly http: HttpResponseFact | null;
+  readonly outcome: UpstreamOutcome<'openaiChatCompletions'>;
+  readonly usage: Deferred<readonly UsageEntry[]>;
+}
 
-const computeOpenAIChatCompletionsUsage = createComputeUsageStage<'openaiChatCompletions'>({
-  name: 'openaiChatCompletions.compute-usage',
-  stream: chatUsageReader(
-    () => billableUsageFromOpenAIChatCompletionsEvent,
-    () => false,
-    undefined,
-    event => openaiChatCompletionsErrorPayloadMessage(event) !== null,
-  ),
-});
+export type OpenAIChatCompletionsEgressPipeline = Pipeline<
+  OpenAIChatCompletionsEgressEntry,
+  OpenAIChatCompletionsEgressExit,
+  GatewayServices,
+  keyof OpenAIChatCompletionsEgressEntry,
+  keyof OpenAIChatCompletionsEgressExit
+>;
 
-const dispatchOpenAIChatCompletions = createDispatchProviderStage('openaiChatCompletions');
-const unsupportedOpenAIChatCompletions = createUnsupportedProviderStage('openaiChatCompletions');
-
-export const createOpenAIChatCompletionsEgress = (
-  plugins: readonly UpstreamPlugin[],
-): ChatEgressPipeline<'openaiChatCompletions'> => {
-  const targets = operationTargetsFor(plugins, 'openaiChatCompletions');
-  const entry = chatEgressEntrySlots<'openaiChatCompletions'>();
-  const exit = chatEgressExitSlots<'openaiChatCompletions'>();
-  const stages = [
-    measureOpenAIChatCompletionsPerformance,
-    storeUsage,
-    computeOpenAIChatCompletionsUsage,
-    normalizeOpenAIChatCompletionsUsageChunks,
-    normalizeOpenAIChatCompletionsExclusiveCachedTokens,
-    rewriteOpenAIChatCompletionsRoles,
-    applyOpenAIChatCompletionsAliasRules,
-  ];
-  return Object.keys(targets).length > 0
-    ? compose('openaiChatCompletions.egress', {
-        entry,
-        exit,
-        stages,
-        ending: dispatchOpenAIChatCompletions,
-        targets,
-      })
-    : compose('openaiChatCompletions.egress', {
-        entry,
-        exit,
-        stages,
-        ending: unsupportedOpenAIChatCompletions,
-      });
-};
+export const createOpenAIChatCompletionsEgressPipeline = (
+  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+): OpenAIChatCompletionsEgressPipeline =>
+  gatewayOperationFacts<'openaiChatCompletions'>().compose('chat:openai-chat-completions:egress', {
+    entry: {
+      'http.headers': required<HttpHeaders>(),
+      auth: required<GatewayAuth>(),
+      candidate: required<ModelCandidate>(),
+      payload: required<UpstreamPayload<'openaiChatCompletions'>>(),
+    },
+    exit: {
+      http: required<HttpResponseFact | null>(),
+      outcome: required<UpstreamOutcome<'openaiChatCompletions'>>(),
+      usage: required<Deferred<readonly UsageEntry[]>>(),
+    },
+    stages: [
+      recordUsageStage,
+      createMeasurePerformanceStage<'openaiChatCompletions'>({
+        operation: 'chat',
+        isFirstOutputToken: isOpenAIChatCompletionsOutputEvent,
+      }),
+      computeOpenAIChatCompletionsUsageStage,
+      createNormalizeOpenAIUsageStage<'openaiChatCompletions'>({
+        name: 'normalize-usage:openai-chat-completions',
+        normalizeStreamItem: normalizeOpenAIChatCompletionsUsageEvent,
+      }),
+      shapeOpenAIChatCompletionsStage,
+    ],
+    ending: createProviderDispatchStage<'openaiChatCompletions'>({
+      name: 'provider-dispatch:openai-chat-completions',
+    }),
+    targets: providerTargetsForOperation(plugins, 'openaiChatCompletions'),
+  });

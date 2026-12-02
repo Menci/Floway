@@ -1,11 +1,11 @@
 import { type InputAssistantTurnStateFor } from './assistant-turn-types.ts';
 import { ContentReference, type ContentReferenceSegment } from './types.ts';
 import type { IRJSONObject } from '../../ir/common/json.ts';
-import { parseJSONObject } from '../../shared/json/object.ts';
+import { isPlainJSONObject } from '../../shared/json/object.ts';
 import { hashRoundTripContent } from '../hash.ts';
 import type { InputAssistantTurnByProtocol, InputAssistantTurnFor } from '../input-assistant-turn.ts';
 import type { TextPlacement, TextPlacementIndex } from '../text-groups.ts';
-import { encodeHex } from '@floway-dev/protocols/common';
+import { encodeHex, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 
 const fieldStatePhase: unique symbol = Symbol('ReferenceFieldStatePhase');
 
@@ -140,12 +140,13 @@ const restoresOriginal = <Kind extends ReferenceKind>(field: ReadFieldState<Kind
   if (!field.valid) return false;
   if (field.kind === 'text') return typeof original === 'string' && field.text === original;
   if (typeof original !== 'object' || original === null || Array.isArray(original)) return false;
+  let parsed: unknown;
   try {
-    return JSON.stringify(parseJSONObject(field.text)) === JSON.stringify(original);
-  } catch (error) {
-    if (error instanceof SyntaxError) return false;
-    throw error;
+    parsed = parseJSONWithRawNumbers(field.text);
+  } catch {
+    return false;
   }
+  return isPlainJSONObject(parsed) && JSON.stringify(parsed) === JSON.stringify(original);
 };
 
 interface ReferenceRun {

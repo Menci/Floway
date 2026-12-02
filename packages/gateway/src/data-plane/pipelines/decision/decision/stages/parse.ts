@@ -1,16 +1,18 @@
-import { gatewayFactsFor } from '../../../common/facts.ts';
-import { jsonHttpResponse, localHttpHead, openaiErrorPayload } from '../../../common/lib/errors.ts';
-import { parseJsonRequestBody } from '../../../common/lib/parse-body.ts';
+import { gatewayOperationFacts } from '../../../common/facts.ts';
+import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { invalidRequestResponse } from '../../../common/lib/errors.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { DecisionProtocol } from '@floway-dev/protocols/common';
-import { parseDecisionRequest, type CanonicalDecisionRequest } from '@floway-dev/protocols/decision';
+import {
+  parseDecisionRequest,
+  type CanonicalDecisionRequest,
+  type ParsedDecisionRequest,
+} from '@floway-dev/protocols/decision';
 
-const { defineStage } = gatewayFactsFor<'decision'>();
-
-export const createParseDecisionStage = (dialect: DecisionProtocol) =>
-  defineStage({
-    name: `decision.${dialect}.parse`,
+export const createDecisionParseStage = (dialect: DecisionProtocol) =>
+  gatewayOperationFacts<'decision'>().defineStage({
+    name: `decision:${dialect}:parse`,
     through: {
       request: {
         needs: {
@@ -25,38 +27,37 @@ export const createParseDecisionStage = (dialect: DecisionProtocol) =>
         },
         consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
       },
-      response: { needs: {}, provides: {}, consumes: [] },
     },
     return: {
       provides: {
         http: required<HttpResponseFact | null>(),
       },
     },
-    async execute(facts, scope) {
-      const {
-        'http.url': _url,
-        'http.method': _method,
-        'http.body': body,
-        'serve.startedAt': _startedAt,
-        ...rest
-      } = facts;
-      const invalid = (message: string) => {
+    execute: async (facts, scope) => {
+      // Raw-number parsing keeps a caller's own digits so a same-dialect
+      // forward re-emits `raw` verbatim without float normalization.
+      const json = parseJsonBytes(facts['http.body'] ?? new Uint8Array(0), { preserveRawNumbers: true });
+      if (!json.ok) {
         scope.services.dump?.error('gateway');
-        return { http: jsonHttpResponse(localHttpHead(400), openaiErrorPayload(message)) };
-      };
-      // Raw-number parsing preserves caller digits for same-dialect verbatim forwarding.
-      const parsedBody = parseJsonRequestBody(body, { rawNumbers: true });
-      if (!parsedBody.ok) return invalid('Decision request body must be valid JSON');
+        return { http: invalidRequestResponse('Decision request body must be valid JSON') };
+      }
 
-      let parsed: ReturnType<typeof parseDecisionRequest>;
+      let parsed: ParsedDecisionRequest;
       try {
-        parsed = parseDecisionRequest(dialect, parsedBody.value);
+        parsed = parseDecisionRequest(dialect, json.value);
       } catch (error) {
-        if (!(error instanceof Error)) throw error;
-        return invalid(error.message);
+        scope.services.dump?.error('gateway');
+        return { http: invalidRequestResponse(error instanceof Error ? error.message : String(error)) };
       }
 
       scope.services.dump?.requestedModel(parsed.model);
+      const {
+        'http.url': _url,
+        'http.method': _method,
+        'http.body': _body,
+        'serve.startedAt': _startedAt,
+        ...rest
+      } = facts;
       return await scope.next({
         ...rest,
         requestedModel: parsed.model,

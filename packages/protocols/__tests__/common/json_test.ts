@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { test } from 'vitest';
 
 import {
   finiteJsonNumberValue,
@@ -40,37 +40,20 @@ test('parsePartialJSONWithRawNumbers keeps complete source values from an incomp
   assertEquals(JSON.stringify(value), String.raw`{"__proto__":{"polluted":true},"text":"\ud800","large":900719925474099312345}`);
 });
 
-test('isJsonObject rejects JSON.rawJSON values while accepting plain objects', () => {
-  const json = JSON as typeof JSON & { rawJSON: (text: string) => unknown };
+test('isJsonObject excludes JSON.rawJSON tokens while numeric helpers accept finite raw tokens', () => {
+  const parsed = parseJSONWithRawNumbers('{"float":1.0,"negZero":-0,"huge":1e999,"int":42.0,"neg":-1,"obj":{"a":1}}') as Record<string, unknown>;
 
-  expect(isJsonObject(json.rawJSON('1.0'))).toBe(false);
-  expect(isJsonObject(json.rawJSON('true'))).toBe(false);
-  expect(isJsonObject(json.rawJSON('null'))).toBe(false);
-  expect(isJsonObject(json.rawJSON('"text"'))).toBe(false);
-  expect(isJsonObject(parseJSONWithRawNumbers('1.0'))).toBe(false);
+  assertEquals(isJsonObject(parsed.float), false);
+  assertEquals(isJsonObject(parsed.obj), true);
+  assertEquals(isJsonObject(null), false);
+  assertEquals(isJsonObject([]), false);
 
-  expect(isJsonObject({})).toBe(true);
-  expect(isJsonObject({ rawJSON: '1.0' })).toBe(true);
-  expect(isJsonObject([])).toBe(false);
-  expect(isJsonObject(null)).toBe(false);
-  expect(isJsonObject(42)).toBe(false);
-  expect(isJsonObject('str')).toBe(false);
-});
-
-test('numeric JSON helpers handle raw number tokens and reject non-numeric raw JSON', () => {
-  const json = JSON as typeof JSON & { rawJSON: (text: string) => unknown };
-
-  expect(isFiniteJsonNumber(json.rawJSON('1.0'))).toBe(true);
-  expect(isFiniteJsonNumber(json.rawJSON('1e999'))).toBe(false);
-  expect(isFiniteJsonNumber(json.rawJSON('true'))).toBe(false);
-  expect(isFiniteJsonNumber(json.rawJSON('"1"'))).toBe(false);
-
-  expect(finiteJsonNumberValue(json.rawJSON('2.50'))).toBe(2.5);
-  expect(finiteJsonNumberValue(json.rawJSON('false'))).toBeUndefined();
-
-  expect(nonNegativeJsonInteger(json.rawJSON('3.0'))).toBe(3);
-  expect(Object.is(nonNegativeJsonInteger(json.rawJSON('-0')), 0)).toBe(true);
-  expect(Object.is(nonNegativeJsonInteger(-0), 0)).toBe(true);
-  expect(nonNegativeJsonInteger(json.rawJSON('-1'))).toBeUndefined();
-  expect(nonNegativeJsonInteger(json.rawJSON('1.5'))).toBeUndefined();
+  assertEquals(isFiniteJsonNumber(parsed.float), true);
+  assertEquals(isFiniteJsonNumber(parsed.huge), false);
+  assertEquals(finiteJsonNumberValue(parsed.float), 1);
+  assertEquals(finiteJsonNumberValue(parsed.huge), undefined);
+  assertEquals(nonNegativeJsonInteger(parsed.int), 42);
+  assertEquals(Object.is(nonNegativeJsonInteger(parsed.negZero), 0), true);
+  assertEquals(nonNegativeJsonInteger(parsed.neg), undefined);
+  assertEquals(nonNegativeJsonInteger(1.5), undefined);
 });

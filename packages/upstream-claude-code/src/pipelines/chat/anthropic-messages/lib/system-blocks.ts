@@ -3,24 +3,20 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
 
-// Three-block `system` array sent to Anthropic on the re-mimicry path,
-// plus the per-request fingerprint helper that feeds the billing block.
+// Three-block `system` array sent to Anthropic on the re-mimicry path, plus the
+// per-request fingerprint helper that feeds the billing block.
 //
-// `cch=00000` is a literal placeholder, not a client-computed hash.
-// Anthropic's CC 2.x native binary emits `x-anthropic-billing-header:
-// cc_version=…; cc_entrypoint=cli; cch=00000;` verbatim; sub2api's optional
-// xxhash-based signer defaults OFF and per-request hash mutation poisons
-// Anthropic's prompt cache (claude-code issues #40652, #50085, #68900).
-// https://github.com/Wei-Shaw/sub2api/commit/e51c9e50b5376cb486a0b7123e5f1ec026d5c526
-
+// `cch=00000` is a literal placeholder emitted by Anthropic's CC 2.x native
+// binary; per-request hash mutation poisons Anthropic's prompt cache
+// (anthropics/claude-code issues #40652, #50085, #68900).
 export const IDENTITY_BLOCK: AnthropicMessagesTextBlockParam = {
   type: 'text',
   text: "You are Claude Code, Anthropic's official CLI for Claude.",
 };
 
 // `system[2]` boilerplate carried alongside the identity block on the
-// re-mimicry path, with the upstream's per-prefix cache breakpoint sitting
-// on this block. Aligned to sub2api's `claudeCodeSystemPromptExpansion`.
+// re-mimicry path, with the upstream's per-prefix cache breakpoint sitting on
+// this block. Aligned to sub2api's `claudeCodeSystemPromptExpansion`:
 // https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go#L60-L70
 export const DEFAULT_TEMPLATE_BLOCK: AnthropicMessagesTextBlockParam = {
   type: 'text',
@@ -35,16 +31,14 @@ IMPORTANT: You must NEVER generate or guess URLs for the user unless you are con
  - When referencing specific functions or pieces of code include the pattern file_path:line_number to allow the user to easily navigate to the source code location.
  - When referencing GitHub issues or pull requests, use the owner/repo#123 format (e.g. anthropics/claude-code#100) so they render as clickable links.
  - Do not use a colon before tool calls. Your tool calls may not be shown directly in the output, so text like "Let me read the file:" followed by a read tool call should just be "Let me read the file." with a period.`,
-  // Explicit `ttl: '5m'` matches sub2api to keep the cached prefix active
-  // across turns without consuming the 1h cache tier.
-  // https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_service.go#L4350-L4357
+  // Explicit `ttl: '5m'` matches sub2api's `gateway_service.go:4350-4357`.
   cache_control: { type: 'ephemeral', ttl: '5m' },
 };
 
-// 12-char ASCII salt, NOT hex-decoded.
+// 12-char ASCII salt, NOT hex-decoded. Ported from sub2api's
+// `backend/internal/service/gateway_billing_block.go`:
 // https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_billing_block.go#L13
 const FINGERPRINT_SALT_ASCII = '59cf53e54c78';
-
 const FINGERPRINT_INDICES = [4, 7, 20] as const;
 
 const encoder = new TextEncoder();
@@ -61,9 +55,9 @@ const extractFirstUserText = (body: AnthropicMessagesPayload): string => {
   return '';
 };
 
-// SHA-256(salt + body-derived 3 bytes + version), first 3 hex chars. The
-// 3 body-derived bytes come from UTF-8 indices 4, 7, 20 of the first
-// user-message text; positions past the end are filled with 0x30 ('0').
+// SHA-256(salt + body-derived 3 bytes + version), first 3 hex chars. The 3
+// body-derived bytes come from UTF-8 indices 4, 7, 20 of the first user-message
+// text; positions past the end are filled with 0x30 ('0').
 export const computeCcVersionFingerprint = (version: string, body: AnthropicMessagesPayload): string => {
   const utf8 = encoder.encode(extractFirstUserText(body));
   const chars = new Uint8Array(FINGERPRINT_INDICES.length);
@@ -80,8 +74,8 @@ export const computeCcVersionFingerprint = (version: string, body: AnthropicMess
   return bytesToHex(sha256(input)).slice(0, 3);
 };
 
-// Billing-attribution block placed at `system[0]` on the re-mimicry path,
-// before the cache breakpoint on `system[2]`.
+// Sits BEFORE the cache breakpoint on `system[2]` so per-request fingerprint
+// bytes do not invalidate the cached identity+template prefix.
 export const buildBillingBlock = (version: string, fingerprint: string): AnthropicMessagesTextBlockParam => ({
   type: 'text',
   text: `x-anthropic-billing-header: cc_version=${version}.${fingerprint}; cc_entrypoint=cli; cch=00000;`,

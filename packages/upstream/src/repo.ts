@@ -35,16 +35,3 @@ export interface UpstreamRuntimeRepo {
   recordUpstreamMetric(upstreamId: string, name: string, labels: UpstreamMetricLabels, value: number, timestamp: number): Promise<void>;
   upstreams: UpstreamsRepoSlim;
 }
-
-let _accessor: (() => UpstreamRuntimeRepo) | null = null;
-
-// Called once at boot from packages/gateway; gives provider helpers a callable
-// that returns the live repo (lazy so the accessor can run after initRepo).
-export const initUpstreamRuntimeRepo = (accessor: () => UpstreamRuntimeRepo): void => {
-  _accessor = accessor;
-};
-
-export const getUpstreamRuntimeRepo = (): UpstreamRuntimeRepo => {
-  if (!_accessor) throw new Error('Upstream runtime repo not initialized — call initUpstreamRuntimeRepo() first');
-  return _accessor();
-};
