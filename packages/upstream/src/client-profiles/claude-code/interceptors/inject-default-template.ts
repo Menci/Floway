@@ -22,7 +22,7 @@ export const injectDefaultTemplate = async <TResult>(
     throw new Error('inject-default-template: expected system to be an array (inject-billing-block must run first)');
   }
   const system = ctx.payload.system;
-  const templateBlock = pickDefaultTemplateBlock(ctx.payload.model);
+  const templateBlock = pickDefaultTemplateBlock(ctx.rawModelId ?? ctx.model.upstreamModelId);
   const nextSystem = [...system, templateBlock];
   const protectedIndices = new Set<number>([nextSystem.length - 1]);
   const identityIndex = system.findIndex(b => b.text === IDENTITY_BLOCK.text && Boolean(b.cache_control));

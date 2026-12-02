@@ -11,9 +11,17 @@ import type { UpstreamStreamResult } from '@floway-dev/upstream';
 const okEvents = (): Promise<UpstreamStreamResult<AnthropicMessagesStreamEventEx>> =>
   Promise.resolve({ ok: true, events: (async function* () {})(), modelKey: 'test' });
 
-const invocation = (payload: AnthropicMessagesPayload): AnthropicMessagesBoundaryCtx => ({
+const invocation = (
+  payload: AnthropicMessagesPayload,
+  opts: { upstreamModelId?: string; rawModelId?: string } = {},
+): AnthropicMessagesBoundaryCtx => ({
   payload,
-  model: stubUpstreamModel({ endpoints: { anthropicMessages: {} } }),
+  model: stubUpstreamModel({
+    id: payload.model,
+    upstreamModelId: opts.upstreamModelId ?? payload.model,
+    endpoints: { anthropicMessages: {} },
+  }),
+  ...(opts.rawModelId !== undefined ? { rawModelId: opts.rawModelId } : {}),
   upstreamId: 'up_test',
 });
 
@@ -163,4 +171,34 @@ test('injects cached identity + Lean template and retains last 2 message breakpo
   assertEquals(msgContent[1]!.cache_control, undefined);
   assertEquals(msgContent[2]!.cache_control, { type: 'ephemeral' });
   assertEquals(msgContent[3]!.cache_control, { type: 'ephemeral' });
+});
+
+test('picks template using upstreamModelId / rawModelId rather than public model alias', async () => {
+  const aliasCtx = invocation(
+    {
+      model: 'my-claude-alias',
+      max_tokens: 16,
+      messages: [{ role: 'user', content: 'hi' }],
+      system: [billingBlock],
+    },
+    { upstreamModelId: 'claude-opus-5-5' },
+  );
+
+  await injectIdentityBlock(aliasCtx, {}, () => injectDefaultTemplate(aliasCtx, {}, okEvents));
+  if (!Array.isArray(aliasCtx.payload.system)) throw new Error('expected system to be an array');
+  assertEquals(aliasCtx.payload.system[2], LEAN_TEMPLATE_BLOCK);
+
+  const rawOverrideCtx = invocation(
+    {
+      model: 'claude-opus-5-5',
+      max_tokens: 16,
+      messages: [{ role: 'user', content: 'hi' }],
+      system: [billingBlock],
+    },
+    { upstreamModelId: 'claude-opus-5-5', rawModelId: 'claude-sonnet-4-5-20250929' },
+  );
+
+  await injectIdentityBlock(rawOverrideCtx, {}, () => injectDefaultTemplate(rawOverrideCtx, {}, okEvents));
+  if (!Array.isArray(rawOverrideCtx.payload.system)) throw new Error('expected system to be an array');
+  assertEquals(rawOverrideCtx.payload.system[2], DEFAULT_TEMPLATE_BLOCK);
 });

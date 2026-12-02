@@ -170,10 +170,8 @@ export const computeCcVersionFingerprint = (version: string, body: AnthropicMess
 // at line 4581.
 export const ANTHROPIC_CACHE_BREAKPOINT_CAP = 4;
 
-type BreakpointSlot =
-  | { readonly kind: 'tool'; readonly index: number }
-  | { readonly kind: 'system'; readonly index: number }
-  | { readonly kind: 'message'; readonly messageIndex: number; readonly blockIndex: number };
+const hasCacheControl = (item: object): boolean =>
+  'cache_control' in item && Boolean((item as { cache_control?: unknown }).cache_control);
 
 const stripCacheControl = <T extends object>(item: T): T => {
   if (!('cache_control' in item)) return item;
@@ -181,92 +179,50 @@ const stripCacheControl = <T extends object>(item: T): T => {
   return rest as T;
 };
 
-// Enforces Anthropic's 4-breakpoint cap while keeping our injected Claude Code
-// `system` breakpoints (`protectedSystemIndices`) intact. When caller-supplied
-// breakpoints exceed the remaining budget (`cap - protectedCount`), strips the
-// earliest caller breakpoints in Anthropic's prefix order (`tools` -> other
-// `system` -> `messages`) so the caller's LAST breakpoints are preserved.
+const mapRight = <T>(items: readonly T[], fn: (item: T, index: number) => T): T[] => {
+  const result = new Array<T>(items.length);
+  for (let i = items.length - 1; i >= 0; i--) {
+    result[i] = fn(items[i]!, i);
+  }
+  return result;
+};
+
+// Enforces Anthropic's 4-breakpoint cap while keeping injected Claude Code
+// `system` breakpoints (`protectedSystemIndices`) intact.
+//
+// Reserve-then-walk-backward: reserve budget for protected system blocks first,
+// then walk caller breakpoints backward in reverse Anthropic prefix order
+// (`messages` -> non-protected `system` -> `tools`), keeping each breakpoint
+// until the remaining budget reaches 0 and stripping any earlier ones.
 export const trimCallerCacheBreakpoints = (
   payload: AnthropicMessagesPayload,
   protectedSystemIndices: ReadonlySet<number>,
 ): AnthropicMessagesPayload => {
-  let protectedCount = 0;
-  const callerSlots: BreakpointSlot[] = [];
+  const protectedCount = Array.isArray(payload.system)
+    ? payload.system.filter((block, i) => protectedSystemIndices.has(i) && Boolean(block.cache_control)).length
+    : 0;
 
-  if (payload.tools) {
-    for (let i = 0; i < payload.tools.length; i++) {
-      const tool = payload.tools[i]!;
-      if ('cache_control' in tool && tool.cache_control) {
-        callerSlots.push({ kind: 'tool', index: i });
-      }
+  let remaining = Math.max(0, ANTHROPIC_CACHE_BREAKPOINT_CAP - protectedCount);
+  const keepOrStrip = <T extends object>(item: T): T => {
+    if (!hasCacheControl(item)) return item;
+    if (remaining > 0) {
+      remaining--;
+      return item;
     }
-  }
+    return stripCacheControl(item);
+  };
 
-  if (Array.isArray(payload.system)) {
-    for (let i = 0; i < payload.system.length; i++) {
-      const block = payload.system[i]!;
-      if (!block.cache_control) continue;
-      if (protectedSystemIndices.has(i)) {
-        protectedCount++;
-      } else {
-        callerSlots.push({ kind: 'system', index: i });
-      }
-    }
-  }
+  const messages = mapRight(payload.messages, message => (
+    typeof message.content === 'string'
+      ? message
+      : { ...message, content: mapRight(message.content, keepOrStrip) }
+  ));
 
-  for (let m = 0; m < payload.messages.length; m++) {
-    const message = payload.messages[m]!;
-    if (typeof message.content === 'string') continue;
-    for (let b = 0; b < message.content.length; b++) {
-      const block = message.content[b]!;
-      if ('cache_control' in block && block.cache_control) {
-        callerSlots.push({ kind: 'message', messageIndex: m, blockIndex: b });
-      }
-    }
-  }
-
-  const callerBudget = Math.max(0, ANTHROPIC_CACHE_BREAKPOINT_CAP - protectedCount);
-  const dropCount = callerSlots.length - callerBudget;
-  if (dropCount <= 0) return payload;
-
-  const toDrop = callerSlots.slice(0, dropCount);
-  const dropTools = new Set<number>();
-  const dropSystem = new Set<number>();
-  const dropMessageBlocks = new Map<number, Set<number>>();
-
-  for (const slot of toDrop) {
-    if (slot.kind === 'tool') {
-      dropTools.add(slot.index);
-    } else if (slot.kind === 'system') {
-      dropSystem.add(slot.index);
-    } else {
-      let blocks = dropMessageBlocks.get(slot.messageIndex);
-      if (!blocks) {
-        blocks = new Set<number>();
-        dropMessageBlocks.set(slot.messageIndex, blocks);
-      }
-      blocks.add(slot.blockIndex);
-    }
-  }
-
-  const tools = dropTools.size > 0 && payload.tools
-    ? payload.tools.map((tool, i) => (dropTools.has(i) ? stripCacheControl(tool) : tool))
-    : payload.tools;
-
-  const system = dropSystem.size > 0 && Array.isArray(payload.system)
-    ? payload.system.map((block, i) => (dropSystem.has(i) ? stripCacheControl(block) : block))
+  const system = Array.isArray(payload.system)
+    ? mapRight(payload.system, (block, i) => (protectedSystemIndices.has(i) ? block : keepOrStrip(block)))
     : payload.system;
 
-  const messages = dropMessageBlocks.size > 0
-    ? payload.messages.map((message, m) => {
-        const blocksToDrop = dropMessageBlocks.get(m);
-        if (!blocksToDrop || typeof message.content === 'string') return message;
-        return {
-          ...message,
-          content: message.content.map((block, b) => (blocksToDrop.has(b) ? stripCacheControl(block) : block)),
-        };
-      })
-    : payload.messages;
+  const tools = payload.tools ? mapRight(payload.tools, keepOrStrip) : payload.tools;
 
   return {
     ...payload,

@@ -10,5 +10,6 @@ import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-m
 export interface AnthropicMessagesBoundaryCtx {
   payload: AnthropicMessagesPayload;
   readonly model: UpstreamModel;
+  readonly rawModelId?: string;
   readonly upstreamId: string;
 }
