@@ -245,7 +245,7 @@ const finalizeCopilotModels = (
     // on `flagOverrides` so the dashboard can show which flags the
     // provider forces on this specific model.
     const flagOverrides = defaultFlagsForCopilotModel(draft);
-    const enabledFlags = resolveEffectiveFlags([COPILOT_DEFAULT_FLAGS, upstreamOverrides, flagOverrides]);
+    const enabledFlags = resolveEffectiveFlags(COPILOT_DEFAULT_FLAGS, [upstreamOverrides, flagOverrides]);
     models.push({
       ...draft,
       enabledFlags,

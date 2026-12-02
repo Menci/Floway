@@ -43,14 +43,12 @@ export function FeatureFlagsEditor({
   inherited,
   onChange,
   readOnly = false,
-  unavailable,
   value,
 }: {
   defaults: FlagDefaults;
   inherited?: FlagOverrides | undefined;
   onChange: (value: FlagOverrides) => void;
   readOnly?: boolean | undefined;
-  unavailable: readonly FlagId[];
   value: FlagOverrides;
 }) {
   const { t } = useTranslation();
@@ -59,10 +57,10 @@ export function FeatureFlagsEditor({
     if (state === 'inherit') delete next[id]; else next[id] = state === 'on';
     onChange(next);
   };
-  const inheritedValue = (id: string) => inherited?.[id as keyof FlagOverrides] ?? defaults[id as keyof FlagDefaults] ?? false;
+  const inheritedValue = (id: string) => inherited?.[id as keyof FlagOverrides] ?? defaults[id as keyof FlagDefaults] === true;
   const groupedFlags = flagGroupOrder.map(id => ({
     id,
-    flags: OPTIONAL_FLAG_IDS.filter(flagId => flagGroupById[flagId] === id && !unavailable.includes(flagId)),
+    flags: OPTIONAL_FLAG_IDS.filter(flagId => flagGroupById[flagId] === id && defaults[flagId] !== 'unavailable'),
   })).filter(group => group.flags.length > 0);
 
   // Deliberately not `SettingsCard`: a flag row carries a multi-paragraph

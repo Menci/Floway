@@ -1,7 +1,6 @@
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
 import type {
   FlagDefaults,
-  FlagId,
   FlagOverrides,
   ModelPrefixConfig,
   ProxyFallbackEntry,
@@ -143,7 +142,6 @@ interface SerializedUpstreamRecordBase {
   updated_at: string;
   flag_overrides: FlagOverrides;
   flag_defaults: FlagDefaults;
-  unavailable_flags: FlagId[];
   disabled_public_model_ids: string[];
   proxy_fallback_list: ProxyFallbackEntry[];
   model_prefix: ModelPrefixConfig | null;

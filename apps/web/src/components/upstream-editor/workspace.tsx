@@ -294,7 +294,7 @@ function UpstreamFlagsTab({
 }) {
   const { control } = useFormContext<UpstreamEditorValues>();
   const config = useWatch({ control, name: 'config' });
-  return <FeatureFlagsEditor defaults={effectiveFlagDefaults(record, config)} readOnly={readOnly} unavailable={record.unavailable_flags} value={field.value} onChange={field.onChange} />;
+  return <FeatureFlagsEditor defaults={effectiveFlagDefaults(record, config)} readOnly={readOnly} value={field.value} onChange={field.onChange} />;
 }
 
 function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelection, modelsError, modelsLoading, onModelLocatorCommit, onModelSelectionChange, onOpenModel, onRefreshModels, onViewChange, onYamlDraftChange, readOnly, record, revealValidation, selectedUpstreamModelId, view, yamlDraft }: {

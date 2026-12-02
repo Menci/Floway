@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 
 import { decodeUpstreamFlagOverrides, decodeUpstreamManualModel } from '../../src/repo/upstream-codecs.ts';
 import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
-import { parseFlagOverridesWire, resolveEffectiveFlags, type UpstreamModelConfig } from '@floway-dev/upstream';
+import { OPTIONAL_FLAG_IDS, parseFlagOverridesWire, resolveEffectiveFlags, type FlagDefaults, type UpstreamModelConfig } from '@floway-dev/upstream';
 
 const MIGRATION = '0083_canonical_protocol_names.sql';
 
@@ -86,7 +86,7 @@ test('the canonical flag-id migration renames the four protocol ids and keeps ev
 
   // The toggles still resolve to the same behavior, read the way the provider
   // reads them: on stays on, off stays off, under the new names.
-  expect([...resolveEffectiveFlags([overrides, modelOverrides(manualModels, 'wire-a')])].sort()).toEqual([
+  expect([...resolveEffectiveFlags(Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults, [overrides, modelOverrides(manualModels, 'wire-a')])].sort()).toEqual([
     'openai-responses-compact-shim',
     'openai-responses-web-search-shim',
     'usage-exclusive-cached-tokens',

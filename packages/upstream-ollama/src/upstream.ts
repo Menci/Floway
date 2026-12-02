@@ -95,7 +95,7 @@ export const projectOllamaManualModels = (
 ): UpstreamModel[] => {
   assertOllamaUpstreamRecord(record);
   return manualModels.map(model => {
-    const enabledFlags = resolveEffectiveFlags([OLLAMA_DEFAULT_FLAGS, record.flagOverrides, model.flagOverrides]);
+    const enabledFlags = resolveEffectiveFlags(OLLAMA_DEFAULT_FLAGS, [record.flagOverrides, model.flagOverrides]);
     const endpoints = model.endpoints;
     const kind = kindForEndpoints(endpoints);
     const internal: UpstreamModel = {
@@ -121,7 +121,7 @@ export const projectOllamaManualModels = (
 
 export const createOllamaUpstream = (record: UpstreamRecord): Upstream => {
   const { config } = assertOllamaUpstreamRecord(record);
-  const upstreamFlags = resolveEffectiveFlags([OLLAMA_DEFAULT_FLAGS, record.flagOverrides]);
+  const upstreamFlags = resolveEffectiveFlags(OLLAMA_DEFAULT_FLAGS, [record.flagOverrides]);
   const state = readOllamaUpstreamState(record.state);
 
   // Cloud inference arms a paired usage/balance refresh. Account identity has

@@ -1,6 +1,6 @@
 import { HTTPException } from 'hono/http-exception';
 
-import { effectiveFlagOverrides, flagDefaultsForKind } from '../../data-plane/upstreams/registry.ts';
+import { flagDefaultsForKind } from '../../data-plane/upstreams/registry.ts';
 import { getRepo } from '../../repo/index.ts';
 import { isModelsCacheDue, MODEL_CATALOG_REVISION } from '../../repo/models-cache-contract.ts';
 import type { StoredUpstreamRecord, UpstreamModelEntry, UpstreamModelsWritePayload } from '../../repo/types.ts';
@@ -170,7 +170,7 @@ const planReplaceModelsWrite = async (
       const prevProfileFlags = profileFlagsForRecord(previous);
       const nextProfileFlags = profileFlagsForRecord(next);
       const profileFlagsChanged = serializeStoredConfig(prevProfileFlags ?? {}) !== serializeStoredConfig(nextProfileFlags ?? {});
-      const upstreamFlags = resolveEffectiveFlags([flagDefaultsForKind(next.kind), nextProfileFlags, effectiveFlagOverrides(next)]);
+      const upstreamFlags = resolveEffectiveFlags(flagDefaultsForKind(next.kind), [nextProfileFlags, next.flagOverrides]);
       const keptAuto: UpstreamModelEntry[] = existingAuto
         .filter(({ model }) => !overriddenIds.has(model.upstreamModelId))
         .map(({ model }) => ({

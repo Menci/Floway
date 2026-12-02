@@ -135,7 +135,6 @@ export function ModelDetail({
         defaults={flagDefaults ?? record.flag_defaults}
         inherited={upstreamFlags}
         readOnly={fieldsReadOnly}
-        unavailable={record.unavailable_flags}
         value={row.config.flagOverrides ?? {}}
         onChange={flagOverrides => patch({ flagOverrides: Object.keys(flagOverrides).length === 0 ? undefined : flagOverrides })}
       /> : <>

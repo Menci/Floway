@@ -1,11 +1,10 @@
-import { CLAUDE_CODE_DEFAULT_FLAGS, CLAUDE_CODE_UNAVAILABLE_FLAGS } from './defaults.ts';
+import { CLAUDE_CODE_DEFAULT_FLAGS } from './defaults.ts';
 import { createClaudeCodeUpstream } from './upstream.ts';
 import type { UpstreamModule } from '@floway-dev/upstream';
 
 export const claudeCodeUpstreamModule: UpstreamModule = {
   create: createClaudeCodeUpstream,
   defaultFlags: CLAUDE_CODE_DEFAULT_FLAGS,
-  unavailableFlags: CLAUDE_CODE_UNAVAILABLE_FLAGS,
 };
 
 export * from './config.ts';

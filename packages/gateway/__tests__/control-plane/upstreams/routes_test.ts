@@ -866,7 +866,7 @@ test('PATCH /api/upstreams recomputes cached auto model flags when clientProfile
   assertEquals(afterFlag[0]!.model.enabledFlags.has('vendor-deepseek'), true);
 });
 
-test('upstream routes reject overrides for flags unavailable on the kind and expose the unavailable list', async () => {
+test('upstream routes reject overrides for flags unavailable on the kind and mark them in flag_defaults', async () => {
   const { repo, adminSession } = await setupAppTest();
   await repo.upstreams.deleteAll();
   await withMockedFetch(
@@ -887,7 +887,8 @@ test('upstream routes reject overrides for flags unavailable on the kind and exp
       })));
       assertEquals(createdResponse.status, 201);
       const created = (await createdResponse.json()) as JsonObject;
-      assertEquals(created.unavailable_flags, ['vendor-deepseek', 'vendor-qwen', 'vendor-mistral']);
+      assertEquals(created.flag_defaults['vendor-deepseek'], 'unavailable');
+      assertEquals(created.flag_defaults['strip-prompt-cache-key'], false);
 
       const patched = await requestApp(`/api/upstreams/${created.id}`, {
         ...authed(adminSession, { flag_overrides: { 'vendor-mistral': false } }),

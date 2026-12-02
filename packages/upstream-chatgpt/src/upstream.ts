@@ -40,7 +40,7 @@ export const createChatGPTUpstream = (record: UpstreamRecord): Upstream => {
   // (no per-model override layer). Threaded into every UpstreamModel emitted
   // by getModels so interceptors can read the effective flag set
   // without re-resolving.
-  const enabledFlags = resolveEffectiveFlags([CHATGPT_DEFAULT_FLAGS, record.flagOverrides]);
+  const enabledFlags = resolveEffectiveFlags(CHATGPT_DEFAULT_FLAGS, [record.flagOverrides]);
 
   // Locate the pool's active credential inside a state document. Throw rather
   // than guess when it is missing — a row that has lost its credential by id

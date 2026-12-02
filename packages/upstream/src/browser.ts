@@ -8,7 +8,8 @@ export type * from './flags.ts';
 export {
   OPTIONAL_FLAG_IDS,
   isKnownFlagId,
-  omitFlags,
+  unavailableFlagIds,
+  withoutUnavailableFlags,
   validateFlagOverridesRecord,
   parseFlagOverridesWire,
   resolveEffectiveFlags,

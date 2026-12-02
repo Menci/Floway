@@ -1,4 +1,4 @@
-import type { FlagDefaults, FlagId } from '@floway-dev/upstream';
+import type { FlagDefaults } from '@floway-dev/upstream';
 
 // Exhaustive flag defaults for configurable custom HTTP upstreams.
 export const CUSTOM_DEFAULT_FLAGS: FlagDefaults = {
@@ -30,6 +30,3 @@ export const CUSTOM_DEFAULT_FLAGS: FlagDefaults = {
   'usage-exclusive-cached-tokens': false,
   'openai-responses-store-false': false,
 };
-
-// Endpoints and models are operator-configured, so every flag can apply.
-export const CUSTOM_UNAVAILABLE_FLAGS: readonly FlagId[] = [];

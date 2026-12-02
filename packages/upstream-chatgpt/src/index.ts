@@ -1,11 +1,10 @@
-import { CHATGPT_DEFAULT_FLAGS, CHATGPT_UNAVAILABLE_FLAGS } from './defaults.ts';
+import { CHATGPT_DEFAULT_FLAGS } from './defaults.ts';
 import { createChatGPTUpstream } from './upstream.ts';
 import type { UpstreamModule } from '@floway-dev/upstream';
 
 export const chatgptUpstreamModule: UpstreamModule = {
   create: createChatGPTUpstream,
   defaultFlags: CHATGPT_DEFAULT_FLAGS,
-  unavailableFlags: CHATGPT_UNAVAILABLE_FLAGS,
 };
 
 export * from './access-token.ts';

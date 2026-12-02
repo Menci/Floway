@@ -93,7 +93,7 @@ export const projectCustomManualModels = (
   const { config } = assertCustomUpstreamRecord(record);
   const profileFlags = customProfileFlags(config);
   return manualModels.map(model => {
-    const enabledFlags = resolveEffectiveFlags([CUSTOM_DEFAULT_FLAGS, profileFlags, record.flagOverrides, model.flagOverrides]);
+    const enabledFlags = resolveEffectiveFlags(CUSTOM_DEFAULT_FLAGS, [profileFlags, record.flagOverrides, model.flagOverrides]);
     const endpoints = model.endpoints;
     const kind = kindForEndpoints(endpoints);
     const internal: UpstreamModel = {
@@ -124,7 +124,7 @@ export const projectCustomModels = (
   const configuredEndpoints = config.endpoints;
   // Only the upstream layer applies to auto models (no per-model override
   // layer). Manual models layer their own flag overrides on top.
-  const upstreamFlags = resolveEffectiveFlags([CUSTOM_DEFAULT_FLAGS, customProfileFlags(config), record.flagOverrides]);
+  const upstreamFlags = resolveEffectiveFlags(CUSTOM_DEFAULT_FLAGS, [customProfileFlags(config), record.flagOverrides]);
   const effectiveManualModels = projectCustomManualModels(record, manualModels);
 
   if (!config.modelsFetch.enabled || response === undefined) {

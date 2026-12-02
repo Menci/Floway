@@ -21,7 +21,7 @@ export const createClaudeCodeUpstream = (record: UpstreamRecord): Upstream => {
   assertClaudeCodeUpstreamRecord(record);
   assertClaudeCodeUpstreamState(record.state);
 
-  const enabledFlags = resolveEffectiveFlags([CLAUDE_CODE_DEFAULT_FLAGS, record.flagOverrides]);
+  const enabledFlags = resolveEffectiveFlags(CLAUDE_CODE_DEFAULT_FLAGS, [record.flagOverrides]);
 
   const instance: UpstreamInstance = {
     runScheduledTask: options => runClaudeCodeScheduledTask(record, options),

@@ -1,11 +1,10 @@
-import { OLLAMA_DEFAULT_FLAGS, OLLAMA_UNAVAILABLE_FLAGS } from './defaults.ts';
+import { OLLAMA_DEFAULT_FLAGS } from './defaults.ts';
 import { createOllamaUpstream } from './upstream.ts';
 import type { UpstreamModule } from '@floway-dev/upstream';
 
 export const ollamaUpstreamModule: UpstreamModule = {
   create: createOllamaUpstream,
   defaultFlags: OLLAMA_DEFAULT_FLAGS,
-  unavailableFlags: OLLAMA_UNAVAILABLE_FLAGS,
 };
 
 export { createOllamaUpstream, projectOllamaManualModels } from './upstream.ts';

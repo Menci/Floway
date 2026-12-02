@@ -6,7 +6,7 @@ import { isValidUpstreamKind, upstreamErrorMessage as errorMessage } from './sha
 import type { FullSerializedUpstreamRecord, ModelsCacheStatus, RedactedSerializedUpstreamRecord } from './types.ts';
 import { checkMany, loadSubjectAccessResolver } from '../../access-control/check.ts';
 import { type UpstreamAccess, resolveUpstreamAccesses, resolveUpstreamEditLevel } from '../../access-control/upstream-edit.ts';
-import { unavailableFlagsForKind } from '../../data-plane/upstreams/registry.ts';
+import { flagDefaultsForKind } from '../../data-plane/upstreams/registry.ts';
 import { type AuthedContext, effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
 import { type CtxWithJson, type CtxWithQuery } from '../../middleware/zod-validator.ts';
 import { getRepo } from '../../repo/index.ts';
@@ -29,6 +29,7 @@ import {
   type UpstreamModelConfig,
   type UpstreamKind,
   type UpstreamRecord,
+  unavailableFlagIds,
 } from '@floway-dev/upstream';
 import { assertAzureUpstreamRecord } from '@floway-dev/upstream-azure';
 import { type ChatGPTQuotaSnapshotMap, type ChatGPTUpstreamConfig, assertChatGPTUpstreamRecord, assertChatGPTUpstreamState, getChatGPTQuota, patchChatGPTIdentityMetadata } from '@floway-dev/upstream-chatgpt';
@@ -220,7 +221,7 @@ const validateProxyFallbackList = (
 };
 
 const unavailableFlagOverridesError = (kind: UpstreamKind, overrides: FlagOverrides): string | null => {
-  const ids = unavailableFlagsForKind(kind).filter(id => id in overrides);
+  const ids = unavailableFlagIds(flagDefaultsForKind(kind)).filter(id => id in overrides);
   return ids.length === 0 ? null : `flag_overrides ids unavailable for ${kind} upstreams: ${ids.join(', ')}`;
 };
 

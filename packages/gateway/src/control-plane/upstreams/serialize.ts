@@ -3,8 +3,8 @@ import type {
   FullSerializedUpstreamRecord,
   RedactedSerializedUpstreamRecord,
 } from './types.ts';
-import { effectiveFlagOverrides, flagDefaultsForKind, unavailableFlagsForKind } from '../../data-plane/upstreams/registry.ts';
-import type { FlagOverrides, ProxyFallbackEntry, UpstreamModelConfig, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
+import { flagDefaultsForKind } from '../../data-plane/upstreams/registry.ts';
+import { withoutUnavailableFlags, type FlagOverrides, type ProxyFallbackEntry, type UpstreamModelConfig, type UpstreamKind, type UpstreamRecord } from '@floway-dev/upstream';
 import { assertAzureUpstreamRecord } from '@floway-dev/upstream-azure';
 import { assertChatGPTUpstreamRecord, assertChatGPTUpstreamState } from '@floway-dev/upstream-chatgpt';
 import { assertClaudeCodeUpstreamRecord, assertClaudeCodeUpstreamState } from '@floway-dev/upstream-claude-code';
@@ -26,9 +26,8 @@ const serializeBase = (upstream: UpstreamRecord) => ({
   sort_order: upstream.sortOrder,
   created_at: upstream.createdAt,
   updated_at: upstream.updatedAt,
-  flag_overrides: { ...effectiveFlagOverrides(upstream) },
+  flag_overrides: withoutUnavailableFlags(upstream.flagOverrides, flagDefaultsForKind(upstream.kind)),
   flag_defaults: flagDefaultsForKind(upstream.kind),
-  unavailable_flags: [...unavailableFlagsForKind(upstream.kind)],
   disabled_public_model_ids: [...upstream.disabledPublicModelIds],
   proxy_fallback_list: upstream.proxyFallbackList.map(entry => entry.colos === undefined
     ? { id: entry.id }
@@ -209,7 +208,6 @@ const blueprintBase = (kind: UpstreamKind) => ({
   updated_at: '',
   flag_overrides: {} as FlagOverrides,
   flag_defaults: flagDefaultsForKind(kind),
-  unavailable_flags: [...unavailableFlagsForKind(kind)],
   disabled_public_model_ids: [] as string[],
   proxy_fallback_list: [] as ProxyFallbackEntry[],
   model_prefix: null,
