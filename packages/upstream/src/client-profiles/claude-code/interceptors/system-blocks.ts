@@ -179,13 +179,8 @@ const stripCacheControl = <T extends object>(item: T): T => {
   return rest as T;
 };
 
-const mapRight = <T>(items: readonly T[], fn: (item: T, index: number) => T): T[] => {
-  const result = new Array<T>(items.length);
-  for (let i = items.length - 1; i >= 0; i--) {
-    result[i] = fn(items[i]!, i);
-  }
-  return result;
-};
+const mapRight = <T>(items: readonly T[], fn: (item: T, index: number) => T): T[] =>
+  items.toReversed().map((item, i) => fn(item, items.length - 1 - i)).toReversed();
 
 // Enforces Anthropic's 4-breakpoint cap while keeping injected Claude Code
 // `system` breakpoints (`protectedSystemIndices`) intact.
