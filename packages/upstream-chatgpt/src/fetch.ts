@@ -305,8 +305,8 @@ const buildChatGPTRequestIdentity = (
 // attempt.ts, so they hash the same prefix as the original turn and get
 // the same session id — no server-side session map required.
 const deriveSessionIdFromInput = (body: ChatGPTOpenAIResponsesBody, sessionSeedText?: string): string | null => {
-  if (sessionSeedText !== undefined) {
-    return sha256JsonUuid(sessionSeedText, '\u0001');
+  if (sessionSeedText) {
+    return sha256JsonUuid(sessionSeedText, 'session-seed\u0001');
   }
   const seed = seedUpToFirstUserMessage(body.input);
   if (seed === null) return null;

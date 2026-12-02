@@ -135,3 +135,34 @@ test('captures pre-rewrite first user message text as sessionSeedText under rewr
   await withRoleCompatibilityApplied(invocation, gatewayCtx, okEvents);
   assertEquals(invocation.sessionSeedText, 'first real user turn');
 });
+
+test('serializes non-text first user content as sessionSeedText and ignores empty content', async () => {
+  const imageContent = [{ type: 'input_image' as const, detail: 'auto' as const, image_url: 'https://example.com/a.png' }];
+  const withImage: OpenAIResponsesInvocation = {
+    payload: {
+      model: 'test-model',
+      instructions: 'top rules',
+      input: [{ type: 'message', role: 'user', content: imageContent }],
+    },
+    candidate: stubModelCandidate({ enabledFlags: new Set([rewriteAllSystemToUserFlag]) }),
+    targetApi: 'openaiResponses',
+    headers: new Headers(),
+    action: 'generate',
+  };
+  const withEmpty: OpenAIResponsesInvocation = {
+    payload: {
+      model: 'test-model',
+      instructions: 'top rules',
+      input: [{ type: 'message', role: 'user', content: [] }],
+    },
+    candidate: stubModelCandidate({ enabledFlags: new Set([rewriteAllSystemToUserFlag]) }),
+    targetApi: 'openaiResponses',
+    headers: new Headers(),
+    action: 'generate',
+  };
+
+  await withRoleCompatibilityApplied(withImage, gatewayCtx, okEvents);
+  await withRoleCompatibilityApplied(withEmpty, gatewayCtx, okEvents);
+  assertEquals(withImage.sessionSeedText, JSON.stringify(imageContent));
+  assertEquals(withEmpty.sessionSeedText, undefined);
+});

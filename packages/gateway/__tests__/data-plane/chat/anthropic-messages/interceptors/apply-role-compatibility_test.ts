@@ -144,3 +144,36 @@ test('captures pre-rewrite first user message text as sessionSeedText under rewr
   await withRoleCompatibilityApplied(invocation, gatewayCtx, okEvents);
   assertEquals(invocation.sessionSeedText, 'first real user turn');
 });
+
+test('serializes non-text first user content as sessionSeedText and ignores empty content', async () => {
+  const imageContent = [{ type: 'image' as const, source: { type: 'url' as const, url: 'https://example.com/a.png' } }];
+  const withImage: AnthropicMessagesInvocation = {
+    payload: {
+      model: 'test-model',
+      max_tokens: 1,
+      system: 'top rules',
+      messages: [{ role: 'user', content: imageContent }],
+    },
+    candidate: stubModelCandidate({ enabledFlags: new Set([rewriteAllSystemToUserFlag]) }),
+    targetApi: 'anthropicMessages',
+    headers: new Headers(),
+    anthropicBeta: [],
+  };
+  const withEmpty: AnthropicMessagesInvocation = {
+    payload: {
+      model: 'test-model',
+      max_tokens: 1,
+      system: 'top rules',
+      messages: [{ role: 'user', content: [] }],
+    },
+    candidate: stubModelCandidate({ enabledFlags: new Set([rewriteAllSystemToUserFlag]) }),
+    targetApi: 'anthropicMessages',
+    headers: new Headers(),
+    anthropicBeta: [],
+  };
+
+  await withRoleCompatibilityApplied(withImage, gatewayCtx, okEvents);
+  await withRoleCompatibilityApplied(withEmpty, gatewayCtx, okEvents);
+  assertEquals(withImage.sessionSeedText, JSON.stringify(imageContent));
+  assertEquals(withEmpty.sessionSeedText, undefined);
+});

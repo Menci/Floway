@@ -52,11 +52,13 @@ const disallowedContentSystemMessageIndexes = (messages: readonly AnthropicMessa
 const extractFirstUserText = (messages: readonly AnthropicMessagesMessage[]): string | undefined => {
   const firstUser = messages.find(message => message.role === 'user');
   if (!firstUser) return undefined;
-  if (typeof firstUser.content === 'string') return firstUser.content;
-  return firstUser.content
+  if (typeof firstUser.content === 'string') return firstUser.content.length > 0 ? firstUser.content : undefined;
+  const text = firstUser.content
     .map(part => (part.type === 'text' ? part.text : ''))
     .filter(Boolean)
     .join('\n');
+  if (text.length > 0) return text;
+  return firstUser.content.length > 0 ? JSON.stringify(firstUser.content) : undefined;
 };
 
 export const withRoleCompatibilityApplied: AnthropicMessagesPayloadInterceptor = (ctx, _gatewayCtx, run) => {

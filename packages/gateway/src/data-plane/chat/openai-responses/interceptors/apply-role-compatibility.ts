@@ -4,11 +4,13 @@ import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/op
 const extractFirstUserText = (input: readonly CanonicalOpenAIResponsesInputItem[]): string | undefined => {
   const firstUser = input.find(item => item.type === 'message' && item.role === 'user');
   if (!firstUser || firstUser.type !== 'message') return undefined;
-  if (typeof firstUser.content === 'string') return firstUser.content;
-  return firstUser.content
+  if (typeof firstUser.content === 'string') return firstUser.content.length > 0 ? firstUser.content : undefined;
+  const text = firstUser.content
     .map(part => (part.type === 'input_text' ? part.text : ''))
     .filter(Boolean)
     .join('\n');
+  if (text.length > 0) return text;
+  return firstUser.content.length > 0 ? JSON.stringify(firstUser.content) : undefined;
 };
 
 export const withRoleCompatibilityApplied: OpenAIResponsesInterceptor = (ctx, _gatewayCtx, run) => {
