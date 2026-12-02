@@ -40,13 +40,13 @@ export interface GatewayServices extends UpstreamServices {
   readonly sidecarCodec: SidecarCodecFactory;
   readonly externalImageFetcher: ExternalImageFetcher;
   readonly localWebSearch: LocalWebSearchService;
-  readonly plugins: Readonly<Record<UpstreamKind, UpstreamPlugin>>;
+  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
 }
 
 export interface CreateGatewayServicesOptions {
   readonly repo: Repo;
   readonly runtimeLocation: string;
-  readonly plugins: Readonly<Record<UpstreamKind, UpstreamPlugin>>;
+  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
   readonly serverSecret: string;
   readonly dump?: DumpAccumulator | null;
   readonly imageProcessor?: ImageProcessor;

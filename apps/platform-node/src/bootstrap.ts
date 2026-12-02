@@ -19,14 +19,14 @@ import {
   initFetch,
   initFileStore,
   initImageCacheStore,
-  initImageProcessor,
   initRuntimeKind,
   initSocketDial,
   initTimingSafeEqual,
+  type ImageProcessor,
   type SqlDatabase,
 } from '@floway-dev/platform';
 
-export const bootstrapNodePlatform = (): { db: SqlDatabase } => {
+export const bootstrapNodePlatform = (): { db: SqlDatabase; imageProcessor: ImageProcessor } => {
   initEnv(name => process.env[name]);
   initRuntimeKind('node');
   initTimingSafeEqual(timingSafeEqual);
@@ -41,8 +41,8 @@ export const bootstrapNodePlatform = (): { db: SqlDatabase } => {
   initSocketDial(nodeSocketDial);
   const db = createNodeSqliteDatabase(dbPath);
   initImageCacheStore(new SqliteImageCacheStore(db, IMAGE_CACHE_POLICY));
-  initImageProcessor(createSharpImageProcessor());
+  const imageProcessor = createSharpImageProcessor();
   initDumpStore(new FileDumpStore(db, files));
   initDumpBroker(new EventTargetChannelBroker<DumpMetadata>(dumpCodec));
-  return { db };
+  return { db, imageProcessor };
 };

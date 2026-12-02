@@ -12,7 +12,10 @@ export const decodeUpstreamModel = (raw: string, upstreamId: string): UpstreamMo
   parseStoredJson<UpstreamModel>(raw, `Malformed upstream model JSON for ${upstreamId}`);
 
 export const encodeUpstreamModel = (model: UpstreamModel): string =>
-  JSON.stringify(canonicalizeStoredJson(model));
+  JSON.stringify(canonicalizeStoredJson({
+    ...model,
+    enabledFlags: [...new Set(model.enabledFlags)].sort(),
+  }));
 
 export const decodeUpstreamManualModel = (raw: string, upstreamId: string): UpstreamModelConfig =>
   parseStoredJson<UpstreamModelConfig>(raw, `Malformed upstream manual model JSON for ${upstreamId}`);

@@ -1,36 +1,72 @@
 import type { Hono } from 'hono';
 
-import { mountAlphaSearchRoutes } from './alpha-search/routes.ts';
-import { mountChatRoutes } from './chat/routes.ts';
-import { mountCodexRoutes } from './codex/routes.ts';
-import { decision } from './decision/serve.ts';
-import { serveGeminiModelInfo } from './models/gemini.ts';
-import { serveModels } from './models/http.ts';
-import { openaiAudioTranscriptions } from './openai-audio/http.ts';
-import { openaiCompletions } from './openai-completions/http.ts';
-import { openaiEmbeddings } from './openai-embeddings/http.ts';
-import { openaiImagesEdits, openaiImagesGenerations } from './openai-images/http.ts';
-import { mountPublicRoute } from './public-route.ts';
-import { rerank } from './rerank/serve.ts';
+import { mountDataPlaneHttpRoutes } from './http/routes-table.ts';
+import { servePipelineHttp } from './http/serve-pipeline-http.ts';
+import { mountModelsRoutes } from './models/routes.ts';
+import { createOpenAIResponsesWsSession } from './pipelines/chat/openai-responses/websocket.ts';
+import { createDataPlanePipelines, type DataPlanePipelines } from './pipelines/http.ts';
+import { createOpenAIResponsesWebSocketHandler } from './websocket/serve-openai-responses-ws.ts';
 import type { AuthVars } from '../middleware/auth.ts';
-import { PUBLIC_DATA_PLANE_ROUTES } from '@floway-dev/protocols/common';
+import { getRepo } from '../repo/index.ts';
+import { upstreamPluginsByKind } from '../upstreams/plugins.ts';
+import type { ImageProcessor } from '@floway-dev/platform';
+import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev/protocols/common';
+import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
-export const mountDataPlane = (app: Hono<{ Variables: AuthVars }>) => {
-  mountAlphaSearchRoutes(app);
-  mountChatRoutes(app);
-  mountCodexRoutes(app);
+export interface MountDataPlaneOptions {
+  readonly plugins?: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
+  readonly imageProcessor?: ImageProcessor;
+}
 
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.models, (method, path) => app.on(method, path, serveModels));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, (method, path) => app.on(method, path, serveGeminiModelInfo));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings, (method, path) => app.on(method, path, openaiEmbeddings));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiCompletions, (method, path) => app.on(method, path, openaiCompletions));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiImagesGenerations, (method, path) => app.on(method, path, openaiImagesGenerations));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiImagesEdits, (method, path) => app.on(method, path, openaiImagesEdits));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiAudioTranscriptions, (method, path) => app.on(method, path, openaiAudioTranscriptions));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.cohereV1Rerank, (method, path) => app.on(method, path, rerank('cohere-v1')));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.cohereV2Rerank, (method, path) => app.on(method, path, rerank('cohere-v2')));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.jinaV1Rerank, (method, path) => app.on(method, path, rerank('jina-v1')));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.voyageV1Rerank, (method, path) => app.on(method, path, rerank('voyage-v1')));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.typesafeSystemOne, (method, path) => app.on(method, path, decision('typesafe-systemone')));
-  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openAiDecisions, (method, path) => app.on(method, path, decision('openai-decisions')));
+// Cache compiled pipelines by plugin registry identity so per-request
+// `createApp({ imageProcessor })` on Workers reuses the validated entries.
+const pipelinesCache = new WeakMap<
+  Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+  DataPlanePipelines
+>();
+
+const getOrCreateDataPlanePipelines = (
+  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+): DataPlanePipelines => {
+  const cached = pipelinesCache.get(plugins);
+  if (cached !== undefined) return cached;
+  const created = createDataPlanePipelines(plugins);
+  pipelinesCache.set(plugins, created);
+  return created;
+};
+
+const mountRoute = (
+  app: Hono<{ Variables: AuthVars }>,
+  route: PublicDataPlaneRoute,
+  handler: ReturnType<typeof createOpenAIResponsesWebSocketHandler>,
+): void => {
+  for (const path of route.paths) {
+    app.on(route.method, path, handler);
+  }
+};
+
+export const mountDataPlane = (
+  app: Hono<{ Variables: AuthVars }>,
+  options?: MountDataPlaneOptions,
+): void => {
+  const plugins = options?.plugins ?? upstreamPluginsByKind;
+  const pipelines = getOrCreateDataPlanePipelines(plugins);
+
+  mountDataPlaneHttpRoutes(app, (c, route) => servePipelineHttp(c, {
+    entry: pipelines.httpEntry,
+    panicResponse: route.panicResponse,
+    plugins,
+    ...(options?.imageProcessor !== undefined ? { imageProcessor: options.imageProcessor } : {}),
+  }));
+
+  mountModelsRoutes(app);
+
+  const openAIResponsesWsHandler = createOpenAIResponsesWebSocketHandler({
+    entry: pipelines.openAIResponsesWebSocketEntry,
+    plugins,
+    createSession: () => createOpenAIResponsesWsSession(getRepo()),
+    ...(options?.imageProcessor !== undefined ? { imageProcessor: options.imageProcessor } : {}),
+  });
+  mountRoute(app, PUBLIC_DATA_PLANE_ROUTES.openaiResponsesWebSocket, openAIResponsesWsHandler);
+  mountRoute(app, PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponsesWebSocket, openAIResponsesWsHandler);
 };

@@ -136,7 +136,7 @@ export type OpenAIResponsesWebSocketEntry = Entry<
 
 export interface CreateOpenAIResponsesWebSocketHandlerOptions {
   readonly entry: OpenAIResponsesWebSocketEntry;
-  readonly plugins: Readonly<Record<UpstreamKind, UpstreamPlugin>>;
+  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
   readonly createSession: () => OpenAIResponsesWsSession;
   readonly repo?: Repo;
   readonly imageProcessor?: ImageProcessor;
@@ -763,6 +763,7 @@ export const createOpenAIResponsesWebSocketEvents = (
           const err = step.value.error;
           turnFailed = true;
           turnStatus = 500;
+          if (turn.created) turn.terminal = true;
           const messageText = err.kind === 'transport'
             ? err.message
             : (err.cause instanceof Error ? err.cause.message : String(err.cause));

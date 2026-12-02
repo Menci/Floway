@@ -10,8 +10,8 @@
 
 import { parseImportData, type ImportedUpstream, type SerializedProxy } from './import-schema.ts';
 import type { AccessRecordInput } from '../../access-control/types.ts';
-import { parseWebSearchConfigDefault, parseWebSearchConfigStrict } from '../../data-plane/tools/web-search/config.ts';
-import type { WebSearchConfig } from '../../data-plane/tools/web-search/types.ts';
+import type { WebSearchConfig } from '../../data-plane/pipelines/common/lib/web-search-types.ts';
+import { parseWebSearchConfigDefault, parseWebSearchConfigStrict } from '../../data-plane/pipelines/search/local-web-search/lib/config.ts';
 import { notifyDisabledBestEffort } from '../../dump/registry.ts';
 import { type CtxWithJson, type CtxWithQuery } from '../../middleware/zod-validator.ts';
 import { groupNameKey } from '../../repo/group-names.ts';

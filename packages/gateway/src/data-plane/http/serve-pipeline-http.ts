@@ -50,7 +50,7 @@ export type HttpPipelineEntry = Entry<HttpPipelineEntryInput, HttpPipelineEntryO
 export interface ServePipelineHttpOptions {
   readonly entry: HttpPipelineEntry;
   readonly panicResponse: (error: unknown) => Response;
-  readonly plugins: Readonly<Record<UpstreamKind, UpstreamPlugin>>;
+  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
   readonly repo?: Repo;
   readonly imageProcessor?: ImageProcessor;
   readonly localWebSearch?: LocalWebSearchService;

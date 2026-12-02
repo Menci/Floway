@@ -104,7 +104,7 @@ export type {
 } from './parse-response.ts';
 
 export type { UpstreamRuntimeRepo, UpstreamsRepoSlim } from './repo.ts';
-export { getUpstreamRuntimeRepo, initUpstreamRuntimeRepo, UpstreamGoneError } from './repo.ts';
+export { UpstreamGoneError } from './repo.ts';
 
 export { runScheduledUsageRefresh } from './scheduled.ts';
 export type { UpstreamScheduledOptions } from './scheduled.ts';

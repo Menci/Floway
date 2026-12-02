@@ -180,8 +180,22 @@ export const openAIResponsesStatefulSessionStage = chatOperationFacts<'openaiRes
         await recordUsageEntry(worker.services.gatewayRepo, facts.auth.apiKey.id, zeroEntry);
       });
 
-      const stream = scope.createStream<OpenAIResponsesStreamEventEx, ProtocolStreamError<HttpStreamError>>(async function* () {
-        yield* wrapOpenAIResponsesClientOutput(syntheticOpenAIResponsesEventsFromResult(warmupResult), {
+      const selectedCandidate: SelectedCandidate = {
+        upstream: winner.upstream,
+        model: winner.model,
+        targetApi: openaiResponsesTarget.pick(winner.model.endpoints),
+        ...(winner.rules !== undefined ? { rules: winner.rules } : {}),
+      };
+
+      const stream = scope.createStream<OpenAIResponsesStreamEventEx, ProtocolStreamError<HttpStreamError>>(async function* (producer) {
+        const withAffinity = wrapOpenAIResponsesAffinityEgress(
+          syntheticOpenAIResponsesEventsFromResult(warmupResult),
+          {
+            codec: producer.services.affinityCodec,
+            affinity: affinityIdentityForCandidate(selectedCandidate),
+          },
+        );
+        yield* wrapOpenAIResponsesClientOutput(withAffinity, {
           store,
           responseId,
         });
@@ -191,12 +205,7 @@ export const openAIResponsesStatefulSessionStage = chatOperationFacts<'openaiRes
       return {
         http: null,
         outcome: { kind: 'stream', stream },
-        selectedCandidate: {
-          upstream: winner.upstream,
-          model: winner.model,
-          targetApi: openaiResponsesTarget.pick(winner.model.endpoints),
-          ...(winner.rules !== undefined ? { rules: winner.rules } : {}),
-        },
+        selectedCandidate,
         usage,
       };
     }

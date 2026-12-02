@@ -180,6 +180,8 @@ export class DumpAccumulator {
   private wantsStream = false;
   private ttftMs: number | null = null;
   private readonly metadataPromises: Promise<unknown>[] = [];
+  private readonly store = getDumpStore();
+  private readonly broker = getDumpBroker();
   private readonly preparedRequestBody: Promise<PreparedDumpRequestBody>;
 
   constructor(
@@ -189,7 +191,7 @@ export class DumpAccumulator {
     private readonly startedAt: number,
     private readonly repo: Pick<Repo, 'upstreams'> = getRepo(),
   ) {
-    this.preparedRequestBody = getDumpStore().prepareRequestBody(requestBody);
+    this.preparedRequestBody = this.store.prepareRequestBody(requestBody);
     // Avoid premature unhandledRejection while the upstream call is still running;
     // `write()` awaits `this.preparedRequestBody` directly so any error surfaces
     // to the host's waitUntil background error path.
@@ -333,8 +335,8 @@ export class DumpAccumulator {
       },
     };
 
-    await getDumpStore().put(this.apiKey.id, record);
-    await getDumpBroker().publish(this.apiKey.id, meta);
+    await this.store.put(this.apiKey.id, record);
+    await this.broker.publish(this.apiKey.id, meta);
   }
 }
 

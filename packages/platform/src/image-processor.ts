@@ -67,17 +67,6 @@ export const fitWithin = ({ width, height }: ImageDimensions, caps: SizeCaps): I
   return { width: Math.round(width * scale), height: Math.round(height * scale) };
 };
 
-let _imageProcessor: ImageProcessor | null = null;
-
-export const initImageProcessor = (processor: ImageProcessor): void => {
-  _imageProcessor = processor;
-};
-
-export const getImageProcessor = (): ImageProcessor => {
-  if (!_imageProcessor) throw new Error('Image processor not initialized — call initImageProcessor() first');
-  return _imageProcessor;
-};
-
 // Caller-side convenience that owns the "read source dims → run calculator →
 // hand resolved target to the processor" responsibility chain.
 export const compressBytesToWebp = async (

@@ -2,7 +2,7 @@ import type { ExecutionContext } from 'hono';
 
 import { bootstrapCloudflarePlatform, type CloudflareEnv } from './src/bootstrap.ts';
 import {
-  app,
+  createApp,
   initBackgroundSchedulerResolver,
   initRepo,
   runScheduledMaintenance,
@@ -17,9 +17,9 @@ initBackgroundSchedulerResolver(c => promise => c.executionCtx.waitUntil(promise
 
 export default {
   fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {
-    const { db } = bootstrapCloudflarePlatform(env);
+    const { db, imageProcessor } = bootstrapCloudflarePlatform(env);
     initRepo(new SqlRepo(db));
-    return app.fetch(req, env, ctx);
+    return createApp({ imageProcessor }).fetch(req, env, ctx);
   },
   scheduled(_controller: unknown, env: CloudflareEnv, ctx: ExecutionContext) {
     const { db } = bootstrapCloudflarePlatform(env);
