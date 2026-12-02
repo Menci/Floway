@@ -177,3 +177,29 @@ test('serializes non-text first user content as sessionSeedText and ignores empt
   assertEquals(withImage.sessionSeedText, JSON.stringify(imageContent));
   assertEquals(withEmpty.sessionSeedText, undefined);
 });
+
+test('bounds oversized inline base64 strings when serializing non-text sessionSeedText', async () => {
+  const sharedHead = 'A'.repeat(3000);
+  const tailA = 'B'.repeat(3000);
+  const tailB = 'C'.repeat(3000);
+  const makeInvocation = (data: string): AnthropicMessagesInvocation => ({
+    payload: {
+      model: 'test-model',
+      max_tokens: 1,
+      system: 'top rules',
+      messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }] }],
+    },
+    candidate: stubModelCandidate({ enabledFlags: new Set([rewriteAllSystemToUserFlag]) }),
+    targetApi: 'anthropicMessages',
+    headers: new Headers(),
+    anthropicBeta: [],
+  });
+  const a = makeInvocation(sharedHead + tailA);
+  const b = makeInvocation(sharedHead + tailB);
+
+  await withRoleCompatibilityApplied(a, gatewayCtx, okEvents);
+  await withRoleCompatibilityApplied(b, gatewayCtx, okEvents);
+  if (!a.sessionSeedText || !b.sessionSeedText) throw new Error('expected bounded sessionSeedText');
+  assertEquals(a.sessionSeedText.length < 4500, true);
+  assertEquals(a.sessionSeedText === b.sessionSeedText, false);
+});

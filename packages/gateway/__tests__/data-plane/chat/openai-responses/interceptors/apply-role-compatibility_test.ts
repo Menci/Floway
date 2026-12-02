@@ -166,3 +166,28 @@ test('serializes non-text first user content as sessionSeedText and ignores empt
   assertEquals(withImage.sessionSeedText, JSON.stringify(imageContent));
   assertEquals(withEmpty.sessionSeedText, undefined);
 });
+
+test('bounds oversized inline data URLs when serializing non-text sessionSeedText', async () => {
+  const sharedHead = `data:image/png;base64,${'A'.repeat(3000)}`;
+  const tailA = 'B'.repeat(3000);
+  const tailB = 'C'.repeat(3000);
+  const makeInvocation = (imageUrl: string): OpenAIResponsesInvocation => ({
+    payload: {
+      model: 'test-model',
+      instructions: 'top rules',
+      input: [{ type: 'message', role: 'user', content: [{ type: 'input_image', detail: 'auto', image_url: imageUrl }] }],
+    },
+    candidate: stubModelCandidate({ enabledFlags: new Set([rewriteAllSystemToUserFlag]) }),
+    targetApi: 'openaiResponses',
+    headers: new Headers(),
+    action: 'generate',
+  });
+  const a = makeInvocation(sharedHead + tailA);
+  const b = makeInvocation(sharedHead + tailB);
+
+  await withRoleCompatibilityApplied(a, gatewayCtx, okEvents);
+  await withRoleCompatibilityApplied(b, gatewayCtx, okEvents);
+  if (!a.sessionSeedText || !b.sessionSeedText) throw new Error('expected bounded sessionSeedText');
+  assertEquals(a.sessionSeedText.length < 4500, true);
+  assertEquals(a.sessionSeedText === b.sessionSeedText, false);
+});
