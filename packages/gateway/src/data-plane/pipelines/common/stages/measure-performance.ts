@@ -158,6 +158,7 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
       let observedTerminalComplete = false;
       let observedInBandError = false;
       let observedStreamErr = false;
+      let observedStreamErrBeforeAbort = false;
       let reachedNativeDone = false;
       let panicked = false;
 
@@ -165,6 +166,9 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
         for await (const item of cursor) {
           if (!item.ok) {
             observedStreamErr = true;
+            if (!producer.signal.aborted) {
+              observedStreamErrBeforeAbort = true;
+            }
             yield item;
             return;
           }
@@ -195,7 +199,7 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
           let decision: { readonly failed: boolean } | null = null;
           if (observedInBandError) {
             decision = { failed: true };
-          } else if (observedStreamErr && !producer.signal.aborted) {
+          } else if (observedStreamErrBeforeAbort) {
             decision = { failed: true };
           } else if (observedTerminalComplete || (reachedNativeDone && !observedStreamErr)) {
             decision = { failed: false };

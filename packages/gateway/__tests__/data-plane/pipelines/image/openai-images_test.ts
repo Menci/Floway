@@ -584,7 +584,9 @@ describe('image/openai-images-generations & image/openai-images-edits pipelines'
     expect(panicRes.status).toBe(200);
     const panicText = await panicRes.text();
     expect(panicText).toContain('live image encode panic');
-    await Promise.all(background.splice(0));
+    const panicBackground = await Promise.allSettled(background.splice(0));
+    expect(panicBackground.some(item => item.status === 'rejected')).toBe(true);
+    expect(await repo.usage.listAll()).toHaveLength(1);
   });
 
   it('converts malformed non-error JSON SSE events to internal OpenAI error frames and calls dump.failed', async () => {

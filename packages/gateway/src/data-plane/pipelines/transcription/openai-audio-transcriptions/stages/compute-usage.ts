@@ -65,13 +65,21 @@ export const openaiAudioTranscriptionsComputeUsageStage = gatewayOperationFacts<
 
     let settled = false;
     let resolveEntries!: (entries: readonly UsageEntry[]) => void;
-    const entriesPromise = new Promise<readonly UsageEntry[]>(resolve => {
+    let rejectEntries!: (error: unknown) => void;
+    const entriesPromise = new Promise<readonly UsageEntry[]>((resolve, reject) => {
       resolveEntries = resolve;
+      rejectEntries = reject;
     });
+    void entriesPromise.catch(() => undefined);
     const settle = (entries: readonly UsageEntry[]): void => {
       if (settled) return;
       settled = true;
       resolveEntries(entries);
+    };
+    const fail = (error: unknown): void => {
+      if (settled) return;
+      settled = true;
+      rejectEntries(error);
     };
 
     const stream = scope.wrapStream(back.outcome.stream, async function* (inner, producer) {
@@ -80,6 +88,7 @@ export const openaiAudioTranscriptionsComputeUsageStage = gatewayOperationFacts<
       let observedDone = false;
       let observedErr = false;
       let reachedNativeDone = false;
+      let panicked = false;
 
       try {
         for await (const item of cursor) {
@@ -95,21 +104,27 @@ export const openaiAudioTranscriptionsComputeUsageStage = gatewayOperationFacts<
           yield item;
         }
         reachedNativeDone = true;
+      } catch (panic) {
+        panicked = true;
+        fail(panic);
+        throw panic;
       } finally {
-        if (observedMeasurement !== null) {
-          settle([{
-            modelIdentity,
-            billableUsage: null,
-            measurement: observedMeasurement,
-          }]);
-        } else if (observedDone || (reachedNativeDone && !observedErr)) {
-          settle([{
-            modelIdentity,
-            billableUsage: null,
-            measurement: requestOnlyUsageMeasurement(),
-          }]);
-        } else {
-          settle([]);
+        if (!panicked) {
+          if (observedMeasurement !== null) {
+            settle([{
+              modelIdentity,
+              billableUsage: null,
+              measurement: observedMeasurement,
+            }]);
+          } else if (observedDone || (reachedNativeDone && !observedErr)) {
+            settle([{
+              modelIdentity,
+              billableUsage: null,
+              measurement: requestOnlyUsageMeasurement(),
+            }]);
+          } else {
+            settle([]);
+          }
         }
       }
     });
