@@ -1,5 +1,7 @@
-import { expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 
+import { initRepo } from '../../../../../src/repo/index.ts';
+import { InMemoryRepo } from '../../../../repo/memory.ts';
 import { assertEquals, assertExists, stubModelCandidate, stubUpstream } from '@floway-dev/test-utils';
 import type { InboundHeaderMatcher, ModelCandidate } from '@floway-dev/upstream';
 
@@ -13,6 +15,10 @@ vi.mock('../../../../../src/data-plane/upstreams/resolution.ts', async importOri
       sawModel: resolvedCandidate !== undefined,
     })),
   };
+});
+
+beforeEach(() => {
+  initRepo(new InMemoryRepo());
 });
 
 const { AlphaSearchModelNotFoundError, resolveAlphaSearchDispatcher } = await import('../../../../../src/data-plane/tools/web-search/alpha-search/upstream.ts');

@@ -3,8 +3,8 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { copilotAuthedFetch } from '../src/auth.ts';
 import { clearInProcessCopilotTokenCache } from '../src/index.ts';
 import type { CopilotUpstreamState } from '../src/state.ts';
-import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import { initUpstreamRuntimeRepo, directFetcher, type Fetcher, type UpstreamRecord, identityWrapUpstreamCall } from '@floway-dev/upstream';
+import { assertEquals, jsonResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
+import { directFetcher, type Fetcher, type UpstreamRecord, type UpstreamRuntimeRepo, identityWrapUpstreamCall } from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_copilot_test';
 const TOKEN_BASE_URL = 'https://api.individual.githubcopilot.com';
@@ -16,7 +16,7 @@ const tokenResponse = (): Response => jsonResponse({
   endpoints: { api: TOKEN_BASE_URL },
 });
 
-const installRepoAndClearCache = async () => {
+const createRepoAndClearCache = (): UpstreamRuntimeRepo => {
   let state: unknown = null;
   const stub: UpstreamRecord = {
     id: UPSTREAM_ID,
@@ -35,25 +35,24 @@ const installRepoAndClearCache = async () => {
     hue: 210,
     config: { githubHost: 'github.com', githubToken: 'ghu_test', user: { id: 1, login: 't', name: null, avatar_url: '' } },
   };
-  initUpstreamRuntimeRepo(() => ({
-    recordUpstreamMetric: async () => {},
+  clearInProcessCopilotTokenCache();
+  return stubUpstreamRuntimeRepo({
     upstreams: {
       getById: async () => ({ ...stub, state, version: 1 }),
       saveState: async (_id, mutate) => {
         state = mutate(state, 1);
       },
     },
-  }));
-  clearInProcessCopilotTokenCache();
+  });
 };
 
 const runAuthedFetch = async (fetcher: Fetcher, signal?: AbortSignal): Promise<Response> => {
-  await installRepoAndClearCache();
+  const repo = createRepoAndClearCache();
   return await copilotAuthedFetch(
     '/v1/messages',
     { method: 'POST', body: '{}', signal },
     { id: UPSTREAM_ID, githubHost: 'github.com', githubToken: 'ghu_test' },
-    { fetcher, wrapUpstreamCall: identityWrapUpstreamCall },
+    { fetcher, repo, wrapUpstreamCall: identityWrapUpstreamCall },
   );
 };
 
@@ -161,7 +160,7 @@ describe('Copilot token exchange retries', () => {
 });
 
 test('copilotAuthedFetch exchanges a GHE credential on the tenant API and still follows token endpoints.api', async () => {
-  await installRepoAndClearCache();
+  const repo = createRepoAndClearCache();
   const observed: string[] = [];
   await withMockedFetch(
     async request => {
@@ -182,7 +181,7 @@ test('copilotAuthedFetch exchanges a GHE credential on the tenant API and still 
         '/v1/messages',
         { method: 'POST', body: '{}' },
         { id: UPSTREAM_ID, githubHost: 'octocorp.ghe.com', githubToken: 'ghu_ghe' },
-        { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall },
+        { fetcher: directFetcher, repo, wrapUpstreamCall: identityWrapUpstreamCall },
       );
     },
   );
@@ -194,7 +193,7 @@ test('copilotAuthedFetch exchanges a GHE credential on the tenant API and still 
 });
 
 test('copilotAuthedFetch reads a still-valid Copilot token from state_json instead of refreshing', async () => {
-  await installRepoAndClearCache();
+  const repo = createRepoAndClearCache();
   let tokenFetches = 0;
   let upstreamFetches = 0;
   let authHeader: string | null = null;
@@ -219,7 +218,7 @@ test('copilotAuthedFetch reads a still-valid Copilot token from state_json inste
         '/v1/messages',
         { method: 'POST' as const, body: '{}' },
         { id: UPSTREAM_ID, githubHost: 'github.com', githubToken: 'ghu_test' },
-        { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall },
+        { fetcher: directFetcher, repo, wrapUpstreamCall: identityWrapUpstreamCall },
       ] as const;
       await copilotAuthedFetch(...args);
       // Drop the in-process memo so the second call has to consult state_json;
@@ -259,15 +258,14 @@ test('copilotAuthedFetch persists a minted token even when the row changed durin
     hue: 210,
     config: { githubHost: 'github.com', githubToken: 'ghu_test', user: { id: 1, login: 't', name: null, avatar_url: '' } },
   };
-  initUpstreamRuntimeRepo(() => ({
-    recordUpstreamMetric: async () => {},
+  const repo = stubUpstreamRuntimeRepo({
     upstreams: {
       getById: async () => ({ ...stub, state, version: 1 }),
       saveState: async (_id, mutate) => {
         state = mutate(state, 1);
       },
     },
-  }));
+  });
   clearInProcessCopilotTokenCache();
 
   await withMockedFetch(
@@ -295,7 +293,7 @@ test('copilotAuthedFetch persists a minted token even when the row changed durin
         '/v1/messages',
         { method: 'POST', body: '{}' },
         { id: UPSTREAM_ID, githubHost: 'github.com', githubToken: 'ghu_test' },
-        { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall },
+        { fetcher: directFetcher, repo, wrapUpstreamCall: identityWrapUpstreamCall },
       );
     },
   );

@@ -1,5 +1,6 @@
 import { isEqual } from 'es-toolkit';
 
+import { createUpstreamRuntimeRepo, getRepo } from '../../../../../repo/index.ts';
 import type { User } from '../../../../../repo/types.ts';
 import { sleep } from '../../../../../shared/sleep.ts';
 import { stampUpstreamCallStart } from '../../../../shared/attempt-timing.ts';
@@ -1083,6 +1084,7 @@ const issueImageCall = async (
   for (let retry = 0; ; retry++) {
     const opts = {
       fetcher,
+      repo: createUpstreamRuntimeRepo(getRepo()),
       waitUntil: state.backgroundScheduler,
       headers: new Headers(),
       // Stamp this image sub-call's OWN perf slot — never ctx.attempt —

@@ -3,7 +3,7 @@ import { kimiCodeFetch, readKimiCodeJson } from './fetch.ts';
 import { readKimiCodeUpstreamState, readKimiCodeAccount, type KimiCodeAccount, type KimiCodeObservation, type KimiCodeUpstreamState } from './state.ts';
 import { kimiCodeMetrics } from './upstream-metrics.ts';
 import { readKimiCodeUsage } from './usage.ts';
-import { getUpstreamRuntimeRepo, identityWrapUpstreamCall, recordUpstreamMetrics, runScheduledUsageRefresh, type Fetcher, type UpstreamScheduledOptions, type UpstreamRecord } from '@floway-dev/upstream';
+import { identityWrapUpstreamCall, recordUpstreamMetrics, runScheduledUsageRefresh, type Fetcher, type UpstreamRecord, type UpstreamRuntimeRepo, type UpstreamScheduledOptions } from '@floway-dev/upstream';
 
 // Request-triggered probes require the last persisted attempt to be at least one
 // minute old for usage or one day old for identity. A 429 or 403 forces a usage
@@ -12,6 +12,7 @@ const USAGE_INTERVAL_MS = 60_000;
 const ACCOUNT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 const persistProbe = async <T>(
+  repo: UpstreamRuntimeRepo,
   upstreamId: string,
   version: number,
   slot: keyof KimiCodeUpstreamState,
@@ -20,7 +21,7 @@ const persistProbe = async <T>(
   error: string | null,
 ): Promise<boolean> => {
   let accepted = false;
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, (current, currentVersion) => {
+  await repo.upstreams.saveState(upstreamId, (current, currentVersion) => {
     accepted = false;
     if (currentVersion !== version) return current;
     const state = readKimiCodeUpstreamState(current);
@@ -36,6 +37,7 @@ const refreshProbe = async <T>(
   upstreamId: string,
   config: KimiCodeUpstreamConfig,
   fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
   slot: keyof KimiCodeUpstreamState,
   path: string,
   read: (value: unknown) => T,
@@ -44,7 +46,7 @@ const refreshProbe = async <T>(
   // Draft credentials can be read under a saved id. Bind persistence only to
   // the saved configuration that produced this request; the SQL CAS rechecks
   // its version even when rotation occurs between the state read and write.
-  const saved = upstreamId === '' ? null : await getUpstreamRuntimeRepo().upstreams.getById(upstreamId);
+  const saved = upstreamId === '' ? null : await repo.upstreams.getById(upstreamId);
   const savedConfig = saved === null ? null : assertKimiCodeUpstreamRecord(saved).config;
   const version = saved !== null && savedConfig?.apiKey === config.apiKey && savedConfig.region === config.region ? saved.version : null;
   let observation: KimiCodeObservation<T>;
@@ -54,7 +56,7 @@ const refreshProbe = async <T>(
   } catch (error) {
     if (version !== null) {
       try {
-        await persistProbe(upstreamId, version, slot, attemptedAt, null, error instanceof Error ? error.message : String(error));
+        await persistProbe(repo, upstreamId, version, slot, attemptedAt, null, error instanceof Error ? error.message : String(error));
       } catch (persistenceError) {
         // Both failures matter and neither may be dropped. The aggregate's
         // message is the read failure's, so a caller matching on the upstream
@@ -65,8 +67,8 @@ const refreshProbe = async <T>(
     throw error;
   }
   if (version !== null) {
-    const accepted = await persistProbe(upstreamId, version, slot, attemptedAt, observation, null);
-    if (slot === 'usageProbe' && accepted) await recordUpstreamMetrics(upstreamId, kimiCodeMetrics(observation.data), observation.fetchedAt);
+    const accepted = await persistProbe(repo, upstreamId, version, slot, attemptedAt, observation, null);
+    if (slot === 'usageProbe' && accepted) await recordUpstreamMetrics(repo, upstreamId, kimiCodeMetrics(observation.data), observation.fetchedAt);
   }
   return observation;
 };
@@ -74,8 +76,13 @@ const refreshProbe = async <T>(
 // The official client uses bearer authentication for /usages and /me.
 // https://github.com/MoonshotAI/kimi-code/blob/fec742878d73678082b304c887e4fb1564088c54/packages/oauth/src/managed-usage.ts#L218-L233
 // https://github.com/MoonshotAI/kimi-code/blob/fec742878d73678082b304c887e4fb1564088c54/packages/oauth/src/managed-userinfo.ts#L163-L178
-export const refreshKimiCodeUsageProbe = (upstreamId: string, config: KimiCodeUpstreamConfig, fetcher: Fetcher): Promise<KimiCodeObservation<unknown>> =>
-  refreshProbe(upstreamId, config, fetcher, 'usageProbe', '/usages', value => {
+export const refreshKimiCodeUsageProbe = (
+  upstreamId: string,
+  config: KimiCodeUpstreamConfig,
+  fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
+): Promise<KimiCodeObservation<unknown>> =>
+  refreshProbe(upstreamId, config, fetcher, repo, 'usageProbe', '/usages', value => {
     readKimiCodeUsage(value);
     return value;
   });
@@ -83,19 +90,31 @@ export const refreshKimiCodeUsageProbe = (upstreamId: string, config: KimiCodeUp
 // /me enriches the account's display identity; a failed profile read does not
 // invalidate quota or inference.
 // https://github.com/MoonshotAI/kimi-code/blob/fec742878d73678082b304c887e4fb1564088c54/packages/oauth/src/managed-userinfo.ts#L43-L47
-export const refreshKimiCodeAccountProbe = (upstreamId: string, config: KimiCodeUpstreamConfig, fetcher: Fetcher): Promise<KimiCodeObservation<KimiCodeAccount>> =>
-  refreshProbe(upstreamId, config, fetcher, 'accountProbe', '/me', readKimiCodeAccount);
+export const refreshKimiCodeAccountProbe = (
+  upstreamId: string,
+  config: KimiCodeUpstreamConfig,
+  fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
+): Promise<KimiCodeObservation<KimiCodeAccount>> =>
+  refreshProbe(upstreamId, config, fetcher, repo, 'accountProbe', '/me', readKimiCodeAccount);
 
-export const scheduleKimiCodeProbes = (record: UpstreamRecord, config: KimiCodeUpstreamConfig, fetcher: Fetcher, waitUntil: (promise: Promise<unknown>) => void, forceUsage: boolean): void => {
+export const scheduleKimiCodeProbes = (
+  record: UpstreamRecord,
+  config: KimiCodeUpstreamConfig,
+  fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
+  waitUntil: (promise: Promise<unknown>) => void,
+  forceUsage: boolean,
+): void => {
   const state = readKimiCodeUpstreamState(record.state);
   const now = Date.now();
   if (forceUsage || state.usageProbe === null || now - state.usageProbe.attemptedAt >= USAGE_INTERVAL_MS) {
-    waitUntil(refreshKimiCodeUsageProbe(record.id, config, fetcher).catch((error: unknown) => {
+    waitUntil(refreshKimiCodeUsageProbe(record.id, config, fetcher, repo).catch((error: unknown) => {
       console.warn(`Failed to refresh Kimi Code usage for ${record.id}:`, error);
     }));
   }
   if (state.accountProbe === null || now - state.accountProbe.attemptedAt >= ACCOUNT_INTERVAL_MS) {
-    waitUntil(refreshKimiCodeAccountProbe(record.id, config, fetcher).catch((error: unknown) => {
+    waitUntil(refreshKimiCodeAccountProbe(record.id, config, fetcher, repo).catch((error: unknown) => {
       console.warn(`Failed to refresh Kimi Code account for ${record.id}:`, error);
     }));
   }
@@ -104,10 +123,10 @@ export const scheduleKimiCodeProbes = (record: UpstreamRecord, config: KimiCodeU
 export const runKimiCodeScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {
   const { config } = assertKimiCodeUpstreamRecord(record);
   const state = readKimiCodeUpstreamState(record.state);
-  await runScheduledUsageRefresh(record, options, state.usageProbe?.observation?.fetchedAt ?? null, async (fresh, fetcher) => {
+  await runScheduledUsageRefresh(record, options, state.usageProbe?.observation?.fetchedAt ?? null, async (fresh, fetcher, repo) => {
     const outcomes = await Promise.allSettled([
-      refreshKimiCodeUsageProbe(fresh.id, config, fetcher),
-      ...(state.accountProbe === null || Date.now() - state.accountProbe.attemptedAt >= ACCOUNT_INTERVAL_MS ? [refreshKimiCodeAccountProbe(fresh.id, config, fetcher)] : []),
+      refreshKimiCodeUsageProbe(fresh.id, config, fetcher, repo),
+      ...(state.accountProbe === null || Date.now() - state.accountProbe.attemptedAt >= ACCOUNT_INTERVAL_MS ? [refreshKimiCodeAccountProbe(fresh.id, config, fetcher, repo)] : []),
     ]);
     const failures = outcomes.filter(result => result.status === 'rejected');
     if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason as unknown), 'Kimi Code scheduled probes failed');

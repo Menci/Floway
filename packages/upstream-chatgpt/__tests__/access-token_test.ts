@@ -9,7 +9,7 @@ import {
 } from '../src/access-token.ts';
 import { ChatGPTOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ChatGPTUpstreamState } from '../src/state.ts';
-import { directFetcher, initUpstreamRuntimeRepo, type UpstreamRecord } from '@floway-dev/upstream';
+import { directFetcher, type UpstreamRecord } from '@floway-dev/upstream';
 
 const accountId = 'acc_1';
 const upstreamId = 'up_a';
@@ -53,7 +53,6 @@ beforeEach(() => {
   repo = createUpstreamStateRepoStub(() => current, state => {
     current = { ...current!, state: state as ChatGPTUpstreamState };
   });
-  initUpstreamRuntimeRepo(() => ({ recordUpstreamMetric: async () => {}, upstreams: repo }));
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -75,7 +74,7 @@ describe('putChatGPTAccessToken', () => {
       refreshedAt: '2026-08-10T00:00:01.000Z',
       planType: 'team',
     };
-    const effective = await putChatGPTAccessToken(upstreamId, accountId, older);
+    const effective = await putChatGPTAccessToken(repo, upstreamId, accountId, older);
     const expected = { ...newer, planObservedAt: newer.refreshedAt };
     expect(effective).toEqual(expected);
     expect(storedState().accounts[0].accessToken).toEqual(expected);
@@ -87,15 +86,15 @@ describe('putChatGPTAccessToken', () => {
       expiresAt: farFutureMs,
       refreshedAt: '2026-08-10T00:00:03.000Z',
     };
-    await putChatGPTAccessToken(upstreamId, accountId, tokenOnly);
-    await putChatGPTAccessToken(upstreamId, accountId, {
+    await putChatGPTAccessToken(repo, upstreamId, accountId, tokenOnly);
+    await putChatGPTAccessToken(repo, upstreamId, accountId, {
       token: 'at_t1',
       expiresAt: farFutureMs,
       refreshedAt: '2026-08-10T00:00:01.000Z',
       planType: 'free',
       planObservedAt: '2026-08-10T00:00:01.000Z',
     });
-    const effective = await putChatGPTAccessToken(upstreamId, accountId, {
+    const effective = await putChatGPTAccessToken(repo, upstreamId, accountId, {
       token: 'at_t2',
       expiresAt: farFutureMs,
       refreshedAt: '2026-08-10T00:00:02.000Z',
@@ -113,7 +112,7 @@ describe('putChatGPTAccessToken', () => {
   test('propagates storage failures so the request path surfaces them', async () => {
     repo.saveState.mockRejectedValueOnce(new Error('D1 boom'));
     const entry: ChatGPTAccessTokenEntry = { token: 'at_new', expiresAt: farFutureMs, refreshedAt: 'now' };
-    await expect(putChatGPTAccessToken(upstreamId, accountId, entry)).rejects.toThrow('D1 boom');
+    await expect(putChatGPTAccessToken(repo, upstreamId, accountId, entry)).rejects.toThrow('D1 boom');
   });
 
 });
@@ -123,7 +122,7 @@ describe('ensureChatGPTAccessToken', () => {
     const entry: ChatGPTAccessTokenEntry = { token: 'at_only', expiresAt: Date.now() + 60_000, refreshedAt: 'now' };
     current = makeRecord({ accounts: [{ ...baseAccount, refresh_token: null, accessToken: entry }] });
     const mint = vi.fn();
-    expect(await ensureChatGPTAccessToken(upstreamId, accountId, mint)).toEqual(entry);
+    expect(await ensureChatGPTAccessToken(repo, upstreamId, accountId, mint)).toEqual(entry);
     expect(mint).not.toHaveBeenCalled();
   });
 
@@ -132,7 +131,7 @@ describe('ensureChatGPTAccessToken', () => {
     current = makeRecord({ accounts: [{ ...baseAccount, accessToken: entry }] });
     const minted: ChatGPTAccessTokenEntry = { token: 'at_minted', expiresAt: farFutureMs, refreshedAt: 'now' };
     const mint = vi.fn().mockResolvedValue(minted);
-    expect(await ensureChatGPTAccessToken(upstreamId, accountId, mint)).toEqual(minted);
+    expect(await ensureChatGPTAccessToken(repo, upstreamId, accountId, mint)).toEqual(minted);
     expect(mint).toHaveBeenCalledWith('rt_v1');
   });
 
@@ -140,15 +139,15 @@ describe('ensureChatGPTAccessToken', () => {
     const entry: ChatGPTAccessTokenEntry = { token: 'at_only', expiresAt: null, refreshedAt: 'now' };
     current = makeRecord({ accounts: [{ ...baseAccount, refresh_token: null, accessToken: entry }] });
     const mint = vi.fn();
-    await expect(ensureChatGPTAccessToken(upstreamId, accountId, mint, true)).rejects.toThrow();
+    await expect(ensureChatGPTAccessToken(repo, upstreamId, accountId, mint, true)).rejects.toThrow();
     expect(mint).not.toHaveBeenCalled();
   });
 
   test('keeps a null account id in a different in-flight slot from the string "null"', async () => {
     current = makeRecord({ accounts: [{ ...baseAccount, chatgptAccountId: null }] });
     const minted: ChatGPTAccessTokenEntry = { token: 'at_minted', expiresAt: farFutureMs, refreshedAt: 'now' };
-    const nullAccountEnsure = ensureChatGPTAccessToken(upstreamId, null, vi.fn().mockResolvedValue(minted));
-    await expect(ensureChatGPTAccessToken(upstreamId, 'null', vi.fn())).rejects.toThrow();
+    const nullAccountEnsure = ensureChatGPTAccessToken(repo, upstreamId, null, vi.fn().mockResolvedValue(minted));
+    await expect(ensureChatGPTAccessToken(repo, upstreamId, 'null', vi.fn())).rejects.toThrow();
     await expect(nullAccountEnsure).resolves.toEqual(minted);
   });
 
@@ -165,7 +164,7 @@ describe('ensureChatGPTAccessToken', () => {
     });
     const mint = vi.fn().mockRejectedValue(new ChatGPTOAuthSessionTerminatedError({ code: 'invalid_grant', message: 'replayed' }));
 
-    const out = await ensureChatGPTAccessToken(upstreamId, accountId, mint);
+    const out = await ensureChatGPTAccessToken(repo, upstreamId, accountId, mint);
     expect(out).toEqual(siblingEntry);
     // Recovery returns the sibling's cached token; no fresh persist from us.
     expect(repo.writes).toEqual([]);
@@ -176,7 +175,7 @@ describe('ensureChatGPTAccessToken', () => {
     // is dead. The cache surfaces the original error; the data-plane / control-
     // plane caller is responsible for the terminal-state flip.
     const mint = vi.fn().mockRejectedValue(new ChatGPTOAuthSessionTerminatedError({ code: 'invalid_grant', message: 'revoked' }));
-    await expect(ensureChatGPTAccessToken(upstreamId, accountId, mint)).rejects.toBeInstanceOf(ChatGPTOAuthSessionTerminatedError);
+    await expect(ensureChatGPTAccessToken(repo, upstreamId, accountId, mint)).rejects.toBeInstanceOf(ChatGPTOAuthSessionTerminatedError);
     expect(repo.writes).toEqual([]);
   });
 });

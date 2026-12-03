@@ -31,7 +31,7 @@ import { githubApiOrigin } from './github-host.ts';
 import { resolveCopilotQuotaUnlimited } from './quota-entitlement.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
 import { copilotMetrics } from './upstream-metrics.ts';
-import { recordUpstreamMetrics, getUpstreamRuntimeRepo, type Fetcher } from '@floway-dev/upstream';
+import { recordUpstreamMetrics, type Fetcher, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // One quota bucket. A seat reports three kinds of bucket and both sources spell
 // them differently, so nothing but the pair below is safe to read:
@@ -281,9 +281,13 @@ export const projectCopilotSeat = (body: CopilotUsageResponse, now: Date): Copil
   return { observed_at: now.toISOString(), plan, sku };
 };
 
-export const putCopilotSeat = async (upstreamId: string, seat: CopilotSeat): Promise<void> => {
+export const putCopilotSeat = async (
+  upstreamId: string,
+  seat: CopilotSeat,
+  repo: UpstreamRuntimeRepo,
+): Promise<void> => {
   const fetchedAt = Date.now();
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => ({
+  await repo.upstreams.saveState(upstreamId, current => ({
     ...readCopilotUpstreamState(current),
     seat: { fetchedAt, data: seat },
   } satisfies CopilotUpstreamState));
@@ -292,12 +296,16 @@ export const putCopilotSeat = async (upstreamId: string, seat: CopilotSeat): Pro
 export const fetchCopilotUsage = (githubHost: string, githubToken: string, fetcher: Fetcher): Promise<Response> =>
   fetcher(`${githubApiOrigin(githubHost)}/copilot_internal/user`, { headers: githubHeaders(githubToken) });
 
-export const putCopilotQuota = async (upstreamId: string, snapshot: CopilotQuotaSnapshot): Promise<void> => {
+export const putCopilotQuota = async (
+  upstreamId: string,
+  snapshot: CopilotQuotaSnapshot,
+  repo: UpstreamRuntimeRepo,
+): Promise<void> => {
   const fetchedAt = Date.parse(snapshot.observed_at);
   const metrics = copilotMetrics(snapshot);
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => ({
+  await repo.upstreams.saveState(upstreamId, current => ({
     ...readCopilotUpstreamState(current),
     quotaSnapshot: { fetchedAt, data: snapshot },
   } satisfies CopilotUpstreamState));
-  await recordUpstreamMetrics(upstreamId, metrics, fetchedAt);
+  await recordUpstreamMetrics(repo, upstreamId, metrics, fetchedAt);
 };

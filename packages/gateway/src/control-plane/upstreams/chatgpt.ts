@@ -45,11 +45,13 @@ const ensureChatGPTControlPlaneAccessToken = async (opts: {
   force?: boolean;
   upstreamId: string;
 }): Promise<string> => {
+  const upstreamsRepo = getRepo().upstreams;
   const persistRotation = (newRefreshToken: string): Promise<void> =>
-    persistChatGPTRefreshTokenRotation(opts.upstreamId, opts.accountId, newRefreshToken);
+    persistChatGPTRefreshTokenRotation(upstreamsRepo, opts.upstreamId, opts.accountId, newRefreshToken);
 
   try {
     const access = await ensureChatGPTAccessToken(
+      upstreamsRepo,
       opts.upstreamId,
       opts.accountId,
       refreshToken => mintChatGPTAccessToken(refreshToken, opts.fetcher, persistRotation),
@@ -58,7 +60,7 @@ const ensureChatGPTControlPlaneAccessToken = async (opts: {
     return access.token;
   } catch (cause) {
     if (cause instanceof ChatGPTOAuthSessionTerminatedError) {
-      await persistChatGPTRefreshFailure(opts.upstreamId, opts.accountId, cause.upstreamMessage);
+      await persistChatGPTRefreshFailure(upstreamsRepo, opts.upstreamId, opts.accountId, cause.upstreamMessage);
       throw new ChatGPTActionError(400, `ChatGPT refresh failed: ${cause.upstreamMessage}. Re-run OAuth exchange to recover.`, { cause });
     }
     throw new ChatGPTActionError(502, errorMessage(cause), { cause });
@@ -116,7 +118,7 @@ const withChatGPTResetAccess = async <Result>(opts: {
     // A definite 401 means the consume did not run, so retrying it with the
     // caller's same idempotency key is safe. Network failures remain ambiguous
     // and deliberately bypass this branch.
-    const retained = await invalidateChatGPTAccessToken(opts.upstreamId, opts.access.accountId, opts.access.accessToken);
+    const retained = await invalidateChatGPTAccessToken(getRepo().upstreams, opts.upstreamId, opts.access.accountId, opts.access.accessToken);
     opts.access.accessToken = retained?.token ?? await ensureChatGPTControlPlaneAccessToken({
       upstreamId: opts.upstreamId,
       accountId: opts.access.accountId,
@@ -247,12 +249,13 @@ export const chatgptOAuthRefresh = async (c: CtxWithJson<typeof chatgptOAuthRefr
   // the row holding a dead credential that no later request can distinguish
   // from a revoked one. Delegate the write to the provider-owned helper so the
   // control plane and data plane share one rotation path.
+  const upstreamsRepo = getRepo().upstreams;
   const persistRefreshTokenRotation = async (newRefreshToken: string): Promise<void> => {
-    await persistChatGPTRefreshTokenRotation(record.id, account.chatgptAccountId, newRefreshToken);
+    await persistChatGPTRefreshTokenRotation(upstreamsRepo, record.id, account.chatgptAccountId, newRefreshToken);
   };
 
   try {
-    await ensureChatGPTAccessToken(record.id, account.chatgptAccountId,
+    await ensureChatGPTAccessToken(upstreamsRepo, record.id, account.chatgptAccountId,
       refreshToken => mintChatGPTAccessToken(refreshToken, fetcher, persistRefreshTokenRotation),
       true);
   } catch (err) {
@@ -260,7 +263,7 @@ export const chatgptOAuthRefresh = async (c: CtxWithJson<typeof chatgptOAuthRefr
       // Terminal flip delegates to the provider-owned helper: clear the cached
       // access token, mark the account refresh_failed so the dashboard renders
       // the red badge and prompts a re-import.
-      await persistChatGPTRefreshFailure(record.id, account.chatgptAccountId, err.upstreamMessage);
+      await persistChatGPTRefreshFailure(upstreamsRepo, record.id, account.chatgptAccountId, err.upstreamMessage);
       return c.json({ error: `ChatGPT refresh failed: ${err.upstreamMessage}. Re-run OAuth exchange to recover.` }, 400);
     }
     if (err instanceof ChatGPTAccessOnlyCredentialError) {
@@ -337,7 +340,7 @@ export const chatgptRateLimitResetConsume = async (c: CtxWithJson<typeof chatgpt
   let resetCredits = null;
   if (outcome.code === 'reset' || outcome.code === 'already_redeemed') {
     try {
-      await clearChatGPTQuota(record.id, access.accountId);
+      await clearChatGPTQuota(getRepo().upstreams, record.id, access.accountId);
     } catch (error) {
       refreshErrors.push(errorMessage(error));
     }

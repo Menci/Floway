@@ -1,7 +1,9 @@
-import { describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 
 import { filterInboundHeaders } from '../../../src/data-plane/shared/inbound-headers.ts';
 import { buildUpstreamCallOptions } from '../../../src/data-plane/shared/upstream-call-options.ts';
+import { initRepo } from '../../../src/repo/index.ts';
+import { InMemoryRepo } from '../../repo/memory.ts';
 import { mockGatewayCtx } from '../../test-utils/gateway-ctx.ts';
 import { stubModelCandidate, stubUpstream } from '@floway-dev/test-utils';
 import type { InboundHeaderMatcher } from '@floway-dev/upstream';
@@ -40,6 +42,10 @@ describe('filterInboundHeaders', () => {
 });
 
 describe('provider inbound header policies', () => {
+  beforeEach(() => {
+    initRepo(new InMemoryRepo());
+  });
+
   const upstream = (inboundHeaderAllowlist: readonly InboundHeaderMatcher[]) => ({
     ...stubModelCandidate().upstream,
     inboundHeaderAllowlist,

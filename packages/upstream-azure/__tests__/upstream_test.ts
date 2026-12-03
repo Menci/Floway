@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { createAzureUpstream } from '../src/upstream.ts';
-import { assertEquals, noopUpstreamCallOptions, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, noopUpstreamCallOptions, sseResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
 import { directFetcher } from '@floway-dev/upstream';
 
@@ -51,7 +51,7 @@ const azureRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord =>
 
 test('createAzureUpstream projects configured models into upstream models', async () => {
   const instance = createAzureUpstream(azureRecord({ flagOverrides: { 'vendor-qwen': true } }));
-  const models = await instance.instance.getModels(directFetcher, defaultAzureModels);
+  const models = await instance.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels: defaultAzureModels });
 
   assertEquals(models[0]?.enabledFlags.has('vendor-qwen'), true);
   assertEquals(
@@ -80,7 +80,7 @@ test('createAzureUpstream projects configured models into upstream models', asyn
 
 test('createAzureUpstream sends upstream model ids in OpenAI-shaped request bodies and model keys', async () => {
   const instance = createAzureUpstream(azureRecord());
-  const [upstreamModel] = await instance.instance.getModels(directFetcher, defaultAzureModels);
+  const [upstreamModel] = await instance.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels: defaultAzureModels });
   const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
 
   await withMockedFetch(
@@ -129,7 +129,7 @@ test('createAzureUpstream sends upstream model ids in OpenAI-shaped request bodi
 
 test.each(['compact'] as const)('createAzureUpstream preserves %s upstream errors through the OpenAI Responses boundary', async action => {
   const instance = createAzureUpstream(azureRecord());
-  const [upstreamModel] = await instance.instance.getModels(directFetcher, defaultAzureModels);
+  const [upstreamModel] = await instance.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels: defaultAzureModels });
   const upstreamResponse = new Response('{"error":"upstream rejected the request"}', {
     status: 418,
     headers: { 'content-type': 'application/json', 'x-upstream-error': action },
@@ -166,14 +166,18 @@ test('createAzureUpstream supports native Azure Anthropic Messages models', asyn
       },
     }),
   );
-  const [upstreamModel] = await instance.instance.getModels(directFetcher, [
-    {
-      upstreamModelId: 'claude-prod',
-      publicModelId: 'claude-public',
-      kind: 'chat',
-      endpoints: { anthropicMessages: {} },
-    },
-  ]);
+  const [upstreamModel] = await instance.instance.getModels({
+    fetcher: directFetcher,
+    repo: stubUpstreamRuntimeRepo(),
+    manualModels: [
+      {
+        upstreamModelId: 'claude-prod',
+        publicModelId: 'claude-public',
+        kind: 'chat',
+        endpoints: { anthropicMessages: {} },
+      },
+    ],
+  });
   const seen: Array<{ url: string; xApiKey: string | null; version: string | null; body: Record<string, unknown>; beta: string | null }> = [];
 
   assertEquals(upstreamModel.id, 'claude-public');
@@ -248,11 +252,15 @@ test('createAzureUpstream callOpenAIImagesEdits posts multipart with model repla
     },
     async () => {
       const provider = createAzureUpstream(record);
-      const models = await provider.instance.getModels(directFetcher, [{
-        upstreamModelId: 'gpt-image-2',
-        kind: 'image',
-        endpoints: { openaiImagesEdits: {} },
-      }]);
+      const models = await provider.instance.getModels({
+        fetcher: directFetcher,
+        repo: stubUpstreamRuntimeRepo(),
+        manualModels: [{
+          upstreamModelId: 'gpt-image-2',
+          kind: 'image',
+          endpoints: { openaiImagesEdits: {} },
+        }],
+      });
       const result = await provider.instance.callOpenAIImagesEdits(models[0], {
         parameters: { prompt: 'replace sky' },
         images: [{

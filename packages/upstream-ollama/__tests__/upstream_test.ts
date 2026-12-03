@@ -1,18 +1,8 @@
 import { test } from 'vitest';
 
 import { createOllamaUpstream } from '../src/upstream.ts';
-import { assertEquals, assertExists, jsonResponse, noopUpstreamCallOptions, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
-import { initUpstreamRuntimeRepo, type UpstreamRecord } from '@floway-dev/upstream';
-
-// A cloud upstream writes its usage snapshot after the calls it serves, so the
-// provider needs a repo to write into wherever those calls are exercised.
-initUpstreamRuntimeRepo(() => ({
-  recordUpstreamMetric: async () => {},
-  upstreams: {
-    getById: async () => null,
-    saveState: async () => {},
-  },
-}));
+import { assertEquals, assertExists, jsonResponse, noopUpstreamCallOptions, stubUpstreamRuntimeRepo, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
+import type { UpstreamRecord } from '@floway-dev/upstream';
 
 const buildRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_ollama',
@@ -67,7 +57,7 @@ const tagsAndShow = async (request: Request): Promise<Response> => {
 test('getModels projects chat and embedding models from their capabilities', async () => {
   const instance = createOllamaUpstream(buildRecord());
   await withMockedFetch(tagsAndShow, async () => {
-    const models = await instance.instance.getModels(testFetcher);
+    const models = await instance.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
     const gptoss = models.find(m => m.id === 'gpt-oss:120b')!;
     assertEquals(gptoss.kind, 'chat');
     assertEquals(Object.keys(gptoss.endpoints).sort(), ['anthropicMessages', 'openaiChatCompletions', 'openaiCompletions', 'openaiResponses']);
@@ -86,14 +76,18 @@ test('getModels projects chat and embedding models from their capabilities', asy
 test('getModels merges manual overrides in front of auto-fetched models and drops the auto duplicate', async () => {
   const instance = createOllamaUpstream(buildRecord());
   await withMockedFetch(tagsAndShow, async () => {
-    const models = await instance.instance.getModels(testFetcher, [{
-      upstreamModelId: 'gpt-oss:120b',
-      kind: 'chat',
-      endpoints: { openaiChatCompletions: {} },
-      display_name: 'Pinned 120B',
-      chat: { image_detail_original: true },
-      pricing: { entries: [{ rates: { input_tokens: '99', output_tokens: '99' } }] },
-    }]);
+    const models = await instance.instance.getModels({
+      fetcher: testFetcher,
+      repo: stubUpstreamRuntimeRepo(),
+      manualModels: [{
+        upstreamModelId: 'gpt-oss:120b',
+        kind: 'chat',
+        endpoints: { openaiChatCompletions: {} },
+        display_name: 'Pinned 120B',
+        chat: { image_detail_original: true },
+        pricing: { entries: [{ rates: { input_tokens: '99', output_tokens: '99' } }] },
+      }],
+    });
     // Manual entry appears first; the auto duplicate is filtered out so the
     // public id resolves to the manual entry's narrower endpoints map.
     assertEquals(models[0].id, 'gpt-oss:120b');
@@ -121,7 +115,7 @@ test('manual transcription models call Ollama without auto-advertising the endpo
       throw new Error(`unexpected request ${request.url}`);
     },
     async () => {
-      const models = await instance.instance.getModels(testFetcher, [{ upstreamModelId: 'qwen-audio:latest', kind: 'chat', endpoints: { openaiAudioTranscriptions: {} }, chat: { image_detail_original: true } }]);
+      const models = await instance.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo(), manualModels: [{ upstreamModelId: 'qwen-audio:latest', kind: 'chat', endpoints: { openaiAudioTranscriptions: {} }, chat: { image_detail_original: true } }] });
       assertEquals(models.map(model => model.kind), ['transcription']);
       assertEquals(models[0]?.chat, undefined);
       await instance.instance.callOpenAIAudioTranscriptions(models[0], {
@@ -166,7 +160,7 @@ test('call* methods POST to /v1/<endpoint> with the upstream model id and Bearer
       return new Response('unexpected', { status: 500 });
     },
     async () => {
-      const [upstreamModel] = await instance.instance.getModels(testFetcher);
+      const [upstreamModel] = await instance.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
       const result = await instance.instance.callOpenAIChatCompletions(
         upstreamModel,
         { messages: [{ role: 'user', content: 'hi' }], max_completion_tokens: 32000 },

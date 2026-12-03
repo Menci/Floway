@@ -61,6 +61,7 @@ export type {
   UpstreamStreamResult,
   OpenAIResponsesAction,
   UpstreamCallOptions,
+  UpstreamGetModelsOptions,
 } from './upstream.ts';
 export { headersForAnthropicMessagesCall } from './anthropic-messages.ts';
 export type { OpenAIImagesEditsRequest, OpenAIImagesEditsSource } from './images.ts';
@@ -78,7 +79,7 @@ export { runScheduledUsageRefresh } from './scheduled.ts';
 export type { UpstreamScheduledOptions } from './scheduled.ts';
 
 export type { UpstreamRuntimeRepo, UpstreamsRepoSlim } from './repo.ts';
-export { getUpstreamRuntimeRepo, initUpstreamRuntimeRepo, UpstreamGoneError } from './repo.ts';
+export { UpstreamGoneError } from './repo.ts';
 
 export {
   UpstreamModelsUnavailableError,

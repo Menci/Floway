@@ -10,7 +10,6 @@ import { assertClaudeCodeUpstreamState } from './state.ts';
 import { runInterceptors } from '@floway-dev/interceptor';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import {
-  getUpstreamRuntimeRepo,
   headersForAnthropicMessagesCall,
   resolveEffectiveFlags,
   type UpstreamInstance,
@@ -49,10 +48,10 @@ export const createClaudeCodeUpstream = (record: UpstreamRecord): Upstream => {
     // `refresh_failed` and throws `ClaudeCodeOAuthSessionTerminatedError`
     // when the refresh_token has died; the throw propagates so the catalog
     // cache records the failure and surfaces it on the dashboard.
-    getModels: async fetcher => {
+    getModels: async ({ fetcher, repo }) => {
       const access = await ensureClaudeCodeAccessToken({
         upstreamId: record.id,
-        repo: getUpstreamRuntimeRepo().upstreams,
+        repo: repo.upstreams,
         fetcher,
       });
       const apiModels = await fetchClaudeCodeModelsList(access.entry.token, fetcher);

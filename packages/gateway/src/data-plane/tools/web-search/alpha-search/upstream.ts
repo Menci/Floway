@@ -1,3 +1,4 @@
+import { createUpstreamRuntimeRepo, getRepo } from '../../../../repo/index.ts';
 import type { User } from '../../../../repo/types.ts';
 import { filterInboundHeadersForUpstream } from '../../../shared/inbound-headers.ts';
 import { enumerateModelCandidates } from '../../../upstreams/resolution.ts';
@@ -56,6 +57,7 @@ export const resolveAlphaSearchDispatcher = async ({
       signal,
       {
         fetcher: candidate.fetcher,
+        repo: createUpstreamRuntimeRepo(getRepo()),
         waitUntil: scheduler,
         headers: filterInboundHeadersForUpstream(headers, candidate.upstream),
         wrapUpstreamCall: identityWrapUpstreamCall,

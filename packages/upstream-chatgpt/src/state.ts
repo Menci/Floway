@@ -3,7 +3,7 @@
 // and replays the mutator whenever a concurrent writer wins.
 
 import { assertAllowedObjectKeys, assertStringOrNull, isUnsafeObjectKey } from './auth/guards.ts';
-import { getUpstreamRuntimeRepo } from '@floway-dev/upstream';
+import type { UpstreamsRepoSlim } from '@floway-dev/upstream';
 
 export type ChatGPTAccountCredentialHealth = 'active' | 'session_terminated' | 'refresh_failed';
 
@@ -272,13 +272,14 @@ export const readChatGPTUpstreamState = (raw: unknown): ChatGPTUpstreamState => 
 // can't silently drop the write timestamp or address a state slot they can't
 // find. Pass { onMissing: 'throw' } to fail loudly on a missing account.
 const updateChatGPTAccountState = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
   stamp: string,
   patch: (account: ChatGPTAccountCredential) => ChatGPTAccountCredential,
   options?: { onMissing: 'noop' | 'throw' },
 ): Promise<void> => {
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+  await repo.saveState(upstreamId, current => {
     const state = readChatGPTUpstreamState(current);
     const idx = findChatGPTAccountIndex(state, accountId);
     if (idx < 0) {
@@ -292,6 +293,7 @@ const updateChatGPTAccountState = async (
 };
 
 export const persistChatGPTRefreshTokenRotation = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
   newRefreshToken: string,
@@ -301,21 +303,23 @@ export const persistChatGPTRefreshTokenRotation = async (
   // before the write so a replay against a winning sibling produces the same
   // document rather than a later timestamp.
   const rotatedAt = new Date().toISOString();
-  await updateChatGPTAccountState(upstreamId, accountId, rotatedAt, account => ({
+  await updateChatGPTAccountState(repo, upstreamId, accountId, rotatedAt, account => ({
     ...account,
     refresh_token: newRefreshToken,
   }), options);
 };
 
 export const persistChatGPTRefreshFailure = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
   message: string,
 ): Promise<void> => {
-  return await persistChatGPTTerminalState(upstreamId, accountId, 'refresh_failed', message);
+  return await persistChatGPTTerminalState(repo, upstreamId, accountId, 'refresh_failed', message);
 };
 
 export const persistChatGPTTerminalState = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
   state: 'session_terminated' | 'refresh_failed',
@@ -325,7 +329,7 @@ export const persistChatGPTTerminalState = async (
   // Stamped before the write so a replay against a winning sibling produces
   // the same document rather than a later timestamp.
   const flippedAt = new Date().toISOString();
-  await updateChatGPTAccountState(upstreamId, accountId, flippedAt, account => {
+  await updateChatGPTAccountState(repo, upstreamId, accountId, flippedAt, account => {
     // Clear any cached access token on the terminal flip — once the
     // credential is dead the cached token is dead too, and leaving it would
     // confuse the dashboard's status panel.

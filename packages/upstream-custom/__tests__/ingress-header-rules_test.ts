@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import type { CustomIngressHeaderRule } from '../src/config.ts';
 import { createCustomUpstream } from '../src/upstream.ts';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
-import { assertEquals, assertExists, jsonResponse, noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, assertExists, jsonResponse, noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, sseResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
 import { directFetcher, type Fetcher, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 
 const HEADER = 'x-route';
@@ -86,7 +86,7 @@ const upstreamLines = async (rules: CustomIngressHeaderRule[], admitted: string 
     return Promise.resolve(sseResponse());
   };
 
-  const [model] = await provider.instance.getModels(directFetcher, CHAT_MODEL);
+  const [model] = await provider.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels: CHAT_MODEL });
   assertExists(model);
   await provider.instance.callOpenAIChatCompletions(
     model,
@@ -155,7 +155,7 @@ test('every endpoint resolves the same rules', async () => {
       return jsonResponse({});
     },
     async () => {
-      const models = await provider.instance.getModels(directFetcher, allEndpointModels);
+      const models = await provider.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels: allEndpointModels });
       const model = models.find(candidate => candidate.kind !== 'rerank');
       const rerankModel = models.find(candidate => candidate.kind === 'rerank');
       assertExists(model);

@@ -54,7 +54,7 @@ export const createKimiCodeUpstream = (record: UpstreamRecord): Upstream => {
       { extraHeaders: headers, fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall });
     // Quota exhaustion (429) and plan restrictions (403) warrant a current read.
     // https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
-    if (probes) scheduleKimiCodeProbes(record, config, opts.fetcher, opts.waitUntil, response.status === 429 || response.status === 403);
+    if (probes) scheduleKimiCodeProbes(record, config, opts.fetcher, opts.repo, opts.waitUntil, response.status === 429 || response.status === 403);
     return response;
   };
 
@@ -67,7 +67,7 @@ export const createKimiCodeUpstream = (record: UpstreamRecord): Upstream => {
   // so unrelated Open Platform capabilities are not inferred from model names.
   // https://www.kimi.com/code/docs/en/kimi-code/models.html
   const instance: UpstreamInstance = {
-    getModels: fetcher => fetchKimiCodeModels(config, fetcher, enabledFlags),
+    getModels: ({ fetcher }) => fetchKimiCodeModels(config, fetcher, enabledFlags),
     runScheduledTask: options => runKimiCodeScheduledTask(record, options),
     callOpenAIChatCompletions: async (model, body, signal, opts) => {
       const fast = isFastServiceTier(body.service_tier);

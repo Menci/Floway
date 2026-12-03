@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import { createCustomUpstream } from '../src/upstream.ts';
 import type { ModelPricing } from '@floway-dev/protocols/common';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
-import { assertEquals, assertExists, jsonResponse, noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, assertExists, jsonResponse, noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, sseResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
 import { directFetcher } from '@floway-dev/upstream';
 
@@ -56,7 +56,7 @@ test('getModels returns only manual models and never fetches when modelsFetch is
       return jsonResponse({ object: 'list', data: [{ id: 'should-not-appear' }] });
     },
     async () => {
-      const models = await instance.instance.getModels(directFetcher, manualModels);
+      const models = await instance.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels });
       assertEquals(models.length, 1);
       assertEquals(models[0].id, 'manual-only');
       assertEquals(models[0].upstreamModelId, 'manual-only');
@@ -90,7 +90,7 @@ test('A manual model whose upstreamModelId matches an auto-fetched id overrides 
       ],
     }),
     async () => {
-      const models = await instance.instance.getModels(directFetcher, manualModels);
+      const models = await instance.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels });
       assertEquals(models.map(m => m.id), ['shared-id', 'auto-only']);
       assertEquals(models[0].display_name, 'Manual Override');
       assertEquals(models[0].pricing, manualPricing);
@@ -109,7 +109,7 @@ test('a manual model without explicit pricing stays unpriced even when its shado
       data: [{ id: 'shared-id', pricing: autoPricing }],
     }),
     async () => {
-      const models = await instance.instance.getModels(directFetcher, manualModels);
+      const models = await instance.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels });
       assertEquals(models.length, 1);
       assertEquals(models[0]?.id, 'shared-id');
       assertEquals(models[0]?.pricing, undefined);
@@ -121,20 +121,24 @@ test('auto-fetched rerank models stay out of the routable provider catalog', asy
   const instance = createCustomUpstream(buildCustomUpstream());
   const models = await withMockedFetch(
     () => jsonResponse({ object: 'list', data: [{ id: 'auto-reranker', kind: 'rerank' }, { id: 'chat-model', kind: 'chat' }] }),
-    async () => await instance.instance.getModels(directFetcher),
+    async () => await instance.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo() }),
   );
   assertEquals(models.map(model => model.id), ['chat-model']);
 });
 
 test('callRerank uses the model target protocol, raw model id, and canonical path', async () => {
   const instance = createCustomUpstream(buildCustomUpstream({ modelsFetchEnabled: false }));
-  const [model] = await instance.instance.getModels(directFetcher, [{
-    upstreamModelId: 'raw-reranker',
-    publicModelId: 'public-reranker',
-    kind: 'rerank',
-    endpoints: { rerank: {} },
-    rerankTarget: { protocol: 'cohere-v2' },
-  }]);
+  const [model] = await instance.instance.getModels({
+    fetcher: directFetcher,
+    repo: stubUpstreamRuntimeRepo(),
+    manualModels: [{
+      upstreamModelId: 'raw-reranker',
+      publicModelId: 'public-reranker',
+      kind: 'rerank',
+      endpoints: { rerank: {} },
+      rerankTarget: { protocol: 'cohere-v2' },
+    }],
+  });
   assertExists(model);
   let requestUrl: string | undefined;
   let requestBody: unknown;
@@ -181,7 +185,7 @@ test('Custom provider forces stream=true for streaming endpoints and leaves coun
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [model] = await provider.getModels(directFetcher);
+      const [model] = await provider.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo() });
       assertExists(model);
       const opts = noopUpstreamCallOptions();
       const anthropicMessagesOpts = noopAnthropicMessagesUpstreamCallOptions({ anthropicBeta: ['context-1m', 'advanced-tool-use'] });
