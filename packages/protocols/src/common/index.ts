@@ -12,7 +12,7 @@ export * from './histogram-percentile.ts';
 export * from './openai-stream.ts';
 export * from './opaque-value.ts';
 export * from './sse.ts';
-export * from './parse-sse.ts';
+export { parseSSEStream } from './parse-sse.ts';
 export * from './preferences.ts';
 
 export type {

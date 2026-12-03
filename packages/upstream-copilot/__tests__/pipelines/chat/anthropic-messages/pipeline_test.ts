@@ -12,7 +12,7 @@ import { shapeAnthropicMessagesStage } from '../../../../src/pipelines/chat/anth
 import { copilotOperationFacts } from '../../../../src/pipelines/common/facts.ts';
 import { copilotBaseHeadersStage } from '../../../../src/pipelines/common/stages/base-headers.ts';
 import { getHeader, hasHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
-import { asEntry, required } from '@floway-dev/pipeline';
+import { asEntry, required, type Entry } from '@floway-dev/pipeline';
 import type { ImageDimensions, ImageProcessor } from '@floway-dev/platform';
 import type {
   AnthropicMessagesImageBlock,
@@ -20,6 +20,7 @@ import type {
   AnthropicMessagesStreamEventEx,
   AnthropicMessagesToolResultBlock,
 } from '@floway-dev/protocols/anthropic-messages';
+import { encodeBase64 } from '@floway-dev/protocols/common';
 import {
   assert,
   assertEquals,
@@ -38,11 +39,43 @@ import {
 } from '@floway-dev/test-utils';
 import {
   upstreamEntrySlots,
+  upstreamExitSlots,
+  upstreamOperationFacts,
   type AnthropicMessagesRequestPayload,
   type UpstreamModel,
+  type UpstreamOperation,
   type UpstreamOutcome,
+  type UpstreamPipeline,
+  type UpstreamRequestEntry,
+  type UpstreamResponseExit,
+  type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
+
+const entryForUpstreamPipeline = <Op extends UpstreamOperation>(
+  op: Op,
+  pipeline: UpstreamPipeline<Op>,
+): Entry<UpstreamRequestEntry<Op>, UpstreamResponseExit<Op>, UpstreamServices> => {
+  const space = upstreamOperationFacts<Op>();
+  const dispatch = space.defineStage({
+    name: `test:dispatch:${op}`,
+    request: { needs: upstreamEntrySlots<Op>() },
+    into: {
+      target: {
+        request: {},
+        response: { needs: upstreamExitSlots<Op>() },
+      },
+    },
+    execute: async (facts, scope) => await scope.into.target(facts),
+  });
+  return asEntry(space.compose(`test:entry:${op}`, {
+    entry: upstreamEntrySlots<Op>(),
+    exit: upstreamExitSlots<Op>(),
+    stages: [],
+    ending: dispatch,
+    targets: { target: pipeline },
+  }));
+};
 
 const COMPACT_LAST_MESSAGE_TEXT =
   'Your task is to create a detailed summary of the conversation so far.\n\n' +
@@ -153,8 +186,7 @@ const runAnthropicStages = async (options: {
   return { captured, result, items, errors: testHost.errors };
 };
 
-test('set-compact-headers takes precedence over set-initiator-header for compact, auto-continue, and Claude Code SDK compact requests', async () => {
-  // 1. Plain compact request (user role with compact summary markers)
+test('compact headers run before Claude agent overrides and wire-shape x-initiator derivation', async () => {
   const plainCompact = await runAnthropicStages({
     payload: {
       body: {
@@ -167,10 +199,9 @@ test('set-compact-headers takes precedence over set-initiator-header for compact
   });
   assertEquals(plainCompact.result[PIPELINE_CANARY_KEY], 'anthropic-canary');
   assertEquals(hasHeader(plainCompact.captured!.headers, 'x-client-leaked'), false);
-  assertEquals(getHeader(plainCompact.captured!.headers, 'x-initiator'), 'agent');
+  assertEquals(getHeader(plainCompact.captured!.headers, 'x-initiator'), 'user');
   assertEquals(getHeader(plainCompact.captured!.headers, 'x-interaction-type'), 'conversation-compaction');
 
-  // 2. Auto-continue request (user role with Claude Code resume prefix)
   const autoContinue = await runAnthropicStages({
     payload: {
       body: {
@@ -184,11 +215,9 @@ test('set-compact-headers takes precedence over set-initiator-header for compact
       anthropicBeta: [],
     },
   });
-  assertEquals(getHeader(autoContinue.captured!.headers, 'x-initiator'), 'agent');
+  assertEquals(getHeader(autoContinue.captured!.headers, 'x-initiator'), 'user');
   assertEquals(getHeader(autoContinue.captured!.headers, 'x-interaction-type'), 'conversation-agent');
 
-  // 3. Claude Code SDK compact request: keeps x-initiator: agent (NEVER clobbered to user),
-  // while Claude-agent overrides x-interaction-type / openai-intent / user-agent and drops copilot-integration-id.
   const sdkCompact = await runAnthropicStages({
     payload: {
       body: {
@@ -200,14 +229,13 @@ test('set-compact-headers takes precedence over set-initiator-header for compact
       anthropicBeta: [],
     },
   });
-  assertEquals(getHeader(sdkCompact.captured!.headers, 'x-initiator'), 'agent');
+  assertEquals(getHeader(sdkCompact.captured!.headers, 'x-initiator'), 'user');
   assertEquals(getHeader(sdkCompact.captured!.headers, 'x-interaction-type'), 'messages-proxy');
   assertEquals(getHeader(sdkCompact.captured!.headers, 'openai-intent'), 'messages-proxy');
   assertEquals(getHeader(sdkCompact.captured!.headers, 'user-agent'), CLAUDE_AGENT_USER_AGENT);
   assertEquals(hasHeader(sdkCompact.captured!.headers, 'copilot-integration-id'), false);
   assertEquals(getHeader(sdkCompact.captured!.headers, 'x-interaction-id'), 'abe633f3-a47a-4758-974e-abe9160daf36');
 
-  // 4. Compact system prompt with ordinary user turn
   const systemCompact = await runAnthropicStages({
     payload: {
       body: {
@@ -219,10 +247,23 @@ test('set-compact-headers takes precedence over set-initiator-header for compact
       anthropicBeta: [],
     },
   });
-  assertEquals(getHeader(systemCompact.captured!.headers, 'x-initiator'), 'agent');
+  assertEquals(getHeader(systemCompact.captured!.headers, 'x-initiator'), 'user');
   assertEquals(getHeader(systemCompact.captured!.headers, 'x-interaction-type'), 'conversation-compaction');
 
-  // 5. Ordinary user turn keeps x-initiator: user
+  const toolResultCompact = await runAnthropicStages({
+    payload: {
+      body: {
+        model: 'claude-test',
+        max_tokens: 10,
+        system: 'You are a helpful AI assistant tasked with summarizing conversations.',
+        messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'done' }] }],
+      },
+      anthropicBeta: [],
+    },
+  });
+  assertEquals(getHeader(toolResultCompact.captured!.headers, 'x-initiator'), 'agent');
+  assertEquals(getHeader(toolResultCompact.captured!.headers, 'x-interaction-type'), 'conversation-compaction');
+
   const ordinary = await runAnthropicStages({
     payload: {
       body: {
@@ -402,9 +443,7 @@ const pngHeaderBase64 = ({ width, height }: ImageDimensions): string => {
   view.setUint32(16, width, false);
   view.setUint32(20, height, false);
   bytes.set([0x08, 0x02, 0x00, 0x00, 0x00], 24);
-  let binary = '';
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary);
+  return encodeBase64(bytes);
 };
 
 test('compress-images uses explicit scope.services.imageProcessor, handles tool_result images, selects Opus 4.7+ high-res caps, and skips cleanly when processor is undefined', async () => {
@@ -449,7 +488,6 @@ test('compress-images uses explicit scope.services.imageProcessor, handles tool_
   assertEquals(rewrittenImg.source.media_type, 'image/webp');
   assertEquals(rewrittenImg.source.data, 'AQID');
 
-  // Opus 4.6 uses standard cap (~1.18MP -> 1084x1084)
   await runAnthropicStages({
     model: claudeModel('claude-opus-4-6'),
     imageProcessor: spyProcessor,
@@ -464,7 +502,6 @@ test('compress-images uses explicit scope.services.imageProcessor, handles tool_
   });
   assertEquals(targets[1], { width: 1084, height: 1084 });
 
-  // Omitting imageProcessor skips compression cleanly
   const skipped = await runAnthropicStages({
     model: claudeModel('claude-opus-4-7'),
     payload: {
@@ -510,8 +547,6 @@ test('compressAnthropicInlineImages reuses compressed WebP across cloned payload
   assertEquals(calls, 1);
   assert(first !== initialBody);
 
-  // Clone the rewritten payload (new object identity!) and re-run with the same
-  // processor: must not re-encode AND must preserve body/messages/tool_result identity.
   const cloned = structuredClone(first);
   const second = await compressAnthropicInlineImages(cloned, 'claude-opus-4-7', processor);
   assertEquals(calls, 1);
@@ -569,7 +604,7 @@ const makeCopilotWireHarness = (upstreamId: string) => {
 test('copilotAnthropicMessagesCountTokensPipeline accepts Copilot { total_tokens } 200 OK response verbatim', async () => {
   const { upstream, repo, tokenResponse } = makeCopilotWireHarness('copilot-count-tokens-total');
   const testHost = createTestHostScope();
-  const entry = asEntry(copilotAnthropicMessagesCountTokensPipeline);
+  const entry = entryForUpstreamPipeline('anthropicMessagesCountTokens', copilotAnthropicMessagesCountTokensPipeline);
   const call = testHost.host.run(
     entry,
     {
@@ -605,12 +640,12 @@ test('copilotAnthropicMessagesCountTokensPipeline accepts Copilot { total_tokens
   expect(result.outcome).toEqual({ kind: 'result', value: { total_tokens: 42 } });
 });
 
-test('real copilotUpstreamPlugin.pipelines.anthropicMessages sends outbound x-initiator: agent for compact-trigger payload alongside Copilot auth and base headers', async () => {
+test('real copilotUpstreamPlugin.pipelines.anthropicMessages sends outbound conversation-compaction and wire-derived x-initiator for compact-trigger payload alongside Copilot auth and base headers', async () => {
   const { upstream, repo, tokenResponse } = makeCopilotWireHarness('copilot-compact-wire');
   let capturedUrl = '';
   let capturedHeaders: Headers | undefined;
 
-  const entry = asEntry(copilotUpstreamPlugin.pipelines.anthropicMessages!);
+  const entry = entryForUpstreamPipeline('anthropicMessages', copilotUpstreamPlugin.pipelines.anthropicMessages!);
   const testHost = createTestHostScope();
   const call = testHost.host.run(
     entry,
@@ -671,7 +706,7 @@ test('real copilotUpstreamPlugin.pipelines.anthropicMessages sends outbound x-in
   expect(testHost.errors).toEqual([]);
   expect(collected.ok).toBe(true);
   expect(capturedUrl).toBe('https://api.individual.githubcopilot.com/v1/messages');
-  expect(capturedHeaders?.get('x-initiator')).toBe('agent');
+  expect(capturedHeaders?.get('x-initiator')).toBe('user');
   expect(capturedHeaders?.get('x-interaction-type')).toBe('conversation-compaction');
   expect(capturedHeaders?.get('authorization')).toBe('Bearer copilot-wire-tok');
   expect(capturedHeaders?.get('editor-version')).toMatch(/^vscode\//);

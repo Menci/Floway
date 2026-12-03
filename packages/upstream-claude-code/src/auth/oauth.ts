@@ -168,11 +168,6 @@ const claudeCodeTokenRequest = async (
 // `oauthHelper.js:386`. The response has no `refresh_token`; callers reading
 // `result.refresh_token` after a setup-token exchange must tolerate
 // `undefined`.
-//
-// `fetcher` is caller-supplied so the control-plane import route can route
-// the exchange through an operator-supplied proxy fallback chain — the same
-// chain that will be persisted on the new upstream. Pass `directFetcher`
-// for direct egress.
 export const exchangeClaudeCodeAuthorizationCode = async (opts: {
   code: string;
   codeVerifier: string;
@@ -217,9 +212,7 @@ export const refreshClaudeCodeAccessToken = async (
 // emits during sign-in. `kind: 'setup-token'` swaps the 6-scope grant for
 // the inference-only scope while leaving every other parameter identical —
 // matches sub2api `oauth.go:170-183` and crs
-// `oauthHelper.js:generateSetupTokenAuthUrl`. The two host/path/client_id
-// fields are pinned by Anthropic for this OAuth client and never differ
-// between flows.
+// `oauthHelper.js:generateSetupTokenAuthUrl`.
 export const buildClaudeCodeAuthorizeUrl = (args: {
   state: string;
   codeChallenge: string;

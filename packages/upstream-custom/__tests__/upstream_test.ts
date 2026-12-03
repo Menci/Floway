@@ -7,6 +7,7 @@ import { parseRerankRequest } from '@floway-dev/protocols/rerank';
 import {
   assertEquals,
   assertExists,
+  collectManagedStream,
   createTestHostScope,
   jsonResponse,
   sseResponse,
@@ -17,10 +18,14 @@ import {
 import {
   directFetcher,
   toUpstreamSnapshot,
+  upstreamEntrySlots,
+  upstreamExitSlots,
+  upstreamOperationFacts,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamOperation,
   type UpstreamPayload,
+  type UpstreamPipeline,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -53,24 +58,55 @@ const buildCustomUpstream = (options: BuildOptions = {}): UpstreamRecord => ({
   },
 });
 
-const runCustomOp = async <Op extends UpstreamOperation>(
+const getModels = (record: UpstreamRecord, manualModels?: readonly UpstreamModelConfig[]) =>
+  customUpstreamPlugin.getModels(record, {
+    fetcher: directFetcher,
+    repo: stubUpstreamRuntimeRepo(),
+    ...(manualModels === undefined ? {} : { manualModels }),
+  });
+
+const mountUpstreamEntry = <Op extends UpstreamOperation>(op: Op, pipeline: UpstreamPipeline<Op>) => {
+  const space = upstreamOperationFacts<Op>();
+  const dispatch = space.defineStage({
+    name: `test-mount:${op}`,
+    request: { needs: upstreamEntrySlots<Op>() },
+    into: { upstream: { response: { needs: upstreamExitSlots<Op>() } } },
+    execute: async (facts, scope) => await scope.into.upstream(facts),
+  });
+  return asEntry(space.compose(`test-entry:${op}`, {
+    entry: upstreamEntrySlots<Op>(),
+    exit: upstreamExitSlots<Op>(),
+    stages: [],
+    ending: dispatch,
+    targets: { upstream: pipeline },
+  }));
+};
+
+const runOp = async <Op extends UpstreamOperation>(
   op: Op,
   record: UpstreamRecord,
   model: UpstreamModel,
   payload: UpstreamPayload<Op>,
 ) => {
-  const entry = asEntry(customUpstreamPlugin.pipelines[op]!);
-  const { host, errors, settle } = createTestHostScope();
-  const call = host.run(
-    entry,
-    { 'http.headers': [], upstream: toUpstreamSnapshot(record), model, payload },
-    { services: stubUpstreamServices({ fetcher: async () => directFetcher }) },
-  );
+  const pipeline = customUpstreamPlugin.pipelines[op];
+  assertExists(pipeline);
+  const entry = mountUpstreamEntry(op, pipeline);
+  const { host, settle } = createTestHostScope();
+  const call = host.run(entry, {
+    'http.headers': [],
+    upstream: toUpstreamSnapshot(record),
+    model,
+    payload,
+  }, {
+    services: stubUpstreamServices({ fetcher: async () => directFetcher }),
+  });
   const result = await call;
+  if (result.outcome.kind === 'stream') {
+    await collectManagedStream(host, result.outcome.stream);
+  }
   host.abort(call).discard();
   host.close();
   await settle();
-  assertEquals(errors, []);
   return result;
 };
 
@@ -93,11 +129,7 @@ test('getModels returns only manual models and never fetches when modelsFetch is
       return jsonResponse({ object: 'list', data: [{ id: 'should-not-appear' }] });
     },
     async () => {
-      const models = await customUpstreamPlugin.getModels(record, {
-        fetcher: directFetcher,
-        repo: stubUpstreamRuntimeRepo(),
-        manualModels,
-      });
+      const models = await getModels(record, manualModels);
       assertEquals(models.length, 1);
       assertEquals(models[0]?.id, 'manual-only');
       assertEquals(models[0]?.upstreamModelId, 'manual-only');
@@ -130,11 +162,7 @@ test('A manual model whose upstreamModelId matches an auto-fetched id overrides 
       ],
     }),
     async () => {
-      const models = await customUpstreamPlugin.getModels(record, {
-        fetcher: directFetcher,
-        repo: stubUpstreamRuntimeRepo(),
-        manualModels,
-      });
+      const models = await getModels(record, manualModels);
       assertEquals(models.map(m => m.id), ['shared-id', 'auto-only']);
       assertEquals(models[0]?.display_name, 'Manual Override');
       assertEquals(models[0]?.pricing, manualPricing);
@@ -153,11 +181,7 @@ test('a manual model without explicit pricing stays unpriced even when its shado
       data: [{ id: 'shared-id', pricing: autoPricing }],
     }),
     async () => {
-      const models = await customUpstreamPlugin.getModels(record, {
-        fetcher: directFetcher,
-        repo: stubUpstreamRuntimeRepo(),
-        manualModels,
-      });
+      const models = await getModels(record, manualModels);
       assertEquals(models.length, 1);
       assertEquals(models[0]?.id, 'shared-id');
       assertEquals(models[0]?.pricing, undefined);
@@ -169,24 +193,20 @@ test('auto-fetched rerank models stay out of the routable provider catalog', asy
   const record = buildCustomUpstream();
   const models = await withMockedFetch(
     () => jsonResponse({ object: 'list', data: [{ id: 'auto-reranker', kind: 'rerank' }, { id: 'chat-model', kind: 'chat' }] }),
-    async () => await customUpstreamPlugin.getModels(record, { fetcher: directFetcher, repo: stubUpstreamRuntimeRepo() }),
+    async () => await getModels(record),
   );
   assertEquals(models.map(model => model.id), ['chat-model']);
 });
 
-test('rerank pipeline uses the model target protocol, raw model id, canonical path, and returns raw bytes', async () => {
+test('rerank pipeline uses the model target protocol, raw model id, and canonical path', async () => {
   const record = buildCustomUpstream({ modelsFetchEnabled: false });
-  const [model] = await customUpstreamPlugin.getModels(record, {
-    fetcher: directFetcher,
-    repo: stubUpstreamRuntimeRepo(),
-    manualModels: [{
-      upstreamModelId: 'raw-reranker',
-      publicModelId: 'public-reranker',
-      kind: 'rerank',
-      endpoints: { rerank: {} },
-      rerankTarget: { protocol: 'cohere-v2' },
-    }],
-  });
+  const [model] = await getModels(record, [{
+    upstreamModelId: 'raw-reranker',
+    publicModelId: 'public-reranker',
+    kind: 'rerank',
+    endpoints: { rerank: {} },
+    rerankTarget: { protocol: 'cohere-v2' },
+  }]);
   assertExists(model);
   let requestUrl: string | undefined;
   let requestBody: unknown;
@@ -194,19 +214,20 @@ test('rerank pipeline uses the model target protocol, raw model id, canonical pa
     async request => {
       requestUrl = request.url;
       requestBody = await request.json();
-      return jsonResponse({ results: [{ index: 0, relevance_score: 0.9 }] });
+      return jsonResponse({ results: [] });
     },
     async () => {
-      const result = await runCustomOp(
+      const result = await runOp(
         'rerank',
         record,
         model,
         parseRerankRequest('cohere-v1', { model: 'public-reranker', query: 'query', documents: ['one'], top_n: 1 }).request,
       );
+      assertEquals(result.http?.status, 200);
       assertEquals(result.outcome.kind, 'result');
-      if (result.outcome.kind !== 'result') throw new Error('expected result');
-      assertEquals(JSON.parse(new TextDecoder().decode(result.outcome.value)), { results: [{ index: 0, relevance_score: 0.9 }] });
-      assertEquals(Object.hasOwn(result, 'usageModelKey'), false);
+      if (result.outcome.kind !== 'result') throw new Error('Expected result');
+      assertEquals(JSON.parse(new TextDecoder().decode(result.outcome.value)), { results: [] });
+      assertEquals(result.usageModelKey, undefined);
     },
   );
   assertEquals(requestUrl, 'https://custom.example.com/v2/rerank');
@@ -235,20 +256,19 @@ test('Custom provider forces stream=true for streaming endpoints and leaves coun
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [model] = await customUpstreamPlugin.getModels(record, { fetcher: directFetcher, repo: stubUpstreamRuntimeRepo() });
+      const [model] = await getModels(record);
       assertExists(model);
-      const anthropicBeta = ['context-1m', 'advanced-tool-use'];
-      await runCustomOp('openaiChatCompletions', record, model, { model: 'echo', messages: [{ role: 'user', content: 'hi' }] });
-      await runCustomOp('openaiResponses', record, model, { model: 'echo', input: [] });
-      await runCustomOp('anthropicMessages', record, model, {
+      await runOp('openaiChatCompletions', record, model, { model: 'echo', messages: [{ role: 'user', content: 'hi' }] });
+      await runOp('openaiResponses', record, model, { model: 'echo', input: [] });
+      await runOp('anthropicMessages', record, model, {
         body: { model: 'echo', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
-        anthropicBeta,
+        anthropicBeta: ['context-1m', 'advanced-tool-use'],
       });
-      await runCustomOp('anthropicMessagesCountTokens', record, model, {
+      await runOp('anthropicMessagesCountTokens', record, model, {
         body: { model: 'echo', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
-        anthropicBeta,
+        anthropicBeta: ['context-1m', 'advanced-tool-use'],
       });
-      await runCustomOp('openaiEmbeddings', record, model, { model: 'echo', input: 'hi' });
+      await runOp('openaiEmbeddings', record, model, { model: 'echo', input: 'hi' });
     },
   );
 

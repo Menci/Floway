@@ -31,13 +31,17 @@ export const suppressGeminiThoughtPartsStage = gatewayOperationFacts<'geminiGene
 
     const stream = scope.wrapStream(back.outcome.stream, async function* (inner, producer) {
       const cursor = producer.read(inner);
-      for await (const item of cursor) {
-        if (!item.ok) {
-          yield item;
-          return;
+      try {
+        for await (const item of cursor) {
+          if (!item.ok) {
+            yield item;
+            return;
+          }
+          const filtered = suppressGeminiThoughtPartsEvent(item.value);
+          if (filtered !== null) yield { ok: true, value: filtered };
         }
-        const filtered = suppressGeminiThoughtPartsEvent(item.value);
-        if (filtered !== null) yield { ok: true, value: filtered };
+      } finally {
+        cursor.discard();
       }
     });
 

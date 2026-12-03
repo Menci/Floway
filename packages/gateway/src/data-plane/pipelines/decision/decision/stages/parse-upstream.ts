@@ -1,9 +1,11 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
-import { gatewayOperationFacts } from '../../../common/facts.ts';
-import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { validateCrossDialectDecisionBody } from '../lib/validate-response.ts';
-import { required } from '@floway-dev/pipeline';
-import type { CanonicalDecisionRequest } from '@floway-dev/protocols/decision';
+import { decodeCrossDialectDecisionBytes } from '../lib/decode.ts';
+import { decisionFacts } from '../lib/facts.ts';
+import { optional, required } from '@floway-dev/pipeline';
+import type {
+  CanonicalDecisionRequest,
+  CanonicalDecisionResponse,
+} from '@floway-dev/protocols/decision';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
 const upstreamParseError = (message: string): UpstreamOutcome<'decision'> => ({
@@ -20,11 +22,13 @@ const upstreamParseError = (message: string): UpstreamOutcome<'decision'> => ({
   },
 });
 
-// Cross-dialect decision responses must decode and be representable in the
-// caller's dialect before performance metering and failover; same-dialect
-// responses pass through opaquely.
-export const decisionParseUpstreamStage = gatewayOperationFacts<'decision'>().defineStage({
-  name: 'decision:parse-upstream',
+// Parses cross-dialect upstream decision bytes once inside egress before
+// metering and failover so malformed or unrepresentable upstream payloads
+// become ordinary upstream 502 errors while valid canonical responses flow to
+// usage and encode without re-parsing. Same-dialect responses pass through
+// opaquely.
+export const decisionParseUpstreamStage = decisionFacts.defineStage({
+  name: 'parse-upstream:decision',
   through: {
     request: {
       needs: {
@@ -38,6 +42,7 @@ export const decisionParseUpstreamStage = gatewayOperationFacts<'decision'>().de
       },
       provides: {
         outcome: required<UpstreamOutcome<'decision'>>(),
+        decodedDecision: optional<CanonicalDecisionResponse>(),
       },
     },
   },
@@ -50,26 +55,21 @@ export const decisionParseUpstreamStage = gatewayOperationFacts<'decision'>().de
       return back;
     }
 
-    const parsedJson = parseJsonBytes(back.outcome.value, { preserveRawNumbers: true });
-    if (!parsedJson.ok) {
-      return {
-        ...back,
-        outcome: upstreamParseError(`Invalid upstream decision JSON response: ${parsedJson.message}`),
-      };
-    }
-
-    const validated = validateCrossDialectDecisionBody(
+    const decoded = decodeCrossDialectDecisionBytes(
+      back.outcome.value,
       targetProtocol,
-      parsedJson.value,
       facts.payload.sourceProtocol,
     );
-    if (!validated.ok) {
+    if (!decoded.ok) {
       return {
         ...back,
-        outcome: upstreamParseError(validated.message),
+        outcome: upstreamParseError(decoded.message),
       };
     }
 
-    return back;
+    return {
+      ...back,
+      decodedDecision: decoded.value,
+    };
   },
 });

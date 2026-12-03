@@ -1,17 +1,18 @@
 import type { SelectedCandidate } from '../../../common/facts.ts';
-import { encodeUtf8 } from '../../../common/lib/body-reader.ts';
-import { renderProtocolError } from '../../../common/lib/errors.ts';
-import { mergeForwardedHttpHeaders } from '../../../common/lib/headers.ts';
-import { chatOperationFacts, type OpenAIResponsesCompactDelivery } from '../../common/facts.ts';
-import { completeOpenAIResponsesCompaction } from '../../openai-responses/lib/compact-shim.ts';
+import {
+  jsonHttpResponse,
+  protocolErrorHttpResponse,
+} from '../../../common/lib/encode-response.ts';
+import {
+  openaiResponsesCompactHttpFacts,
+  type OpenAIResponsesCompactDelivery,
+} from '../../common/facts.ts';
+import { completeOpenAIResponsesCompaction } from '../../common/lib/compact.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
-export const encodeOpenAIResponsesCompactHttpStage = chatOperationFacts<
-  'openaiResponsesCompact',
-  OpenAIResponsesCompactDelivery
->().defineStage({
+export const encodeOpenAIResponsesCompactHttpStage = openaiResponsesCompactHttpFacts.defineStage({
   name: 'openai-responses-compact:encode-http',
   through: {
     request: {
@@ -39,30 +40,14 @@ export const encodeOpenAIResponsesCompactHttpStage = chatOperationFacts<
     const startedAt = back.http?.startedAt ?? performance.now();
 
     if (outcome.kind === 'error') {
-      if (scope.signal.aborted) {
-        return {
-          ...rest,
-          http: {
-            status: 499,
-            headers: [],
-            body: new Uint8Array(0),
-            startedAt,
-          },
-        };
-      }
-      scope.services.dump?.error(
-        outcome.error.source === 'upstream' ? 'upstream' : 'gateway',
-        outcome.error.source === 'upstream' ? back.selectedCandidate?.upstream.id : undefined,
-      );
-      const rendered = renderProtocolError(outcome.error, back.http, 'openai');
       return {
         ...rest,
-        http: {
-          status: rendered.status,
-          headers: rendered.headers,
-          body: rendered.body,
+        http: protocolErrorHttpResponse(outcome.error, back.http, 'openai', {
+          signal: scope.signal,
+          ...(scope.services.dump !== undefined ? { dump: scope.services.dump } : {}),
+          ...(back.selectedCandidate !== undefined ? { upstreamId: back.selectedCandidate.upstream.id } : {}),
           startedAt,
-        },
+        }),
       };
     }
 
@@ -75,15 +60,9 @@ export const encodeOpenAIResponsesCompactHttpStage = chatOperationFacts<
       scope.services.dump?.failed('OpenAI Responses compact response reported status=failed');
     }
 
-    const headers = mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers);
     return {
       ...rest,
-      http: {
-        status: back.http?.status ?? 200,
-        headers,
-        body: encodeUtf8(JSON.stringify(completed)),
-        startedAt,
-      },
+      http: jsonHttpResponse(completed, back.http, { startedAt }),
     };
   },
 });

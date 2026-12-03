@@ -10,7 +10,7 @@ import {
 import { kimiCodeActiveProbesStage } from './common/stages/active-probes.ts';
 import type { HttpHeaders } from '@floway-dev/http';
 import { secret, type Result } from '@floway-dev/pipeline';
-import { FAST_SERVICE_TIER, finiteJsonNumberValue, isFastServiceTier } from '@floway-dev/protocols/common';
+import { FAST_SERVICE_TIER, isFastServiceTier, nonNegativeJsonInteger } from '@floway-dev/protocols/common';
 import {
   composeUpstreamPipeline,
   createHeaderFilterStage,
@@ -29,7 +29,7 @@ import {
   type UpstreamPipelines,
 } from '@floway-dev/upstream';
 
-export const kimiCodeRequestHeaders = (config: KimiCodeUpstreamConfig): HttpHeaders => [
+const kimiCodeRequestHeaders = (config: KimiCodeUpstreamConfig): HttpHeaders => [
   ['authorization', secret(`Bearer ${config.apiKey}`)],
   ['content-type', 'application/json'],
 ];
@@ -113,8 +113,8 @@ export const kimiCodePipelines: UpstreamPipelines = {
     if (selection === undefined) return { ok: false, error: fastModeRequiredError(model, 'service_tier') };
     const { modelId, lane } = selection;
     const tier = lane === 'fast' ? FAST_SERVICE_TIER : 'default';
-    const rawN = finiteJsonNumberValue(payload.n);
-    const expectedChoices = rawN !== undefined && Number.isInteger(rawN) && rawN > 0 ? rawN : 1;
+    const rawN = nonNegativeJsonInteger(payload.n);
+    const expectedChoices = rawN !== undefined && rawN > 0 ? rawN : 1;
     return {
       ok: true,
       value: {

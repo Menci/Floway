@@ -7,45 +7,39 @@ import { openAIResponsesCompactStatefulSessionStage } from './stages/stateful-se
 import type {
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-} from '../../../http/serve-pipeline-http.ts';
-import type {
-  GatewayAuth,
   SelectedCandidate,
   UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import {
-  chatOperationFacts,
+  openaiResponsesCompactHttpFacts,
   type ChatBodyPipeline,
-  type OpenAIResponsesCompactDelivery,
 } from '../common/facts.ts';
 import {
   noViableCandidateFailure,
   openaiResponsesServeFailureError,
 } from '../common/lib/protocol-errors.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { optional, required, type ComposedPipeline, type Deferred } from '@floway-dev/pipeline';
 import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
 export interface CreateOpenAIResponsesCompactHttpPipelineOptions {
-  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
+  readonly plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
   readonly generate: ChatBodyPipeline<'openaiResponses'> | (() => ChatBodyPipeline<'openaiResponses'>);
 }
 
 export const createOpenAIResponsesCompactHttpPipeline = (
   options: CreateOpenAIResponsesCompactHttpPipelineOptions,
-): Pipeline<
+): ComposedPipeline<
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-  GatewayServices,
-  keyof HttpPipelineEntryInput,
-  keyof HttpPipelineEntryOutput
+  GatewayServices
 > => {
   const egress = createOpenAIResponsesCompactEgressPipeline(options.plugins);
 
-  return chatOperationFacts<'openaiResponsesCompact', OpenAIResponsesCompactDelivery>().compose(
+  return openaiResponsesCompactHttpFacts.compose(
     'chat:openai-responses-compact:http',
     {
       entry: {
@@ -54,7 +48,6 @@ export const createOpenAIResponsesCompactHttpPipeline = (
         'http.headers': required<HttpHeaders>(),
         'http.body': required<Uint8Array | null>(),
         'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
       },
       exit: {
         http: required<HttpResponseFact | null>(),
@@ -64,7 +57,7 @@ export const createOpenAIResponsesCompactHttpPipeline = (
       stages: [
         parseOpenAIResponsesCompactHttpStage,
         encodeOpenAIResponsesCompactHttpStage,
-        createResolveCandidatesStage({ kind: 'chat' }),
+        createDiscoverCandidatesStage({ kind: 'chat' }),
         openAIResponsesCompactStatefulSessionStage,
         createFailoverStage<'openaiResponsesCompact'>({
           name: 'failover:openai-responses-compact',

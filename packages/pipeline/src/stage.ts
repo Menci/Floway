@@ -9,7 +9,6 @@ import {
 } from './declarations.ts';
 import type {
   CheckedKeyMap,
-  CheckedSpaceFreeKeyMap,
   ContinuationResult,
   EdgeHandoff,
   EmptyKeyMap,
@@ -17,11 +16,6 @@ import type {
   KeyMap,
   Keys,
   OptionalValuesOfMap,
-  OwnEdgeHandoff,
-  OwnFactShapeFromMap,
-  OwnOptionalValuesOfMap,
-  OwnRequiredValuesOfMap,
-  OwnValuesOfMap,
   ParsedIntoEdge,
   ParsedThrough,
   RawIntoRequestSide,
@@ -37,8 +31,8 @@ import type {
   ValuesOfMap,
 } from './declarations.ts';
 import { isObject, plainRecordEntries } from './facts.ts';
-import { isFactSpace } from './space.ts';
-import type { FactSpaceRef } from './space.ts';
+import { isFactSpace, spaceLineageOf } from './space.ts';
+import type { FactSpaceRef, SpaceLineage } from './space.ts';
 import type { Deferred, Facts, Handle, ManagedStream, Read, Result } from './values.ts';
 
 export type Next<Down, Up> = <Actual extends Down>(facts: Actual) => Promise<Up>;
@@ -142,18 +136,8 @@ type CheckedRequestNeeds<Rq, N> = N extends RequestNeedsDecl
     & { readonly [K in Exclude<keyof N, 'needs'>]: never }
   : unknown;
 
-type CheckedSpaceFreeRequestNeeds<N> = N extends RequestNeedsDecl
-  ? { readonly needs?: CheckedSpaceFreeKeyMap<RequestNeedsOf<N>> }
-    & { readonly [K in Exclude<keyof N, 'needs'>]: never }
-  : unknown;
-
 type CheckedReturn<Rs, R> = R extends ReturnDecl
   ? { readonly provides?: CheckedKeyMap<Rs, ReturnProvidesOf<R>> }
-    & { readonly [K in Exclude<keyof R, 'provides'>]: never }
-  : unknown;
-
-type CheckedSpaceFreeReturn<R> = R extends ReturnDecl
-  ? { readonly provides?: CheckedSpaceFreeKeyMap<ReturnProvidesOf<R>> }
     & { readonly [K in Exclude<keyof R, 'provides'>]: never }
   : unknown;
 
@@ -167,33 +151,10 @@ type CheckedSide<Space, S> = S extends RawSide
   }
   : never;
 
-type CheckedSpaceFreeConsumes<S> = S extends { readonly consumes: infer C extends readonly string[] }
-  ? { readonly [I in keyof C]: C[I] extends keyof SideProvides<S> & string ? never : string }
-  : readonly string[];
-
-type CheckedSpaceFreeSide<S> = S extends RawSide
-  ? {
-    readonly needs?: CheckedSpaceFreeKeyMap<SideNeeds<S>>;
-    readonly provides?: CheckedSpaceFreeKeyMap<SideProvides<S>>;
-    readonly consumes?: CheckedSpaceFreeConsumes<S>;
-  } & {
-    readonly [K in Exclude<keyof S, 'needs' | 'provides' | 'consumes'>]: never;
-  }
-  : never;
-
 type CheckedThrough<Rq, Rs, D> = D extends RawThrough
   ? {
     readonly request?: CheckedSide<Rq, ThroughRequest<D>>;
     readonly response?: CheckedSide<Rs, ThroughResponse<D>>;
-  } & {
-    readonly [K in Exclude<keyof D, 'request' | 'response'>]: never;
-  }
-  : unknown;
-
-type CheckedSpaceFreeThrough<D> = D extends RawThrough
-  ? {
-    readonly request?: CheckedSpaceFreeSide<ThroughRequest<D>>;
-    readonly response?: CheckedSpaceFreeSide<ThroughResponse<D>>;
   } & {
     readonly [K in Exclude<keyof D, 'request' | 'response'>]: never;
   }
@@ -213,37 +174,11 @@ type CheckedIntoRequestSide<CallerRq, TargetRq, S> = S extends RawIntoRequestSid
   }
   : never;
 
-type CheckedSpaceFreeIntoRequestSide<E, S> = S extends RawIntoRequestSide
-  ? {
-    readonly needs?: never;
-    readonly provides?: E extends { readonly target: FactSpaceRef<infer TRq, any, any> }
-      ? CheckedKeyMap<TRq, SideProvides<S>>
-      : CheckedSpaceFreeKeyMap<SideProvides<S>>;
-    readonly consumes?: CheckedSpaceFreeConsumes<S>;
-  } & {
-    readonly [K in Exclude<keyof S, 'provides' | 'consumes'>]: never;
-  }
-  : never;
-
 type CheckedIntoResponseSide<CallerRs, TargetRs, S> = S extends RawSide
   ? {
     readonly needs?: CheckedKeyMap<TargetRs, SideNeeds<S>>;
     readonly provides?: CheckedKeyMap<CallerRs, SideProvides<S>>;
     readonly consumes?: readonly (Exclude<keyof TargetRs & string, keyof SideProvides<S> & string>)[];
-  } & {
-    readonly [K in Exclude<keyof S, 'needs' | 'provides' | 'consumes'>]: never;
-  }
-  : never;
-
-type CheckedSpaceFreeIntoResponseSide<E, S> = S extends RawSide
-  ? {
-    readonly needs?: E extends { readonly target: FactSpaceRef<any, infer TRs, any> }
-      ? CheckedKeyMap<TRs, SideNeeds<S>>
-      : CheckedSpaceFreeKeyMap<SideNeeds<S>>;
-    readonly provides?: CheckedSpaceFreeKeyMap<SideProvides<S>>;
-    readonly consumes?: E extends { readonly target: FactSpaceRef<any, infer TRs, any> }
-      ? readonly (Exclude<keyof TRs & string, keyof SideProvides<S> & string>)[]
-      : CheckedSpaceFreeConsumes<S>;
   } & {
     readonly [K in Exclude<keyof S, 'needs' | 'provides' | 'consumes'>]: never;
   }
@@ -259,28 +194,12 @@ type CheckedIntoEdge<Rq, Rs, E> = E extends RawIntoEdge
   }
   : never;
 
-type CheckedSpaceFreeIntoEdge<E> = E extends RawIntoEdge
-  ? {
-    readonly target?: FactSpaceRef<any, any, any>;
-    readonly request?: CheckedSpaceFreeIntoRequestSide<E, IntoEdgeRequest<E>>;
-    readonly response?: CheckedSpaceFreeIntoResponseSide<E, IntoEdgeResponse<E>>;
-  } & {
-    readonly [K in Exclude<keyof E, 'target' | 'request' | 'response'>]: never;
-  }
-  : never;
-
 type CheckedIntoMap<Rq, Rs, D> = {
   readonly [K in keyof D]: CheckedIntoEdge<Rq, Rs, D[K]>;
 };
 
-type CheckedSpaceFreeIntoMap<D> = {
-  readonly [K in keyof D]: CheckedSpaceFreeIntoEdge<D[K]>;
-};
-
 type ReturnFacts<Rs, R> = R extends ReturnDecl ? FactShapeFromMap<Rs, ReturnProvidesOf<R>> : never;
-type SpaceFreeReturnFacts<R> = R extends ReturnDecl ? OwnFactShapeFromMap<ReturnProvidesOf<R>> : never;
 type ReturnValues<Rs, R> = R extends ReturnDecl ? ValuesOfMap<Rs, ReturnProvidesOf<R>> : EmptyKeyMap;
-type SpaceFreeReturnValues<R> = R extends ReturnDecl ? OwnValuesOfMap<ReturnProvidesOf<R>> : EmptyKeyMap;
 
 type IntoCall<Rq, Rs, ReqNeeds, E extends RawIntoEdge> = Next<
   EdgeHandoff<
@@ -293,21 +212,8 @@ type IntoCall<Rq, Rs, ReqNeeds, E extends RawIntoEdge> = Next<
   FactShapeFromMap<EdgeTargetRs<Rs, E>, SideNeeds<IntoEdgeResponse<E>>> & ContinuationResult
 >;
 
-type SpaceFreeIntoCall<ReqNeeds, E extends RawIntoEdge> = Next<
-  OwnEdgeHandoff<
-    ReqNeeds,
-    SideProvides<IntoEdgeRequest<E>>,
-    SideConsumes<IntoEdgeRequest<E>>
-  >,
-  OwnFactShapeFromMap<SideNeeds<IntoEdgeResponse<E>>> & ContinuationResult
->;
-
 type IntoCalls<Rq, Rs, ReqNeeds, D extends Readonly<Record<string, RawIntoEdge>>> = {
   readonly [K in keyof D]: IntoCall<Rq, Rs, ReqNeeds, D[K]>;
-};
-
-type SpaceFreeIntoCalls<ReqNeeds, D extends Readonly<Record<string, RawIntoEdge>>> = {
-  readonly [K in keyof D]: SpaceFreeIntoCall<ReqNeeds, D[K]>;
 };
 
 type IntoResponseHandoff<Rs, E extends RawIntoEdge> = EdgeHandoff<
@@ -318,16 +224,11 @@ type IntoResponseHandoff<Rs, E extends RawIntoEdge> = EdgeHandoff<
   SideConsumes<IntoEdgeResponse<E>>
 > & ContinuationResult;
 
-type SpaceFreeIntoResponseHandoff<E extends RawIntoEdge> = OwnEdgeHandoff<
-  SideNeeds<IntoEdgeResponse<E>>,
-  SideProvides<IntoEdgeResponse<E>>,
-  SideConsumes<IntoEdgeResponse<E>>
-> & ContinuationResult;
-
 export interface IntoEdgeUses {
   readonly requestProvides: Readonly<Record<string, unknown>>;
   readonly requestProvidesRequired: Readonly<Record<string, unknown>>;
   readonly requestProvidesOptional: Readonly<Record<string, unknown>>;
+  readonly requestConsumes: string;
   readonly needs: unknown;
   readonly replaces: string;
 }
@@ -352,15 +253,8 @@ type EdgeUsesOf<Rq, Rs, E extends RawIntoEdge> = {
   readonly requestProvides: ValuesOfMap<EdgeTargetRq<Rq, E>, SideProvides<IntoEdgeRequest<E>>>;
   readonly requestProvidesRequired: RequiredValuesOfMap<EdgeTargetRq<Rq, E>, SideProvides<IntoEdgeRequest<E>>>;
   readonly requestProvidesOptional: OptionalValuesOfMap<EdgeTargetRq<Rq, E>, SideProvides<IntoEdgeRequest<E>>>;
+  readonly requestConsumes: SideConsumes<IntoEdgeRequest<E>>;
   readonly needs: FactShapeFromMap<EdgeTargetRs<Rs, E>, SideNeeds<IntoEdgeResponse<E>>>;
-  readonly replaces: RequiredKeysOfMap<SideProvides<IntoEdgeResponse<E>>> | SideConsumes<IntoEdgeResponse<E>>;
-};
-
-type SpaceFreeEdgeUsesOf<E extends RawIntoEdge> = {
-  readonly requestProvides: OwnValuesOfMap<SideProvides<IntoEdgeRequest<E>>>;
-  readonly requestProvidesRequired: OwnRequiredValuesOfMap<SideProvides<IntoEdgeRequest<E>>>;
-  readonly requestProvidesOptional: OwnOptionalValuesOfMap<SideProvides<IntoEdgeRequest<E>>>;
-  readonly needs: OwnFactShapeFromMap<SideNeeds<IntoEdgeResponse<E>>>;
   readonly replaces: RequiredKeysOfMap<SideProvides<IntoEdgeResponse<E>>> | SideConsumes<IntoEdgeResponse<E>>;
 };
 
@@ -370,11 +264,6 @@ type EdgeCallerResponseNeeds<Rs, E extends RawIntoEdge> =
   HasExplicitTarget<E> extends true ? EmptyKeyMap : ValuesOfMap<Rs, SideNeeds<IntoEdgeResponse<E>>>;
 type EdgeCallerResponseConsumes<E extends RawIntoEdge> =
   HasExplicitTarget<E> extends true ? never : SideConsumes<IntoEdgeResponse<E>>;
-
-type SpaceFreeEdgeCallerRequestProvides<E extends RawIntoEdge> =
-  HasExplicitTarget<E> extends true ? EmptyKeyMap : OwnValuesOfMap<SideProvides<IntoEdgeRequest<E>>>;
-type SpaceFreeEdgeCallerResponseNeeds<E extends RawIntoEdge> =
-  HasExplicitTarget<E> extends true ? EmptyKeyMap : OwnValuesOfMap<SideNeeds<IntoEdgeResponse<E>>>;
 
 type UnionToIntersection<U> = (U extends unknown ? (value: U) => void : never) extends (value: infer I) => void ? I : never;
 
@@ -389,17 +278,6 @@ type ThroughStageUses<Rq, Rs, D extends RawThrough, R> = {
   readonly into: { readonly kind: 'none' };
 };
 
-type SpaceFreeThroughStageUses<D extends RawThrough, R> = {
-  readonly kind: 'through';
-  readonly requestNeeds: OwnValuesOfMap<SideNeeds<ThroughRequest<D>>>;
-  readonly requestProvides: OwnValuesOfMap<SideProvides<ThroughRequest<D>>>;
-  readonly requestConsumes: SideConsumes<ThroughRequest<D>>;
-  readonly responseNeeds: OwnValuesOfMap<SideNeeds<ThroughResponse<D>>>;
-  readonly responseProvides: OwnValuesOfMap<SideProvides<ThroughResponse<D>>> & SpaceFreeReturnValues<R>;
-  readonly responseConsumes: SideConsumes<ThroughResponse<D>>;
-  readonly into: { readonly kind: 'none' };
-};
-
 type HomogeneousIntoStageUses<Rq, Rs, N extends RequestNeedsDecl, E extends RawIntoEdge, R> = {
   readonly kind: 'into';
   readonly requestNeeds: ValuesOfMap<Rq, RequestNeedsOf<N>>;
@@ -409,17 +287,6 @@ type HomogeneousIntoStageUses<Rq, Rs, N extends RequestNeedsDecl, E extends RawI
   readonly responseProvides: ValuesOfMap<Rs, SideProvides<IntoEdgeResponse<E>>> & ReturnValues<Rs, R>;
   readonly responseConsumes: EdgeCallerResponseConsumes<E>;
   readonly into: { readonly kind: 'homogeneous'; readonly edge: EdgeUsesOf<Rq, Rs, E> };
-};
-
-type SpaceFreeHomogeneousIntoStageUses<N extends RequestNeedsDecl, E extends RawIntoEdge, R> = {
-  readonly kind: 'into';
-  readonly requestNeeds: OwnValuesOfMap<RequestNeedsOf<N>>;
-  readonly requestProvides: SpaceFreeEdgeCallerRequestProvides<E>;
-  readonly requestConsumes: SideConsumes<IntoEdgeRequest<E>>;
-  readonly responseNeeds: SpaceFreeEdgeCallerResponseNeeds<E>;
-  readonly responseProvides: OwnValuesOfMap<SideProvides<IntoEdgeResponse<E>>> & SpaceFreeReturnValues<R>;
-  readonly responseConsumes: EdgeCallerResponseConsumes<E>;
-  readonly into: { readonly kind: 'homogeneous'; readonly edge: SpaceFreeEdgeUsesOf<E> };
 };
 
 type NamedIntoStageUses<Rq, Rs, N extends RequestNeedsDecl, D extends Readonly<Record<string, RawIntoEdge>>, R> = {
@@ -436,20 +303,6 @@ type NamedIntoStageUses<Rq, Rs, N extends RequestNeedsDecl, D extends Readonly<R
   };
 };
 
-type SpaceFreeNamedIntoStageUses<N extends RequestNeedsDecl, D extends Readonly<Record<string, RawIntoEdge>>, R> = {
-  readonly kind: 'into';
-  readonly requestNeeds: OwnValuesOfMap<RequestNeedsOf<N>>;
-  readonly requestProvides: UnionToIntersection<{ [K in keyof D]: SpaceFreeEdgeCallerRequestProvides<D[K]> }[keyof D]>;
-  readonly requestConsumes: { [K in keyof D]: SideConsumes<IntoEdgeRequest<D[K]>> }[keyof D];
-  readonly responseNeeds: UnionToIntersection<{ [K in keyof D]: SpaceFreeEdgeCallerResponseNeeds<D[K]> }[keyof D]>;
-  readonly responseProvides: UnionToIntersection<{ [K in keyof D]: OwnValuesOfMap<SideProvides<IntoEdgeResponse<D[K]>>> }[keyof D]> & SpaceFreeReturnValues<R>;
-  readonly responseConsumes: { [K in keyof D]: EdgeCallerResponseConsumes<D[K]> }[keyof D];
-  readonly into: {
-    readonly kind: 'named';
-    readonly edges: { readonly [K in keyof D]: SpaceFreeEdgeUsesOf<D[K]> };
-  };
-};
-
 type ReturnOnlyStageUses<Rq, Rs, N extends RequestNeedsDecl, R extends ReturnDecl> = {
   readonly kind: 'return';
   readonly requestNeeds: ValuesOfMap<Rq, RequestNeedsOf<N>>;
@@ -457,17 +310,6 @@ type ReturnOnlyStageUses<Rq, Rs, N extends RequestNeedsDecl, R extends ReturnDec
   readonly requestConsumes: never;
   readonly responseNeeds: EmptyKeyMap;
   readonly responseProvides: ReturnValues<Rs, R>;
-  readonly responseConsumes: never;
-  readonly into: { readonly kind: 'none' };
-};
-
-type SpaceFreeReturnOnlyStageUses<N extends RequestNeedsDecl, R extends ReturnDecl> = {
-  readonly kind: 'return';
-  readonly requestNeeds: OwnValuesOfMap<RequestNeedsOf<N>>;
-  readonly requestProvides: EmptyKeyMap;
-  readonly requestConsumes: never;
-  readonly responseNeeds: EmptyKeyMap;
-  readonly responseProvides: SpaceFreeReturnValues<R>;
   readonly responseConsumes: never;
   readonly into: { readonly kind: 'none' };
 };
@@ -554,87 +396,13 @@ export interface DefineStage<Rq, Rs, S> {
   }): Stage<S, ThroughStageUses<Rq, Rs, D, R>>;
 }
 
-export interface DefineSpaceFreeStage<S> {
-  <const R extends ReturnDecl, const N extends RequestNeedsDecl = EmptyRequestNeeds>(options: {
-    readonly name: string;
-    readonly request?: N & CheckedSpaceFreeRequestNeeds<NoInfer<N>>;
-    readonly through?: never;
-    readonly into?: never;
-    readonly return: R & CheckedSpaceFreeReturn<NoInfer<R>>;
-    readonly execute: (
-      facts: OwnFactShapeFromMap<RequestNeedsOf<NoInfer<N>>>,
-      scope: StageScope<S>,
-    ) => Promise<OwnFactShapeFromMap<ReturnProvidesOf<NoInfer<R>>>>;
-  }): Stage<S, SpaceFreeReturnOnlyStageUses<N, R>>;
-
-  <const E extends RawIntoEdge, const N extends RequestNeedsDecl = EmptyRequestNeeds, const R extends ReturnDecl | undefined = undefined>(options: {
-    readonly name: string;
-    readonly request?: N & CheckedSpaceFreeRequestNeeds<NoInfer<N>>;
-    readonly into: E & CheckedSpaceFreeIntoEdge<NoInfer<E>>;
-    readonly through?: never;
-    readonly return?: R & CheckedSpaceFreeReturn<NoInfer<R>>;
-    readonly execute: (
-      facts: OwnFactShapeFromMap<RequestNeedsOf<NoInfer<N>>>,
-      scope: StageScope<S, never, Readonly<Record<string, SpaceFreeIntoCall<RequestNeedsOf<NoInfer<N>>, NoInfer<E>>>>>,
-    ) => Promise<SpaceFreeIntoResponseHandoff<NoInfer<E>> | SpaceFreeReturnFacts<NoInfer<R>>>;
-  }): Stage<S, SpaceFreeHomogeneousIntoStageUses<N, E, R>>;
-
-  <
-    const D extends Readonly<Record<string, RawIntoEdge>>,
-    const N extends RequestNeedsDecl = EmptyRequestNeeds,
-    const R extends ReturnDecl | undefined = undefined,
-  >(options: {
-    readonly name: string;
-    readonly request?: N & CheckedSpaceFreeRequestNeeds<NoInfer<N>>;
-    readonly into: D & CheckedSpaceFreeIntoMap<NoInfer<D>>;
-    readonly through?: never;
-    readonly return?: R & CheckedSpaceFreeReturn<NoInfer<R>>;
-    readonly execute: (
-      facts: OwnFactShapeFromMap<RequestNeedsOf<NoInfer<N>>>,
-      scope: StageScope<S, never, SpaceFreeIntoCalls<RequestNeedsOf<NoInfer<N>>, NoInfer<D>>>,
-    ) => Promise<{ [K in keyof NoInfer<D>]: SpaceFreeIntoResponseHandoff<NoInfer<D>[K]> }[keyof NoInfer<D>] | SpaceFreeReturnFacts<NoInfer<R>>>;
-  }): Stage<S, SpaceFreeNamedIntoStageUses<N, D, R>>;
-
-  <const D extends RawThrough, const R extends ReturnDecl | undefined = undefined>(options: {
-    readonly name: string;
-    readonly through: D & CheckedSpaceFreeThrough<NoInfer<D>>;
-    readonly request?: never;
-    readonly into?: never;
-    readonly return?: R & CheckedSpaceFreeReturn<NoInfer<R>>;
-    readonly execute: (
-      facts: OwnFactShapeFromMap<SideNeeds<ThroughRequest<NoInfer<D>>>>,
-      scope: StageScope<
-        S,
-        Next<
-          OwnEdgeHandoff<
-            SideNeeds<ThroughRequest<NoInfer<D>>>,
-            SideProvides<ThroughRequest<NoInfer<D>>>,
-            SideConsumes<ThroughRequest<NoInfer<D>>>
-          >,
-          OwnFactShapeFromMap<SideNeeds<ThroughResponse<NoInfer<D>>>> & ContinuationResult
-        >
-      >,
-    ) => Promise<
-      | (OwnEdgeHandoff<
-        SideNeeds<ThroughResponse<NoInfer<D>>>,
-        SideProvides<ThroughResponse<NoInfer<D>>>,
-        SideConsumes<ThroughResponse<NoInfer<D>>>
-      > & ContinuationResult)
-      | SpaceFreeReturnFacts<NoInfer<R>>
-    >;
-  }): Stage<S, SpaceFreeThroughStageUses<D, R>>;
-}
-
-export interface SpaceFreeDefineStage extends DefineSpaceFreeStage<object> {
-  <S extends object = object>(): DefineSpaceFreeStage<S>;
-}
-
 export type ParsedInto =
   | { readonly kind: 'named'; readonly edges: ReadonlyMap<string, ParsedIntoEdge> }
   | { readonly kind: 'homogeneous'; readonly edge: ParsedIntoEdge };
 
 export interface StageDefinition {
   readonly name: string;
+  readonly space: SpaceLineage;
   readonly requestNeeds: Keys;
   readonly through?: ParsedThrough;
   readonly into?: ParsedInto;
@@ -690,8 +458,8 @@ const isSingleIntoEdgeEntries = (entries: readonly [string, unknown][]): boolean
   for (const [key, value] of entries) {
     if (key === 'target') {
       if (!isFactSpace(value)) return false;
-    } else if (key === 'request' || key === 'response') {
-      if (value !== undefined && !isPlainWithAllowedKeys(value, ALLOWED_SIDE_DISAMBIGUATOR_KEYS)) return false;
+    } else if (!isPlainWithAllowedKeys(value, ALLOWED_SIDE_DISAMBIGUATOR_KEYS)) {
+      return false;
     }
   }
   return true;
@@ -704,24 +472,25 @@ const parseIntoEdge = (value: unknown, where: string): ParsedIntoEdge => {
   }
   let rawRequest: unknown = undefined;
   let rawResponse: unknown = undefined;
-  let hasTarget = false;
-  let rawTarget: unknown = undefined;
+  let targetSpace: SpaceLineage | undefined;
   for (const [key, entryValue] of entries) {
-    if (key === 'request') rawRequest = entryValue;
-    else if (key === 'response') rawResponse = entryValue;
-    else if (key === 'target') {
-      hasTarget = true;
-      rawTarget = entryValue;
+    if (key === 'request') {
+      if (entryValue === undefined) throw new TypeError(`${where} request must be a plain side declaration`);
+      rawRequest = entryValue;
+    } else if (key === 'response') {
+      if (entryValue === undefined) throw new TypeError(`${where} response must be a plain side declaration`);
+      rawResponse = entryValue;
+    } else if (key === 'target') {
+      targetSpace = spaceLineageOf(entryValue);
+      if (!targetSpace) throw new TypeError(`${where} target must be a FactSpace created by defineFacts`);
     } else {
       throw new TypeError(`${where} has unknown key "${key}"`);
     }
   }
-  if (hasTarget && !isFactSpace(rawTarget)) {
-    throw new TypeError(`${where} target must be a FactSpace created by defineFacts`);
-  }
   return {
     request: parseIntoRequestSide(rawRequest as RawIntoRequestSide | undefined, `${where} request`),
     response: parseSide(rawResponse as RawSide | undefined, `${where} response`),
+    ...(targetSpace && { targetSpace }),
   };
 };
 
@@ -762,7 +531,7 @@ const parseReturnDecl = (ret: ReturnDecl | undefined, name: string): Keys | unde
   return rawProvides === undefined ? new Map() : parseKeyMap(rawProvides as KeyMap, `${name} return provides`);
 };
 
-const defineStageImpl = (options: StageOptions): Stage<never, never> => {
+export const defineStageFor = <Rq, Rs, S>(space: SpaceLineage): DefineStage<Rq, Rs, S> => ((options: StageOptions): Stage<never, never> => {
   const { name, execute } = options;
   if (typeof name !== 'string' || !name) throw new TypeError('Stage name must be a non-empty string');
   if (typeof execute !== 'function') throw new TypeError(`Stage "${name}" requires an execute function`);
@@ -779,6 +548,7 @@ const defineStageImpl = (options: StageOptions): Stage<never, never> => {
   const stage = Object.freeze({ name }) as Stage<never, never>;
   definitions.set(stage, {
     name,
+    space,
     execute,
     requestNeeds,
     ...(through && { through }),
@@ -786,27 +556,4 @@ const defineStageImpl = (options: StageOptions): Stage<never, never> => {
     ...(answer && { answer }),
   });
   return stage;
-};
-
-export const defineStageFor = <Rq, Rs, S>(): DefineStage<Rq, Rs, S> =>
-  defineStageImpl as unknown as DefineStage<Rq, Rs, S>;
-
-export const defineStage = ((options?: StageOptions) => {
-  if (options === undefined) return defineStageImpl;
-  return defineStageImpl(options);
-}) as unknown as SpaceFreeDefineStage;
-
-type TransformSide<I, O> = (facts: I) => O | Promise<O>;
-type TransformSides<Rq, Down, Up, Rs> = (
-  [Rq] extends [Down] ? { readonly request?: TransformSide<Rq, Down> } : { readonly request: TransformSide<Rq, Down> }
-) & (
-  [Up] extends [Rs] ? { readonly response?: TransformSide<Up, Rs> } : { readonly response: TransformSide<Up, Rs> }
-);
-
-export const transform = <Rq, Down, Up, Rs, S>(
-  open: (scope: ProducerScope<S>) => TransformSides<Rq, Down, Up, Rs>,
-): ((facts: Rq, scope: StageScope<S, Next<Down, Up>>) => Promise<Rs>) => async (facts, scope) => {
-  const { request, response } = open(scope);
-  const back = await scope.next(request ? await request(facts) : facts as Rq & Down);
-  return response ? await response(back) : back as Up & Rs;
-};
+}) as unknown as DefineStage<Rq, Rs, S>;

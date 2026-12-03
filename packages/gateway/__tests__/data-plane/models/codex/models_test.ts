@@ -97,17 +97,11 @@ describe('assembleCodexCatalog', () => {
   });
 
   test('leaf-first segment match: trailing leaf beats colliding earlier segments', () => {
-    // `openrouter/gpt-5.5/gpt-5.4` binds against gpt-5.4 — walking segments
-    // leaf-first avoids binding against an earlier segment (`gpt-5.5`) that
-    // happens to collide with a bundled slug.
     const out = assembleCodexCatalog(bundled, entries(chat('openrouter/gpt-5.5/gpt-5.4')));
-    expect(out.models[0].priority).toBe(2);  // gpt-5.4's priority
+    expect(out.models[0].priority).toBe(2);
   });
 
   test('non-chat models and unlisted addressable entries are dropped', () => {
-    // A model reachable only via `modelPrefix.addressable` alternates (not
-    // listed on /v1/models) also stays off the codex picker — the operator
-    // opted out of the default listing surface on that side too.
     const out = assembleCodexCatalog(bundled, [
       entry({ id: 'text-embedding-3', display_name: 'emb', kind: 'embedding', limits: {}, endpoints: {} } as InternalModel),
       entry(chat('gpt-5.5'), true),

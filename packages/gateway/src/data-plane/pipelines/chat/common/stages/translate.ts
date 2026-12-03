@@ -1,26 +1,27 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   SelectedCandidate,
 } from '../../../common/facts.ts';
 import type { GatewayServices } from '../../../common/services.ts';
-import { chatOperationFacts } from '../facts.ts';
+import {
+  chatOperationFacts,
+  type ChatOperation,
+} from '../facts.ts';
 import { rewriteTranslatedUpstreamError, translateEventStream } from '../lib/translate.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type ProducerScope } from '@floway-dev/pipeline';
 import type { TranslateInputError, TranslateTrip } from '@floway-dev/translate';
 import type {
   ProtocolError,
-  UpstreamOperation,
   UpstreamOutcome,
   UpstreamPayload,
   UpstreamStreamItem,
 } from '@floway-dev/upstream';
 
 export interface PairwiseTranslateStageOptions<
-  SourceOp extends UpstreamOperation,
-  TargetOp extends UpstreamOperation,
+  SourceOp extends ChatOperation,
+  TargetOp extends ChatOperation,
 > {
   readonly sourceOp: SourceOp;
   readonly targetOp: TargetOp;
@@ -37,16 +38,15 @@ export interface PairwiseTranslateStageOptions<
 }
 
 export const createPairwiseTranslateStage = <
-  SourceOp extends UpstreamOperation,
-  TargetOp extends UpstreamOperation,
+  SourceOp extends ChatOperation,
+  TargetOp extends ChatOperation,
 >(
   options: PairwiseTranslateStageOptions<SourceOp, TargetOp>,
-) => chatOperationFacts<SourceOp>().defineStage({
+) => chatOperationFacts(options.sourceOp).defineStage({
   name: `translate:${options.sourceOp}->${options.targetOp}`,
   request: {
     needs: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<SourceOp>>(),
@@ -54,7 +54,7 @@ export const createPairwiseTranslateStage = <
   },
   into: {
     target: {
-      target: chatOperationFacts<TargetOp>(),
+      target: chatOperationFacts(options.targetOp),
       request: {
         provides: {
           payload: required<UpstreamPayload<TargetOp>>(),

@@ -1,34 +1,32 @@
+import { analyzeGeminiGenerateContentAffinity } from './lib/affinity.ts';
+import { geminiGenerateContentTargetPicker } from './lib/shaping.ts';
 import { geminiGenerateContentAffinityEgressStage } from './stages/affinity-egress.ts';
-import { geminiGenerateContentAffinityIngressStage } from './stages/affinity-ingress.ts';
 import {
   createGeminiGenerateContentEncodeStage,
   type GeminiGenerateContentEncodeStageOptions,
 } from './stages/encode.ts';
-import { enterGeminiGenerateContentBodyStage } from './stages/enter-body.ts';
 import { parseGeminiGenerateContentStage } from './stages/parse.ts';
 import type {
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-} from '../../../http/serve-pipeline-http.ts';
-import type {
-  GatewayAuth,
   SelectedCandidate,
   UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
+import { createResolveAffinityStage } from '../../common/stages/resolve-affinity.ts';
 import {
-  chatOperationFacts,
+  geminiGenerateContentHttpFacts,
   type ChatBodyPipeline,
-  type GeminiGenerateContentDelivery,
 } from '../common/facts.ts';
 import {
   geminiServeFailureError,
   noViableCandidateFailure,
 } from '../common/lib/protocol-errors.ts';
+import { createEnterBodyStage } from '../common/stages/enter-body.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { optional, required, type ComposedPipeline, type Deferred } from '@floway-dev/pipeline';
 
 export interface CreateGeminiGenerateContentHttpPipelineOptions {
   readonly body: ChatBodyPipeline<'geminiGenerateContent'> | (() => ChatBodyPipeline<'geminiGenerateContent'>);
@@ -37,14 +35,12 @@ export interface CreateGeminiGenerateContentHttpPipelineOptions {
 
 export const createGeminiGenerateContentHttpPipeline = (
   options: CreateGeminiGenerateContentHttpPipelineOptions,
-): Pipeline<
+): ComposedPipeline<
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-  GatewayServices,
-  keyof HttpPipelineEntryInput,
-  keyof HttpPipelineEntryOutput
+  GatewayServices
 > =>
-  chatOperationFacts<'geminiGenerateContent', GeminiGenerateContentDelivery>().compose(
+  geminiGenerateContentHttpFacts.compose(
     'chat:gemini-generate-content:http',
     {
       entry: {
@@ -53,7 +49,6 @@ export const createGeminiGenerateContentHttpPipeline = (
         'http.headers': required<HttpHeaders>(),
         'http.body': required<Uint8Array | null>(),
         'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
       },
       exit: {
         http: required<HttpResponseFact | null>(),
@@ -63,8 +58,13 @@ export const createGeminiGenerateContentHttpPipeline = (
       stages: [
         parseGeminiGenerateContentStage,
         createGeminiGenerateContentEncodeStage(options.encode),
-        createResolveCandidatesStage({ kind: 'chat' }),
-        geminiGenerateContentAffinityIngressStage,
+        createDiscoverCandidatesStage({ kind: 'chat' }),
+        createResolveAffinityStage<'geminiGenerateContent'>({
+          name: 'resolve-affinity:gemini-generate-content',
+          filterCandidate: candidate => geminiGenerateContentTargetPicker.canServe(candidate.model.endpoints),
+          analyze: analyzeGeminiGenerateContentAffinity,
+          onFailure: failure => geminiServeFailureError(failure, 'generate'),
+        }),
         geminiGenerateContentAffinityEgressStage,
         createFailoverStage<'geminiGenerateContent'>({
           name: 'failover:gemini-generate-content',
@@ -72,7 +72,15 @@ export const createGeminiGenerateContentHttpPipeline = (
             geminiServeFailureError(noViableCandidateFailure(sawModel, requestedModel), 'generate'),
         }),
       ],
-      ending: enterGeminiGenerateContentBodyStage,
+      ending: createEnterBodyStage({
+        name: 'enter-body:gemini-generate-content',
+        op: 'geminiGenerateContent',
+        preparePayload: async (payload, candidate, scope) => {
+          const analysis = await analyzeGeminiGenerateContentAffinity(payload, scope.services.affinityCodec);
+          const evaluation = analysis.evaluateCandidate(candidate);
+          return evaluation.kind === 'accepted' ? evaluation.materialize() : payload;
+        },
+      }),
       targets: {
         body: options.body,
       },

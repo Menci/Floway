@@ -1,5 +1,5 @@
 import { gatewayOperationFacts, type SelectedCandidate } from '../../../common/facts.ts';
-import { affinityIdentityForCandidate } from '../../common/lib/affinity.ts';
+import { affinityIdentityForCandidate } from '../../common/lib/round-trip.ts';
 import { wrapOpenAIChatCompletionsAffinityStream } from '../lib/affinity.ts';
 import { optional, required } from '@floway-dev/pipeline';
 import type { UpstreamOutcome } from '@floway-dev/upstream';

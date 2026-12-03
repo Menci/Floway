@@ -3,7 +3,7 @@ import {
   gatewayOperationFacts,
   type SelectedCandidate,
 } from '../../../common/facts.ts';
-import { applyAnthropicMessagesRoleCompatibility } from '../../common/lib/role-compatibility.ts';
+import { applyAnthropicMessagesRoleCompatibility } from '../../common/lib/shaping.ts';
 import { applyRulesToUpstreamAnthropicMessages } from '../lib/request-shaping.ts';
 import { optional, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesRequestPayload } from '@floway-dev/upstream';

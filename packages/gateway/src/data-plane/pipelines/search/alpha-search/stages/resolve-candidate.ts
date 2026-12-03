@@ -1,5 +1,4 @@
 import { enumerateModelCandidates, type ModelCandidate } from '../../../../models/resolution.ts';
-import type { GatewayAuth } from '../../../common/facts.ts';
 import { alphaSearchOperationFacts } from '../lib/facts.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
@@ -21,11 +20,10 @@ const searchModelNotFoundOutcome = (): UpstreamOutcome<'alphaSearch'> => ({
 });
 
 export const alphaSearchResolveCandidateStage = alphaSearchOperationFacts.defineStage({
-  name: 'alpha-search:resolve-candidate',
+  name: 'resolve-candidate:alpha-search',
   through: {
     request: {
       needs: {
-        auth: required<GatewayAuth>(),
         requestedModel: required<string>(),
         upstreamId: required<string>(),
         payload: required<JsonObject>(),
@@ -44,14 +42,14 @@ export const alphaSearchResolveCandidateStage = alphaSearchOperationFacts.define
     },
   },
   execute: async (facts, scope) => {
-    const allowedUpstreams = facts.auth.apiKey.upstreamIds;
+    const allowedUpstreams = scope.services.auth.apiKey.upstreamIds;
     if (allowedUpstreams !== null && !allowedUpstreams.includes(facts.upstreamId)) {
       return { http: null, outcome: searchModelNotFoundOutcome() };
     }
 
     const { candidates } = await enumerateModelCandidates({
       repo: scope.services.gatewayRepo,
-      subject: facts.auth.user,
+      subject: scope.services.auth.user,
       upstreamIds: [facts.upstreamId],
       randomizeUpstreams: false,
       model: facts.requestedModel,
@@ -63,7 +61,7 @@ export const alphaSearchResolveCandidateStage = alphaSearchOperationFacts.define
       return { http: null, outcome: searchModelNotFoundOutcome() };
     }
 
-    if (scope.services.plugins[candidate.upstream.kind]?.pipelines.alphaSearch === undefined) {
+    if (scope.services.plugins.get(candidate.upstream.kind)?.pipelines.alphaSearch === undefined) {
       return {
         http: null,
         outcome: {

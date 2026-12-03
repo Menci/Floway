@@ -9,6 +9,11 @@ const frozenHandleFree = new WeakSet<object>();
 export const isObject = (value: unknown): value is object =>
   (typeof value === 'object' && value !== null) || typeof value === 'function';
 
+export const ownDataProperty = (target: object, key: string): unknown => {
+  const descriptor = Object.getOwnPropertyDescriptor(target, key);
+  return descriptor && 'value' in descriptor ? descriptor.value : undefined;
+};
+
 const isNonemptyTypedArray = (object: object): boolean =>
   ArrayBuffer.isView(object) && !(object instanceof DataView) && object.byteLength > 0;
 
@@ -60,123 +65,117 @@ type NonTraversableParent =
   | ReadonlySet<unknown>
   | readonly unknown[];
 
-type HandlePathDepth = readonly [unknown, unknown, unknown, unknown];
+type HandleTreeDepth = readonly [unknown, unknown, unknown, unknown];
 
-type HandlePathsOf<V, Depth extends readonly unknown[] = HandlePathDepth> =
-  Depth extends readonly [unknown, ...infer Rest]
-    ? V extends unknown
-      ? NonNullable<V> extends infer U
-        ? [U] extends [never]
-            ? never
-            : U extends NonTraversableParent
-              ? never
-              : U extends object
-                ? {
-                    [K in keyof U & string]: string extends K
-                      ? never
-                      : (CanCarryHandle<U[K]> extends true ? readonly [K] : never)
-                      | (HandlePathsOf<U[K], Rest> extends infer Sub extends readonly string[]
-                        ? readonly [K, ...Sub]
-                        : never);
-                  }[keyof U & string]
-                : never
-        : never
-      : never
+type TraversableArm<V> =
+  IsAny<V> extends true
+    ? never
+    : V extends NonTraversableParent
+      ? never
+      : V extends object
+        ? V
+        : never;
+
+type UnionKeys<U> = U extends unknown ? keyof U & string : never;
+
+type PropOfUnion<U, K extends string> =
+  U extends unknown
+    ? K extends keyof U ? U[K] : never
     : never;
 
-export type HandlePathMap<Space> = {
-  readonly [K in keyof Space]?: readonly [HandlePathsOf<Space[K]>, ...HandlePathsOf<Space[K]>[]];
+type HandleEntryValue<V, Depth extends readonly unknown[]> =
+  CanCarryHandle<V> extends true
+    ? true
+    : HandleTreeOf<V, Depth>;
+
+type NonEmptyHandleTree<U, Depth extends readonly unknown[]> = {
+  [K in UnionKeys<U>]: string extends K
+    ? never
+    : [HandleEntryValue<PropOfUnion<U, K>, Depth>] extends [never]
+        ? never
+        : { readonly [P in K]: HandleEntryValue<PropOfUnion<U, K>, Depth> }
+          & {
+            readonly [Q in Exclude<UnionKeys<U>, K> as string extends Q ? never : Q]?:
+            HandleEntryValue<PropOfUnion<U, Q>, Depth>;
+          };
+}[UnionKeys<U>];
+
+type HandleTreeOf<V, Depth extends readonly unknown[] = HandleTreeDepth> =
+  Depth extends readonly [unknown, ...infer Rest]
+    ? [TraversableArm<NonNullable<V>>] extends [never]
+        ? never
+        : NonEmptyHandleTree<TraversableArm<NonNullable<V>>, Rest>
+    : never;
+
+export type HandleTreeMap<Space> = {
+  readonly [K in keyof Space]?: HandleTreeOf<Space[K]>;
 };
 
 export interface FactSpaceOptions<Rq, Rs> {
   readonly handles?: {
-    readonly request?: HandlePathMap<Rq>;
-    readonly response?: HandlePathMap<Rs>;
+    readonly request?: HandleTreeMap<Rq>;
+    readonly response?: HandleTreeMap<Rs>;
   };
 }
 
-export interface HandlePathNode {
-  leaf: boolean;
-  readonly children: Map<string, HandlePathNode>;
-}
-
-export interface HandlePathSpec {
-  readonly paths: ReadonlyMap<string, readonly (readonly string[])[]>;
-  readonly trie: ReadonlyMap<string, HandlePathNode>;
-}
+export type HandleTreeNode = true | ReadonlyMap<string, HandleTreeNode>;
+export type HandleTree = ReadonlyMap<string, HandleTreeNode>;
 
 export interface SpaceHandles {
-  readonly request: HandlePathSpec;
-  readonly response: HandlePathSpec;
+  readonly request: HandleTree;
+  readonly response: HandleTree;
 }
 
-const buildHandleSpec = (raw: ReadonlyMap<string, readonly (readonly string[])[]>): HandlePathSpec => {
-  const paths = new Map<string, readonly (readonly string[])[]>();
-  const trie = new Map<string, HandlePathNode>();
-  for (const [key, list] of raw) {
-    const dedup = new Map<string, readonly string[]>();
-    const root: HandlePathNode = { leaf: false, children: new Map() };
-    for (const segments of list) {
-      const signature = JSON.stringify(segments);
-      if (!dedup.has(signature)) dedup.set(signature, Object.freeze([...segments]));
-      let node = root;
-      for (const segment of segments) {
-        let next = node.children.get(segment);
-        if (!next) {
-          next = { leaf: false, children: new Map() };
-          node.children.set(segment, next);
-        }
-        node = next;
-      }
-      node.leaf = true;
-    }
-    paths.set(key, Object.freeze([...dedup.values()]));
-    trie.set(key, root);
-  }
-  return Object.freeze({ paths, trie });
-};
-
-const EMPTY_SPEC: HandlePathSpec = buildHandleSpec(new Map());
+const EMPTY_TREE: HandleTree = new Map();
 
 export const EMPTY_HANDLES: SpaceHandles = Object.freeze({
-  request: EMPTY_SPEC,
-  response: EMPTY_SPEC,
+  request: EMPTY_TREE,
+  response: EMPTY_TREE,
 });
 
-const parseDirectionHandles = (value: unknown, where: string): Map<string, (readonly string[])[]> => {
-  const parsed = new Map<string, (readonly string[])[]>();
-  for (const [key, rawPaths] of plainRecordEntries(value, where, 'handle path map')) {
+const parseHandleTree = (value: unknown, where: string): HandleTree => {
+  const entries = plainRecordEntries(value, where, 'non-empty handle tree object');
+  if (entries.length === 0) {
+    throw new TypeError(`${where} must be a non-empty handle tree object`);
+  }
+  const tree = new Map<string, HandleTreeNode>();
+  for (const [segment, child] of entries) {
+    if (!segment) throw new TypeError(`${where} contains an empty path segment`);
+    if (child === true) {
+      tree.set(segment, true);
+    } else if (typeof child === 'object' && child !== null && !Array.isArray(child)) {
+      tree.set(segment, parseHandleTree(child, `${where}.${segment}`));
+    } else {
+      throw new TypeError(`${where}.${segment} must be true or a nested handle tree object`);
+    }
+  }
+  return tree;
+};
+
+const parseDirectionHandles = (value: unknown, where: string): HandleTree => {
+  const parsed = new Map<string, HandleTreeNode>();
+  for (const [key, rawTree] of plainRecordEntries(value, where, 'handle tree map')) {
     if (!key) throw new TypeError(`${where} contains an empty fact key`);
-    if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
-      throw new TypeError(`${where} key "${key}" must be a non-empty array of handle paths`);
-    }
-    const list: (readonly string[])[] = [];
-    for (const segments of rawPaths) {
-      if (!Array.isArray(segments) || segments.length === 0) {
-        throw new TypeError(`${where} key "${key}" contains an empty handle path`);
-      }
-      for (const segment of segments) {
-        if (typeof segment !== 'string' || !segment) {
-          throw new TypeError(`${where} key "${key}" contains an invalid path segment`);
-        }
-      }
-      list.push(segments as readonly string[]);
-    }
-    parsed.set(key, list);
+    parsed.set(key, parseHandleTree(rawTree, `${where}["${key}"]`));
   }
   return parsed;
 };
 
-const mergeDirection = (base: HandlePathSpec, extra: Map<string, (readonly string[])[]> | undefined): HandlePathSpec => {
-  if (!extra || extra.size === 0) return base;
-  const merged = new Map<string, (readonly string[])[]>();
-  for (const [key, list] of base.paths) merged.set(key, [...list]);
-  for (const [key, list] of extra) {
+export const mergeHandleNodes = (base: HandleTreeNode, extra: HandleTreeNode, where: string): HandleTreeNode => {
+  if (base === true && extra === true) return true;
+  if (base instanceof Map && extra instanceof Map) return mergeHandleTrees(base, extra, where);
+  throw new TypeError(`${where} conflicts between a leaf handle and a nested handle tree`);
+};
+
+export const mergeHandleTrees = (base: HandleTree, extra: HandleTree, where: string): HandleTree => {
+  if (extra.size === 0) return base;
+  if (base.size === 0) return extra;
+  const merged = new Map<string, HandleTreeNode>(base);
+  for (const [key, node] of extra) {
     const existing = merged.get(key);
-    if (existing) existing.push(...list);
-    else merged.set(key, [...list]);
+    merged.set(key, existing === undefined ? node : mergeHandleNodes(existing, node, `${where}["${key}"]`));
   }
-  return buildHandleSpec(merged);
+  return merged;
 };
 
 export const parseSpaceHandles = (
@@ -184,15 +183,14 @@ export const parseSpaceHandles = (
   base: SpaceHandles = EMPTY_HANDLES,
 ): SpaceHandles => {
   if (options === undefined) return base;
-  const optionEntries = plainRecordEntries(options, 'defineFacts options', 'plain options object');
   let rawHandles: unknown = undefined;
-  for (const [key, value] of optionEntries) {
+  for (const [key, value] of plainRecordEntries(options, 'defineFacts options', 'plain options object')) {
     if (key !== 'handles') throw new TypeError(`defineFacts options has unknown key "${key}"`);
     rawHandles = value;
   }
   if (rawHandles === undefined) return base;
-  let requestExtra: Map<string, (readonly string[])[]> | undefined;
-  let responseExtra: Map<string, (readonly string[])[]> | undefined;
+  let requestExtra: HandleTree | undefined;
+  let responseExtra: HandleTree | undefined;
   for (const [key, value] of plainRecordEntries(rawHandles, 'defineFacts handles', 'plain handles declaration')) {
     if (key === 'request') {
       if (value !== undefined) requestExtra = parseDirectionHandles(value, 'defineFacts handles.request');
@@ -204,64 +202,24 @@ export const parseSpaceHandles = (
   }
   if (!requestExtra && !responseExtra) return base;
   return Object.freeze({
-    request: mergeDirection(base.request, requestExtra),
-    response: mergeDirection(base.response, responseExtra),
+    request: requestExtra ? mergeHandleTrees(base.request, requestExtra, 'defineFacts handles.request') : base.request,
+    response: responseExtra ? mergeHandleTrees(base.response, responseExtra, 'defineFacts handles.response') : base.response,
   });
 };
 
-const pushOwnChildren = (current: object, pending: object[]): void => {
-  for (const key of Reflect.ownKeys(current)) {
-    const descriptor = Object.getOwnPropertyDescriptor(current, key);
-    if (!descriptor) continue;
-    if ('value' in descriptor) {
-      if (isObject(descriptor.value)) pending.push(descriptor.value);
-    } else if (descriptor.get) {
-      const value: unknown = descriptor.get.call(current);
-      if (isObject(value)) pending.push(value);
-    }
-  }
-  if (current instanceof Map) {
-    for (const [key, value] of current as Map<unknown, unknown>) {
-      if (isObject(key)) pending.push(key);
-      if (isObject(value)) pending.push(value);
-    }
-  } else if (current instanceof Set) {
-    for (const value of current as Set<unknown>) {
-      if (isObject(value)) pending.push(value);
-    }
-  }
-};
-
-const freezeHandleFreeSubtree = (root: object, where: string): void => {
-  if (frozenHandleFree.has(root)) return;
-  const visited = new Set<object>();
-  const pending: object[] = [root];
-  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
-    if (visited.has(current) || frozenHandleFree.has(current)) continue;
-    if (resourceOf(current)) {
-      throw new TypeError(`${where} contains an undeclared pipeline handle inside an opaque object`);
-    }
-    visited.add(current);
-    if (isNonemptyTypedArray(current)) continue;
-    pushOwnChildren(current, pending);
-    Object.freeze(current);
-  }
-  for (const current of visited) frozenHandleFree.add(current);
-};
-
-// Returns true when the walked object or a descendant carries a declared handle
-// or closes a cycle along the active prefix so callers never cache handle-bearing
-// containers in `frozenHandleFree`.
-const freezeAlongDeclaredPath = (
+// Returns true when `current` or a descendant holds a declared handle or closes
+// a cycle along `active` so handle-bearing containers are never cached in
+// `frozenHandleFree`.
+const freezeSubtree = (
   current: object,
-  node: HandlePathNode,
+  node: HandleTreeNode | undefined,
   where: string,
   active: Set<object>,
 ): boolean => {
   if (frozenHandleFree.has(current)) return false;
   if (active.has(current)) return true;
   if (resourceOf(current)) {
-    if (node.leaf) return true;
+    if (node === true) return true;
     throw new TypeError(`${where} contains an undeclared pipeline handle inside an opaque object`);
   }
   if (isNonemptyTypedArray(current)) {
@@ -269,6 +227,7 @@ const freezeAlongDeclaredPath = (
     return false;
   }
 
+  const children = node instanceof Map ? node : undefined;
   let hasHandleOrCycle = false;
   active.add(current);
   try {
@@ -278,27 +237,23 @@ const freezeAlongDeclaredPath = (
       if ('value' in descriptor) {
         const child = descriptor.value;
         if (!isObject(child)) continue;
-        const childNode = typeof key === 'string' ? node.children.get(key) : undefined;
-        if (childNode) {
-          if (freezeAlongDeclaredPath(child, childNode, where, active)) hasHandleOrCycle = true;
-        } else {
-          freezeHandleFreeSubtree(child, where);
-        }
+        const childNode = typeof key === 'string' ? children?.get(key) : undefined;
+        if (freezeSubtree(child, childNode, where, active)) hasHandleOrCycle = true;
       } else if (descriptor.get) {
-        // Production custody scanning only reads own data properties, so an
-        // accessor property can never satisfy a declared handle path.
+        // Production custody scanning only reads own data properties, so
+        // accessor properties can never satisfy a declared handle path.
         const child: unknown = descriptor.get.call(current);
-        if (isObject(child)) freezeHandleFreeSubtree(child, where);
+        if (isObject(child) && freezeSubtree(child, undefined, where, active)) hasHandleOrCycle = true;
       }
     }
     if (current instanceof Map) {
       for (const [key, value] of current as Map<unknown, unknown>) {
-        if (isObject(key)) freezeHandleFreeSubtree(key, where);
-        if (isObject(value)) freezeHandleFreeSubtree(value, where);
+        if (isObject(key) && freezeSubtree(key, undefined, where, active)) hasHandleOrCycle = true;
+        if (isObject(value) && freezeSubtree(value, undefined, where, active)) hasHandleOrCycle = true;
       }
     } else if (current instanceof Set) {
       for (const value of current as Set<unknown>) {
-        if (isObject(value)) freezeHandleFreeSubtree(value, where);
+        if (isObject(value) && freezeSubtree(value, undefined, where, active)) hasHandleOrCycle = true;
       }
     }
   } finally {
@@ -311,26 +266,18 @@ const freezeAlongDeclaredPath = (
 
 export const freeze = <T>(value: T): T => {
   if (!TEST_MODE || !isObject(value)) return value;
-  freezeHandleFreeSubtree(value, 'Pipeline value');
+  freezeSubtree(value, undefined, 'Pipeline value', new Set());
   return value;
 };
 
-const validateFacts = (facts: Facts, where: string): Facts => {
+export const freezeFacts = (facts: Facts, where: string, handles: HandleTree): Facts => {
   assertPlainRecord(facts, where, 'plain fact dictionary');
-  return facts;
-};
-
-export const freezeFacts = (facts: Facts, where: string, handlePaths: HandlePathSpec): Facts => {
-  validateFacts(facts, where);
   if (!TEST_MODE) return facts;
 
   for (const key of Object.getOwnPropertyNames(facts)) {
     const value = Object.getOwnPropertyDescriptor(facts, key)!.value;
-    if (!isObject(value)) continue;
-    if (resourceOf(value)) continue;
-    const node = handlePaths.trie.get(key);
-    if (node) freezeAlongDeclaredPath(value, node, where, new Set());
-    else freezeHandleFreeSubtree(value, where);
+    if (!isObject(value) || resourceOf(value)) continue;
+    freezeSubtree(value, handles.get(key), where, new Set());
   }
   return Object.freeze(facts);
 };

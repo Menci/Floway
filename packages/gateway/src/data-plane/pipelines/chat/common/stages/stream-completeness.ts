@@ -50,23 +50,27 @@ export const createStreamCompletenessStage = <Op extends UpstreamOperation>(
       ProtocolStreamError<HttpStreamError>
     >(back.outcome.stream, async function* (inner, producer) {
       const cursor = producer.read(inner);
-      for await (const item of cursor) {
-        if (!item.ok) {
+      try {
+        for await (const item of cursor) {
+          if (!item.ok) {
+            yield item;
+            return;
+          }
+          validator.observe(item.value);
           yield item;
-          return;
         }
-        validator.observe(item.value);
-        yield item;
-      }
 
-      if (!validator.isComplete()) {
-        yield {
-          ok: false,
-          error: {
-            kind: 'protocol',
-            cause: new Error(validator.incompleteMessage),
-          },
-        };
+        if (!validator.isComplete()) {
+          yield {
+            ok: false,
+            error: {
+              kind: 'protocol',
+              cause: new Error(validator.incompleteMessage),
+            },
+          };
+        }
+      } finally {
+        cursor.discard();
       }
     });
 

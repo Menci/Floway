@@ -1,7 +1,6 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
-import { applyGeminiGenerateContentRoleCompatibility } from '../../common/lib/role-compatibility.ts';
+import { applyAliasRulesToGeminiGenerateContent } from '../../common/lib/shaping.ts';
 import { chatTargetPicker } from '../../common/lib/target-picker.ts';
-import { FAST_SERVICE_TIER, isFastServiceTier, type AliasRules } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPart,
   GeminiGenerateContentPayload,
@@ -21,77 +20,13 @@ export const geminiGenerateContentCountTokensTargetPicker = chatTargetPicker([
   'anthropicMessages',
 ]);
 
-// Gemini names its reasoning levels on `thinkingConfig.thinkingLevel` in
-// uppercase; `none` disables thinking with a zero budget. Open-string presets
-// outside this map travel verbatim.
-// https://ai.google.dev/api/generate-content#ThinkingConfig
-const GEMINI_GENERATE_CONTENT_THINKING_LEVELS = new Map<string, string>([
-  ['minimal', 'MINIMAL'],
-  ['low', 'LOW'],
-  ['medium', 'MEDIUM'],
-  ['high', 'HIGH'],
-  ['xhigh', 'XHIGH'],
-]);
-
-export const applyGeminiGenerateContentAliasRules = (
-  payload: GeminiGenerateContentPayload,
-  rules: AliasRules,
-): GeminiGenerateContentPayload => {
-  const reasoning = rules.reasoning;
-  const serviceTier = rules.serviceTier;
-  if (reasoning === undefined && serviceTier === undefined) return payload;
-
-  let next = payload;
-  if (reasoning !== undefined) {
-    const { effort, budget_tokens: budgetTokens } = reasoning;
-    const baseThinkingConfig = next.generationConfig?.thinkingConfig ?? {};
-    const thinkingConfig: NonNullable<NonNullable<GeminiGenerateContentPayload['generationConfig']>['thinkingConfig']> = {
-      ...baseThinkingConfig,
-    };
-    if (effort !== undefined) {
-      delete thinkingConfig.thinkingBudget;
-      if (effort.toLowerCase() === 'none') {
-        delete thinkingConfig.thinkingLevel;
-        thinkingConfig.thinkingBudget = 0;
-      } else {
-        thinkingConfig.thinkingLevel = GEMINI_GENERATE_CONTENT_THINKING_LEVELS.get(effort.toLowerCase()) ?? effort;
-      }
-    }
-    if (budgetTokens !== undefined) {
-      delete thinkingConfig.thinkingLevel;
-      thinkingConfig.thinkingBudget = budgetTokens;
-    }
-    next = {
-      ...next,
-      generationConfig: {
-        ...next.generationConfig,
-        thinkingConfig,
-      },
-    };
-  }
-
-  if (serviceTier !== undefined) {
-    // Gemini's ServiceTier enum knows `priority` and rejects `fast` with a 400.
-    // https://ai.google.dev/api/generate-content#ServiceTier
-    next = {
-      ...next,
-      serviceTier: isFastServiceTier(serviceTier) ? FAST_SERVICE_TIER : serviceTier,
-    };
-  }
-
-  return next;
-};
-
 export const shapeGeminiGenerateContentNativeRequest = (
   payload: GeminiGenerateContentPayload,
   candidate: ModelCandidate,
-): GeminiGenerateContentPayload => {
-  let next = applyGeminiGenerateContentRoleCompatibility(payload, candidate.model.enabledFlags);
-  if (candidate.rules !== undefined) {
-    next = applyGeminiGenerateContentAliasRules(next, candidate.rules);
-  }
-  return next;
-};
+): GeminiGenerateContentPayload =>
+  candidate.rules === undefined
+    ? payload
+    : applyAliasRulesToGeminiGenerateContent(payload, candidate.rules);
 
 // --- Translation-only field cleanups ---
 // Native Gemini upstreams enforce safetySettings, file/code parts, and Gemini

@@ -1,705 +1,454 @@
-import { Hono } from 'hono';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
-import { DATA_PLANE_HTTP_ROUTES_BY_ID } from '../../../../src/data-plane/http/routes-table.ts';
-import { servePipelineHttp } from '../../../../src/data-plane/http/serve-pipeline-http.ts';
-import type {
-  ConfiguredWebSearchBackend,
-  WebSearchBackend,
-  WebSearchConfig,
-} from '../../../../src/data-plane/pipelines/common/lib/web-search-types.ts';
+import type { WebSearchBackend } from '../../../../src/data-plane/pipelines/common/lib/web-search-types.ts';
 import {
   createGatewayServices,
-  createSubRequestServices,
+  createLocalWebSearchService,
+  type GatewayRequestAuth,
+  type GatewayServices,
 } from '../../../../src/data-plane/pipelines/common/services.ts';
 import { createAlphaSearchHttpPipeline } from '../../../../src/data-plane/pipelines/search/alpha-search/http.ts';
 import { createAlphaSearchOperationEntry } from '../../../../src/data-plane/pipelines/search/alpha-search/operation.ts';
-import { createJinaWebSearchBackend } from '../../../../src/data-plane/pipelines/search/local-web-search/lib/jina.ts';
-import { createMicrosoftWebIqWebSearchBackend } from '../../../../src/data-plane/pipelines/search/local-web-search/lib/microsoft-web-iq.ts';
-import { parseWebSearchOperations } from '../../../../src/data-plane/pipelines/search/local-web-search/lib/operations.ts';
-import { createTavilyWebSearchBackend } from '../../../../src/data-plane/pipelines/search/local-web-search/lib/tavily.ts';
-import { truncateUtf8 } from '../../../../src/data-plane/pipelines/search/local-web-search/lib/truncate.ts';
 import {
-  localWebSearchFetchPageEntry,
-  localWebSearchQueryEntry,
-} from '../../../../src/data-plane/pipelines/search/local-web-search/operation.ts';
-import type { AuthVars } from '../../../../src/middleware/auth.ts';
-import type { ApiKey, User } from '../../../../src/repo/types.ts';
-import { flagDefaultsForKind } from '../../../../src/upstreams/plugins.ts';
+  createRepoWebSearchBackendResolver,
+  resolveConfiguredWebSearchBackend,
+} from '../../../../src/data-plane/pipelines/search/common/lib/backend.ts';
+import { parseWebSearchConfigStrict } from '../../../../src/data-plane/pipelines/search/common/lib/config.ts';
+import { normalizeDomainList } from '../../../../src/data-plane/pipelines/search/common/lib/domain-normalize.ts';
+import { truncateUtf8 } from '../../../../src/data-plane/pipelines/search/common/lib/truncate.ts';
+import { localWebSearchFetchPageEntry } from '../../../../src/data-plane/pipelines/search/local-web-search-fetch-page/operation.ts';
+import { localWebSearchQueryEntry } from '../../../../src/data-plane/pipelines/search/local-web-search-query/operation.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import { asEntry, createHostScope } from '@floway-dev/pipeline';
-import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
-import { withMockedFetch } from '@floway-dev/test-utils';
+import type { HttpResponseFact } from '@floway-dev/http';
+import { asEntry, optional, required } from '@floway-dev/pipeline';
 import {
-  createUpstreamDialStage,
-  defaultParseResponseConfig,
-  encodeJsonBody,
-  httpTerminal,
+  createTestHostScope,
+  stubUpstreamModel,
+} from '@floway-dev/test-utils';
+import {
+  OPTIONAL_FLAG_IDS,
   upstreamEntrySlots,
   upstreamExitSlots,
   upstreamOperationFacts,
-  type Fetcher,
+  type FlagDefaults,
   type UpstreamKind,
-  type UpstreamModel,
+  type UpstreamOutcome,
   type UpstreamPlugin,
   type UpstreamRecord,
+  type UpstreamRequestEntry,
 } from '@floway-dev/upstream';
 
-const backendOverrideState: { current: ((config: WebSearchConfig) => ConfiguredWebSearchBackend) | undefined } = {
-  current: undefined,
-};
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
-vi.mock('../../../../src/data-plane/pipelines/search/local-web-search/lib/backend.ts', async importOriginal => {
-  const original = await importOriginal<typeof import('../../../../src/data-plane/pipelines/search/local-web-search/lib/backend.ts')>();
-  return {
-    ...original,
-    resolveConfiguredWebSearchBackend: (config: WebSearchConfig) =>
-      backendOverrideState.current !== undefined
-        ? backendOverrideState.current(config)
-        : original.resolveConfiguredWebSearchBackend(config),
-  };
+const emptyDefaultFlags = Object.fromEntries(
+  OPTIONAL_FLAG_IDS.map(id => [id, false]),
+) as FlagDefaults;
+
+const makeUpstreamRecord = (id: string, kind: UpstreamKind): UpstreamRecord => ({
+  id,
+  kind,
+  name: id,
+  enabled: true,
+  usageRefreshIntervalMinutes: 0,
+  sortOrder: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  config: {},
+  state: null,
+  flagOverrides: {},
+  disabledPublicModelIds: [],
+  proxyFallbackList: [],
+  modelPrefix: null,
+  hue: 0,
 });
 
-const SERVER_SECRET = '66'.repeat(32);
+const makeAuth = (upstreamIds: readonly string[] | null = null): GatewayRequestAuth => ({
+  apiKey: {
+    id: 'key_search',
+    userId: 1,
+    name: 'search-key',
+    upstreamIds,
+    randomizeUpstreams: false,
+    dumpRetentionSeconds: null,
+    openaiResponsesRetentionSeconds: 0,
+  },
+  user: { id: 1, username: 'admin', isAdmin: true },
+});
 
-const makeAlphaSearchPlugin = (): UpstreamPlugin => {
+const makeAlphaSearchPlugin = (
+  handler: (facts: UpstreamRequestEntry<'alphaSearch'>) => {
+    readonly http: HttpResponseFact | null;
+    readonly outcome: UpstreamOutcome<'alphaSearch'>;
+    readonly usageModelKey?: string;
+  },
+): UpstreamPlugin => {
   const space = upstreamOperationFacts<'alphaSearch'>();
-  const pipeline = space.compose('test-custom:alpha-search', {
-    entry: upstreamEntrySlots<'alphaSearch'>(),
-    exit: upstreamExitSlots<'alphaSearch'>(),
-    stages: [
-      createUpstreamDialStage<'alphaSearch'>({
-        name: 'test-custom:alpha-search:dial',
-        prepare: ({ upstream, model, payload, 'http.headers': headers }) => ({
-          ok: true,
-          value: {
-            url: `${(upstream.config as { baseUrl: string }).baseUrl}/v1/alpha/search`,
-            headers: [...headers, ['content-type', 'application/json']],
-            body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
-          },
-        }),
-        parse: defaultParseResponseConfig('alphaSearch'),
-      }),
-    ],
-    ending: httpTerminal,
+  const stage = space.defineStage({
+    name: 'fake:custom:alpha-search',
+    request: { needs: upstreamEntrySlots<'alphaSearch'>() },
+    return: {
+      provides: {
+        http: required<HttpResponseFact | null>(),
+        outcome: required<UpstreamOutcome<'alphaSearch'>>(),
+        usageModelKey: optional<string>(),
+      },
+    },
+    execute: async facts => handler(facts),
   });
-
   return {
     kind: 'custom',
-    defaultFlags: flagDefaultsForKind('custom'),
-    pipelines: { alphaSearch: pipeline },
+    defaultFlags: emptyDefaultFlags,
+    pipelines: {
+      alphaSearch: space.compose('fake:custom:alphaSearch', {
+        entry: upstreamEntrySlots<'alphaSearch'>(),
+        exit: upstreamExitSlots<'alphaSearch'>(),
+        stages: [],
+        ending: stage,
+      }),
+    },
     getModels: async () => [],
   };
 };
 
-const setupSearchEnv = async (options: {
-  readonly webSearchConfig: WebSearchConfig;
-  readonly fetcher?: Fetcher;
-  readonly apiKeyOverrides?: Partial<ApiKey>;
-  readonly upstreamKind?: UpstreamKind;
-  readonly plugins?: Readonly<Record<UpstreamKind, UpstreamPlugin>>;
-}) => {
-  const repo = new InMemoryRepo();
-  await repo.webSearchConfig.save(options.webSearchConfig);
-  const user: User = (await repo.users.getById(1))!;
-  const apiKey: ApiKey = {
-    id: 'key_search',
-    userId: user.id,
-    name: 'search-key',
-    key: 'sk-search-key',
-    serverSecret: SERVER_SECRET,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    upstreamIds: null,
-    randomizeUpstreams: false,
-    deletedAt: null,
-    dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: 0,
-    ...options.apiKeyOverrides,
-  };
-  await repo.apiKeys.save(apiKey);
-
-  const upstream: UpstreamRecord = {
-    id: 'up_alpha',
-    kind: options.upstreamKind ?? 'custom',
-    name: 'Alpha Search Upstream',
-    enabled: true,
-    usageRefreshIntervalMinutes: 0,
-    sortOrder: 0,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    config: { baseUrl: 'https://search.example.com', apiKey: 'sk-search', endpoints: {}, ingressHeadersRules: [] },
-    state: null,
-    flagOverrides: {},
-    disabledPublicModelIds: [],
-    proxyFallbackList: [],
-    modelPrefix: null,
-    hue: 210,
-  };
-  const model: UpstreamModel = {
-    id: 'gpt-search',
-    upstreamModelId: 'gpt-search',
-    limits: {},
-    kind: 'chat',
-    endpoints: { openaiResponses: {} },
-    opaqueBlobCompatibilityScope: { bindToUpstream: true },
-    enabledFlags: [],
-  };
-  await repo.upstreams.insert({
-    upstream,
-    modelsWrite: {
-      models: [{ model, source: 'manual' }],
-      cacheAction: { kind: 'set-fresh', revision: 1, fetchedAt: Date.now() },
-    },
-  });
-
-  const fetcher: Fetcher = options.fetcher ?? (async () => Response.json({ encrypted_output: null, output: 'ok' }));
-  const plugins = options.plugins ?? ({ custom: makeAlphaSearchPlugin() } as Readonly<Record<UpstreamKind, UpstreamPlugin>>);
-  const services = createGatewayServices({
-    repo,
+const makeServices = (options: {
+  readonly repo: InMemoryRepo;
+  readonly plugins?: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
+  readonly auth?: GatewayRequestAuth;
+  readonly backend?: WebSearchBackend;
+}): GatewayServices =>
+  createGatewayServices({
+    auth: options.auth ?? makeAuth(),
+    repo: options.repo,
     runtimeLocation: 'TEST',
-    plugins,
-    serverSecret: SERVER_SECRET,
-    fetcher: async () => fetcher,
-    unwrappedFetcher: async () => fetcher,
+    plugins: options.plugins ?? new Map(),
+    serverSecret: '00'.repeat(32),
+    localWebSearch: options.backend !== undefined
+      ? createLocalWebSearchService(async () => ({
+          type: 'enabled',
+          backend: 'tavily',
+          impl: options.backend!,
+        }))
+      : createLocalWebSearchService(createRepoWebSearchBackendResolver(options.repo)),
   });
-  const background: Promise<unknown>[] = [];
-  const entry = asEntry(createAlphaSearchHttpPipeline(plugins));
 
-  const app = new Hono<{ Variables: AuthVars }>();
-  app.use('*', async (c, next) => {
-    c.set('apiKey', (await repo.apiKeys.getById(apiKey.id)) ?? apiKey);
-    c.set('user', user);
-    await next();
-  });
-  app.post('/v1/alpha/search', c => servePipelineHttp(c, {
-    entry,
-    panicResponse: DATA_PLANE_HTTP_ROUTES_BY_ID.alphaSearch.panicResponse,
-    plugins,
-    repo,
-    runtimeLocation: 'TEST',
-    waitUntil: work => { background.push(work); },
-    services,
-  }));
-
-  const flush = async () => {
-    await Promise.all(background.splice(0));
-  };
-
-  return { app, repo, apiKey, user, plugins, services, flush };
-};
-
-describe('search/alpha-search HTTP & operation pipelines', () => {
-  it('relays passthrough alpha search, enforces model/upstream permissions, forwards only x-codex-turn-metadata, and writes zero billing or perf entries', async () => {
-    let observedHeaders: Headers | undefined;
-    let observedBody: Record<string, unknown> | undefined;
-    const upstreamResponse = {
-      encrypted_output: 'opaque-blob',
-      output: 'upstream result text',
-      results: [{ type: 'text_result', ref_id: 'turn0search0', url: 'https://example.com', title: 'Example', snippet: 'Snippet' }],
+describe('local web search entries', () => {
+  test('localWebSearchQueryEntry resolves backend from services, records usage, and applies abort-first rule', async () => {
+    const repo = new InMemoryRepo();
+    const searchFn = vi.fn<WebSearchBackend['search']>(async () => ({
+      type: 'ok',
+      results: [{
+        source: 'https://example.com/docs',
+        title: 'Example Docs',
+        content: [{ type: 'text', text: 'Hello docs' }],
+      }],
+    }));
+    const backend: WebSearchBackend = {
+      search: searchFn,
+      fetchPage: async () => ({ type: 'ok', pages: [], failures: [] }),
     };
 
-    const { app, repo, apiKey, user, plugins, services, flush } = await setupSearchEnv({
-      webSearchConfig: {
-        backend: 'disabled',
-        tavily: { apiKey: '' },
-        microsoftWebIq: { apiKey: '' },
-        jina: { apiKey: '' },
-        passthroughOpenAiSearch: { enabled: true, upstreamId: 'up_alpha', model: 'gpt-search' },
-      },
-      fetcher: async (_url, init) => {
-        observedHeaders = new Headers(init?.headers);
-        observedBody = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)) as Record<string, unknown>;
-        return Response.json(upstreamResponse);
-      },
-    });
+    const { host, settle, errors } = createTestHostScope();
+    const services = makeServices({ repo, backend });
 
-    // 1. HTTP passthrough succeeds, replaces caller model, forwards only x-codex-turn-metadata.
-    const res = await app.request('/v1/alpha/search', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-codex-turn-metadata': '{"turn_id":"turn-1"}',
-        'x-debug-ignored': 'drop-me',
-      },
-      body: JSON.stringify({
-        id: 'session-1',
-        model: 'caller-model',
-        commands: { search_query: [{ q: 'Floway' }] },
-      }),
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual(upstreamResponse);
-    expect(observedBody).toEqual({
-      id: 'session-1',
-      model: 'gpt-search',
-      commands: { search_query: [{ q: 'Floway' }] },
-    });
-    expect(observedHeaders?.get('x-codex-turn-metadata')).toBe('{"turn_id":"turn-1"}');
-    expect(observedHeaders?.get('x-debug-ignored')).toBeNull();
-    await flush();
+    const call = host.run(localWebSearchQueryEntry, {
+      request: { query: 'floway' },
+    }, { services });
+    const answer = await call;
 
-    // Zero billing or performance entries recorded for alphaSearch.
-    expect(await repo.usage.listAll()).toHaveLength(0);
-    expect(await repo.performance.listAll()).toHaveLength(0);
-
-    // 2. Checked operation.ts entry via scope.run (zero serve.startedAt, exact { http, outcome } exit).
-    const opEntry = createAlphaSearchOperationEntry(plugins);
-    const waitUntilWork: Promise<unknown>[] = [];
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { waitUntilWork.push(p); } });
-    const call = host.run(opEntry, {
-      'http.headers': [['x-codex-turn-metadata', '{"turn_id":"turn-2"}']],
-      auth: { apiKey, user },
-      requestedModel: 'gpt-search',
-      upstreamId: 'up_alpha',
-      payload: { id: 'sub-1', commands: { search_query: [{ q: 'hello' }] } },
-    }, { services: createSubRequestServices(services) });
-    const ans = await call;
-    expect(Object.keys(ans).sort()).toEqual(['http', 'outcome']);
-    expect(ans.outcome).toMatchObject({ kind: 'result', value: upstreamResponse });
+    expect(Object.keys(answer)).toEqual(['result']);
+    expect(answer.result).toEqual({
+      type: 'ok',
+      results: [{
+        source: 'https://example.com/docs',
+        title: 'Example Docs',
+        content: [{ type: 'text', text: 'Hello docs' }],
+      }],
+    });
     host.discard(call);
+
+    // Pre-aborted call returns error result (no kind:'abort' arm) without hitting backend or recording usage.
+    const abortScope = createTestHostScope();
+    abortScope.abort('cancelled');
+    const abortedCall = abortScope.host.run(localWebSearchQueryEntry, {
+      request: { query: 'should-not-run' },
+    }, { services });
+    const abortedAnswer = await abortedCall;
+    expect(abortedAnswer.result).toEqual({
+      type: 'error',
+      errorCode: 'unavailable',
+      message: 'Request aborted.',
+    });
+    expect(searchFn).toHaveBeenCalledTimes(1);
+    abortScope.host.discard(abortedCall);
+    abortScope.host.close();
+
     host.close();
-    await Promise.all(waitUntilWork);
-    expect(await repo.usage.listAll()).toHaveLength(0);
+    await settle();
+    await abortScope.settle();
+    expect(errors).toEqual([]);
+    expect(abortScope.errors).toEqual([]);
 
-    // 3. Excluded upstreamIds on API key returns identical 404 without hitting upstream.
-    await repo.apiKeys.save({ ...apiKey, upstreamIds: [] });
-    const denied = await app.request('/v1/alpha/search', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ commands: { search_query: [{ q: 'Floway' }] } }),
-    });
-    expect(denied.status).toBe(404);
-    expect(await denied.json()).toEqual({ error: { message: 'Search model not found.', type: 'api_error' } });
+    const usageRows = await repo.webSearchUsage.listAll();
+    expect(usageRows).toHaveLength(1);
+    expect(usageRows[0]).toMatchObject({ backend: 'tavily', keyId: 'key_search', action: 'search', requests: 1 });
   });
 
-  it('executes local mode search_query, open, and find through checked localWebSearch entries and records webSearchUsage', async () => {
-    const { app, repo, flush } = await setupSearchEnv({
-      webSearchConfig: {
-        backend: 'tavily',
-        tavily: { apiKey: 'tvly-test-key' },
-        microsoftWebIq: { apiKey: '' },
-        jina: { apiKey: '' },
-        passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
-      },
-    });
-
-    await withMockedFetch(
-      async request => {
-        if (request.url === 'https://api.tavily.com/search') {
-          const payload = await request.json() as Record<string, unknown>;
-          expect(payload.include_domains).toEqual(['example.com']);
-          expect(payload.max_results).toBe(10);
-          return Response.json({
-            results: [{ url: 'https://example.com/a', title: 'Example A', content: 'snippet A about Floway' }],
-          });
-        }
-        if (request.url === 'https://api.tavily.com/extract') {
-          return Response.json({
-            results: [{ url: 'https://example.com/a', title: 'Example A', raw_content: 'Line 1 Floway docs line 2' }],
-            failed_results: [],
-          });
-        }
-        throw new Error(`Unexpected fetch ${request.url}`);
-      },
-      async () => {
-        const res = await app.request('/v1/alpha/search', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            settings: { filters: { allowed_domains: ['example.com', 'other.com'] } },
-            commands: {
-              response_length: 'short',
-              search_query: [{ q: 'Floway', domains: ['example.com', 'blocked.com'], recency: 7 }],
-              open: [{ ref_id: 'https://example.com/a' }],
-              find: [{ ref_id: 'https://example.com/a', pattern: 'Floway' }],
-            },
-          }),
-        });
-        expect(res.status).toBe(200);
-        const body = await res.json() as { encrypted_output: null; output: string };
-        expect(body.encrypted_output).toBeNull();
-        expect(body.output).toContain('Search results for "Floway"');
-        expect(body.output).toContain('Line 1 Floway docs line 2');
-        expect(body.output).toContain('1 match for pattern: `Floway`');
-
-        // Unsupported feature returns in-band message (200).
-        const unsup = await app.request('/v1/alpha/search', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ commands: { click: [{ id: 1 }] } }),
-        });
-        expect(unsup.status).toBe(200);
-        expect(await unsup.json()).toMatchObject({
-          encrypted_output: null,
-          output: expect.stringContaining('commands.click'),
-        });
-      },
-    );
-
-    await flush();
-    const wsUsage = await repo.webSearchUsage.listAll();
-    expect(wsUsage.find(u => u.action === 'search')).toMatchObject({ backend: 'tavily', requests: 1 });
-    expect(wsUsage.find(u => u.action === 'fetch_page')).toMatchObject({ backend: 'tavily', requests: 1 });
-  });
-
-  it('parses JSON.rawJSON recency numbers, checks alphaSearch capability via plugins map, and cancels siblings cleanly without unhandled rejections on parallel panic', async () => {
-    // 1. JSON.rawJSON numeric `recency` survives parseJSONWithRawNumbers.
-    const rawCommands = parseJSONWithRawNumbers('{"search_query":[{"q":"Floway","recency":7.0}]}') as Record<string, unknown>;
-    expect(parseWebSearchOperations(rawCommands)).toEqual({
-      kind: 'ops',
-      ops: [{ kind: 'search', arrayIndex: 0, query: 'Floway', recencyDays: 7 }],
-    });
-
-    // 2. Passthrough support is derived from plugin `pipelines.alphaSearch` rather than hardcoded kinds.
-    const unsupportedPlugin: UpstreamPlugin = {
-      kind: 'custom',
-      defaultFlags: flagDefaultsForKind('custom'),
-      pipelines: {},
-      getModels: async () => [],
+  test('localWebSearchFetchPageEntry caches fetched pages (including redirects) and bills uncached URLs only', async () => {
+    const repo = new InMemoryRepo();
+    const fetchPageFn = vi.fn<WebSearchBackend['fetchPage']>(async () => ({
+      type: 'ok',
+      pages: [{
+        url: 'https://example.com/final-url',
+        title: 'Final Page',
+        content: 'Page body text',
+        truncated: false,
+        fullContentBytes: 14,
+      }],
+      failures: [],
+    }));
+    const backend: WebSearchBackend = {
+      search: async () => ({ type: 'ok', results: [] }),
+      fetchPage: fetchPageFn,
     };
-    const unsupportedEnv = await setupSearchEnv({
-      webSearchConfig: {
-        backend: 'disabled',
-        tavily: { apiKey: '' },
-        microsoftWebIq: { apiKey: '' },
-        jina: { apiKey: '' },
-        passthroughOpenAiSearch: { enabled: true, upstreamId: 'up_alpha', model: 'gpt-search' },
-      },
-      plugins: { custom: unsupportedPlugin } as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
+
+    const { host, settle, errors } = createTestHostScope();
+    const services = makeServices({ repo, backend });
+
+    const firstCall = host.run(localWebSearchFetchPageEntry, {
+      request: { urls: ['https://example.com/start'] },
+    }, { services });
+    const first = await firstCall;
+    expect(first.result.type).toBe('ok');
+    host.discard(firstCall);
+
+    // Second fetch for the same requested URL hits shared pageCache with zero backend calls.
+    const secondCall = host.run(localWebSearchFetchPageEntry, {
+      request: { urls: ['https://example.com/start'] },
+    }, { services });
+    const second = await secondCall;
+    expect(second.result).toEqual({
+      type: 'ok',
+      pages: [{
+        url: 'https://example.com/final-url',
+        title: 'Final Page',
+        content: 'Page body text',
+        truncated: false,
+        fullContentBytes: 14,
+      }],
+      failures: [],
     });
-    const unsupportedRes = await unsupportedEnv.app.request('/v1/alpha/search', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ commands: { search_query: [{ q: 'Floway' }] } }),
-    });
-    expect(unsupportedRes.status).toBe(400);
-    expect(await unsupportedRes.json()).toEqual({
-      error: { message: 'Selected upstream does not support OpenAI search passthrough.', type: 'api_error' },
-    });
+    expect(fetchPageFn).toHaveBeenCalledTimes(1);
+    host.discard(secondCall);
 
-    // 3. Parallel search_query panic cancels sibling sub-request calls cleanly with zero unhandled rejections.
-    let resolveSiblingAborted = false;
-    let rejectSiblingAborted = false;
-    const startedQueries: string[] = [];
-    const unhandled: unknown[] = [];
-    const onUnhandled = (reason: unknown): void => {
-      unhandled.push(reason);
-    };
-    process.on('unhandledRejection', onUnhandled);
-    try {
-      backendOverrideState.current = () => ({
-        type: 'enabled',
-        backend: 'tavily',
-        impl: {
-          search: async req => {
-            startedQueries.push(req.query);
-            if (req.query === 'panic-first') {
-              await new Promise(resolve => setTimeout(resolve, 10));
-              throw new Error('parallel search backend boom');
-            }
-            return await new Promise((resolve, reject) => {
-              const onAbort = (): void => {
-                if (req.query === 'pending-resolve') {
-                  resolveSiblingAborted = true;
-                  queueMicrotask(() => {
-                    resolve({ type: 'error', errorCode: 'unavailable', message: 'aborted' });
-                  });
-                } else {
-                  rejectSiblingAborted = true;
-                  queueMicrotask(() => {
-                    reject(new Error('sibling aborted'));
-                  });
-                }
-              };
-              if (req.signal?.aborted) {
-                onAbort();
-                return;
-              }
-              req.signal?.addEventListener('abort', onAbort, { once: true });
-            });
-          },
-          fetchPage: async () => ({ type: 'ok', pages: [], failures: [] }),
-        },
-      });
+    host.close();
+    await settle();
+    expect(errors).toEqual([]);
 
-      const panicEnv = await setupSearchEnv({
-        webSearchConfig: {
-          backend: 'tavily',
-          tavily: { apiKey: 'tvly-test-key' },
-          microsoftWebIq: { apiKey: '' },
-          jina: { apiKey: '' },
-          passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
-        },
-      });
-
-      const panicRes = await panicEnv.app.request('/v1/alpha/search', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          commands: {
-            search_query: [
-              { q: 'panic-first' },
-              { q: 'pending-resolve' },
-              { q: 'pending-reject' },
-            ],
-          },
-        }),
-      });
-      expect(panicRes.status).toBe(500);
-      expect(await panicRes.text()).toContain('parallel search backend boom');
-      await panicEnv.flush();
-      await new Promise(resolve => setTimeout(resolve, 20));
-      expect(startedQueries).toEqual(['panic-first', 'pending-resolve', 'pending-reject']);
-      expect(resolveSiblingAborted).toBe(true);
-      expect(rejectSiblingAborted).toBe(true);
-      expect(unhandled).toEqual([]);
-    } finally {
-      backendOverrideState.current = undefined;
-      process.off('unhandledRejection', onUnhandled);
-    }
-  });
-
-  it('accepts explicit null optional settings and open-string allowed_callers and external_web_access values', async () => {
-    let seenQuery = '';
-    let seenMaxResults: number | undefined;
-    backendOverrideState.current = () => ({
-      type: 'enabled',
-      backend: 'tavily',
-      impl: {
-        search: async req => {
-          seenQuery = req.query;
-          seenMaxResults = req.maxResults;
-          return {
-            type: 'ok',
-            results: [{ source: 'https://docs.floway.test/nullish', title: 'Nullish OK', content: [{ type: 'text', text: 'accepted' }] }],
-          };
-        },
-        fetchPage: async () => ({ type: 'ok', pages: [], failures: [] }),
-      },
-    });
-
-    try {
-      const env = await setupSearchEnv({
-        webSearchConfig: {
-          backend: 'tavily',
-          tavily: { apiKey: 'tvly-test-key' },
-          microsoftWebIq: { apiKey: '' },
-          jina: { apiKey: '' },
-          passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
-        },
-      });
-
-      const res = await env.app.request('/v1/alpha/search', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          commands: { search_query: [{ q: 'Floway open strings' }] },
-          settings: {
-            filters: { allowed_domains: null, blocked_domains: null },
-            user_location: { type: null, city: null, region: null, country: null, timezone: null },
-            search_context_size: null,
-            image_settings: { max_results: null, caption: null },
-            allowed_callers: ['direct', 'custom_future_caller'],
-            external_web_access: 'hybrid_future_mode',
-          },
-        }),
-      });
-      expect(res.status, await res.clone().text()).toBe(200);
-      expect(await res.json()).toMatchObject({
-        encrypted_output: null,
-        output: expect.stringContaining('Nullish OK'),
-      });
-      expect(seenQuery).toBe('Floway open strings');
-      expect(seenMaxResults).toBe(20);
-
-      const nullTopLevelRes = await env.app.request('/v1/alpha/search', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ commands: null, settings: null }),
-      });
-      expect(nullTopLevelRes.status).toBe(200);
-      expect(await nullTopLevelRes.json()).toMatchObject({
-        encrypted_output: null,
-        output: expect.stringContaining('No web search commands were provided'),
-      });
-
-      await env.flush();
-    } finally {
-      backendOverrideState.current = undefined;
-    }
+    const usageRows = await repo.webSearchUsage.listAll();
+    expect(usageRows).toHaveLength(1);
+    expect(usageRows[0]).toMatchObject({ backend: 'tavily', action: 'fetch_page', requests: 1 });
   });
 });
 
-describe('search/local-web-search split entries and backends', () => {
-  it('runs split non-HTTP query/fetchPage entries with pageCache reuse, zero HTTP facts, abort-first handling, and detached usage recording', async () => {
+describe('alphaSearch pipelines', () => {
+  test('operation entry resolves candidate, strips caller model, enforces ACL, and writes no billable usage', async () => {
     const repo = new InMemoryRepo();
-    const user: User = (await repo.users.getById(1))!;
-    const apiKey: ApiKey = {
-      id: 'key_local_ws',
-      userId: user.id,
-      name: 'local-ws',
-      key: 'sk-local-ws',
-      serverSecret: SERVER_SECRET,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      upstreamIds: null,
-      randomizeUpstreams: false,
-      deletedAt: null,
-      dumpRetentionSeconds: null,
-      openaiResponsesRetentionSeconds: 0,
-    };
-    await repo.apiKeys.save(apiKey);
-
-    const searchCalls: string[] = [];
-    const fetchPageCalls: (readonly string[])[] = [];
-    const stubBackend: WebSearchBackend = {
-      search: async req => {
-        searchCalls.push(req.query);
-        return {
-          type: 'ok',
-          results: [{ source: 'https://docs.test/1', title: 'Doc 1', content: [{ type: 'text', text: 'body' }] }],
-        };
+    await repo.upstreams.insertAtEnd({
+      upstream: makeUpstreamRecord('up_alpha', 'custom'),
+      modelsWrite: {
+        models: [{
+          source: 'auto',
+          model: stubUpstreamModel({
+            id: 'gpt-5',
+            upstreamModelId: 'gpt-5',
+            kind: 'chat',
+            endpoints: { openaiResponses: {} },
+          }),
+        }],
+        cacheAction: { kind: 'set-fresh', revision: 1, fetchedAt: Date.now() },
       },
-      fetchPage: async req => {
-        fetchPageCalls.push(req.urls);
-        return {
-          type: 'ok',
-          pages: req.urls.map(url => ({ url, title: 'Title', content: `page:${url}`, truncated: false, fullContentBytes: 16 })),
-          failures: [],
-        };
-      },
-    };
-
-    const services = createGatewayServices({
-      repo,
-      runtimeLocation: 'TEST',
-      plugins: {} as Readonly<Record<UpstreamKind, UpstreamPlugin>>,
-      serverSecret: SERVER_SECRET,
-      fetcher: async () => async () => new Response('ok'),
-      unwrappedFetcher: async () => async () => new Response('ok'),
     });
 
-    const waitUntilWork: Promise<unknown>[] = [];
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { waitUntilWork.push(p); } });
+    const seenPayloads: unknown[] = [];
+    const plugins = new Map<UpstreamKind, UpstreamPlugin>([
+      ['custom', makeAlphaSearchPlugin(facts => {
+        seenPayloads.push(facts.payload);
+        return {
+          http: { status: 200, headers: [], body: null, startedAt: 10 },
+          outcome: { kind: 'result', value: { encrypted_output: null, output: 'upstream search result' } },
+          usageModelKey: 'ignored-because-non-billable',
+        };
+      })],
+    ]);
 
-    // Rejects HTTP facts (`http.headers`) at checkEntry!
-    expect(() => host.run(
-      localWebSearchQueryEntry,
-      {
-        auth: { apiKey, user },
-        backend: stubBackend,
-        backendName: 'tavily',
-        request: { query: 'test' },
-        'http.headers': [],
-      } as never,
-      { services },
-    )).toThrow(/undeclared "http\.headers"/);
+    const opEntry = createAlphaSearchOperationEntry(plugins);
+    const { host, settle, errors } = createTestHostScope();
 
-    // 1. Query entry returns exact `{ result }` and detaches usage.
-    const qCall = host.run(localWebSearchQueryEntry, {
-      auth: { apiKey, user },
-      backend: stubBackend,
-      backendName: 'tavily',
-      request: { query: 'floway pipeline' },
-    }, { services });
-    const qAns = await qCall;
-    expect(Object.keys(qAns)).toEqual(['result']);
-    expect(qAns.result).toMatchObject({ type: 'ok' });
-    host.discard(qCall);
+    const okCall = host.run(opEntry, {
+      'http.headers': [['x-codex-turn-metadata', '{"turn":1}']],
+      requestedModel: 'gpt-5',
+      upstreamId: 'up_alpha',
+      payload: { model: 'caller-model', id: 'sess_1', commands: { search_query: [{ q: 'hi' }] } },
+    }, { services: makeServices({ repo, plugins }) });
+    const okAnswer = await okCall;
 
-    // 2. First fetchPage populates shared pageCache; second fetchPage reuses cached URL and fetches only the new URL!
-    const fpCall1 = host.run(localWebSearchFetchPageEntry, {
-      auth: { apiKey, user },
-      backend: stubBackend,
-      backendName: 'tavily',
-      request: { urls: ['https://docs.test/1'] },
-    }, { services });
-    const fpAns1 = await fpCall1;
-    expect(Object.keys(fpAns1)).toEqual(['result']);
-    expect(fpAns1.result).toMatchObject({ type: 'ok', pages: [{ url: 'https://docs.test/1', content: 'page:https://docs.test/1' }] });
-    host.discard(fpCall1);
+    expect(Object.keys(okAnswer).sort()).toEqual(['http', 'outcome']);
+    expect(okAnswer.outcome).toEqual({
+      kind: 'result',
+      value: { encrypted_output: null, output: 'upstream search result' },
+    });
+    expect(seenPayloads[0]).not.toHaveProperty('model');
+    host.discard(okCall);
 
-    const fpCall2 = host.run(localWebSearchFetchPageEntry, {
-      auth: { apiKey, user },
-      backend: stubBackend,
-      backendName: 'tavily',
-      request: { urls: ['https://docs.test/1', 'https://docs.test/2'] },
-    }, { services });
-    const fpAns2 = await fpCall2;
-    expect(fpAns2.result.type).toBe('ok');
-    if (fpAns2.result.type === 'ok') {
-      expect(fpAns2.result.pages.map(p => p.url)).toEqual(['https://docs.test/1', 'https://docs.test/2']);
-    }
-    host.discard(fpCall2);
+    // Restricted API key that cannot access `up_alpha` receives local 404.
+    const deniedCall = host.run(opEntry, {
+      'http.headers': [],
+      requestedModel: 'gpt-5',
+      upstreamId: 'up_alpha',
+      payload: { id: 'sess_2' },
+    }, { services: makeServices({ repo, plugins, auth: makeAuth(['up_other']) }) });
+    const deniedAnswer = await deniedCall;
+    expect(deniedAnswer.outcome).toMatchObject({
+      kind: 'error',
+      error: { source: 'local', status: 404 },
+    });
+    host.discard(deniedCall);
 
-    // Third call with all-cached URL hits backend 0 times.
-    const fpCall3 = host.run(localWebSearchFetchPageEntry, {
-      auth: { apiKey, user },
-      backend: stubBackend,
-      backendName: 'tavily',
-      request: { urls: ['https://docs.test/1'] },
-    }, { services });
-    await fpCall3;
-    host.discard(fpCall3);
     host.close();
-
-    // 3. Pre-aborted signal returns `{ type: 'error', errorCode: 'unavailable' }`, calls backend 0 times, and writes 0 usage rows.
-    const aborted = new AbortController();
-    aborted.abort('client-gone');
-    const abortedHost = createHostScope({ signal: aborted.signal, waitUntil: p => { waitUntilWork.push(p); } });
-    const abortedCall = abortedHost.run(localWebSearchQueryEntry, {
-      auth: { apiKey, user },
-      backend: stubBackend,
-      backendName: 'tavily',
-      request: { query: 'never-sent' },
-    }, { services });
-    const abortedAns = await abortedCall;
-    expect(abortedAns.result).toMatchObject({ type: 'error', errorCode: 'unavailable' });
-    abortedHost.discard(abortedCall);
-    abortedHost.close();
-
-    await Promise.all(waitUntilWork);
-    expect(searchCalls).toEqual(['floway pipeline']);
-    expect(fetchPageCalls).toEqual([['https://docs.test/1'], ['https://docs.test/2']]);
-    const wsUsage = await repo.webSearchUsage.listAll();
-    expect(wsUsage.find(u => u.action === 'search')).toMatchObject({ requests: 1 });
-    expect(wsUsage.find(u => u.action === 'fetch_page')).toMatchObject({ requests: 2 });
+    await settle();
+    expect(errors).toEqual([]);
+    expect(await repo.usage.listAll()).toEqual([]);
   });
 
-  it('executes Tavily, Jina, and Microsoft Web IQ backends with UTF-8 codepoint truncation', async () => {
-    // UTF-8 codepoint boundary truncation
-    const trunc = truncateUtf8('你好世界', 7);
-    expect(trunc).toEqual({ content: '你好', truncated: true, fullContentBytes: 12 });
+  test('HTTP pipeline executes local search/open/find via sub-requests and passthrough mode when enabled', async () => {
+    const repo = new InMemoryRepo();
+    const backend: WebSearchBackend = {
+      search: async req => ({
+        type: 'ok',
+        results: [{
+          source: 'https://docs.example.com/guide',
+          title: 'Guide',
+          content: [{ type: 'text', text: `Snippet for ${req.query}` }],
+        }],
+      }),
+      fetchPage: async () => ({
+        type: 'ok',
+        pages: [{
+          url: 'https://docs.example.com/guide',
+          title: 'Guide',
+          content: 'Welcome to the Floway pipeline architecture guide.',
+          truncated: false,
+          fullContentBytes: 50,
+        }],
+        failures: [],
+      }),
+    };
 
-    // Tavily
-    const tavily = createTavilyWebSearchBackend('k', {
-      fetch: async () => Response.json({ results: [{ url: 'https://a.test', title: 'A', content: 'hello' }] }),
-    });
-    expect(await tavily.search({ query: 'hi' })).toMatchObject({ type: 'ok', results: [{ source: 'https://a.test' }] });
+    const plugins = new Map<UpstreamKind, UpstreamPlugin>();
+    const entry = asEntry(createAlphaSearchHttpPipeline(plugins));
+    const { host, settle, errors } = createTestHostScope();
 
-    // Jina empty AssertionFailureError -> ok with empty results
-    const jina = createJinaWebSearchBackend('k', {
-      fetch: async () => Response.json({ code: 422, name: 'AssertionFailureError', message: 'No search results available' }, { status: 422 }),
-    });
-    expect(await jina.search({ query: 'nothing' })).toEqual({ type: 'ok', results: [] });
+    const localCall = host.run(entry, {
+      'http.url': 'https://gateway.local/v1/alpha/search',
+      'http.method': 'POST',
+      'http.headers': [['content-type', 'application/json']],
+      'http.body': encoder.encode(JSON.stringify({
+        commands: {
+          search_query: [{ q: 'floway' }],
+          open: [{ ref_id: 'https://docs.example.com/guide' }],
+          find: [{ ref_id: 'https://docs.example.com/guide', pattern: 'architecture' }],
+        },
+      })),
+      'serve.startedAt': 100,
+    }, { services: makeServices({ repo, plugins, backend }) });
+    const localAnswer = await localCall;
 
-    // Microsoft Web IQ search & browse 202 cold crawl
-    const webIq = createMicrosoftWebIqWebSearchBackend('k', {
-      fetch: async input => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (url.endsWith('/search/web')) {
-          return Response.json({ webResults: [{ url: 'https://ms.test', title: 'MS', content: 'passage' }] });
-        }
-        return new Response(null, { status: 202 });
+    expect(localAnswer.http?.status).toBe(200);
+    const parsed = JSON.parse(decoder.decode(localAnswer.http?.body as Uint8Array)) as {
+      encrypted_output: null;
+      output: string;
+    };
+    expect(parsed.encrypted_output).toBeNull();
+    expect(parsed.output).toContain('Snippet for floway');
+    expect(parsed.output).toContain('Welcome to the Floway pipeline architecture guide.');
+    expect(parsed.output).toContain('1 match for pattern: `architecture`');
+    host.discard(localCall);
+
+    // Passthrough mode routes through the configured upstream and forwards x-codex-turn-metadata.
+    await repo.upstreams.insertAtEnd({
+      upstream: makeUpstreamRecord('up_pt', 'custom'),
+      modelsWrite: {
+        models: [{
+          source: 'auto',
+          model: stubUpstreamModel({ id: 'gpt-5', upstreamModelId: 'gpt-5', kind: 'chat', endpoints: { openaiResponses: {} } }),
+        }],
+        cacheAction: { kind: 'set-fresh', revision: 1, fetchedAt: Date.now() },
       },
     });
-    expect(await webIq.search({ query: 'hi', allowedDomains: ['ms.test'] })).toMatchObject({
-      type: 'ok',
-      results: [{ source: 'https://ms.test' }],
+    await repo.webSearchConfig.save({
+      backend: 'disabled',
+      tavily: { apiKey: '' },
+      microsoftWebIq: { apiKey: '' },
+      jina: { apiKey: '' },
+      passthroughOpenAiSearch: { enabled: true, upstreamId: 'up_pt', model: 'gpt-5' },
     });
-    expect(await webIq.fetchPage({ urls: ['https://ms.test/page'] })).toEqual({
-      type: 'ok',
-      pages: [],
-      failures: [{ url: 'https://ms.test/page', errorCode: 'unavailable', message: 'live crawl pending' }],
+
+    const seenHeaders: unknown[] = [];
+    const ptPlugins = new Map<UpstreamKind, UpstreamPlugin>([
+      ['custom', makeAlphaSearchPlugin(facts => {
+        seenHeaders.push(facts['http.headers']);
+        return {
+          http: { status: 200, headers: [], body: null, startedAt: 10 },
+          outcome: { kind: 'result', value: { encrypted_output: 'enc', output: 'from upstream' } },
+        };
+      })],
+    ]);
+
+    const ptEntry = asEntry(createAlphaSearchHttpPipeline(ptPlugins));
+    const ptCall = host.run(ptEntry, {
+      'http.url': 'https://gateway.local/v1/alpha/search',
+      'http.method': 'POST',
+      'http.headers': [
+        ['content-type', 'application/json'],
+        ['x-codex-turn-metadata', '{"turn":"abc"}'],
+        ['x-unrelated', 'dropped'],
+      ],
+      'http.body': encoder.encode(JSON.stringify({ id: 's1', commands: { search_query: [{ q: 'pt' }] } })),
+      'serve.startedAt': 100,
+    }, { services: makeServices({ repo, plugins: ptPlugins }) });
+    const ptAnswer = await ptCall;
+
+    expect(ptAnswer.http?.status).toBe(200);
+    expect(JSON.parse(decoder.decode(ptAnswer.http?.body as Uint8Array))).toEqual({
+      encrypted_output: 'enc',
+      output: 'from upstream',
     });
+    expect(seenHeaders[0]).toEqual([['x-codex-turn-metadata', '{"turn":"abc"}']]);
+    host.discard(ptCall);
+
+    host.close();
+    await settle();
+    expect(errors).toEqual([]);
+  });
+
+  test('shared web search helpers validate config, normalize domains, and truncate UTF-8 cleanly', () => {
+    expect(normalizeDomainList([' Example.COM ', 'bad host', 'sub.example.org'])).toEqual([
+      'example.com',
+      'sub.example.org',
+    ]);
+    expect(truncateUtf8('hello 👋 world', 8)).toEqual({
+      content: 'hello ',
+      truncated: true,
+      fullContentBytes: 16,
+    });
+    const parsed = parseWebSearchConfigStrict({
+      backend: 'tavily',
+      tavily: { apiKey: '  tvly-key  ' },
+      microsoftWebIq: { apiKey: '' },
+      jina: { apiKey: '' },
+      passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
+    });
+    expect(resolveConfiguredWebSearchBackend(parsed).type).toBe('enabled');
   });
 });

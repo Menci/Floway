@@ -1,6 +1,6 @@
-import { gatewayOperationFacts } from '../../../common/facts.ts';
 import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { invalidRequestResponse } from '../../../common/lib/errors.ts';
+import { invalidRequestResponse } from '../../../common/lib/error-envelope.ts';
+import { decisionFacts } from '../lib/facts.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { DecisionProtocol } from '@floway-dev/protocols/common';
@@ -11,8 +11,8 @@ import {
 } from '@floway-dev/protocols/decision';
 
 export const createDecisionParseStage = (dialect: DecisionProtocol) =>
-  gatewayOperationFacts<'decision'>().defineStage({
-    name: `decision:${dialect}:parse`,
+  decisionFacts.defineStage({
+    name: `parse:decision:${dialect}`,
     through: {
       request: {
         needs: {
@@ -26,6 +26,11 @@ export const createDecisionParseStage = (dialect: DecisionProtocol) =>
           payload: required<CanonicalDecisionRequest>(),
         },
         consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
+      },
+      response: {
+        needs: {
+          http: required<HttpResponseFact | null>(),
+        },
       },
     },
     return: {

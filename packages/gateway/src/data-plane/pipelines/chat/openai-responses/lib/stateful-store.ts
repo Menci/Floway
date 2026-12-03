@@ -11,7 +11,12 @@ import {
   quantizeOpenAIResponsesRefreshedAt,
 } from '../../../../../repo/openai-responses-retention.ts';
 import type { Repo, StoredOpenAIResponsesItem, StoredOpenAIResponsesSnapshot } from '../../../../../repo/types.ts';
-import type { OpenAIResponsesStatePolicy, OpenAIResponsesWsSession } from '../../common/facts.ts';
+import type {
+  OpenAIResponsesSnapshotMode,
+  OpenAIResponsesStatefulStore,
+  OpenAIResponsesStatePolicy,
+  OpenAIResponsesWsSession,
+} from '../../../common/services.ts';
 import type { HttpStreamError } from '@floway-dev/http';
 import type { Result } from '@floway-dev/pipeline';
 import { isJsonObject, type ProtocolStreamError } from '@floway-dev/protocols/common';
@@ -26,6 +31,8 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import type { ProtocolError } from '@floway-dev/upstream';
+
+export type { OpenAIResponsesSnapshotMode, OpenAIResponsesStatefulStore } from '../../../common/services.ts';
 
 interface OpenAIResponsesStatefulItemLookup {
   readonly apiKeyId: string;
@@ -45,22 +52,6 @@ interface LayeredOpenAIResponsesStatefulStoreOptions {
   readonly apiKeyId: string;
   readonly reads: readonly OpenAIResponsesStatefulBacking[];
   readonly writes: readonly OpenAIResponsesStatefulBacking[];
-}
-
-export type OpenAIResponsesSnapshotMode = 'append' | 'replace';
-
-export interface OpenAIResponsesStatefulStore {
-  readonly apiKeyId: string;
-  readonly writesState: boolean;
-  loadSnapshot(id: string): Promise<StoredOpenAIResponsesSnapshot | null>;
-  loadInputItems(
-    sourceItems: readonly CanonicalOpenAIResponsesInputItem[],
-    inputItemsToStage: readonly CanonicalOpenAIResponsesInputItem[],
-  ): Promise<void>;
-  getItemById(id: string): StoredOpenAIResponsesItem | undefined;
-  stageInputItems(items: readonly CanonicalOpenAIResponsesInputItem[]): Promise<void>;
-  persistOutputItem(row: StoredOpenAIResponsesItem): Promise<void>;
-  commitSnapshot(responseId: string, mode: OpenAIResponsesSnapshotMode, outputItemIds: readonly string[]): Promise<void>;
 }
 
 export class LayeredOpenAIResponsesStatefulStore implements OpenAIResponsesStatefulStore {
@@ -407,7 +398,7 @@ export const createOpenAIResponsesHttpStore = (
 
 export const createOpenAIResponsesWsSession = (
   repo: Pick<Repo, 'openaiResponsesItems' | 'openaiResponsesSnapshots'>,
-): OpenAIResponsesWsSession<OpenAIResponsesStatefulStore> => {
+): OpenAIResponsesWsSession => {
   // Connection-local state holds recent turn history even when `store=false`.
   // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L125
   const local = new MemoryOpenAIResponsesStatefulBacking();

@@ -270,7 +270,7 @@ export const serializeRerankRequest = (
   }
 };
 
-export class RerankResponseValidationError extends Error {
+class RerankResponseValidationError extends Error {
   override readonly name = 'RerankResponseValidationError';
 }
 
@@ -425,7 +425,7 @@ export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): C
   }
 };
 
-export const decodeRerankResponse = (protocol: RerankProtocol, body: unknown): Result<CanonicalRerankResponse, RerankResponseValidationError> => {
+export const decodeRerankResponse = (protocol: RerankProtocol, body: unknown): Result<CanonicalRerankResponse, Error> => {
   try {
     return { ok: true, value: parseRerankResponse(protocol, body) };
   } catch (error) {

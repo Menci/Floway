@@ -180,7 +180,7 @@ export const exchangeChatGPTAuthorizationCode = async (opts: { code: string; cod
   // `exchange_code_for_tokens` in codex-rs/login/src/server.rs deliberately
   // omits it — we mirror that. (Anthropic's analogous endpoint, by
   // contrast, requires `state` on exchange — handled separately in
-  // provider-claude-code.)
+  // upstream-claude-code.)
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     client_id: CHATGPT_CLIENT_ID,

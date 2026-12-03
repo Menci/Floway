@@ -15,19 +15,21 @@ import { isJsonObject, type JsonObject } from '../common/json.ts';
 
 // Lifecycle wrappers, resource terminals, and error notifications carry no
 // content deltas. Unknown event types count as structured content so a new
-// content event cannot accidentally trigger duplicate fast-path expansion.
-const isStructuredOpenAIResponsesEvent = (event: { type: string }): boolean =>
+// delta event type never triggers fast-path synthesis.
+const isStructuredOpenAIResponsesEvent = (event: OpenAIResponsesStreamEventEx): boolean =>
   event.type !== 'response.queued'
   && event.type !== 'response.created'
   && event.type !== 'response.in_progress'
-  && event.type !== 'error'
-  && !isOpenAIResponsesTerminalEvent(event as OpenAIResponsesStreamEventEx);
+  && event.type !== 'response.completed'
+  && event.type !== 'response.incomplete'
+  && event.type !== 'response.failed'
+  && event.type !== 'error';
 
-// Some OpenAI Responses upstreams emit the event type only via the SSE `event:`
-// header and leave it off the JSON body; re-attach it so downstream sees a
-// consistent shape.
-const projectSseJsonEvent = (event: OpenAIResponsesStreamEventEx, eventName: string | undefined): OpenAIResponsesStreamEventEx =>
-  eventName && !(event as { type?: string }).type ? ({ ...event, type: eventName } as OpenAIResponsesStreamEventEx) : event;
+const projectSseJsonEvent = (event: OpenAIResponsesStreamEventEx, eventName: string | undefined): OpenAIResponsesStreamEventEx => {
+  if (typeof event.type === 'string' && event.type.length > 0) return event;
+  if (eventName && eventName.length > 0) return { ...event, type: eventName } as OpenAIResponsesStreamEventEx;
+  return event;
+};
 
 // Per OpenAI Responses spec every stream event carries a monotonic
 // `sequence_number`, but probes / fast-path completions on Copilot omit it
@@ -35,18 +37,21 @@ const projectSseJsonEvent = (event: OpenAIResponsesStreamEventEx, eventName: str
 // counter so downstream consumers can always rely on the field being present
 // and increasing. When upstream does provide a number we adopt it and advance
 // the counter past it, so synthesized fill-ins continue the same sequence
-// without colliding.
+// rather than resetting to 0.
 const sequencer = () => {
   let next = 0;
-  const stampNext = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => ({ ...event, sequence_number: next++ });
-  return {
-    stampNext,
-    stamp(event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx {
-      if (event.sequence_number === undefined) return stampNext(event);
+  const stamp = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => {
+    if (typeof event.sequence_number === 'number') {
       if (event.sequence_number >= next) next = event.sequence_number + 1;
       return event;
-    },
+    }
+    return { ...event, sequence_number: next++ };
   };
+  const stampNext = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => ({
+    ...event,
+    sequence_number: next++,
+  });
+  return { stamp, stampNext };
 };
 
 // Some OpenAI Responses upstreams (notably Copilot for short prompts) take a

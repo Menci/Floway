@@ -4,7 +4,6 @@ import { translateAnthropicCountTokensToGeminiStage } from './stages/translate-g
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   SelectedCandidate,
 } from '../../common/facts.ts';
 import {
@@ -23,20 +22,19 @@ import type {
 } from '@floway-dev/upstream';
 
 export interface CreateAnthropicMessagesCountTokensBodyPipelineOptions {
-  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
+  readonly plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
   readonly countTokensTargets: Pick<ChatCountTokensBodyTargets, 'geminiGenerateContentCountTokens'>;
 }
 
 export const createAnthropicMessagesCountTokensBodyPipeline = (
   options: CreateAnthropicMessagesCountTokensBodyPipelineOptions,
 ): ChatCountTokensBodyPipeline<'anthropicMessagesCountTokens'> => {
-  const space = chatOperationFacts<'anthropicMessagesCountTokens'>();
+  const space = chatOperationFacts('anthropicMessagesCountTokens');
   const egress = createAnthropicMessagesCountTokensEgressPipeline(options.plugins);
 
   const translateToGemini = space.compose('chat:anthropic-messages-count-tokens->gemini-generate-content-count-tokens', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<AnthropicMessagesRequestPayload>(),
@@ -56,7 +54,6 @@ export const createAnthropicMessagesCountTokensBodyPipeline = (
   return space.compose('chat:anthropic-messages-count-tokens:body', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<AnthropicMessagesRequestPayload>(),

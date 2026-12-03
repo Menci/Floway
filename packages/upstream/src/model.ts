@@ -113,12 +113,12 @@ export const toUpstreamSnapshot = (record: UpstreamRecord): UpstreamSnapshot => 
 // whole map — it means no non-chat family key is present, since each of those
 // short-circuits ahead of it. Every other value says only that its own key is
 // present; the map may carry any other endpoint alongside, and no producer
-// checks otherwise. `data-plane/providers/catalog.ts`'s union merge
-// manufactures exactly such mixed sets on purpose when several upstreams
-// contribute one public id, then recomputes `kind` from the union. Resolution
-// uses this projection as the source-route discriminator before the selected
-// serve path reads its endpoint configuration; `endpoints` remains the
-// catalog's precise capability metadata even for mixed sets.
+// checks otherwise. Catalog union merge manufactures exactly such mixed sets on
+// purpose when several upstreams contribute one public id, then recomputes
+// `kind` from the union. Resolution uses this projection as the source-route
+// discriminator before the selected serve path reads its endpoint
+// configuration; `endpoints` remains the catalog's precise capability metadata
+// even for mixed sets.
 interface ModelMetadata {
   id: string;
   display_name?: string;

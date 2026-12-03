@@ -1,7 +1,6 @@
 import { isEqual, uniqWith } from 'es-toolkit';
 
 import { createAccessResolver } from '../../access-control/resolution.ts';
-import { getRepo } from '../../repo/index.ts';
 import type { ModelAliasRecord, Repo, ResolvedUpstreamModelMatch, StoredUpstreamRecord, User } from '../../repo/types.ts';
 import type { AliasRules, ModelKind } from '@floway-dev/protocols/common';
 import { toUpstreamSnapshot, type UpstreamModel, type UpstreamSnapshot } from '@floway-dev/upstream';
@@ -60,8 +59,8 @@ const buildTargetCandidates = (
 };
 
 export interface EnumerateModelCandidatesInput {
-  readonly repo?: Pick<Repo, 'modelAliases' | 'upstreamModels' | 'groups' | 'accessRecords'>;
-  readonly subject: User;
+  readonly repo: Pick<Repo, 'modelAliases' | 'upstreamModels' | 'groups' | 'accessRecords'>;
+  readonly subject: Pick<User, 'id' | 'isAdmin'>;
   // null = unrestricted; empty list = no upstreams visible.
   readonly upstreamIds: readonly string[] | null;
   readonly randomizeUpstreams: boolean;
@@ -72,7 +71,7 @@ export interface EnumerateModelCandidatesInput {
 // Pure catalog query that resolves permitted model candidates with immutable
 // upstream snapshots and zero fetcher or provider instantiation side effects.
 export const enumerateModelCandidates = async ({
-  repo = getRepo(),
+  repo,
   subject,
   upstreamIds,
   randomizeUpstreams,

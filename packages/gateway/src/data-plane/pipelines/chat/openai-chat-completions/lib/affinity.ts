@@ -7,7 +7,7 @@ import {
   type AffinityRequestAnalysis,
   type DecodedAffinityBlob,
   type OptionalAffinityBlobProjection,
-} from '../../common/lib/affinity.ts';
+} from '../../common/lib/round-trip.ts';
 import type { HttpStreamError } from '@floway-dev/http';
 import type { Result, StreamCursor } from '@floway-dev/pipeline';
 import type { ProtocolStreamError } from '@floway-dev/protocols/common';
@@ -233,98 +233,102 @@ export const wrapOpenAIChatCompletionsAffinityStream = async function* (
   let lastEvent: OpenAIChatCompletionsStreamEvent | undefined;
   let failed = false;
 
-  for await (const item of cursor) {
-    if (!item.ok) {
-      failed = true;
-      yield item;
-      return;
-    }
+  try {
+    for await (const item of cursor) {
+      if (!item.ok) {
+        failed = true;
+        yield item;
+        return;
+      }
 
-    const event = item.value;
-    if (openaiChatCompletionsErrorPayloadMessage(event) !== null) {
-      failed = true;
-      yield item;
-      continue;
-    }
-    lastEvent = event;
+      const event = item.value;
+      if (openaiChatCompletionsErrorPayloadMessage(event) !== null) {
+        failed = true;
+        yield item;
+        continue;
+      }
+      lastEvent = event;
 
-    const visibleChoices: StreamingChoice[] = [];
-    const finishingChoices: Array<{
-      readonly index: number;
-      readonly finishReason: NonNullable<StreamingChoice['finish_reason']>;
-      readonly state: ChoiceState;
-    }> = [];
+      const visibleChoices: StreamingChoice[] = [];
+      const finishingChoices: Array<{
+        readonly index: number;
+        readonly finishReason: NonNullable<StreamingChoice['finish_reason']>;
+        readonly state: ChoiceState;
+      }> = [];
 
-    for (const choice of event.choices) {
-      const { index, delta: sourceDelta, finish_reason: finishReason, ...choiceExtras } = choice;
-      const previous = choices.get(index);
-      const state = previous === undefined || previous.finished ? { finished: false } : previous;
-      choices.set(index, state);
+      for (const choice of event.choices) {
+        const { index, delta: sourceDelta, finish_reason: finishReason, ...choiceExtras } = choice;
+        const previous = choices.get(index);
+        const state = previous === undefined || previous.finished ? { finished: false } : previous;
+        choices.set(index, state);
 
-      const { reasoning_opaque: opaque, ...sourceVisibleDelta } = sourceDelta as OpenAIChatCompletionsAssistantDeltaEx;
-      if (typeof opaque === 'string') state.opaque = opaque;
-      const delta = Object.hasOwn(sourceVisibleDelta, 'reasoning_details')
-        ? { ...sourceVisibleDelta, reasoning_details: await wrapReasoningDetails(sourceVisibleDelta.reasoning_details, options) }
-        : sourceVisibleDelta;
-      const hasVisibleProjection = Object.keys(delta).length > 0 || Object.keys(choiceExtras).length > 0;
+        const { reasoning_opaque: opaque, ...sourceVisibleDelta } = sourceDelta as OpenAIChatCompletionsAssistantDeltaEx;
+        if (typeof opaque === 'string') state.opaque = opaque;
+        const delta = Object.hasOwn(sourceVisibleDelta, 'reasoning_details')
+          ? { ...sourceVisibleDelta, reasoning_details: await wrapReasoningDetails(sourceVisibleDelta.reasoning_details, options) }
+          : sourceVisibleDelta;
+        const hasVisibleProjection = Object.keys(delta).length > 0 || Object.keys(choiceExtras).length > 0;
 
-      if (finishReason == null) {
+        if (finishReason == null) {
+          if (hasVisibleProjection) {
+            visibleChoices.push({ index, ...choiceExtras, delta, finish_reason: null } as StreamingChoice);
+          }
+          continue;
+        }
+
         if (hasVisibleProjection) {
           visibleChoices.push({ index, ...choiceExtras, delta, finish_reason: null } as StreamingChoice);
         }
-        continue;
+        finishingChoices.push({ index, finishReason, state });
       }
 
-      if (hasVisibleProjection) {
-        visibleChoices.push({ index, ...choiceExtras, delta, finish_reason: null } as StreamingChoice);
+      if (visibleChoices.length > 0 || event.choices.length === 0 || hasOptionalChunkFields(event)) {
+        yield { ok: true, value: eventWithChoices(event, visibleChoices, true) };
       }
-      finishingChoices.push({ index, finishReason, state });
-    }
 
-    if (visibleChoices.length > 0 || event.choices.length === 0 || hasOptionalChunkFields(event)) {
-      yield { ok: true, value: eventWithChoices(event, visibleChoices, true) };
-    }
+      if (finishingChoices.length === 0) continue;
 
-    if (finishingChoices.length === 0) continue;
+      const wrappedChoices = await Promise.all(finishingChoices.map(async ({ index, state }) => ({
+        index,
+        delta: {
+          reasoning_opaque: await options.codec.wrap(
+            state.opaque,
+            options.affinity,
+            'openai-chat-completions.reasoning_opaque',
+          ),
+        } as OpenAIChatCompletionsAssistantDeltaEx,
+        finish_reason: null,
+      })));
+      yield { ok: true, value: eventWithChoices(event, wrappedChoices, false) };
 
-    const wrappedChoices = await Promise.all(finishingChoices.map(async ({ index, state }) => ({
-      index,
-      delta: {
-        reasoning_opaque: await options.codec.wrap(
-          state.opaque,
-          options.affinity,
-          'openai-chat-completions.reasoning_opaque',
-        ),
-      } as OpenAIChatCompletionsAssistantDeltaEx,
-      finish_reason: null,
-    })));
-    yield { ok: true, value: eventWithChoices(event, wrappedChoices, false) };
-
-    const finishedChoices = finishingChoices.map(({ index, finishReason, state }) => {
-      state.finished = true;
-      return { index, delta: {}, finish_reason: finishReason };
-    });
-    yield { ok: true, value: eventWithChoices(event, finishedChoices, false) };
-  }
-
-  if (!failed && lastEvent !== undefined) {
-    const unfinished = [...choices.entries()].filter(([, state]) => !state.finished);
-    if (unfinished.length > 0) {
-      const wrappedChoices = await Promise.all(unfinished.map(async ([index, state]) => {
+      const finishedChoices = finishingChoices.map(({ index, finishReason, state }) => {
         state.finished = true;
-        return {
-          index,
-          delta: {
-            reasoning_opaque: await options.codec.wrap(
-              state.opaque,
-              options.affinity,
-              'openai-chat-completions.reasoning_opaque',
-            ),
-          } as OpenAIChatCompletionsAssistantDeltaEx,
-          finish_reason: null,
-        } satisfies StreamingChoice;
-      }));
-      yield { ok: true, value: eventWithChoices(lastEvent, wrappedChoices, false) };
+        return { index, delta: {}, finish_reason: finishReason };
+      });
+      yield { ok: true, value: eventWithChoices(event, finishedChoices, false) };
     }
+
+    if (!failed && lastEvent !== undefined) {
+      const unfinished = [...choices.entries()].filter(([, state]) => !state.finished);
+      if (unfinished.length > 0) {
+        const wrappedChoices = await Promise.all(unfinished.map(async ([index, state]) => {
+          state.finished = true;
+          return {
+            index,
+            delta: {
+              reasoning_opaque: await options.codec.wrap(
+                state.opaque,
+                options.affinity,
+                'openai-chat-completions.reasoning_opaque',
+              ),
+            } as OpenAIChatCompletionsAssistantDeltaEx,
+            finish_reason: null,
+          } satisfies StreamingChoice;
+        }));
+        yield { ok: true, value: eventWithChoices(lastEvent, wrappedChoices, false) };
+      }
+    }
+  } finally {
+    cursor.discard();
   }
 };

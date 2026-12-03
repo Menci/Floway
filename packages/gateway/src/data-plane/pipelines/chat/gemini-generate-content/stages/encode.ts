@@ -1,15 +1,19 @@
 import type { SelectedCandidate } from '../../../common/facts.ts';
-import { encodeUtf8 } from '../../../common/lib/body-reader.ts';
+import {
+  abortedHttpResponse,
+  badGatewayHttpResponse,
+  jsonHttpResponse,
+  protocolErrorHttpResponse,
+  sseHttpResponse,
+} from '../../../common/lib/encode-response.ts';
 import {
   geminiInternalErrorPayload,
   googleRpcHttpStatusCode,
   isGeminiGenerateContentErrorResponse,
-  renderProtocolError,
-} from '../../../common/lib/errors.ts';
-import { mergeForwardedHttpHeaders } from '../../../common/lib/headers.ts';
+} from '../../../common/lib/error-envelope.ts';
 import { encodeSseByteStream, serializeSseFrame } from '../../../common/lib/sse.ts';
 import {
-  chatOperationFacts,
+  geminiGenerateContentHttpFacts,
   type GeminiGenerateContentDelivery,
 } from '../../common/facts.ts';
 import { DEFAULT_MAX_COLLECTED_RESPONSE_BYTES } from '../../common/lib/json-bytes.ts';
@@ -40,7 +44,7 @@ const errorCauseFromStreamError = (err: ProtocolStreamError<HttpStreamError>): u
 
 export const createGeminiGenerateContentEncodeStage = (
   options?: GeminiGenerateContentEncodeStageOptions,
-) => chatOperationFacts<'geminiGenerateContent', GeminiGenerateContentDelivery>().defineStage({
+) => geminiGenerateContentHttpFacts.defineStage({
   name: 'encode:gemini-generate-content',
   through: {
     request: {
@@ -68,42 +72,21 @@ export const createGeminiGenerateContentEncodeStage = (
     const startedAt = back.http?.startedAt ?? performance.now();
 
     if (outcome.kind === 'error') {
-      if (scope.signal.aborted) {
-        return {
-          ...rest,
-          http: {
-            status: 499,
-            headers: [],
-            body: new Uint8Array(0),
-            startedAt,
-          },
-        };
-      }
-      const rendered = renderProtocolError(outcome.error, back.http, 'gemini');
-      scope.services.dump?.error(
-        outcome.error.source === 'upstream' ? 'upstream' : 'gateway',
-        outcome.error.source === 'upstream' ? back.selectedCandidate?.upstream.id : undefined,
-      );
       return {
         ...rest,
-        http: {
-          status: rendered.status,
-          headers: rendered.headers,
-          body: rendered.body,
+        http: protocolErrorHttpResponse(outcome.error, back.http, 'gemini', {
+          signal: scope.signal,
+          ...(scope.services.dump !== undefined ? { dump: scope.services.dump } : {}),
+          ...(back.selectedCandidate !== undefined ? { upstreamId: back.selectedCandidate.upstream.id } : {}),
           startedAt,
-        },
+        }),
       };
     }
 
     if (outcome.kind === 'result') {
       return {
         ...rest,
-        http: {
-          status: back.http?.status ?? 200,
-          headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-          body: encodeUtf8(JSON.stringify(outcome.value)),
-          startedAt,
-        },
+        http: jsonHttpResponse(outcome.value, back.http, { startedAt }),
       };
     }
 
@@ -116,61 +99,45 @@ export const createGeminiGenerateContentEncodeStage = (
       if (collected.kind === 'ok') {
         return {
           ...rest,
-          http: {
-            status: back.http?.status ?? 200,
-            headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-            body: encodeUtf8(JSON.stringify(collected.value)),
-            startedAt,
-          },
+          http: jsonHttpResponse(collected.value, back.http, { startedAt }),
         };
       }
       if (scope.signal.aborted) {
         return {
           ...rest,
-          http: {
-            status: 499,
-            headers: [],
-            body: new Uint8Array(0),
-            startedAt,
-          },
+          http: abortedHttpResponse(startedAt),
         };
       }
       if (collected.kind === 'rpc-error') {
         scope.services.dump?.failed(collected.cause);
         return {
           ...rest,
-          http: {
+          http: jsonHttpResponse(collected.body, back.http, {
             status: googleRpcHttpStatusCode(collected.body.error.code),
-            headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-            body: encodeUtf8(JSON.stringify(collected.body)),
             startedAt,
-          },
+          }),
         };
       }
       if (collected.kind === 'overflow') {
         const message = `Upstream Gemini generateContent response exceeded ${collected.maxBytes} bytes.`;
         scope.services.dump?.failed(message);
-        const rendered = renderProtocolError({ source: 'upstream', status: 502, body: message }, back.http, 'gemini');
         return {
           ...rest,
-          http: {
-            status: rendered.status,
-            headers: rendered.headers,
-            body: rendered.body,
-            startedAt,
-          },
+          http: protocolErrorHttpResponse(
+            { source: 'upstream', status: 502, body: message },
+            back.http,
+            'gemini',
+            { startedAt },
+          ),
         };
       }
-      scope.services.dump?.failed(collected.cause);
-      const payload = geminiInternalErrorPayload(502, toInternalDebugError(collected.cause));
       return {
         ...rest,
-        http: {
-          status: payload.error.code,
-          headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-          body: encodeUtf8(JSON.stringify(payload)),
+        http: badGatewayHttpResponse(collected.cause, back.http, 'gemini', {
+          signal: scope.signal,
+          ...(scope.services.dump !== undefined ? { dump: scope.services.dump } : {}),
           startedAt,
-        },
+        }),
       };
     }
 
@@ -238,18 +205,10 @@ export const createGeminiGenerateContentEncodeStage = (
 
     return {
       ...rest,
-      http: {
-        status: back.http?.status ?? 200,
-        headers: mergeForwardedHttpHeaders(
-          [
-            ['content-type', 'text/event-stream; charset=utf-8'],
-            ['cache-control', 'no-cache'],
-          ],
-          back.http?.headers,
-        ),
-        body: encodedStream,
+      http: sseHttpResponse(encodedStream, back.http, {
+        contentType: 'text/event-stream; charset=utf-8',
         startedAt,
-      },
+      }),
     };
   },
 });

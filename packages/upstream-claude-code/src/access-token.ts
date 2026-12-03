@@ -12,7 +12,7 @@ import {
 } from './state.ts';
 import {
   raceFlightWithSignal,
-  startDetachedRefreshFlight,
+  startOAuthRefreshFlight,
   type DetachOAuthFlight,
   type Fetcher,
   type InFlightOAuthRefresh,
@@ -71,10 +71,12 @@ const startClaudeCodeRefreshFlight = (
   account: ClaudeCodeAccountCredential & { tokenKind: 'oauth' },
   failedAccessToken: string | undefined,
   resolveFetcher: () => Promise<Fetcher>,
-): InFlightOAuthRefresh<EnsuredAccessToken> => startDetachedRefreshFlight(
+  detach?: DetachOAuthFlight,
+): InFlightOAuthRefresh<EnsuredAccessToken> => startOAuthRefreshFlight(
   inFlightRefreshes,
   upstreamId,
   () => performOAuthRefreshAndPersist(upstreamId, repo, account, failedAccessToken, resolveFetcher, true),
+  detach === undefined ? undefined : { detach },
 );
 
 export const resolveClaudeCodeAccessToken = async (
@@ -88,7 +90,7 @@ export const resolveClaudeCodeAccessToken = async (
   const existing = inFlightRefreshes.get(args.upstreamId);
   if (existing !== undefined) {
     joinedPriorFlight = true;
-    const joined = await raceFlightWithSignal(existing, args.signal, args.detach);
+    const joined = await raceFlightWithSignal(existing, args.signal);
     if (!joined.ok) return joined;
     if (args.failedAccessToken === undefined || joined.value.entry.token !== args.failedAccessToken) {
       return joined;
@@ -135,7 +137,7 @@ export const resolveClaudeCodeAccessToken = async (
 
     const concurrent = inFlightRefreshes.get(args.upstreamId);
     if (concurrent !== undefined) {
-      const joined = await raceFlightWithSignal(concurrent, args.signal, args.detach);
+      const joined = await raceFlightWithSignal(concurrent, args.signal);
       if (!joined.ok) return joined;
       if (args.failedAccessToken === undefined || joined.value.entry.token !== args.failedAccessToken || attempt === 1) {
         return joined;
@@ -149,8 +151,9 @@ export const resolveClaudeCodeAccessToken = async (
       account,
       args.failedAccessToken,
       args.resolveFetcher,
+      args.detach,
     );
-    return await raceFlightWithSignal(flight, args.signal, args.detach);
+    return await raceFlightWithSignal(flight, args.signal);
   }
 
   throw new Error(`Claude Code access token resolution exhausted retries for upstream ${args.upstreamId}`);

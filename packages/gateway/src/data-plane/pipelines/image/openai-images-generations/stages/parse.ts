@@ -1,13 +1,13 @@
 import { gatewayOperationFacts } from '../../../common/facts.ts';
 import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { invalidRequestResponse } from '../../../common/lib/errors.ts';
+import { invalidRequestResponse } from '../../../common/lib/error-envelope.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload } from '@floway-dev/protocols/openai-images';
 
 export const openaiImagesGenerationsParseStage = gatewayOperationFacts<'openaiImagesGenerations'>().defineStage({
-  name: 'openai-images-generations:parse',
+  name: 'parse:openai-images-generations',
   through: {
     request: {
       needs: {
@@ -21,6 +21,11 @@ export const openaiImagesGenerationsParseStage = gatewayOperationFacts<'openaiIm
         payload: required<OpenAIImagesGenerationsPayload>(),
       },
       consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
+    },
+    response: {
+      needs: {
+        http: required<HttpResponseFact | null>(),
+      },
     },
   },
   return: {

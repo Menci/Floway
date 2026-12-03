@@ -10,10 +10,13 @@ import type {
 } from './declarations.ts';
 import { EMPTY_HANDLES, isObject, plainRecordEntries } from './facts.ts';
 import type { SpaceHandles } from './facts.ts';
+import { sharesLineage } from './space.ts';
+import type { SpaceLineage } from './space.ts';
 import { definitionOf } from './stage.ts';
 import type { IntoEdgeUses, Stage, StageDefinition, StageUses } from './stage.ts';
 
 declare const pipelineType: unique symbol;
+declare const composedEntryType: unique symbol;
 declare const entryType: unique symbol;
 
 export interface PipelineReference<in S> {
@@ -29,8 +32,12 @@ export interface Pipeline<in I, out O, in S = object, out IK = keyof I, out OK =
   };
 }
 
-// Type alias (not a generic interface) so TypeScript checks `keyof I` directly
+// Type aliases (not generic interfaces) so TypeScript checks `keyof I` directly
 // instead of short-circuiting on mutual assignability of `{ a }` and `{ a; extra? }`.
+export type ComposedPipeline<I, O, S = object> = Pipeline<I, O, S, keyof I, keyof O> & {
+  readonly [composedEntryType]: (inputKey: keyof I) => keyof I;
+};
+
 export type Entry<I, O, S = object> = Pipeline<I, O, S, keyof I, keyof O> & {
   readonly [entryType]: (inputKey: keyof I) => keyof I;
 };
@@ -81,21 +88,29 @@ type Satisfies<Have, Need, Shared extends keyof Have & keyof Need = keyof Have &
 type StageResponseConsumes<T> = T extends Stage<never, infer U> ? KnownKeys<U['responseConsumes']> : never;
 
 type EdgeSuppliedValue<Rq, U extends IntoEdgeUses, K extends PropertyKey> =
-  K extends keyof U['requestProvidesRequired']
-    ? U['requestProvidesRequired'][K]
-    : K extends keyof U['requestProvidesOptional']
-      ? K extends keyof Rq
-        ? Rq[K] | U['requestProvidesOptional'][K]
-        : U['requestProvidesOptional'][K]
-      : K extends keyof Rq
-        ? Rq[K]
-        : never;
+  K extends KnownKeys<U['requestConsumes']>
+    ? never
+    : K extends keyof U['requestProvidesRequired']
+      ? U['requestProvidesRequired'][K]
+      : K extends keyof U['requestProvidesOptional']
+        ? K extends keyof Rq
+          ? Rq[K] | U['requestProvidesOptional'][K]
+          : U['requestProvidesOptional'][K]
+        : K extends keyof Rq
+          ? Rq[K]
+          : never;
 
-type CheckInput<Rq, I, IK, U extends IntoEdgeUses> =
-  [IK] extends [keyof Rq | keyof U['requestProvides']]
+type CheckInput<
+  Rq,
+  I,
+  IK,
+  U extends IntoEdgeUses,
+  SuppliedKeys = Exclude<keyof Rq, KnownKeys<U['requestConsumes']>> | keyof U['requestProvides'],
+> =
+  [RequiredProperties<I> & IK] extends [SuppliedKeys]
     ? false extends {
-      [K in IK & keyof I]: [EdgeSuppliedValue<Rq, U, K>] extends [Required<I>[K]] ? true : false;
-    }[IK & keyof I]
+      [K in IK & keyof I & SuppliedKeys]: [EdgeSuppliedValue<Rq, U, K>] extends [Required<I>[K]] ? true : false;
+    }[IK & keyof I & SuppliedKeys]
       ? false
       : true
     : false;
@@ -160,7 +175,7 @@ export interface Compose<Rq, Rs, S> {
       NoInfer<E>,
       NoInfer<T>
     >;
-  } & TargetsRequirement<NoInfer<E>>): Pipeline<FactShapeFromMap<Rq, I>, FactShapeFromMap<Rs, O>, S>;
+  } & TargetsRequirement<NoInfer<E>>): ComposedPipeline<FactShapeFromMap<Rq, I>, FactShapeFromMap<Rs, O>, S>;
 }
 
 interface Target {
@@ -170,6 +185,7 @@ interface Target {
 
 export interface Assembly {
   readonly name: string;
+  readonly space: SpaceLineage;
   readonly entry: Keys;
   readonly exit: Keys;
   readonly handles: SpaceHandles;
@@ -181,6 +197,8 @@ type Definition = Omit<Assembly, 'targets'> & {
   readonly supplied: ReadonlyMap<string, TargetSource<never>>;
   readonly available: Keys;
 };
+
+type ReachableOrigins = Map<string, Set<SpaceLineage>>;
 
 const definitions = new WeakMap<object, Definition>();
 const assemblies = new WeakMap<Definition, Assembly>();
@@ -340,6 +358,113 @@ const validateReachableResponses = (pending: ReadonlyMap<Definition, Assembly>):
   }
 };
 
+const cloneOrigins = (state: ReachableOrigins): ReachableOrigins => {
+  const copy: ReachableOrigins = new Map();
+  for (const [key, origins] of state) copy.set(key, new Set(origins));
+  return copy;
+};
+
+const applyHandoffOrigins = (state: ReachableOrigins, handoff: ParsedHandoff, writerSpace: SpaceLineage): void => {
+  for (const key of handoff.consumes) state.delete(key);
+  for (const [key, isRequired] of handoff.provides) {
+    if (isRequired) {
+      state.set(key, new Set([writerSpace]));
+    } else {
+      const origins = state.get(key) ?? new Set<SpaceLineage>();
+      origins.add(writerSpace);
+      state.set(key, origins);
+    }
+  }
+};
+
+const mergeOrigins = (destination: ReachableOrigins, source: ReachableOrigins): boolean => {
+  let changed = false;
+  for (const [key, origins] of source) {
+    let dest = destination.get(key);
+    if (!dest) {
+      dest = new Set();
+      destination.set(key, dest);
+      changed = true;
+    }
+    for (const origin of origins) {
+      if (!dest.has(origin)) {
+        dest.add(origin);
+        changed = true;
+      }
+    }
+  }
+  return changed;
+};
+
+const edgeOriginsAfter = (
+  afterStages: ReachableOrigins,
+  ending: StageDefinition,
+  declaration: ParsedIntoEdge,
+): ReachableOrigins => {
+  const edgeState = cloneOrigins(afterStages);
+  applyHandoffOrigins(edgeState, declaration.request, declaration.targetSpace ?? ending.space);
+  return edgeState;
+};
+
+// Whole-graph reachability from the root entry: propagates reachable keys and
+// their originating FactSpace lineages across all reachable `into` edges
+// (including cycles and previously assembled targets) so unreachable or
+// consumed optional keys pass without fake declarations while keys reachable
+// from incompatible outer, caller, or sibling spaces are rejected.
+const validateReachableRequests = (root: Assembly): void => {
+  const reachable: Assembly[] = [root];
+  const seen = new Set<Assembly>(reachable);
+  for (const current of reachable) {
+    for (const target of current.targets.values()) {
+      if (!seen.has(target.assembly)) {
+        seen.add(target.assembly);
+        reachable.push(target.assembly);
+      }
+    }
+  }
+
+  const incoming = new Map<Assembly, ReachableOrigins>(reachable.map(assembly => [assembly, new Map()]));
+  const rootIncoming = incoming.get(root)!;
+  for (const key of root.entry.keys()) rootIncoming.set(key, new Set([root.space]));
+
+  const beforeEnding = new Map<Assembly, ReachableOrigins>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const assembly of reachable) {
+      const afterStages = cloneOrigins(incoming.get(assembly)!);
+      for (const stage of assembly.stages) {
+        if (stage.through) applyHandoffOrigins(afterStages, stage.through.request, stage.space);
+      }
+      beforeEnding.set(assembly, afterStages);
+      const ending = assembly.stages.at(-1)!;
+      for (const target of assembly.targets.values()) {
+        const edgeState = edgeOriginsAfter(afterStages, ending, target.declaration);
+        if (mergeOrigins(incoming.get(target.assembly)!, edgeState)) changed = true;
+      }
+    }
+  }
+
+  for (const assembly of reachable) {
+    const afterStages = beforeEnding.get(assembly)!;
+    const ending = assembly.stages.at(-1)!;
+    for (const [key, { declaration, assembly: linked }] of assembly.targets) {
+      const edgeState = edgeOriginsAfter(afterStages, ending, declaration);
+      const where = `${assembly.name} into "${key}" request`;
+      for (const [fact, isRequired] of linked.entry) {
+        if (isRequired) continue;
+        const origins = edgeState.get(fact);
+        if (!origins) continue;
+        for (const origin of origins) {
+          if (!sharesLineage(origin, linked.space)) {
+            throw new TypeError(`${where} passes optional target key "${fact}" from an incompatible fact space`);
+          }
+        }
+      }
+    }
+  }
+};
+
 const parseTargets = (targets: Targets<never> | undefined, where: string): ReadonlyMap<string, TargetSource<never>> => {
   if (targets === undefined) return new Map();
   const map = new Map<string, TargetSource<never>>();
@@ -360,7 +485,10 @@ interface ComposeOptions {
   readonly targets?: Targets<never>;
 }
 
-export const composeFor = <Rq, Rs, S>(handles: SpaceHandles = EMPTY_HANDLES): Compose<Rq, Rs, S> => ((name: string, options: ComposeOptions) => {
+export const composeFor = <Rq, Rs, S>(
+  space: SpaceLineage,
+  handles: SpaceHandles = EMPTY_HANDLES,
+): Compose<Rq, Rs, S> => ((name: string, options: ComposeOptions) => {
   if (typeof name !== 'string' || !name) throw new TypeError('Pipeline name must be a non-empty string');
   const stages = options.stages.map(definitionOf);
   for (const stage of stages) {
@@ -388,14 +516,14 @@ export const composeFor = <Rq, Rs, S>(handles: SpaceHandles = EMPTY_HANDLES): Co
   }
 
   const available = validateRequest(name, entry, stages);
-  if (!ending.into) validateSingleResponse({ name, entry, exit, handles, stages, targets: new Map() });
+  if (!ending.into) validateSingleResponse({ name, space, entry, exit, handles, stages, targets: new Map() });
 
-  const pipeline = Object.freeze({ name }) as Pipeline<never, never, S>;
-  definitions.set(pipeline, { name, entry, exit, handles, stages, supplied, available });
+  const pipeline = Object.freeze({ name }) as ComposedPipeline<never, never, S>;
+  definitions.set(pipeline, { name, space, entry, exit, handles, stages, supplied, available });
   return pipeline;
 }) as unknown as Compose<Rq, Rs, S>;
 
-export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> => {
+export const asEntry = <I, O, S>(pipeline: ComposedPipeline<I, O, S>): Entry<I, O, S> => {
   const pending = new Map<Definition, Assembly>();
   const visit = (target: PipelineReference<never>): Assembly => {
     const definition = isObject(target) ? definitions.get(target) : undefined;
@@ -403,9 +531,9 @@ export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> =>
     const resolved = assemblies.get(definition) ?? pending.get(definition);
     if (resolved) return resolved;
 
-    const { name, entry, exit, handles, stages, supplied, available } = definition;
+    const { name, space, entry, exit, handles, stages, supplied, available } = definition;
     const targets = new Map<string, Target>();
-    const assembly: Assembly = { name, entry, exit, handles, stages, targets };
+    const assembly: Assembly = { name, space, entry, exit, handles, stages, targets };
     pending.set(definition, assembly);
 
     const ending = stages.at(-1)!;
@@ -416,13 +544,7 @@ export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> =>
         const linked = visit(resolvedTarget);
         const after = new Map(available);
         apply(after, declaration.request);
-        const request = `${name} into "${key}" request`;
-        requireGuaranteed(after, linked.entry, request);
-        for (const [fact, isRequired] of linked.entry) {
-          if (!isRequired && !after.has(fact)) {
-            throw new TypeError(`${request} does not provide or declare optional target key "${fact}"`);
-          }
-        }
+        requireGuaranteed(after, linked.entry, `${name} into "${key}" request`);
         targets.set(key, { assembly: linked, declaration });
       }
     }
@@ -430,7 +552,8 @@ export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> =>
   };
   const assembly = visit(pipeline);
   validateReachableResponses(pending);
+  validateReachableRequests(assembly);
   for (const [definition, linked] of pending) assemblies.set(definition, linked);
   entries.set(pipeline, assembly);
-  return pipeline as Entry<I, O, S>;
+  return pipeline as unknown as Entry<I, O, S>;
 };

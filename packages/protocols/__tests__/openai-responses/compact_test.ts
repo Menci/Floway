@@ -19,7 +19,7 @@ test('toCompactPayloadShape preserves compact cache controls', () => {
   });
 });
 
-test('decodeOpenAIResponsesCompactionResult normalizes rawJSON usage and rejects invalid payloads', () => {
+test('decodeOpenAIResponsesCompactionResult normalizes full valid usage including rawJSON numbers', () => {
   const body = parseJSONWithRawNumbers(
     '{"id":"cmp_1","object":"response.compaction","created_at":1700000000.0,"output":[{"type":"compaction","encrypted_content":"blob"}],"usage":{"input_tokens":10.0,"output_tokens":4.0,"total_tokens":14.0,"input_tokens_details":{"cached_tokens":2.0,"cache_write_tokens":1.0},"output_tokens_details":{"reasoning_tokens":0.0}}}',
   );
@@ -27,17 +27,104 @@ test('decodeOpenAIResponsesCompactionResult normalizes rawJSON usage and rejects
   expect(decoded.ok).toBe(true);
   if (decoded.ok) {
     expect(decoded.value.created_at).toBe(1700000000);
-    expect(decoded.value.usage?.input_tokens_details).toEqual({ cached_tokens: 2, cache_write_tokens: 1 });
-    expect(decoded.value.usage?.output_tokens_details).toEqual({ reasoning_tokens: 0 });
+    expect(decoded.value.usage).toEqual({
+      input_tokens: 10,
+      output_tokens: 4,
+      total_tokens: 14,
+      input_tokens_details: { cached_tokens: 2, cache_write_tokens: 1 },
+      output_tokens_details: { reasoning_tokens: 0 },
+    });
   }
+});
 
-  expect(decodeOpenAIResponsesCompactionResult({ id: 'cmp_1', object: 'response.compaction', output: ['not-an-item'] }).ok).toBe(false);
+test('decodeOpenAIResponsesCompactionResult derives omitted total_tokens and tolerates incomplete or anomalous usage objects', () => {
+  const omittedTotal = decodeOpenAIResponsesCompactionResult({
+    id: 'cmp_no_total',
+    object: 'response.compaction',
+    output: [{ type: 'compaction', encrypted_content: 'blob' }],
+    usage: { input_tokens: 10, output_tokens: 5 },
+  });
+  expect(omittedTotal).toEqual({
+    ok: true,
+    value: {
+      id: 'cmp_no_total',
+      object: 'response.compaction',
+      output: [{ type: 'compaction', encrypted_content: 'blob' }],
+      usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+    },
+  });
+
+  const nullTotalRaw = decodeOpenAIResponsesCompactionResult(parseJSONWithRawNumbers(
+    '{"id":"cmp_null_total","object":"response.compaction","output":[],"usage":{"input_tokens":12.0,"output_tokens":3.0,"total_tokens":null}}',
+  ));
+  expect(nullTotalRaw).toEqual({
+    ok: true,
+    value: {
+      id: 'cmp_null_total',
+      object: 'response.compaction',
+      output: [],
+      usage: { input_tokens: 12, output_tokens: 3, total_tokens: 15 },
+    },
+  });
+
+  // Partial or empty usage objects and anomalous counters do not turn a valid 200 into Err.
   expect(decodeOpenAIResponsesCompactionResult({
-    id: 'cmp_1',
+    id: 'cmp_partial',
     object: 'response.compaction',
     output: [],
-    usage: { input_tokens: -1, output_tokens: 0, total_tokens: 0 },
-  }).ok).toBe(false);
+    usage: { input_tokens: 10 },
+  })).toEqual({
+    ok: true,
+    value: {
+      id: 'cmp_partial',
+      object: 'response.compaction',
+      output: [],
+      usage: { input_tokens: 10 },
+    },
+  });
+
+  expect(decodeOpenAIResponsesCompactionResult({
+    id: 'cmp_empty_usage',
+    object: 'response.compaction',
+    output: [],
+    usage: {},
+  })).toEqual({
+    ok: true,
+    value: {
+      id: 'cmp_empty_usage',
+      object: 'response.compaction',
+      output: [],
+      usage: {},
+    },
+  });
+
+  expect(decodeOpenAIResponsesCompactionResult({
+    id: 'cmp_anomalous_usage',
+    object: 'response.compaction',
+    output: [],
+    usage: {
+      input_tokens: -1,
+      output_tokens: 0,
+      input_tokens_details: { cached_tokens: -1, cache_write_tokens: 'bad' },
+      output_tokens_details: { reasoning_tokens: -2 },
+    },
+  }).ok).toBe(true);
+
+  const overflowDerived = decodeOpenAIResponsesCompactionResult({
+    id: 'cmp_overflow_sum',
+    object: 'response.compaction',
+    output: [],
+    usage: { input_tokens: Number.MAX_SAFE_INTEGER, output_tokens: 10 },
+  });
+  expect(overflowDerived).toEqual({
+    ok: true,
+    value: {
+      id: 'cmp_overflow_sum',
+      object: 'response.compaction',
+      output: [],
+      usage: { input_tokens: Number.MAX_SAFE_INTEGER, output_tokens: 10 },
+    },
+  });
 });
 
 test('decodeOpenAIResponsesCompactionResult tolerates null optional fields and missing token detail counters', () => {
@@ -139,44 +226,26 @@ test('decodeOpenAIResponsesCompactionResult tolerates null optional fields and m
       },
     },
   });
+});
 
+test('decodeOpenAIResponsesCompactionResult strictly rejects invalid core compaction structure', () => {
+  expect(decodeOpenAIResponsesCompactionResult(null).ok).toBe(false);
+  expect(decodeOpenAIResponsesCompactionResult({ object: 'response.compaction', output: [] }).ok).toBe(false);
+  expect(decodeOpenAIResponsesCompactionResult({ id: 'cmp_1', output: [] }).ok).toBe(false);
+  expect(decodeOpenAIResponsesCompactionResult({ id: 'cmp_1', object: 'response.compaction' }).ok).toBe(false);
+  expect(decodeOpenAIResponsesCompactionResult({ id: 'cmp_1', object: 'response.compaction', output: 'not-array' }).ok).toBe(false);
+  expect(decodeOpenAIResponsesCompactionResult({ id: 'cmp_1', object: 'response.compaction', output: ['not-an-item'] }).ok).toBe(false);
+  expect(decodeOpenAIResponsesCompactionResult({ id: 'cmp_1', object: 'response.compaction', output: [{}] }).ok).toBe(false);
   expect(decodeOpenAIResponsesCompactionResult({
-    id: 'cmp_bad',
+    id: 'cmp_bad_created_at',
     object: 'response.compaction',
     created_at: 'not-a-number',
     output: [],
   }).ok).toBe(false);
   expect(decodeOpenAIResponsesCompactionResult({
-    id: 'cmp_bad_details',
+    id: 'cmp_bad_usage_type',
     object: 'response.compaction',
     output: [],
-    usage: {
-      input_tokens: 1,
-      output_tokens: 1,
-      total_tokens: 2,
-      input_tokens_details: { cached_tokens: -1 },
-    },
-  }).ok).toBe(false);
-  expect(decodeOpenAIResponsesCompactionResult({
-    id: 'cmp_bad_cache_write',
-    object: 'response.compaction',
-    output: [],
-    usage: {
-      input_tokens: 1,
-      output_tokens: 1,
-      total_tokens: 2,
-      input_tokens_details: { cache_write_tokens: 'bad' },
-    },
-  }).ok).toBe(false);
-  expect(decodeOpenAIResponsesCompactionResult({
-    id: 'cmp_bad_reasoning',
-    object: 'response.compaction',
-    output: [],
-    usage: {
-      input_tokens: 1,
-      output_tokens: 1,
-      total_tokens: 2,
-      output_tokens_details: { reasoning_tokens: -2 },
-    },
+    usage: 'not-an-object',
   }).ok).toBe(false);
 });

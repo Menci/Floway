@@ -437,10 +437,6 @@ const en = {
               label: 'Rewrite Disallowed system Roles to user',
               description: 'Some models, such as Claude, allow inline `system` messages only at a turn boundary: a content-bearing system group must follow a `user` turn or a server-tool continuation, then precede an `assistant` turn or end the request.\nWhen this option is enabled, Floway preserves valid inline system messages and rewrites only content-bearing system messages in disallowed positions to `user`. Directive-only system messages remain unchanged.',
             },
-            'rewrite-all-system-to-user': {
-              label: 'Rewrite All system Roles to user',
-              description: 'When this option is enabled, Floway rewrites all `system` and `developer` instructions as `user` messages before sending the request upstream. Non-empty top-level system instructions move to a leading `user` message. Floway sends an empty leading system instruction when it moves a top-level instruction or when the conversation did not originally start with a `user` message.',
-            },
             'rewrite-developer-to-system': {
               label: 'Rewrite developer Roles to system',
               description: 'The latest OpenAI API specification includes the `developer` role (`role`), but some upstreams do not support it.\nEnable this option to rewrite `developer` as `system` before sending requests to the upstream.\nFor example, Codex system prompts use the `developer` role, while DeepSeek does not support it; enable this option in that case.',

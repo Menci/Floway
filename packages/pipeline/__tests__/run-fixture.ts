@@ -30,7 +30,7 @@ export const hostFor = <S>(services: S): TestHost<S> => {
     background,
     errors,
     settle: async () => {
-      while (true) {
+      for (;;) {
         const snapshot = [...background];
         await Promise.all(snapshot);
         if (background.length === snapshot.length) break;

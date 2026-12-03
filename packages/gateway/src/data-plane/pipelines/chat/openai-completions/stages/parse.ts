@@ -1,7 +1,7 @@
 import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { localErrorResponse } from '../../../common/lib/errors.ts';
+import { localErrorResponse } from '../../../common/lib/error-envelope.ts';
 import {
-  chatOperationFacts,
+  openaiCompletionsHttpFacts,
   type OpenAICompletionsDelivery,
 } from '../../common/facts.ts';
 import { openaiLocalProtocolError } from '../../common/lib/protocol-errors.ts';
@@ -10,10 +10,7 @@ import { required } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAICompletionsPayload } from '@floway-dev/protocols/openai-completions';
 
-export const parseOpenAICompletionsStage = chatOperationFacts<
-  'openaiCompletions',
-  OpenAICompletionsDelivery
->().defineStage({
+export const parseOpenAICompletionsStage = openaiCompletionsHttpFacts.defineStage({
   name: 'parse:openai-completions',
   through: {
     request: {

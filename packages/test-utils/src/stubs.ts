@@ -1,10 +1,10 @@
 import { testFetcher } from './mock-fetch.ts';
-import {
-  type FlagId,
-  type UpstreamModel,
-  type UpstreamRuntimeRepo,
-  type UpstreamServices,
-  type UpstreamSnapshot,
+import type {
+  FlagId,
+  UpstreamModel,
+  UpstreamRuntimeRepo,
+  UpstreamServices,
+  UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): UpstreamModel => ({

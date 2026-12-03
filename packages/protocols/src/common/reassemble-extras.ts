@@ -39,7 +39,8 @@ const accumulate = (acc: Record<string, unknown>, key: string, value: unknown): 
     for (const incoming of value) {
       const idx = typeof incoming.index === 'number' ? incoming.index : -1;
       if (idx >= 0 && isJsonObject(merged[idx])) {
-        const into = merged[idx];
+        const into = { ...merged[idx] };
+        merged[idx] = into;
         for (const [k, v] of Object.entries(incoming)) {
           if (k === 'index') continue;
           if (typeof into[k] === 'string' && typeof v === 'string') into[k] = into[k] + v;
@@ -64,7 +65,7 @@ const accumulate = (acc: Record<string, unknown>, key: string, value: unknown): 
   acc[key] = value;
 };
 
-export const captureExtras = (source: Record<string, unknown>, knownKeys: ReadonlySet<string>, into: Record<string, unknown>): void => {
+export const captureExtras = (source: Readonly<Record<string, unknown>>, knownKeys: ReadonlySet<string>, into: Record<string, unknown>): void => {
   for (const [key, value] of Object.entries(source)) {
     if (knownKeys.has(key)) continue;
     accumulate(into, key, value);

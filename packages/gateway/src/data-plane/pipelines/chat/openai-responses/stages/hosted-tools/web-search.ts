@@ -7,15 +7,10 @@ import type {
   ServerToolRegistration,
 } from './types.ts';
 import { shortId } from '../../../../../../shared/short-id.ts';
-import type {
-  GatewayAuth,
-  GatewaySubRequestEntries,
-} from '../../../../common/facts.ts';
-import type { ConfiguredWebSearchBackend } from '../../../../common/lib/web-search-types.ts';
+import type { GatewaySubRequestEntries } from '../../../../common/facts.ts';
 import { createSubRequestServices, type GatewayServices } from '../../../../common/services.ts';
-import { resolveConfiguredWebSearchBackend } from '../../../../search/local-web-search/lib/backend.ts';
-import { loadWebSearchConfig } from '../../../../search/local-web-search/lib/config.ts';
-import { normalizeDomainEntry } from '../../../../search/local-web-search/lib/domain-normalize.ts';
+import { loadWebSearchConfig } from '../../../../search/common/lib/config.ts';
+import { normalizeDomainEntry } from '../../../../search/common/lib/domain-normalize.ts';
 import {
   actionSearchQueries,
   assertLocalWebSearchSupport,
@@ -39,8 +34,8 @@ import {
   type WebSearchExecutionSession,
   type WebSearchFilters,
   type WebSearchOperation,
-} from '../../../../search/local-web-search/lib/operations.ts';
-import { truncatePreservingCodePoints } from '../../../../search/local-web-search/lib/truncate.ts';
+} from '../../../../search/common/lib/operations.ts';
+import { truncatePreservingCodePoints } from '../../../../search/common/lib/truncate.ts';
 import type { ProducerScope } from '@floway-dev/pipeline';
 import { isJsonObject, type JsonObject } from '@floway-dev/protocols/common';
 import {
@@ -470,15 +465,19 @@ const createTrackedSubRequestRunner = (
   producer: ProducerScope<GatewayServices>,
 ): TrackedSubRequestRunner => {
   const active = new Map<Promise<unknown>, Promise<unknown>>();
+  const rejectedErrors: unknown[] = [];
   let closed = false;
   const track = <T>(call: Promise<T>): Promise<T> => {
     const settled = call.then(
       value => {
-        if (!closed && active.delete(call)) producer.discard(call);
+        if (!closed && active.delete(call)) producer.abort(call).discard();
         return value;
       },
       error => {
-        if (!closed && active.delete(call)) producer.abort(call, error).discard();
+        if (!closed && active.delete(call)) {
+          rejectedErrors.push(error);
+          producer.abort(call, error).discard();
+        }
         throw error;
       },
     );
@@ -488,8 +487,28 @@ const createTrackedSubRequestRunner = (
   const cleanupAll = (reason?: unknown): void => {
     if (closed) return;
     closed = true;
+    // Siblings that already rejected before cleanupAll ran had `rejectionObserved`
+    // flipped to true by `track(call)`, so pipeline discard skipped waitUntil and
+    // `Promise.all` dropped non-primary rejections. Forward every non-primary error.
+    let skippedPrimary = false;
+    for (const err of rejectedErrors) {
+      if (!skippedPrimary && reason !== undefined && Object.is(err, reason)) {
+        skippedPrimary = true;
+        continue;
+      }
+      producer.detach(async () => {
+        throw err;
+      });
+    }
+    rejectedErrors.length = 0;
+
     for (const [call, settled] of active) {
-      void settled.catch(() => undefined);
+      // Register the detached waiter synchronously while `producer` is active so
+      // any sibling panic settling after cleanupAll reaches `waitUntil` without
+      // hitting scope-exited errors or swallowing the rejection.
+      producer.detach(async () => {
+        await settled;
+      });
       producer.abort(call, reason).discard();
     }
     active.clear();
@@ -499,8 +518,6 @@ const createTrackedSubRequestRunner = (
 
 interface ShimState {
   readonly filters: WebSearchFilters;
-  readonly getBackend: () => Promise<ConfiguredWebSearchBackend>;
-  readonly auth: GatewayAuth;
   readonly includeSearchResults: boolean;
   readonly includeSearchActionSources: boolean;
   readonly subRequests: GatewaySubRequestEntries;
@@ -576,35 +593,24 @@ const executeShimSlot = async (
     const session: WebSearchExecutionSession = {
       filters: state.filters,
       pageCache: producer.services.localWebSearch.pageCache,
-      getBackend: state.getBackend,
       includeSearchActionSources: state.includeSearchActionSources,
       signal: producer.signal,
       ...(responseLength !== undefined ? { responseLength } : {}),
-      executeSearch: async args => {
+      executeSearch: async request => {
         const answer = await runner.track(
           producer.run(
             state.subRequests.localWebSearchQuery,
-            {
-              auth: state.auth,
-              backend: args.backend,
-              backendName: args.backendName,
-              request: args.request,
-            },
+            { request },
             { services: createSubRequestServices(producer.services) },
           ),
         );
         return answer.result;
       },
-      executeFetchPage: async args => {
+      executeFetchPage: async request => {
         const answer = await runner.track(
           producer.run(
             state.subRequests.localWebSearchFetchPage,
-            {
-              auth: state.auth,
-              backend: args.backend,
-              backendName: args.backendName,
-              request: args.request,
-            },
+            { request },
             { services: createSubRequestServices(producer.services) },
           ),
         );
@@ -662,7 +668,6 @@ export const webSearchServerTool: ServerToolRegistration = async context => {
 
   const webSearchConfig = await loadWebSearchConfig(context.scope.services.gatewayRepo);
   const includeArray = Array.isArray(context.payload.include) ? context.payload.include : [];
-  let configuredBackend: Promise<ConfiguredWebSearchBackend> | undefined;
   const hosted = tools.filter(isHostedWebSearchTool).at(-1);
   const settings = alphaSearchSettingsFromHosted(hosted);
   const sessionId = crypto.randomUUID();
@@ -680,7 +685,6 @@ export const webSearchServerTool: ServerToolRegistration = async context => {
           context.subRequests.alphaSearch,
           {
             'http.headers': [],
-            auth: context.auth,
             requestedModel: webSearchConfig.passthroughOpenAiSearch.model,
             upstreamId: webSearchConfig.passthroughOpenAiSearch.upstreamId,
             payload: {
@@ -703,9 +707,9 @@ export const webSearchServerTool: ServerToolRegistration = async context => {
         }
         const status = answer.outcome.error.status ?? answer.http?.status ?? 502;
         const rawMessage = details?.message
-            ?? (typeof answer.outcome.error.body === 'string'
-              ? answer.outcome.error.body
-              : JSON.stringify(answer.outcome.error.body));
+          ?? (typeof answer.outcome.error.body === 'string'
+            ? answer.outcome.error.body
+            : JSON.stringify(answer.outcome.error.body));
         return schemaErrorIr(
           'alpha search error',
           'Search error',
@@ -732,11 +736,6 @@ export const webSearchServerTool: ServerToolRegistration = async context => {
 
   const state: ShimState = {
     filters: prepared.filters,
-    getBackend: () => {
-      configuredBackend ??= Promise.resolve(resolveConfiguredWebSearchBackend(webSearchConfig));
-      return configuredBackend;
-    },
-    auth: context.auth,
     includeSearchResults: includeArray.includes('web_search_call.results'),
     includeSearchActionSources: includeArray.includes('web_search_call.action.sources'),
     subRequests: context.subRequests,

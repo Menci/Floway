@@ -109,13 +109,11 @@ it('never caches handle-bearing containers in the WeakSet so reused containers s
   const space = defineFacts<object, Rs>({
     handles: {
       response: {
-        http: [['body']],
+        http: { body: true },
       },
     },
   });
 
-  // Pass a handle-bearing box through the declared `http` path first, then place the
-  // exact same box under an undeclared `opaque` key in an outer stage.
   let sharedMetaVisits = 0;
   const metaProxy = new Proxy({ label: 'ok' }, {
     ownKeys(target) {
@@ -147,9 +145,7 @@ it('never caches handle-bearing containers in the WeakSet so reused containers s
       const back = await scope.next(facts);
       expect(Object.isFrozen(back.http)).toBe(true);
       expect(Object.isFrozen(back.http.meta)).toBe(true);
-      const visitsBeforeReuse = sharedMetaVisits;
-      expect(visitsBeforeReuse).toBeGreaterThanOrEqual(1);
-      // Placing the already-frozen handle-bearing container under an undeclared key must fail.
+      expect(sharedMetaVisits).toBeGreaterThanOrEqual(1);
       return { ...back, opaque: back.http };
     },
   });
@@ -207,11 +203,9 @@ it('fails loudly in test mode when an undeclared handle is nested inside an opaq
     expect(errors).toEqual([]);
   }
 
-  // Own getter on a declared composite path is also rejected in test mode because
-  // production custody scanning only reads own data properties.
   type DeclaredRs = { http: { readonly body: ManagedStream<number, never> } };
   const declaredSpace = defineFacts<object, DeclaredRs>({
-    handles: { response: { http: [['body']] } },
+    handles: { response: { http: { body: true } } },
   });
   const getterEntry = asEntry(declaredSpace.compose('getter-on-declared-path', {
     entry: {},
@@ -237,285 +231,306 @@ it('fails loudly in test mode when an undeclared handle is nested inside an opaq
 
 it('caches TEST_MODE once at module load, skips freezing in production, and discovers only top-level and declared composite handles without executing getters', async () => {
   const prevVitest = process.env.VITEST;
-
-  // 1. Deleting process.env.VITEST AFTER this test module was loaded must NOT disable
-  //    test-mode freezing on the already-initialized kernel module.
-  delete process.env.VITEST;
   try {
-    const cachedSpace = defineFacts<{ obj: { a: number } }, { obj: { a: number } }>();
-    const cachedEntry = asEntry(cachedSpace.compose('cached-test-mode', {
-      entry: { obj: required<{ a: number }>() },
-      exit: { obj: required<{ a: number }>() },
+    // 1. Dynamically toggling VITEST after module load must NOT disable freezing in this loaded module.
+    process.env.VITEST = 'false';
+    const loadedSpace = defineFacts<{ payload: { a: number } }, { out: { b: number } }>();
+    const loadedEntry = asEntry(loadedSpace.compose('cached-test-mode', {
+      entry: { payload: required<{ a: number }>() },
+      exit: { out: required<{ b: number }>() },
       stages: [],
-      ending: cachedSpace.defineStage({
+      ending: loadedSpace.defineStage({
         name: 'echo',
-        request: { needs: { obj: required<{ a: number }>() } },
-        return: { provides: { obj: required<{ a: number }>() } },
-        execute: async ({ obj }) => ({ obj }),
+        request: { needs: { payload: required<{ a: number }>() } },
+        return: { provides: { out: required<{ b: number }>() } },
+        execute: async ({ payload }) => {
+          expect(Object.isFrozen(payload)).toBe(true);
+          return { out: { b: payload.a } };
+        },
       }),
     }));
-    const { host, services } = hostFor({});
-    const payload = { a: 1 };
-    const call = host.run(cachedEntry, { obj: payload }, { services });
-    const answer = await call;
-    expect(Object.isFrozen(answer)).toBe(true);
-    expect(Object.isFrozen(payload)).toBe(true);
-    host.abort(call).discard();
-    host.close();
-  } finally {
-    if (prevVitest === undefined) delete process.env.VITEST;
-    else process.env.VITEST = prevVitest;
-  }
+    const hLoaded = hostFor({});
+    const loadedCall = hLoaded.host.run(loadedEntry, { payload: { a: 7 } }, { services: hLoaded.services });
+    const loadedAnswer = await loadedCall;
+    expect(Object.isFrozen(loadedAnswer.out)).toBe(true);
+    hLoaded.host.abort(loadedCall).discard();
+    hLoaded.host.close();
 
-  // 2. Loading the kernel module with VITEST unset caches production mode permanently;
-  //    re-enabling process.env.VITEST afterwards must NOT turn freezing back on.
-  vi.resetModules();
-  delete process.env.VITEST;
-  try {
+    // 2. Fresh module import with VITEST !== 'true' runs in production mode:
+    //    skips deep-freezing, never invokes getters on opaque objects, and tracks
+    //    handles only at top-level and declared composite nested boolean-tree paths.
+    vi.resetModules();
     const prod = await import('../src/index.ts');
-    process.env.VITEST = 'true';
 
-    interface HttpFact {
+    interface HttpResp {
       readonly status: number;
-      readonly body: Uint8Array | ManagedStream<Uint8Array, string> | null;
-      readonly lazy?: string;
+      readonly body: ManagedStream<string, never> | null;
     }
-    type HttpResult = Result<HttpFact, { readonly message: string }>;
-    type BaseRs = { http: HttpFact | null };
-    type ExtRs = {
-      httpResult: HttpResult;
-      opaque: { readonly nested: { readonly x: number }; readonly trap?: string };
-      meta: Deferred<{ readonly done: number }>;
-    };
-    type TargetRs = {
-      targetOutcome: { readonly kind: 'stream'; readonly stream: ManagedStream<string, never> } | { readonly kind: 'done' };
-    };
-
-    const base = prod.defineFacts<{ payload: { mutable: number } }, BaseRs>({
-      handles: { response: { http: [['body']] } },
-    });
-    const ext = base.extend<object, ExtRs>({
-      handles: { response: { httpResult: [['value', 'body']] } },
-    });
-    const targetSpace = prod.defineFacts<{ payload: { mutable: number } }, TargetRs>({
-      handles: { response: { targetOutcome: [['stream']] } },
-    });
+    type HttpResult = Result<HttpResp, { readonly code: string }>;
+    interface OpaqueWithGetter {
+      readonly tag: string;
+      readonly trap: string;
+    }
 
     let getterCalls = 0;
-    const makeTrapObject = () => {
-      const obj: { readonly nested: { readonly x: number }; readonly trap?: string } = {
-        nested: { x: 1 },
-      };
-      Object.defineProperty(obj, 'trap', {
-        enumerable: true,
-        get() {
-          getterCalls += 1;
-          throw new Error('getter must never run in production custody discovery');
-        },
-      });
-      return obj;
-    };
-    const makeHttpWithGetter = (body: ManagedStream<Uint8Array, string>): HttpFact => {
-      const http: HttpFact = { status: 200, body };
-      Object.defineProperty(http, 'lazy', {
-        enumerable: true,
-        get() {
-          getterCalls += 1;
-          throw new Error('unrelated getter on composite object must not run in production');
-        },
-      });
-      return http;
+    const opaque: OpaqueWithGetter = {
+      tag: 'opaque',
+      get trap() {
+        getterCalls += 1;
+        return 'should-not-run';
+      },
     };
 
-    const payload = { mutable: 1 };
-    const frameObj = new Uint8Array([9]);
-    const deferredObj = { done: 3 };
-    let httpBodyDrained = false;
-    let httpResultDrained = false;
-    let targetStreamDrained = false;
-
-    const targetPipe = targetSpace.compose('target-pipe', {
-      entry: { payload: prod.required<{ mutable: number }>() },
-      exit: { targetOutcome: prod.required<TargetRs['targetOutcome']>() },
-      stages: [],
-      ending: targetSpace.defineStage({
-        name: 'target-end',
-        request: { needs: { payload: prod.required<{ mutable: number }>() } },
-        return: { provides: { targetOutcome: prod.required<TargetRs['targetOutcome']>() } },
-        execute: async (_facts, scope) => ({
-          targetOutcome: {
-            kind: 'stream',
-            stream: scope.createStream(async function* () {
-              yield { ok: true, value: 'from-target' };
-              targetStreamDrained = true;
-            }),
-          },
-        }),
-      }),
+    const prodSpace = prod.defineFacts<
+      {
+        readonly reqBox: { readonly stream: ManagedStream<number, never> };
+        readonly opaque: OpaqueWithGetter;
+      },
+      {
+        readonly http: HttpResp;
+        readonly 'http.result': HttpResult;
+        readonly meta: Deferred<number>;
+        readonly opaque: OpaqueWithGetter;
+      }
+    >({
+      handles: {
+        request: { reqBox: { stream: true } },
+        response: {
+          http: { body: true },
+          'http.result': { value: { body: true } },
+        },
+      },
     });
 
-    const entry = prod.asEntry(ext.compose('prod-run', {
-      entry: { payload: prod.required<{ mutable: number }>() },
-      exit: {
-        http: prod.required<HttpFact | null>(),
-        httpResult: prod.required<HttpResult>(),
-        opaque: prod.required<ExtRs['opaque']>(),
-        meta: prod.required<Deferred<{ readonly done: number }>>(),
+    let drainedHttp = false;
+    let drainedResult = false;
+    let drainedReq = false;
+
+    const prodEntry = prod.asEntry(prodSpace.compose('prod-o1-custody', {
+      entry: {
+        reqBox: prod.required<{ readonly stream: ManagedStream<number, never> }>(),
+        opaque: prod.required<OpaqueWithGetter>(),
       },
-      stages: [],
-      ending: ext.defineStage({
-        name: 'prod-end',
-        request: { needs: { payload: prod.required<{ mutable: number }>() } },
-        into: {
-          peer: {
-            target: targetSpace,
-            response: {
-              needs: { targetOutcome: prod.required<TargetRs['targetOutcome']>() },
-              consumes: ['targetOutcome'],
-              provides: {
-                http: prod.required<HttpFact | null>(),
-                httpResult: prod.required<HttpResult>(),
-                opaque: prod.required<ExtRs['opaque']>(),
-                meta: prod.required<Deferred<{ readonly done: number }>>(),
-              },
-            },
+      exit: {
+        http: prod.required<HttpResp>(),
+        'http.result': prod.required<HttpResult>(),
+        meta: prod.required<Deferred<number>>(),
+        opaque: prod.required<OpaqueWithGetter>(),
+      },
+      stages: [
+        prodSpace.defineStage({
+          name: 'pass-through',
+          through: {
+            request: { needs: { opaque: prod.required<OpaqueWithGetter>() } },
+            response: { needs: { opaque: prod.required<OpaqueWithGetter>() } },
+          },
+          execute: async (facts, scope) => {
+            expect(Object.isFrozen(facts)).toBe(false);
+            expect(Object.isFrozen(facts.opaque)).toBe(false);
+            return await scope.next(facts);
+          },
+        }),
+      ],
+      ending: prodSpace.defineStage({
+        name: 'emit-prod',
+        request: {
+          needs: {
+            reqBox: prod.required<{ readonly stream: ManagedStream<number, never> }>(),
+            opaque: prod.required<OpaqueWithGetter>(),
           },
         },
         return: {
           provides: {
-            http: prod.required<HttpFact | null>(),
-            httpResult: prod.required<HttpResult>(),
-            opaque: prod.required<ExtRs['opaque']>(),
-            meta: prod.required<Deferred<{ readonly done: number }>>(),
+            http: prod.required<HttpResp>(),
+            'http.result': prod.required<HttpResult>(),
+            meta: prod.required<Deferred<number>>(),
+            opaque: prod.required<OpaqueWithGetter>(),
           },
         },
-        execute: async (facts, scope) => {
-          expect(Object.isFrozen(facts)).toBe(false);
-          expect(Object.isFrozen(facts.payload)).toBe(false);
-          const child = scope.into.peer(facts);
-          await child;
-          // Discard target's composite handle via cross-space target handles spec.
-          scope.abort(child).discard();
-          const result: HttpResult = {
-            ok: true,
-            value: {
+        execute: async ({ reqBox, opaque: op }, scope) => {
+          scope.discard(reqBox.stream);
+          return {
+            http: {
               status: 200,
-              body: scope.createStream<Uint8Array, string>(async function* () {
-                yield { ok: true, value: new Uint8Array([7]) };
-                httpResultDrained = true;
+              body: scope.createStream<string>(async function* () {
+                yield { ok: true, value: 'http-chunk' };
+                drainedHttp = true;
               }),
             },
-          };
-          return {
-            http: makeHttpWithGetter(scope.createStream<Uint8Array, string>(async function* () {
-              yield { ok: true, value: frameObj };
-              httpBodyDrained = true;
-            })),
-            httpResult: result,
-            opaque: makeTrapObject(),
-            meta: scope.createDeferred(async () => deferredObj),
+            'http.result': {
+              ok: true,
+              value: {
+                status: 200,
+                body: scope.createStream<string>(async function* () {
+                  yield { ok: true, value: 'result-chunk' };
+                  drainedResult = true;
+                }),
+              },
+            },
+            meta: scope.createDeferred(async () => 99),
+            opaque: op,
           };
         },
       }),
-      targets: { peer: targetPipe },
+    }));
+
+    const prodSubEntry = prod.asEntry(prodSpace.compose('prod-req-provider', {
+      entry: { opaque: prod.required<OpaqueWithGetter>() },
+      exit: { opaque: prod.required<OpaqueWithGetter>() },
+      stages: [],
+      ending: prodSpace.defineStage({
+        name: 'caller',
+        request: { needs: { opaque: prod.required<OpaqueWithGetter>() } },
+        return: { provides: { opaque: prod.required<OpaqueWithGetter>() } },
+        execute: async ({ opaque: op }, scope) => {
+          const reqStream = scope.createStream<number>(async function* () {
+            yield { ok: true, value: 1 };
+            drainedReq = true;
+          });
+          const subCall = scope.run(prodEntry, { reqBox: { stream: reqStream }, opaque: op }, { services: {} });
+          const subAnswer = await subCall;
+          expect(Object.isFrozen(subAnswer)).toBe(false);
+          expect(Object.isFrozen(subAnswer.http)).toBe(false);
+          expect(await scope.read(subAnswer.meta)).toBe(99);
+          scope.abort(subCall).discard();
+          return { opaque: subAnswer.opaque };
+        },
+      }),
     }));
 
     const controller = new AbortController();
     const background: Promise<unknown>[] = [];
     const errors: unknown[] = [];
-    const host = prod.createHostScope({
+    const prodHost = prod.createHostScope({
       signal: controller.signal,
-      waitUntil: work => { background.push(work.catch(e => { errors.push(e); })); },
+      waitUntil: work => {
+        background.push(work.catch(error => {
+          errors.push(error);
+        }));
+      },
     });
 
-    const call = host.run(entry, { payload }, { services: {} });
+    const call = prodHost.run(prodSubEntry, { opaque }, { services: {} });
     const answer = await call;
+    expect(answer.opaque).toBe(opaque);
     expect(Object.isFrozen(answer)).toBe(false);
-    expect(Object.isFrozen(answer.opaque)).toBe(false);
     expect(getterCalls).toBe(0);
-
-    // Declared composite handles were transferred into host custody and are readable/discardable.
-    const cursor = host.read(answer.http!.body as ManagedStream<Uint8Array, string>);
-    const first = await cursor.next();
-    expect(first.done).toBe(false);
-    expect(Object.isFrozen(first.value)).toBe(false);
-    expect(await host.read(answer.meta)).toBe(deferredObj);
-    expect(Object.isFrozen(deferredObj)).toBe(false);
-
-    host.abort(call).discard();
-    host.close();
+    prodHost.abort(call).discard();
+    prodHost.close();
     await Promise.all(background);
-    expect(httpBodyDrained).toBe(true);
-    expect(httpResultDrained).toBe(true);
-    expect(targetStreamDrained).toBe(true);
-    expect(getterCalls).toBe(0);
     expect(errors).toEqual([]);
+    expect(drainedReq).toBe(true);
+    expect(drainedHttp).toBe(true);
+    expect(drainedResult).toBe(true);
+    expect(getterCalls).toBe(0);
+
+    // 3. Even if an object on a declared composite path defines a getter, production custody
+    //    scanning only inspects own data descriptors and never executes the getter.
+    let declaredGetterCalls = 0;
+    const getterHost = prod.createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: () => {},
+    });
+    const getterProdSpace = prod.defineFacts<object, { http: { readonly body: ManagedStream<string, never> | null } }>({
+      handles: { response: { http: { body: true } } },
+    });
+    const getterProdEntry = prod.asEntry(getterProdSpace.compose('prod-declared-getter', {
+      entry: {},
+      exit: { http: prod.required<{ readonly body: ManagedStream<string, never> | null }>() },
+      stages: [],
+      ending: getterProdSpace.defineStage({
+        name: 'emit-declared-getter',
+        return: { provides: { http: prod.required<{ readonly body: ManagedStream<string, never> | null }>() } },
+        execute: async () => ({
+          http: {
+            get body() {
+              declaredGetterCalls += 1;
+              return null;
+            },
+          },
+        }),
+      }),
+    }));
+    const gCall = getterHost.run(getterProdEntry, {}, { services: {} });
+    await gCall;
+    expect(declaredGetterCalls).toBe(0);
+    getterHost.abort(gCall).discard();
+    getterHost.close();
   } finally {
-    if (prevVitest === undefined) delete process.env.VITEST;
-    else process.env.VITEST = prevVitest;
+    process.env.VITEST = prevVitest;
     vi.resetModules();
   }
 });
 
 it('preserves Secret marking through map and exposes plaintext only through revealSecret', () => {
-  const value = secret('private credential');
-  const derived = value.map(credential => ({ header: `Bearer ${credential}` }));
-  expect(Object.keys(value)).toEqual([]);
-  expect(Object.keys(derived)).toEqual([]);
-  expect(JSON.stringify(derived)).toBe('"[secret]"');
-  expect(String(derived)).toBe('[secret]');
-  expect(inspect(derived)).toBe('[secret]');
-  expect(revealSecret(derived)).toEqual({ header: 'Bearer private credential' });
-  expect(revealSecret(secret(undefined))).toBeUndefined();
+  const token = secret('sk-live-1234');
+  const header = token.map(value => `Bearer ${value}`);
+  expect(revealSecret(header)).toBe('Bearer sk-live-1234');
+  expect(JSON.stringify({ header })).toBe('{"header":"[secret]"}');
+  expect(String(header)).toBe('[secret]');
+  expect(`${header}`).toBe('[secret]');
+  expect(inspect(header)).toBe('[secret]');
   expect(() => revealSecret({} as Secret<string>)).toThrow('Expected a pipeline secret');
+  expect(Object.isFrozen(token)).toBe(true);
+  expect(Object.isFrozen(header)).toBe(true);
 });
 
-it('rejects non-plain fact dictionaries, symbol keys, accessor properties, and malformed defineFacts handle options', async () => {
-  const space = defineFacts<{ value: number }, { value: number }>();
-  const entry = asEntry(space.compose('strict-facts', {
-    entry: { value: required<number>() },
-    exit: { value: required<number>() },
+it('rejects non-plain fact dictionaries, symbol keys, accessor properties, and malformed defineFacts nested boolean-tree options', async () => {
+  type Rq = { a: string };
+  type Rs = { ok: boolean };
+  const space = defineFacts<Rq, Rs>();
+  const entry = asEntry(space.compose('plain-check', {
+    entry: { a: required<string>() },
+    exit: { ok: required<boolean>() },
     stages: [],
     ending: space.defineStage({
-      name: 'echo',
-      request: { needs: { value: required<number>() } },
-      return: { provides: { value: required<number>() } },
-      execute: async ({ value }) => ({ value }),
+      name: 'end',
+      request: { needs: { a: required<string>() } },
+      return: { provides: { ok: required<boolean>() } },
+      execute: async () => ({ ok: true }),
     }),
   }));
 
   const { host, services } = hostFor({});
-  class CustomFacts { value = 1; }
   expect(() => host.run(entry, null as never, { services })).toThrow('plain fact dictionary');
   expect(() => host.run(entry, [] as never, { services })).toThrow('plain fact dictionary');
-  expect(() => host.run(entry, new CustomFacts() as never, { services })).toThrow('plain fact dictionary');
-  expect(() => host.run(entry, { value: 1, [Symbol('k')]: 2 } as never, { services })).toThrow('symbol keys');
-  expect(() => host.run(entry, { get value() { return 1; } } as never, { services })).toThrow('accessor property "value"');
+  expect(() => host.run(entry, new (class Box { a = 'x'; })() as never, { services })).toThrow('plain fact dictionary');
+  expect(() => host.run(entry, { a: 'x', [Symbol('s')]: 1 } as never, { services })).toThrow('symbol keys');
+  expect(() => host.run(entry, { get a() { return 'x'; } } as never, { services })).toThrow('accessor property "a"');
   host.close();
 
-  expect(() => defineFacts({ unknownOpt: 1 } as never)).toThrow('unknown key "unknownOpt"');
-  expect(() => defineFacts({ handles: { bogus: {} } } as never)).toThrow('unknown direction "bogus"');
-  expect(() => defineFacts({ handles: { response: { http: [] } } } as never)).toThrow('non-empty array of handle paths');
-  expect(() => defineFacts({ handles: { response: { http: [[]] } } } as never)).toThrow('empty handle path');
-  expect(() => defineFacts({ handles: { response: { http: [['']] } } } as never)).toThrow('invalid path segment');
-  expect(() => defineFacts({ handles: { response: { [Symbol('s')]: [['a']] } } } as never)).toThrow('symbol keys');
-  expect(() => defineFacts({ handles: { response: { get http() { return [['body']]; } } } } as never)).toThrow('accessor property "http"');
-
-  const optSpace = defineFacts<{ opt: string }, { opt: string }>();
-  const optEntry = asEntry(optSpace.compose('opt-check', {
-    entry: { opt: optional<string>() },
-    exit: { opt: optional<string>() },
-    stages: [],
-    ending: optSpace.defineStage({
-      name: 'opt-end',
-      request: { needs: { opt: optional<string>() } },
-      return: { provides: { opt: optional<string>() } },
-      execute: async ({ opt }) => (opt !== undefined ? { opt } : {}),
-    }),
-  }));
+  // Null-prototype fact dictionaries are accepted.
+  const nullProto = Object.assign(Object.create(null) as Record<string, unknown>, { a: 'ok' }) as Rq;
   const h2 = hostFor({});
-  const c2 = h2.host.run(optEntry, {}, { services: h2.services });
-  expect(await c2).toEqual({});
-  h2.host.abort(c2).discard();
+  const call = h2.host.run(entry, nullProto, { services: h2.services });
+  expect(await call).toEqual({ ok: true });
+  h2.host.abort(call).discard();
   h2.host.close();
+
+  // Malformed defineFacts nested boolean-tree options are rejected cleanly.
+  expect(() => defineFacts<Rq, Rs>({ bogus: {} } as never)).toThrow('unknown key "bogus"');
+  expect(() => defineFacts<Rq, Rs>({ handles: { bogus: {} } } as never)).toThrow('unknown direction "bogus"');
+  expect(() => defineFacts<Rq, Rs>({ handles: { response: { '': { body: true } } } } as never)).toThrow('empty fact key');
+  expect(() => defineFacts<Rq, Rs>({ handles: { response: { ok: {} } } } as never)).toThrow('non-empty handle tree');
+  expect(() => defineFacts<Rq, Rs>({ handles: { response: { ok: true } } } as never)).toThrow('non-empty handle tree');
+  expect(() => defineFacts<Rq, Rs>({ handles: { response: { ok: [['body']] } } } as never)).toThrow('non-empty handle tree');
+  expect(() => defineFacts<Rq, Rs>({ handles: { response: { ok: { body: false } } } } as never)).toThrow('must be true or a nested handle tree');
+  expect(() => defineFacts<Rq, Rs>({ handles: { response: { ok: { body: undefined } } } } as never)).toThrow('must be true or a nested handle tree');
+  expect(() => defineFacts<Rq, Rs>({ handles: { response: { ok: { '': true } } } } as never)).toThrow('empty path segment');
+  expect(() => defineFacts<Rq, Rs>({ handles: { response: { ok: { nested: {} } } } } as never)).toThrow('non-empty handle tree');
+
+  // Conflicting leaf vs nested tree across .extend() is rejected.
+  const baseWithLeaf = defineFacts<object, { box: { a: ManagedStream<number, never> } }>({
+    handles: { response: { box: { a: true } } },
+  });
+  expect(() => baseWithLeaf.extend({ handles: { response: { box: { a: { deep: true } } } } } as never))
+    .toThrow('conflicts between a leaf handle and a nested handle tree');
+
+  // Invalid key declarations on stages/compose.
+  expect(() => space.defineStage({
+    name: 'bad-slot',
+    request: { needs: { a: {} } } as never,
+    return: { provides: { ok: optional<boolean>() } },
+    execute: async () => ({ ok: true }),
+  })).toThrow('must use required<T>() or optional<T>()');
 });

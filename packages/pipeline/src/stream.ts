@@ -10,7 +10,7 @@ const done = (): IteratorReturnResult<void> => ({ done: true, value: undefined }
 
 interface Producer {
   readonly generator: StreamGenerator;
-  readonly exit: (normal: boolean) => void;
+  readonly exit: (normal: boolean, thrown?: unknown) => void;
 }
 
 export class StreamResource extends Resource<ManagedStream<unknown, unknown>> {
@@ -105,10 +105,10 @@ export class StreamResource extends Resource<ManagedStream<unknown, unknown>> {
   #fail(producer: Producer, error: unknown): void {
     this.#hasPanic = true;
     this.#panic = error;
-    this.#end(producer, false);
+    this.#end(producer, false, error);
   }
 
-  #end(producer: Producer, normal: boolean): void {
+  #end(producer: Producer, normal: boolean, thrown?: unknown): void {
     this.#producer = undefined;
     this.release();
     if (normal) {
@@ -121,7 +121,7 @@ export class StreamResource extends Resource<ManagedStream<unknown, unknown>> {
       }
       this.#done = true;
     } else {
-      producer.exit(false);
+      producer.exit(false, thrown);
     }
   }
 }

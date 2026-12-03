@@ -1,7 +1,6 @@
 import type { ModelCandidate } from '../../../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   GatewaySubRequestEntries,
 } from '../../../../common/facts.ts';
 import type { GatewayServices } from '../../../../common/services.ts';
@@ -97,7 +96,6 @@ export interface HostedToolRegistrationContext {
   readonly payload: CanonicalOpenAIResponsesPayload;
   readonly candidate: ModelCandidate;
   readonly targetApi: ChatTargetApi;
-  readonly auth: GatewayAuth;
   readonly scope: ProducerScope<GatewayServices>;
   readonly subRequests: GatewaySubRequestEntries;
 }

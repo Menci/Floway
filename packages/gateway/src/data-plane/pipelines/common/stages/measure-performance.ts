@@ -1,7 +1,7 @@
 import type { PerformanceDimensions, Repo } from '../../../../repo/types.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
-import { gatewayOperationFacts, type GatewayAuth, type UsageEntry } from '../facts.ts';
-import { currentHour } from '../lib/usage.ts';
+import { gatewayOperationFacts, type UsageEntry } from '../facts.ts';
+import { currentHour } from '../lib/usage-normalization.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { optional, required, type Deferred } from '@floway-dev/pipeline';
 import type {
@@ -19,6 +19,9 @@ export interface MeasurePerformanceStageOptions<Op extends UpstreamOperation> {
   // Marks protocol-level terminal completion before stream EOF so a later host
   // teardown abort still records success.
   readonly isTerminalComplete?: (item: UpstreamStreamItem<Op>) => boolean;
+  // Stateful per-stream alternative to `isTerminalComplete` for protocols whose
+  // terminal completion depends on accumulating multiple events (e.g. multi-candidate Gemini).
+  readonly createTerminalCompleteObserver?: () => (item: UpstreamStreamItem<Op>) => boolean;
   // Provided only for protocols that emit in-band errors on `Ok` frames (such
   // as OpenAI Responses `response.incomplete` with a non-null error).
   readonly isInBandError?: (item: UpstreamStreamItem<Op>) => boolean;
@@ -70,7 +73,6 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
   through: {
     request: {
       needs: {
-        auth: required<GatewayAuth>(),
         candidate: required<ModelCandidate>(),
       },
     },
@@ -87,9 +89,15 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
     },
   },
   execute: async (facts, scope) => {
+    const exchangesBefore = scope.services.dump?.http.exchanges.length ?? 0;
     const back = await scope.next(facts);
+    const dump = scope.services.dump;
+    const exchangeIndex = dump !== undefined && dump.http.exchanges.length > exchangesBefore
+      ? dump.http.exchanges.length - 1
+      : -1;
+
     const baseDims = {
-      keyId: facts.auth.apiKey.id,
+      keyId: scope.services.auth.apiKey.id,
       model: facts.candidate.model.id,
       upstream: facts.candidate.upstream.id,
       operation: options.operation,
@@ -153,8 +161,10 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
 
     const stream = scope.wrapStream(back.outcome.stream, async function* (inner, producer) {
       const cursor = producer.read(inner);
+      const observeTerminalComplete = options.createTerminalCompleteObserver?.();
       let firstOutputTokenAt: number | null = null;
       let ttftMs: number | null = null;
+      let observedMonotonicComplete = false;
       let observedTerminalComplete = false;
       let observedInBandError = false;
       let observedStreamErr = false;
@@ -183,8 +193,16 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
 
           if (options.isInBandError?.(item.value)) {
             observedInBandError = true;
-          } else if (options.isTerminalComplete?.(item.value)) {
-            observedTerminalComplete = true;
+          } else if (!observedMonotonicComplete) {
+            if (options.isTerminalComplete?.(item.value)) {
+              observedMonotonicComplete = true;
+              observedTerminalComplete = true;
+              if (exchangeIndex >= 0) {
+                producer.services.dump?.http.markComplete(exchangeIndex);
+              }
+            } else if (observeTerminalComplete !== undefined) {
+              observedTerminalComplete = observeTerminalComplete(item.value);
+            }
           }
 
           yield item;
@@ -205,6 +223,10 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
             decision = { failed: false };
           } else if (!producer.signal.aborted) {
             decision = { failed: true };
+          }
+
+          if (decision?.failed === false && exchangeIndex >= 0) {
+            producer.services.dump?.http.markComplete(exchangeIndex);
           }
 
           if (decision !== null) {

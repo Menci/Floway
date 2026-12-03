@@ -1,21 +1,21 @@
-import { computeOpenAIResponsesCompactUsageStage } from './stages/compute-usage.ts';
 import { shapeOpenAIResponsesCompactEgressRequestStage } from './stages/shape-egress-request.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
-import {
-  gatewayOperationFacts,
-  type GatewayAuth,
-  type SelectedCandidate,
-  type UsageEntry,
+import type {
+  SelectedCandidate,
+  UsageEntry,
 } from '../../common/facts.ts';
-import { normalizeOpenAIResponsesResultUsage } from '../../common/lib/usage.ts';
+import { normalizeOpenAIResponsesResultUsage } from '../../common/lib/usage-normalization.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
+import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
 import {
-  createProviderDispatchStage,
+  createDispatchUpstreamStage,
   providerTargetsForOperation,
-} from '../../common/stages/provider-dispatch.ts';
+} from '../../common/stages/dispatch-upstream.ts';
+import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
 import { recordUsageStage } from '../../common/stages/record-usage.ts';
+import { chatOperationFacts } from '../common/facts.ts';
 import { createNormalizeOpenAIUsageStage } from '../common/stages/normalize-usage.ts';
+import { billableUsageFromOpenAIResponsesResult } from '../openai-responses/lib/usage.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesCompactPayload } from '@floway-dev/protocols/openai-responses';
@@ -23,7 +23,6 @@ import type { UpstreamKind, UpstreamOutcome, UpstreamPlugin } from '@floway-dev/
 
 export interface OpenAIResponsesCompactEgressEntry {
   readonly 'http.headers': HttpHeaders;
-  readonly auth: GatewayAuth;
   readonly candidate: ModelCandidate;
   readonly payload: CanonicalOpenAIResponsesCompactPayload;
 }
@@ -44,12 +43,11 @@ export type OpenAIResponsesCompactEgressPipeline = Pipeline<
 >;
 
 export const createOpenAIResponsesCompactEgressPipeline = (
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
 ): OpenAIResponsesCompactEgressPipeline =>
-  gatewayOperationFacts<'openaiResponsesCompact'>().compose('chat:openai-responses-compact:egress', {
+  chatOperationFacts('openaiResponsesCompact').compose('chat:openai-responses-compact:egress', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       candidate: required<ModelCandidate>(),
       payload: required<CanonicalOpenAIResponsesCompactPayload>(),
     },
@@ -66,14 +64,20 @@ export const createOpenAIResponsesCompactEgressPipeline = (
         name: 'measure-performance:openai-responses-compact',
         operation: 'chat',
       }),
-      computeOpenAIResponsesCompactUsageStage,
+      createComputeUsageStage<'openaiResponsesCompact'>({
+        name: 'compute-usage:openai-responses-compact',
+        extractFromResult: (value, { warn }) => {
+          const billableUsage = billableUsageFromOpenAIResponsesResult(value, warn);
+          return billableUsage === null ? null : { billableUsage };
+        },
+      }),
       createNormalizeOpenAIUsageStage<'openaiResponsesCompact'>({
         name: 'normalize-usage:openai-responses-compact',
         normalizeResult: normalizeOpenAIResponsesResultUsage,
       }),
     ],
-    ending: createProviderDispatchStage<'openaiResponsesCompact'>({
-      name: 'provider-dispatch:openai-responses-compact',
+    ending: createDispatchUpstreamStage<'openaiResponsesCompact'>({
+      name: 'dispatch-upstream:openai-responses-compact',
     }),
     targets: providerTargetsForOperation(plugins, 'openaiResponsesCompact'),
   });

@@ -14,8 +14,11 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import { isBase64ImageDataUrl } from '@floway-dev/upstream';
 
+const isRecordObject = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 const fillToolDescription = (tool: OpenAIResponsesTool): OpenAIResponsesTool =>
-  tool.type === 'namespace' && tool.description === ''
+  isRecordObject(tool) && tool.type === 'namespace' && tool.description === ''
     ? { ...tool, description: `Tools in the ${tool.name} namespace.` }
     : tool;
 
@@ -51,7 +54,8 @@ export const fillEmptyNamespaceDescriptions = <
 >(payload: TPayload): TPayload => {
   let inputChanged = false;
   const nextInput = payload.input.map(item => {
-    if (item.type !== 'additional_tools' && item.type !== 'tool_search_output') return item;
+    if (!isRecordObject(item) || (item.type !== 'additional_tools' && item.type !== 'tool_search_output')) return item;
+    if (!Array.isArray(item.tools)) return item;
     const nextTools = mapToolsArray(item.tools, fillToolDescription);
     if (nextTools === null) return item;
     inputChanged = true;
@@ -94,7 +98,8 @@ export const stripCompactStore = (
   return rest;
 };
 
-const isImageGenerationTool = (tool: OpenAIResponsesTool): boolean => tool.type === 'image_generation';
+const isImageGenerationTool = (tool: OpenAIResponsesTool): boolean =>
+  isRecordObject(tool) && tool.type === 'image_generation';
 
 const isImageGenerationToolChoice = (choice: OpenAIResponsesToolChoice | null | undefined): boolean =>
   typeof choice === 'object' && choice !== null && choice.type === 'image_generation';
@@ -104,7 +109,11 @@ const hasSurvivingTools = (
   input: readonly CanonicalOpenAIResponsesInputItem[],
 ): boolean => {
   if (Array.isArray(topTools) && topTools.length > 0) return true;
-  return input.some(item => (item.type === 'additional_tools' || item.type === 'tool_search_output') && item.tools.length > 0);
+  return input.some(item =>
+    isRecordObject(item)
+    && (item.type === 'additional_tools' || item.type === 'tool_search_output')
+    && Array.isArray(item.tools)
+    && item.tools.length > 0);
 };
 
 /**
@@ -139,7 +148,8 @@ export const stripImageGeneration = <
 
   let inputChanged = false;
   const nextInput = payload.input.map(item => {
-    if (item.type !== 'additional_tools' && item.type !== 'tool_search_output') return item;
+    if (!isRecordObject(item) || (item.type !== 'additional_tools' && item.type !== 'tool_search_output')) return item;
+    if (!Array.isArray(item.tools)) return item;
     const filtered = item.tools.filter(tool => {
       const drop = isImageGenerationTool(tool);
       removedTool ||= drop;
@@ -166,7 +176,7 @@ export const stripImageGeneration = <
     && generateView.tool_choice !== null
     && generateView.tool_choice.type === 'allowed_tools'
   ) {
-    const allowed = generateView.tool_choice.tools.filter(tool => tool.type !== 'image_generation');
+    const allowed = generateView.tool_choice.tools.filter(tool => !isRecordObject(tool) || tool.type !== 'image_generation');
     if (allowed.length !== generateView.tool_choice.tools.length) {
       toolChoiceChanged = true;
       nextToolChoice = allowed.length === 0 && generateView.tool_choice.mode === 'auto'
@@ -202,7 +212,7 @@ export const deriveResponsesInitiator = (
   input: readonly CanonicalOpenAIResponsesInputItem[],
 ): 'user' | 'agent' => {
   const lastItem = input.at(-1);
-  const role = lastItem === undefined ? undefined : (lastItem as { role?: unknown }).role;
+  const role = isRecordObject(lastItem) ? (lastItem as { role?: unknown }).role : undefined;
   return lastItem !== undefined
     && (role === undefined || role === null || role === '' || role === 'assistant')
     ? 'agent'
@@ -210,12 +220,13 @@ export const deriveResponsesInitiator = (
 };
 
 const itemHasImage = (item: CanonicalOpenAIResponsesInputItem): boolean => {
+  if (!isRecordObject(item)) return false;
   const content = item.type === 'message'
     ? item.content
     : item.type === 'function_call_output' || item.type === 'custom_tool_call_output'
       ? item.output
       : undefined;
-  return Array.isArray(content) && content.some(part => part.type === 'input_image');
+  return Array.isArray(content) && content.some(part => isRecordObject(part) && part.type === 'input_image');
 };
 
 // https://github.com/caozhiyuan/copilot-api/blob/cd0d0182eb4b9bf68a3376dc79728afa7f42ce07/src/lib/api-config.ts#L248-L258
@@ -234,6 +245,7 @@ export const compressResponsesInlineImages = async <
 ): Promise<TPayload> => {
   const targets: CompressibleImagePart[] = [];
   for (const item of payload.input) {
+    if (!isRecordObject(item)) continue;
     const parts = item.type === 'message'
       ? item.content
       : item.type === 'function_call_output' || item.type === 'custom_tool_call_output'
@@ -241,7 +253,7 @@ export const compressResponsesInlineImages = async <
         : undefined;
     if (!Array.isArray(parts)) continue;
     for (const part of parts) {
-      if (part.type !== 'input_image' || typeof part.image_url !== 'string') continue;
+      if (!isRecordObject(part) || part.type !== 'input_image' || typeof part.image_url !== 'string') continue;
       if (!isBase64ImageDataUrl(part.image_url)) continue;
       targets.push(part as CompressibleImagePart);
     }
@@ -260,7 +272,7 @@ export const compressResponsesInlineImages = async <
   const hasCompressedImage = (
     part: OpenAIResponsesInputContent | OpenAIResponsesOutputRefusal,
   ): part is CompressibleImagePart =>
-    part.type === 'input_image' && compressedUrls.has(part as CompressibleImagePart);
+    isRecordObject(part) && part.type === 'input_image' && compressedUrls.has(part as CompressibleImagePart);
 
   const rewriteParts = <
     TPart extends OpenAIResponsesInputContent | OpenAIResponsesOutputRefusal | OpenAIResponsesToolOutputContent,
@@ -279,6 +291,7 @@ export const compressResponsesInlineImages = async <
 
   let changed = false;
   const nextInput = payload.input.map(item => {
+    if (!isRecordObject(item)) return item;
     if (item.type === 'message' && Array.isArray(item.content)) {
       const content = rewriteParts(item.content);
       if (content === null) return item;

@@ -1,7 +1,6 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   SelectedCandidate,
 } from '../../../common/facts.ts';
 import { SidecarDomain } from '../../../common/lib/sidecar-codec.ts';
@@ -18,12 +17,11 @@ import type {
   UpstreamPayload,
 } from '@floway-dev/upstream';
 
-export const translateAnthropicCountTokensToGeminiStage = chatOperationFacts<'anthropicMessagesCountTokens'>().defineStage({
+export const translateAnthropicCountTokensToGeminiStage = chatOperationFacts('anthropicMessagesCountTokens').defineStage({
   name: 'translate:anthropic-count-tokens->gemini-count-tokens',
   request: {
     needs: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<AnthropicMessagesRequestPayload>(),
@@ -31,7 +29,7 @@ export const translateAnthropicCountTokensToGeminiStage = chatOperationFacts<'an
   },
   into: {
     target: {
-      target: chatOperationFacts<'geminiGenerateContentCountTokens'>(),
+      target: chatOperationFacts('geminiGenerateContentCountTokens'),
       request: {
         provides: {
           payload: required<UpstreamPayload<'geminiGenerateContentCountTokens'>>(),

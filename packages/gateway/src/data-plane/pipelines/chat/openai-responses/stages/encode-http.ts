@@ -1,14 +1,24 @@
 import type { SelectedCandidate } from '../../../common/facts.ts';
 import { encodeUtf8 } from '../../../common/lib/body-reader.ts';
-import { openaiInternalErrorPayload, renderProtocolError } from '../../../common/lib/errors.ts';
-import { mergeForwardedHttpHeaders } from '../../../common/lib/headers.ts';
+import {
+  abortedHttpResponse,
+  badGatewayHttpResponse,
+  jsonHttpResponse,
+  protocolErrorHttpResponse,
+  sseHttpResponse,
+} from '../../../common/lib/encode-response.ts';
 import { encodeSseByteStream, serializeSseFrame } from '../../../common/lib/sse.ts';
-import { chatOperationFacts, type OpenAIResponsesHttpDelivery } from '../../common/facts.ts';
-import { collectOpenAIResponsesEventStream } from '../lib/compact-shim.ts';
+import {
+  openaiResponsesHttpFacts,
+  type OpenAIResponsesHttpDelivery,
+} from '../../common/facts.ts';
+import {
+  collectOpenAIResponsesEventStream,
+  openAIResponsesErrorHttpStatus,
+} from '../../common/lib/compact.ts';
 import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
-  openAIResponsesErrorHttpStatus,
 } from '../lib/response-resource.ts';
 import type { HttpHeaders, HttpResponseFact, HttpStreamError } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';
@@ -22,6 +32,7 @@ import {
 } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesTerminalEvent,
+  OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
   openaiResponsesProtocolFrameToSSEFrame,
   type OpenAIResponsesErrorEx,
   type OpenAIResponsesOutputItemEx,
@@ -30,17 +41,21 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   internalDebugErrorFields,
+  safeErrorMessage,
   toInternalDebugError,
   type UpstreamOutcome,
 } from '@floway-dev/upstream';
 
-const withReasoningIncludedHeader = (headers: HttpHeaders): HttpHeaders => {
-  const filtered = headers.filter(([name]) => name.toLowerCase() !== OPENAI_RESPONSES_REASONING_INCLUDED_HEADER);
-  return [...filtered, [OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE]];
-};
+const REASONING_INCLUDED_HEADERS: HttpHeaders = [
+  [OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE],
+];
+
+const isPolicyRefusalCode = (code: unknown): boolean =>
+  code === 'bio_policy' || code === 'cyber_policy';
 
 const errorPayloadFromNotification = (notification: JsonObject): OpenAIResponsesErrorEx => {
-  const source = isJsonObject(notification.error) ? notification.error : notification;
+  const { type: _type, sequence_number: _sequence, ...fields } = notification;
+  const source = isJsonObject(fields.error) ? fields.error : fields;
   return {
     ...source,
     code: typeof source.code === 'string' ? source.code : 'server_error',
@@ -55,7 +70,7 @@ export interface CreateEncodeOpenAIResponsesHttpStageOptions {
 
 export const createEncodeOpenAIResponsesHttpStage = (
   options?: CreateEncodeOpenAIResponsesHttpStageOptions,
-) => chatOperationFacts<'openaiResponses', OpenAIResponsesHttpDelivery>().defineStage({
+) => openaiResponsesHttpFacts.defineStage({
   name: 'openai-responses:encode-http',
   through: {
     request: {
@@ -81,30 +96,14 @@ export const createEncodeOpenAIResponsesHttpStage = (
     const startedAt = back.http?.startedAt ?? performance.now();
 
     if (outcome.kind === 'error') {
-      if (scope.signal.aborted) {
-        return {
-          ...rest,
-          http: {
-            status: 499,
-            headers: [],
-            body: new Uint8Array(0),
-            startedAt,
-          },
-        };
-      }
-      scope.services.dump?.error(
-        outcome.error.source === 'upstream' ? 'upstream' : 'gateway',
-        outcome.error.source === 'upstream' ? back.selectedCandidate?.upstream.id : undefined,
-      );
-      const rendered = renderProtocolError(outcome.error, back.http, 'openai');
       return {
         ...rest,
-        http: {
-          status: rendered.status,
-          headers: rendered.headers,
-          body: rendered.body,
+        http: protocolErrorHttpResponse(outcome.error, back.http, 'openai', {
+          signal: scope.signal,
+          ...(scope.services.dump !== undefined ? { dump: scope.services.dump } : {}),
+          ...(back.selectedCandidate !== undefined ? { upstreamId: back.selectedCandidate.upstream.id } : {}),
           startedAt,
-        },
+        }),
       };
     }
 
@@ -117,17 +116,12 @@ export const createEncodeOpenAIResponsesHttpStage = (
           outcome.value.error?.message ?? `OpenAI Responses response reported status=${outcome.value.status}`,
         );
       }
-      const headers = withReasoningIncludedHeader(
-        mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-      );
       return {
         ...rest,
-        http: {
-          status: back.http?.status ?? 200,
-          headers,
-          body: encodeUtf8(JSON.stringify(outcome.value)),
+        http: jsonHttpResponse(outcome.value, back.http, {
+          extraHeaders: REASONING_INCLUDED_HEADERS,
           startedAt,
-        },
+        }),
       };
     }
 
@@ -141,6 +135,8 @@ export const createEncodeOpenAIResponsesHttpStage = (
       >(outcome.stream, async function* (inner, producer) {
         const cursor = producer.read(inner);
         let announced: OpenAIResponsesResultEx | undefined;
+        let upstreamFailure: OpenAIResponsesErrorEx | undefined;
+        let sawTerminal = false;
         let nextSequence = 0;
         const completedItems = new Map<number, OpenAIResponsesOutputItemEx>();
 
@@ -206,21 +202,43 @@ export const createEncodeOpenAIResponsesHttpStage = (
               if (stamped.type === 'response.output_item.done') {
                 completedItems.set(stamped.output_index, stamped.item);
               }
+              if (stamped.type === 'error') {
+                upstreamFailure = errorPayloadFromNotification(stamped as unknown as JsonObject);
+                producer.services.dump?.failed(
+                  upstreamFailure.message || 'Upstream OpenAI Responses SSE error',
+                );
+              }
+              if (
+                stamped.type === 'response.failed'
+                && !isPolicyRefusalCode(stamped.response.error?.code)
+              ) {
+                producer.services.dump?.failed(
+                  stamped.response.error?.message ?? 'OpenAI Responses stream reported a failed response.',
+                );
+              }
               if (stamped.type === 'response.incomplete' && stamped.response.error != null) {
                 producer.services.dump?.failed(
                   stamped.response.error.message ?? 'OpenAI Responses stream reported an incomplete response with error.',
                 );
               }
               const wire = emitEvent(stamped);
-              return isOpenAIResponsesTerminalEvent(stamped)
-                ? { frames: [wire], done: true }
-                : [wire];
+              if (isOpenAIResponsesTerminalEvent(stamped)) {
+                sawTerminal = true;
+                return { frames: [wire], done: true };
+              }
+              return [wire];
             },
-            trailer: () => [doneWire],
+            trailer: () => {
+              if (sawTerminal) return [doneWire];
+              if (upstreamFailure !== undefined) return failedTrailer(upstreamFailure);
+              const missingTerminal = new Error(OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE);
+              producer.services.dump?.failed(missingTerminal);
+              return renderDebugErrorFrames(missingTerminal);
+            },
             onError: error => {
               const message = error.kind === 'transport'
                 ? error.message
-                : error.cause instanceof Error ? error.cause.message : String(error.cause);
+                : safeErrorMessage(error.cause);
               if (!producer.signal.aborted) {
                 producer.services.dump?.failed(message);
               }
@@ -251,34 +269,31 @@ export const createEncodeOpenAIResponsesHttpStage = (
                 }
               }
 
+              if (upstreamFailure !== undefined) {
+                return failedTrailer(upstreamFailure);
+              }
+
               return renderDebugErrorFrames(
                 error.kind === 'transport' ? new Error(error.message, { cause: error.cause }) : error.cause,
               );
             },
-            onPanic: panic => renderDebugErrorFrames(panic),
+            onPanic: panic => (
+              upstreamFailure !== undefined
+                ? failedTrailer(upstreamFailure)
+                : renderDebugErrorFrames(panic)
+            ),
           });
         } finally {
           cursor.discard();
         }
       });
 
-      const headers = withReasoningIncludedHeader(
-        mergeForwardedHttpHeaders(
-          [
-            ['content-type', 'text/event-stream'],
-            ['cache-control', 'no-cache'],
-          ],
-          back.http?.headers,
-        ),
-      );
       return {
         ...rest,
-        http: {
-          status: back.http?.status ?? 200,
-          headers,
-          body: byteStream,
+        http: sseHttpResponse(byteStream, back.http, {
+          extraHeaders: REASONING_INCLUDED_HEADERS,
           startedAt,
-        },
+        }),
       };
     }
 
@@ -296,38 +311,23 @@ export const createEncodeOpenAIResponsesHttpStage = (
           collected.response.error?.message ?? `OpenAI Responses response reported status=${collected.response.status}`,
         );
       }
-      const headers = withReasoningIncludedHeader(
-        mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-      );
       return {
         ...rest,
-        http: {
-          status: back.http?.status ?? 200,
-          headers,
-          body: encodeUtf8(JSON.stringify(collected.response)),
+        http: jsonHttpResponse(collected.response, back.http, {
+          extraHeaders: REASONING_INCLUDED_HEADERS,
           startedAt,
-        },
+        }),
       };
     }
 
     if (scope.signal.aborted) {
       return {
         ...rest,
-        http: {
-          status: 499,
-          headers: [],
-          body: new Uint8Array(0),
-          startedAt,
-        },
+        http: abortedHttpResponse(startedAt),
       };
     }
 
     const err = collected.error;
-    const message = err.kind === 'transport'
-      ? err.message
-      : err.cause instanceof Error ? err.cause.message : String(err.cause);
-    scope.services.dump?.failed(message);
-
     if (err.kind === 'protocol' && err.event !== undefined) {
       const rawNotification = err.event.notification;
       const notification = isJsonObject(rawNotification) && rawNotification.type === 'error'
@@ -340,6 +340,8 @@ export const createEncodeOpenAIResponsesHttpStage = (
         ? rawFailed
         : undefined;
       if (notification !== undefined) {
+        const message = safeErrorMessage(err.cause);
+        scope.services.dump?.failed(message);
         const { sequence_number: _seq, ...body } = notification;
         return {
           ...rest,
@@ -352,30 +354,26 @@ export const createEncodeOpenAIResponsesHttpStage = (
         };
       }
       if (failed !== undefined && isJsonObject(failed.response)) {
-        const headers = withReasoningIncludedHeader(
-          mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-        );
+        const message = safeErrorMessage(err.cause);
+        scope.services.dump?.failed(message);
         return {
           ...rest,
-          http: {
-            status: back.http?.status ?? 200,
-            headers,
-            body: encodeUtf8(JSON.stringify(failed.response)),
+          http: jsonHttpResponse(failed.response, back.http, {
+            extraHeaders: REASONING_INCLUDED_HEADERS,
             startedAt,
-          },
+          }),
         };
       }
     }
 
-    const debug = toInternalDebugError(err.kind === 'transport' ? new Error(err.message, { cause: err.cause }) : err.cause);
+    const cause = err.kind === 'transport' ? new Error(err.message, { cause: err.cause }) : err.cause;
     return {
       ...rest,
-      http: {
-        status: 502,
-        headers: [['content-type', 'application/json']],
-        body: encodeUtf8(JSON.stringify(openaiInternalErrorPayload(debug))),
+      http: badGatewayHttpResponse(cause, null, 'openai', {
+        signal: scope.signal,
+        ...(scope.services.dump !== undefined ? { dump: scope.services.dump } : {}),
         startedAt,
-      },
+      }),
     };
   },
 });

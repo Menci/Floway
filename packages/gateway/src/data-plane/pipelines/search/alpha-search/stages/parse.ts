@@ -1,13 +1,13 @@
 import { gatewayOperationFacts } from '../../../common/facts.ts';
 import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { invalidRequestResponse } from '../../../common/lib/errors.ts';
+import { invalidRequestResponse } from '../../../common/lib/error-envelope.ts';
 import { alphaSearchRequestSchema } from '../lib/request-schema.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { JsonObject } from '@floway-dev/protocols/common';
 
 export const alphaSearchParseStage = gatewayOperationFacts<'alphaSearch'>().defineStage({
-  name: 'alpha-search:parse',
+  name: 'parse:alpha-search',
   through: {
     request: {
       needs: {
@@ -20,6 +20,11 @@ export const alphaSearchParseStage = gatewayOperationFacts<'alphaSearch'>().defi
         payload: required<JsonObject>(),
       },
       consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
+    },
+    response: {
+      needs: {
+        http: required<HttpResponseFact | null>(),
+      },
     },
   },
   return: {

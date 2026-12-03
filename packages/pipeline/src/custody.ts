@@ -1,15 +1,8 @@
-import type { HandlePathSpec } from './facts.ts';
+import { isObject, ownDataProperty } from './facts.ts';
+import type { HandleTree, HandleTreeNode } from './facts.ts';
 import type { Facts, Handle } from './values.ts';
 
 const resources = new WeakMap<object, Resource>();
-
-const isObjectValue = (value: unknown): value is object =>
-  (typeof value === 'object' && value !== null) || typeof value === 'function';
-
-const ownDataProperty = (target: object, key: string): unknown => {
-  const descriptor = Object.getOwnPropertyDescriptor(target, key);
-  return descriptor && 'value' in descriptor ? descriptor.value : undefined;
-};
 
 export abstract class Resource<H extends Handle = Handle> {
   readonly handle = Object.freeze({}) as H;
@@ -72,32 +65,31 @@ export const requireResource = (handle: Handle): Resource => {
   return resource;
 };
 
-export const resourcesIn = (facts: Facts, handlePaths: HandlePathSpec): Set<Resource> => {
+const collectTreeResources = (value: unknown, node: HandleTreeNode, found: Set<Resource>): void => {
+  if (!isObject(value)) return;
+  if (node === true) {
+    const nested = resourceOf(value);
+    if (nested) found.add(nested);
+    return;
+  }
+  for (const [segment, child] of node) {
+    const next = ownDataProperty(value, segment);
+    if (next !== undefined) collectTreeResources(next, child, found);
+  }
+};
+
+export const resourcesIn = (facts: Facts, handles: HandleTree): Set<Resource> => {
   const found = new Set<Resource>();
   for (const key of Object.getOwnPropertyNames(facts)) {
     const value = ownDataProperty(facts, key);
-    if (!isObjectValue(value)) continue;
+    if (!isObject(value)) continue;
     const direct = resourceOf(value);
     if (direct) {
       found.add(direct);
       continue;
     }
-    const paths = handlePaths.paths.get(key);
-    if (!paths) continue;
-    for (const segments of paths) {
-      let current: unknown = value;
-      for (const segment of segments) {
-        if (!isObjectValue(current)) {
-          current = undefined;
-          break;
-        }
-        current = ownDataProperty(current, segment);
-      }
-      if (isObjectValue(current)) {
-        const nested = resourceOf(current);
-        if (nested) found.add(nested);
-      }
-    }
+    const node = handles.get(key);
+    if (node !== undefined) collectTreeResources(value, node, found);
   }
   return found;
 };
@@ -130,7 +122,14 @@ export class Custody {
   }
 
   discard(resource: Resource, waitUntil: (work: Promise<unknown>) => void): void {
-    waitUntil(resource.discard(this));
+    const work = resource.discard(this);
+    try {
+      waitUntil(work);
+    } catch (error) {
+      // Suppress unhandledRejection if waitUntil throws before attaching a rejection handler.
+      void work.catch(() => undefined);
+      throw error;
+    }
   }
 
   drainAutoDrainable(
@@ -149,7 +148,19 @@ export class Custody {
     }
   }
 
-  discardHeld(waitUntil: (work: Promise<unknown>) => void): void {
-    for (const resource of [...this.#held]) this.discard(resource, waitUntil);
+  discardHeld(waitUntil: (work: Promise<unknown>) => void, suppressErrors = false): void {
+    let firstError: unknown = undefined;
+    let hasError = false;
+    for (const resource of [...this.#held]) {
+      try {
+        this.discard(resource, waitUntil);
+      } catch (error) {
+        if (!hasError) {
+          hasError = true;
+          firstError = error;
+        }
+      }
+    }
+    if (hasError && !suppressErrors) throw firstError;
   }
 }

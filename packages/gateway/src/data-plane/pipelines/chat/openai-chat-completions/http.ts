@@ -1,34 +1,32 @@
+import { analyzeOpenAIChatCompletionsAffinity } from './lib/affinity.ts';
+import { openaiChatCompletionsTargetPicker } from './lib/shaping.ts';
 import { openaiChatCompletionsAffinityEgressStage } from './stages/affinity-egress.ts';
-import { openaiChatCompletionsAffinityIngressStage } from './stages/affinity-ingress.ts';
 import {
   createOpenAIChatCompletionsEncodeStage,
   type OpenAIChatCompletionsEncodeStageOptions,
 } from './stages/encode.ts';
-import { enterOpenAIChatCompletionsBodyStage } from './stages/enter-body.ts';
 import { parseOpenAIChatCompletionsStage } from './stages/parse.ts';
 import type {
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-} from '../../../http/serve-pipeline-http.ts';
-import type {
-  GatewayAuth,
   SelectedCandidate,
   UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
+import { createResolveAffinityStage } from '../../common/stages/resolve-affinity.ts';
 import {
-  chatOperationFacts,
+  openaiChatCompletionsHttpFacts,
   type ChatBodyPipeline,
-  type OpenAIChatCompletionsDelivery,
 } from '../common/facts.ts';
 import {
   noViableCandidateFailure,
   openaiChatCompletionsServeFailureError,
 } from '../common/lib/protocol-errors.ts';
+import { createEnterBodyStage } from '../common/stages/enter-body.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { optional, required, type ComposedPipeline, type Deferred } from '@floway-dev/pipeline';
 
 export interface CreateOpenAIChatCompletionsHttpPipelineOptions {
   readonly body: ChatBodyPipeline<'openaiChatCompletions'> | (() => ChatBodyPipeline<'openaiChatCompletions'>);
@@ -37,14 +35,12 @@ export interface CreateOpenAIChatCompletionsHttpPipelineOptions {
 
 export const createOpenAIChatCompletionsHttpPipeline = (
   options: CreateOpenAIChatCompletionsHttpPipelineOptions,
-): Pipeline<
+): ComposedPipeline<
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-  GatewayServices,
-  keyof HttpPipelineEntryInput,
-  keyof HttpPipelineEntryOutput
+  GatewayServices
 > =>
-  chatOperationFacts<'openaiChatCompletions', OpenAIChatCompletionsDelivery>().compose(
+  openaiChatCompletionsHttpFacts.compose(
     'chat:openai-chat-completions:http',
     {
       entry: {
@@ -53,7 +49,6 @@ export const createOpenAIChatCompletionsHttpPipeline = (
         'http.headers': required<HttpHeaders>(),
         'http.body': required<Uint8Array | null>(),
         'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
       },
       exit: {
         http: required<HttpResponseFact | null>(),
@@ -63,8 +58,13 @@ export const createOpenAIChatCompletionsHttpPipeline = (
       stages: [
         parseOpenAIChatCompletionsStage,
         createOpenAIChatCompletionsEncodeStage(options.encode),
-        createResolveCandidatesStage({ kind: 'chat' }),
-        openaiChatCompletionsAffinityIngressStage,
+        createDiscoverCandidatesStage({ kind: 'chat' }),
+        createResolveAffinityStage<'openaiChatCompletions'>({
+          name: 'resolve-affinity:openai-chat-completions',
+          filterCandidate: candidate => openaiChatCompletionsTargetPicker.canServe(candidate.model.endpoints),
+          analyze: analyzeOpenAIChatCompletionsAffinity,
+          onFailure: openaiChatCompletionsServeFailureError,
+        }),
         openaiChatCompletionsAffinityEgressStage,
         createFailoverStage<'openaiChatCompletions'>({
           name: 'failover:openai-chat-completions',
@@ -72,7 +72,15 @@ export const createOpenAIChatCompletionsHttpPipeline = (
             openaiChatCompletionsServeFailureError(noViableCandidateFailure(sawModel, requestedModel)),
         }),
       ],
-      ending: enterOpenAIChatCompletionsBodyStage,
+      ending: createEnterBodyStage({
+        name: 'enter-body:openai-chat-completions',
+        op: 'openaiChatCompletions',
+        preparePayload: async (payload, candidate, scope) => {
+          const analysis = await analyzeOpenAIChatCompletionsAffinity(payload, scope.services.affinityCodec);
+          const evaluation = analysis.evaluateCandidate(candidate);
+          return evaluation.kind === 'accepted' ? evaluation.materialize() : payload;
+        },
+      }),
       targets: {
         body: options.body,
       },

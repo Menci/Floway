@@ -118,3 +118,135 @@ test('turns buffered output overflow into an ordinary protocol Err frame instead
   const overflow = restorer.push({ type: 'response.output_item.done', output_index: 0, item: oversized });
   expect(overflow).toMatchObject({ ok: false, error: { kind: 'protocol' } });
 });
+
+test('malformed non-string item.id never poisons byte accounting with NaN and still enforces maxBytes', () => {
+  const malformedNumericIdItem = {
+    type: 'reasoning',
+    id: 12345,
+    summary: [],
+  } as unknown as OpenAIResponsesOutputItemEx;
+  const oversized: OpenAIResponsesOutputItemEx = {
+    type: 'message',
+    id: 'msg_big',
+    role: 'assistant',
+    status: 'completed',
+    content: [{ type: 'output_text', text: 'y'.repeat(512), annotations: [] }],
+  };
+  const frames = restore([
+    { type: 'response.output_item.added', output_index: 0, item: malformedNumericIdItem },
+    { type: 'response.output_item.done', output_index: 1, item: oversized },
+    { type: 'response.completed', response: response([]) },
+  ], { maxBytes: 256 });
+
+  expect(frames).toHaveLength(2);
+  expect(frames[0]?.ok).toBe(true);
+  expect(frames[1]).toMatchObject({ ok: false, error: { kind: 'protocol' } });
+  if (frames[1] && !frames[1].ok && frames[1].error.kind === 'protocol') {
+    expect((frames[1].error.cause as Error).message).toContain('256 bytes');
+  }
+
+  const oversizedObjectIdItem = {
+    type: 'reasoning',
+    id: { huge: 'z'.repeat(512) },
+    summary: [],
+  } as unknown as OpenAIResponsesOutputItemEx;
+  const restorer = createChatGPTResponsesOutputRestorer({ maxBytes: 256 });
+  const objectIdOverflow = restorer.push({
+    type: 'response.output_item.added',
+    output_index: 0,
+    item: oversizedObjectIdItem,
+  });
+  expect(objectIdOverflow).toMatchObject({ ok: false, error: { kind: 'protocol' } });
+});
+
+test('handles 3500-level deeply nested JSON iteratively without RangeError stack overflow', () => {
+  let nestedArray: unknown = 'leaf';
+  let nestedObject: unknown = 'leaf';
+  for (let depth = 0; depth < 3_500; depth += 1) {
+    nestedArray = [nestedArray];
+    nestedObject = { child: nestedObject };
+  }
+
+  const deepItem = {
+    type: 'reasoning',
+    id: 'rs_deep',
+    summary: [],
+    nestedArray,
+    nestedObject,
+  } as unknown as OpenAIResponsesOutputItemEx;
+
+  // Fits within generous budget without blowing the JS call stack.
+  const okRestorer = createChatGPTResponsesOutputRestorer({ maxBytes: 10_000_000 });
+  const okResult = okRestorer.push({ type: 'response.output_item.done', output_index: 0, item: deepItem });
+  expect(okResult.ok).toBe(true);
+
+  // Exceeds tight budget cleanly as a protocol Err frame rather than RangeError.
+  const boundedRestorer = createChatGPTResponsesOutputRestorer({ maxBytes: 1_024 });
+  const boundedResult = boundedRestorer.push({ type: 'response.output_item.done', output_index: 0, item: deepItem });
+  expect(boundedResult).toMatchObject({ ok: false, error: { kind: 'protocol' } });
+  if (!boundedResult.ok) {
+    expect(boundedResult.error.cause).not.toBeInstanceOf(RangeError);
+    expect((boundedResult.error.cause as Error).message).toContain('1024 bytes');
+  }
+});
+
+test('formats non-coercible object and JSON.rawJSON item IDs in conflict and omission-repair errors without throwing TypeError', () => {
+  const nonCoercibleId = { toString: null, valueOf: null };
+  const secondNonCoercibleId = Object.assign(Object.create(null) as Record<string, unknown>, { k: 1 });
+  const rawJsonId = (JSON as typeof JSON & { rawJSON: (text: string) => unknown }).rawJSON('9007199254740993');
+
+  const itemWithNonCoercible = {
+    type: 'reasoning',
+    id: nonCoercibleId,
+    summary: [],
+  } as unknown as OpenAIResponsesOutputItemEx;
+
+  // 1. Conflicting output_index for same non-coercible object id
+  const indexConflict = restore([
+    { type: 'response.output_item.added', output_index: 0, item: itemWithNonCoercible },
+    { type: 'response.output_item.done', output_index: 1, item: itemWithNonCoercible },
+  ]);
+  expect(indexConflict[1]).toMatchObject({ ok: false, error: { kind: 'protocol' } });
+  if (indexConflict[1] && !indexConflict[1].ok) {
+    expect((indexConflict[1].error.cause as Error).message).toContain('conflicting output_index');
+  }
+
+  // 2. Conflicting item IDs at the same output_index (non-coercible + null-proto)
+  const idConflict = restore([
+    { type: 'response.output_item.added', output_index: 0, item: itemWithNonCoercible },
+    {
+      type: 'response.output_item.done',
+      output_index: 0,
+      item: { type: 'reasoning', id: secondNonCoercibleId, summary: [] } as unknown as OpenAIResponsesOutputItemEx,
+    },
+  ]);
+  expect(idConflict[1]).toMatchObject({ ok: false, error: { kind: 'protocol' } });
+  if (idConflict[1] && !idConflict[1].ok) {
+    expect((idConflict[1].error.cause as Error).message).toContain('conflicting item IDs');
+  }
+
+  // 3. Omission repair encounters terminal-only non-coercible item.id
+  const terminalMissingIndex = restore([
+    { type: 'response.output_item.done', output_index: 0, item: reasoning },
+    { type: 'response.completed', response: response([itemWithNonCoercible]) },
+  ]);
+  expect(terminalMissingIndex[1]).toMatchObject({ ok: false, error: { kind: 'protocol' } });
+  if (terminalMissingIndex[1] && !terminalMissingIndex[1].ok) {
+    expect((terminalMissingIndex[1].error.cause as Error).message).toContain('no observed output_index');
+  }
+
+  // 4. JSON.rawJSON item.id formats its raw numeric source verbatim on conflict
+  const rawJsonItem = {
+    type: 'reasoning',
+    id: rawJsonId,
+    summary: [],
+  } as unknown as OpenAIResponsesOutputItemEx;
+  const rawJsonConflict = restore([
+    { type: 'response.output_item.added', output_index: 0, item: rawJsonItem },
+    { type: 'response.output_item.done', output_index: 1, item: rawJsonItem },
+  ]);
+  expect(rawJsonConflict[1]).toMatchObject({ ok: false, error: { kind: 'protocol' } });
+  if (rawJsonConflict[1] && !rawJsonConflict[1].ok) {
+    expect((rawJsonConflict[1].error.cause as Error).message).toContain('9007199254740993');
+  }
+});

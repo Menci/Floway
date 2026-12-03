@@ -1,13 +1,13 @@
 import { gatewayOperationFacts } from '../../../common/facts.ts';
 import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { invalidRequestResponse } from '../../../common/lib/errors.ts';
+import { invalidRequestResponse } from '../../../common/lib/error-envelope.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
 
 export const openaiEmbeddingsParseStage = gatewayOperationFacts<'openaiEmbeddings'>().defineStage({
-  name: 'openai-embeddings:parse',
+  name: 'parse:openai-embeddings',
   through: {
     request: {
       needs: {
@@ -21,6 +21,11 @@ export const openaiEmbeddingsParseStage = gatewayOperationFacts<'openaiEmbedding
         payload: required<OpenAIEmbeddingsPayload>(),
       },
       consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
+    },
+    response: {
+      needs: {
+        http: required<HttpResponseFact | null>(),
+      },
     },
   },
   return: {

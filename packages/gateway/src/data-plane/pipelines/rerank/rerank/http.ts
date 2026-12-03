@@ -1,40 +1,37 @@
 import { createRerankEgressPipeline } from './egress.ts';
+import { rerankFacts } from './lib/facts.ts';
 import { createRerankEncodeStage } from './stages/encode.ts';
+import { rerankEnterEgressStage } from './stages/enter-egress.ts';
 import { rerankFilterCandidatesStage } from './stages/filter-candidates.ts';
 import { createRerankParseStage } from './stages/parse.ts';
-import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
-import {
-  gatewayOperationFacts,
-  type GatewayAuth,
-  type SelectedCandidate,
-  type UsageEntry,
+import type {
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  SelectedCandidate,
+  UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { optional, required, type ComposedPipeline, type Deferred } from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
 import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createRerankHttpPipeline = (
   dialect: RerankSourceProtocol,
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
-): Pipeline<
+  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
+): ComposedPipeline<
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-  GatewayServices,
-  keyof HttpPipelineEntryInput,
-  keyof HttpPipelineEntryOutput
-> => gatewayOperationFacts<'rerank'>().compose(`rerank:${dialect}:http`, {
+  GatewayServices
+> => rerankFacts.compose(`rerank:${dialect}:http`, {
   entry: {
     'http.url': required<string>(),
     'http.method': required<string>(),
     'http.headers': required<HttpHeaders>(),
     'http.body': required<Uint8Array | null>(),
     'serve.startedAt': required<number>(),
-    auth: required<GatewayAuth>(),
   },
   exit: {
     http: required<HttpResponseFact | null>(),
@@ -44,10 +41,10 @@ export const createRerankHttpPipeline = (
   stages: [
     createRerankParseStage(dialect),
     createRerankEncodeStage(dialect),
-    createResolveCandidatesStage({ kind: 'rerank', name: `rerank:${dialect}:resolve-candidates` }),
+    createDiscoverCandidatesStage({ kind: 'rerank', name: `discover-candidates:rerank:${dialect}` }),
     rerankFilterCandidatesStage,
     createFailoverStage<'rerank'>({
-      name: `rerank:${dialect}:failover`,
+      name: `failover:rerank:${dialect}`,
       onEmptyCandidates: ({ requestedModel, sawModel }) => ({
         source: 'local',
         status: sawModel ? 400 : 404,
@@ -62,7 +59,7 @@ export const createRerankHttpPipeline = (
       }),
     }),
   ],
-  ending: createEnterEgressStage<'rerank'>('rerank:enter-egress'),
+  ending: rerankEnterEgressStage,
   targets: {
     egress: createRerankEgressPipeline(plugins),
   },

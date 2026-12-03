@@ -38,7 +38,6 @@ export const billableUsageFromGeminiEventSafe = (
     input = totalInput;
     effectiveCacheRead = 0;
   } else if (cacheRead > totalInput) {
-    // Degrade safely without throwing RangeError on third-party usage anomalies.
     warn(`Gemini cachedContentTokenCount (${cacheRead}) exceeds total input tokens (${totalInput}); clamping non-cached input to 0`);
     input = 0;
     effectiveCacheRead = cacheRead;

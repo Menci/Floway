@@ -21,6 +21,8 @@ test.each([
   ['2048.0', 'low'],
   ['8192.0', 'medium'],
   ['16384.0', 'high'],
+  ['-1e400', 'none'],
+  ['1e400', 'high'],
 ] as const)('rawJSON budget %s approximates effort %s without primitive coercion errors', (raw, effort) => {
   const budget = parseJSONWithRawNumbers(raw) as JsonNumber;
   assertEquals(reasoningEffortForBudget(budget), effort);

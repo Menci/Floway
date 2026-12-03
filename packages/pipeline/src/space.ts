@@ -10,11 +10,33 @@ export interface FactSpaceRef<Rq, Rs, S = object> {
   };
 }
 
-const spaces = new WeakSet<object>();
+export interface SpaceLineage {
+  readonly parent: SpaceLineage | undefined;
+}
 
-export const registerFactSpace = (space: object): void => {
-  spaces.add(space);
+const lineages = new WeakMap<object, SpaceLineage>();
+
+export const createSpaceLineage = (parent?: SpaceLineage): SpaceLineage =>
+  Object.freeze({ parent });
+
+export const registerFactSpace = (space: object, lineage: SpaceLineage): void => {
+  lineages.set(space, lineage);
 };
 
+export const spaceLineageOf = (value: unknown): SpaceLineage | undefined =>
+  isObject(value) ? lineages.get(value) : undefined;
+
 export const isFactSpace = (value: unknown): value is FactSpaceRef<unknown, unknown, unknown> =>
-  isObject(value) && spaces.has(value);
+  spaceLineageOf(value) !== undefined;
+
+const isAncestorOrSame = (ancestor: SpaceLineage, descendant: SpaceLineage): boolean => {
+  let current: SpaceLineage | undefined = descendant;
+  while (current !== undefined) {
+    if (current === ancestor) return true;
+    current = current.parent;
+  }
+  return false;
+};
+
+export const sharesLineage = (left: SpaceLineage, right: SpaceLineage): boolean =>
+  isAncestorOrSame(left, right) || isAncestorOrSame(right, left);

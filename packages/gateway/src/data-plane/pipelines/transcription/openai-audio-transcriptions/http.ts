@@ -1,37 +1,34 @@
 import { createOpenAIAudioTranscriptionsEgressPipeline } from './egress.ts';
 import { openaiAudioTranscriptionsEncodeStage } from './stages/encode.ts';
 import { openaiAudioTranscriptionsParseStage } from './stages/parse.ts';
-import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
 import {
   gatewayOperationFacts,
-  type GatewayAuth,
+  type HttpPipelineEntryInput,
+  type HttpPipelineEntryOutput,
   type SelectedCandidate,
   type UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { optional, required, type ComposedPipeline, type Deferred } from '@floway-dev/pipeline';
 import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createOpenAIAudioTranscriptionsHttpPipeline = (
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
-): Pipeline<
+  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
+): ComposedPipeline<
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-  GatewayServices,
-  keyof HttpPipelineEntryInput,
-  keyof HttpPipelineEntryOutput
-> => gatewayOperationFacts<'openaiAudioTranscriptions'>().compose('openai-audio-transcriptions:http', {
+  GatewayServices
+> => gatewayOperationFacts<'openaiAudioTranscriptions'>().compose('transcription:openai-audio-transcriptions:http', {
   entry: {
     'http.url': required<string>(),
     'http.method': required<string>(),
     'http.headers': required<HttpHeaders>(),
     'http.body': required<Uint8Array | null>(),
     'serve.startedAt': required<number>(),
-    auth: required<GatewayAuth>(),
   },
   exit: {
     http: required<HttpResponseFact | null>(),
@@ -41,13 +38,13 @@ export const createOpenAIAudioTranscriptionsHttpPipeline = (
   stages: [
     openaiAudioTranscriptionsParseStage,
     openaiAudioTranscriptionsEncodeStage,
-    createResolveCandidatesStage({
+    createDiscoverCandidatesStage({
       kind: 'transcription',
-      name: 'openai-audio-transcriptions:resolve-candidates',
+      name: 'discover-candidates:openai-audio-transcriptions',
       filter: candidate => candidate.model.endpoints.openaiAudioTranscriptions !== undefined,
     }),
     createFailoverStage<'openaiAudioTranscriptions'>({
-      name: 'openai-audio-transcriptions:failover',
+      name: 'failover:openai-audio-transcriptions',
       onEmptyCandidates: ({ requestedModel, sawModel }) => ({
         source: 'local',
         status: sawModel ? 400 : 404,
@@ -62,7 +59,7 @@ export const createOpenAIAudioTranscriptionsHttpPipeline = (
       }),
     }),
   ],
-  ending: createEnterEgressStage<'openaiAudioTranscriptions'>('openai-audio-transcriptions:enter-egress'),
+  ending: createEnterEgressStage<'openaiAudioTranscriptions'>('enter-egress:openai-audio-transcriptions'),
   targets: {
     egress: createOpenAIAudioTranscriptionsEgressPipeline(plugins),
   },

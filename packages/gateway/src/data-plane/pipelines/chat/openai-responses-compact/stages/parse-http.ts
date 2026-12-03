@@ -1,7 +1,7 @@
 import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { badRequestResponse } from '../../../common/lib/errors.ts';
+import { badRequestResponse } from '../../../common/lib/error-envelope.ts';
 import {
-  chatOperationFacts,
+  openaiResponsesCompactHttpFacts,
   type OpenAIResponsesCompactDelivery,
 } from '../../common/facts.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
@@ -11,10 +11,7 @@ import {
   type CanonicalOpenAIResponsesCompactPayload,
 } from '@floway-dev/protocols/openai-responses';
 
-export const parseOpenAIResponsesCompactHttpStage = chatOperationFacts<
-  'openaiResponsesCompact',
-  OpenAIResponsesCompactDelivery
->().defineStage({
+export const parseOpenAIResponsesCompactHttpStage = openaiResponsesCompactHttpFacts.defineStage({
   name: 'openai-responses-compact:parse-http',
   through: {
     request: {

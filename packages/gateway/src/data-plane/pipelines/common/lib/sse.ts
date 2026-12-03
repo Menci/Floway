@@ -45,7 +45,10 @@ const normalizeStep = (
 ): { readonly frames: readonly string[]; readonly done: boolean } =>
   Array.isArray(step)
     ? { frames: step as readonly string[], done: false }
-    : { frames: (step as { readonly frames: readonly string[]; readonly done?: boolean }).frames, done: Boolean((step as { readonly done?: boolean }).done) };
+    : {
+        frames: (step as { readonly frames: readonly string[]; readonly done?: boolean }).frames,
+        done: Boolean((step as { readonly done?: boolean }).done),
+      };
 
 export const encodeSseByteStream = async function* <
   T,

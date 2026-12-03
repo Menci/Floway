@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { exportData, importData } from '../../../src/control-plane/data-transfer/routes.ts';
 import { exportQuery, importBody } from '../../../src/control-plane/schemas.ts';
 import { upstreamRecordToFullJson } from '../../../src/control-plane/upstreams/serialize.ts';
-import { DEFAULT_WEB_SEARCH_CONFIG } from '../../../src/data-plane/pipelines/search/local-web-search/lib/config.ts';
+import { DEFAULT_WEB_SEARCH_CONFIG } from '../../../src/data-plane/pipelines/search/common/lib/config.ts';
 import { initDumpBroker, initDumpStore } from '../../../src/dump/registry.ts';
 import { zValidator } from '../../../src/middleware/zod-validator.ts';
 import { initRepo } from '../../../src/repo/index.ts';

@@ -1,25 +1,23 @@
 import { createOpenAIImagesEditsEgressPipeline } from './egress.ts';
+import { openaiImagesEditsFinalizeOperationStage } from './stages/finalize-operation.ts';
 import {
   gatewayOperationFacts,
-  type GatewayAuth,
   type OpenAIImagesEditsOperationEntry,
 } from '../../common/facts.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
-import { createOpenAIImagesFinalizeOperationStage } from '../common/stages/finalize-operation.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { asEntry, required } from '@floway-dev/pipeline';
 import type { OpenAIImagesEditsPayload } from '@floway-dev/protocols/openai-images';
 import type { UpstreamKind, UpstreamOutcome, UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createOpenAIImagesEditsOperationEntry = (
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
 ): OpenAIImagesEditsOperationEntry => asEntry(
-  gatewayOperationFacts<'openaiImagesEdits'>().compose('openai-images-edits:operation', {
+  gatewayOperationFacts<'openaiImagesEdits'>().compose('image:openai-images-edits:operation', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       payload: required<OpenAIImagesEditsPayload>(),
     },
@@ -28,14 +26,14 @@ export const createOpenAIImagesEditsOperationEntry = (
       outcome: required<UpstreamOutcome<'openaiImagesEdits'>>(),
     },
     stages: [
-      createOpenAIImagesFinalizeOperationStage<'openaiImagesEdits'>('openai-images-edits:finalize-operation'),
-      createResolveCandidatesStage({
+      openaiImagesEditsFinalizeOperationStage,
+      createDiscoverCandidatesStage({
         kind: 'image',
-        name: 'openai-images-edits:resolve-candidates',
+        name: 'discover-candidates:openai-images-edits',
         filter: candidate => candidate.model.endpoints.openaiImagesEdits !== undefined,
       }),
       createFailoverStage<'openaiImagesEdits'>({
-        name: 'openai-images-edits:failover',
+        name: 'failover:openai-images-edits',
         onEmptyCandidates: ({ requestedModel, sawModel }) => ({
           source: 'local',
           status: sawModel ? 400 : 404,
@@ -50,7 +48,7 @@ export const createOpenAIImagesEditsOperationEntry = (
         }),
       }),
     ],
-    ending: createEnterEgressStage<'openaiImagesEdits'>('openai-images-edits:enter-egress'),
+    ending: createEnterEgressStage<'openaiImagesEdits'>('enter-egress:openai-images-edits'),
     targets: {
       egress: createOpenAIImagesEditsEgressPipeline(plugins),
     },

@@ -1,6 +1,19 @@
+import { AZURE_DEFAULT_FLAGS } from './defaults.ts';
+import { getAzureModels } from './models.ts';
+import { azurePipelines } from './pipelines/index.ts';
+import type { UpstreamPlugin } from '@floway-dev/upstream';
+
+export const azureUpstreamPlugin: UpstreamPlugin = {
+  kind: 'azure',
+  defaultFlags: AZURE_DEFAULT_FLAGS,
+  pipelines: azurePipelines,
+  getModels: getAzureModels,
+};
+
 export {
   assertAzureUpstreamRecord,
   validateAzureManualModels,
   type AzureUpstreamConfig,
+  type AzureUpstreamRecord,
 } from './config.ts';
-export { azureUpstreamPlugin, projectAzureModels } from './upstream.ts';
+export { projectAzureModels } from './models.ts';

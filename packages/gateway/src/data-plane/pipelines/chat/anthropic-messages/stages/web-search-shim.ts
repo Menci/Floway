@@ -1,17 +1,10 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   GatewaySubRequestEntries,
 } from '../../../common/facts.ts';
-import { anthropicInternalErrorPayload } from '../../../common/lib/errors.ts';
-import type {
-  WebSearchBackend,
-  WebSearchBackendName,
-} from '../../../common/lib/web-search-types.ts';
+import { anthropicInternalErrorPayload } from '../../../common/lib/error-envelope.ts';
 import { createSubRequestServices, type GatewayServices } from '../../../common/services.ts';
-import { resolveConfiguredWebSearchBackend } from '../../../search/local-web-search/lib/backend.ts';
-import { loadWebSearchConfig } from '../../../search/local-web-search/lib/config.ts';
 import { chatOperationFacts } from '../../common/facts.ts';
 import { estimateJsonValueBytes } from '../../common/lib/json-bytes.ts';
 import { anthropicLocalProtocolError } from '../../common/lib/protocol-errors.ts';
@@ -57,11 +50,6 @@ interface ShimStreamingState {
   hasRemainingClientToolUse: boolean;
 }
 
-interface ActiveBackend {
-  readonly backendName: WebSearchBackendName;
-  readonly impl: WebSearchBackend;
-}
-
 const rewriteContentBlockStartCitations = (
   event: Extract<AnthropicMessagesStreamEventEx, { type: 'content_block_start' }>,
   state: AnthropicMessagesWebSearchShimState,
@@ -100,12 +88,11 @@ export const createAnthropicMessagesWebSearchShimStage = (
 ) => {
   const maxBufferBytes = DEFAULT_MAX_WEB_SEARCH_BUFFER_BYTES;
 
-  return chatOperationFacts<'anthropicMessages'>().defineStage({
+  return chatOperationFacts('anthropicMessages').defineStage({
     name: 'anthropic-messages:web-search-shim',
     through: {
       request: {
         needs: {
-          auth: required<GatewayAuth>(),
           candidate: required<ModelCandidate>(),
           payload: required<AnthropicMessagesRequestPayload>(),
           targetApi: required<ChatTargetApi>(),
@@ -151,10 +138,8 @@ export const createAnthropicMessagesWebSearchShimStage = (
         return await scope.next(facts);
       }
 
-      let activeBackend: ActiveBackend | undefined;
       if (prepared.state.mode === 'active') {
-        const config = await loadWebSearchConfig(scope.services.gatewayRepo);
-        const configured = resolveConfiguredWebSearchBackend(config);
+        const configured = await scope.services.localWebSearch.resolveBackend(scope.services.gatewayRepo);
         if (configured.type !== 'enabled') {
           const message = configured.type === 'disabled'
             ? 'Native Anthropic Messages web search requires an enabled search backend.'
@@ -171,7 +156,6 @@ export const createAnthropicMessagesWebSearchShimStage = (
             },
           };
         }
-        activeBackend = { backendName: configured.backend, impl: configured.impl };
       }
 
       const back = await scope.next({
@@ -184,7 +168,6 @@ export const createAnthropicMessagesWebSearchShimStage = (
       if (back.outcome.kind !== 'stream') return back;
 
       const state = prepared.state;
-      const auth = facts.auth;
 
       const stream = scope.wrapStream<
         AnthropicMessagesStreamEventEx,
@@ -208,7 +191,6 @@ export const createAnthropicMessagesWebSearchShimStage = (
         const runWebSearchStop = async function* (
           block: Extract<ActiveBlock, { kind: 'web-search-tool-use' }>,
           activeState: Extract<AnthropicMessagesWebSearchShimState, { mode: 'active' }>,
-          backend: ActiveBackend,
           runScope: ProducerScope<GatewayServices>,
         ): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, ProtocolStreamError<HttpStreamError>>, boolean> {
           const parsedInput = (() => {
@@ -256,9 +238,6 @@ export const createAnthropicMessagesWebSearchShimStage = (
             const call = runScope.run(
               options.subRequests.localWebSearchQuery,
               {
-                auth,
-                backend: backend.impl,
-                backendName: backend.backendName,
                 request: {
                   query,
                   ...(activeState.allowedDomains !== undefined ? { allowedDomains: activeState.allowedDomains } : {}),
@@ -268,19 +247,12 @@ export const createAnthropicMessagesWebSearchShimStage = (
               },
               { services: createSubRequestServices(runScope.services) },
             );
-            let disposed = false;
             try {
               const answer = await call;
-              disposed = true;
-              runScope.discard(call);
               if (answer.result.type === 'error' && runScope.signal.aborted) return null;
               return buildNativeWebSearchResultBlockFromBackendResult(answer.result, block.upstreamToolUseId);
-            } catch (error) {
-              if (!disposed) {
-                disposed = true;
-                runScope.abort(call, error).discard();
-              }
-              throw error;
+            } finally {
+              runScope.abort(call).discard();
             }
           })();
 
@@ -429,10 +401,10 @@ export const createAnthropicMessagesWebSearchShimStage = (
             }
 
             if (activeBlock.kind === 'web-search-tool-use') {
-              if (state.mode !== 'active' || activeBackend === undefined) {
+              if (state.mode !== 'active') {
                 throw new Error('web-search shim entered intercept path without active state.');
               }
-              const ok = yield* runWebSearchStop(activeBlock, state, activeBackend, producer);
+              const ok = yield* runWebSearchStop(activeBlock, state, producer);
               activeBlocks.delete(event.index);
               activeWebSearchIndex = undefined;
               if (!ok) return false;

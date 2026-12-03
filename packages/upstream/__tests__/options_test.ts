@@ -1,29 +1,30 @@
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { directFetcher } from '../src/options.ts';
+import { withMockedFetch } from '@floway-dev/test-utils';
 
-test('directFetcher forwards normalized RequestInit to global fetch', async () => {
-  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('ok'));
-  try {
-    const controller = new AbortController();
+test('directFetcher forwards method, headers, body, and signal through global fetch', async () => {
+  let seenMethod: string | undefined;
+  let seenBody: string | undefined;
+  let seenHeader: string | null = null;
+
+  await withMockedFetch(async request => {
+    seenMethod = request.method;
+    seenHeader = request.headers.get('x-test');
+    seenBody = await request.text();
+    return new Response('ok', { status: 200 });
+  }, async () => {
     const response = await directFetcher('https://example.com/v1/test', {
       method: 'POST',
-      headers: [['x-test', '1']],
-      body: undefined,
-      signal: controller.signal,
+      headers: [['x-test', 'yes']],
+      body: new TextEncoder().encode('payload'),
+      signal: undefined,
     });
-
+    expect(response.status).toBe(200);
     expect(await response.text()).toBe('ok');
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchSpy.mock.calls[0]!;
-    expect(url).toBe('https://example.com/v1/test');
-    expect(init).toEqual({
-      method: 'POST',
-      headers: [['x-test', '1']],
-      signal: controller.signal,
-    });
-    expect(Object.hasOwn(init!, 'body')).toBe(false);
-  } finally {
-    fetchSpy.mockRestore();
-  }
+  });
+
+  expect(seenMethod).toBe('POST');
+  expect(seenHeader).toBe('yes');
+  expect(seenBody).toBe('payload');
 });

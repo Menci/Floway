@@ -12,7 +12,7 @@ export interface OpenAIAudioTranscriptionsPayload {
 // https://github.com/openai/openai-openapi/blob/db3e53198a66732cfe161339ea63bf36fc0137ad/openapi.yaml#L61780-L61924
 
 export interface OpenAIAudioTranscriptionStreamEvent {
-  type: string;
+  type?: string;
   [key: string]: unknown;
 }
 

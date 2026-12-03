@@ -6,7 +6,7 @@ import {
 } from '../../src/repo/upstream-codecs.ts';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
-test('stored model codec round-trips a decision target and enabledFlags', () => {
+test('stored model codec round-trips a decision target and enabledFlags array', () => {
   const model: UpstreamModel = {
     id: 'decision-1',
     upstreamModelId: 'decision-1',

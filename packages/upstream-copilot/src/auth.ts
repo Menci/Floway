@@ -3,7 +3,12 @@ import { readCopilotUpstreamState, type CopilotTokenEntry, type CopilotUpstreamS
 import { headersFromWeb, setHeader, type HttpHeaders } from '@floway-dev/http';
 import { secret, type Result } from '@floway-dev/pipeline';
 import { isJsonObject, type JsonObject } from '@floway-dev/protocols/common';
-import { abortReasonMessage, type Fetcher, type ProtocolError, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import {
+  abortReasonMessage,
+  type Fetcher,
+  type ProtocolError,
+  type UpstreamRuntimeRepo,
+} from '@floway-dev/upstream';
 
 // Version constants pinned to a known-good fingerprint that mirrors what a
 // current VSCode Copilot Chat install sends. The Copilot Chat plugin version,

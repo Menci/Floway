@@ -1,4 +1,5 @@
 import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import { safeErrorMessage } from '@floway-dev/upstream';
 
 const utf8Decoder = new TextDecoder();
 const utf8Encoder = new TextEncoder();
@@ -9,7 +10,7 @@ export interface InboundRequestBody {
 }
 
 export const oneLineError = (error: unknown): string => {
-  const msg = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim();
+  const msg = safeErrorMessage(error).replace(/\s+/g, ' ').trim();
   return msg.length > 500 ? `${msg.slice(0, 497)}…` : msg;
 };
 
@@ -47,7 +48,7 @@ export const parseJsonBytes = (
   } catch (error) {
     return {
       ok: false,
-      message: error instanceof Error ? error.message : String(error),
+      message: safeErrorMessage(error),
     };
   }
 };

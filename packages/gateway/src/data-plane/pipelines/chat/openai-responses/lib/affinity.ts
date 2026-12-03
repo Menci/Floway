@@ -1,5 +1,5 @@
-import { isOpenAIResponsesCompactShimItem } from './compact-shim.ts';
 import type { ModelCandidate } from '../../../../models/resolution.ts';
+import { isOpenAIResponsesCompactShimItem } from '../../common/lib/compact.ts';
 import {
   affinityIdentityOf,
   candidateSatisfiesAffinityIdentity,
@@ -13,7 +13,7 @@ import {
   type AffinityRequestAnalysis,
   type DecodedAffinityBlob,
   type OptionalAffinityBlobProjection,
-} from '../../common/lib/affinity.ts';
+} from '../../common/lib/round-trip.ts';
 import type { HttpStreamError } from '@floway-dev/http';
 import type { Result } from '@floway-dev/pipeline';
 import type { ProtocolStreamError } from '@floway-dev/protocols/common';
@@ -254,6 +254,19 @@ export const analyzeOpenAIResponsesAffinity = async (
     analysis.requiredTargets,
     candidate => evaluateOpenAIResponsesCandidate(payload, analysis, candidate),
   );
+};
+
+export const materializeOpenAIResponsesAffinityForCandidate = async (
+  payload: CanonicalOpenAIResponsesPayload,
+  candidate: ModelCandidate,
+  codec: AffinityCodec,
+): Promise<CanonicalOpenAIResponsesPayload> => {
+  const affinity = await analyzeOpenAIResponsesAffinity(payload, codec);
+  const evaluation = affinity.evaluateCandidate(candidate);
+  if (evaluation.kind !== 'accepted') {
+    throw new Error(`OpenAI Responses affinity rejected selected candidate: ${evaluation.kind}`);
+  }
+  return evaluation.materialize();
 };
 
 // --- Egress affinity wrapping over direct Result event streams ---

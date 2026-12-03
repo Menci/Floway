@@ -1,7 +1,6 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   SelectedCandidate,
   UsageEntry,
 } from '../../../common/facts.ts';
@@ -18,12 +17,11 @@ export interface CreateChatBodyDispatchStageOptions<SourceOp extends ChatTargetA
 
 export const createChatBodyDispatchStage = <SourceOp extends ChatTargetApi>(
   options: CreateChatBodyDispatchStageOptions<SourceOp>,
-) => chatOperationFacts<SourceOp>().defineStage({
+) => chatOperationFacts(options.sourceOp).defineStage({
   name: options.name,
   request: {
     needs: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<SourceOp>>(),

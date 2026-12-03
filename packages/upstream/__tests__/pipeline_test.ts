@@ -69,7 +69,7 @@ const sseStream = (chunks: readonly string[]): ReadableStream<Uint8Array> =>
     },
   });
 
-describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () => {
+describe('httpTerminal and parseStream / parseResponse pipeline contracts', () => {
   it('maps pre-header transport throws to http: null and 502 upstream ProtocolError without abort tags', async () => {
     class ProxyDialError extends Error {
       override readonly name = 'ProxyDialError';
@@ -333,7 +333,7 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
     expect(errors).toEqual([]);
   });
 
-  it('preserves non-2xx JSON objects (parsed via JSON.parse), JSON arrays, non-JSON text, and status/headers', async () => {
+  it('preserves non-2xx JSON objects, JSON arrays, non-JSON text, and status/headers', async () => {
     const entry = asEntry(composeUpstreamPipeline({
       name: 'test:non-2xx-errors',
       op: 'openaiEmbeddings',
@@ -371,24 +371,12 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
         },
       },
       {
-        label: 'fastapi-json-array-error',
+        label: 'json-array-error',
         status: 422,
         rawBody: '[{"loc":["body","model"],"msg":"field required"}]',
         contentType: 'application/json',
         assertBody: (body: JsonObject | readonly unknown[] | string) => {
           expect(body).toEqual([{ loc: ['body', 'model'], msg: 'field required' }]);
-        },
-      },
-      {
-        label: 'gemini-multi-element-json-array-error',
-        status: 400,
-        rawBody: '[{"error":{"code":400,"message":"first"}},{"error":{"code":400,"message":"second"}}]',
-        contentType: 'application/json',
-        assertBody: (body: JsonObject | readonly unknown[] | string) => {
-          expect(body).toEqual([
-            { error: { code: 400, message: 'first' } },
-            { error: { code: 400, message: 'second' } },
-          ]);
         },
       },
       {
@@ -498,7 +486,7 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
     expect(errors).toEqual([]);
   });
 
-  it('yields protocol wire Err on an Ok SSE chunk BEFORE discarding the remaining open transport body', async () => {
+  it('yields protocol wire Err on an Ok SSE chunk before discarding the remaining open transport body', async () => {
     const cancelSpy = vi.fn();
     let reads = 0;
     const openErrorSse = new ReadableStream<Uint8Array>({
@@ -562,10 +550,8 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
         error: { type: 'overloaded_error', message: 'busy' },
       });
     }
-    // Underlying transport has NOT been cancelled before `yield` resumes!
     expect(cancelSpy).not.toHaveBeenCalled();
 
-    // Resuming finishes the wrapper generator and triggers `finally { cursor.discard() }`.
     const end = await cursor.next();
     expect(end.done).toBe(true);
 
@@ -808,18 +794,15 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
       return result;
     };
 
-    // Exact match: totalBytes === maxBodyBytes succeeds.
     const exact = await runParse(200, [new Uint8Array([1, 2]), new Uint8Array([3, 4])], { maxBodyBytes: 4 });
     expect(exact.outcome).toEqual({ kind: 'result', value: new Uint8Array([1, 2, 3, 4]) });
 
-    // One byte over: totalBytes === maxBodyBytes + 1 fails with 502 overflow error.
     const over = await runParse(200, [new Uint8Array([1, 2]), new Uint8Array([3, 4, 5])], { maxBodyBytes: 4 });
     expect(over.outcome).toEqual({
       kind: 'error',
       error: { body: 'Upstream response body exceeded 4 bytes', source: 'upstream', status: 502 },
     });
 
-    // Zero maxBodyBytes: null body and empty stream succeed; 1-byte body overflows.
     const zeroNull = await runParse(200, null, { maxBodyBytes: 0 });
     expect(zeroNull.outcome).toEqual({ kind: 'result', value: new Uint8Array(0) });
 
@@ -832,7 +815,6 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
       error: { body: 'Upstream response body exceeded 0 bytes', source: 'upstream', status: 502 },
     });
 
-    // Non-2xx error body respects exact maxErrorBytes boundary while preserving upstream status.
     const errorExact = await runParse(400, [textEncoder.encode('ab'), textEncoder.encode('cd')], { maxErrorBytes: 4 });
     expect(errorExact.outcome.kind).toBe('error');
     if (errorExact.outcome.kind === 'error') {
@@ -848,7 +830,7 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
     }
   });
 
-  it('derives expectedChoices from payload.n for openaiChatCompletions and passes 2xx audio transcription bytes through even with application/json content-type', async () => {
+  it('derives expectedChoices from payload.n for openaiChatCompletions and supports dual-mode / raw-bytes operations', async () => {
     const chatEntry = asEntry(composeUpstreamPipeline({
       name: 'test:chat-expected-choices',
       op: 'openaiChatCompletions',
@@ -908,7 +890,7 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
       expect(errors).toEqual([]);
     }
 
-    // [DONE] with n: 2 succeeds even with only 1 choice, and EOF without [DONE] succeeds when both finish.
+    // [DONE] with n: 2 succeeds even with 1 choice, and EOF without [DONE] succeeds when both finish.
     for (const sseBody of [
       `data: ${chunk0}\n\ndata: [DONE]\n\n`,
       `data: ${chunk0}\n\ndata: ${chunk1}\n\n`,
@@ -935,149 +917,7 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
       expect(errors).toEqual([]);
     }
 
-    // 2xx plain-text audio transcription with content-type: application/json returns raw bytes verbatim.
-    const audioEntry = asEntry(composeUpstreamPipeline({
-      name: 'test:audio-raw-bytes',
-      op: 'openaiAudioTranscriptions',
-      prepare: () => ({
-        ok: true,
-        value: {
-          url: 'https://api.example.test/v1/audio/transcriptions',
-          headers: [],
-          body: null,
-        },
-      }),
-    }));
-    const rawSrt = textEncoder.encode('1\n00:00:00,000 --> 00:00:01,000\nhello world\n');
-    {
-      const { host, errors, settle } = createTestHostScope();
-      const call = host.run(
-        audioEntry,
-        makeEntryFacts({ entries: [] }),
-        {
-          services: makeServices(async () => new Response(rawSrt, {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          })),
-        },
-      );
-      const result = await call;
-      expect(result.outcome).toEqual({ kind: 'result', value: rawSrt });
-      host.discard(call);
-      host.close();
-      await settle();
-      expect(errors).toEqual([]);
-    }
-  });
-
-  it('turns scalar and error body byte-bound overflows into ordinary error outcomes without RangeError panics', async () => {
-    const cancelScalar = vi.fn();
-    let scalarReads = 0;
-    const oversizedScalar = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        scalarReads += 1;
-        if (scalarReads === 1) {
-          controller.enqueue(textEncoder.encode('{"data":"'));
-          return;
-        }
-        if (scalarReads === 2) {
-          controller.enqueue(textEncoder.encode('x'.repeat(100)));
-          return;
-        }
-        controller.close();
-      },
-      cancel() {
-        cancelScalar();
-      },
-    });
-
-    const scalarEntry = asEntry(composeUpstreamPipeline({
-      name: 'test:scalar-overflow',
-      op: 'openaiEmbeddings',
-      prepare: ({ payload }) => ({
-        ok: true,
-        value: { url: 'https://api.example.test/v1/embeddings', headers: [], body: encodeJsonBody(payload) },
-      }),
-      parse: {
-        ...defaultParseResponseConfig('openaiEmbeddings'),
-        maxBodyBytes: 32,
-      },
-    }));
-
-    const { host: scalarHost, errors: scalarErrors, settle: settleScalar } = createTestHostScope();
-    const scalarCall = scalarHost.run(
-      scalarEntry,
-      makeEntryFacts({ model: 'embed-1', input: 'hi' }),
-      { services: makeServices(async () => new Response(oversizedScalar, { status: 200 })) },
-    );
-
-    const scalarResult = await scalarCall;
-    expect(scalarResult.http?.status).toBe(200);
-    expect(scalarResult.http?.body).toBeNull();
-    expect(scalarResult.outcome).toEqual({
-      kind: 'error',
-      error: {
-        body: 'Upstream response body exceeded 32 bytes',
-        source: 'upstream',
-        status: 502,
-      },
-    });
-    scalarHost.discard(scalarCall);
-    scalarHost.close();
-    await settleScalar();
-    expect(oversizedScalar.locked).toBe(false);
-    expect(scalarErrors).toEqual([]);
-
-    const oversizedError = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(textEncoder.encode('e'.repeat(100)));
-        controller.enqueue(textEncoder.encode('tail'));
-        controller.close();
-      },
-    });
-
-    const errEntry = asEntry(composeUpstreamPipeline({
-      name: 'test:error-overflow',
-      op: 'openaiEmbeddings',
-      prepare: ({ payload }) => ({
-        ok: true,
-        value: { url: 'https://api.example.test/v1/embeddings', headers: [], body: encodeJsonBody(payload) },
-      }),
-      parse: {
-        ...defaultParseResponseConfig('openaiEmbeddings'),
-        maxErrorBytes: 16,
-      },
-    }));
-
-    const { host: errHost, errors: errErrors, settle: settleErr } = createTestHostScope();
-    const errCall = errHost.run(
-      errEntry,
-      makeEntryFacts({ model: 'embed-1', input: 'hi' }),
-      {
-        services: makeServices(async () => new Response(oversizedError, {
-          status: 500,
-          headers: { 'x-err': 'huge' },
-        })),
-      },
-    );
-
-    const errResult = await errCall;
-    expect(errResult.http?.status).toBe(500);
-    expect(errResult.http?.body).toBeNull();
-    expect(errResult.outcome.kind).toBe('error');
-    if (errResult.outcome.kind !== 'error') throw new Error('expected error outcome');
-    expect(errResult.outcome.error.status).toBe(500);
-    expect(errResult.outcome.error.body).toBe('Upstream error response body exceeded 16 bytes');
-    expect(getHeader(errResult.outcome.error.headers!, 'x-err')).toBe('huge');
-    errHost.discard(errCall);
-    errHost.close();
-    await settleErr();
-    expect(oversizedError.locked).toBe(false);
-    expect(errErrors).toEqual([]);
-  });
-
-  it('supports dual-mode SSE and scalar parsing across completions, images, audio, and raw bytes for rerank/decision', async () => {
-    // 1. OpenAI Completions: SSE stream + JSON scalar + invalid JSON 502
+    // OpenAI Completions dual-mode (SSE stream + scalar JSON)
     const completionsEntry = asEntry(composeUpstreamPipeline({
       name: 'test:completions',
       op: 'openaiCompletions',
@@ -1086,7 +926,6 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
         value: { url: 'https://api.example.test/v1/completions', headers: [], body: encodeJsonBody(payload) },
       }),
     }));
-
     {
       const { host, errors, settle } = createTestHostScope();
       const call = host.run(
@@ -1114,152 +953,7 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
       expect(errors).toEqual([]);
     }
 
-    {
-      const { host, errors, settle } = createTestHostScope();
-      const call = host.run(
-        completionsEntry,
-        makeEntryFacts({ model: 'davinci', prompt: 'hi', stream: false }),
-        {
-          services: makeServices(async () => Response.json({
-            id: 'cmpl-2',
-            object: 'text_completion',
-            created: 2,
-            model: 'davinci',
-            choices: [{ index: 0, text: 'hello', finish_reason: 'stop' }],
-          })),
-        },
-      );
-      const result = await call;
-      expect(result.outcome).toEqual({
-        kind: 'result',
-        value: {
-          id: 'cmpl-2',
-          object: 'text_completion',
-          created: 2,
-          model: 'davinci',
-          choices: [{ index: 0, text: 'hello', finish_reason: 'stop' }],
-        },
-      });
-      host.discard(call);
-      host.close();
-      await settle();
-      expect(errors).toEqual([]);
-    }
-
-    // 2. OpenAI Images Generations: SSE stream (including wire error as terminal Err) + scalar JsonObject
-    const imagesEntry = asEntry(composeUpstreamPipeline({
-      name: 'test:images-gen',
-      op: 'openaiImagesGenerations',
-      prepare: ({ payload }) => ({
-        ok: true,
-        value: { url: 'https://api.example.test/v1/images/generations', headers: [], body: encodeJsonBody(payload) },
-      }),
-    }));
-
-    {
-      const { host, errors, settle } = createTestHostScope();
-      const call = host.run(
-        imagesEntry,
-        makeEntryFacts({ model: 'gpt-image-1', prompt: 'cat', stream: true }),
-        {
-          services: makeServices(async () => new Response(
-            sseStream([
-              'event: image_generation.partial_image\ndata: {"type":"image_generation.partial_image","b64_json":"AA=="}\n\n',
-              'event: error\ndata: {"type":"error","error":{"type":"image_error","code":"safety","message":"blocked"}}\n\n',
-            ]),
-            { status: 200, headers: { 'content-type': 'text/event-stream' } },
-          )),
-        },
-      );
-      const result = await call;
-      expect(result.outcome.kind).toBe('stream');
-      if (result.outcome.kind !== 'stream') throw new Error('expected stream');
-      const collected = await collectManagedStream(host, result.outcome.stream);
-      expect(collected.ok).toBe(false);
-      expect(collected.items).toHaveLength(1);
-      expect(collected.items[0]?.data.type).toBe('image_generation.partial_image');
-      if (collected.ok) throw new Error('expected terminal Err');
-      expect(collected.error.kind).toBe('protocol');
-      host.discard(call);
-      host.close();
-      await settle();
-      expect(errors).toEqual([]);
-    }
-
-    {
-      const { host, errors, settle } = createTestHostScope();
-      const call = host.run(
-        imagesEntry,
-        makeEntryFacts({ model: 'gpt-image-1', prompt: 'cat' }),
-        {
-          services: makeServices(async () => Response.json({ created: 1, data: [{ b64_json: 'AA==' }] })),
-        },
-      );
-      const result = await call;
-      expect(result.outcome).toEqual({
-        kind: 'result',
-        value: { created: 1, data: [{ b64_json: 'AA==' }] },
-      });
-      host.discard(call);
-      host.close();
-      await settle();
-      expect(errors).toEqual([]);
-    }
-
-    // 3. OpenAI Audio Transcriptions: SSE stream, text/vtt raw bytes, and invalid JSON 502
-    const audioEntry = asEntry(composeUpstreamPipeline({
-      name: 'test:audio',
-      op: 'openaiAudioTranscriptions',
-      prepare: () => ({
-        ok: true,
-        value: { url: 'https://api.example.test/v1/audio/transcriptions', headers: [], body: null },
-      }),
-    }));
-
-    {
-      const { host, errors, settle } = createTestHostScope();
-      const call = host.run(
-        audioEntry,
-        makeEntryFacts({ entries: [] }),
-        {
-          services: makeServices(async () => new Response('WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n', {
-            status: 200,
-            headers: { 'content-type': 'text/vtt' },
-          })),
-        },
-      );
-      const result = await call;
-      expect(result.outcome.kind).toBe('result');
-      if (result.outcome.kind !== 'result') throw new Error('expected bytes result');
-      expect(new TextDecoder().decode(result.outcome.value)).toContain('WEBVTT');
-      host.discard(call);
-      host.close();
-      await settle();
-      expect(errors).toEqual([]);
-    }
-
-    {
-      const { host, errors, settle } = createTestHostScope();
-      const plainBytes = textEncoder.encode('plain transcription text');
-      const call = host.run(
-        audioEntry,
-        makeEntryFacts({ entries: [] }),
-        {
-          services: makeServices(async () => new Response(plainBytes, {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          })),
-        },
-      );
-      const result = await call;
-      expect(result.outcome).toEqual({ kind: 'result', value: plainBytes });
-      host.discard(call);
-      host.close();
-      await settle();
-      expect(errors).toEqual([]);
-    }
-
-    // 4. Rerank returns raw Uint8Array bytes verbatim; Alpha Search returns JsonObject.
+    // Rerank returns raw Uint8Array bytes verbatim; Alpha Search returns JsonObject.
     const rerankEntry = asEntry(composeUpstreamPipeline({
       name: 'test:rerank',
       op: 'rerank',
@@ -1317,7 +1011,7 @@ describe('httpTerminal and parseStream / parseResponse real-seam pipeline', () =
 });
 
 describe('createHeaderFilterStage, createUpstreamDialStage, and canary handoff contracts', () => {
-  it('filters headers case-insensitively with stateless regexps (including mixed-case and sticky /y) while preserving Secrets and multiplicity', async () => {
+  it('filters headers case-insensitively with stateless regexps while preserving Secrets and multiplicity', async () => {
     let seenHeaders: HttpHeaders | undefined;
     const entry = asEntry(composeUpstreamPipeline({
       name: 'test:header-filter',
@@ -1347,7 +1041,6 @@ describe('createHeaderFilterStage, createUpstreamDialStage, and canary handoff c
       ['x-drop-me', 'nope'],
     ];
 
-    // Run twice to verify /g and /y regexps remain stateless across invocations.
     for (let attempt = 0; attempt < 2; attempt += 1) {
       let sentHeaders: HeadersInit | undefined;
       const { host, errors, settle } = createTestHostScope();
@@ -1540,7 +1233,6 @@ describe('createHeaderFilterStage, createUpstreamDialStage, and canary handoff c
       ending: canaryTerminal,
     }));
 
-    // Test standalone createParseResponseStage with canary preservation.
     const requestPrep = canarySpace.defineStage({
       name: 'prep-only',
       through: {

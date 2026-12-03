@@ -6,7 +6,6 @@ import { shapeOpenAIResponsesBodyRequestStage } from './stages/shape-body-reques
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   GatewaySubRequestEntries,
   SelectedCandidate,
   UsageEntry,
@@ -32,14 +31,14 @@ import {
 import type { UpstreamKind, UpstreamOutcome, UpstreamPlugin } from '@floway-dev/upstream';
 
 export interface CreateOpenAIResponsesBodyPipelineOptions {
-  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
+  readonly plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
   readonly targets: Pick<ChatBodyTargets, 'openaiChatCompletions' | 'anthropicMessages' | 'geminiGenerateContent'>;
   readonly subRequests: GatewaySubRequestEntries;
+  readonly maxHostedToolsBufferBytes?: number;
 }
 
 const translateEntrySlots = () => ({
   'http.headers': required<HttpHeaders>(),
-  auth: required<GatewayAuth>(),
   requestedModel: required<string>(),
   candidate: required<ModelCandidate>(),
   payload: required<CanonicalOpenAIResponsesPayload>(),
@@ -55,9 +54,10 @@ const translateExitSlots = () => ({
 export const createOpenAIResponsesBodyPipeline = (
   options: CreateOpenAIResponsesBodyPipelineOptions,
 ): ChatBodyPipeline<'openaiResponses'> => {
+  const space = chatOperationFacts('openaiResponses');
   const egress = createOpenAIResponsesEgressPipeline(options.plugins);
 
-  const viaOpenAIChatCompletions = chatOperationFacts<'openaiResponses'>().compose(
+  const viaOpenAIChatCompletions = space.compose(
     'openai-responses:translate:openai-chat-completions',
     {
       entry: translateEntrySlots(),
@@ -77,7 +77,7 @@ export const createOpenAIResponsesBodyPipeline = (
     },
   );
 
-  const viaAnthropicMessages = chatOperationFacts<'openaiResponses'>().compose(
+  const viaAnthropicMessages = space.compose(
     'openai-responses:translate:anthropic-messages',
     {
       entry: translateEntrySlots(),
@@ -108,7 +108,7 @@ export const createOpenAIResponsesBodyPipeline = (
     },
   );
 
-  const viaGeminiGenerateContent = chatOperationFacts<'openaiResponses'>().compose(
+  const viaGeminiGenerateContent = space.compose(
     'openai-responses:translate:gemini-generate-content',
     {
       entry: translateEntrySlots(),
@@ -134,10 +134,9 @@ export const createOpenAIResponsesBodyPipeline = (
     },
   );
 
-  return chatOperationFacts<'openaiResponses'>().compose('chat:openai-responses:body', {
+  return space.compose('chat:openai-responses:body', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<CanonicalOpenAIResponsesPayload>(),
@@ -155,6 +154,9 @@ export const createOpenAIResponsesBodyPipeline = (
       collaborationShimStage,
       createOpenAIResponsesHostedToolsStage({
         subRequests: options.subRequests,
+        ...(options.maxHostedToolsBufferBytes !== undefined
+          ? { maxBufferBytes: options.maxHostedToolsBufferBytes }
+          : {}),
       }),
     ],
     ending: createChatBodyDispatchStage({

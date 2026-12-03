@@ -1,4 +1,4 @@
-import { toRequestInit, type Fetcher } from '@floway-dev/http';
+import { toRequestInit, type Fetcher } from '@floway-dev/upstream';
 
 type FetchInput = Parameters<typeof fetch>[0];
 type FetchInit = Parameters<typeof fetch>[1];

@@ -1,141 +1,150 @@
 import { expect, it } from 'vitest';
 
 import { hostFor } from './run-fixture.ts';
-import { asEntry, defineFacts, defineStage, optional, required } from '../src/index.ts';
-import type { Pipeline } from '../src/index.ts';
+import * as pipelineExports from '../src/index.ts';
+import { asEntry, defineFacts, optional, required } from '../src/index.ts';
+import type { ComposedPipeline, Pipeline } from '../src/index.ts';
+
+it('does not export space-free defineStage or transform', () => {
+  expect('defineStage' in pipelineExports).toBe(false);
+  expect('transform' in pipelineExports).toBe(false);
+});
 
 it('derives entry and exit maps exactly, rejects disagreements, and enforces consumption order and in-place answer coverage', () => {
   type Rq = { a: string; b: number; opt: boolean };
   type Rs = { x: string; y: number };
   const space = defineFacts<Rq, Rs>();
 
-  const consumesA = space.defineStage({
-    name: 'consumes-a',
+  const stageA = space.defineStage({
+    name: 'stage-a',
     through: {
-      request: { needs: { a: required<string>() }, consumes: ['a'], provides: { b: required<number>() } },
-      response: { needs: { x: required<string>() }, provides: { y: required<number>() } },
+      request: {
+        needs: { a: required<string>(), opt: optional<boolean>() },
+        provides: { b: required<number>() },
+        consumes: ['a'],
+      },
+      response: {
+        needs: { x: required<string>() },
+        provides: { y: required<number>() },
+      },
     },
     execute: async (facts, scope) => {
-      const { a, ...rest } = facts;
-      const back = await scope.next({ ...rest, b: a.length });
+      const { a: _, ...rest } = facts;
+      const back = await scope.next({ ...rest, b: 1 });
       return { ...back, y: back.x.length };
     },
   });
 
-  const needsA = space.defineStage({
-    name: 'needs-a',
-    request: { needs: { a: required<string>() } },
-    return: { provides: { x: required<string>() } },
-    execute: async ({ a }) => ({ x: a }),
-  });
-
-  const needsB = space.defineStage({
-    name: 'needs-b',
+  const ending = space.defineStage({
+    name: 'ending',
     request: { needs: { b: required<number>() } },
     return: { provides: { x: required<string>() } },
     execute: async ({ b }) => ({ x: String(b) }),
   });
 
-  // Consumed request key cannot be required later without being provided again.
-  expect(() => space.compose('consumed-then-required', {
-    entry: { a: required<string>() },
-    exit: { x: required<string>(), y: required<number>() },
-    stages: [consumesA],
-    ending: needsA,
-  })).toThrow('requires "a" after it was consumed');
-
-  // Disagreement on entry or exit is rejected synchronously.
-  expect(() => space.compose('entry-extra', {
+  const valid = space.compose('valid', {
     entry: { a: required<string>(), opt: optional<boolean>() },
     exit: { x: required<string>(), y: required<number>() },
-    stages: [consumesA],
-    ending: needsB,
-  })).toThrow('entry disagrees with the stages on "opt"');
-
-  expect(() => space.compose('exit-missing', {
-    entry: { a: required<string>() },
-    exit: { x: required<string>() },
-    stages: [consumesA],
-    ending: needsB,
-  })).toThrow('exit disagrees with the stages on "y"');
-
-  // In-place return missing a downstream required response key is rejected.
-  const badInPlace = space.defineStage({
-    name: 'bad-in-place',
-    through: {},
-    return: { provides: {} },
-    execute: async () => ({}),
-  });
-  expect(() => space.compose('bad-in-place-coverage', {
-    entry: { a: required<string>() },
-    exit: { x: required<string>(), y: required<number>() },
-    stages: [consumesA, badInPlace],
-    ending: needsB,
-  })).toThrow('consumes-a child response does not guarantee "x"');
-
-  // Valid composition succeeds.
-  const valid = space.compose('valid', {
-    entry: { a: required<string>() },
-    exit: { x: required<string>(), y: required<number>() },
-    stages: [consumesA],
-    ending: needsB,
+    stages: [stageA],
+    ending,
   });
   expect(() => asEntry(valid)).not.toThrow();
+
+  expect(() => space.compose('bad-entry-extra', {
+    entry: { a: required<string>(), b: required<number>(), opt: optional<boolean>() },
+    exit: { x: required<string>(), y: required<number>() },
+    stages: [stageA],
+    ending,
+  })).toThrow('entry disagrees with the stages on "b"');
+
+  expect(() => space.compose('bad-entry-req-opt', {
+    entry: { a: required<string>(), opt: required<boolean>() },
+    exit: { x: required<string>(), y: required<number>() },
+    stages: [stageA],
+    ending,
+  })).toThrow('entry disagrees with the stages on "opt"');
+
+  expect(() => space.compose('bad-exit', {
+    entry: { a: required<string>(), opt: optional<boolean>() },
+    exit: { x: required<string>() },
+    stages: [stageA],
+    ending,
+  })).toThrow('exit disagrees with the stages on "y"');
+
+  const needsConsumed = space.defineStage({
+    name: 'needs-consumed',
+    request: { needs: { a: required<string>(), b: required<number>() } },
+    return: { provides: { x: required<string>() } },
+    execute: async ({ a }) => ({ x: a }),
+  });
+  expect(() => space.compose('consumed-then-needed', {
+    entry: { a: required<string>(), opt: optional<boolean>() },
+    exit: { x: required<string>(), y: required<number>() },
+    stages: [stageA],
+    ending: needsConsumed,
+  })).toThrow('requires "a" after it was consumed');
+
+  const shortCircuitMissingX = space.defineStage({
+    name: 'bad-inplace',
+    through: { request: { needs: { b: required<number>() } } },
+    return: {},
+    execute: async (facts, scope) => await scope.next(facts),
+  });
+  expect(() => space.compose('inplace-coverage', {
+    entry: { a: required<string>(), opt: optional<boolean>() },
+    exit: { x: required<string>(), y: required<number>() },
+    stages: [stageA, shortCircuitMissingX],
+    ending,
+  })).toThrow('does not guarantee "x"');
 });
 
-it('supports space-free defineStage and omitted empty sides in composition and execution', async () => {
-  interface Svc { readonly multiplier: number }
-  type Rq = { raw: string; count: number };
-  type Rs = { total: number };
-  const space = defineFacts<Rq, Rs, Svc>();
+it('reuses parent-space stages in extended spaces and allows omitted empty sides', async () => {
+  type BaseRq = { a: string };
+  type BaseRs = { ok: boolean };
+  const base = defineFacts<BaseRq, BaseRs>();
+  const child = base.extend<{ extra: number }, { note: string }>();
 
-  const trimStage = defineStage({
-    name: 'trim',
+  const parentStage = base.defineStage({
+    name: 'parent-pass',
     through: {
-      request: { needs: { raw: required<string>() }, provides: { raw: required<string>() } },
+      request: { needs: { a: required<string>() } },
     },
-    execute: async (facts, scope) => await scope.next({ ...facts, raw: facts.raw.trim() }),
+    execute: async (facts, scope) => await scope.next(facts),
   });
 
-  const scaleStage = defineStage<Svc>()({
-    name: 'scale',
-    through: {
-      response: { needs: { total: required<number>() }, provides: { total: required<number>() } },
-    },
-    execute: async (facts, scope) => {
-      const back = await scope.next(facts);
-      return { ...back, total: back.total * scope.services.multiplier };
-    },
+  const emptyThrough = child.defineStage({
+    name: 'empty-through',
+    through: {},
+    execute: async (facts, scope) => await scope.next(facts),
   });
 
-  const end = space.defineStage({
-    name: 'end',
-    request: { needs: { raw: required<string>(), count: required<number>() } },
-    return: { provides: { total: required<number>() } },
-    execute: async ({ raw, count }) => ({ total: raw.length + count }),
+  const ending = child.defineStage({
+    name: 'child-end',
+    request: { needs: { a: required<string>(), extra: required<number>() } },
+    return: { provides: { ok: required<boolean>(), note: required<string>() } },
+    execute: async ({ a, extra }) => ({ ok: a.length > 0, note: `${a}:${extra}` }),
   });
 
-  const entry = asEntry(space.compose('free-stages', {
-    entry: { raw: required<string>(), count: required<number>() },
-    exit: { total: required<number>() },
-    stages: [trimStage, scaleStage],
-    ending: end,
+  const entry = asEntry(child.compose('extended-run', {
+    entry: { a: required<string>(), extra: required<number>() },
+    exit: { ok: required<boolean>(), note: required<string>() },
+    stages: [parentStage, emptyThrough],
+    ending,
   }));
 
-  const { host, services } = hostFor<Svc>({ multiplier: 3 });
-  const call = host.run(entry, { raw: '  hi  ', count: 5 }, { services });
-  expect(await call).toEqual({ total: 21 });
+  const { host, services } = hostFor({});
+  const call = host.run(entry, { a: 'hi', extra: 3 }, { services });
+  expect(await call).toEqual({ ok: true, note: 'hi:3' });
   host.abort(call).discard();
   host.close();
 });
 
-it('distinguishes single homogeneous into edges from named maps strictly by own data descriptors and allowed keys and rejects into.request.needs', () => {
+it('distinguishes single homogeneous into edges from named maps strictly by own data descriptors and rejects undefined edge properties', () => {
   type Rq = { a: string };
   type Rs = { b: number };
   const space = defineFacts<Rq, Rs>();
   const otherSpace = defineFacts<Rq, Rs>();
 
-  // Valid single edge (with request+response, request-only, response-only, or target-only).
   expect(() => space.defineStage({
     name: 'single-both',
     into: { request: {}, response: {} },
@@ -192,6 +201,43 @@ it('distinguishes single homogeneous into edges from named maps strictly by own 
     execute: async () => ({}) as never,
   })).toThrow('must not declare "needs"');
 
+  // Rejects undefined-valued single-edge and named-edge properties.
+  expect(() => space.defineStage({
+    name: 'undefined-request-single',
+    into: { request: undefined } as never,
+    execute: async () => ({}) as never,
+  })).toThrow(TypeError);
+  expect(() => space.defineStage({
+    name: 'undefined-response-single',
+    into: { response: undefined } as never,
+    execute: async () => ({}) as never,
+  })).toThrow(TypeError);
+  expect(() => space.defineStage({
+    name: 'undefined-target-single',
+    into: { target: undefined } as never,
+    execute: async () => ({}) as never,
+  })).toThrow(TypeError);
+  expect(() => space.defineStage({
+    name: 'undefined-mixed-single',
+    into: { request: {}, response: undefined } as never,
+    execute: async () => ({}) as never,
+  })).toThrow(TypeError);
+  expect(() => space.defineStage({
+    name: 'undefined-request-named',
+    into: { peer: { request: undefined } } as never,
+    execute: async () => ({}) as never,
+  })).toThrow('request must be a plain side declaration');
+  expect(() => space.defineStage({
+    name: 'undefined-response-named',
+    into: { peer: { response: undefined } } as never,
+    execute: async () => ({}) as never,
+  })).toThrow('response must be a plain side declaration');
+  expect(() => space.defineStage({
+    name: 'undefined-target-named',
+    into: { peer: { request: {}, target: undefined } } as never,
+    execute: async () => ({}) as never,
+  })).toThrow('FactSpace');
+
   // Rejects prototype-inherited keys, symbol keys, accessors, empty maps, unknown keys, non-FactSpace target.
   const inheritedInto = Object.create({ request: {}, response: {} });
   expect(() => space.defineStage({
@@ -235,81 +281,96 @@ it('distinguishes single homogeneous into edges from named maps strictly by own 
     into: { peer: { request: {}, target: {} } } as never,
     execute: async () => ({}) as never,
   })).toThrow('FactSpace');
-
-  expect(() => space.defineStage({
-    name: 'undefined-target-named',
-    into: { peer: { request: {}, target: undefined } } as never,
-    execute: async () => ({}) as never,
-  })).toThrow('FactSpace');
 });
 
-it('rejects undeclared optional target entry keys and consumed keys not re-provided across into boundaries', () => {
-  type Rq = { req: string; opt: string };
-  type Rs = { ok: boolean };
-  const space = defineFacts<Rq, Rs>();
+it('enforces whole-graph reachability in asEntry across lineages, sibling spaces, two-hop outer passthrough, and cycles', () => {
+  type BaseRq = { req: string; sharedOpt: string };
+  type BaseRs = { ok: boolean };
+  const base = defineFacts<BaseRq, BaseRs>();
+  const child = base.extend<{ childOpt: string }, object>();
+  const sibA = base.extend<{ conflictOpt: number }, object>();
+  const sibB = base.extend<{ conflictOpt: string }, object>();
+  const outerSpace = defineFacts<{ req: string; opt: number }, BaseRs>();
+  const middleSpace = defineFacts<{ req: string }, BaseRs>();
+  const innerSpace = defineFacts<{ req: string; opt: string }, BaseRs>();
 
-  const targetNeedsOpt = space.compose('target-opt', {
-    entry: { req: required<string>(), opt: optional<string>() },
+  const targetInBase = base.compose('target-base-opt', {
+    entry: { req: required<string>(), sharedOpt: optional<string>() },
     exit: { ok: required<boolean>() },
     stages: [],
-    ending: space.defineStage({
-      name: 'target-opt-end',
-      request: { needs: { req: required<string>(), opt: optional<string>() } },
+    ending: base.defineStage({
+      name: 'target-base-end',
+      request: { needs: { req: required<string>(), sharedOpt: optional<string>() } },
       return: { provides: { ok: required<boolean>() } },
       execute: async () => ({ ok: true }),
     }),
   });
 
-  // 1. Silent blind passthrough of undeclared optional target entry key is rejected.
-  const blindCaller = space.compose('blind-caller', {
+  // 1. Unreachable optional target entry key passes without fake `provides: { sharedOpt: optional() }`.
+  const callerWithoutOpt = base.compose('caller-no-opt', {
     entry: { req: required<string>() },
     exit: { ok: required<boolean>() },
     stages: [],
-    ending: space.defineStage({
-      name: 'blind-end',
+    ending: base.defineStage({
+      name: 'call-without-opt',
       request: { needs: { req: required<string>() } },
       into: { peer: { response: { needs: { ok: required<boolean>() } } } },
       execute: async (facts, scope) => await scope.into.peer(facts),
     }),
-    targets: { peer: targetNeedsOpt },
+    targets: { peer: targetInBase },
   });
-  expect(() => asEntry(blindCaller)).toThrow('does not provide or declare optional target key "opt"');
+  expect(() => asEntry(callerWithoutOpt)).not.toThrow();
 
-  // 2. Consuming `opt` on a caller stage does NOT satisfy target's optional entry key!
-  const consumesOptStage = space.defineStage({
-    name: 'consume-opt',
+  // 2. Consumed optional key (in an earlier stage OR on the into edge) is unreachable -> passes.
+  const consumesOpt = outerSpace.defineStage({
+    name: 'consume-opt-stage',
     through: {
-      request: { needs: { opt: optional<string>() }, consumes: ['opt'] },
+      request: { needs: { opt: optional<number>() }, consumes: ['opt'] },
     },
     execute: async (facts, scope) => {
       const { opt: _, ...rest } = facts;
       return await scope.next(rest);
     },
   });
-  const consumedInStage = space.compose('consumed-in-stage', {
-    entry: { req: required<string>(), opt: optional<string>() },
-    exit: { ok: required<boolean>() },
-    stages: [consumesOptStage],
-    ending: space.defineStage({
-      name: 'end-after-consume',
-      request: { needs: { req: required<string>() } },
-      into: { peer: { response: { needs: { ok: required<boolean>() } } } },
-      execute: async (facts, scope) => await scope.into.peer(facts),
-    }),
-    targets: { peer: targetNeedsOpt },
-  });
-  expect(() => asEntry(consumedInStage)).toThrow('does not provide or declare optional target key "opt"');
 
-  // 3. Consuming `opt` on the into edge itself also does NOT satisfy target's optional entry key!
-  const consumedOnEdge = space.compose('consumed-on-edge', {
+  const innerTarget = innerSpace.compose('inner-target', {
     entry: { req: required<string>(), opt: optional<string>() },
     exit: { ok: required<boolean>() },
     stages: [],
-    ending: space.defineStage({
-      name: 'edge-consume',
+    ending: innerSpace.defineStage({
+      name: 'inner-end',
       request: { needs: { req: required<string>(), opt: optional<string>() } },
+      return: { provides: { ok: required<boolean>() } },
+      execute: async () => ({ ok: true }),
+    }),
+  });
+
+  const consumedBeforeInto = outerSpace.compose('consumed-before-into', {
+    entry: { req: required<string>(), opt: optional<number>() },
+    exit: { ok: required<boolean>() },
+    stages: [consumesOpt],
+    ending: outerSpace.defineStage({
+      name: 'outer-to-inner-after-consume',
+      request: { needs: { req: required<string>() } },
+      into: { peer: { target: innerSpace, response: { needs: { ok: required<boolean>() } } } },
+      execute: async (facts, scope) => await scope.into.peer(facts),
+    }),
+    // outerSpace carries `opt: number` vs innerSpace's `opt: string`; static compose does not simulate
+    // earlier-stage consumption, while runtime `asEntry` verifies `opt` was consumed.
+    targets: { peer: innerTarget as never },
+  });
+  expect(() => asEntry(consumedBeforeInto)).not.toThrow();
+
+  const consumedOnEdge = outerSpace.compose('consumed-on-edge', {
+    entry: { req: required<string>(), opt: optional<number>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: outerSpace.defineStage({
+      name: 'outer-consume-on-edge',
+      request: { needs: { req: required<string>(), opt: optional<number>() } },
       into: {
         peer: {
+          target: innerSpace,
           request: { consumes: ['opt'] },
           response: { needs: { ok: required<boolean>() } },
         },
@@ -319,36 +380,322 @@ it('rejects undeclared optional target entry keys and consumed keys not re-provi
         return await scope.into.peer(rest);
       },
     }),
-    targets: { peer: targetNeedsOpt },
+    targets: { peer: innerTarget },
   });
-  expect(() => asEntry(consumedOnEdge)).toThrow('does not provide or declare optional target key "opt"');
+  expect(() => asEntry(consumedOnEdge)).not.toThrow();
 
-  // 4. Re-providing `opt` after consumption satisfies target's optional entry key.
-  const reProvidesOnEdge = space.compose('re-provide-after-consume', {
-    entry: { req: required<string>(), opt: optional<string>() },
+  // 3. Same-space and `.extend()` lineage pass-through of reachable optional key passes.
+  const childTarget = child.compose('child-target', {
+    entry: { req: required<string>(), sharedOpt: optional<string>(), childOpt: optional<string>() },
     exit: { ok: required<boolean>() },
-    stages: [consumesOptStage],
-    ending: space.defineStage({
-      name: 'edge-reprovide',
+    stages: [],
+    ending: child.defineStage({
+      name: 'child-target-end',
+      request: { needs: { req: required<string>(), sharedOpt: optional<string>(), childOpt: optional<string>() } },
+      return: { provides: { ok: required<boolean>() } },
+      execute: async () => ({ ok: true }),
+    }),
+  });
+
+  const parentToChild = base.compose('parent-to-child', {
+    entry: { req: required<string>(), sharedOpt: optional<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: base.defineStage({
+      name: 'parent-to-child-end',
+      request: { needs: { req: required<string>(), sharedOpt: optional<string>() } },
+      into: { peer: { target: child, response: { needs: { ok: required<boolean>() } } } },
+      execute: async (facts, scope) => await scope.into.peer(facts),
+    }),
+    targets: { peer: childTarget },
+  });
+  expect(() => asEntry(parentToChild)).not.toThrow();
+
+  // 4. Two-hop incompatible outer blind passthrough (`outer -> middle -> inner`):
+  //    passes when root does NOT introduce `opt`, and MUST fail when root introduces `opt`
+  //    (even after `middle` and `inner` were already resolved and cached by the first `asEntry`!).
+  const middle = middleSpace.compose('middle-hop', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: middleSpace.defineStage({
+      name: 'middle-to-inner',
       request: { needs: { req: required<string>() } },
+      into: { inner: { target: innerSpace, response: { needs: { ok: required<boolean>() } } } },
+      execute: async (facts, scope) => await scope.into.inner(facts),
+    }),
+    targets: { inner: innerTarget },
+  });
+
+  const outerClean = outerSpace.compose('outer-clean', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: outerSpace.defineStage({
+      name: 'outer-clean-end',
+      request: { needs: { req: required<string>() } },
+      into: { mid: { target: middleSpace, response: { needs: { ok: required<boolean>() } } } },
+      execute: async (facts, scope) => await scope.into.mid(facts),
+    }),
+    targets: { mid: middle },
+  });
+  expect(() => asEntry(outerClean)).not.toThrow();
+
+  const outerBlindPassthrough = outerSpace.compose('outer-blind-passthrough', {
+    entry: { req: required<string>(), opt: optional<number>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: outerSpace.defineStage({
+      name: 'outer-blind-end',
+      request: { needs: { req: required<string>(), opt: optional<number>() } },
+      into: { mid: { target: middleSpace, response: { needs: { ok: required<boolean>() } } } },
+      execute: async (facts, scope) => await scope.into.mid(facts),
+    }),
+    targets: { mid: middle },
+  });
+  expect(() => asEntry(outerBlindPassthrough)).toThrow('incompatible fact space');
+
+  // 5. Explicit required re-provide on edge overwrites incompatible outer key -> passes;
+  //    explicit OPTIONAL provide on edge when incompatible outer key is STILL reachable -> rejects!
+  const outerOptionalOverwrite = outerSpace.compose('outer-opt-overwrite', {
+    entry: { req: required<string>(), opt: optional<number>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: outerSpace.defineStage({
+      name: 'outer-opt-provide',
+      request: { needs: { req: required<string>(), opt: optional<number>() } },
       into: {
         peer: {
+          target: innerSpace,
           request: { provides: { opt: optional<string>() } },
           response: { needs: { ok: required<boolean>() } },
         },
       },
       execute: async (facts, scope) => await scope.into.peer({ ...facts, opt: 'fresh' }),
     }),
-    targets: { peer: targetNeedsOpt },
+    targets: { peer: innerTarget as never },
   });
-  expect(() => asEntry(reProvidesOnEdge)).not.toThrow();
+  expect(() => asEntry(outerOptionalOverwrite)).toThrow('incompatible fact space');
 
-  // 5. Missing or consumed REQUIRED target entry key is also rejected across into boundaries.
-  const targetNeedsReq = space.compose('target-req', {
+  const outerRequiredOverwrite = outerSpace.compose('outer-req-overwrite', {
+    entry: { req: required<string>(), opt: optional<number>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: outerSpace.defineStage({
+      name: 'outer-req-provide',
+      request: { needs: { req: required<string>(), opt: optional<number>() } },
+      into: {
+        peer: {
+          target: innerSpace,
+          request: { provides: { opt: required<string>() } },
+          response: { needs: { ok: required<boolean>() } },
+        },
+      },
+      execute: async (facts, scope) => await scope.into.peer({ ...facts, opt: 'fresh' }),
+    }),
+    targets: { peer: innerTarget },
+  });
+  expect(() => asEntry(outerRequiredOverwrite)).not.toThrow();
+
+  // 6. Sibling spaces sharing a common base reject blind passthrough of sibling-origin keys,
+  //    while a key written by a shared-base stage mounted in sibA is allowed into sibB.
+  const targetSibB = sibB.compose('target-sib-b', {
+    entry: { req: required<string>(), conflictOpt: optional<string>(), sharedOpt: optional<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: sibB.defineStage({
+      name: 'sib-b-end',
+      request: { needs: { req: required<string>(), conflictOpt: optional<string>(), sharedOpt: optional<string>() } },
+      return: { provides: { ok: required<boolean>() } },
+      execute: async () => ({ ok: true }),
+    }),
+  });
+
+  const sibAToSibBConflict = sibA.compose('sib-a-to-b-conflict', {
+    entry: { req: required<string>(), conflictOpt: optional<number>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: sibA.defineStage({
+      name: 'sib-a-end',
+      request: { needs: { req: required<string>(), conflictOpt: optional<number>() } },
+      into: { peer: { target: sibB, response: { needs: { ok: required<boolean>() } } } },
+      execute: async (facts, scope) => await scope.into.peer(facts),
+    }),
+    targets: { peer: targetSibB as never },
+  });
+  expect(() => asEntry(sibAToSibBConflict)).toThrow('incompatible fact space');
+
+  const baseProvidesSharedOpt = base.defineStage({
+    name: 'base-provides-shared-opt',
+    through: {
+      request: { provides: { sharedOpt: optional<string>() } },
+    },
+    execute: async (facts, scope) => await scope.next({ ...facts, sharedOpt: 'from-base' }),
+  });
+
+  const sibAWithBaseStage = sibA.compose('sib-a-base-stage', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [baseProvidesSharedOpt],
+    ending: sibA.defineStage({
+      name: 'sib-a-to-b-clean',
+      request: { needs: { req: required<string>() } },
+      into: { peer: { target: sibB, response: { needs: { ok: required<boolean>() } } } },
+      execute: async (facts, scope) => await scope.into.peer(facts),
+    }),
+    // sibA has conflicting `conflictOpt: number` in its space type; never introduced on this path.
+    targets: { peer: targetSibB as never },
+  });
+  expect(() => asEntry(sibAWithBaseStage)).not.toThrow();
+
+  // 6b. Zero-cast 2-hop `sibA -> base -> sibB` where `sibA` provides `conflictOpt: optional<number>()`
+  //     on an edge omitting `target:` must stamp `sibA` (not `base`) as writer space and fail at `base -> sibB`.
+  const baseRelayToSibB = base.compose('base-relay-to-sib-b', {
     entry: { req: required<string>() },
     exit: { ok: required<boolean>() },
     stages: [],
-    ending: space.defineStage({
+    ending: base.defineStage({
+      name: 'base-relay-end',
+      request: { needs: { req: required<string>() } },
+      into: { peer: { target: sibB, response: { needs: { ok: required<boolean>() } } } },
+      execute: async (facts, scope) => await scope.into.peer(facts),
+    }),
+    targets: { peer: targetSibB },
+  });
+  const sibATwoHopOmittedTarget = sibA.compose('sib-a-two-hop-omitted-target', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: sibA.defineStage({
+      name: 'sib-a-provides-without-target',
+      request: { needs: { req: required<string>() } },
+      into: {
+        relay: {
+          request: { provides: { conflictOpt: optional<number>() } },
+          response: { needs: { ok: required<boolean>() } },
+        },
+      },
+      execute: async (facts, scope) => await scope.into.relay({ ...facts, conflictOpt: 7 }),
+    }),
+    targets: { relay: baseRelayToSibB },
+  });
+  expect(() => asEntry(sibATwoHopOmittedTarget)).toThrow('incompatible fact space');
+
+  // 6c. 1-hop `sibA -> sibB` with incompatible edge `request.provides` is rejected both when
+  //     omitting `target:` (optional provide typed in sibA) and when specifying `target: sibA` (required provide).
+  const sibAOneHopOptProvide = sibA.compose('sib-a-one-hop-opt-provide', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: sibA.defineStage({
+      name: 'sib-a-one-hop-opt-end',
+      request: { needs: { req: required<string>() } },
+      into: {
+        peer: {
+          request: { provides: { conflictOpt: optional<number>() } },
+          response: { needs: { ok: required<boolean>() } },
+        },
+      },
+      execute: async (facts, scope) => await scope.into.peer({ ...facts, conflictOpt: 7 }),
+    }),
+    targets: { peer: targetSibB as never },
+  });
+  expect(() => asEntry(sibAOneHopOptProvide)).toThrow('incompatible fact space');
+
+  const sibAOneHopReqTargetProvide = sibA.compose('sib-a-one-hop-req-target-provide', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: sibA.defineStage({
+      name: 'sib-a-one-hop-req-end',
+      request: { needs: { req: required<string>() } },
+      into: {
+        peer: {
+          target: sibA,
+          request: { provides: { conflictOpt: required<number>() } },
+          response: { needs: { ok: required<boolean>() } },
+        },
+      },
+      execute: async (facts, scope) => await scope.into.peer({ ...facts, conflictOpt: 7 }),
+    }),
+    targets: { peer: targetSibB as never },
+  });
+  expect(() => asEntry(sibAOneHopReqTargetProvide)).toThrow('incompatible fact space');
+
+  // 7. Mutual thunk cycle: key originating in spaceA passing untouched through spaceB back to spaceA passes,
+  //    while spaceB introducing a conflicting optional key into spaceA fails.
+  const cycSpaceA = defineFacts<{ req: string; wsOpt: string }, BaseRs>();
+  const cycSpaceB = defineFacts<{ req: string }, BaseRs>();
+  const cycSpaceBConflict = defineFacts<{ req: string; wsOpt: number }, BaseRs>();
+
+  const cycGoodA: ComposedPipeline<{ readonly req: string; readonly wsOpt?: string }, { readonly ok: boolean }> = cycSpaceA.compose('cyc-good-a', {
+    entry: { req: required<string>(), wsOpt: optional<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: cycSpaceA.defineStage({
+      name: 'cyc-good-a-end',
+      request: { needs: { req: required<string>(), wsOpt: optional<string>() } },
+      into: { toB: { target: cycSpaceB, response: { needs: { ok: required<boolean>() } } } },
+      return: { provides: { ok: required<boolean>() } },
+      execute: async (facts, scope) => await scope.into.toB(facts),
+    }),
+    targets: { toB: () => cycGoodB },
+  });
+  const cycGoodB: Pipeline<{ readonly req: string }, { readonly ok: boolean }> = cycSpaceB.compose('cyc-good-b', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: cycSpaceB.defineStage({
+      name: 'cyc-good-b-end',
+      request: { needs: { req: required<string>() } },
+      into: { toA: { target: cycSpaceA, response: { needs: { ok: required<boolean>() } } } },
+      return: { provides: { ok: required<boolean>() } },
+      execute: async (facts, scope) => await scope.into.toA(facts),
+    }),
+    targets: { toA: () => cycGoodA },
+  });
+  expect(() => asEntry(cycGoodA)).not.toThrow();
+
+  const cycBadA: ComposedPipeline<{ readonly req: string; readonly wsOpt?: string }, { readonly ok: boolean }> = cycSpaceA.compose('cyc-bad-a', {
+    entry: { req: required<string>(), wsOpt: optional<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: cycSpaceA.defineStage({
+      name: 'cyc-bad-a-end',
+      request: { needs: { req: required<string>(), wsOpt: optional<string>() } },
+      into: { toB: { target: cycSpaceBConflict, response: { needs: { ok: required<boolean>() } } } },
+      return: { provides: { ok: required<boolean>() } },
+      execute: async (facts, scope) => await scope.into.toB(facts),
+    }),
+    targets: { toB: () => cycBadB },
+  });
+  const cycBadB: Pipeline<{ readonly req: string }, { readonly ok: boolean }> = cycSpaceBConflict.compose('cyc-bad-b', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [
+      cycSpaceBConflict.defineStage({
+        name: 'inject-bad-ws-opt',
+        through: { request: { provides: { wsOpt: optional<number>() } } },
+        execute: async (facts, scope) => await scope.next({ ...facts, wsOpt: 42 }),
+      }),
+    ],
+    ending: cycSpaceBConflict.defineStage({
+      name: 'cyc-bad-b-end',
+      request: { needs: { req: required<string>() } },
+      into: { toA: { target: cycSpaceA, response: { needs: { ok: required<boolean>() } } } },
+      return: { provides: { ok: required<boolean>() } },
+      execute: async (facts, scope) => await scope.into.toA(facts),
+    }),
+    targets: { toA: (() => cycBadA) as never },
+  });
+  expect(() => asEntry(cycBadA)).toThrow('incompatible fact space');
+
+  // 8. Missing or consumed REQUIRED target entry key is still rejected across into boundaries.
+  const targetNeedsReq = base.compose('target-req', {
+    entry: { req: required<string>() },
+    exit: { ok: required<boolean>() },
+    stages: [],
+    ending: base.defineStage({
       name: 'target-req-end',
       request: { needs: { req: required<string>() } },
       return: { provides: { ok: required<boolean>() } },
@@ -356,11 +703,11 @@ it('rejects undeclared optional target entry keys and consumed keys not re-provi
     }),
   });
 
-  const missingReqCaller = space.compose('missing-req-caller', {
+  const missingReqCaller = base.compose('missing-req-caller', {
     entry: {},
     exit: { ok: required<boolean>() },
     stages: [],
-    ending: space.defineStage({
+    ending: base.defineStage({
       name: 'missing-req-end',
       into: { peer: { response: { needs: { ok: required<boolean>() } } } },
       execute: async (facts, scope) => await scope.into.peer(facts as never),
@@ -369,7 +716,7 @@ it('rejects undeclared optional target entry keys and consumed keys not re-provi
   });
   expect(() => asEntry(missingReqCaller)).toThrow('does not guarantee "req"');
 
-  const consumesReqStage = space.defineStage({
+  const consumesReqStage = base.defineStage({
     name: 'consume-req',
     through: {
       request: { needs: { req: required<string>() }, consumes: ['req'] },
@@ -379,11 +726,11 @@ it('rejects undeclared optional target entry keys and consumed keys not re-provi
       return await scope.next(rest);
     },
   });
-  const consumedReqInStage = space.compose('consumed-req-in-stage', {
+  const consumedReqInStage = base.compose('consumed-req-in-stage', {
     entry: { req: required<string>() },
     exit: { ok: required<boolean>() },
     stages: [consumesReqStage],
-    ending: space.defineStage({
+    ending: base.defineStage({
       name: 'end-after-req-consume',
       into: { peer: { response: { needs: { ok: required<boolean>() } } } },
       execute: async (facts, scope) => await scope.into.peer(facts as never),
@@ -392,11 +739,11 @@ it('rejects undeclared optional target entry keys and consumed keys not re-provi
   });
   expect(() => asEntry(consumedReqInStage)).toThrow('does not guarantee "req"');
 
-  const consumedReqOnEdge = space.compose('consumed-req-on-edge', {
+  const consumedReqOnEdge = base.compose('consumed-req-on-edge', {
     entry: { req: required<string>() },
     exit: { ok: required<boolean>() },
     stages: [],
-    ending: space.defineStage({
+    ending: base.defineStage({
       name: 'edge-consume-req',
       request: { needs: { req: required<string>() } },
       into: {
@@ -424,7 +771,7 @@ it('resolves mutual thunk pipelines across operation target spaces and rejects n
   const spaceA = defineFacts<RqA, RsA>();
   const spaceB = defineFacts<RqB, RsB>();
 
-  const pipeA: Pipeline<{ readonly payload: string; readonly hops: number }, { readonly outcome: string }> = spaceA.compose('body-a', {
+  const pipeA: ComposedPipeline<{ readonly payload: string; readonly hops: number }, { readonly outcome: string }> = spaceA.compose('body-a', {
     entry: { payload: required<string>(), hops: required<number>() },
     exit: { outcome: required<string>() },
     stages: [],
@@ -485,8 +832,7 @@ it('resolves mutual thunk pipelines across operation target spaces and rejects n
   host.abort(call).discard();
   host.close();
 
-  // Pure cycle with no terminating return path is rejected at asEntry.
-  const cyc1: Pipeline<{ readonly payload: string; readonly hops: number }, { readonly outcome: string }> = spaceA.compose('cyc-1', {
+  const cyc1: ComposedPipeline<{ readonly payload: string; readonly hops: number }, { readonly outcome: string }> = spaceA.compose('cyc-1', {
     entry: { payload: required<string>(), hops: required<number>() },
     exit: { outcome: required<string>() },
     stages: [],
@@ -573,7 +919,6 @@ it('accepts empty and populated homogeneous runtime plugin target maps and rejec
       targets: plugins,
     }));
 
-  // Empty homogeneous plugin map `{}` assembles cleanly even without an in-place return.
   const emptyEntry = mountEgress({});
   const hEmpty = hostFor<GatewaySvc>({ prefix: 'live', tag: 'gw' });
   const emptyCall = hEmpty.host.run(emptyEntry, { provider: 'missing', payload: 'hi' }, { services: hEmpty.services });
@@ -581,7 +926,6 @@ it('accepts empty and populated homogeneous runtime plugin target maps and rejec
   hEmpty.host.abort(emptyCall).discard();
   hEmpty.host.close();
 
-  // Populated homogeneous plugin map mounts and executes cleanly.
   const alphaSpace = upstreamBase.extend<{ 'alpha.secret': string }, object>();
   const alphaPlugin: UpstreamPlugin = alphaSpace.compose('plugin.alpha', {
     entry: { payload: required<string>() },
@@ -617,20 +961,48 @@ it('accepts empty and populated homogeneous runtime plugin target maps and rejec
   host.abort(call2).discard();
   host.close();
 
-  // Runtime-incompatible dynamically loaded plugin is rejected synchronously at asEntry.
-  const brokenPlugin = alphaSpace.compose('plugin.broken', {
-    entry: { payload: required<string>(), 'alpha.secret': optional<string>() },
+  // Mounted plugin requiring an unprovided key is rejected synchronously at asEntry.
+  const brokenReqPlugin = alphaSpace.compose('plugin.broken-req', {
+    entry: { payload: required<string>(), 'alpha.secret': required<string>() },
     exit: { outcome: required<string>() },
     stages: [],
     ending: alphaSpace.defineStage({
-      name: 'broken.end',
-      request: { needs: { payload: required<string>(), 'alpha.secret': optional<string>() } },
+      name: 'broken-req.end',
+      request: { needs: { payload: required<string>(), 'alpha.secret': required<string>() } },
       return: { provides: { outcome: required<string>() } },
       execute: async ({ payload }) => ({ outcome: payload }),
     }),
   });
-  expect(() => mountEgress({ broken: brokenPlugin as unknown as UpstreamPlugin }))
-    .toThrow('does not provide or declare optional target key "alpha.secret"');
+  expect(() => mountEgress({ broken: brokenReqPlugin as unknown as UpstreamPlugin }))
+    .toThrow('does not guarantee "alpha.secret"');
+
+  // Mounted plugin declaring an optional sibling key reachable from gatewaySpace is rejected synchronously at asEntry.
+  const siblingConflictPlugin = upstreamBase.extend<{ traceId: number }, object>().compose('plugin.sibling-opt', {
+    entry: { payload: required<string>(), traceId: optional<number>() },
+    exit: { outcome: required<string>() },
+    stages: [],
+    ending: upstreamBase.extend<{ traceId: number }, object>().defineStage({
+      name: 'sibling-opt.end',
+      request: { needs: { payload: required<string>(), traceId: optional<number>() } },
+      return: { provides: { outcome: required<string>() } },
+      execute: async ({ payload }) => ({ outcome: payload }),
+    }),
+  });
+  const gatewayWithTrace = gatewaySpace.compose('gateway.with-trace', {
+    entry: { provider: required<string>(), payload: required<string>(), traceId: optional<string>() },
+    exit: { outcome: required<string>(), usageModelKey: optional<string>(), billed: required<boolean>() },
+    stages: [
+      gatewaySpace.defineStage({
+        name: 'needs-trace',
+        through: { request: { needs: { traceId: optional<string>() } } },
+        execute: async (facts, scope) => await scope.next(facts),
+      }),
+      meter,
+    ],
+    ending: dispatch,
+    targets: { beta: betaPlugin, bad: siblingConflictPlugin as unknown as UpstreamPlugin },
+  });
+  expect(() => asEntry(gatewayWithTrace)).toThrow('incompatible fact space');
 
   // Mounted plugin missing a required response need is rejected synchronously at asEntry.
   const missingExitPlugin = upstreamBase.compose('plugin.missing-exit', {

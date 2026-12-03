@@ -10,43 +10,35 @@ import { parseOpenAICompletionsStage } from './stages/parse.ts';
 import type {
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-} from '../../../http/serve-pipeline-http.ts';
-import type {
-  GatewayAuth,
   SelectedCandidate,
   UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
-import {
-  chatOperationFacts,
-  type OpenAICompletionsDelivery,
-} from '../common/facts.ts';
+import { openaiCompletionsHttpFacts } from '../common/facts.ts';
 import { openaiLocalProtocolError } from '../common/lib/protocol-errors.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { optional, required, type ComposedPipeline, type Deferred } from '@floway-dev/pipeline';
 import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
 export interface CreateOpenAICompletionsHttpPipelineOptions {
-  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
+  readonly plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
   readonly egress?: OpenAICompletionsEgressPipeline | (() => OpenAICompletionsEgressPipeline);
   readonly encode?: OpenAICompletionsEncodeStageOptions;
 }
 
 export const createOpenAICompletionsHttpPipeline = (
   options: CreateOpenAICompletionsHttpPipelineOptions,
-): Pipeline<
+): ComposedPipeline<
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-  GatewayServices,
-  keyof HttpPipelineEntryInput,
-  keyof HttpPipelineEntryOutput
+  GatewayServices
 > => {
   const egress = options.egress ?? createOpenAICompletionsEgressPipeline(options.plugins);
 
-  return chatOperationFacts<'openaiCompletions', OpenAICompletionsDelivery>().compose(
+  return openaiCompletionsHttpFacts.compose(
     'chat:openai-completions:http',
     {
       entry: {
@@ -55,7 +47,6 @@ export const createOpenAICompletionsHttpPipeline = (
         'http.headers': required<HttpHeaders>(),
         'http.body': required<Uint8Array | null>(),
         'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
       },
       exit: {
         http: required<HttpResponseFact | null>(),
@@ -65,7 +56,7 @@ export const createOpenAICompletionsHttpPipeline = (
       stages: [
         parseOpenAICompletionsStage,
         createOpenAICompletionsEncodeStage(options.encode),
-        createResolveCandidatesStage({
+        createDiscoverCandidatesStage({
           kind: 'chat',
           filter: candidate => candidate.model.endpoints.openaiCompletions !== undefined,
         }),

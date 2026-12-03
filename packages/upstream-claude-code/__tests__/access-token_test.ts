@@ -306,7 +306,7 @@ describe('ensureClaudeCodeAccessToken (within-isolate herd coalescing)', () => {
       fetcher: directFetcher,
       signal: controller.signal,
       detach: worker => {
-        detached.push(Promise.resolve().then(() => worker({} as never)));
+        detached.push(Promise.resolve().then(worker));
       },
     });
 
@@ -341,7 +341,7 @@ describe('ensureClaudeCodeAccessToken (within-isolate herd coalescing)', () => {
       fetcher: directFetcher,
       signal: controller.signal,
       detach: worker => {
-        detached.push(Promise.resolve().then(() => worker({} as never)));
+        detached.push(Promise.resolve().then(worker));
       },
     });
 
@@ -351,6 +351,50 @@ describe('ensureClaudeCodeAccessToken (within-isolate herd coalescing)', () => {
 
     failRefresh(new Error('oauth backend down'));
     await expect(Promise.all(detached)).rejects.toThrow('oauth backend down');
+  });
+
+  test('coalesced waiter does not invoke its own detach when joining an in-flight OAuth refresh', async () => {
+    let markStarted!: () => void;
+    const fetchStarted = new Promise<void>(resolve => { markStarted = resolve; });
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve; });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      markStarted();
+      await refreshGate;
+      return new Response(JSON.stringify({
+        access_token: 'at_shared', token_type: 'Bearer', expires_in: 3600, refresh_token: 'rt_shared', scope: 'user:inference',
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+
+    const initiatorDetached: Promise<unknown>[] = [];
+    const initiatorDetach = vi.fn((worker: () => Promise<unknown>) => {
+      initiatorDetached.push(Promise.resolve().then(worker));
+    });
+    const waiterDetach = vi.fn((_worker: () => Promise<unknown>) => {});
+
+    const initiator = ensureClaudeCodeAccessToken({
+      upstreamId,
+      repo,
+      fetcher: directFetcher,
+      detach: initiatorDetach,
+    });
+    await fetchStarted;
+    const waiter = ensureClaudeCodeAccessToken({
+      upstreamId,
+      repo,
+      fetcher: directFetcher,
+      detach: waiterDetach,
+    });
+    releaseRefresh();
+
+    const [a, b] = await Promise.all([initiator, waiter]);
+    await Promise.all(initiatorDetached);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(initiatorDetach).toHaveBeenCalledTimes(1);
+    expect(waiterDetach).not.toHaveBeenCalled();
+    expect(a.entry.token).toBe('at_shared');
+    expect(b.entry.token).toBe('at_shared');
   });
 
   test('401 retry joining a concurrent in-flight refresh that returns failedAccessToken re-reads DB and rotates to a fresh token', async () => {

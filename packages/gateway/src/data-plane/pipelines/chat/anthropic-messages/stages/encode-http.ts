@@ -1,13 +1,15 @@
 import type { SelectedCandidate } from '../../../common/facts.ts';
-import { encodeUtf8 } from '../../../common/lib/body-reader.ts';
 import {
-  anthropicInternalErrorPayload,
-  renderProtocolError,
-} from '../../../common/lib/errors.ts';
-import { mergeForwardedHttpHeaders } from '../../../common/lib/headers.ts';
+  abortedHttpResponse,
+  badGatewayHttpResponse,
+  jsonHttpResponse,
+  protocolErrorHttpResponse,
+  sseHttpResponse,
+} from '../../../common/lib/encode-response.ts';
+import { anthropicInternalErrorPayload } from '../../../common/lib/error-envelope.ts';
 import { encodeSseByteStream, serializeSseFrame } from '../../../common/lib/sse.ts';
 import {
-  chatOperationFacts,
+  anthropicMessagesHttpFacts,
   type AnthropicMessagesDelivery,
 } from '../../common/facts.ts';
 import {
@@ -28,7 +30,7 @@ import {
   sseFrame,
   type ProtocolStreamError,
 } from '@floway-dev/protocols/common';
-import { toInternalDebugError, type UpstreamOutcome } from '@floway-dev/upstream';
+import { safeErrorMessage, toInternalDebugError, type UpstreamOutcome } from '@floway-dev/upstream';
 
 export interface CreateEncodeAnthropicMessagesHttpStageOptions {
   readonly keepAliveIntervalMs?: number;
@@ -37,7 +39,7 @@ export interface CreateEncodeAnthropicMessagesHttpStageOptions {
 
 export const createEncodeAnthropicMessagesHttpStage = (
   options?: CreateEncodeAnthropicMessagesHttpStageOptions,
-) => chatOperationFacts<'anthropicMessages', AnthropicMessagesDelivery>().defineStage({
+) => anthropicMessagesHttpFacts.defineStage({
   name: 'anthropic-messages:encode-http',
   through: {
     request: {
@@ -64,55 +66,31 @@ export const createEncodeAnthropicMessagesHttpStage = (
     const { outcome, ...rest } = back;
     const startedAt = back.http?.startedAt ?? performance.now();
 
-    const abortedResponse = () => ({
+    const failBadGateway = (cause: unknown) => ({
       ...rest,
-      http: {
-        status: 499,
-        headers: [] as const,
-        body: new Uint8Array(0),
+      http: badGatewayHttpResponse(cause, back.http, 'anthropic', {
+        signal: scope.signal,
+        ...(scope.services.dump !== undefined ? { dump: scope.services.dump } : {}),
         startedAt,
-      },
-    });
-
-    const badGatewayResponse = (cause: unknown) => ({
-      ...rest,
-      http: {
-        status: 502,
-        headers: [['content-type', 'application/json']] as const,
-        body: encodeUtf8(JSON.stringify(anthropicInternalErrorPayload(toInternalDebugError(cause)))),
-        startedAt,
-      },
+      }),
     });
 
     if (outcome.kind === 'error') {
-      if (scope.signal.aborted) {
-        return abortedResponse();
-      }
-      scope.services.dump?.error(
-        outcome.error.source === 'upstream' ? 'upstream' : 'gateway',
-        outcome.error.source === 'upstream' ? back.selectedCandidate?.upstream.id : undefined,
-      );
-      const rendered = renderProtocolError(outcome.error, back.http, 'anthropic');
       return {
         ...rest,
-        http: {
-          status: rendered.status,
-          headers: rendered.headers,
-          body: rendered.body,
+        http: protocolErrorHttpResponse(outcome.error, back.http, 'anthropic', {
+          signal: scope.signal,
+          ...(scope.services.dump !== undefined ? { dump: scope.services.dump } : {}),
+          ...(back.selectedCandidate !== undefined ? { upstreamId: back.selectedCandidate.upstream.id } : {}),
           startedAt,
-        },
+        }),
       };
     }
 
     if (outcome.kind === 'result') {
       return {
         ...rest,
-        http: {
-          status: back.http?.status ?? 200,
-          headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-          body: encodeUtf8(JSON.stringify(outcome.value)),
-          startedAt,
-        },
+        http: jsonHttpResponse(outcome.value, back.http, { startedAt }),
       };
     }
 
@@ -167,7 +145,7 @@ export const createEncodeAnthropicMessagesHttpStage = (
             sawError = true;
             const message = error.kind === 'transport'
               ? error.message
-              : error.cause instanceof Error ? error.cause.message : String(error.cause);
+              : safeErrorMessage(error.cause);
             if (!producer.signal.aborted) {
               producer.services.dump?.failed(message);
             }
@@ -191,21 +169,9 @@ export const createEncodeAnthropicMessagesHttpStage = (
         });
       });
 
-      const headers = mergeForwardedHttpHeaders(
-        [
-          ['content-type', 'text/event-stream'],
-          ['cache-control', 'no-cache'],
-        ],
-        back.http?.headers,
-      );
       return {
         ...rest,
-        http: {
-          status: back.http?.status ?? 200,
-          headers,
-          body: byteStream,
-          startedAt,
-        },
+        http: sseHttpResponse(byteStream, back.http, { startedAt }),
       };
     }
 
@@ -219,44 +185,27 @@ export const createEncodeAnthropicMessagesHttpStage = (
     try {
       for await (const item of cursor) {
         if (!item.ok) {
-          if (scope.signal.aborted) {
-            return abortedResponse();
-          }
+          if (scope.signal.aborted) return { ...rest, http: abortedHttpResponse(startedAt) };
           const err = item.error;
           const cause = err.kind === 'transport'
             ? new Error(err.message, { cause: err.cause })
             : err.cause;
-          scope.services.dump?.failed(cause);
-          return badGatewayResponse(cause);
+          return failBadGateway(cause);
         }
 
         collectedBytes += estimateJsonValueBytes(item.value, maxCollectBytes - collectedBytes + 1);
         if (collectedBytes > maxCollectBytes) {
-          if (scope.signal.aborted) {
-            return abortedResponse();
-          }
-          const overflow = new Error('Anthropic Messages response accumulation exceeded maximum buffer size.');
-          scope.services.dump?.failed(overflow);
-          return badGatewayResponse(overflow);
+          return failBadGateway(new Error('Anthropic Messages response accumulation exceeded maximum buffer size.'));
         }
 
         if (item.value.type === 'error') {
-          if (scope.signal.aborted) {
-            return abortedResponse();
-          }
-          const error = new Error(item.value.error.message);
-          scope.services.dump?.failed(error);
-          return badGatewayResponse(error);
+          return failBadGateway(new Error(item.value.error.message));
         }
 
         try {
           accumulator.accept(item.value);
         } catch (error) {
-          if (scope.signal.aborted) {
-            return abortedResponse();
-          }
-          scope.services.dump?.failed(error);
-          return badGatewayResponse(error);
+          return failBadGateway(error);
         }
 
         completeness.observe(item.value);
@@ -267,31 +216,17 @@ export const createEncodeAnthropicMessagesHttpStage = (
     }
 
     if (!completeness.isComplete()) {
-      if (scope.signal.aborted) {
-        return abortedResponse();
-      }
-      const missing = new Error(completeness.incompleteMessage);
-      scope.services.dump?.failed(missing);
-      return badGatewayResponse(missing);
+      return failBadGateway(new Error(completeness.incompleteMessage));
     }
 
     try {
       const assembled = accumulator.result();
       return {
         ...rest,
-        http: {
-          status: back.http?.status ?? 200,
-          headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-          body: encodeUtf8(JSON.stringify(assembled)),
-          startedAt,
-        },
+        http: jsonHttpResponse(assembled, back.http, { startedAt }),
       };
     } catch (error) {
-      if (scope.signal.aborted) {
-        return abortedResponse();
-      }
-      scope.services.dump?.failed(error);
-      return badGatewayResponse(error);
+      return failBadGateway(error);
     }
   },
 });

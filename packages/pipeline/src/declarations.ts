@@ -1,4 +1,5 @@
 import { plainRecordEntries } from './facts.ts';
+import type { SpaceLineage } from './space.ts';
 import type { Facts } from './values.ts';
 
 declare const slotBrand: unique symbol;
@@ -51,14 +52,6 @@ export type CheckedKeyMap<Space, M> = {
     : never;
 };
 
-export type CheckedSpaceFreeKeyMap<M> = {
-  readonly [K in keyof M]: ExactEqual<SlotValue<M[K]>, MissingTypeArg> extends true
-    ? ['Missing explicit type argument <T> on required<T>() or optional<T>()']
-    : M[K] extends AnySlot
-      ? M[K]
-      : never;
-};
-
 export type RequiredKeysOfMap<M> = {
   [K in keyof M]-?: M[K] extends { readonly [slotBrand]: { readonly kind: 'required' } } ? K : never;
 }[keyof M] & string;
@@ -73,18 +66,8 @@ export type FactShapeFromMap<Space, M> = {
   readonly [K in OptionalKeysOfMap<M> & keyof Space]?: Space[K];
 };
 
-export type OwnFactShapeFromMap<M> = {
-  readonly [K in RequiredKeysOfMap<M>]-?: SlotValue<M[K]>;
-} & {
-  readonly [K in OptionalKeysOfMap<M>]?: SlotValue<M[K]>;
-};
-
 export type ValuesOfMap<Space, M> = {
   readonly [K in keyof M & keyof Space]: Space[K];
-};
-
-export type OwnValuesOfMap<M> = {
-  readonly [K in keyof M]: SlotValue<M[K]>;
 };
 
 export type RequiredValuesOfMap<Space, M> = {
@@ -95,14 +78,6 @@ export type OptionalValuesOfMap<Space, M> = {
   readonly [K in OptionalKeysOfMap<M> & keyof Space]: Space[K];
 };
 
-export type OwnRequiredValuesOfMap<M> = {
-  readonly [K in RequiredKeysOfMap<M>]: SlotValue<M[K]>;
-};
-
-export type OwnOptionalValuesOfMap<M> = {
-  readonly [K in OptionalKeysOfMap<M>]: SlotValue<M[K]>;
-};
-
 export type EdgeHandoff<FromSpace, ToSpace, N, P, C extends string> = {
   readonly [K in (RequiredKeysOfMap<P> | (OptionalKeysOfMap<P> & Exclude<RequiredKeysOfMap<N>, C>)) & keyof ToSpace]-?: ToSpace[K];
 } & {
@@ -111,20 +86,6 @@ export type EdgeHandoff<FromSpace, ToSpace, N, P, C extends string> = {
   readonly [K in Exclude<RequiredKeysOfMap<N>, C | keyof P> & keyof FromSpace]-?: FromSpace[K];
 } & {
   readonly [K in (Exclude<OptionalKeysOfMap<N>, C | keyof P> | C) & keyof FromSpace]?: K extends C ? never : FromSpace[K];
-};
-
-export type OwnEdgeHandoff<N, P, C extends string> = {
-  readonly [K in RequiredKeysOfMap<P>]-?: SlotValue<P[K]>;
-} & {
-  readonly [K in OptionalKeysOfMap<P> & Exclude<RequiredKeysOfMap<N>, C>]-?:
-  K extends keyof N ? SlotValue<N[K]> | SlotValue<P[K]> : SlotValue<P[K]>;
-} & {
-  readonly [K in Exclude<OptionalKeysOfMap<P>, Exclude<RequiredKeysOfMap<N>, C>>]?:
-  K extends Exclude<OptionalKeysOfMap<N>, C> ? SlotValue<N[K]> | SlotValue<P[K]> : SlotValue<P[K]>;
-} & {
-  readonly [K in Exclude<RequiredKeysOfMap<N>, C | keyof P>]-?: SlotValue<N[K]>;
-} & {
-  readonly [K in Exclude<OptionalKeysOfMap<N>, C | keyof P> | C]?: K extends C ? never : K extends keyof N ? SlotValue<N[K]> : never;
 };
 
 export interface RawSide {
@@ -170,6 +131,7 @@ export interface ParsedThrough {
 export interface ParsedIntoEdge {
   readonly request: ParsedHandoff;
   readonly response: ParsedSide;
+  readonly targetSpace?: SpaceLineage;
 }
 
 const EMPTY_KEYS: Keys = new Map();

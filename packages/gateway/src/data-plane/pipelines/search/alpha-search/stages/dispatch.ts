@@ -1,8 +1,6 @@
-import { gatewayOperationFacts, type GatewayAuth } from '../../../common/facts.ts';
-import type { ConfiguredWebSearchBackend } from '../../../common/lib/web-search-types.ts';
+import { gatewayOperationFacts } from '../../../common/facts.ts';
 import { createSubRequestServices } from '../../../common/services.ts';
-import { resolveConfiguredWebSearchBackend } from '../../local-web-search/lib/backend.ts';
-import { loadWebSearchConfig } from '../../local-web-search/lib/config.ts';
+import { loadWebSearchConfig } from '../../common/lib/config.ts';
 import {
   assertLocalWebSearchSupport,
   executeOperationToText,
@@ -11,24 +9,24 @@ import {
   startBatchFetch,
   UnsupportedLocalWebSearchFeatureError,
   type WebSearchExecutionSession,
-} from '../../local-web-search/lib/operations.ts';
-import {
-  localWebSearchFetchPageEntry,
-  localWebSearchQueryEntry,
-} from '../../local-web-search/operation.ts';
+} from '../../common/lib/operations.ts';
+import { localWebSearchFetchPageEntry } from '../../local-web-search-fetch-page/operation.ts';
+import { localWebSearchQueryEntry } from '../../local-web-search-query/operation.ts';
 import { alphaSearchOperationFacts } from '../lib/facts.ts';
-import { type AlphaSearchRequest, filtersFromAlphaSearchSettings } from '../lib/request-schema.ts';
+import {
+  filtersFromAlphaSearchSettings,
+  type AlphaSearchRequest,
+} from '../lib/request-schema.ts';
 import { getHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { JsonObject } from '@floway-dev/protocols/common';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
 export const alphaSearchDispatchStage = gatewayOperationFacts<'alphaSearch'>().defineStage({
-  name: 'alpha-search:dispatch',
+  name: 'dispatch:alpha-search',
   request: {
     needs: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       payload: required<JsonObject>(),
     },
   },
@@ -102,9 +100,28 @@ export const alphaSearchDispatchStage = gatewayOperationFacts<'alphaSearch'>().d
       );
     }
 
+    if (scope.signal.aborted) {
+      const outcome: UpstreamOutcome<'alphaSearch'> = {
+        kind: 'error',
+        error: {
+          source: 'local',
+          status: 499,
+          body: {
+            error: {
+              type: 'cancelled',
+              message: 'Request aborted.',
+            },
+          },
+        },
+      };
+      return {
+        http: null,
+        outcome,
+      };
+    }
+
     const subServices = createSubRequestServices(scope.services);
     const responseLength = commands.response_length;
-    let configuredBackend: Promise<ConfiguredWebSearchBackend> | undefined;
 
     // Track in-flight sub-request calls so a panic in one parallel branch
     // immediately aborts its siblings and every child call is settled and
@@ -147,24 +164,10 @@ export const alphaSearchDispatchStage = gatewayOperationFacts<'alphaSearch'>().d
 
     const session: WebSearchExecutionSession = {
       ...(isSearchResponseLength(responseLength) ? { responseLength } : {}),
-      getBackend: () => {
-        configuredBackend ??= Promise.resolve(resolveConfiguredWebSearchBackend(webSearchConfig));
-        return configuredBackend;
-      },
-      executeSearch: async args => await runSubRequest(() =>
-        scope.run(localWebSearchQueryEntry, {
-          auth: facts.auth,
-          backend: args.backend,
-          backendName: args.backendName,
-          request: args.request,
-        }, { services: subServices })),
-      executeFetchPage: async args => await runSubRequest(() =>
-        scope.run(localWebSearchFetchPageEntry, {
-          auth: facts.auth,
-          backend: args.backend,
-          backendName: args.backendName,
-          request: args.request,
-        }, { services: subServices })),
+      executeSearch: async request => await runSubRequest(() =>
+        scope.run(localWebSearchQueryEntry, { request }, { services: subServices })),
+      executeFetchPage: async request => await runSubRequest(() =>
+        scope.run(localWebSearchFetchPageEntry, { request }, { services: subServices })),
       filters: filtersFromAlphaSearchSettings(body.settings),
       pageCache: subServices.localWebSearch.pageCache,
       includeSearchActionSources: false,

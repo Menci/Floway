@@ -21,20 +21,20 @@ const toNativePromise = (work: unknown): Promise<unknown> => {
 export class DeferredResource extends Resource<Deferred<unknown>> {
   #value: Promise<unknown> | undefined;
 
-  constructor(holder: Custody, work: unknown, exit: (normal: boolean) => void) {
+  constructor(holder: Custody, work: unknown, exit: (normal: boolean, thrown?: unknown) => void) {
     const promise = toNativePromise(work);
     super('deferred', holder);
     const settled = promise.then(value => {
       try {
         freeze(value);
       } catch (error) {
-        exit(false);
+        exit(false, error);
         throw error;
       }
       exit(true);
       return value;
     }, (error: unknown) => {
-      exit(false);
+      exit(false, error);
       throw error;
     });
     // Suppress unhandled rejections only while the deferred remains unopened in custody.

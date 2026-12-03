@@ -5,6 +5,7 @@ import { buildClaudeCodeCatalog, type ClaudeCodeApiModel } from '../src/models.t
 import { authorizeAndRetryStage } from '../src/pipelines/chat/anthropic-messages/stages/authorize-and-retry.ts';
 import { observeQuotaStage } from '../src/pipelines/chat/anthropic-messages/stages/observe-quota.ts';
 import { observeSentinelStage } from '../src/pipelines/chat/anthropic-messages/stages/observe-sentinel.ts';
+import { observeStreamStage } from '../src/pipelines/chat/anthropic-messages/stages/observe-stream.ts';
 import { shapeRequestStage } from '../src/pipelines/chat/anthropic-messages/stages/shape-request.ts';
 import type {
   ClaudeCodeAccessTokenEntry,
@@ -14,7 +15,7 @@ import type {
 } from '../src/state.ts';
 import { claudeCodeUpstreamPlugin } from '../src/upstream.ts';
 import { getHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
-import { asEntry, required } from '@floway-dev/pipeline';
+import { asEntry, required, type Entry } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
 import {
   collectManagedStream,
@@ -38,7 +39,10 @@ import {
   type FlagId,
   type UpstreamFetcherOptions,
   type UpstreamOutcome,
+  type UpstreamPipeline,
   type UpstreamRecord,
+  type UpstreamRequestEntry,
+  type UpstreamResponseExit,
   type UpstreamRuntimeRepo,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -163,7 +167,34 @@ const seedAccount = (overrides: Partial<ClaudeCodeAccountCredential> = {}): void
   currentRecord = makeRecord({ accounts: [account] });
 };
 
-const entry = asEntry(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
+const entryForAnthropicMessagesPipeline = (
+  pipeline: UpstreamPipeline<'anthropicMessages'>,
+): Entry<UpstreamRequestEntry<'anthropicMessages'>, UpstreamResponseExit<'anthropicMessages'>, UpstreamServices> => {
+  const space = upstreamOperationFacts<'anthropicMessages'>();
+  const dispatch = space.defineStage({
+    name: `test:enter:${pipeline.name}`,
+    request: { needs: upstreamEntrySlots<'anthropicMessages'>() },
+    into: {
+      target: {
+        request: { provides: upstreamEntrySlots<'anthropicMessages'>() },
+        response: {
+          needs: upstreamExitSlots<'anthropicMessages'>(),
+          provides: upstreamExitSlots<'anthropicMessages'>(),
+        },
+      },
+    },
+    execute: async (facts, scope) => await scope.into.target(facts),
+  });
+  return asEntry(space.compose(`test:entry:${pipeline.name}`, {
+    entry: upstreamEntrySlots<'anthropicMessages'>(),
+    exit: upstreamExitSlots<'anthropicMessages'>(),
+    stages: [],
+    ending: dispatch,
+    targets: { target: pipeline },
+  }));
+};
+
+const entry = entryForAnthropicMessagesPipeline(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
 
 const runMessages = async (options: {
   headers?: HttpHeaders;
@@ -684,7 +715,7 @@ describe('claudeCodeUpstreamPlugin — Anthropic Messages pipeline', () => {
     const composed = canarySpace.compose('test:cc-canary', {
       entry: upstreamEntrySlots<'anthropicMessages'>(),
       exit: withCanaryExit(upstreamExitSlots<'anthropicMessages'>()),
-      stages: [shapeRequestStage, authorizeAndRetryStage, observeSentinelStage, observeQuotaStage],
+      stages: [shapeRequestStage, authorizeAndRetryStage, observeSentinelStage, observeQuotaStage, observeStreamStage],
       ending: canaryEnding,
     });
 
@@ -738,7 +769,7 @@ describe('claudeCodeUpstreamPlugin — Anthropic Messages pipeline', () => {
       return sseResponse();
     };
 
-    const messagesEntry = asEntry(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
+    const messagesEntry = entryForAnthropicMessagesPipeline(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
     const harness = createTestHostScope();
     const dpCall = harness.host.run(
       messagesEntry,
@@ -796,7 +827,7 @@ describe('claudeCodeUpstreamPlugin — Anthropic Messages pipeline', () => {
       return sseResponse();
     };
 
-    const messagesEntry = asEntry(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
+    const messagesEntry = entryForAnthropicMessagesPipeline(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
     const harness = createTestHostScope();
     const dpCall = harness.host.run(
       messagesEntry,
@@ -877,7 +908,7 @@ describe('claudeCodeUpstreamPlugin — Anthropic Messages pipeline', () => {
       return sseResponse();
     };
 
-    const messagesEntry = asEntry(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
+    const messagesEntry = entryForAnthropicMessagesPipeline(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
     const harness = createTestHostScope();
     const dpCall = harness.host.run(
       messagesEntry,
@@ -919,5 +950,156 @@ describe('claudeCodeUpstreamPlugin — Anthropic Messages pipeline', () => {
     harness.host.close();
     await harness.settle();
     expect(harness.errors).toEqual([]);
+  });
+
+  test('logs claude_code_messages_stream_incomplete with request-id, cf-ray, and traceresponse when stream ends without message_stop', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const truncatedFetcher: Fetcher = async () => new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(
+            'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_trunc","type":"message","role":"assistant","content":[],"model":"claude-sonnet-4-5-20250929","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":0}}}\n\n',
+          ));
+          controller.close();
+        },
+      }),
+      {
+        status: 200,
+        headers: {
+          'content-type': 'text/event-stream',
+          'request-id': 'req_abc123',
+          'cf-ray': '8f1234567890abcd-SJC',
+          traceresponse: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
+        },
+      },
+    );
+
+    const { answer, streamEvents } = await runMessages({
+      customServices: stubUpstreamServices({ repo, fetcher: async () => truncatedFetcher }),
+    });
+    expect(answer.outcome.kind).toBe('stream');
+    expect(streamEvents?.ok).toBe(false);
+
+    const incompleteLogs = warnSpy.mock.calls
+      .map(args => String(args[0]))
+      .filter(line => line.startsWith('claude_code_messages_stream_incomplete '));
+    expect(incompleteLogs).toHaveLength(1);
+    expect(incompleteLogs[0]).toContain(`upstream_id=${upstreamId}`);
+    expect(incompleteLogs[0]).toContain('model=claude-sonnet-4-5-20250929');
+    expect(incompleteLogs[0]).toContain('request_id=req_abc123');
+    expect(incompleteLogs[0]).toContain('cf_ray=8f1234567890abcd-SJC');
+    expect(incompleteLogs[0]).toContain('trace_response=00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01');
+    expect(incompleteLogs[0]).toContain('terminal_event=null');
+    expect(incompleteLogs[0]).toContain('raw_sse_frames=1');
+  });
+
+  test('logs claude_code_messages_stream_incomplete with cf-ray and traceresponse on mid-stream transport error, and stays silent on complete or wire-error streams', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const transportErrorFetcher: Fetcher = async () => new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(
+            'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_err","type":"message","role":"assistant","content":[],"model":"claude-sonnet-4-5-20250929","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":5,"output_tokens":0}}}\n\n',
+          ));
+          controller.error(new Error('socket reset mid-stream'));
+        },
+      }),
+      {
+        status: 200,
+        headers: {
+          'content-type': 'text/event-stream',
+          'cf-ray': '9a0000000000ffff-NRT',
+          traceresponse: '00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01',
+        },
+      },
+    );
+
+    const transportFailure = await runMessages({
+      customServices: stubUpstreamServices({ repo, fetcher: async () => transportErrorFetcher }),
+    });
+    expect(transportFailure.streamEvents?.ok).toBe(false);
+    const transportLogs = warnSpy.mock.calls
+      .map(args => String(args[0]))
+      .filter(line => line.startsWith('claude_code_messages_stream_incomplete '));
+    expect(transportLogs).toHaveLength(1);
+    expect(transportLogs[0]).toContain('cf_ray=9a0000000000ffff-NRT');
+    expect(transportLogs[0]).toContain('trace_response=00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01');
+    expect(transportLogs[0]).toContain('socket reset mid-stream');
+
+    warnSpy.mockClear();
+
+    // Complete stream ending with message_stop must not emit stream_incomplete.
+    const completeFetcher: Fetcher = async () => sseResponse({
+      'cf-ray': '1111111111111111-SJC',
+      traceresponse: '00-11111111111111111111111111111111-2222222222222222-01',
+    });
+    const complete = await runMessages({
+      customServices: stubUpstreamServices({ repo, fetcher: async () => completeFetcher }),
+    });
+    expect(complete.streamEvents?.ok).toBe(true);
+    expect(warnSpy.mock.calls.some(args => String(args[0]).startsWith('claude_code_messages_stream_incomplete'))).toBe(false);
+
+    // Clean upstream SSE error event is a terminal wire event and must not emit stream_incomplete.
+    const wireErrorFetcher: Fetcher = async () => new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(
+            'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n',
+          ));
+          controller.close();
+        },
+      }),
+      {
+        status: 200,
+        headers: {
+          'content-type': 'text/event-stream',
+          'cf-ray': '2222222222222222-SJC',
+        },
+      },
+    );
+    const wireError = await runMessages({
+      customServices: stubUpstreamServices({ repo, fetcher: async () => wireErrorFetcher }),
+    });
+    expect(wireError.streamEvents?.ok).toBe(false);
+    expect(warnSpy.mock.calls.some(args => String(args[0]).startsWith('claude_code_messages_stream_incomplete'))).toBe(false);
+  });
+
+  test('logs claude_code_messages_stream_incomplete when event: error carries malformed JSON', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const malformedErrorFetcher: Fetcher = async () => new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(
+            'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_bad_err","type":"message","role":"assistant","content":[],"model":"claude-sonnet-4-5-20250929","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":5,"output_tokens":0}}}\n\n'
+            + 'event: error\ndata: {broken\n\n',
+          ));
+          controller.close();
+        },
+      }),
+      {
+        status: 200,
+        headers: {
+          'content-type': 'text/event-stream',
+          'request-id': 'req_malformed_err',
+          'cf-ray': '3333333333333333-SJC',
+          traceresponse: '00-33333333333333333333333333333333-4444444444444444-01',
+        },
+      },
+    );
+
+    const malformed = await runMessages({
+      customServices: stubUpstreamServices({ repo, fetcher: async () => malformedErrorFetcher }),
+    });
+    expect(malformed.streamEvents?.ok).toBe(false);
+
+    const logs = warnSpy.mock.calls
+      .map(args => String(args[0]))
+      .filter(line => line.startsWith('claude_code_messages_stream_incomplete '));
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain('request_id=req_malformed_err');
+    expect(logs[0]).toContain('cf_ray=3333333333333333-SJC');
+    expect(logs[0]).toContain('trace_response=00-33333333333333333333333333333333-4444444444444444-01');
+    expect(logs[0]).toContain('terminal_event=null');
+    expect(logs[0]).toContain('raw_sse_frames=1');
   });
 });

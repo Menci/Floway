@@ -13,9 +13,6 @@ const base: InternalModel = {
   endpoints: { openaiChatCompletions: {} },
 };
 
-// A realistic bundled entry — richer than the miss-path BASELINE and used as
-// `source` when the caller matched the registry model against the codex
-// bundled catalog.
 const bundledBase: CatalogModel = {
   slug: 'gpt-5.5',
   display_name: 'GPT-5.5',
@@ -50,11 +47,6 @@ describe('synthesizeCatalogEntry', () => {
     expect(entry.multi_agent_version).toBe('v2');
     expect(entry.supported_reasoning_levels).toEqual([]);
     expect(entry.service_tiers).toEqual([]);
-    // Synthesized models get a vendored Codex-CLI agent prompt (adapted from
-    // openai/codex's gpt-5.5 entry) — see synthesized-base-instructions.ts.
-    // The opening paragraph names the routed model so an introspection
-    // question resolves against it rather than the "Codex" persona's
-    // trained-in GPT lineage association.
     expect(entry.base_instructions as string).toContain('DeepSeek V4 Pro');
     expect(entry.base_instructions as string).toContain('deepseek-v4-pro');
     expect(entry.model_messages?.instructions_template).toBe(entry.base_instructions);

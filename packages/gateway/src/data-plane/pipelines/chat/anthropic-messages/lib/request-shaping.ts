@@ -1,12 +1,12 @@
 import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
+import { applyAliasRulesToAnthropicMessages } from '../../common/lib/shaping.ts';
 import { chatTargetPicker } from '../../common/lib/target-picker.ts';
 import { filterHeaders, getHeader, type HttpHeaders } from '@floway-dev/http';
 import {
   parseAnthropicBetaHeader,
   type AnthropicMessagesPayload,
-  type AnthropicMessagesThinkingDisplay,
 } from '@floway-dev/protocols/anthropic-messages';
-import { isFastServiceTier, isJsonObject, type AliasRules } from '@floway-dev/protocols/common';
+import { isJsonObject, type AliasRules } from '@floway-dev/protocols/common';
 import type { AnthropicMessagesRequestPayload, FlagId } from '@floway-dev/upstream';
 
 export const anthropicMessagesGenerateTarget = chatTargetPicker([
@@ -80,58 +80,11 @@ export const normalizeAnthropicMessagesEmptyToolsToolChoice = (
   return { ...body, tool_choice: { type: 'none' } };
 };
 
-const mapSummaryToAnthropicMessagesDisplay = (summary: string): AnthropicMessagesThinkingDisplay | undefined => {
-  switch (summary) {
-  case 'concise':
-  case 'detailed':
-    return 'summarized';
-  case 'omitted':
-    return 'omitted';
-  case 'auto':
-    return undefined;
-  default:
-    return summary as AnthropicMessagesThinkingDisplay;
-  }
-};
-
 export const applyRulesToUpstreamAnthropicMessages = (
   body: AnthropicMessagesPayload,
   rules: AliasRules | undefined,
-): AnthropicMessagesPayload => {
-  if (rules === undefined) return body;
-  let next: AnthropicMessagesPayload = { ...body };
-
-  if (rules.reasoning !== undefined) {
-    const { effort, budget_tokens: budgetTokens, adaptive, summary } = rules.reasoning;
-    if (effort !== undefined) {
-      next = { ...next, output_config: { ...next.output_config, effort } };
-    }
-    const display = summary !== undefined ? mapSummaryToAnthropicMessagesDisplay(summary) : undefined;
-    const displayPart = display !== undefined ? { display } : {};
-    if (adaptive === true) {
-      const priorThinking = next.thinking?.type === 'enabled'
-        ? next.thinking.display === undefined ? {} : { display: next.thinking.display }
-        : next.thinking;
-      next = { ...next, thinking: { ...priorThinking, type: 'adaptive', ...displayPart } };
-    } else if (budgetTokens !== undefined) {
-      next = { ...next, thinking: { ...next.thinking, type: 'enabled', budget_tokens: budgetTokens, ...displayPart } };
-    } else if (display !== undefined && (next.thinking?.type === 'enabled' || next.thinking?.type === 'adaptive')) {
-      next = { ...next, thinking: { ...next.thinking, ...displayPart } };
-    }
-  }
-
-  if (rules.serviceTier !== undefined) {
-    if (isFastServiceTier(rules.serviceTier)) {
-      const { service_tier: _tier, ...rest } = next;
-      next = { ...rest, speed: 'fast' };
-    } else {
-      const { speed: _speed, ...rest } = next;
-      next = { ...rest, service_tier: rules.serviceTier };
-    }
-  }
-
-  return next;
-};
+): AnthropicMessagesPayload =>
+  rules === undefined ? body : applyAliasRulesToAnthropicMessages(body, rules);
 
 export type ParseAnthropicHttpPayloadResult =
   | {

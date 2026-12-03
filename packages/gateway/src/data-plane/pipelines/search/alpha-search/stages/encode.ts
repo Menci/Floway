@@ -1,13 +1,14 @@
 import { gatewayOperationFacts } from '../../../common/facts.ts';
-import { encodeUtf8 } from '../../../common/lib/body-reader.ts';
-import { renderProtocolError } from '../../../common/lib/errors.ts';
-import { mergeForwardedHttpHeaders } from '../../../common/lib/headers.ts';
+import {
+  jsonHttpResponse,
+  protocolErrorHttpResponse,
+} from '../../../common/lib/encode-response.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
 export const alphaSearchEncodeStage = gatewayOperationFacts<'alphaSearch'>().defineStage({
-  name: 'alpha-search:encode',
+  name: 'encode:alpha-search',
   through: {
     response: {
       needs: {
@@ -23,29 +24,16 @@ export const alphaSearchEncodeStage = gatewayOperationFacts<'alphaSearch'>().def
   execute: async (facts, scope) => {
     const back = await scope.next(facts);
     const { outcome, ...rest } = back;
+    const startedAt = back.http?.startedAt ?? performance.now();
 
     if (outcome.kind === 'error') {
-      if (scope.signal.aborted) {
-        return {
-          ...rest,
-          http: {
-            status: 499,
-            headers: [],
-            body: new Uint8Array(),
-            startedAt: back.http?.startedAt ?? performance.now(),
-          },
-        };
-      }
-      scope.services.dump?.error(outcome.error.source === 'upstream' ? 'upstream' : 'gateway');
-      const rendered = renderProtocolError(outcome.error, back.http, 'openai');
       return {
         ...rest,
-        http: {
-          status: rendered.status,
-          headers: rendered.headers,
-          body: rendered.body,
-          startedAt: back.http?.startedAt ?? performance.now(),
-        },
+        http: protocolErrorHttpResponse(outcome.error, back.http, 'openai', {
+          signal: scope.signal,
+          ...(scope.services.dump !== undefined ? { dump: scope.services.dump } : {}),
+          startedAt,
+        }),
       };
     }
 
@@ -55,12 +43,7 @@ export const alphaSearchEncodeStage = gatewayOperationFacts<'alphaSearch'>().def
 
     return {
       ...rest,
-      http: {
-        status: back.http?.status ?? 200,
-        headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-        body: encodeUtf8(JSON.stringify(outcome.value)),
-        startedAt: back.http?.startedAt ?? performance.now(),
-      },
+      http: jsonHttpResponse(outcome.value, back.http, { startedAt }),
     };
   },
 });

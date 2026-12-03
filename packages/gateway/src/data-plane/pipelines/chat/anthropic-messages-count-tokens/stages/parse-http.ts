@@ -1,11 +1,11 @@
-import { badRequestResponse } from '../../../common/lib/errors.ts';
+import { badRequestResponse } from '../../../common/lib/error-envelope.ts';
 import { parseAnthropicHttpPayload } from '../../anthropic-messages/lib/request-shaping.ts';
 import { chatOperationFacts } from '../../common/facts.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesRequestPayload } from '@floway-dev/upstream';
 
-export const parseAnthropicMessagesCountTokensHttpStage = chatOperationFacts<'anthropicMessagesCountTokens'>().defineStage({
+export const parseAnthropicMessagesCountTokensHttpStage = chatOperationFacts('anthropicMessagesCountTokens').defineStage({
   name: 'anthropic-messages-count-tokens:parse-http',
   through: {
     request: {

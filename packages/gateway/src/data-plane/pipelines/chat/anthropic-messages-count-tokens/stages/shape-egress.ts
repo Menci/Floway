@@ -4,7 +4,7 @@ import {
   type SelectedCandidate,
 } from '../../../common/facts.ts';
 import { applyRulesToUpstreamAnthropicMessages } from '../../anthropic-messages/lib/request-shaping.ts';
-import { applyAnthropicMessagesRoleCompatibility } from '../../common/lib/role-compatibility.ts';
+import { applyAnthropicMessagesRoleCompatibility } from '../../common/lib/shaping.ts';
 import { optional, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesRequestPayload } from '@floway-dev/upstream';
 

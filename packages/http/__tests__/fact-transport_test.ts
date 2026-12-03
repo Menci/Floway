@@ -39,7 +39,7 @@ interface TransportServices {
 const transportSpace = defineFacts<TransportRequestFacts, TransportResponseFacts, TransportServices>({
   handles: {
     response: {
-      httpResult: [['value', 'body']],
+      httpResult: { value: { body: true } },
     },
   },
 });
@@ -279,6 +279,111 @@ describe('sendHttpRequest', () => {
       expect(httpResult.error.kind, label).toBe('transport');
       expect(httpResult.error.cause, label).toBe(thrown);
       expect(httpResult.error.message, label).toBe(expectedMessage);
+
+      host.discard(call);
+      host.close();
+      await settle();
+      expect(errors).toEqual([]);
+    }
+  });
+
+  it('safely formats Object.create(null) and uncoercible throws from fetcher, body reads, and abort reasons without throwing TypeError', async () => {
+    const nullProto = Object.create(null) as Record<string, unknown>;
+    nullProto.detail = 'null-prototype rejection';
+    const hostilePrimitive = {
+      [Symbol.toPrimitive]() {
+        throw new Error('cannot coerce');
+      },
+    };
+
+    // 1. Pre-header fetcher throws Object.create(null) and hostile toPrimitive object.
+    for (const thrown of [nullProto, hostilePrimitive] as const) {
+      const { host, errors, settle } = makeHost();
+      const call = host.run(httpEntry, {
+        'http.url': 'https://api.example.com/v1/null-proto-fetch',
+        'http.method': 'POST',
+        'http.headers': [],
+        'http.body': null,
+      }, {
+        services: {
+          fetcher: async () => {
+            throw thrown;
+          },
+        },
+      });
+
+      const { httpResult } = await call;
+      expect(httpResult.ok).toBe(false);
+      if (httpResult.ok) throw new Error('expected Err');
+      expect(httpResult.error.kind).toBe('transport');
+      expect(httpResult.error.cause).toBe(thrown);
+      expect(httpResult.error.message).toBe('[object Object]');
+
+      host.discard(call);
+      host.close();
+      await settle();
+      expect(errors).toEqual([]);
+    }
+
+    // 2. Mid-stream body read rejects with Object.create(null).
+    {
+      const midStreamNullProto = Object.create(null) as Record<string, unknown>;
+      const underlying = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(midStreamNullProto);
+        },
+      });
+      const { host, errors, settle } = makeHost();
+      const call = host.run(httpEntry, {
+        'http.url': 'https://api.example.com/v1/null-proto-stream',
+        'http.method': 'GET',
+        'http.headers': [],
+        'http.body': null,
+      }, {
+        services: { fetcher: async () => new Response(underlying, { status: 200 }) },
+      });
+
+      const { httpResult } = await call;
+      expect(httpResult.ok).toBe(true);
+      if (!httpResult.ok || httpResult.value.body === null) throw new Error('expected body stream');
+
+      const { chunks, error } = await readAll(host, httpResult.value.body);
+      expect(chunks).toEqual([]);
+      expect(error).toEqual({
+        kind: 'transport',
+        cause: midStreamNullProto,
+        message: '[object Object]',
+      });
+
+      host.discard(call);
+      host.close();
+      await settle();
+      expect(errors).toEqual([]);
+    }
+
+    // 3. Pre-aborted signal carrying Object.create(null) reason.
+    {
+      const abortNullProto = Object.create(null) as Record<string, unknown>;
+      const fetcher = vi.fn<Fetcher>(async () => new Response('unreachable'));
+      const { host, controller, errors, settle } = makeHost();
+      controller.abort(abortNullProto);
+
+      const call = host.run(httpEntry, {
+        'http.url': 'https://api.example.com/v1/null-proto-abort',
+        'http.method': 'GET',
+        'http.headers': [],
+        'http.body': null,
+      }, { services: { fetcher } });
+
+      const { httpResult } = await call;
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(httpResult.ok).toBe(false);
+      if (httpResult.ok) throw new Error('expected Err');
+      expect(httpResult.error).toEqual({
+        kind: 'transport',
+        cause: abortNullProto,
+        message: '[object Object]',
+      });
 
       host.discard(call);
       host.close();
@@ -766,7 +871,7 @@ describe('sendHttpRequest', () => {
       { http: HttpResponseFact | null },
       { fetcher: Fetcher; tag: string }
     >({
-      handles: { response: { http: [['body']] } },
+      handles: { response: { http: { body: true } } },
     });
 
     const throughStage = customSpace.defineStage({

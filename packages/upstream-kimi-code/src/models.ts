@@ -1,10 +1,20 @@
-import type { KimiCodeUpstreamConfig } from './config.ts';
+import { assertKimiCodeUpstreamRecord, type KimiCodeUpstreamConfig } from './config.ts';
+import { KIMI_CODE_DEFAULT_FLAGS } from './defaults.ts';
 import { kimiCodeFetch } from './fetch.ts';
 import type { KimiCodeUpstreamData } from './model-selection.ts';
 import { pricingForKimiCodePublicModelId } from './pricing.ts';
 import { kimiCodeModelLabel, parseKimiCodeModelName, publicKimiCodeModelId } from './public-model-id.ts';
 import { object, string, number } from './validation.ts';
-import { fetchUpstreamModels, UpstreamModelsUnavailableError, type Fetcher, type FlagId, type UpstreamModel } from '@floway-dev/upstream';
+import {
+  fetchUpstreamModels,
+  resolveEffectiveFlags,
+  UpstreamModelsUnavailableError,
+  type Fetcher,
+  type FlagId,
+  type UpstreamGetModelsOptions,
+  type UpstreamModel,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 
 // Capability and effort metadata are authoritative; display names establish
 // public presentation ids and model-version identity. Only catalog ids are
@@ -109,7 +119,11 @@ const projectCatalog = (value: unknown, enabledFlags: readonly FlagId[]): Upstre
   });
 };
 
-export const fetchKimiCodeModels = (config: KimiCodeUpstreamConfig, fetcher: Fetcher, enabledFlags: readonly FlagId[]): Promise<UpstreamModel[]> =>
+export const fetchKimiCodeModels = (
+  config: KimiCodeUpstreamConfig,
+  fetcher: Fetcher,
+  enabledFlags: readonly FlagId[],
+): Promise<UpstreamModel[]> =>
   fetchUpstreamModels(
     () => kimiCodeFetch(config, '/models', { method: 'GET' }, fetcher),
     value => {
@@ -120,3 +134,12 @@ export const fetchKimiCodeModels = (config: KimiCodeUpstreamConfig, fetcher: Fet
       }
     },
   );
+
+export const getKimiCodeModels = (
+  record: UpstreamRecord,
+  options: UpstreamGetModelsOptions,
+): Promise<readonly UpstreamModel[]> => {
+  const { config } = assertKimiCodeUpstreamRecord(record);
+  const enabledFlags = resolveEffectiveFlags([KIMI_CODE_DEFAULT_FLAGS, record.flagOverrides]);
+  return fetchKimiCodeModels(config, options.fetcher, enabledFlags);
+};

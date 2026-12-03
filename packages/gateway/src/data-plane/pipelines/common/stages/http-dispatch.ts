@@ -1,7 +1,5 @@
-import { matchDataPlaneHttpRoute } from '../../../http/routes-table.ts';
 import {
   gatewayBaseFacts,
-  type GatewayAuth,
   type SelectedCandidate,
   type UsageEntry,
 } from '../facts.ts';
@@ -11,53 +9,55 @@ import { optional, required, type Deferred } from '@floway-dev/pipeline';
 
 const NOT_FOUND_HEADERS: HttpHeaders = [['content-type', 'application/json']];
 
-export const httpDispatchStage = gatewayBaseFacts.defineStage({
-  name: 'http-dispatch',
-  request: {
-    needs: {
-      'http.url': required<string>(),
-      'http.method': required<string>(),
-      'http.headers': required<HttpHeaders>(),
-      'http.body': required<Uint8Array | null>(),
-      'serve.startedAt': required<number>(),
-      auth: required<GatewayAuth>(),
-    },
-  },
-  into: {
-    response: {
+export type MatchDataPlaneHttpRoute = (method: string, pathname: string) => { readonly id: string } | null;
+
+export const createHttpDispatchStage = (matchRoute: MatchDataPlaneHttpRoute) =>
+  gatewayBaseFacts.defineStage({
+    name: 'http-dispatch',
+    request: {
       needs: {
+        'http.url': required<string>(),
+        'http.method': required<string>(),
+        'http.headers': required<HttpHeaders>(),
+        'http.body': required<Uint8Array | null>(),
+        'serve.startedAt': required<number>(),
+      },
+    },
+    into: {
+      response: {
+        needs: {
+          http: required<HttpResponseFact | null>(),
+          selectedCandidate: optional<SelectedCandidate>(),
+          usage: optional<Deferred<readonly UsageEntry[]>>(),
+        },
+      },
+    },
+    return: {
+      provides: {
         http: required<HttpResponseFact | null>(),
         selectedCandidate: optional<SelectedCandidate>(),
         usage: optional<Deferred<readonly UsageEntry[]>>(),
       },
     },
-  },
-  return: {
-    provides: {
-      http: required<HttpResponseFact | null>(),
-      selectedCandidate: optional<SelectedCandidate>(),
-      usage: optional<Deferred<readonly UsageEntry[]>>(),
-    },
-  },
-  execute: async (facts, scope) => {
-    const route = matchDataPlaneHttpRoute(facts['http.method'], new URL(facts['http.url']).pathname);
-    const target = route !== null ? scope.into[route.id] : undefined;
-    if (target === undefined) {
-      return {
-        http: {
-          status: 404,
-          headers: NOT_FOUND_HEADERS,
-          body: encodeUtf8(JSON.stringify({
-            error: {
-              message: 'Not Found',
-              type: 'invalid_request_error',
-            },
-          })),
-          startedAt: performance.now(),
-        },
-      };
-    }
+    execute: async (facts, scope) => {
+      const route = matchRoute(facts['http.method'], new URL(facts['http.url']).pathname);
+      const target = route !== null ? scope.into[route.id] : undefined;
+      if (target === undefined) {
+        return {
+          http: {
+            status: 404,
+            headers: NOT_FOUND_HEADERS,
+            body: encodeUtf8(JSON.stringify({
+              error: {
+                message: 'Not Found',
+                type: 'invalid_request_error',
+              },
+            })),
+            startedAt: performance.now(),
+          },
+        };
+      }
 
-    return await target(facts);
-  },
-});
+      return await target(facts);
+    },
+  });

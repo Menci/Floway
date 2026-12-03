@@ -1,5 +1,5 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
-import { gatewayOperationFacts } from '../../../common/facts.ts';
+import { rerankFacts } from '../lib/facts.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import {
@@ -8,8 +8,8 @@ import {
 } from '@floway-dev/protocols/rerank';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
-export const rerankFilterCandidatesStage = gatewayOperationFacts<'rerank'>().defineStage({
-  name: 'rerank:filter-candidates',
+export const rerankFilterCandidatesStage = rerankFacts.defineStage({
+  name: 'filter-candidates:rerank',
   through: {
     request: {
       needs: {

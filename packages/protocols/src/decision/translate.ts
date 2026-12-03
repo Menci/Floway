@@ -485,7 +485,7 @@ export const serializeDecisionRequest = (protocol: DecisionProtocol, model: stri
 
 // --- response parsing -----------------------------------------------------
 
-export class DecisionResponseValidationError extends Error {
+class DecisionResponseValidationError extends Error {
   override readonly name = 'DecisionResponseValidationError';
 }
 
@@ -655,7 +655,7 @@ export const parseDecisionResponse = (protocol: DecisionProtocol, body: unknown)
   }
 };
 
-export const decodeDecisionResponse = (protocol: DecisionProtocol, body: unknown): Result<CanonicalDecisionResponse, DecisionResponseValidationError> => {
+export const decodeDecisionResponse = (protocol: DecisionProtocol, body: unknown): Result<CanonicalDecisionResponse, Error> => {
   try {
     return { ok: true, value: parseDecisionResponse(protocol, body) };
   } catch (error) {

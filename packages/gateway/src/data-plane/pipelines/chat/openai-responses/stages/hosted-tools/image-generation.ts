@@ -8,15 +8,12 @@ import type {
   ServerToolSlotResult,
 } from './types.ts';
 import { sleep } from '../../../../../../shared/sleep.ts';
-import type {
-  GatewayAuth,
-  GatewaySubRequestEntries,
-} from '../../../../common/facts.ts';
+import type { GatewaySubRequestEntries } from '../../../../common/facts.ts';
+import { createSubRequestServices, type GatewayServices } from '../../../../common/services.ts';
 import type {
   ExternalImageFetcher,
   ExternalImageFetchResult,
-} from '../../../../common/lib/external-image-fetcher.ts';
-import { createSubRequestServices, type GatewayServices } from '../../../../common/services.ts';
+} from '../../../common/lib/external-images.ts';
 import { getHeader, type HttpHeaders } from '@floway-dev/http';
 import type { ProducerScope } from '@floway-dev/pipeline';
 import { dimensionsFromBytes, type ImageProcessor } from '@floway-dev/platform';
@@ -44,7 +41,7 @@ import {
   type OpenAIResponsesOutputImageGenerationCall,
   type OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
-import type { ProtocolError } from '@floway-dev/upstream';
+import { safeErrorMessage, type ProtocolError } from '@floway-dev/upstream';
 
 export const SHIM_TOOL_NAME = 'image_generation';
 export const DEFAULT_IMAGE_MODEL = 'gpt-image-2';
@@ -1028,7 +1025,6 @@ export const imageTerminal = (
 
 interface ShimState {
   readonly config: MaterializedImageGenerationConfig;
-  readonly auth: GatewayAuth;
   readonly subRequests: GatewaySubRequestEntries;
   imageDispatchCount: number;
 }
@@ -1081,7 +1077,6 @@ const streamImageGeneration = (
           state.subRequests.imageEdits,
           {
             'http.headers': [],
-            auth: state.auth,
             requestedModel: state.config.model,
             payload: editPayload,
           },
@@ -1091,7 +1086,6 @@ const streamImageGeneration = (
           state.subRequests.imageGenerations,
           {
             'http.headers': [],
-            auth: state.auth,
             requestedModel: state.config.model,
             payload: generationsPayload!,
           },
@@ -1107,7 +1101,7 @@ const streamImageGeneration = (
     }
 
     if (answer.outcome.kind === 'error') {
-      producer.discard(call);
+      producer.abort(call).discard();
       if (producer.signal.aborted) {
         return abortedTerminal();
       }
@@ -1156,65 +1150,66 @@ const streamImageGeneration = (
         });
       }
 
-      // Streaming image sub-request: decode partial images and read any SSE
-      // error `code`/`type` from terminal `Err` items.
+      // Streaming image sub-request: decode partial images, stop immediately on
+      // `.completed`, and read SSE error `code`/`type` from terminal `Err` items.
+      // Outer `finally` aborts `call` BEFORE discarding `answer.outcome.stream`
+      // so draining never pulls un-aborted frames past `.completed`.
       const cursor = producer.read(answer.outcome.stream);
       let finalB64: string | undefined;
       let finalEcho: EchoFields = {};
-      try {
-        for await (const item of cursor) {
-          if (!item.ok) {
-            if (producer.signal.aborted) {
-              return abortedTerminal();
-            }
-            if (item.error.kind === 'protocol' && item.error.event !== undefined) {
-              const rawEvent = item.error.event;
-              const details = isJsonObject(rawEvent.error) ? rawEvent.error : rawEvent;
-              const code = typeof details.code === 'string' ? details.code : 'server_error';
-              const errType = typeof details.type === 'string' ? details.type : 'image_generation_error';
-              const message = typeof details.message === 'string'
-                ? details.message
-                : 'Image backend stream reported an error.';
-              return imageTerminal(prompt, action, {
-                ok: false,
-                error: {
-                  type: errType,
-                  code,
-                  message,
-                  retryable: isRetryableImageError(code, errType),
-                },
-              });
-            }
-            const message = item.error.kind === 'transport'
-              ? item.error.message
-              : item.error.cause instanceof Error ? item.error.cause.message : String(item.error.cause);
+      for await (const item of cursor) {
+        if (!item.ok) {
+          if (producer.signal.aborted) {
+            return abortedTerminal();
+          }
+          if (item.error.kind === 'protocol' && item.error.event !== undefined) {
+            const rawEvent = item.error.event;
+            const details = isJsonObject(rawEvent.error) ? rawEvent.error : rawEvent;
+            const code = typeof details.code === 'string' ? details.code : 'server_error';
+            const errType = typeof details.type === 'string' && details.type !== 'error'
+              ? details.type
+              : 'image_generation_error';
+            const message = typeof details.message === 'string'
+              ? details.message
+              : 'Image backend stream reported an error.';
             return imageTerminal(prompt, action, {
               ok: false,
               error: {
-                type: 'image_generation_error',
-                code: 'server_error',
+                type: errType,
+                code,
                 message,
-                retryable: true,
+                retryable: isRetryableImageError(code, errType),
               },
             });
           }
-
-          const evt = item.value.data;
-          const type = typeof evt.type === 'string' ? evt.type : '';
-          if (type.endsWith('.partial_image')) {
-            yield {
-              type: 'response.image_generation_call.partial_image',
-              partial_image_index: typeof evt.partial_image_index === 'number' ? evt.partial_image_index : 0,
-              partial_image_b64: typeof evt.b64_json === 'string' ? evt.b64_json : '',
-              ...extractEcho(evt),
-            };
-          } else if (type.endsWith('.completed')) {
-            finalB64 = typeof evt.b64_json === 'string' ? evt.b64_json : undefined;
-            finalEcho = extractEcho(evt);
-          }
+          const message = item.error.kind === 'transport'
+            ? item.error.message
+            : safeErrorMessage(item.error.cause);
+          return imageTerminal(prompt, action, {
+            ok: false,
+            error: {
+              type: 'image_generation_error',
+              code: 'server_error',
+              message,
+              retryable: true,
+            },
+          });
         }
-      } finally {
-        cursor.discard();
+
+        const evt = item.value.data;
+        const type = typeof evt.type === 'string' ? evt.type : '';
+        if (type.endsWith('.partial_image')) {
+          yield {
+            type: 'response.image_generation_call.partial_image',
+            partial_image_index: typeof evt.partial_image_index === 'number' ? evt.partial_image_index : 0,
+            partial_image_b64: typeof evt.b64_json === 'string' ? evt.b64_json : '',
+            ...extractEcho(evt),
+          };
+        } else if (type.endsWith('.completed')) {
+          finalB64 = typeof evt.b64_json === 'string' ? evt.b64_json : undefined;
+          finalEcho = extractEcho(evt);
+          break;
+        }
       }
 
       if (finalB64 === undefined) {
@@ -1234,7 +1229,7 @@ const streamImageGeneration = (
         echo: finalEcho,
       });
     } finally {
-      producer.discard(call);
+      producer.abort(call).discard();
     }
   }
 };
@@ -1402,7 +1397,6 @@ export const imageGenerationServerTool: ServerToolRegistration = async context =
 
   const state: ShimState = {
     config: materializedConfig,
-    auth: context.auth,
     subRequests: context.subRequests,
     imageDispatchCount: 0,
   };

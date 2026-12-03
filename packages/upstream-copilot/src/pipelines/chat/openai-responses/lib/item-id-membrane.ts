@@ -42,8 +42,9 @@ const COPILOT_OUTPUT_ITEM_POLICIES = {
 type CopilotOutputItemType = keyof typeof COPILOT_OUTPUT_ITEM_POLICIES;
 type CarrierItem = CanonicalOpenAIResponsesInputItem | OpenAIResponsesOutputItemEx;
 
-const recognizeOutputItemType = (item: { readonly type: string }): CopilotOutputItemType | null => {
-  if (isOpenAIResponsesCompactionItem(item)) return 'compaction';
+const recognizeOutputItemType = (item: unknown): CopilotOutputItemType | null => {
+  if (!isJsonObject(item) || typeof item.type !== 'string') return null;
+  if (isOpenAIResponsesCompactionItem(item as { readonly type: string })) return 'compaction';
   if (Object.hasOwn(COPILOT_OUTPUT_ITEM_POLICIES, item.type)) return item.type as CopilotOutputItemType;
   return null;
 };
@@ -79,7 +80,9 @@ const mapCarrierValues = <TItem extends CarrierItem>(
     if (!Array.isArray(record.content)) return item;
     let changed = false;
     const content = record.content.map(part => {
-      if (part.type !== 'encrypted_content' || typeof part.encrypted_content !== 'string') return part;
+      if (!isJsonObject(part) || part.type !== 'encrypted_content' || typeof part.encrypted_content !== 'string') {
+        return part;
+      }
       const next = transform(part.encrypted_content);
       if (next === part.encrypted_content) return part;
       changed = true;
@@ -95,6 +98,8 @@ const mapCarrierValues = <TItem extends CarrierItem>(
 const restoreInputItem = (
   item: CanonicalOpenAIResponsesInputItem,
 ): Result<CanonicalOpenAIResponsesInputItem, string> => {
+  if (!isJsonObject(item)) return { ok: true, value: item };
+
   const upstreamItemIds = new Set<string>();
   const restored = mapCarrierValues(item, value => {
     const decoded = unwrapCopilotItemId(value);
@@ -172,7 +177,7 @@ const isProtocolDecodeError = <TransportError>(
 const trackObservedItem = (
   items: Map<number, TrackedItem>,
   outputIndex: number,
-  item: OpenAIResponsesOutputItemEx,
+  item: unknown,
 ): TrackedItem | null => {
   const type = recognizeOutputItemType(item);
   if (type === null) {
@@ -208,6 +213,7 @@ export const createStreamItemIdNormalizer = (): StreamItemIdNormalizer => {
 
   const normalize = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => {
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
+      if (!isJsonObject(event.item)) return event;
       const tracked = trackObservedItem(items, event.output_index, event.item);
       if (tracked === null) return event;
       return { ...event, item: normalizeRecognizedItem(event.item, tracked.publicId) };
@@ -221,6 +227,7 @@ export const createStreamItemIdNormalizer = (): StreamItemIdNormalizer => {
       || event.type === 'response.incomplete'
       || event.type === 'response.failed'
     ) {
+      if (!isJsonObject(event.response)) return event;
       const normalized = normalizeResponseOutput(event.response, items);
       return normalized === event.response ? event : { ...event, response: normalized };
     }
@@ -263,10 +270,13 @@ export const createStreamItemIdNormalizer = (): StreamItemIdNormalizer => {
 
 export const normalizeCompactionResult = (
   response: OpenAIResponsesCompactionResultEx,
-): OpenAIResponsesCompactionResultEx => ({
-  ...response,
-  output: response.output.map(item => {
-    if (!isOpenAIResponsesCompactionItem(item)) return item;
-    return normalizeRecognizedItem(item, createPublicItemId('compaction'));
-  }),
-});
+): OpenAIResponsesCompactionResultEx => {
+  if (!Array.isArray(response.output)) return response;
+  return {
+    ...response,
+    output: response.output.map(item => {
+      if (!isJsonObject(item) || !isOpenAIResponsesCompactionItem(item)) return item;
+      return normalizeRecognizedItem(item, createPublicItemId('compaction'));
+    }),
+  };
+};

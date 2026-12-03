@@ -1,6 +1,6 @@
 import { gatewayOperationFacts } from '../../../common/facts.ts';
 import { parseJsonBytes, toBodyBuffer } from '../../../common/lib/body-reader.ts';
-import { invalidRequestResponse } from '../../../common/lib/errors.ts';
+import { invalidRequestResponse } from '../../../common/lib/error-envelope.ts';
 import { getHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import {
@@ -70,7 +70,7 @@ const fileToMultipartFile = async (file: File): Promise<MultipartFile> => ({
 });
 
 export const openaiImagesEditsParseStage = gatewayOperationFacts<'openaiImagesEdits'>().defineStage({
-  name: 'openai-images-edits:parse',
+  name: 'parse:openai-images-edits',
   through: {
     request: {
       needs: {
@@ -85,6 +85,11 @@ export const openaiImagesEditsParseStage = gatewayOperationFacts<'openaiImagesEd
         payload: required<OpenAIImagesEditsPayload>(),
       },
       consumes: ['http.url', 'http.method', 'http.body', 'serve.startedAt'],
+    },
+    response: {
+      needs: {
+        http: required<HttpResponseFact | null>(),
+      },
     },
   },
   return: {

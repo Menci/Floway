@@ -3,7 +3,6 @@ import { describe, expect, test } from 'vitest';
 import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
 import {
   decodeDecisionResponse,
-  DecisionResponseValidationError,
   parseDecisionRequest,
   parseDecisionResponse,
   parseDecisionUsage,
@@ -200,6 +199,6 @@ describe('number token fidelity', () => {
 
     const invalid = decodeDecisionResponse('typesafe-systemone', { answers: 'bad' });
     expect(invalid.ok).toBe(false);
-    if (!invalid.ok) expect(invalid.error).toBeInstanceOf(DecisionResponseValidationError);
+    if (!invalid.ok) expect(invalid.error).toBeInstanceOf(Error);
   });
 });

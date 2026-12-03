@@ -1,6 +1,6 @@
-import { badRequestResponse } from '../../../common/lib/errors.ts';
+import { badRequestResponse } from '../../../common/lib/error-envelope.ts';
 import {
-  chatOperationFacts,
+  anthropicMessagesHttpFacts,
   type AnthropicMessagesDelivery,
 } from '../../common/facts.ts';
 import { parseAnthropicHttpPayload } from '../lib/request-shaping.ts';
@@ -8,10 +8,7 @@ import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesRequestPayload } from '@floway-dev/upstream';
 
-export const parseAnthropicMessagesHttpStage = chatOperationFacts<
-  'anthropicMessages',
-  AnthropicMessagesDelivery
->().defineStage({
+export const parseAnthropicMessagesHttpStage = anthropicMessagesHttpFacts.defineStage({
   name: 'anthropic-messages:parse-http',
   through: {
     request: {

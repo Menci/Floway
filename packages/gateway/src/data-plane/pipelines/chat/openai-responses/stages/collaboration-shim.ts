@@ -1,5 +1,5 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
-import { gatewayOperationFacts } from '../../../common/facts.ts';
+import { chatOperationFacts } from '../../common/facts.ts';
 import { required } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesInputItem,
@@ -44,7 +44,7 @@ const namespaceNames = (payload: CanonicalOpenAIResponsesPayload): Set<string> =
     if (typeof namespace === 'string') names.add(namespace);
     if (typeof name === 'string') {
       names.add(name);
-      names.add(name.split(/[.]|__/)[0]);
+      names.add(name.split(/[.]|__/)[0]!);
     }
   };
   for (const tools of toolInventories(payload)) {
@@ -339,7 +339,7 @@ const createClientEventRestorer = (targetNamespace: string, names: ReadonlySet<s
 // `encrypted_function_args` list. Rewriting to an ordinary namespace lets
 // upstream produce plaintext; client egress restores the reserved identity.
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
-export const collaborationShimStage = gatewayOperationFacts<'openaiResponses'>().defineStage({
+export const collaborationShimStage = chatOperationFacts('openaiResponses').defineStage({
   name: 'openai-responses:collaboration-shim',
   through: {
     request: {

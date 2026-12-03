@@ -1,20 +1,23 @@
-import { gatewayOperationFacts, type SelectedCandidate } from '../../../common/facts.ts';
-import { encodeUtf8, parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { renderProtocolError } from '../../../common/lib/errors.ts';
-import { mergeForwardedHttpHeaders } from '../../../common/lib/headers.ts';
+import type { SelectedCandidate } from '../../../common/facts.ts';
+import {
+  bytesHttpResponse,
+  jsonHttpResponse,
+  protocolErrorHttpResponse,
+} from '../../../common/lib/encode-response.ts';
+import { rerankFacts } from '../lib/facts.ts';
 import { getHeader, type HttpResponseFact } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/common';
 import {
-  parseRerankResponse,
   renderRerankResponse,
   type CanonicalRerankRequest,
+  type CanonicalRerankResponse,
 } from '@floway-dev/protocols/rerank';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
 export const createRerankEncodeStage = (dialect: RerankSourceProtocol) =>
-  gatewayOperationFacts<'rerank'>().defineStage({
-    name: `rerank:${dialect}:encode`,
+  rerankFacts.defineStage({
+    name: `encode:rerank:${dialect}`,
     through: {
       request: {
         needs: {
@@ -26,42 +29,28 @@ export const createRerankEncodeStage = (dialect: RerankSourceProtocol) =>
           http: required<HttpResponseFact | null>(),
           outcome: required<UpstreamOutcome<'rerank'>>(),
           selectedCandidate: optional<SelectedCandidate>(),
+          decodedRerank: optional<CanonicalRerankResponse>(),
         },
         provides: {
           http: required<HttpResponseFact | null>(),
         },
-        consumes: ['outcome'],
+        consumes: ['outcome', 'decodedRerank'],
       },
     },
     execute: async (facts, scope) => {
       const back = await scope.next(facts);
-      const { outcome, ...rest } = back;
+      const { outcome, decodedRerank, ...rest } = back;
+      const startedAt = back.http?.startedAt ?? performance.now();
 
       if (outcome.kind === 'error') {
-        if (scope.signal.aborted) {
-          return {
-            ...rest,
-            http: {
-              status: 499,
-              headers: [],
-              body: new Uint8Array(),
-              startedAt: back.http?.startedAt ?? performance.now(),
-            },
-          };
-        }
-        scope.services.dump?.error(
-          outcome.error.source === 'upstream' ? 'upstream' : 'gateway',
-          back.selectedCandidate?.upstream.id,
-        );
-        const rendered = renderProtocolError(outcome.error, back.http, 'openai');
         return {
           ...rest,
-          http: {
-            status: rendered.status,
-            headers: rendered.headers,
-            body: rendered.body,
-            startedAt: back.http?.startedAt ?? performance.now(),
-          },
+          http: protocolErrorHttpResponse(outcome.error, back.http, 'openai', {
+            signal: scope.signal,
+            ...(scope.services.dump !== undefined ? { dump: scope.services.dump } : {}),
+            ...(back.selectedCandidate !== undefined ? { upstreamId: back.selectedCandidate.upstream.id } : {}),
+            startedAt,
+          }),
         };
       }
 
@@ -75,30 +64,18 @@ export const createRerankEncodeStage = (dialect: RerankSourceProtocol) =>
           ?? 'application/json';
         return {
           ...rest,
-          http: {
-            status: back.http?.status ?? 200,
-            headers: mergeForwardedHttpHeaders([['content-type', contentType]], back.http?.headers),
-            body: outcome.value,
-            startedAt: back.http?.startedAt ?? performance.now(),
-          },
+          http: bytesHttpResponse(outcome.value, back.http, { contentType, startedAt }),
         };
       }
 
-      const parsedJson = parseJsonBytes(outcome.value);
-      if (!parsedJson.ok) {
-        throw new Error(`Invalid upstream rerank JSON response: ${parsedJson.message}`);
+      if (decodedRerank === undefined) {
+        throw new Error(`Missing decoded cross-dialect rerank response for target protocol ${targetProtocol}`);
       }
-      const canonical = parseRerankResponse(targetProtocol, parsedJson.value);
-      const rendered = renderRerankResponse(dialect, targetProtocol, canonical, facts.payload);
 
+      const rendered = renderRerankResponse(dialect, targetProtocol, decodedRerank, facts.payload);
       return {
         ...rest,
-        http: {
-          status: back.http?.status ?? 200,
-          headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-          body: encodeUtf8(JSON.stringify(rendered)),
-          startedAt: back.http?.startedAt ?? performance.now(),
-        },
+        http: jsonHttpResponse(rendered, back.http, { startedAt }),
       };
     },
   });

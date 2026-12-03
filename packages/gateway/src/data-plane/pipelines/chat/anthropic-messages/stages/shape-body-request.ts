@@ -8,7 +8,7 @@ import {
 import { required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesRequestPayload } from '@floway-dev/upstream';
 
-export const shapeAnthropicMessagesBodyRequestStage = chatOperationFacts<'anthropicMessages'>().defineStage({
+export const shapeAnthropicMessagesBodyRequestStage = chatOperationFacts('anthropicMessages').defineStage({
   name: 'anthropic-messages:shape-body-request',
   through: {
     request: {

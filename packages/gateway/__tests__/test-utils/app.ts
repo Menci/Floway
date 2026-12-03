@@ -5,14 +5,28 @@ import { getRepo, initRepo } from '../../src/repo/index.ts';
 import type { ApiKey, User } from '../../src/repo/types.ts';
 import { initBackgroundSchedulerResolver } from '../../src/runtime/background.ts';
 import { refreshModels } from '../../src/upstreams/models-refresh.ts';
+import { upstreamPluginsByKind } from '../../src/upstreams/plugins.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
 import { createInMemoryImageProcessor, initEnv, initExternalResourceFetcher, initFileStore, initSocketDial, MemoryFileStore } from '@floway-dev/platform';
 import type { UserPreferences } from '@floway-dev/protocols/common';
-import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry, UpstreamKind, UpstreamPlugin, UpstreamRecord } from '@floway-dev/upstream';
 import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
-export const testApp = createApp({ imageProcessor: createInMemoryImageProcessor() });
+export const upstreamPluginsMap: ReadonlyMap<UpstreamKind, UpstreamPlugin> = new Map(
+  Object.entries(upstreamPluginsByKind) as [UpstreamKind, UpstreamPlugin][],
+);
+
+const testImageProcessor = createInMemoryImageProcessor();
+
+export const testApp = createApp({
+  plugins: upstreamPluginsMap,
+  resolveRuntime: () => ({
+    repo: getRepo(),
+    waitUntil: trackBackground,
+    imageProcessor: testImageProcessor,
+  }),
+});
 
 interface SetupOptions {
   // `null` models an unset ADMIN_KEY — the platform EnvGetter contract says

@@ -1,7 +1,6 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   SelectedCandidate,
 } from '../../../common/facts.ts';
 import {
@@ -28,12 +27,11 @@ export const createChatCountTokensBodyDispatchStage = <
   TranslatedTarget extends ChatTargetApi,
 >(
   options: CreateChatCountTokensBodyDispatchStageOptions<SourceOp, TranslatedTarget>,
-) => chatOperationFacts<SourceOp>().defineStage({
+) => chatOperationFacts(options.sourceOp).defineStage({
   name: options.name,
   request: {
     needs: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<SourceOp>>(),

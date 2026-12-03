@@ -1,4 +1,4 @@
-import { gatewayErrorStatus, geminiGatewayHttpStatus } from '../../../common/lib/errors.ts';
+import { gatewayErrorStatus, geminiGatewayHttpStatus } from '../../../common/lib/error-envelope.ts';
 import { generateAnthropicId } from '@floway-dev/protocols/anthropic-messages';
 import type { JsonObject } from '@floway-dev/protocols/common';
 import type { ProtocolError } from '@floway-dev/upstream';

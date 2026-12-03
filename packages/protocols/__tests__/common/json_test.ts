@@ -56,4 +56,17 @@ test('isJsonObject excludes JSON.rawJSON tokens while numeric helpers accept fin
   assertEquals(Object.is(nonNegativeJsonInteger(parsed.negZero), 0), true);
   assertEquals(nonNegativeJsonInteger(parsed.neg), undefined);
   assertEquals(nonNegativeJsonInteger(1.5), undefined);
+
+  const exactness = parseJSONWithRawNumbers(
+    '{"roundedHalf":9007199254740990.5,"roundedNine":9007199254740990.9,"tiny":1e-400,"negTiny":-1e-400,"zeroExp":0e-400,"expInt":1.5e1,"divInt":100e-2,"divFrac":100e-3,"maxSafeDot":9007199254740991.0}',
+  ) as Record<string, unknown>;
+  assertEquals(nonNegativeJsonInteger(exactness.roundedHalf), undefined);
+  assertEquals(nonNegativeJsonInteger(exactness.roundedNine), undefined);
+  assertEquals(nonNegativeJsonInteger(exactness.tiny), undefined);
+  assertEquals(nonNegativeJsonInteger(exactness.negTiny), undefined);
+  assertEquals(Object.is(nonNegativeJsonInteger(exactness.zeroExp), 0), true);
+  assertEquals(nonNegativeJsonInteger(exactness.expInt), 15);
+  assertEquals(nonNegativeJsonInteger(exactness.divInt), 1);
+  assertEquals(nonNegativeJsonInteger(exactness.divFrac), undefined);
+  assertEquals(nonNegativeJsonInteger(exactness.maxSafeDot), 9007199254740991);
 });

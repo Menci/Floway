@@ -1,3 +1,4 @@
+import { safeErrorMessage } from './error.ts';
 import type {
   ProtocolError,
   UpstreamOperation,
@@ -14,9 +15,9 @@ import {
   decodeAnthropicMessagesStream,
 } from '@floway-dev/protocols/anthropic-messages';
 import {
-  finiteJsonNumberValue,
   isEventStreamMediaType,
   isJsonObject,
+  nonNegativeJsonInteger,
   parseJSONWithRawNumbers,
 } from '@floway-dev/protocols/common';
 import type {
@@ -179,11 +180,14 @@ const readBodySnippet = async (
       }
       if (frame.value.byteLength === 0) continue;
       const remaining = maxBytes - totalBytes;
-      if (frame.value.byteLength >= remaining) {
-        if (remaining > 0) {
-          chunks.push(frame.value.byteLength === remaining ? frame.value : frame.value.subarray(0, remaining));
-          totalBytes += remaining;
-        }
+      if (remaining === 0) {
+        truncated = true;
+        stoppedEarly = true;
+        break;
+      }
+      if (frame.value.byteLength > remaining) {
+        chunks.push(frame.value.subarray(0, remaining));
+        totalBytes += remaining;
         truncated = true;
         stoppedEarly = true;
         break;
@@ -262,6 +266,8 @@ const wrapDecodedStream = <Item>(
           if (!item.ok) return;
         }
       } finally {
+        // Yield precedes discard on Err items; for normal protocol completion
+        // before transport EOF, discard drains any remaining open HTTP tail.
         cursor.discard();
       }
     },
@@ -416,9 +422,6 @@ export const parseResponse = async <Op extends UpstreamOperation>(
   };
 };
 
-const formatErrorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
 export const decodeJsonBody = <Value>(
   label: string,
   validate: (parsed: unknown) => Result<Value, unknown>,
@@ -428,11 +431,11 @@ export const decodeJsonBody = <Value>(
   try {
     parsed = parseJSONWithRawNumbers(text);
   } catch (error) {
-    return { ok: false, error: `Invalid ${label} JSON response: ${formatErrorMessage(error)}` };
+    return { ok: false, error: `Invalid ${label} JSON response: ${safeErrorMessage(error)}` };
   }
   const validated = validate(parsed);
   if (!validated.ok) {
-    return { ok: false, error: formatErrorMessage(validated.error) };
+    return { ok: false, error: safeErrorMessage(validated.error) };
   }
   return validated;
 };
@@ -483,8 +486,8 @@ const DEFAULT_PARSE_RESPONSE_CONFIGS: { readonly [Op in UpstreamOperation]: Pars
 };
 
 const expectedChoicesFromChatPayload = (payload: UpstreamPayload<'openaiChatCompletions'> | undefined): number => {
-  const n = finiteJsonNumberValue(payload?.n);
-  return n !== undefined && Number.isInteger(n) && n > 0 ? n : 1;
+  const n = nonNegativeJsonInteger(payload?.n);
+  return n !== undefined && n > 0 ? n : 1;
 };
 
 export const defaultParseResponseConfig = <Op extends UpstreamOperation>(

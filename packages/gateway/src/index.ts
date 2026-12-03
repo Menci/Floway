@@ -1,4 +1,5 @@
-export { app, createApp, type CreateAppOptions } from './app.ts';
+export { createApp, type CreateAppOptions } from './app.ts';
+export type { DataPlaneRuntime, ResolveDataPlaneRuntime } from './data-plane/routes.ts';
 export { initRepo } from './repo/index.ts';
 export { FileDumpStore } from './repo/dump-store.ts';
 export { SqlRepo } from './repo/sql.ts';

@@ -15,14 +15,14 @@ import {
   type UpstreamOperation,
   type UpstreamOutcome,
   type UpstreamPayload,
-  type UpstreamPipeline,
   type UpstreamRequestEntry,
+  type UpstreamResponseExit,
   type UpstreamServices,
 } from './upstream.ts';
 import { filterHeaders, sendHttpRequest } from '@floway-dev/http';
 import type { HttpHeaders, HttpResponseFact, HttpTransportResult } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';
-import type { ProducerScope, Result } from '@floway-dev/pipeline';
+import type { ComposedPipeline, ProducerScope, Result } from '@floway-dev/pipeline';
 
 export const httpTerminal = upstreamBaseFacts.defineStage({
   name: 'http-terminal',
@@ -240,7 +240,7 @@ export interface ComposeUpstreamPipelineOptions<Op extends UpstreamOperation> {
 
 export const composeUpstreamPipeline = <Op extends UpstreamOperation>(
   options: ComposeUpstreamPipelineOptions<Op>,
-): UpstreamPipeline<Op> => {
+): ComposedPipeline<UpstreamRequestEntry<Op>, UpstreamResponseExit<Op>, UpstreamServices> => {
   const space = upstreamOperationFacts<Op>();
   const dial = createUpstreamDialStage<Op>({
     name: `${options.name}:dial`,

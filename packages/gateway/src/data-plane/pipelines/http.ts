@@ -1,10 +1,4 @@
-import type { DataPlaneHttpRouteId } from '../http/routes-table.ts';
-import type {
-  HttpPipelineEntry,
-  HttpPipelineEntryInput,
-  HttpPipelineEntryOutput,
-} from '../http/serve-pipeline-http.ts';
-import type { OpenAIResponsesWebSocketEntry } from '../websocket/serve-openai-responses-ws.ts';
+import { matchDataPlaneHttpRoute, type DataPlaneHttpRouteId } from '../http/routes-table.ts';
 import { createAnthropicMessagesBodyPipeline } from './chat/anthropic-messages/body.ts';
 import { createAnthropicMessagesHttpPipeline } from './chat/anthropic-messages/http.ts';
 import { createAnthropicMessagesCountTokensBodyPipeline } from './chat/anthropic-messages-count-tokens/body.ts';
@@ -22,17 +16,22 @@ import { createOpenAIChatCompletionsHttpPipeline } from './chat/openai-chat-comp
 import { createOpenAICompletionsHttpPipeline } from './chat/openai-completions/http.ts';
 import { createOpenAIResponsesBodyPipeline } from './chat/openai-responses/body.ts';
 import { createOpenAIResponsesHttpPipeline } from './chat/openai-responses/http.ts';
-import { createOpenAIResponsesWebSocketEntry } from './chat/openai-responses/websocket.ts';
+import {
+  createOpenAIResponsesWebSocketEntry,
+  type OpenAIResponsesWebSocketEntry,
+} from './chat/openai-responses/websocket.ts';
 import { createOpenAIResponsesCompactHttpPipeline } from './chat/openai-responses-compact/http.ts';
 import {
   gatewayBaseFacts,
-  type GatewayAuth,
   type GatewaySubRequestEntries,
+  type HttpPipelineEntry,
+  type HttpPipelineEntryInput,
+  type HttpPipelineEntryOutput,
   type SelectedCandidate,
   type UsageEntry,
 } from './common/facts.ts';
 import type { GatewayServices } from './common/services.ts';
-import { httpDispatchStage } from './common/stages/http-dispatch.ts';
+import { createHttpDispatchStage } from './common/stages/http-dispatch.ts';
 import { stripAuthHeadersStage } from './common/stages/strip-auth-headers.ts';
 import { createDecisionHttpPipeline } from './decision/decision/http.ts';
 import { createOpenAIEmbeddingsHttpPipeline } from './embedding/openai-embeddings/http.ts';
@@ -43,10 +42,8 @@ import { createOpenAIImagesGenerationsOperationEntry } from './image/openai-imag
 import { createRerankHttpPipeline } from './rerank/rerank/http.ts';
 import { createAlphaSearchHttpPipeline } from './search/alpha-search/http.ts';
 import { createAlphaSearchOperationEntry } from './search/alpha-search/operation.ts';
-import {
-  localWebSearchFetchPageEntry,
-  localWebSearchQueryEntry,
-} from './search/local-web-search/operation.ts';
+import { localWebSearchFetchPageEntry } from './search/local-web-search-fetch-page/operation.ts';
+import { localWebSearchQueryEntry } from './search/local-web-search-query/operation.ts';
 import { createOpenAIAudioTranscriptionsHttpPipeline } from './transcription/openai-audio-transcriptions/http.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { asEntry, optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
@@ -54,7 +51,8 @@ import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
 export interface DataPlanePipelines {
   readonly httpEntry: HttpPipelineEntry;
-  readonly openAIResponsesWebSocketEntry: OpenAIResponsesWebSocketEntry;
+  readonly openaiResponsesWebSocketEntry: OpenAIResponsesWebSocketEntry;
+  readonly subRequests: GatewaySubRequestEntries;
 }
 
 type DataPlaneHttpTargetPipeline = Pipeline<
@@ -65,8 +63,12 @@ type DataPlaneHttpTargetPipeline = Pipeline<
   keyof HttpPipelineEntryOutput
 >;
 
+// Assembles and synchronously validates all seven checked gateway entries:
+// the unified 19-route HTTP entry, the OpenAI Responses WebSocket entry, and
+// the five `scope.run` sub-request entries (image generations, image edits,
+// alpha search, local web search query, and local web search fetch page).
 export const createDataPlanePipelines = (
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
 ): DataPlanePipelines => {
   const subRequests: GatewaySubRequestEntries = {
     imageGenerations: createOpenAIImagesGenerationsOperationEntry(plugins),
@@ -161,7 +163,6 @@ export const createDataPlanePipelines = (
         'http.headers': required<HttpHeaders>(),
         'http.body': required<Uint8Array | null>(),
         'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
       },
       exit: {
         http: required<HttpResponseFact | null>(),
@@ -169,17 +170,18 @@ export const createDataPlanePipelines = (
         usage: optional<Deferred<readonly UsageEntry[]>>(),
       },
       stages: [stripAuthHeadersStage],
-      ending: httpDispatchStage,
+      ending: createHttpDispatchStage(matchDataPlaneHttpRoute),
       targets,
     }),
   );
 
-  const openAIResponsesWebSocketEntry = createOpenAIResponsesWebSocketEntry({
+  const openaiResponsesWebSocketEntry = createOpenAIResponsesWebSocketEntry({
     body: chatBodyTargets.openaiResponses,
   });
 
   return {
     httpEntry,
-    openAIResponsesWebSocketEntry,
+    openaiResponsesWebSocketEntry,
+    subRequests,
   };
 };

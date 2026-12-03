@@ -17,7 +17,6 @@ import type {
   StoredDumpUpstreamResponse,
 } from './types.ts';
 import { encodeBodyForWire } from './wire.ts';
-import { getRepo } from '../repo/index.ts';
 import type { ApiKey, Repo, TokenUsage } from '../repo/types.ts';
 import { ulid } from '../shared/ulid.ts';
 import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
@@ -34,9 +33,10 @@ import {
 import { decodeGeminiGenerateContentStream } from '@floway-dev/protocols/gemini-generate-content';
 import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
 import { decodeOpenAIResponsesStream } from '@floway-dev/protocols/openai-responses';
-import type { TelemetryModelIdentity } from '@floway-dev/upstream';
+import { safeErrorMessage, type TelemetryModelIdentity } from '@floway-dev/upstream';
 
 export type DumpTargetApi = NonNullable<DumpMetadata['targetApi']>;
+export type DumpApiKeyMeta = Pick<ApiKey, 'id' | 'dumpRetentionSeconds'>;
 
 export interface DumpRequestSnapshot {
   readonly method: string;
@@ -63,7 +63,7 @@ const tokenUsageInput = (usage: TokenUsage | null): number | null => {
 };
 
 const oneLineError = (err: unknown): string => {
-  const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
+  const msg = safeErrorMessage(err).replace(/\s+/g, ' ').trim();
   return msg.length > 500 ? `${msg.slice(0, 497)}…` : msg;
 };
 
@@ -185,11 +185,11 @@ export class DumpAccumulator {
   private readonly preparedRequestBody: Promise<PreparedDumpRequestBody>;
 
   constructor(
-    private readonly apiKey: ApiKey,
+    private readonly apiKey: DumpApiKeyMeta,
     private readonly requestSnapshot: DumpRequestSnapshot,
     requestBody: Uint8Array,
     private readonly startedAt: number,
-    private readonly repo: Pick<Repo, 'upstreams'> = getRepo(),
+    private readonly repo: Pick<Repo, 'upstreams'>,
   ) {
     this.preparedRequestBody = this.store.prepareRequestBody(requestBody);
     // Avoid premature unhandledRejection while the upstream call is still running;
@@ -269,6 +269,7 @@ export class DumpAccumulator {
     const recordId = ulid(completedAt);
     const rawCaptured = response.rawCaptured ?? this.requestSnapshot.method !== 'WS';
     const streamError = response.streamError ?? null;
+
     const responseBytes = concatChunks(this.responseChunks, this.responseChunksByteLength);
     const payloadBytes = rawCaptured ? responseBytes.byteLength : this.sentPayloadBytes;
 
@@ -341,14 +342,14 @@ export class DumpAccumulator {
 }
 
 export interface OpenDumpAccumulatorOptions {
-  readonly apiKey: ApiKey;
+  readonly apiKey: DumpApiKeyMeta;
   readonly method: string;
   readonly path: string;
   readonly headers: ReadonlyArray<readonly [string, string]>;
   readonly requestBody: Uint8Array;
   readonly requestStreamError?: string | null;
   readonly startedAt?: number;
-  readonly repo?: Pick<Repo, 'upstreams'>;
+  readonly repo: Pick<Repo, 'upstreams'>;
 }
 
 export const openDumpAccumulator = (options: OpenDumpAccumulatorOptions): DumpAccumulator | null => {

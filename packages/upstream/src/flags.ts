@@ -1,7 +1,7 @@
 // Stable identities for every admin-toggleable per-upstream behavior flag.
-// Stages reference a flag by id; the dependency goes stage → flag, never the
-// other way. The dashboard owns presentation and translated copy, while this
-// package owns the ids shared by providers and persisted overrides.
+// Pipeline stages reference a flag by id; the dependency goes stage → flag,
+// never the other way. The dashboard owns presentation and translated copy,
+// while this package owns the ids shared by providers and persisted overrides.
 //
 // Vendor-style flags (`vendor-deepseek`, `vendor-qwen`, `vendor-mistral`) are
 // mutually exclusive per model: a vendor shaping stage translates Floway's
@@ -36,7 +36,6 @@ export const OPTIONAL_FLAG_IDS = [
   'openai-responses-null-unresolved-function-call-namespace',
   'rewrite-mid-conv-system-to-user',
   'rewrite-disallowed-mid-conv-system-to-user',
-  'rewrite-all-system-to-user',
   'rewrite-developer-to-system',
   'rewrite-system-to-developer',
   'strip-billing-attribution',
@@ -109,7 +108,7 @@ export const parseFlagOverridesWire = (value: unknown): FlagOverrides =>
     unknownIds: ids => `Unknown flag_overrides ids: ${ids.join(', ')}`,
   });
 
-// Reduce ordered flag layers to the effective enabled set. Layers apply
+// Reduce ordered flag layers to the canonical enabled flag list. Layers apply
 // left-to-right; a later layer's explicit `true` re-enables a previously-off
 // flag, an explicit `false` overrides any earlier `true`, and an absent key
 // inherits the previous layer's decision. `undefined` layers are skipped.

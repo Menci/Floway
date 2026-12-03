@@ -8,7 +8,7 @@ import type {
   OpenAIResponsesPromptCacheRetention,
   OpenAIResponsesResultEx,
 } from './index.ts';
-import { finiteJsonNumberValue, isJsonObject, nonNegativeJsonInteger } from '../common/json.ts';
+import { finiteJsonNumberValue, isJsonObject, type JsonObject, nonNegativeJsonInteger } from '../common/json.ts';
 import type { Result } from '@floway-dev/pipeline';
 
 export interface OpenAIResponsesCompactPayloadEx {
@@ -67,49 +67,70 @@ export interface OpenAIResponsesCompactionResultEx {
 export const isOpenAIResponsesCompactionItem = (item: { type: string }): item is OpenAIResponsesCompactionItem =>
   item.type === 'compaction' || item.type === 'compaction_summary' || item.type === 'context_compaction';
 
-const normalizeCompactionUsage = (usage: unknown): NonNullable<OpenAIResponsesCompactionResultEx['usage']> | undefined => {
-  if (!isJsonObject(usage)) return undefined;
+const normalizeOptionalNumber = (value: unknown): unknown =>
+  finiteJsonNumberValue(value) ?? value;
+
+// Handle `usage` leniently so valid 200 compaction responses with omitted
+// `total_tokens` or partial usage fields are not turned into 502; downstream
+// usage accounting validates and degrades safely on metering anomalies.
+const normalizeCompactionUsage = (usage: JsonObject): NonNullable<OpenAIResponsesCompactionResultEx['usage']> => {
+  const { input_tokens_details: rawInput, output_tokens_details: rawOutput, ...usageRest } = usage;
+  const normalized: Record<string, unknown> = { ...usageRest };
   const inputTokens = nonNegativeJsonInteger(usage.input_tokens);
   const outputTokens = nonNegativeJsonInteger(usage.output_tokens);
   const totalTokens = nonNegativeJsonInteger(usage.total_tokens);
-  if (inputTokens === undefined || outputTokens === undefined || totalTokens === undefined) return undefined;
-  const { input_tokens_details: rawInput, output_tokens_details: rawOutput, ...usageRest } = usage;
-  const normalized: NonNullable<OpenAIResponsesCompactionResultEx['usage']> = {
-    ...usageRest, input_tokens: inputTokens, output_tokens: outputTokens, total_tokens: totalTokens,
-  };
-  if (rawInput != null) {
-    if (!isJsonObject(rawInput)) return undefined;
+
+  if ('input_tokens' in usage) normalized.input_tokens = inputTokens ?? normalizeOptionalNumber(usage.input_tokens);
+  if ('output_tokens' in usage) normalized.output_tokens = outputTokens ?? normalizeOptionalNumber(usage.output_tokens);
+  if (totalTokens !== undefined) {
+    normalized.total_tokens = totalTokens;
+  } else if (usage.total_tokens == null && inputTokens !== undefined && outputTokens !== undefined) {
+    const sum = inputTokens + outputTokens;
+    if (Number.isSafeInteger(sum)) normalized.total_tokens = sum;
+  } else if ('total_tokens' in usage) {
+    normalized.total_tokens = normalizeOptionalNumber(usage.total_tokens);
+  }
+
+  if (isJsonObject(rawInput)) {
     const { cached_tokens: rawCached, cache_write_tokens: rawCacheWrite, ...inputRest } = rawInput;
-    const cachedTokens = rawCached == null ? undefined : nonNegativeJsonInteger(rawCached);
-    const cacheWriteTokens = rawCacheWrite == null ? undefined : nonNegativeJsonInteger(rawCacheWrite);
-    if ((rawCached != null && cachedTokens === undefined)
-      || (rawCacheWrite != null && cacheWriteTokens === undefined)) return undefined;
+    const cachedTokens = rawCached == null ? 0 : (nonNegativeJsonInteger(rawCached) ?? normalizeOptionalNumber(rawCached));
+    const cacheWriteTokens = rawCacheWrite == null ? undefined : (nonNegativeJsonInteger(rawCacheWrite) ?? normalizeOptionalNumber(rawCacheWrite));
     normalized.input_tokens_details = {
       ...inputRest,
-      cached_tokens: cachedTokens ?? 0,
+      cached_tokens: cachedTokens,
       ...(cacheWriteTokens !== undefined && { cache_write_tokens: cacheWriteTokens }),
     };
   }
-  if (rawOutput != null) {
-    if (!isJsonObject(rawOutput)) return undefined;
+
+  if (isJsonObject(rawOutput)) {
     const { reasoning_tokens: rawReasoning, ...outputRest } = rawOutput;
-    const reasoningTokens = rawReasoning == null ? undefined : nonNegativeJsonInteger(rawReasoning);
-    if (rawReasoning != null && reasoningTokens === undefined) return undefined;
-    normalized.output_tokens_details = { ...outputRest, reasoning_tokens: reasoningTokens ?? 0 };
+    const reasoningTokens = rawReasoning == null ? 0 : (nonNegativeJsonInteger(rawReasoning) ?? normalizeOptionalNumber(rawReasoning));
+    normalized.output_tokens_details = {
+      ...outputRest,
+      reasoning_tokens: reasoningTokens,
+    };
   }
-  return normalized;
+
+  return normalized as unknown as NonNullable<OpenAIResponsesCompactionResultEx['usage']>;
 };
 
 const normalizeCompactionResult = (body: unknown): OpenAIResponsesCompactionResultEx | undefined => {
   if (!isJsonObject(body) || typeof body.id !== 'string' || typeof body.object !== 'string'
     || !Array.isArray(body.output) || !body.output.every(item => isJsonObject(item) && typeof item.type === 'string')) return undefined;
-  const { created_at: rawCreatedAt, ...rest } = body;
+  const { created_at: rawCreatedAt, usage: rawUsage, ...rest } = body;
   const createdAt = rawCreatedAt == null ? undefined : finiteJsonNumberValue(rawCreatedAt);
   if (rawCreatedAt != null && createdAt === undefined) return undefined;
-  const usage = body.usage == null ? body.usage : normalizeCompactionUsage(body.usage);
-  if (body.usage != null && usage === undefined) return undefined;
+  const usage = rawUsage == null
+    ? rawUsage
+    : isJsonObject(rawUsage)
+      ? normalizeCompactionUsage(rawUsage)
+      : undefined;
+  if (rawUsage != null && usage === undefined) return undefined;
   return {
-    ...rest, id: body.id, object: body.object, output: body.output as OpenAIResponsesStoredItem[],
+    ...rest,
+    id: body.id,
+    object: body.object,
+    output: body.output as OpenAIResponsesStoredItem[],
     ...(createdAt !== undefined && { created_at: createdAt }),
     ...(usage !== undefined && { usage }),
   };

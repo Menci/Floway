@@ -1,4 +1,4 @@
-import { isGeminiGenerateContentErrorResponse } from '../../../common/lib/errors.ts';
+import { isGeminiGenerateContentErrorResponse } from '../../../common/lib/error-envelope.ts';
 import {
   DEFAULT_MAX_COLLECTED_RESPONSE_BYTES,
   estimateJsonValueBytes,

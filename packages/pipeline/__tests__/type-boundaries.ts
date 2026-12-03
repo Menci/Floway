@@ -3,12 +3,11 @@ import {
   asEntry,
   createHostScope,
   defineFacts,
-  defineStage,
   optional,
   required,
-  transform,
 } from '../src/index.ts';
 import type {
+  ComposedPipeline,
   Deferred,
   Entry,
   HostScope,
@@ -26,7 +25,6 @@ export const verifyMandatoryExactSlotsAndOmittedEmptySides = (): void => {
   type Rs = { ok: boolean; note: string };
   const space = defineFacts<Rq, Rs>();
 
-  // Omitting empty needs/provides/consumes and empty through sides is valid.
   space.defineStage({
     name: 'omitted-empty-through',
     through: {
@@ -166,7 +164,6 @@ export const verifyMandatoryExactSlotsAndOmittedEmptySides = (): void => {
     execute: async (_facts, _scope) => ({}) as never,
   });
 
-  // Positive check: named and homogeneous into edges with only provides/consumes compile cleanly.
   space.defineStage({
     name: 'valid-into-named',
     request: { needs: { count: required<number>(), label: required<string>() } },
@@ -191,7 +188,6 @@ export const verifyMandatoryExactSlotsAndOmittedEmptySides = (): void => {
     execute: async (facts, scope) => await scope.into.peer!(facts),
   });
 
-  // return.provides is enforced statically even when through.response is empty.
   space.defineStage({
     name: 'return-enforced-with-empty-through-response',
     through: {
@@ -260,7 +256,7 @@ export const verifyMandatoryExactSlotsAndOmittedEmptySides = (): void => {
   });
 };
 
-export const verifyCompositeHandleDeclarations = (): void => {
+export const verifyCompositeHandleTreeDeclarations = (): void => {
   interface HttpResp {
     readonly status: number;
     readonly body: Uint8Array | ManagedStream<Uint8Array, string> | null;
@@ -274,6 +270,9 @@ export const verifyCompositeHandleDeclarations = (): void => {
     readonly left?: Deferred<number>;
     readonly right: ManagedStream<number, never>;
   }
+  type MultiArmHandles =
+    | { readonly kind: 'a'; readonly streamA: ManagedStream<string, Error> }
+    | { readonly kind: 'b'; readonly deferredB: Deferred<number> };
 
   type Rq = {
     body: { readonly stream: ManagedStream<Uint8Array, never> } | null;
@@ -285,22 +284,24 @@ export const verifyCompositeHandleDeclarations = (): void => {
   type Rs = {
     http: HttpResp | null;
     outcome: Outcome;
-    httpResult: HttpResult;
+    'http.result': HttpResult;
     pair: Pair;
+    multiArm: MultiArmHandles;
     plain: { readonly status: number };
   };
 
-  // Valid depth-1, multi-segment, union, optional, and multi-path handle declarations.
+  // Valid nested boolean-tree declarations across depth-1, multi-level, union, optional, and multi-leaf shapes.
   const base = defineFacts<Rq, Rs>({
     handles: {
       request: {
-        body: [['stream']],
+        body: { stream: true },
       },
       response: {
-        http: [['body']],
-        outcome: [['stream']],
-        httpResult: [['value', 'body']],
-        pair: [['left'], ['right']],
+        http: { body: true },
+        outcome: { stream: true },
+        'http.result': { value: { body: true } },
+        pair: { left: true, right: true },
+        multiArm: { streamA: true, deferredB: true },
       },
     },
   });
@@ -309,8 +310,74 @@ export const verifyCompositeHandleDeclarations = (): void => {
   base.extend<object, { extra: { readonly nested: { readonly def: Deferred<boolean> } } }>({
     handles: {
       response: {
-        extra: [['nested', 'def']],
-        http: [['body']],
+        extra: { nested: { def: true } },
+        http: { body: true },
+      },
+    },
+  });
+
+  // Generic <Op extends string> factory compiles cleanly with ZERO casts.
+  type GenericPayload<Op extends string> = Op extends 'chat' ? { readonly prompt: string } : { readonly input: string };
+  type GenericStreamItem<Op extends string> = Op extends 'chat' ? { readonly text: string } : { readonly item: number };
+  const genericBase = defineFacts<{ readonly model: string }, { readonly http: HttpResp | null }>({
+    handles: { response: { http: { body: true } } },
+  });
+  const makeGenericOpSpace = <Op extends string>() => genericBase.extend<
+    { readonly payload: GenericPayload<Op> },
+    {
+      readonly outcome:
+        | { readonly kind: 'stream'; readonly stream: ManagedStream<GenericStreamItem<Op>, Error> }
+        | { readonly kind: 'error'; readonly error: string };
+    }
+  >({
+    handles: {
+      response: {
+        outcome: { stream: true },
+      },
+    },
+  });
+  void makeGenericOpSpace;
+
+  // Generic <Op extends string> rejects invalid paths and empty objects inside the factory too.
+  const makeBadGenericOpSpace = <Op extends string>() => {
+    genericBase.extend<
+      { readonly payload: GenericPayload<Op> },
+      {
+        readonly outcome:
+          | { readonly kind: 'stream'; readonly stream: ManagedStream<GenericStreamItem<Op>, Error> }
+          | { readonly kind: 'error'; readonly error: string };
+      }
+    >({
+      handles: {
+        response: {
+          // @ts-expect-error Non-handle property inside generic union is rejected.
+          outcome: { notAHandle: true },
+        },
+      },
+    });
+    genericBase.extend<
+      { readonly payload: GenericPayload<Op> },
+      {
+        readonly outcome:
+          | { readonly kind: 'stream'; readonly stream: ManagedStream<GenericStreamItem<Op>, Error> }
+          | { readonly kind: 'error'; readonly error: string };
+      }
+    >({
+      handles: {
+        response: {
+          // @ts-expect-error Empty handle tree object is rejected.
+          outcome: {},
+        },
+      },
+    });
+  };
+  void makeBadGenericOpSpace;
+
+  defineFacts<Rq, Rs>({
+    handles: {
+      response: {
+        // @ts-expect-error Non-handle leaf segment is rejected.
+        http: { status: true },
       },
     },
   });
@@ -318,8 +385,8 @@ export const verifyCompositeHandleDeclarations = (): void => {
   defineFacts<Rq, Rs>({
     handles: {
       response: {
-        // @ts-expect-error Non-handle leaf segment is rejected.
-        http: [['status']],
+        // @ts-expect-error False leaf is rejected.
+        http: { body: false },
       },
     },
   });
@@ -328,7 +395,7 @@ export const verifyCompositeHandleDeclarations = (): void => {
     handles: {
       response: {
         // @ts-expect-error Intermediate object leaf that cannot carry a handle is rejected.
-        httpResult: [['value']],
+        'http.result': { value: true },
       },
     },
   });
@@ -336,8 +403,17 @@ export const verifyCompositeHandleDeclarations = (): void => {
   defineFacts<Rq, Rs>({
     handles: {
       response: {
-        // @ts-expect-error Non-handle leaf in multi-segment path is rejected.
-        httpResult: [['value', 'status']],
+        // @ts-expect-error Non-handle leaf in multi-segment tree is rejected.
+        'http.result': { value: { status: true } },
+      },
+    },
+  });
+
+  defineFacts<Rq, Rs>({
+    handles: {
+      response: {
+        // @ts-expect-error Empty nested object is rejected.
+        'http.result': { value: {} },
       },
     },
   });
@@ -346,7 +422,7 @@ export const verifyCompositeHandleDeclarations = (): void => {
     handles: {
       response: {
         // @ts-expect-error Unknown fact key is rejected.
-        bogus: [['body']],
+        bogus: { body: true },
       },
     },
   });
@@ -354,8 +430,8 @@ export const verifyCompositeHandleDeclarations = (): void => {
   defineFacts<Rq, Rs>({
     handles: {
       response: {
-        // @ts-expect-error Empty handle path list is rejected.
-        http: [],
+        // @ts-expect-error Empty handle tree is rejected.
+        http: {},
       },
     },
   });
@@ -364,7 +440,16 @@ export const verifyCompositeHandleDeclarations = (): void => {
     handles: {
       request: {
         // @ts-expect-error Top-level handle keys do not admit nested paths.
-        topStream: [['anything']],
+        topStream: { anything: true },
+      },
+    },
+  });
+
+  defineFacts<Rq, Rs>({
+    handles: {
+      request: {
+        // @ts-expect-error Top-level handle keys do not admit bare boolean true.
+        topStream: true,
       },
     },
   });
@@ -373,7 +458,7 @@ export const verifyCompositeHandleDeclarations = (): void => {
     handles: {
       request: {
         // @ts-expect-error Index-signature objects do not admit undeclared handle paths.
-        openRecord: [['stream']],
+        openRecord: { stream: true },
       },
     },
   });
@@ -382,7 +467,7 @@ export const verifyCompositeHandleDeclarations = (): void => {
     handles: {
       request: {
         // @ts-expect-error Non-handle plain object key is rejected.
-        plain: [['count']],
+        plain: { count: true },
       },
     },
   });
@@ -391,13 +476,13 @@ export const verifyCompositeHandleDeclarations = (): void => {
     handles: {
       request: {
         // @ts-expect-error any does not admit arbitrary handle paths.
-        unsafeAny: [['stream']],
+        unsafeAny: { stream: true },
       },
     },
   });
 };
 
-export const verifySpaceFreeStagesExtendAndGenericOpFactories = (): void => {
+export const verifyExtendSpacesAndGenericOpFactories = (): void => {
   interface BaseServices { readonly base: () => string }
   interface ChildServices extends BaseServices { readonly extra: () => number }
   interface SiblingServices extends BaseServices { readonly sibling: () => boolean }
@@ -408,119 +493,6 @@ export const verifySpaceFreeStagesExtendAndGenericOpFactories = (): void => {
   const base = defineFacts<BaseRq, BaseRs, BaseServices>();
   const child = base.extend<{ childOnly: boolean }, { childOut: string }, ChildServices>();
   const sibling = base.extend<{ siblingOnly: number }, { siblingOut: boolean }, SiblingServices>();
-
-  // Space-free stage (direct call without services, and curried call with services).
-  const freeNoService = defineStage({
-    name: 'free-no-service',
-    through: {
-      request: { needs: { shared: required<string>() } },
-    },
-    execute: async (facts, scope) => await scope.next(facts),
-  });
-
-  const freeWithBaseService = defineStage<BaseServices>()({
-    name: 'free-base-service',
-    through: {
-      request: { needs: { shared: required<string>() } },
-      response: { needs: { result: required<number>() } },
-    },
-    execute: async (facts, scope) => {
-      scope.services.base();
-      return await scope.next(facts);
-    },
-  });
-
-  // Space-free stage rejects missing <T>.
-  defineStage({
-    name: 'free-missing-t',
-    through: {
-      request: {
-        needs: {
-          // @ts-expect-error Space-free defineStage still mandates explicit <T>.
-          shared: required(),
-        },
-      },
-    },
-    execute: async (facts, scope) => await scope.next(facts),
-  });
-
-  // Space-free stage rejects overlapping provides and consumes at compile time.
-  defineStage({
-    name: 'free-overlap-through',
-    through: {
-      request: {
-        provides: { shared: required<string>() },
-        // @ts-expect-error Space-free through stage rejects consuming a key it also provides.
-        consumes: ['shared'],
-      },
-    },
-    execute: async (facts, scope) => await scope.next(facts as never),
-  });
-
-  defineStage({
-    name: 'free-overlap-into-request',
-    // @ts-expect-error Space-free into request side rejects consuming a key it also provides.
-    into: {
-      peer: {
-        request: {
-          provides: { shared: required<string>() },
-          consumes: ['shared'],
-        },
-      },
-    },
-    execute: async (_facts, _scope) => ({}) as never,
-  });
-
-  defineStage({
-    name: 'free-overlap-into-response',
-    // @ts-expect-error Space-free into response side rejects consuming a key it also provides.
-    into: {
-      peer: {
-        response: {
-          provides: { result: required<number>() },
-          consumes: ['result'],
-        },
-      },
-    },
-    execute: async (_facts, _scope) => ({}) as never,
-  });
-
-  // Positive witness: space-free into with disjoint provides and consumes compiles cleanly.
-  defineStage({
-    name: 'free-disjoint-into',
-    into: {
-      peer: {
-        request: {
-          provides: { shared: required<string>() },
-          consumes: ['otherReq'],
-        },
-        response: {
-          provides: { result: required<number>() },
-          consumes: ['otherRes'],
-        },
-      },
-    },
-    execute: async (facts, scope) => {
-      const back = await scope.into.peer({ ...facts, shared: 'ok' });
-      return { ...back, result: 1 };
-    },
-  });
-
-  const freeWrongType = defineStage({
-    name: 'free-wrong-type',
-    through: {
-      request: { needs: { shared: required<number>() } },
-    },
-    execute: async (facts, scope) => await scope.next(facts),
-  });
-
-  const freeForeignKey = defineStage({
-    name: 'free-foreign-key',
-    through: {
-      request: { consumes: ['notInSpace'] },
-    },
-    execute: async (facts, scope) => await scope.next(facts),
-  });
 
   const parentStage = base.defineStage({
     name: 'parent-stage',
@@ -552,11 +524,11 @@ export const verifySpaceFreeStagesExtendAndGenericOpFactories = (): void => {
     }),
   });
 
-  // Parent-space and space-free stages compose cleanly into extended child space.
+  // Parent-space stages compose cleanly into extended child space.
   child.compose('valid-extended', {
     entry: { shared: required<string>(), childOnly: required<boolean>() },
     exit: { result: required<number>(), childOut: required<string>() },
-    stages: [freeNoService, freeWithBaseService, parentStage],
+    stages: [parentStage],
     ending: childTerminal,
   });
 
@@ -568,23 +540,7 @@ export const verifySpaceFreeStagesExtendAndGenericOpFactories = (): void => {
     ending: childTerminal,
   });
 
-  child.compose('reject-free-wrong-type', {
-    entry: { shared: required<string>(), childOnly: required<boolean>() },
-    exit: { result: required<number>(), childOut: required<string>() },
-    // @ts-expect-error Space-free stage value type disagrees with child space.
-    stages: [freeWrongType],
-    ending: childTerminal,
-  });
-
-  child.compose('reject-free-foreign-consumes', {
-    entry: { shared: required<string>(), childOnly: required<boolean>() },
-    exit: { result: required<number>(), childOut: required<string>() },
-    // @ts-expect-error Space-free stage consumes a key outside child space.
-    stages: [freeForeignKey],
-    ending: childTerminal,
-  });
-
-  // Generic <Op> stage factory over parameterized operation fact spaces.
+  // Generic <Op> stage factory over parameterized operation fact spaces (including generic result arm).
   interface OpTable {
     readonly chat: { readonly req: { readonly prompt: string }; readonly res: { readonly text: string } };
     readonly embed: { readonly req: { readonly input: string }; readonly res: { readonly vec: number[] } };
@@ -601,7 +557,7 @@ export const verifySpaceFreeStagesExtendAndGenericOpFactories = (): void => {
   >({
     handles: {
       response: {
-        outcome: [['stream']],
+        outcome: { stream: true },
       },
     },
   });
@@ -644,7 +600,7 @@ export const verifyIntoContractsEntrySoundnessAndLeakRejection = (): void => {
     SubSvc
   >;
 
-  const validMinimalPlugin: PluginContract = defineFacts<{ a: string }, { ok: boolean }, BaseSvc>().compose('minimal', {
+  const minimalComposed = defineFacts<{ a: string }, { ok: boolean }, BaseSvc>().compose('minimal', {
     entry: { a: required<string>() },
     exit: { ok: required<boolean>() },
     stages: [],
@@ -655,6 +611,18 @@ export const verifyIntoContractsEntrySoundnessAndLeakRejection = (): void => {
       execute: async () => ({ ok: true }),
     }),
   });
+  const validMinimalPlugin: PluginContract = minimalComposed;
+
+  // Prevent widening a Pipeline before passing to asEntry while keeping Pipeline covariant.
+  const widenedPipeline: Pipeline<{ readonly a: string; readonly b: number }, { readonly ok: boolean }, BaseSvc> = minimalComposed;
+  // @ts-expect-error Widened Pipeline cannot be passed directly to asEntry.
+  asEntry(widenedPipeline);
+  // @ts-expect-error ComposedPipeline cannot be widened with an extra required input key.
+  const _widenedComposedReq: ComposedPipeline<{ readonly a: string; readonly b: number }, { readonly ok: boolean }, BaseSvc> = minimalComposed;
+  // @ts-expect-error ComposedPipeline cannot be widened with an extra optional input key.
+  const _widenedComposedOpt: ComposedPipeline<{ readonly a: string; readonly b?: number }, { readonly ok: boolean }, BaseSvc> = minimalComposed;
+  // ComposedPipeline preserves contravariant S and covariant O.
+  const _composedSubSvcAndOut: ComposedPipeline<{ readonly a: string }, { readonly ok: boolean; readonly opt?: string }, SubSvc> = minimalComposed;
 
   const validNarrowedOptPlugin: PluginContract = defineFacts<Rq, { ok: boolean; opt: string }, SubSvc>().compose('narrowed', {
     entry: { a: required<string>(), b: required<number>() },
@@ -707,7 +675,6 @@ export const verifyIntoContractsEntrySoundnessAndLeakRejection = (): void => {
     execute: async (facts, scope) => await scope.into.one!(facts),
   });
 
-  // Valid homogeneous plugin mount.
   const mounted = space.compose('mounted', {
     entry: { a: required<string>(), b: required<number>() },
     exit: { ok: required<boolean>(), opt: optional<string>() },
@@ -716,7 +683,6 @@ export const verifyIntoContractsEntrySoundnessAndLeakRejection = (): void => {
     targets: { one: validMinimalPlugin, two: validNarrowedOptPlugin },
   });
 
-  // Rejects undeclared leaked target exit keys at compose() (key outside Rs).
   space.compose('reject-leaked-outside-rs', {
     entry: { a: required<string>(), b: required<number>() },
     exit: { ok: required<boolean>() },
@@ -728,7 +694,6 @@ export const verifyIntoContractsEntrySoundnessAndLeakRejection = (): void => {
     },
   });
 
-  // Rejects undeclared leaked target exit key that IS in Rs but NOT in caller exit or consumed by stages!
   const inRsButUndeclaredExit = space.compose('in-rs-extra', {
     entry: { a: required<string>() },
     exit: { ok: required<boolean>(), opt: required<string>() },
@@ -752,7 +717,6 @@ export const verifyIntoContractsEntrySoundnessAndLeakRejection = (): void => {
     },
   });
 
-  // Consuming the target exit key in an upper stage allows composition cleanly.
   const consumesOpt = space.defineStage({
     name: 'consumes-opt',
     through: {
@@ -772,7 +736,6 @@ export const verifyIntoContractsEntrySoundnessAndLeakRejection = (): void => {
     targets: { good: inRsButUndeclaredExit },
   });
 
-  // Directional value-type checks across into boundaries (in I, out O).
   const mismatchReqTarget = defineFacts<{ a: number }, { ok: boolean }, SubSvc>().compose('bad-req', {
     entry: { a: required<number>() },
     exit: { ok: required<boolean>() },
@@ -825,20 +788,12 @@ export const verifyIntoContractsEntrySoundnessAndLeakRejection = (): void => {
   const _widenedReq: Entry<{ readonly a: string; readonly b: number; readonly extra: string }, { readonly ok: boolean; readonly opt?: string }, SubSvc> = checkedEntry;
   // @ts-expect-error Entry cannot be widened with an extra optional input key.
   const _widenedOpt: Entry<{ readonly a: string; readonly b: number; readonly extra?: string }, { readonly ok: boolean; readonly opt?: string }, SubSvc> = checkedEntry;
-  // Entry still assigns to Pipeline and preserves contravariant S and covariant O.
   const _asPipeline: Pipeline<{ readonly a: string; readonly b: number }, { readonly ok: boolean; readonly opt?: string }, SubSvc> = checkedEntry;
-  const baseServiceEntry = asEntry(defineFacts<{ a: string }, { ok: boolean }, BaseSvc>().compose('base-svc-entry', {
-    entry: { a: required<string>() },
-    exit: { ok: required<boolean>() },
-    stages: [],
-    ending: defineFacts<{ a: string }, { ok: boolean }, BaseSvc>().defineStage({
-      name: 'base-svc-end',
-      request: { needs: { a: required<string>() } },
-      return: { provides: { ok: required<boolean>() } },
-      execute: async () => ({ ok: true }),
-    }),
-  }));
+  const baseServiceEntry = asEntry(minimalComposed);
   const _entrySubServiceAndCovariantOut: Entry<{ readonly a: string }, { readonly ok: boolean; readonly opt?: string }, SubSvc> = baseServiceEntry;
+  void _widenedComposedReq;
+  void _widenedComposedOpt;
+  void _composedSubSvcAndOut;
   void _badLeakAssign;
   void _badInputAssign;
   void _widenedReq;
@@ -847,17 +802,16 @@ export const verifyIntoContractsEntrySoundnessAndLeakRejection = (): void => {
   void _entrySubServiceAndCovariantOut;
 };
 
-export const verifyScopeHierarchyPolymorphicThisAndTransform = (): void => {
+export const verifyScopeHierarchyAndPolymorphicThis = (): void => {
   interface Svc { readonly tag: string }
-  const space = defineFacts<{ value: number }, { value: number; stream: ManagedStream<number, never> }, Svc>();
+  const space = defineFacts<{ value: number }, { value: number; stream: ManagedStream<number, never>; def: Deferred<number> }, Svc>();
 
-  // StageScope never combines next and into (no FullStageScope).
   type Impossible = StageScope<Svc, () => Promise<object>, { readonly a: () => Promise<object> }>;
   const assertNever = (_value: Impossible): void => {};
   // @ts-expect-error StageScope with both Next and Into collapses to never.
   assertNever({});
 
-  // Polymorphic this on ProducerScope preserves next and into on producer scopes.
+  // Polymorphic this on ProducerScope preserves next and into on continuation stages.
   space.defineStage({
     name: 'poly-through',
     through: {
@@ -893,23 +847,34 @@ export const verifyScopeHierarchyPolymorphicThisAndTransform = (): void => {
     },
   });
 
-  // Transform helper preserves invocation-local closure and optional omitted sides.
+  // Return-only stage producers receive strict ProducerScope<S> exposing neither next nor into.
   space.defineStage({
-    name: 'transform-stage',
-    through: {
-      request: { needs: { value: required<number>() } },
-      response: { needs: { value: required<number>() } },
+    name: 'return-only-producer',
+    request: { needs: { value: required<number>() } },
+    return: {
+      provides: {
+        stream: required<ManagedStream<number, never>>(),
+        def: required<Deferred<number>>(),
+      },
     },
-    execute: transform(scope => {
-      const _tag: string = scope.services.tag;
-      return {
-        request: facts => ({ ...facts, value: facts.value + 1 }),
-        response: back => ({ ...back, value: back.value + _tag.length }),
-      };
+    execute: async ({ value }, scope) => ({
+      stream: scope.createStream<number>(async function* (producer) {
+        // @ts-expect-error Return-only producer does not expose next.
+        void producer.next;
+        // @ts-expect-error Return-only producer does not expose into.
+        void producer.into;
+        yield { ok: true, value };
+      }),
+      def: scope.createDeferred<number>(async producer => {
+        // @ts-expect-error Return-only deferred producer does not expose next.
+        void producer.next;
+        // @ts-expect-error Return-only deferred producer does not expose into.
+        void producer.into;
+        return value;
+      }),
     }),
   });
 
-  // Scope hierarchy property boundaries.
   const checkWorker = (worker: WorkerScope<Svc>): void => {
     void worker.log;
     void worker.services.tag;
@@ -951,7 +916,7 @@ export const verifyScopeHierarchyPolymorphicThisAndTransform = (): void => {
   void _fixture;
 };
 
-export const verifyCrossSpaceIntoTargetAndSpaceFreeInto = (): void => {
+export const verifyCrossSpaceIntoTarget = (): void => {
   type AlphaRq = { payload: { prompt: string }; shared: string; alphaOnly: number };
   type AlphaRs = { outcome: { text: string }; sharedOut: boolean };
   type BetaRq = { payload: { messages: string[] }; shared: string };
@@ -978,7 +943,6 @@ export const verifyCrossSpaceIntoTargetAndSpaceFreeInto = (): void => {
     }),
   });
 
-  // Valid cross-space translation using target: beta (without redundant into.beta.request.needs).
   const translateToBeta = alpha.defineStage({
     name: 'translate-alpha-to-beta',
     request: { needs: { payload: required<{ prompt: string }>(), shared: required<string>(), alphaOnly: required<number>() } },
@@ -1012,7 +976,6 @@ export const verifyCrossSpaceIntoTargetAndSpaceFreeInto = (): void => {
     targets: { beta: betaPipeline },
   });
 
-  // Forgetting to consume betaTemp leaks a target exit key outside AlphaRs at compose().
   const leakyTranslate = alpha.defineStage({
     name: 'leaky-translate',
     request: { needs: { payload: required<{ prompt: string }>(), shared: required<string>() } },
@@ -1043,56 +1006,59 @@ export const verifyCrossSpaceIntoTargetAndSpaceFreeInto = (): void => {
     },
   });
 
-  // Space-free into stage validates non-target keys against owning space at compose().
-  const spaceFreeInto = defineStage({
-    name: 'space-free-into',
-    request: { needs: { shared: required<string>() } },
-    into: {
-      peer: {
-        response: { needs: { sharedOut: required<boolean>() } },
-      },
-    },
-    execute: async (facts, scope) => await scope.into.peer(facts),
-  });
-
-  const spaceFreeIntoBadKey = defineStage({
-    name: 'space-free-into-bad-key',
-    request: { needs: { shared: required<string>() } },
-    into: {
-      peer: {
-        response: { needs: { sharedOut: required<string>() } },
-      },
-    },
-    execute: async (facts, scope) => await scope.into.peer(facts),
-  });
-
-  const alphaLeaf = alpha.compose('alpha-leaf', {
-    entry: { shared: required<string>() },
-    exit: { sharedOut: required<boolean>() },
+  // Calling an into target with an optional entry key outside caller's space compiles without fake provides,
+  // while missing a REQUIRED target entry key is still rejected at compose().
+  const betaWithWs = beta.extend<{ wsSession: string }, object>();
+  const betaOptWsPipeline = betaWithWs.compose('beta-opt-ws', {
+    entry: { payload: required<{ messages: string[] }>(), shared: required<string>(), wsSession: optional<string>() },
+    exit: { outcome: required<{ blocks: string[] }>(), sharedOut: required<boolean>(), betaTemp: required<number>() },
     stages: [],
-    ending: alpha.defineStage({
-      name: 'alpha-leaf-end',
-      request: { needs: { shared: required<string>() } },
-      return: { provides: { sharedOut: required<boolean>() } },
-      execute: async () => ({ sharedOut: true }),
+    ending: betaWithWs.defineStage({
+      name: 'beta-opt-ws-end',
+      request: { needs: { payload: required<{ messages: string[] }>(), shared: required<string>(), wsSession: optional<string>() } },
+      return: {
+        provides: {
+          outcome: required<{ blocks: string[] }>(),
+          sharedOut: required<boolean>(),
+          betaTemp: required<number>(),
+        },
+      },
+      execute: async ({ payload }) => ({ outcome: { blocks: payload.messages }, sharedOut: true, betaTemp: 1 }),
     }),
   });
-
-  alpha.compose('space-free-into-valid', {
-    entry: { shared: required<string>() },
-    exit: { sharedOut: required<boolean>() },
+  alpha.compose('alpha-to-beta-opt-ws-valid', {
+    entry: { payload: required<{ prompt: string }>(), shared: required<string>(), alphaOnly: required<number>() },
+    exit: { outcome: required<{ text: string }>(), sharedOut: required<boolean>() },
     stages: [],
-    ending: spaceFreeInto,
-    targets: { peer: alphaLeaf },
+    ending: translateToBeta,
+    targets: { beta: betaOptWsPipeline },
   });
 
-  alpha.compose('space-free-into-wrong-type', {
-    entry: { shared: required<string>() },
-    exit: { sharedOut: required<boolean>() },
+  const betaReqWsPipeline = betaWithWs.compose('beta-req-ws', {
+    entry: { payload: required<{ messages: string[] }>(), shared: required<string>(), wsSession: required<string>() },
+    exit: { outcome: required<{ blocks: string[] }>(), sharedOut: required<boolean>(), betaTemp: required<number>() },
     stages: [],
-    // @ts-expect-error Space-free into edge response.needs type string disagrees with AlphaRs['sharedOut'] boolean.
-    ending: spaceFreeIntoBadKey,
-    // @ts-expect-error Target pipeline sharedOut boolean also disagrees with spaceFreeIntoBadKey's string need.
-    targets: { peer: alphaLeaf },
+    ending: betaWithWs.defineStage({
+      name: 'beta-req-ws-end',
+      request: { needs: { payload: required<{ messages: string[] }>(), shared: required<string>(), wsSession: required<string>() } },
+      return: {
+        provides: {
+          outcome: required<{ blocks: string[] }>(),
+          sharedOut: required<boolean>(),
+          betaTemp: required<number>(),
+        },
+      },
+      execute: async ({ payload }) => ({ outcome: { blocks: payload.messages }, sharedOut: true, betaTemp: 1 }),
+    }),
+  });
+  alpha.compose('alpha-to-beta-req-ws-rejected', {
+    entry: { payload: required<{ prompt: string }>(), shared: required<string>(), alphaOnly: required<number>() },
+    exit: { outcome: required<{ text: string }>(), sharedOut: required<boolean>() },
+    stages: [],
+    ending: translateToBeta,
+    targets: {
+      // @ts-expect-error Missing required target entry key wsSession is rejected at compose().
+      beta: betaReqWsPipeline,
+    },
   });
 };

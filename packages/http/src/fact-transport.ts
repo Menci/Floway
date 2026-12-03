@@ -4,15 +4,24 @@ import type { HttpHeaders } from './headers.ts';
 import type { Fetcher } from './types.ts';
 import type { ProducerScope, Result } from '@floway-dev/pipeline';
 
-const errorMessage = (cause: unknown): string => {
-  if (cause instanceof Error) return cause.message || cause.name;
-  return String(cause);
+const formatUnknownError = (cause: unknown): string => {
+  if (typeof cause === 'string') return cause;
+  try {
+    if (cause instanceof Error) return cause.message || cause.name || 'Error';
+    return String(cause);
+  } catch {
+    try {
+      return Object.prototype.toString.call(cause);
+    } catch {
+      return 'Unknown transport error';
+    }
+  }
 };
 
 const toTransportError = (cause: unknown): HttpStreamError => ({
   kind: 'transport',
   cause,
-  message: errorMessage(cause),
+  message: formatUnknownError(cause),
 });
 
 const toBodyInit = (body: Uint8Array | null): BodyInit | null => {

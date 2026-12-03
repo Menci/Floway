@@ -1,5 +1,5 @@
-import { gatewayBaseFacts, type GatewayAuth, type UsageEntry } from '../facts.ts';
-import { recordUsageEntry } from '../lib/usage.ts';
+import { gatewayBaseFacts, type UsageEntry } from '../facts.ts';
+import { recordUsageEntry } from '../lib/usage-normalization.ts';
 import { required, type Deferred } from '@floway-dev/pipeline';
 
 // Observes the deferred billable usage list and immediately schedules storage
@@ -8,11 +8,6 @@ import { required, type Deferred } from '@floway-dev/pipeline';
 export const recordUsageStage = gatewayBaseFacts.defineStage({
   name: 'record-usage',
   through: {
-    request: {
-      needs: {
-        auth: required<GatewayAuth>(),
-      },
-    },
     response: {
       needs: {
         usage: required<Deferred<readonly UsageEntry[]>>(),
@@ -24,7 +19,7 @@ export const recordUsageStage = gatewayBaseFacts.defineStage({
   },
   execute: async (facts, scope) => {
     const back = await scope.next(facts);
-    const keyId = facts.auth.apiKey.id;
+    const keyId = scope.services.auth.apiKey.id;
     const usage = scope.wrapDeferred(back.usage, async (innerUsage, producer) => {
       const entries = await producer.read(innerUsage);
       if (entries.length > 0) {

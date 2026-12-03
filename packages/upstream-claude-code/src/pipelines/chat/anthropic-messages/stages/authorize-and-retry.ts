@@ -65,7 +65,9 @@ const acquireTokenOrLocalError = async (
       ...(options.preloadedAccount === undefined ? {} : { preloadedAccount: options.preloadedAccount }),
       ...(options.failedAccessToken === undefined ? {} : { failedAccessToken: options.failedAccessToken }),
       signal: scope.signal,
-      detach: scope.detach,
+      detach: worker => scope.detach(async () => {
+        await worker();
+      }),
     });
     if (!resolved.ok) {
       return {

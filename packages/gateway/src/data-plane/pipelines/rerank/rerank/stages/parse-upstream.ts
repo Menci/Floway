@@ -1,9 +1,11 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
-import { gatewayOperationFacts } from '../../../common/facts.ts';
-import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { validateCrossDialectRerankBody } from '../lib/validate-response.ts';
-import { required } from '@floway-dev/pipeline';
-import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
+import { decodeCrossDialectRerankBytes } from '../lib/decode.ts';
+import { rerankFacts } from '../lib/facts.ts';
+import { optional, required } from '@floway-dev/pipeline';
+import type {
+  CanonicalRerankRequest,
+  CanonicalRerankResponse,
+} from '@floway-dev/protocols/rerank';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
 const upstreamParseError = (message: string): UpstreamOutcome<'rerank'> => ({
@@ -20,11 +22,12 @@ const upstreamParseError = (message: string): UpstreamOutcome<'rerank'> => ({
   },
 });
 
-// Cross-dialect rerank responses must decode cleanly before performance
-// metering and failover so malformed upstream payloads become ordinary
-// upstream 502 error outcomes. Same-dialect responses pass through opaquely.
-export const rerankParseUpstreamStage = gatewayOperationFacts<'rerank'>().defineStage({
-  name: 'rerank:parse-upstream',
+// Parses cross-dialect upstream rerank bytes once inside egress before metering
+// and failover so malformed upstream payloads become ordinary upstream 502
+// errors while valid canonical responses flow to usage and encode without
+// re-parsing. Same-dialect responses pass through opaquely.
+export const rerankParseUpstreamStage = rerankFacts.defineStage({
+  name: 'parse-upstream:rerank',
   through: {
     request: {
       needs: {
@@ -38,6 +41,7 @@ export const rerankParseUpstreamStage = gatewayOperationFacts<'rerank'>().define
       },
       provides: {
         outcome: required<UpstreamOutcome<'rerank'>>(),
+        decodedRerank: optional<CanonicalRerankResponse>(),
       },
     },
   },
@@ -50,22 +54,17 @@ export const rerankParseUpstreamStage = gatewayOperationFacts<'rerank'>().define
       return back;
     }
 
-    const parsedJson = parseJsonBytes(back.outcome.value);
-    if (!parsedJson.ok) {
+    const decoded = decodeCrossDialectRerankBytes(back.outcome.value, targetProtocol, facts.payload);
+    if (!decoded.ok) {
       return {
         ...back,
-        outcome: upstreamParseError(`Invalid upstream rerank JSON response: ${parsedJson.message}`),
+        outcome: upstreamParseError(decoded.message),
       };
     }
 
-    const validated = validateCrossDialectRerankBody(targetProtocol, parsedJson.value, facts.payload);
-    if (!validated.ok) {
-      return {
-        ...back,
-        outcome: upstreamParseError(validated.message),
-      };
-    }
-
-    return back;
+    return {
+      ...back,
+      decodedRerank: decoded.value,
+    };
   },
 });

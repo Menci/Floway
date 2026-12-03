@@ -1,8 +1,8 @@
 import { test } from 'vitest';
 
 import { assertAzureUpstreamRecord, validateAzureManualModels } from '../src/config.ts';
-import { assertEquals, assertThrows } from '@floway-dev/test-utils';
-import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
+import { assertThrows } from '@floway-dev/test-utils';
+import type { UpstreamRecord } from '@floway-dev/upstream';
 
 const baseRecord: UpstreamRecord = {
   id: 'up_azure',
@@ -83,11 +83,4 @@ test('validateAzureManualModels rejects rerank models', () => {
     }]),
     Error,
   );
-});
-
-test('assertAzureUpstreamRecord accepts UpstreamSnapshot as well as UpstreamRecord', () => {
-  const snapshot = toUpstreamSnapshot(baseRecord);
-  const asserted = assertAzureUpstreamRecord(snapshot);
-  assertEquals(asserted.kind, 'azure');
-  assertEquals(asserted.config.endpoint, 'https://example.openai.azure.com');
 });

@@ -1,11 +1,12 @@
-import type { AffinityCodec, DecodedAffinityBlob } from '../../../common/lib/affinity-codec.ts';
 import {
   defineAffinityRequest,
   incompatibleReasoningParts,
   projectOptionalAffinityBlob,
+  type AffinityCodec,
   type AffinityEgressOptions,
   type AffinityRequestAnalysis,
-} from '../../common/lib/affinity.ts';
+  type DecodedAffinityBlob,
+} from '../../common/lib/round-trip.ts';
 import type { HttpStreamError } from '@floway-dev/http';
 import type { Result } from '@floway-dev/pipeline';
 import type {

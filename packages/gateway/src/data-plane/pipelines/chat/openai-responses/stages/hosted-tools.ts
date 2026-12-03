@@ -18,18 +18,17 @@ import { webSearchServerTool } from './hosted-tools/web-search.ts';
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   GatewaySubRequestEntries,
   SelectedCandidate,
   UsageEntry,
 } from '../../../common/facts.ts';
 import { SidecarDomain } from '../../../common/lib/sidecar-codec.ts';
 import { chatOperationFacts } from '../../common/facts.ts';
+import { combineUsageEntries } from '../../common/lib/compact.ts';
 import {
   DEFAULT_MAX_COLLECTED_RESPONSE_BYTES,
   estimateJsonValueBytes,
 } from '../../common/lib/json-bytes.ts';
-import { combineUsageEntries } from '../lib/compact-shim.ts';
 import type { HttpResponseFact, HttpStreamError } from '@floway-dev/http';
 import {
   optional,
@@ -100,6 +99,8 @@ type ActiveServerTool = Extract<ServerToolPrepareResult, { type: 'active' }> & {
 type UpstreamTerminal =
   | { readonly kind: 'completed' }
   | { readonly kind: 'incomplete'; readonly response: OpenAIResponsesResultEx }
+  | { readonly kind: 'failed'; readonly response: OpenAIResponsesResultEx }
+  | { readonly kind: 'error'; readonly event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> }
   | { readonly kind: 'err'; readonly error: ProtocolStreamError<HttpStreamError> };
 
 interface TurnSummary {
@@ -739,6 +740,7 @@ const consumeTurnStreaming = async function* (
   let sawServerToolCall = false;
   let sawClientToolCall = false;
   let turnUsage: MergeUsage = {};
+  let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
   let terminalStatus: UpstreamTerminal | undefined;
 
   const openItems = new Map<number, number>();
@@ -797,9 +799,25 @@ const consumeTurnStreaming = async function* (
       continue;
     }
 
+    if (event.type === 'error') {
+      errorEvent = event;
+      yield stamp(event);
+      continue;
+    }
+
     if (event.type === 'response.completed') {
       merge.upstreamResponseSnapshot = event.response;
       terminalStatus = { kind: 'completed' };
+      turnUsage = usageOf(event.response.usage);
+      continue;
+    }
+
+    if (event.type === 'response.failed') {
+      if (merge.lastSeenModel === null && typeof event.response.model === 'string' && event.response.model.length > 0) {
+        merge.lastSeenModel = event.response.model;
+      }
+      merge.upstreamResponseSnapshot = event.response;
+      terminalStatus = { kind: 'failed', response: event.response };
       turnUsage = usageOf(event.response.usage);
       continue;
     }
@@ -970,14 +988,21 @@ const consumeTurnStreaming = async function* (
   }
 
   if (terminalStatus === undefined) {
-    terminalStatus = {
-      kind: 'err',
-      error: {
-        kind: 'protocol',
-        cause: new Error('Upstream stream ended without a terminal event.'),
-      },
-    };
-  } else if (interceptedByUpstreamIndex.size > 0 && terminalStatus.kind !== 'err') {
+    if (errorEvent !== undefined) {
+      terminalStatus = { kind: 'error', event: errorEvent };
+    } else {
+      terminalStatus = {
+        kind: 'err',
+        error: {
+          kind: 'protocol',
+          cause: new Error('Upstream stream ended without a terminal event.'),
+        },
+      };
+    }
+  } else if (
+    interceptedByUpstreamIndex.size > 0
+    && (terminalStatus.kind === 'completed' || terminalStatus.kind === 'incomplete')
+  ) {
     const unmatched = [...interceptedByUpstreamIndex.keys()];
     terminalStatus = {
       kind: 'err',
@@ -993,20 +1018,20 @@ const consumeTurnStreaming = async function* (
 
 export interface CreateOpenAIResponsesHostedToolsStageOptions {
   readonly subRequests: GatewaySubRequestEntries;
+  readonly maxBufferBytes?: number;
 }
 
 export const createOpenAIResponsesHostedToolsStage = (
   options: CreateOpenAIResponsesHostedToolsStageOptions,
 ) => {
   const registrations: readonly ServerToolRegistration[] = [webSearchServerTool, imageGenerationServerTool];
-  const maxBufferBytes = DEFAULT_MAX_COLLECTED_RESPONSE_BYTES;
+  const maxBufferBytes = options.maxBufferBytes ?? DEFAULT_MAX_COLLECTED_RESPONSE_BYTES;
 
-  return chatOperationFacts<'openaiResponses'>().defineStage({
+  return chatOperationFacts('openaiResponses').defineStage({
     name: 'openai-responses:hosted-tools',
     through: {
       request: {
         needs: {
-          auth: required<GatewayAuth>(),
           candidate: required<ModelCandidate>(),
           payload: required<CanonicalOpenAIResponsesPayload>(),
           targetApi: required<ChatTargetApi>(),
@@ -1041,7 +1066,6 @@ export const createOpenAIResponsesHostedToolsStage = (
           payload: facts.payload,
           candidate: facts.candidate,
           targetApi: facts.targetApi,
-          auth: facts.auth,
           scope,
           subRequests: options.subRequests,
         });
@@ -1281,6 +1305,12 @@ export const createOpenAIResponsesHostedToolsStage = (
         };
 
         const firstCursor = producer.read(inner);
+        let firstCursorOpen = true;
+        const discardFirstCursor = (): void => {
+          if (!firstCursorOpen) return;
+          firstCursorOpen = false;
+          firstCursor.discard();
+        };
         try {
           let currentTurn = yield* consumeTurnStreaming(
             firstCursor,
@@ -1300,15 +1330,49 @@ export const createOpenAIResponsesHostedToolsStage = (
             if (currentTurn.terminalStatus.kind === 'err') {
               const err = currentTurn.terminalStatus.error;
               if (currentTurn.sawServerToolCall && !producer.signal.aborted) {
+                discardFirstCursor();
                 const ok = yield* materializeSlots(currentTurn.dispatchedSlots);
                 if (!ok) return;
               }
               yield { ok: false, error: rewriteTurnProtocolError(err) };
+              discardFirstCursor();
+              return;
+            }
+
+            if (currentTurn.terminalStatus.kind === 'failed') {
+              if (currentTurn.sawServerToolCall && !producer.signal.aborted) {
+                discardFirstCursor();
+                const ok = yield* materializeSlots(currentTurn.dispatchedSlots);
+                if (!ok) return;
+              }
+              const failedEvent: OpenAIResponsesStreamEventEx = merge.lastSeenModel !== null
+                && merge.upstreamResponseSnapshot !== undefined
+                ? synthesizeTerminalEvent(
+                    merge,
+                    { kind: 'failed', error: currentTurn.terminalStatus.response.error },
+                    active,
+                  )
+                : {
+                    type: 'response.failed',
+                    sequence_number: merge.sequenceNumber++,
+                    response: currentTurn.terminalStatus.response,
+                  };
+              yield { ok: true, value: failedEvent };
+              return;
+            }
+
+            if (currentTurn.terminalStatus.kind === 'error') {
+              if (currentTurn.sawServerToolCall && !producer.signal.aborted) {
+                discardFirstCursor();
+                const ok = yield* materializeSlots(currentTurn.dispatchedSlots);
+                if (!ok) return;
+              }
               return;
             }
 
             if (currentTurn.terminalStatus.kind === 'incomplete') {
               if (currentTurn.sawServerToolCall) {
+                discardFirstCursor();
                 const ok = yield* materializeSlots(currentTurn.dispatchedSlots);
                 if (!ok) return;
               }
@@ -1331,6 +1395,7 @@ export const createOpenAIResponsesHostedToolsStage = (
               return;
             }
 
+            discardFirstCursor();
             const materialized = yield* materializeSlots(currentTurn.dispatchedSlots);
             if (!materialized) return;
 
@@ -1342,7 +1407,6 @@ export const createOpenAIResponsesHostedToolsStage = (
               return;
             }
 
-            // Check abort before launching another ReAct round.
             if (producer.signal.aborted) return;
 
             const nextCanonicalInput: CanonicalOpenAIResponsesInputItem[] = [
@@ -1386,15 +1450,25 @@ export const createOpenAIResponsesHostedToolsStage = (
               throw panic;
             }
 
+            let nextCursor: StreamCursor<OpenAIResponsesStreamEventEx, ProtocolStreamError<HttpStreamError>> | undefined;
             let disposed = false;
-            const disposeNext = (abort: boolean): void => {
+            let panicked = false;
+            let usageCollected = false;
+
+            const disposeNext = (reason?: unknown): void => {
               if (disposed) return;
               disposed = true;
-              if (abort) producer.abort(nextCall).discard();
-              else producer.discard(nextCall);
+              producer.abort(nextCall, reason).discard();
             };
 
-            let nextCursor: StreamCursor<OpenAIResponsesStreamEventEx, ProtocolStreamError<HttpStreamError>> | undefined;
+            const collectNextUsage = async (): Promise<void> => {
+              if (usageCollected) return;
+              usageCollected = true;
+              if (nextAnswer.usage !== undefined) {
+                extraUsageEntries.push(...(await producer.read(nextAnswer.usage)));
+              }
+            };
+
             try {
               if (nextAnswer.outcome.kind === 'error') {
                 const status = nextAnswer.outcome.error.status ?? nextAnswer.http?.status ?? 502;
@@ -1407,10 +1481,6 @@ export const createOpenAIResponsesHostedToolsStage = (
                   { kind: 'failed', error: responseErrorFromNotification(notification) },
                   active,
                 ) as unknown as JsonObject;
-                if (nextAnswer.usage !== undefined) {
-                  extraUsageEntries.push(...(await producer.read(nextAnswer.usage)));
-                }
-                disposeNext(false);
                 yield {
                   ok: false,
                   error: {
@@ -1423,7 +1493,7 @@ export const createOpenAIResponsesHostedToolsStage = (
               }
 
               if (nextAnswer.outcome.kind !== 'stream') {
-                disposeNext(true);
+                disposeNext();
                 throw new Error('Hosted-tool continuation returned a non-stream outcome');
               }
 
@@ -1446,29 +1516,34 @@ export const createOpenAIResponsesHostedToolsStage = (
                   if (!ok) return;
                 }
                 yield { ok: false, error: rewriteTurnProtocolError(err) };
-                nextCursor.discard();
-                if (nextAnswer.usage !== undefined) {
-                  extraUsageEntries.push(...(await producer.read(nextAnswer.usage)));
-                }
-                disposeNext(false);
                 return;
               }
-              nextCursor.discard();
-              if (nextAnswer.usage !== undefined) {
-                extraUsageEntries.push(...(await producer.read(nextAnswer.usage)));
-              }
-              disposeNext(false);
             } catch (panic) {
+              panicked = true;
               nextCursor?.discard();
-              disposeNext(true);
+              disposeNext(panic);
               throw panic;
             } finally {
-              nextCursor?.discard();
-              disposeNext(producer.signal.aborted);
+              if (!panicked) {
+                try {
+                  // Phase-1 abort fires Round 2+'s AbortSignal immediately (stopping
+                  // any hanging or runaway upstream stream) while keeping `nextAnswer.usage`
+                  // alive in custody until `collectNextUsage()` settles; inner `finally`
+                  // then discards `nextCall`.
+                  producer.abort(nextCall);
+                  nextCursor?.discard();
+                  await collectNextUsage();
+                } finally {
+                  disposeNext();
+                }
+              } else {
+                nextCursor?.discard();
+                disposeNext();
+              }
             }
           }
         } finally {
-          firstCursor.discard();
+          discardFirstCursor();
           resolveTurnsDone();
         }
       });

@@ -1,10 +1,10 @@
 import { expect, it, vi } from 'vitest';
 
 import { flushMacrotask, hostFor } from './run-fixture.ts';
-import { asEntry, defineFacts, defineStage, optional, required } from '../src/index.ts';
+import { asEntry, defineFacts, optional, required } from '../src/index.ts';
 import type { Deferred, ManagedStream, Pipeline, Result } from '../src/index.ts';
 
-it('failover aborts and discards a losing candidate including undeclared composite handles (http.body, outcome.stream, httpResult.value.body)', async () => {
+it('failover aborts and discards a losing candidate including composite handles at declared nested boolean-tree paths', async () => {
   interface HttpResp {
     readonly status: number;
     readonly body: Uint8Array | ManagedStream<Uint8Array, string> | null;
@@ -19,16 +19,16 @@ it('failover aborts and discards a losing candidate including undeclared composi
   type Rs = {
     outcome: Outcome;
     http: HttpResp | null;
-    httpResult: HttpResult;
+    'http.result': HttpResult;
     usage: Deferred<number>;
   };
 
   const space = defineFacts<Rq, Rs>({
     handles: {
       response: {
-        http: [['body']],
-        outcome: [['stream']],
-        httpResult: [['value', 'body']],
+        http: { body: true },
+        outcome: { stream: true },
+        'http.result': { value: { body: true } },
       },
     },
   });
@@ -37,7 +37,7 @@ it('failover aborts and discards a losing candidate including undeclared composi
   const abortedDrains: string[] = [];
   const deferredUsage = Promise.withResolvers<number>();
 
-  // Failover declares ONLY `outcome` (not `http`, `httpResult`, or `usage`).
+  // Failover declares ONLY `outcome` (not `http`, `http.result`, or `usage`).
   const failover = space.defineStage({
     name: 'failover',
     through: {
@@ -63,7 +63,7 @@ it('failover aborts and discards a losing candidate including undeclared composi
       provides: {
         outcome: required<Outcome>(),
         http: required<HttpResp | null>(),
-        httpResult: required<HttpResult>(),
+        'http.result': required<HttpResult>(),
         usage: optional<Deferred<number>>(),
       },
     },
@@ -79,13 +79,13 @@ it('failover aborts and discards a losing candidate including undeclared composi
               if (producer.signal.aborted) abortedDrains.push('http.body');
             }),
           },
-          httpResult: {
+          'http.result': {
             ok: true,
             value: {
               status: 400,
               body: scope.createStream<Uint8Array, string>(async function* (producer) {
                 yield { ok: true, value: new Uint8Array([2]) };
-                if (producer.signal.aborted) abortedDrains.push('httpResult.value.body');
+                if (producer.signal.aborted) abortedDrains.push('http.result.value.body');
               }),
             },
           },
@@ -102,13 +102,13 @@ it('failover aborts and discards a losing candidate including undeclared composi
             }),
           },
           http: null,
-          httpResult: { ok: false, error: { reason: 'unused' } },
+          'http.result': { ok: false, error: { reason: 'unused' } },
         };
       }
       return {
         outcome: { kind: 'result', value: 'winner' },
         http: null,
-        httpResult: { ok: false, error: { reason: 'unused' } },
+        'http.result': { ok: false, error: { reason: 'unused' } },
       };
     },
   });
@@ -118,7 +118,7 @@ it('failover aborts and discards a losing candidate including undeclared composi
     exit: {
       outcome: required<Outcome>(),
       http: required<HttpResp | null>(),
-      httpResult: required<HttpResult>(),
+      'http.result': required<HttpResult>(),
       usage: optional<Deferred<number>>(),
     },
     stages: [failover],
@@ -135,7 +135,7 @@ it('failover aborts and discards a losing candidate including undeclared composi
   host.abort(call).discard();
   host.close();
   await settle();
-  expect(abortedDrains.sort()).toEqual(['http.body', 'httpResult.value.body', 'outcome.stream']);
+  expect(abortedDrains.sort()).toEqual(['http.body', 'http.result.value.body', 'outcome.stream']);
   expect(errors).toEqual([]);
 });
 
@@ -181,7 +181,6 @@ it.each(['discard-ok', 'auto-drain-err', 'panic'] as const)('collector increment
       const chunks: string[] = [];
       for await (const frame of cursor) {
         if (!frame.ok) {
-          // Terminal Err satisfies read obligation; runtime drains tail on exit without manual discard.
           return { ...rest, scalar: `err:${frame.error}` };
         }
         chunks.push(frame.value);
@@ -223,7 +222,7 @@ it.each(['discard-ok', 'auto-drain-err', 'panic'] as const)('collector increment
   expect(errors).toEqual([]);
 });
 
-it('hosted tools runs ReAct rounds through producer.next, propagates panics, and enforces producer exit discard on stream and deferred producers', async () => {
+it('hosted tools runs ReAct rounds through producer.next, propagates panics, enforces producer exit discard, and return-only producers omit next/into', async () => {
   type Rq = { round: number; mode: 'ok' | 'panic' | 'leak-stream' | 'leak-deferred' };
   type Rs = {
     events: ManagedStream<number, never>;
@@ -250,7 +249,6 @@ it('hosted tools runs ReAct rounds through producer.next, propagates panics, and
       if (facts.mode === 'leak-deferred') {
         const summary = scope.createDeferred<number>(async producer => {
           const second = await producer.next({ ...facts, round: facts.round + 1 });
-          // Intentionally omit producer.discard(second) even though N === 1 and 0 live handles!
           return second.roundValue;
         });
         return { ...first, summary };
@@ -287,7 +285,6 @@ it('hosted tools runs ReAct rounds through producer.next, propagates panics, and
     ending: roundEnd,
   }));
 
-  // 1. Happy path across ReAct rounds.
   {
     const { host, services, errors, settle } = hostFor({});
     const call = host.run(entry, { round: 1, mode: 'ok' }, { services });
@@ -303,7 +300,6 @@ it('hosted tools runs ReAct rounds through producer.next, propagates panics, and
     expect(errors).toEqual([]);
   }
 
-  // 2. Second-round child panic becomes a stream panic on the hosted-tools stream.
   {
     const { host, services, errors, settle } = hostFor({});
     const call = host.run(entry, { round: 1, mode: 'panic' }, { services });
@@ -317,7 +313,6 @@ it('hosted tools runs ReAct rounds through producer.next, propagates panics, and
     expect(errors).toEqual([]);
   }
 
-  // 3. Stream producer exiting normally with undiscarded fulfilled producer.next() triggers leak panic.
   {
     const { host, services, errors, settle } = hostFor({});
     const call = host.run(entry, { round: 1, mode: 'leak-stream' }, { services });
@@ -332,7 +327,6 @@ it('hosted tools runs ReAct rounds through producer.next, propagates panics, and
     expect(errors).toEqual([]);
   }
 
-  // 4. Deferred producer exiting normally with undiscarded fulfilled producer.next() triggers leak panic.
   {
     const { host, services, errors, settle } = hostFor({});
     const call = host.run(entry, { round: 1, mode: 'leak-deferred' }, { services });
@@ -343,18 +337,50 @@ it('hosted tools runs ReAct rounds through producer.next, propagates panics, and
     await settle();
     expect(errors).toEqual([]);
   }
+
+  // Return-only stage's producer receives strict ProducerScope exposing neither next nor into.
+  {
+    const retSpace = defineFacts<object, { stream: ManagedStream<number, never> }>();
+    const retEntry = asEntry(retSpace.compose('return-only-strict-producer', {
+      entry: {},
+      exit: { stream: required<ManagedStream<number, never>>() },
+      stages: [],
+      ending: retSpace.defineStage({
+        name: 'ret-src',
+        return: { provides: { stream: required<ManagedStream<number, never>>() } },
+        execute: async (_facts, scope) => ({
+          stream: scope.createStream<number>(async function* (producer) {
+            expect('next' in producer).toBe(false);
+            expect('into' in producer).toBe(false);
+            yield { ok: true, value: 99 };
+          }),
+        }),
+      }),
+    }));
+    const { host, services } = hostFor({});
+    const call = host.run(retEntry, {}, { services });
+    const { stream } = await call;
+    const cur = host.read(stream);
+    expect(await cur.next()).toEqual({ done: false, value: { ok: true, value: 99 } });
+    expect((await cur.next()).done).toBe(true);
+    host.abort(call).discard();
+    host.close();
+  }
 });
 
-it('401 retry discards prior call before retrying and can return declared in-place answer after 0-handle fulfilled call', async () => {
-  type Rq = { token: string; retryable: boolean };
-  type Rs = { status: number; body: string };
+it('401 retry discards prior call before retrying or returning a declared in-place answer', async () => {
+  type Rq = { token: string; retryable: boolean; forgetDiscard: boolean };
+  type Rs = { status: number; body: string; canary: string };
   const space = defineFacts<Rq, Rs>();
   const seenTokens: string[] = [];
 
   const authRetry = space.defineStage({
     name: 'auth-retry',
     through: {
-      request: { needs: { token: required<string>(), retryable: required<boolean>() }, provides: { token: required<string>() } },
+      request: {
+        needs: { token: required<string>(), retryable: required<boolean>(), forgetDiscard: required<boolean>() },
+        provides: { token: required<string>() },
+      },
       response: { needs: { status: required<number>(), body: required<string>() } },
     },
     return: { provides: { status: required<number>(), body: required<string>() } },
@@ -363,7 +389,7 @@ it('401 retry discards prior call before retrying and can return declared in-pla
       const firstRes = await first;
       if (firstRes.status !== 401) return firstRes;
       if (!facts.retryable) {
-        // Sole fulfilled continuation holds zero live handles -> declared in-place return is permitted directly.
+        if (!facts.forgetDiscard) scope.discard(first);
         return { status: 401, body: 'in-place-auth-failed' };
       }
       scope.discard(first);
@@ -374,30 +400,36 @@ it('401 retry discards prior call before retrying and can return declared in-pla
   const httpCall = space.defineStage({
     name: 'http-call',
     request: { needs: { token: required<string>() } },
-    return: { provides: { status: required<number>(), body: required<string>() } },
+    return: { provides: { status: required<number>(), body: required<string>(), canary: optional<string>() } },
     execute: async ({ token }) => {
       seenTokens.push(token);
-      if (token === 'stale') return { status: 401, body: 'expired' };
-      return { status: 200, body: `ok:${token}` };
+      if (token === 'stale') return { status: 401, body: 'expired', canary: 'alive' };
+      return { status: 200, body: `ok:${token}`, canary: 'alive' };
     },
   });
 
   const entry = asEntry(space.compose('retry-401', {
-    entry: { token: required<string>(), retryable: required<boolean>() },
-    exit: { status: required<number>(), body: required<string>() },
+    entry: { token: required<string>(), retryable: required<boolean>(), forgetDiscard: required<boolean>() },
+    exit: { status: required<number>(), body: required<string>(), canary: optional<string>() },
     stages: [authRetry],
     ending: httpCall,
   }));
 
   const { host, services, errors, settle } = hostFor({});
-  const retryCall = host.run(entry, { token: 'stale', retryable: true }, { services });
-  expect(await retryCall).toEqual({ status: 200, body: 'ok:refreshed' });
+  const retryCall = host.run(entry, { token: 'stale', retryable: true, forgetDiscard: false }, { services });
+  expect(await retryCall).toEqual({ status: 200, body: 'ok:refreshed', canary: 'alive' });
   expect(seenTokens).toEqual(['stale', 'refreshed']);
   host.abort(retryCall).discard();
 
-  const noRetryCall = host.run(entry, { token: 'stale', retryable: false }, { services });
+  // Explicit discard before in-place return succeeds (N === 0).
+  const noRetryCall = host.run(entry, { token: 'stale', retryable: false, forgetDiscard: false }, { services });
   expect(await noRetryCall).toEqual({ status: 401, body: 'in-place-auth-failed' });
   host.abort(noRetryCall).discard();
+
+  // Omitting discard before returning in-place fails strict checkHandoff even with 0 live handles (N === 1).
+  const forgotDiscardCall = host.run(entry, { token: 'stale', retryable: false, forgetDiscard: true }, { services });
+  await expect(forgotDiscardCall).rejects.toThrow('removed or changed undeclared "body"');
+  host.abort(forgotDiscardCall).discard();
 
   host.close();
   await settle();
@@ -485,7 +517,6 @@ it('guard yields Err before discarding source, encoder auto-drains on exit, and 
             if (!frame.ok) {
               events.push('encoder-yields-error-bytes');
               yield { ok: true, value: new TextEncoder().encode(frame.error) };
-              // Return normally without manual discard; runtime drains guard tail on exit!
               return;
             }
             yield { ok: true, value: new TextEncoder().encode(frame.value) };
@@ -510,7 +541,6 @@ it('guard yields Err before discarding source, encoder auto-drains on exit, and 
     if (frame.ok) chunks.push(new TextDecoder().decode(frame.value));
   }
   expect(chunks).toEqual(['policy-violation']);
-  // Guard yielded Err BEFORE upstream resumed for drain, and encoder yielded error bytes before guard resumed!
   expect(events.slice(0, 3)).toEqual([
     'guard-before-yield-err',
     'encoder-yields-error-bytes',
@@ -619,7 +649,6 @@ it('detach registers synchronously with waitUntil, runs worker in next microtask
     activeBackground = background;
     const call = host.run(entry, { mode }, { services });
     expect(await call).toEqual({ ok: true });
-    // Registered synchronously inside execute right after scope.detach, before execute returned.
     expect(backgroundBeforeDetach).toBe(0);
     expect(backgroundAfterDetachSync).toBe(1);
     expect(background).toHaveLength(1);
@@ -717,7 +746,6 @@ it('stage throw discards orphaned handles and late child answers and forwards pe
           response: { needs: { ok: required<boolean>() } },
         },
         execute: async (facts, scope) => {
-          // Own an untransferred wrapper stream.
           const raw = scope.createStream<string>(async function* () {
             yield { ok: true, value: 'wrapped-inner' };
             drained.push('inner');
@@ -726,11 +754,10 @@ it('stage throw discards orphaned handles and late child answers and forwards pe
             for await (const frame of producer.read(inner)) yield frame;
             drained.push('wrapper');
           });
-          // Start 3 unawaited child calls: late-resolving with handle, pending panic, already-rejected panic!
           void scope.next({ ...facts, branch: 'pending-ok' });
           void scope.next({ ...facts, branch: 'pending-panic' });
           void scope.next({ ...facts, branch: 'already-rejected' });
-          await flushMacrotask(); // Let 'already-rejected' reject BEFORE parent throws!
+          await flushMacrotask();
           throw stageBoom;
         },
       }),
@@ -807,10 +834,7 @@ it('queued stream read and opened deferred read complete after discard while sub
   const queuedRead = cursor.next();
   const openedDef = host.read(answer.def);
 
-  // Discard call while queuedRead is still pending.
   host.discard(call);
-
-  // Subsequent read from former holder fails custody check immediately.
   await expect(cursor.next()).rejects.toThrow('Cannot access a stream without custody');
 
   itemGate.resolve();
@@ -851,11 +875,9 @@ it('parent cancellation propagates atomically to active and finished children an
           const explicitCall = scope.next({ ...facts, which: 'settled-explicit' });
           await explicitCall;
           expect(signals.get('settled-explicit')!.aborted).toBe(false);
-          // Explicit abort on an already-settled call does not throw and marks its signal aborted.
           const abortHandle = scope.abort(explicitCall, 'explicit-after-settle');
           expect(signals.get('settled-explicit')!.aborted).toBe(true);
           expect(signals.get('settled-explicit')!.reason).toBe('explicit-after-settle');
-          // Repeated abort is idempotent and keeps first reason.
           scope.abort(explicitCall, 'second-reason');
           expect(signals.get('settled-explicit')!.reason).toBe('explicit-after-settle');
           abortHandle.discard();
@@ -901,7 +923,6 @@ it('parent cancellation propagates atomically to active and finished children an
   await flushMacrotask();
   expect(signals.get('finished')!.aborted).toBe(false);
 
-  // Trigger parent cancellation while active-1 and active-2 are live.
   abort(reason);
   expect(listenerObservations).toEqual([
     { self: true, peer: true, reason },
@@ -972,7 +993,7 @@ it('cross-operation mutual thunks and homogeneous plugin target map validate syn
   host.close();
 });
 
-it('space-free stages, extended spaces with inherited composite handles, and generic <Op> stage factories compose and run', async () => {
+it('parent-space stages, extended spaces with inherited nested boolean-tree handles, and generic <Op> stage factories compose and run', async () => {
   type OpMap = {
     chat: { readonly req: string; readonly res: ManagedStream<string, never> };
     embed: { readonly req: string[]; readonly res: number[] };
@@ -985,10 +1006,10 @@ it('space-free stages, extended spaces with inherited composite handles, and gen
     { readonly payload: OpMap[Op]['req'] },
     { readonly outcome: Outcome<Op> }
   >({
-    handles: { response: { outcome: [['stream']] } },
+    handles: { response: { outcome: { stream: true } } },
   });
 
-  const tagStage = defineStage({
+  const tagStage = base.defineStage({
     name: 'tag-stage',
     through: {
       request: { needs: { tag: required<string>() }, provides: { tag: required<string>() } },
@@ -1074,8 +1095,8 @@ it('same key name carries independent request and response types and values', as
   host.close();
 });
 
-it('active caller abandons pending and already-rejected unawaited calls, discarding late handles and forwarding panics to waitUntil while active', async () => {
-  type Rq = { mode: 'start' | 'late-handle' | 'pending-panic' | 'already-rejected' };
+it('active caller abandons pending and already-rejected unawaited calls (including after fulfillment-only .then), discarding late handles and forwarding panics to waitUntil while active', async () => {
+  type Rq = { mode: 'start' | 'late-handle' | 'pending-panic' | 'already-rejected' | 'then-rejected' };
   type Rs = { ok: boolean; stream: ManagedStream<number, never> };
   const space = defineFacts<Rq, Rs>();
   const lateGate = Promise.withResolvers<void>();
@@ -1083,6 +1104,7 @@ it('active caller abandons pending and already-rejected unawaited calls, discard
   const continueCaller = Promise.withResolvers<void>();
   const pendingPanic = new Error('abandoned pending child exploded');
   const alreadyRejectedPanic = new Error('abandoned already-rejected child exploded');
+  const thenRejectedPanic = new Error('abandoned fulfillment-then child exploded');
   let lateStreamDrained = false;
 
   const entry = asEntry(space.compose('abandon-while-active', {
@@ -1099,13 +1121,18 @@ it('active caller abandons pending and already-rejected unawaited calls, discard
           const lateCall = scope.next({ ...facts, mode: 'late-handle' });
           const pendingPanicCall = scope.next({ ...facts, mode: 'pending-panic' });
           const rejectedCall = scope.next({ ...facts, mode: 'already-rejected' });
-          await flushMacrotask(); // rejectedCall is now already rejected and unawaited.
+          const thenRejectedCall = scope.next({ ...facts, mode: 'then-rejected' });
+          await flushMacrotask();
+
+          // Attach fulfillment-only .then via Promise.race before discarding.
+          const winner = await Promise.race([thenRejectedCall.then(x => x), Promise.resolve('timer')]);
+          expect(winner).toBe('timer');
 
           scope.abort(lateCall, 'not-needed').discard();
           scope.abort(pendingPanicCall, 'not-needed').discard();
           scope.abort(rejectedCall, 'not-needed').discard();
+          scope.abort(thenRejectedCall, 'not-needed').discard();
 
-          // Wait while caller is STILL ACTIVE so we verify panics reach waitUntil BEFORE caller exits!
           await continueCaller.promise;
           return { ok: true };
         },
@@ -1117,6 +1144,7 @@ it('active caller abandons pending and already-rejected unawaited calls, discard
       return: { provides: { ok: required<boolean>(), stream: optional<ManagedStream<number, never>>() } },
       execute: async ({ mode }, scope) => {
         if (mode === 'already-rejected') throw alreadyRejectedPanic;
+        if (mode === 'then-rejected') throw thenRejectedPanic;
         if (mode === 'pending-panic') {
           await panicGate.promise;
           throw pendingPanic;
@@ -1137,13 +1165,13 @@ it('active caller abandons pending and already-rejected unawaited calls, discard
   const call = host.run(entry, { mode: 'start' }, { services });
   await flushMacrotask();
   await flushMacrotask();
-  expect(errors).toEqual([alreadyRejectedPanic]);
+  expect(errors).toEqual([alreadyRejectedPanic, thenRejectedPanic]);
 
   panicGate.resolve();
   lateGate.resolve();
   await flushMacrotask();
   await flushMacrotask();
-  expect(errors).toEqual([alreadyRejectedPanic, pendingPanic]);
+  expect(errors).toEqual([alreadyRejectedPanic, thenRejectedPanic, pendingPanic]);
   expect(lateStreamDrained).toBe(true);
 
   continueCaller.resolve();
@@ -1153,7 +1181,7 @@ it('active caller abandons pending and already-rejected unawaited calls, discard
   await settle();
 });
 
-it('enforces normal return accounting, canary preservation, aborted continuation forwarding, and 0-handle in-place return', async () => {
+it('enforces normal return accounting, strict single-child checkHandoff even with zero live handles, canary preservation, and aborted continuation forwarding', async () => {
   type Action =
     | 'two-continuations'
     | 'pending-child'
@@ -1161,9 +1189,9 @@ it('enforces normal return accounting, canary preservation, aborted continuation
     | 'undiscarded-run'
     | 'drop-canary-forward-only'
     | 'drop-canary-live-handle'
-    | 'invalid-in-place-zero-handles'
+    | 'drop-canary-zero-handles-with-return'
     | 'forward-aborted'
-    | 'in-place-zero-handles';
+    | 'in-place-after-discard';
   type Rq = { action: Action };
   type Rs = { ok: boolean; canary: string; stream: ManagedStream<number, never> };
   const space = defineFacts<Rq, Rs>();
@@ -1209,12 +1237,12 @@ it('enforces normal return accounting, canary preservation, aborted continuation
             }
             if (action === 'drop-canary-live-handle') {
               await scope.next(facts);
-              // Sole continuation STILL holds a live stream -> dropping canary / in-place return MUST panic!
               return { ok: true };
             }
-            if (action === 'invalid-in-place-zero-handles') {
+            if (action === 'drop-canary-zero-handles-with-return') {
+              // Sole continuation with zero live handles still enforces strict checkHandoff.
               await scope.next(facts);
-              return { bogus: 1 } as never;
+              return { ok: true };
             }
             if (action === 'forward-aborted') {
               const c = scope.next(facts);
@@ -1222,8 +1250,10 @@ it('enforces normal return accounting, canary preservation, aborted continuation
               scope.abort(c, 'aborted-but-forwarded');
               return back;
             }
-            // in-place-zero-handles
-            await scope.next(facts);
+            // in-place-after-discard: explicitly discard sole continuation so N === 0 before returning in-place.
+            const c = scope.next(facts);
+            await c;
+            scope.discard(c);
             return { ok: false };
           },
         })
@@ -1235,7 +1265,6 @@ it('enforces normal return accounting, canary preservation, aborted continuation
           },
           execute: async (facts, scope) => {
             const back = await scope.next(facts);
-            // Drop the undeclared `canary` key on a forwarding-only stage!
             return { ok: back.ok } as never;
           },
         });
@@ -1290,7 +1319,7 @@ it('enforces normal return accounting, canary preservation, aborted continuation
     ['undiscarded-run', 'returned with 1 undiscarded sub-request run(s)'],
     ['drop-canary-forward-only', 'removed or changed undeclared "canary"'],
     ['drop-canary-live-handle', 'removed or changed undeclared "canary"'],
-    ['invalid-in-place-zero-handles', 'is missing "ok"'],
+    ['drop-canary-zero-handles-with-return', 'removed or changed undeclared "canary"'],
   ] as const) {
     const r = await runAction(action);
     await expect(r.call).rejects.toThrow(expected);
@@ -1301,7 +1330,6 @@ it('enforces normal return accounting, canary preservation, aborted continuation
     expect(r.errors).toEqual([]);
   }
 
-  // Forwarding a single aborted continuation intact succeeds without discard().
   {
     const r = await runAction('forward-aborted');
     expect(await r.call).toEqual({ ok: true, canary: 'secret-canary' });
@@ -1311,9 +1339,8 @@ it('enforces normal return accounting, canary preservation, aborted continuation
     expect(r.errors).toEqual([]);
   }
 
-  // Returning declared in-place `return` after a single fulfilled 0-handle continuation succeeds.
   {
-    const r = await runAction('in-place-zero-handles');
+    const r = await runAction('in-place-after-discard');
     expect(await r.call).toEqual({ ok: false });
     r.host.abort(r.call).discard();
     r.host.close();
@@ -1326,8 +1353,6 @@ it('enforces stream cursor, Err auto-drain, cursor.discard() idempotency vs stri
   type Rs = { body: ManagedStream<number, string>; def: Deferred<number> };
   const space = defineFacts<object, Rs>();
 
-  // 1. Early `for await` break with try/finally cursor.discard(), plus cursor.discard() idempotency
-  //    and strict scope.discard(handle) rejecting double-discard and post-read deferred discard.
   {
     const entry = asEntry(space.compose('break-cleanup-and-strict-discard', {
       entry: {},
@@ -1373,8 +1398,6 @@ it('enforces stream cursor, Err auto-drain, cursor.discard() idempotency vs stri
     expect(errors).toEqual([]);
   }
 
-  // 2. Terminal Err + immediate cursor.discard() starts drain right away, while
-  //    continuing next() after Err on a well-behaved generator reaches native done.
   {
     let immediateDrainStarted = false;
     const errEntry = asEntry(space.compose('err-immediate-drain', {
@@ -1414,7 +1437,6 @@ it('enforces stream cursor, Err auto-drain, cursor.discard() idempotency vs stri
     expect(errors).toEqual([]);
   }
 
-  // 3. Yield after Err panics and never force-drives the panicked generator's finally/next.
   {
     const execution: string[] = [];
     const illegalEntry = asEntry(space.compose('yield-after-err', {
@@ -1455,7 +1477,6 @@ it('enforces stream cursor, Err auto-drain, cursor.discard() idempotency vs stri
     expect(errors).toEqual([]);
   }
 
-  // 4. Leaving `for await` on an Ok frame without discarding triggers leak panic at holder exit.
   {
     const leakEntry = asEntry(space.compose('ok-frame-leak', {
       entry: {},
@@ -1503,7 +1524,6 @@ it('HostScope and scope.run enforce checkEntry, checkExit, explicit services, pr
     }),
   }));
 
-  // 1. Explicit { services }, checkEntry, single-handle discard, and scope.run isolation.
   {
     const { host, errors, settle } = hostFor({});
     expect(() => host.run(subEntry, { query: 'q' }, undefined as never)).toThrow('Expected explicit { services }');
@@ -1517,7 +1537,6 @@ it('HostScope and scope.run enforce checkEntry, checkExit, explicit services, pr
     host.discard(answer.stream);
     host.abort(call).discard();
 
-    // Happy-path scope.run inside a stage enforces explicit isolated { services } and handle custody.
     interface ParentSvc { readonly parentTag: string }
     const parentSpace = defineFacts<{ query: string }, { summary: string }, ParentSvc>();
     const parentEntry = asEntry(parentSpace.compose('parent-sub-run', {
@@ -1550,7 +1569,6 @@ it('HostScope and scope.run enforce checkEntry, checkExit, explicit services, pr
     expect(errors).toEqual([]);
   }
 
-  // 2. Pre-header panic reaches host -> host aborts call & discards -> clean close with 0 waitUntil errors.
   {
     const preHeaderBoom = new Error('pre-header panic');
     let stageSignal: AbortSignal | undefined;
@@ -1577,7 +1595,6 @@ it('HostScope and scope.run enforce checkEntry, checkExit, explicit services, pr
     expect(errors).toEqual([]);
   }
 
-  // 3. Discarded pending AND already-rejected unawaited root runs route original panics directly to waitUntil.
   {
     const pendingRootBoom = new Error('pending root panic');
     const rejectedRootBoom = new Error('already-rejected root panic');
@@ -1616,7 +1633,6 @@ it('HostScope and scope.run enforce checkEntry, checkExit, explicit services, pr
 });
 
 it('deep-freezes and catches undeclared handles in test mode while skipping deep-freeze and getters in production mode', async () => {
-  // Test mode: undeclared nested handle throws loudly.
   const testSpace = defineFacts<object, { opaque: { readonly hidden: ManagedStream<number, never> } }>();
   const testEntry = asEntry(testSpace.compose('test-undeclared', {
     entry: {},
@@ -1637,7 +1653,6 @@ it('deep-freezes and catches undeclared handles in test mode while skipping deep
   hTest.host.close();
   await hTest.settle();
 
-  // Production mode: cached at module load, skips freezing and never executes getters on opaque objects.
   const prevVitest = process.env.VITEST;
   vi.resetModules();
   delete process.env.VITEST;
@@ -1646,7 +1661,7 @@ it('deep-freezes and catches undeclared handles in test mode while skipping deep
     process.env.VITEST = 'true';
     let getterInvoked = false;
     const prodSpace = prod.defineFacts<object, { http: { readonly body: ManagedStream<number, never> }; opaque: object }>({
-      handles: { response: { http: [['body']] } },
+      handles: { response: { http: { body: true } } },
     });
     const prodEntry = prod.asEntry(prodSpace.compose('prod-o1', {
       entry: {},
@@ -1705,8 +1720,6 @@ it('enforces runtime checkExit on host.run and scope.run and rejects missing or 
   type Rs = { ok: boolean };
   const space = defineFacts<Rq, Rs>();
 
-  // Return an object missing a required exit key or carrying an undeclared extra key
-  // so checkExit rejects the exit boundary on both host.run and scope.run.
   const badChildEntry = asEntry(space.compose('bad-exit-child', {
     entry: { mode: required<'missing' | 'extra' | 'valid'>() },
     exit: { ok: required<boolean>() },
@@ -1723,7 +1736,6 @@ it('enforces runtime checkExit on host.run and scope.run and rejects missing or 
     }),
   }));
 
-  // 1. Direct host.run rejects missing required exit key and undeclared extra exit key.
   {
     const { host, services, errors, settle } = hostFor({});
     const missingCall = host.run(badChildEntry, { mode: 'missing' }, { services });
@@ -1739,7 +1751,6 @@ it('enforces runtime checkExit on host.run and scope.run and rejects missing or 
     expect(errors).toEqual([]);
   }
 
-  // 2. Nested scope.run rejects missing/extra exit keys and missing/invalid { services }.
   const parentSpace = defineFacts<{ action: 'missing' | 'extra' | 'no-options' | 'no-services' | 'null-services' }, { ok: boolean }>();
   const parentEntry = asEntry(parentSpace.compose('parent-check-exit', {
     entry: { action: required<'missing' | 'extra' | 'no-options' | 'no-services' | 'null-services'>() },

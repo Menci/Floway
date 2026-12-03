@@ -5,7 +5,7 @@ export {
 } from './audio.ts';
 
 export type { InternalDebugError } from './error.ts';
-export { internalDebugErrorFields, toInternalDebugError } from './error.ts';
+export { internalDebugErrorFields, safeErrorMessage, toInternalDebugError } from './error.ts';
 
 export type { FlagDefaults, FlagId, FlagOverrides } from './flags.ts';
 export {
@@ -29,7 +29,7 @@ export type { ValidatePathErr, ValidatePathOk } from './join.ts';
 export { joinBaseAndPath, validateUpstreamPath } from './join.ts';
 
 export { sha256Json, sha256JsonHex } from './json-hash.ts';
-export { encodeJsonBody, jsonByteChunks } from './json-request.ts';
+export { encodeJsonBody } from './json-request.ts';
 
 export type {
   UpstreamChatModelConfig,
@@ -74,20 +74,20 @@ export {
 } from './models-fetch.ts';
 export type { UpstreamModelsFailureResponse } from './models-fetch.ts';
 
-export type { EncodedHttpBody, MultipartFormField } from './multipart.ts';
-export { encodeMultipartFormData } from './multipart.ts';
+export type { EncodedHttpBody } from './multipart.ts';
 
 export {
   abortReasonMessage,
   raceFlightWithSignal,
   readHeaderValue,
   REFRESH_TERMINAL_OAUTH_CODES,
-  startDetachedRefreshFlight,
+  startOAuthRefreshFlight,
 } from './oauth-flight.ts';
 export type {
   DetachOAuthFlight,
   InFlightOAuthRefresh,
   ResolvedOAuthFlight,
+  StartOAuthRefreshFlightOptions,
 } from './oauth-flight.ts';
 
 export type { Fetcher, FetchInit, HttpHeaderLines } from './options.ts';

@@ -1,8 +1,8 @@
-import { parseGeminiModelActionPathname } from '../../../../http/routes-table.ts';
-import { gatewayOperationFacts } from '../../../common/facts.ts';
 import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { localErrorResponse } from '../../../common/lib/errors.ts';
+import { localErrorResponse } from '../../../common/lib/error-envelope.ts';
+import { chatOperationFacts } from '../../common/facts.ts';
 import { geminiLocalProtocolError } from '../../common/lib/protocol-errors.ts';
+import { parseGeminiModelActionPathname } from '../../gemini-generate-content/lib/pathname.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
@@ -36,7 +36,7 @@ const normalizeCountTokensPayload = (
   return { ok: true, payload: { contents: shape.contents ?? [] } };
 };
 
-export const parseGeminiGenerateContentCountTokensStage = gatewayOperationFacts<'geminiGenerateContentCountTokens'>().defineStage({
+export const parseGeminiGenerateContentCountTokensStage = chatOperationFacts('geminiGenerateContentCountTokens').defineStage({
   name: 'parse:gemini-generate-content-count-tokens',
   through: {
     request: {

@@ -14,27 +14,51 @@ import {
   persistChatGPTTerminalState,
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
-import { chatgptOperationFacts } from '../facts.ts';
 import {
-  chatgptConfigAccountIdentity,
   chatgptImageUnavailableError,
   chatgptUnavailableError,
   parseChatGPT401Body,
+  readChatGPTActiveAccount,
 } from '../lib/account.ts';
-import { setHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
-import { required, secret, type ProducerScope } from '@floway-dev/pipeline';
+import { setHeader, type HttpHeaders, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
+import { required, secret, type ManagedStream, type ProducerScope } from '@floway-dev/pipeline';
+import type { ProtocolStreamError } from '@floway-dev/protocols/common';
 import {
   abortReasonMessage,
+  upstreamOperationFacts,
   type ProtocolError,
+  type UpstreamModel,
   type UpstreamOperation,
   type UpstreamOutcome,
+  type UpstreamPayload,
+  type UpstreamRequestEntry,
   type UpstreamServices,
   type UpstreamSnapshot,
+  type UpstreamStreamItem,
 } from '@floway-dev/upstream';
 
-export interface ChatGPTAuthorizeAndRetryStageOptions {
+export interface PreparedChatGPTHttpRequest<Context = undefined> {
+  readonly url: string;
+  readonly method: string;
+  readonly headers: HttpHeaders;
+  readonly body: Uint8Array | null;
+  readonly context?: Context;
+}
+
+export type ChatGPTStreamWrapper<Op extends UpstreamOperation, Context> = (
+  stream: ManagedStream<UpstreamStreamItem<Op>, ProtocolStreamError<HttpStreamError>>,
+  context: Context | undefined,
+  scope: ProducerScope<UpstreamServices>,
+) => ManagedStream<UpstreamStreamItem<Op>, ProtocolStreamError<HttpStreamError>>;
+
+export interface ChatGPTAuthorizeAndRetryStageOptions<Op extends UpstreamOperation, Context = undefined> {
   readonly name?: string;
   readonly requireImagePlan?: boolean;
+  readonly prepare: (
+    facts: UpstreamRequestEntry<Op>,
+    openaiDeviceId: string,
+  ) => PreparedChatGPTHttpRequest<Context>;
+  readonly wrapStream?: ChatGPTStreamWrapper<Op, Context>;
 }
 
 const localErrorAnswer = <Op extends UpstreamOperation>(error: ProtocolError): {
@@ -86,7 +110,9 @@ const acquireTokenOrLocalError = async (
       ...(options.failedAccessToken === undefined ? {} : { failedAccessToken: options.failedAccessToken }),
       ...(options.fallbackPlan === undefined ? {} : { fallbackPlan: options.fallbackPlan }),
       signal: scope.signal,
-      detach: scope.detach,
+      detach: worker => scope.detach(async () => {
+        await worker();
+      }),
     });
     if (!resolved.ok) {
       return {
@@ -116,24 +142,51 @@ const acquireTokenOrLocalError = async (
   }
 };
 
-export const createAuthorizeAndRetryStage = <Op extends UpstreamOperation>(
-  options: ChatGPTAuthorizeAndRetryStageOptions = {},
+// Consolidated pre-dial stage: loads the active account from the runtime repo,
+// mints or reuses its OAuth bearer token, builds the wire request once, seals
+// Authorization with `secret(...)`, and handles 401 invalidation/retry without
+// placing volatile credentials or DB state into pipeline facts.
+export const createAuthorizeAndRetryStage = <Op extends UpstreamOperation, Context = undefined>(
+  options: ChatGPTAuthorizeAndRetryStageOptions<Op, Context>,
 ) => {
   const requireImagePlan = options.requireImagePlan ?? false;
 
-  return chatgptOperationFacts<Op>().defineStage({
+  const finalize = <
+    T extends { readonly http: HttpResponseFact | null; readonly outcome: UpstreamOutcome<Op> },
+  >(
+    back: T,
+    prepared: PreparedChatGPTHttpRequest<Context>,
+    scope: ProducerScope<UpstreamServices>,
+  ): T => {
+    if (options.wrapStream === undefined || back.outcome.kind !== 'stream') {
+      return back;
+    }
+    return {
+      ...back,
+      outcome: {
+        kind: 'stream',
+        stream: options.wrapStream(back.outcome.stream, prepared.context, scope),
+      },
+    };
+  };
+
+  return upstreamOperationFacts<Op>().defineStage({
     name: options.name ?? 'chatgpt:authorize-and-retry',
     through: {
       request: {
         needs: {
           'http.headers': required<HttpHeaders>(),
           upstream: required<UpstreamSnapshot>(),
-          'chatgpt.account': required<ChatGPTAccountCredential>(),
+          model: required<UpstreamModel>(),
+          payload: required<UpstreamPayload<Op>>(),
         },
         provides: {
+          'http.url': required<string>(),
+          'http.method': required<string>(),
           'http.headers': required<HttpHeaders>(),
+          'http.body': required<Uint8Array | null>(),
         },
-        consumes: ['chatgpt.account'],
+        consumes: ['payload'],
       },
       response: {
         needs: {
@@ -161,8 +214,10 @@ export const createAuthorizeAndRetryStage = <Op extends UpstreamOperation>(
         });
       }
 
-      const { 'chatgpt.account': account, ...forward } = facts;
-      const identity = chatgptConfigAccountIdentity(facts.upstream);
+      const { identity, account } = await readChatGPTActiveAccount(
+        scope.services.repo.upstreams,
+        facts.upstream,
+      );
 
       if (account.state !== 'active') {
         return localErrorAnswer<Op>(chatgptUnavailableError(`ChatGPT upstream is ${account.state}`));
@@ -183,18 +238,24 @@ export const createAuthorizeAndRetryStage = <Op extends UpstreamOperation>(
         return localErrorAnswer<Op>(chatgptImageUnavailableError());
       }
 
+      const prepared = options.prepare(facts, account.openaiDeviceId);
+      const { payload: _consumedPayload, ...forward } = facts;
+
       const firstCall = scope.next({
         ...forward,
+        'http.url': prepared.url,
+        'http.method': prepared.method,
         'http.headers': withChatGPTAuthHeaders(
-          forward['http.headers'],
+          prepared.headers,
           initial.entry.token,
           account.chatgptAccountId,
         ),
+        'http.body': prepared.body,
       });
       const firstBack = await firstCall;
 
       if (!isUpstream401<Op>(firstBack)) {
-        return firstBack;
+        return finalize(firstBack, prepared, scope);
       }
 
       const firstError = parseChatGPT401Body(firstBack.outcome.error.body);
@@ -252,11 +313,14 @@ export const createAuthorizeAndRetryStage = <Op extends UpstreamOperation>(
 
       const retryCall = scope.next({
         ...forward,
+        'http.url': prepared.url,
+        'http.method': prepared.method,
         'http.headers': withChatGPTAuthHeaders(
-          forward['http.headers'],
+          prepared.headers,
           refreshed.entry.token,
           account.chatgptAccountId,
         ),
+        'http.body': prepared.body,
       });
       const retryBack = await retryCall;
 
@@ -276,7 +340,7 @@ export const createAuthorizeAndRetryStage = <Op extends UpstreamOperation>(
         }
       }
 
-      return retryBack;
+      return finalize(retryBack, prepared, scope);
     },
   });
 };

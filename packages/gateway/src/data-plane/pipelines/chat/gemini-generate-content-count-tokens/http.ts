@@ -1,18 +1,14 @@
-import { geminiGenerateContentCountTokensAffinityIngressStage } from './stages/affinity-ingress.ts';
 import { encodeGeminiGenerateContentCountTokensStage } from './stages/encode.ts';
-import { enterGeminiGenerateContentCountTokensBodyStage } from './stages/enter-body.ts';
 import { parseGeminiGenerateContentCountTokensStage } from './stages/parse.ts';
 import type {
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-} from '../../../http/serve-pipeline-http.ts';
-import type {
-  GatewayAuth,
   SelectedCandidate,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
+import { createResolveAffinityStage } from '../../common/stages/resolve-affinity.ts';
 import {
   chatOperationFacts,
   type ChatCountTokensBodyPipeline,
@@ -21,8 +17,11 @@ import {
   geminiServeFailureError,
   noViableCandidateFailure,
 } from '../common/lib/protocol-errors.ts';
+import { createEnterBodyStage } from '../common/stages/enter-body.ts';
+import { analyzeGeminiGenerateContentAffinity } from '../gemini-generate-content/lib/affinity.ts';
+import { geminiGenerateContentCountTokensTargetPicker } from '../gemini-generate-content/lib/shaping.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required, type Pipeline } from '@floway-dev/pipeline';
+import { optional, required, type ComposedPipeline } from '@floway-dev/pipeline';
 
 export interface CreateGeminiGenerateContentCountTokensHttpPipelineOptions {
   readonly body:
@@ -32,14 +31,12 @@ export interface CreateGeminiGenerateContentCountTokensHttpPipelineOptions {
 
 export const createGeminiGenerateContentCountTokensHttpPipeline = (
   options: CreateGeminiGenerateContentCountTokensHttpPipelineOptions,
-): Pipeline<
+): ComposedPipeline<
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-  GatewayServices,
-  keyof HttpPipelineEntryInput,
-  keyof HttpPipelineEntryOutput
+  GatewayServices
 > =>
-  chatOperationFacts<'geminiGenerateContentCountTokens'>().compose(
+  chatOperationFacts('geminiGenerateContentCountTokens').compose(
     'chat:gemini-generate-content-count-tokens:http',
     {
       entry: {
@@ -48,7 +45,6 @@ export const createGeminiGenerateContentCountTokensHttpPipeline = (
         'http.headers': required<HttpHeaders>(),
         'http.body': required<Uint8Array | null>(),
         'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
       },
       exit: {
         http: required<HttpResponseFact | null>(),
@@ -57,15 +53,28 @@ export const createGeminiGenerateContentCountTokensHttpPipeline = (
       stages: [
         parseGeminiGenerateContentCountTokensStage,
         encodeGeminiGenerateContentCountTokensStage,
-        createResolveCandidatesStage({ kind: 'chat' }),
-        geminiGenerateContentCountTokensAffinityIngressStage,
+        createDiscoverCandidatesStage({ kind: 'chat' }),
+        createResolveAffinityStage<'geminiGenerateContentCountTokens'>({
+          name: 'resolve-affinity:gemini-generate-content-count-tokens',
+          filterCandidate: candidate => geminiGenerateContentCountTokensTargetPicker.canServe(candidate.model.endpoints),
+          analyze: analyzeGeminiGenerateContentAffinity,
+          onFailure: failure => geminiServeFailureError(failure, 'countTokens'),
+        }),
         createFailoverStage<'geminiGenerateContentCountTokens'>({
           name: 'failover:gemini-generate-content-count-tokens',
           onEmptyCandidates: ({ requestedModel, sawModel }) =>
             geminiServeFailureError(noViableCandidateFailure(sawModel, requestedModel), 'countTokens'),
         }),
       ],
-      ending: enterGeminiGenerateContentCountTokensBodyStage,
+      ending: createEnterBodyStage({
+        name: 'enter-body:gemini-generate-content-count-tokens',
+        op: 'geminiGenerateContentCountTokens',
+        preparePayload: async (payload, candidate, scope) => {
+          const analysis = await analyzeGeminiGenerateContentAffinity(payload, scope.services.affinityCodec);
+          const evaluation = analysis.evaluateCandidate(candidate);
+          return evaluation.kind === 'accepted' ? evaluation.materialize() : payload;
+        },
+      }),
       targets: {
         body: options.body,
       },

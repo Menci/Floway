@@ -7,7 +7,6 @@ import { suppressGeminiThoughtPartsStage } from './stages/suppress-thoughts.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   SelectedCandidate,
   UsageEntry,
 } from '../../common/facts.ts';
@@ -35,20 +34,19 @@ import type {
 } from '@floway-dev/upstream';
 
 export interface CreateGeminiGenerateContentBodyPipelineOptions {
-  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
+  readonly plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
   readonly targets: Pick<ChatBodyTargets, 'openaiChatCompletions' | 'anthropicMessages' | 'openaiResponses'>;
 }
 
 export const createGeminiGenerateContentBodyPipeline = (
   options: CreateGeminiGenerateContentBodyPipelineOptions,
 ): ChatBodyPipeline<'geminiGenerateContent'> => {
-  const space = chatOperationFacts<'geminiGenerateContent'>();
+  const space = chatOperationFacts('geminiGenerateContent');
   const egress = createGeminiGenerateContentEgressPipeline(options.plugins);
 
   const translateToChatCompletions = space.compose('chat:gemini-generate-content->openai-chat-completions', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<'geminiGenerateContent'>>(),
@@ -84,7 +82,6 @@ export const createGeminiGenerateContentBodyPipeline = (
   const translateToAnthropic = space.compose('chat:gemini-generate-content->anthropic-messages', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<'geminiGenerateContent'>>(),
@@ -125,7 +122,6 @@ export const createGeminiGenerateContentBodyPipeline = (
   const translateToResponses = space.compose('chat:gemini-generate-content->openai-responses', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<'geminiGenerateContent'>>(),
@@ -161,7 +157,6 @@ export const createGeminiGenerateContentBodyPipeline = (
   return space.compose('chat:gemini-generate-content:body', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<'geminiGenerateContent'>>(),

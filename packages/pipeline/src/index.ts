@@ -1,21 +1,20 @@
 import { composeFor } from './compose.ts';
 import type { Compose } from './compose.ts';
 import { EMPTY_HANDLES, parseSpaceHandles } from './facts.ts';
-import type { FactSpaceOptions, HandlePathMap, SpaceHandles } from './facts.ts';
-import { registerFactSpace } from './space.ts';
-import type { FactSpaceRef } from './space.ts';
+import type { FactSpaceOptions, HandleTreeMap, SpaceHandles } from './facts.ts';
+import { createSpaceLineage, registerFactSpace } from './space.ts';
+import type { FactSpaceRef, SpaceLineage } from './space.ts';
 import { defineStageFor } from './stage.ts';
 import type { DefineStage } from './stage.ts';
 
 export { asEntry } from './compose.ts';
-export type { Entry, Pipeline } from './compose.ts';
+export type { ComposedPipeline, Entry, Pipeline } from './compose.ts';
 export { optional, required } from './declarations.ts';
 export type { FactSlot, OptionalSlot, RequiredSlot } from './declarations.ts';
-export type { FactSpaceOptions, HandlePathMap };
+export type { FactSpaceOptions, HandleTreeMap };
 export { createHostScope } from './run.ts';
 export { secret } from './secret.ts';
 export type { Secret } from './secret.ts';
-export { defineStage, transform } from './stage.ts';
 export type {
   AbortHandle,
   HostScope,
@@ -43,18 +42,21 @@ const createFactSpace = <
   Rq extends object,
   Rs extends object,
   S extends object = object,
->(handles: SpaceHandles): FactSpace<Rq, Rs, S> => {
+>(lineage: SpaceLineage, handles: SpaceHandles): FactSpace<Rq, Rs, S> => {
   const space = Object.freeze({
-    defineStage: defineStageFor<Rq, Rs, S>(),
-    compose: composeFor<Rq, Rs, S>(handles),
+    defineStage: defineStageFor<Rq, Rs, S>(lineage),
+    compose: composeFor<Rq, Rs, S>(lineage, handles),
     extend: <
       ExtraRq extends object = object,
       ExtraRs extends object = object,
       SubS extends S = S,
     >(options?: FactSpaceOptions<Rq & ExtraRq, Rs & ExtraRs>) =>
-      createFactSpace<Rq & ExtraRq, Rs & ExtraRs, SubS>(parseSpaceHandles(options, handles)),
+      createFactSpace<Rq & ExtraRq, Rs & ExtraRs, SubS>(
+        createSpaceLineage(lineage),
+        parseSpaceHandles(options, handles),
+      ),
   }) as FactSpace<Rq, Rs, S>;
-  registerFactSpace(space);
+  registerFactSpace(space, lineage);
   return space;
 };
 
@@ -63,4 +65,4 @@ export const defineFacts = <
   Rs extends object,
   S extends object = object,
 >(options?: FactSpaceOptions<Rq, Rs>): FactSpace<Rq, Rs, S> =>
-  createFactSpace<Rq, Rs, S>(parseSpaceHandles(options, EMPTY_HANDLES));
+  createFactSpace<Rq, Rs, S>(createSpaceLineage(), parseSpaceHandles(options, EMPTY_HANDLES));

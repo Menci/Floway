@@ -1,11 +1,10 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   SelectedCandidate,
   UsageEntry,
 } from '../../../common/facts.ts';
-import { recordUsageEntry, telemetryModelIdentity } from '../../../common/lib/usage.ts';
+import { recordUsageEntry, telemetryModelIdentity } from '../../../common/lib/usage-normalization.ts';
 import { chatOperationFacts } from '../../common/facts.ts';
 import { anthropicMessagesGenerateTarget } from '../lib/request-shaping.ts';
 import { getHeader, type HttpHeaders, type HttpResponseFact, type HttpStreamError } from '@floway-dev/http';
@@ -46,13 +45,12 @@ const isClaudeCodeProbe = (body: AnthropicMessagesPayload, headers: HttpHeaders)
 // Answers Claude Code's 1-token model-validation / credential probes locally
 // without dialing upstream (OpenAI Responses floors `max_output_tokens` at 16).
 // Records a zero-usage row for dashboard visibility and emits no performance sample.
-export const answerClaudeCodeProbeStage = chatOperationFacts<'anthropicMessages'>().defineStage({
+export const answerClaudeCodeProbeStage = chatOperationFacts('anthropicMessages').defineStage({
   name: 'anthropic-messages:answer-claude-code-probe',
   through: {
     request: {
       needs: {
         'http.headers': required<HttpHeaders>(),
-        auth: required<GatewayAuth>(),
         candidate: required<ModelCandidate>(),
         payload: required<AnthropicMessagesRequestPayload>(),
         targetApi: optional<ChatTargetApi>(),
@@ -78,9 +76,10 @@ export const answerClaudeCodeProbeStage = chatOperationFacts<'anthropicMessages'
       modelIdentity,
       billableUsage: { input: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 0 },
     };
+    const keyId = scope.services.auth.apiKey.id;
 
     scope.detach(async worker => {
-      await recordUsageEntry(worker.services.gatewayRepo, facts.auth.apiKey.id, zeroEntry);
+      await recordUsageEntry(worker.services.gatewayRepo, keyId, zeroEntry);
     });
 
     const stream = scope.createStream<AnthropicMessagesStreamEventEx, ProtocolStreamError<HttpStreamError>>(async function* () {

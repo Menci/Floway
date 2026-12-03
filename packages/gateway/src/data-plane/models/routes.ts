@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 
+import { mountCodexModelsRoutes } from './codex/routes.ts';
 import { serveGeminiModelInfo } from './gemini.ts';
 import { serveModels } from './http.ts';
 import type { AuthVars } from '../../middleware/auth.ts';
@@ -18,5 +19,5 @@ const mountRoute = (
 export const mountModelsRoutes = (app: Hono<{ Variables: AuthVars }>): void => {
   mountRoute(app, PUBLIC_DATA_PLANE_ROUTES.models, serveModels);
   mountRoute(app, PUBLIC_DATA_PLANE_ROUTES.geminiModel, serveGeminiModelInfo);
-  mountRoute(app, PUBLIC_DATA_PLANE_ROUTES.codexModels, serveModels);
+  mountCodexModelsRoutes(app);
 };

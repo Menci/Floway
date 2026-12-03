@@ -26,7 +26,7 @@ export const shapeGeminiGenerateContentCountTokensStage = gatewayOperationFacts<
   execute: async (facts, scope) => {
     const shaped = shapeGeminiGenerateContentNativeRequest(facts.payload, facts.candidate);
     const back = await scope.next({ ...facts, payload: shaped });
-    const { usageModelKey: _unused, ...rest } = back;
+    const { usageModelKey: _unusedModelKey, ...rest } = back;
     return rest;
   },
 });

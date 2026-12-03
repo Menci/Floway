@@ -1,12 +1,14 @@
-import { gatewayOperationFacts, type SelectedCandidate } from '../../../common/facts.ts';
-import { encodeUtf8 } from '../../../common/lib/body-reader.ts';
-import { renderProtocolError } from '../../../common/lib/errors.ts';
-import { mergeForwardedHttpHeaders } from '../../../common/lib/headers.ts';
+import type { SelectedCandidate } from '../../../common/facts.ts';
+import {
+  jsonHttpResponse,
+  protocolErrorHttpResponse,
+} from '../../../common/lib/encode-response.ts';
+import { chatOperationFacts } from '../../common/facts.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
-export const encodeGeminiGenerateContentCountTokensStage = gatewayOperationFacts<'geminiGenerateContentCountTokens'>().defineStage({
+export const encodeGeminiGenerateContentCountTokensStage = chatOperationFacts('geminiGenerateContentCountTokens').defineStage({
   name: 'encode:gemini-generate-content-count-tokens',
   through: {
     response: {
@@ -27,42 +29,21 @@ export const encodeGeminiGenerateContentCountTokensStage = gatewayOperationFacts
     const startedAt = back.http?.startedAt ?? performance.now();
 
     if (outcome.kind === 'error') {
-      if (scope.signal.aborted) {
-        return {
-          ...rest,
-          http: {
-            status: 499,
-            headers: [],
-            body: new Uint8Array(0),
-            startedAt,
-          },
-        };
-      }
-      const rendered = renderProtocolError(outcome.error, back.http, 'gemini');
-      scope.services.dump?.error(
-        outcome.error.source === 'upstream' ? 'upstream' : 'gateway',
-        outcome.error.source === 'upstream' ? back.selectedCandidate?.upstream.id : undefined,
-      );
       return {
         ...rest,
-        http: {
-          status: rendered.status,
-          headers: rendered.headers,
-          body: rendered.body,
+        http: protocolErrorHttpResponse(outcome.error, back.http, 'gemini', {
+          signal: scope.signal,
+          ...(scope.services.dump !== undefined ? { dump: scope.services.dump } : {}),
+          ...(back.selectedCandidate !== undefined ? { upstreamId: back.selectedCandidate.upstream.id } : {}),
           startedAt,
-        },
+        }),
       };
     }
 
     if (outcome.kind === 'result') {
       return {
         ...rest,
-        http: {
-          status: back.http?.status ?? 200,
-          headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-          body: encodeUtf8(JSON.stringify(outcome.value)),
-          startedAt,
-        },
+        http: jsonHttpResponse(outcome.value, back.http, { startedAt }),
       };
     }
 

@@ -1,3 +1,10 @@
+// One enumeration of every inbound model id the gateway accepts — the union of
+// the listed catalog surface and the addressable-but-not-listed surface
+// contributed by `modelPrefix.addressable` alternates. Listing-side
+// availability checks read directly from the `upstream_models` table plus
+// lightweight upstream metadata without loading `config_json` / `state_json` or
+// instantiating upstream plugins.
+
 import {
   createCatalogAccumulator,
   distinctUpstreamsFromContributions,
@@ -21,10 +28,18 @@ import type {
 import type { AddressableForm, InternalModel, UpstreamModel } from '@floway-dev/upstream';
 
 export interface AddressableIdEntry {
+  // The inbound model id the data plane will accept verbatim.
   readonly id: string;
+  // Absent on default-listed entries; `true` on entries only reachable through
+  // `modelPrefix.addressable` alternates.
   readonly unlisted: true | undefined;
+  // Real catalog row this id routes to, with union-merged endpoints across all
+  // contributing upstreams.
   readonly model: InternalModel;
+  // Every upstream that surfaces this addressable id, in enumeration order.
   readonly upstreams: readonly CatalogUpstreamMeta[];
+  // Per-upstream raw UpstreamModel contributions (preserving multi-kind rows
+  // on the same upstream) for downstream consumers such as Codex synthesis.
   readonly contributions: readonly ModelContribution[];
 }
 
@@ -167,6 +182,14 @@ const collectVisibleAliasTargetIds = (aliases: readonly ModelAliasRecord[]): str
   return [...ids];
 };
 
+// Load both caller-scoped and gateway-wide addressable surfaces needed for
+// listing and alias synthesis.
+//
+// - Unrestricted admin: one full `listCatalog(null)` serves both surfaces.
+// - Scoped or filtered caller: pre-prune candidate upstreams from the subject's
+//   `Model.Use` rules before querying `upstream_models`, filter in-place during
+//   assembly, and fetch gateway-wide metadata solely for visible alias targets
+//   via indexed `resolve()`.
 export const loadAddressableSurfaces = async (
   subject: User,
   upstreamFilter: readonly string[] | null,

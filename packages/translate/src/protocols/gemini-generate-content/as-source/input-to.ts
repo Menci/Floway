@@ -16,7 +16,6 @@ import type {
   IRInputClientItem,
   IRInputToolResultContentPart,
 } from '../../../ir/input/types.ts';
-import { cloneJsonValue } from '../../../shared/clone.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { generateContentServiceTierToIR } from '../service-tier.ts';
 import { finiteJsonNumberValue } from '@floway-dev/protocols/common';
@@ -277,7 +276,7 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentRequest
   const effort = statedLevel ?? (budget === 0 ? 'none' : undefined);
   const schema = config === undefined ? undefined : geminiResponseSchema(config);
   const outputFormat: IRInputOutputFormat | undefined = schema !== undefined
-    ? { type: 'json_schema', schema: cloneJsonValue(schema), name: 'gemini_response' }
+    ? { type: 'json_schema', schema, name: 'gemini_response' }
     : config?.responseMimeType === 'application/json' ? { type: 'json_object' } : undefined;
   const serviceTier = generateContentServiceTierToIR(payload.serviceTier);
 

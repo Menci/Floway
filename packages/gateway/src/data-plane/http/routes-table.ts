@@ -1,7 +1,8 @@
 import type { Hono } from 'hono';
 
 import type { AuthedContext, AuthVars } from '../../middleware/auth.ts';
-import { panicResponse } from '../pipelines/common/lib/errors.ts';
+import { parseGeminiModelActionPathname } from '../pipelines/chat/gemini-generate-content/lib/pathname.ts';
+import { panicResponse } from '../pipelines/common/lib/error-envelope.ts';
 import { PUBLIC_DATA_PLANE_ROUTES } from '@floway-dev/protocols/common';
 
 export type DataPlaneHttpRouteId =
@@ -34,42 +35,14 @@ export interface DataPlaneHttpRouteSpec {
   readonly panicResponse: (error: unknown) => Response;
 }
 
-const GEMINI_MODEL_ACTION_PREFIX_RE = /^\/(?:v1|v1beta)\/models\/(.+)$/;
-
-export type ParsedGeminiModelAction =
-  | { readonly kind: 'ok'; readonly model: string; readonly action: string }
-  | { readonly kind: 'invalid'; readonly raw: string };
-
-export const parseGeminiModelActionPathname = (pathname: string): ParsedGeminiModelAction | null => {
-  const match = GEMINI_MODEL_ACTION_PREFIX_RE.exec(pathname);
-  if (match === null) return null;
-  const raw = decodePathnameSegment(match[1]!);
-  const separator = raw.lastIndexOf(':');
-  if (separator <= 0 || separator === raw.length - 1) {
-    return { kind: 'invalid', raw };
-  }
-  return {
-    kind: 'ok',
-    model: raw.slice(0, separator).replace(/^models\//, ''),
-    action: raw.slice(separator + 1),
-  };
-};
-
-const decodePathnameSegment = (segment: string): string => {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-};
-
 const exactMatcher = (paths: readonly string[]): ((pathname: string) => boolean) => {
   const set = new Set(paths);
   return pathname => set.has(pathname);
 };
 
+// All 19 data-plane HTTP routes render pre-header internal panics as HTTP 500
+// in the route's protocol JSON error envelope.
 const openaiPanic = (error: unknown): Response => panicResponse(error, 'openai', 500);
-const openaiUpstreamPanic = (error: unknown): Response => panicResponse(error, 'openai', 502);
 const anthropicPanic = (error: unknown): Response => panicResponse(error, 'anthropic', 500);
 const geminiPanic = (error: unknown): Response => panicResponse(error, 'gemini', 500);
 
@@ -88,7 +61,7 @@ const exactRoute = (
 
 // Single declarative route table driving both Hono registration (so unknown
 // paths 404 before body reading or dump creation) and in-pipeline `httpDispatch`
-// matching, binding each of the 19 data-plane HTTP pipeline routes to its pure
+// matching, binding each of the 19 data-plane HTTP routes to its pure
 // pre-header `panicResponse` renderer.
 export const DATA_PLANE_HTTP_ROUTES: readonly DataPlaneHttpRouteSpec[] = [
   exactRoute(
@@ -139,57 +112,57 @@ export const DATA_PLANE_HTTP_ROUTES: readonly DataPlaneHttpRouteSpec[] = [
   exactRoute(
     'openaiCompletions',
     PUBLIC_DATA_PLANE_ROUTES.openaiCompletions.paths,
-    openaiUpstreamPanic,
+    openaiPanic,
   ),
   exactRoute(
     'openaiEmbeddings',
     PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings.paths,
-    openaiUpstreamPanic,
+    openaiPanic,
   ),
   exactRoute(
     'openaiImagesGenerations',
     [...PUBLIC_DATA_PLANE_ROUTES.openaiImagesGenerations.paths, ...PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesGenerations.paths],
-    openaiUpstreamPanic,
+    openaiPanic,
   ),
   exactRoute(
     'openaiImagesEdits',
     [...PUBLIC_DATA_PLANE_ROUTES.openaiImagesEdits.paths, ...PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesEdits.paths],
-    openaiUpstreamPanic,
+    openaiPanic,
   ),
   exactRoute(
     'openaiAudioTranscriptions',
     PUBLIC_DATA_PLANE_ROUTES.openaiAudioTranscriptions.paths,
-    openaiUpstreamPanic,
+    openaiPanic,
   ),
   exactRoute(
     'cohereV1Rerank',
     PUBLIC_DATA_PLANE_ROUTES.cohereV1Rerank.paths,
-    openaiUpstreamPanic,
+    openaiPanic,
   ),
   exactRoute(
     'cohereV2Rerank',
     PUBLIC_DATA_PLANE_ROUTES.cohereV2Rerank.paths,
-    openaiUpstreamPanic,
+    openaiPanic,
   ),
   exactRoute(
     'jinaV1Rerank',
     PUBLIC_DATA_PLANE_ROUTES.jinaV1Rerank.paths,
-    openaiUpstreamPanic,
+    openaiPanic,
   ),
   exactRoute(
     'voyageV1Rerank',
     PUBLIC_DATA_PLANE_ROUTES.voyageV1Rerank.paths,
-    openaiUpstreamPanic,
+    openaiPanic,
   ),
   exactRoute(
     'typesafeSystemOne',
     PUBLIC_DATA_PLANE_ROUTES.typesafeSystemOne.paths,
-    openaiUpstreamPanic,
+    openaiPanic,
   ),
   exactRoute(
     'openAiDecisions',
     PUBLIC_DATA_PLANE_ROUTES.openAiDecisions.paths,
-    openaiUpstreamPanic,
+    openaiPanic,
   ),
   exactRoute(
     'alphaSearch',

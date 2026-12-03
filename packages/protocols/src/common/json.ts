@@ -25,7 +25,23 @@ export const isFiniteJsonNumber = (value: unknown): value is JsonNumber =>
 export const finiteJsonNumberValue = (value: unknown): number | undefined =>
   isFiniteJsonNumber(value) ? (typeof value === 'number' ? value : Number(value.rawJSON)) : undefined;
 
+const JSON_NUMBER_PATTERN = /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+
+const isExactJsonIntegerToken = (raw: string): boolean => {
+  const match = JSON_NUMBER_PATTERN.exec(raw);
+  if (!match) return false;
+  const intPart = match[1]!;
+  const trimmedFraction = (match[2] ?? '').replace(/0+$/, '');
+  const exponent = match[3] === undefined ? 0 : Number(match[3]);
+  if (!Number.isSafeInteger(exponent)) return false;
+  if (trimmedFraction.length > 0) return exponent >= trimmedFraction.length;
+  if (exponent >= 0 || intPart === '0') return true;
+  const trailingZeros = intPart.length - intPart.replace(/0+$/, '').length;
+  return -exponent <= trailingZeros;
+};
+
 export const nonNegativeJsonInteger = (value: unknown): number | undefined => {
+  if (isRawJson(value) && !isExactJsonIntegerToken(value.rawJSON)) return undefined;
   const number = finiteJsonNumberValue(value);
   if (number === undefined || !Number.isSafeInteger(number) || number < 0) return undefined;
   return number === 0 ? 0 : number;

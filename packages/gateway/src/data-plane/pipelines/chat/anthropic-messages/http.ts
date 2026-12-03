@@ -1,33 +1,32 @@
-import { anthropicMessagesAffinityStage } from './stages/affinity.ts';
+import { analyzeAnthropicMessagesAffinity } from './lib/affinity.ts';
+import { anthropicMessagesGenerateTarget } from './lib/request-shaping.ts';
+import { anthropicMessagesAffinityEgressStage } from './stages/affinity-egress.ts';
 import {
   createEncodeAnthropicMessagesHttpStage,
   type CreateEncodeAnthropicMessagesHttpStageOptions,
 } from './stages/encode-http.ts';
-import { enterAnthropicMessagesBodyStage } from './stages/enter-body.ts';
 import { parseAnthropicMessagesHttpStage } from './stages/parse-http.ts';
 import type {
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-} from '../../../http/serve-pipeline-http.ts';
-import type {
-  GatewayAuth,
   SelectedCandidate,
   UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
+import { createResolveAffinityStage } from '../../common/stages/resolve-affinity.ts';
 import {
-  chatOperationFacts,
-  type AnthropicMessagesDelivery,
+  anthropicMessagesHttpFacts,
   type ChatBodyPipeline,
 } from '../common/facts.ts';
 import {
   anthropicServeFailureError,
   noViableCandidateFailure,
 } from '../common/lib/protocol-errors.ts';
+import { createEnterBodyStage } from '../common/stages/enter-body.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { optional, required, type ComposedPipeline, type Deferred } from '@floway-dev/pipeline';
 
 export interface CreateAnthropicMessagesHttpPipelineOptions {
   readonly body: ChatBodyPipeline<'anthropicMessages'> | (() => ChatBodyPipeline<'anthropicMessages'>);
@@ -36,14 +35,12 @@ export interface CreateAnthropicMessagesHttpPipelineOptions {
 
 export const createAnthropicMessagesHttpPipeline = (
   options: CreateAnthropicMessagesHttpPipelineOptions,
-): Pipeline<
+): ComposedPipeline<
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-  GatewayServices,
-  keyof HttpPipelineEntryInput,
-  keyof HttpPipelineEntryOutput
+  GatewayServices
 > =>
-  chatOperationFacts<'anthropicMessages', AnthropicMessagesDelivery>().compose(
+  anthropicMessagesHttpFacts.compose(
     'chat:anthropic-messages:http',
     {
       entry: {
@@ -52,7 +49,6 @@ export const createAnthropicMessagesHttpPipeline = (
         'http.headers': required<HttpHeaders>(),
         'http.body': required<Uint8Array | null>(),
         'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
       },
       exit: {
         http: required<HttpResponseFact | null>(),
@@ -62,15 +58,31 @@ export const createAnthropicMessagesHttpPipeline = (
       stages: [
         parseAnthropicMessagesHttpStage,
         createEncodeAnthropicMessagesHttpStage(options.encode),
-        createResolveCandidatesStage({ kind: 'chat' }),
-        anthropicMessagesAffinityStage,
+        createDiscoverCandidatesStage({ kind: 'chat' }),
+        createResolveAffinityStage<'anthropicMessages'>({
+          name: 'resolve-affinity:anthropic-messages',
+          filterCandidate: candidate => anthropicMessagesGenerateTarget.canServe(candidate.model.endpoints),
+          analyze: (payload, codec) => analyzeAnthropicMessagesAffinity(payload.body, codec),
+          onFailure: failure => anthropicServeFailureError(failure, 'generate'),
+        }),
+        anthropicMessagesAffinityEgressStage,
         createFailoverStage<'anthropicMessages'>({
           name: 'failover:anthropic-messages',
           onEmptyCandidates: ({ requestedModel, sawModel }) =>
             anthropicServeFailureError(noViableCandidateFailure(sawModel, requestedModel), 'generate'),
         }),
       ],
-      ending: enterAnthropicMessagesBodyStage,
+      ending: createEnterBodyStage({
+        name: 'enter-body:anthropic-messages',
+        op: 'anthropicMessages',
+        preparePayload: async (payload, candidate, scope) => {
+          const analysis = await analyzeAnthropicMessagesAffinity(payload.body, scope.services.affinityCodec);
+          const evaluation = analysis.evaluateCandidate(candidate);
+          return evaluation.kind === 'accepted'
+            ? { ...payload, body: evaluation.materialize() }
+            : payload;
+        },
+      }),
       targets: {
         body: options.body,
       },

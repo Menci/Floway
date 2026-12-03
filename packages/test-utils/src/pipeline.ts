@@ -27,13 +27,6 @@ export const withCanaryResponse = <T extends object>(
   [PIPELINE_CANARY_KEY]: canaryValue,
 });
 
-export const stripCanary = <T extends object>(
-  facts: T,
-): Omit<T, typeof PIPELINE_CANARY_KEY> => {
-  const { [PIPELINE_CANARY_KEY]: _, ...rest } = facts as T & { readonly [PIPELINE_CANARY_KEY]?: unknown };
-  return rest as Omit<T, typeof PIPELINE_CANARY_KEY>;
-};
-
 export interface TestHostScope {
   readonly host: RootHostScope;
   readonly controller: AbortController;

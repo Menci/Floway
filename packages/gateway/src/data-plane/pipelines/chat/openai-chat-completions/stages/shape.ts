@@ -40,12 +40,16 @@ export const shapeOpenAIChatCompletionsStage = gatewayOperationFacts<'openaiChat
 
     const stream = scope.wrapStream(back.outcome.stream, async function* (inner, producer) {
       const cursor = producer.read(inner);
-      for await (const item of cursor) {
-        if (!item.ok) {
-          yield item;
-          return;
+      try {
+        for await (const item of cursor) {
+          if (!item.ok) {
+            yield item;
+            return;
+          }
+          yield { ok: true, value: normalizeVendorDeepSeekEvent(item.value) };
         }
-        yield { ok: true, value: normalizeVendorDeepSeekEvent(item.value) };
+      } finally {
+        cursor.discard();
       }
     });
 

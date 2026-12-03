@@ -1,3 +1,23 @@
+// Synthesizes the alias entries that join the real-model catalog inside
+// the listing pipeline. Every visible alias becomes one `InternalModel`
+// row on the alias-row branch of the discriminated union: metadata
+// (`limits`, `chat`, `endpoints`, `pricing`) is computed against the
+// currently-available targets, and the `aliasedFrom` sidecar carries the
+// operator's alias record so wire-projection layers can render the
+// alias-of relationship without a second round trip.
+//
+// `limits`, `chat`, `endpoints`, and `pricing` are computed against the
+// GATEWAY-WIDE addressable surface — every caller sees the same numbers
+// for the same alias, independent of caller visibility. The operator's
+// stored `announced_metadata` override still wins at sub-block
+// granularity (a present `limits` / `chat` replaces the computed
+// counterpart wholesale, not per-leaf). The intersection is the safe
+// lower bound for the inbound request — every reported capability
+// survives no matter which target the resolver picks.
+//
+// Collision: when an alias's `name` exactly equals a real model id, the
+// alias entry replaces the real entry in the final catalog.
+
 import type { AddressableIdEntry } from './addressable.ts';
 import { unionEndpoints } from './endpoint-union.ts';
 import type { ModelAliasRecord } from '../../repo/types.ts';
@@ -33,10 +53,14 @@ const intersectField = <Src, R>(
   return merge(picked);
 };
 
+// Apply the rule-driven downgrade: a target with a pinned rule reports
+// the corresponding catalog sub-field as unsupported (= undefined) for
+// the purposes of intersection.
 const effectiveChatForIntersection = (chat: ChatModelInfo | undefined, target: AliasTarget): ChatModelInfo | undefined => {
   if (chat === undefined) return undefined;
   const ruleReasoning = target.rules.reasoning;
-  if (ruleReasoning === undefined || chat.reasoning === undefined) return chat;
+  if (ruleReasoning === undefined) return chat;
+  if (chat.reasoning === undefined) return chat;
 
   const reasoning: NonNullable<ChatModelInfo['reasoning']> = { ...chat.reasoning };
   if (ruleReasoning.effort !== undefined) delete reasoning.effort;
@@ -56,7 +80,7 @@ const intersectReasoning = (
     if (supported.length === 0) return undefined;
     const defaults = new Set(efforts.map(e => e.default));
     const agreed = defaults.size === 1 ? [...defaults][0] : undefined;
-    return { supported, default: agreed !== undefined && supported.includes(agreed) ? agreed : supported[0]! };
+    return { supported, default: agreed !== undefined && supported.includes(agreed) ? agreed : supported[0] };
   });
   if (effort !== undefined) result.effort = effort;
 
@@ -134,12 +158,14 @@ const computeAutomaticMetadata = (
   availableTargets: readonly { target: AliasTarget; real: InternalModel }[],
 ): { limits: PublicModelLimits; chat: ChatModelInfo | undefined } => {
   const limits = intersectLimits(availableTargets.map(({ real }) => real.limits));
+
   const effectiveChats = availableTargets
     .map(({ target, real }) => effectiveChatForIntersection(real.chat, target))
     .filter((c): c is ChatModelInfo => c !== undefined);
   const chat = effectiveChats.length === availableTargets.length
     ? intersectChat(effectiveChats)
     : undefined;
+
   return { limits, chat };
 };
 
@@ -166,7 +192,7 @@ const synthesizeOne = (
   if (!callerHasAny) return null;
 
   const displayName = alias.displayName ?? (alias.targets.length === 1
-    ? composeAliasDisplayName(alias.targets[0]!.target_model_id, alias.targets[0]!.rules)
+    ? composeAliasDisplayName(alias.targets[0].target_model_id, alias.targets[0].rules)
     : alias.name);
 
   const computed = computeAutomaticMetadata(gatewayAvailable);
@@ -175,7 +201,7 @@ const synthesizeOne = (
     : computed;
 
   const endpoints = unionEndpoints(gatewayAvailable.map(({ real }) => real.endpoints));
-  const singleTargetPricing = gatewayAvailable.length === 1 ? gatewayAvailable[0]!.real.pricing : undefined;
+  const singleTargetPricing = gatewayAvailable.length === 1 ? gatewayAvailable[0].real.pricing : undefined;
 
   return {
     id: alias.name,
@@ -194,6 +220,8 @@ const sortAliases = (aliases: readonly ModelAliasRecord[]): ModelAliasRecord[] =
   [...aliases].sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name));
 
 export const synthesizeListedAliases = (input: ListedAliasInputs): InternalModel[] => {
+  // `visibleInModelsList` is a listing flag only — `models/resolution.ts` does
+  // not consult it, so a hidden alias stays reachable at request dispatch.
   const visible = sortAliases(input.aliases.filter(alias => alias.visibleInModelsList));
   if (visible.length === 0) return [];
 

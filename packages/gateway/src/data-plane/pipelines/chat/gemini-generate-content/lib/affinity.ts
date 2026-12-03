@@ -6,7 +6,7 @@ import {
   type AffinityEgressOptions,
   type AffinityRequestAnalysis,
   type DecodedAffinityBlob,
-} from '../../common/lib/affinity.ts';
+} from '../../common/lib/round-trip.ts';
 import type { HttpStreamError } from '@floway-dev/http';
 import type { Result, StreamCursor } from '@floway-dev/pipeline';
 import { captureExtras, type ProtocolStreamError } from '@floway-dev/protocols/common';
@@ -474,51 +474,55 @@ export const wrapGeminiGenerateContentAffinityStream = async function* (
     return suppressedEvents.has(wrapped) ? null : wrapped;
   };
 
-  while (true) {
-    let step: IteratorResult<Result<GeminiGenerateContentStreamEvent, ProtocolStreamError<HttpStreamError>>>;
-    try {
-      step = await cursor.next();
-    } catch (panic) {
-      const flushed = await flushPending(false);
-      if (flushed !== null) yield { ok: true, value: flushed };
-      throw panic;
-    }
+  try {
+    while (true) {
+      let step: IteratorResult<Result<GeminiGenerateContentStreamEvent, ProtocolStreamError<HttpStreamError>>>;
+      try {
+        step = await cursor.next();
+      } catch (panic) {
+        const flushed = await flushPending(false);
+        if (flushed !== null) yield { ok: true, value: flushed };
+        throw panic;
+      }
 
-    if (step.done) break;
-    const item = step.value;
-    if (!item.ok) {
-      const flushed = await flushPending(false);
-      if (flushed !== null) yield { ok: true, value: flushed };
-      yield item;
-      return;
-    }
+      if (step.done) break;
+      const item = step.value;
+      if (!item.ok) {
+        const flushed = await flushPending(false);
+        if (flushed !== null) yield { ok: true, value: flushed };
+        yield item;
+        return;
+      }
 
-    if ('error' in item.value) {
-      const flushed = await flushPending(false);
-      if (flushed !== null) yield { ok: true, value: flushed };
-      yield item;
-      cursor.discard();
-      return;
-    }
+      if ('error' in item.value) {
+        const flushed = await flushPending(false);
+        if (flushed !== null) yield { ok: true, value: flushed };
+        yield item;
+        cursor.discard();
+        return;
+      }
 
-    const next = cloneGeminiGenerateContentEvent(item.value);
-    const current = pending;
-    pending = next;
-    if (current !== undefined) {
-      const wrapped = await wrapGeminiGenerateContentEventAffinity(
-        current,
-        next,
-        anchoredCandidates,
-        suppressedEvents,
-        options,
-        false,
-      );
-      if (!suppressedEvents.has(wrapped)) {
-        yield { ok: true, value: wrapped };
+      const next = cloneGeminiGenerateContentEvent(item.value);
+      const current = pending;
+      pending = next;
+      if (current !== undefined) {
+        const wrapped = await wrapGeminiGenerateContentEventAffinity(
+          current,
+          next,
+          anchoredCandidates,
+          suppressedEvents,
+          options,
+          false,
+        );
+        if (!suppressedEvents.has(wrapped)) {
+          yield { ok: true, value: wrapped };
+        }
       }
     }
-  }
 
-  const flushed = await flushPending(true);
-  if (flushed !== null) yield { ok: true, value: flushed };
+    const flushed = await flushPending(true);
+    if (flushed !== null) yield { ok: true, value: flushed };
+  } finally {
+    cursor.discard();
+  }
 };

@@ -1,7 +1,6 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   SelectedCandidate,
 } from '../../../common/facts.ts';
 import {
@@ -9,7 +8,7 @@ import {
   geminiGatewayHttpStatus,
   googleRpcHttpStatusCode,
   isGeminiGenerateContentErrorResponse,
-} from '../../../common/lib/errors.ts';
+} from '../../../common/lib/error-envelope.ts';
 import { SidecarDomain } from '../../../common/lib/sidecar-codec.ts';
 import { chatOperationFacts } from '../../common/facts.ts';
 import { geminiInputProtocolError } from '../../common/lib/protocol-errors.ts';
@@ -49,12 +48,11 @@ const fallbackGeminiCountTokensError = (
   };
 };
 
-export const translateGeminiCountTokensToAnthropicStage = chatOperationFacts<'geminiGenerateContentCountTokens'>().defineStage({
+export const translateGeminiCountTokensToAnthropicStage = chatOperationFacts('geminiGenerateContentCountTokens').defineStage({
   name: 'translate:gemini-count-tokens->anthropic-count-tokens',
   request: {
     needs: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<'geminiGenerateContentCountTokens'>>(),
@@ -62,7 +60,7 @@ export const translateGeminiCountTokensToAnthropicStage = chatOperationFacts<'ge
   },
   into: {
     target: {
-      target: chatOperationFacts<'anthropicMessagesCountTokens'>(),
+      target: chatOperationFacts('anthropicMessagesCountTokens'),
       request: {
         provides: {
           payload: required<UpstreamPayload<'anthropicMessagesCountTokens'>>(),

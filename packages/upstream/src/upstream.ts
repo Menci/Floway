@@ -205,19 +205,8 @@ export const upstreamBaseFacts = defineFacts<
 >({
   handles: {
     response: {
-      'http.result': [['value', 'body']],
-      http: [['body']],
-    },
-  },
-});
-
-const sharedOperationFacts = upstreamBaseFacts.extend<
-  { readonly payload: UpstreamPayload<UpstreamOperation> },
-  { readonly outcome: UpstreamOutcome<UpstreamOperation> }
->({
-  handles: {
-    response: {
-      outcome: [['stream']],
+      'http.result': { value: { body: true } },
+      http: { body: true },
     },
   },
 });
@@ -226,11 +215,17 @@ export const upstreamOperationFacts = <Op extends UpstreamOperation>(): FactSpac
   UpstreamRequestFacts<Op>,
   UpstreamResponseFacts<Op>,
   UpstreamServices
-> => sharedOperationFacts as unknown as FactSpace<
-  UpstreamRequestFacts<Op>,
-  UpstreamResponseFacts<Op>,
-  UpstreamServices
->;
+> =>
+  upstreamBaseFacts.extend<
+    { readonly payload: UpstreamPayload<Op> },
+    { readonly outcome: UpstreamOutcome<Op> }
+  >({
+    handles: {
+      response: {
+        outcome: { stream: true },
+      },
+    },
+  });
 
 export const upstreamEntrySlots = <Op extends UpstreamOperation>() => ({
   'http.headers': required<HttpHeaders>(),

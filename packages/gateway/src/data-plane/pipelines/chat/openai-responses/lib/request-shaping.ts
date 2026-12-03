@@ -1,4 +1,7 @@
-import { applyOpenAIResponsesRoleCompatibility } from '../../common/lib/role-compatibility.ts';
+import {
+  applyAliasRulesToOpenAIResponses,
+  applyOpenAIResponsesRoleCompatibility,
+} from '../../common/lib/shaping.ts';
 import { chatTargetPicker } from '../../common/lib/target-picker.ts';
 import type { AliasRules } from '@floway-dev/protocols/common';
 import {
@@ -14,37 +17,6 @@ export const openaiResponsesTarget = chatTargetPicker([
   'openaiChatCompletions',
   'geminiGenerateContent',
 ]);
-
-export const applyRulesToUpstreamOpenAIResponses = (
-  payload: CanonicalOpenAIResponsesPayload,
-  rules: AliasRules | undefined,
-): CanonicalOpenAIResponsesPayload => {
-  if (rules === undefined) return payload;
-  let next = payload;
-  if (rules.reasoning !== undefined) {
-    const { effort, summary } = rules.reasoning;
-    if (effort !== undefined || summary !== undefined) {
-      next = {
-        ...next,
-        reasoning: {
-          ...(next.reasoning ?? {}),
-          ...(effort !== undefined ? { effort } : {}),
-          ...(summary !== undefined ? { summary } : {}),
-        },
-      };
-    }
-  }
-  if (rules.verbosity !== undefined) {
-    next = {
-      ...next,
-      text: { ...(next.text ?? {}), verbosity: rules.verbosity },
-    };
-  }
-  if (rules.serviceTier !== undefined) {
-    next = { ...next, service_tier: rules.serviceTier };
-  }
-  return next;
-};
 
 // Responses can reject a bare function_call when its name only appears in
 // previously loaded namespaces. Explicit null preserves the unresolved call.
@@ -166,6 +138,8 @@ export const shapeOpenAIResponsesEgressPayload = (
   next = forceStoreFalse(next, enabledFlags);
   next = applyVendorDeepSeekOpenAIResponsesNormalize(next, enabledFlags);
   next = applyVendorQwenOpenAIResponsesNormalize(next, enabledFlags);
-  next = applyRulesToUpstreamOpenAIResponses(next, rules);
+  if (rules !== undefined) {
+    next = applyAliasRulesToOpenAIResponses(next, rules);
+  }
   return next;
 };

@@ -22,7 +22,7 @@ import {
   type UpstreamStreamItem,
 } from '../src/index.ts';
 import type { HttpHeaders, HttpResponseFact, HttpStreamError } from '@floway-dev/http';
-import { optional, required } from '@floway-dev/pipeline';
+import { asEntry, optional, required } from '@floway-dev/pipeline';
 import type { Deferred, ManagedStream } from '@floway-dev/pipeline';
 import type { JsonObject, ProtocolStreamError } from '@floway-dev/protocols/common';
 import type { OpenAIResponsesCompactionResultEx } from '@floway-dev/protocols/openai-responses';
@@ -282,13 +282,13 @@ export const verifyUpstreamPipelineCovariantClosedKeys = (): void => {
 };
 
 export const verifyCompositeHandlesAndSharedStages = (): void => {
-  // Extended space can declare additional composite handle paths and inherits base handles.
+  // Extended space can declare additional nested boolean-tree handle paths and inherits base handles.
   upstreamBaseFacts.extend<object, { readonly extra: { readonly def: Deferred<number> } }>({
     handles: {
       response: {
-        extra: [['def']],
-        'http.result': [['value', 'body']],
-        http: [['body']],
+        extra: { def: true },
+        'http.result': { value: { body: true } },
+        http: { body: true },
       },
     },
   });
@@ -297,7 +297,7 @@ export const verifyCompositeHandlesAndSharedStages = (): void => {
     handles: {
       response: {
         // @ts-expect-error Non-handle leaf path is rejected on extended upstreamBaseFacts.
-        plain: [['count']],
+        plain: { count: true },
       },
     },
   });
@@ -318,13 +318,15 @@ export const verifyCompositeHandlesAndSharedStages = (): void => {
     ending: httpTerminal,
   });
 
-  // Table-driven composeUpstreamPipeline returns UpstreamPipeline<Op> directly.
-  const rerankPipeline: UpstreamPipeline<'rerank'> = composeUpstreamPipeline({
+  // Table-driven composeUpstreamPipeline satisfies both ComposedPipeline (asEntry) and UpstreamPipeline<Op>.
+  const composedRerank = composeUpstreamPipeline({
     name: 'custom:rerank',
     op: 'rerank',
     allowlist: ['x-request-id'],
     prepare: () => ({ ok: true, value: { url: 'https://example.test/rerank', headers: [], body: null } }),
   });
+  const rerankPipeline: UpstreamPipeline<'rerank'> = composedRerank;
+  const rerankEntry = asEntry(composedRerank);
 
   // Standalone createParseResponseStage composes cleanly for stream-only and dual-mode ops.
   const standaloneParseStreamOnly = createParseResponseStage<'openaiChatCompletions'>(
@@ -359,6 +361,7 @@ export const verifyCompositeHandlesAndSharedStages = (): void => {
     },
   };
 
+  void rerankEntry;
   void standaloneParseStreamOnly;
   void standaloneParseResponse;
   void checkRerankResult;

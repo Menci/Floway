@@ -1,10 +1,10 @@
 import { gatewayOperationFacts } from '../../../common/facts.ts';
 import { optional } from '@floway-dev/pipeline';
 
-// `alphaSearch` is non-billable and has no `computeUsage` stage; strip the
-// provider boundary's optional `usageModelKey` so egress exits `{ http, outcome }`.
+// Alpha search is non-billable, so egress strips any optional `usageModelKey`
+// returned by provider pipelines without mounting a computeUsage stage.
 export const alphaSearchStripUsageModelKeyStage = gatewayOperationFacts<'alphaSearch'>().defineStage({
-  name: 'alpha-search:strip-usage-model-key',
+  name: 'strip-usage-model-key:alpha-search',
   through: {
     response: {
       needs: {

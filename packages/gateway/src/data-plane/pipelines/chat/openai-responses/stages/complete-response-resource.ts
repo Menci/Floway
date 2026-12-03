@@ -1,10 +1,10 @@
-import type { GatewayAuth } from '../../../common/facts.ts';
-import {
-  chatOperationFacts,
-  type OpenAIResponsesWsSession,
+import type { GatewayServices } from '../../../common/services.ts';
+import type {
+  ChatDeliveryRequestFacts,
+  ChatResponseFacts,
 } from '../../common/facts.ts';
 import { completeResponseResource } from '../lib/response-resource.ts';
-import { optional, required } from '@floway-dev/pipeline';
+import { required, type FactSpace } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesTerminalEvent,
@@ -15,15 +15,19 @@ import type { UpstreamOutcome } from '@floway-dev/upstream';
 
 export const createCompleteResponseResourceStage = <
   Delivery extends { readonly createdAt: number },
->() => chatOperationFacts<'openaiResponses', Delivery>().defineStage({
+>(
+  space: FactSpace<
+    ChatDeliveryRequestFacts<'openaiResponses', Delivery>,
+    ChatResponseFacts<'openaiResponses'>,
+    GatewayServices
+  >,
+) => space.defineStage({
   name: 'openai-responses:complete-response-resource',
   through: {
     request: {
       needs: {
-        auth: required<GatewayAuth>(),
         payload: required<CanonicalOpenAIResponsesPayload>(),
         delivery: required<Delivery>(),
-        'ws.session': optional<OpenAIResponsesWsSession>(),
       },
       consumes: ['delivery'],
     },
@@ -41,9 +45,9 @@ export const createCompleteResponseResourceStage = <
     const back = await scope.next(forward);
     if (back.outcome.kind !== 'stream') return back;
 
-    const stored = facts['ws.session'] !== undefined
+    const stored = scope.services.wsSession !== undefined
       ? true
-      : (facts.auth.apiKey.openaiResponsesRetentionSeconds !== 0 && facts.payload.store !== false);
+      : (scope.services.auth.apiKey.openaiResponsesRetentionSeconds !== 0 && facts.payload.store !== false);
     const completionOptions = {
       request: facts.payload,
       createdAt: delivery.createdAt,

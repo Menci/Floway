@@ -1,8 +1,8 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import type { ChatTargetApi } from '../../../common/facts.ts';
 import { chatOperationFacts } from '../../common/facts.ts';
+import { expandShimCompactionItems } from '../../common/lib/compact.ts';
 import { openaiResponsesInputProtocolError } from '../../common/lib/protocol-errors.ts';
-import { expandShimCompactionItems } from '../lib/compact-shim.ts';
 import {
   lowerOpenAIResponsesAgentMessages,
   lowerOpenAIResponsesStandaloneToolOutputs,
@@ -14,7 +14,7 @@ import { optional, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
-export const shapeOpenAIResponsesBodyRequestStage = chatOperationFacts<'openaiResponses'>().defineStage({
+export const shapeOpenAIResponsesBodyRequestStage = chatOperationFacts('openaiResponses').defineStage({
   name: 'openai-responses:shape-body-request',
   through: {
     request: {

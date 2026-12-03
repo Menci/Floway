@@ -12,7 +12,6 @@ import type {
   IRInputTool,
   IRInputToolChoice,
 } from '../../../ir/input/types.ts';
-import { cloneJsonValue } from '../../../shared/clone.ts';
 import { buildCustomToolInputSchema } from '../../../shared/custom-tool.ts';
 import { isDataURL, parseDataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
@@ -344,7 +343,7 @@ const buildConversation = (
     if (piece.kind === 'restored') {
       flushClientRun();
       hoisting = false;
-      appendModelParts(cloneJsonValue(piece.turn.flatMap(entry => entry.parts)));
+      appendModelParts(piece.turn.flatMap(entry => entry.parts));
       continue;
     }
     if (piece.kind === 'assistant') {
@@ -380,7 +379,7 @@ const buildConversation = (
 
 const toolFromIR = (tool: IRInputTool): GeminiGenerateContentFunctionDeclaration => {
   const schema = tool.type === 'function'
-    ? tool.parameters === undefined ? undefined : cloneJsonValue(tool.parameters)
+    ? tool.parameters
     : buildCustomToolInputSchema(tool.format);
   return {
     name: tool.name,
@@ -467,7 +466,7 @@ const outputFormatConfig = (format: IRInputOutputFormat | undefined): Partial<Ge
     if (format.schema === undefined) {
       throw new TranslateInputException('Cannot translate json_schema response format without a schema.');
     }
-    return { responseMimeType: 'application/json', responseJsonSchema: cloneJsonValue(format.schema) };
+    return { responseMimeType: 'application/json', responseJsonSchema: format.schema };
   }
   return format?.type === 'json_object' ? { responseMimeType: 'application/json' } : {};
 };

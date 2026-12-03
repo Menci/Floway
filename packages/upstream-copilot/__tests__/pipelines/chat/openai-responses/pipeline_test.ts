@@ -2,6 +2,11 @@ import { describe, expect, test } from 'vitest';
 
 import { clearInProcessCopilotTokenCache } from '../../../../src/auth.ts';
 import { unwrapCopilotItemId, wrapCopilotItemId } from '../../../../src/pipelines/chat/openai-responses/lib/item-id-carrier.ts';
+import {
+  createStreamItemIdNormalizer,
+  normalizeCompactionResult,
+  restoreInputItemIds,
+} from '../../../../src/pipelines/chat/openai-responses/lib/item-id-membrane.ts';
 import { stripImageGeneration } from '../../../../src/pipelines/chat/openai-responses/lib/shape.ts';
 import { abortOnResponsesToolArgumentWhitespaceStage } from '../../../../src/pipelines/chat/openai-responses/stages/abort-on-tool-argument-whitespace.ts';
 import { createOpenAIResponsesCompressImagesStage } from '../../../../src/pipelines/chat/openai-responses/stages/compress-images.ts';
@@ -12,14 +17,16 @@ import { MAX_CONSECUTIVE_WHITESPACE } from '../../../../src/pipelines/common/lib
 import { copilotBaseHeadersStage } from '../../../../src/pipelines/common/stages/base-headers.ts';
 import { copilotUpstreamPlugin } from '../../../../src/upstream.ts';
 import { getHeader, type HttpHeaders, type HttpResponseFact } from '@floway-dev/http';
-import { asEntry, required, type Result } from '@floway-dev/pipeline';
+import { asEntry, required, type Entry, type Result } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
-import { isJsonObject, type ProtocolStreamError } from '@floway-dev/protocols/common';
+import { encodeBase64, isJsonObject, type ProtocolStreamError } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
   openaiResponsesResultToEvents,
+  type CanonicalOpenAIResponsesCompactPayload,
   type CanonicalOpenAIResponsesInputItem,
   type CanonicalOpenAIResponsesPayload,
+  type OpenAIResponsesCompactionResultEx,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
@@ -40,7 +47,45 @@ import {
   withCanaryResponse,
   withCanarySpace,
 } from '@floway-dev/test-utils';
-import { upstreamEntrySlots, type UpstreamModel, type UpstreamOutcome, type UpstreamRecord, type UpstreamSnapshot } from '@floway-dev/upstream';
+import {
+  upstreamEntrySlots,
+  upstreamExitSlots,
+  upstreamOperationFacts,
+  type UpstreamModel,
+  type UpstreamOperation,
+  type UpstreamOutcome,
+  type UpstreamPipeline,
+  type UpstreamRecord,
+  type UpstreamRequestEntry,
+  type UpstreamResponseExit,
+  type UpstreamServices,
+  type UpstreamSnapshot,
+} from '@floway-dev/upstream';
+
+const entryForUpstreamPipeline = <Op extends UpstreamOperation>(
+  op: Op,
+  pipeline: UpstreamPipeline<Op>,
+): Entry<UpstreamRequestEntry<Op>, UpstreamResponseExit<Op>, UpstreamServices> => {
+  const space = upstreamOperationFacts<Op>();
+  const dispatch = space.defineStage({
+    name: `test:dispatch:${op}`,
+    request: { needs: upstreamEntrySlots<Op>() },
+    into: {
+      target: {
+        request: {},
+        response: { needs: upstreamExitSlots<Op>() },
+      },
+    },
+    execute: async (facts, scope) => await scope.into.target(facts),
+  });
+  return asEntry(space.compose(`test:entry:${op}`, {
+    entry: upstreamEntrySlots<Op>(),
+    exit: upstreamExitSlots<Op>(),
+    stages: [],
+    ending: dispatch,
+    targets: { target: pipeline },
+  }));
+};
 
 const responsesModel = (id = 'gpt-5.6-sol'): UpstreamModel => stubUpstreamModel({
   id,
@@ -171,11 +216,159 @@ describe('Copilot item id carrier', () => {
     const wrapped = wrapCopilotItemId('opaque', 'rs_upstream');
     const bytes = Uint8Array.from(atob(wrapped), char => char.charCodeAt(0));
     bytes[bytes.length - 1] ^= 1;
-    const malformed = btoa(String.fromCharCode(...bytes));
+    const malformed = encodeBase64(bytes);
 
     expect(unwrapCopilotItemId('not-a-carrier')).toEqual({ kind: 'foreign', value: 'not-a-carrier' });
     expect(unwrapCopilotItemId(malformed)).toEqual({ kind: 'foreign', value: malformed });
   });
+
+  test.each([
+    ['raw', 'opaque!raw!blob'],
+    ['base64', btoa('upstream opaque bytes')],
+    ['base64url', '--__'],
+  ])('round-trips >70 KiB item.id strings for %s blobs without RangeError or stack overflow', (_label, original) => {
+    const hugeItemId = `rs_${'a'.repeat(72_000)}`;
+    const wrapped = wrapCopilotItemId(original, hugeItemId);
+    const decoded = unwrapCopilotItemId(wrapped);
+    expect(decoded).toEqual({
+      kind: 'owned',
+      value: original,
+      version: 1,
+      origin: _label === 'base64' ? 'base64' : _label === 'base64url' ? 'base64url' : 'raw',
+      id: hugeItemId,
+    });
+  });
+
+  test('streams and restores >70 KiB item.id through item-id-membrane cleanly', () => {
+    const hugeItemId = `rs_${'x'.repeat(72_000)}`;
+    const normalizer = createStreamItemIdNormalizer();
+    const added = normalizer.normalize(outputItemEvent('added', 0, {
+      type: 'reasoning',
+      id: hugeItemId,
+      summary: [],
+      encrypted_content: 'opaque-state',
+    }));
+    assert(added.type === 'response.output_item.added' && added.item.type === 'reasoning');
+    expect(added.item.id).toMatch(/^rs_[0-9a-f]{32}$/);
+    expect(added.item.id).not.toBe(hugeItemId);
+    assert(typeof added.item.encrypted_content === 'string');
+
+    const restored = restoreInputItemIds([{
+      type: 'reasoning',
+      id: added.item.id,
+      summary: [],
+      encrypted_content: added.item.encrypted_content,
+    }]);
+    expect(restored.ok).toBe(true);
+    if (!restored.ok) throw new Error('expected ok');
+    expect(restored.value[0]).toEqual({
+      type: 'reasoning',
+      id: hugeItemId,
+      summary: [],
+      encrypted_content: 'opaque-state',
+    });
+  });
+});
+
+test('item-id-membrane guards malformed content: [null] and non-object entries without throwing TypeError', async () => {
+  const wrappedPart = wrapCopilotItemId('agent-payload', 'amsg_raw_1');
+  const malformedAgentInput = {
+    type: 'agent_message',
+    id: 'amsg_public_1',
+    author: 'a',
+    recipient: 'b',
+    content: [
+      null,
+      'str-entry',
+      42,
+      { type: 'encrypted_content', encrypted_content: wrappedPart },
+    ],
+  } as unknown as CanonicalOpenAIResponsesInputItem;
+
+  const restored = restoreInputItemIds([
+    null as unknown as CanonicalOpenAIResponsesInputItem,
+    'non-object-item' as unknown as CanonicalOpenAIResponsesInputItem,
+    malformedAgentInput,
+  ]);
+  expect(restored.ok).toBe(true);
+  if (!restored.ok) throw new Error('expected ok');
+  expect(restored.value[0]).toBeNull();
+  expect(restored.value[1]).toBe('non-object-item');
+  expect(restored.value[2]).toEqual({
+    type: 'agent_message',
+    id: 'amsg_raw_1',
+    author: 'a',
+    recipient: 'b',
+    content: [
+      null,
+      'str-entry',
+      42,
+      { type: 'encrypted_content', encrypted_content: 'agent-payload' },
+    ],
+  });
+
+  // Malformed output agent_message with content: [null] in live stream
+  const normalizer = createStreamItemIdNormalizer();
+  const malformedAgentOutput = {
+    type: 'agent_message',
+    id: 'amsg_raw_2',
+    author: 'a',
+    recipient: 'b',
+    content: [
+      null,
+      'str-entry',
+      { type: 'encrypted_content', encrypted_content: 'out-payload' },
+    ],
+  } as unknown as OpenAIResponsesOutputItemEx;
+
+  const normalizedEvent = normalizer.normalize(outputItemEvent('done', 0, malformedAgentOutput));
+  assert(normalizedEvent.type === 'response.output_item.done' && normalizedEvent.item.type === 'agent_message');
+  expect(normalizedEvent.item.id).toMatch(/^amsg_[0-9a-f]{32}$/);
+  expect(normalizedEvent.item.content[0]).toBeNull();
+  expect(normalizedEvent.item.content[1]).toBe('str-entry');
+  const thirdPart = normalizedEvent.item.content[2] as unknown as { type: string; encrypted_content: string };
+  expect(unwrapCopilotItemId(thirdPart.encrypted_content)).toMatchObject({
+    kind: 'owned',
+    value: 'out-payload',
+    id: 'amsg_raw_2',
+  });
+
+  // Compaction result with null output entry also passes cleanly
+  const compactResult = normalizeCompactionResult({
+    id: 'resp_cmp_null',
+    object: 'response.compaction',
+    output: [
+      null as unknown as OpenAIResponsesOutputItemEx,
+      { type: 'compaction', id: 'cmp_raw_null', encrypted_content: 'blob' },
+    ],
+  } as OpenAIResponsesCompactionResultEx);
+  expect(compactResult.output[0]).toBeNull();
+  expect((compactResult.output[1] as { id: string }).id).toMatch(/^cmp_[0-9a-f]{32}$/);
+
+  // Full stage chain (shape -> compress-images -> item-id-membrane) handles null input / null content
+  const run = await runResponsesStages({
+    payload: {
+      model: 'gpt-5.6-sol',
+      input: [
+        null as unknown as CanonicalOpenAIResponsesInputItem,
+        {
+          type: 'message',
+          role: 'user',
+          content: [null, { type: 'input_text', text: 'hello' }],
+        } as unknown as CanonicalOpenAIResponsesInputItem,
+        malformedAgentInput,
+      ],
+    },
+  });
+  if (run.result.outcome.kind === 'stream') {
+    await collectManagedStream(run.testHost.host, run.result.outcome.stream);
+  }
+  run.testHost.host.discard(run.call);
+  run.testHost.host.close();
+  await run.testHost.settle();
+
+  expect(run.testHost.errors).toEqual([]);
+  expect(run.getCaptured()?.payload.input[0]).toBeNull();
 });
 
 test('shapes namespace descriptions, service_tier, image_generation, vision/initiator headers, and preserves canary', async () => {
@@ -280,12 +473,9 @@ test('compress-images deduplicates within a request and reuses compressed WebP a
   first.testHost.host.close();
   await first.testHost.settle();
 
-  // Two unique data URLs across three targets → exactly two compress calls.
   assertEquals(calls, 2);
   const firstPayload = first.getCaptured()!.payload;
 
-  // Pass a brand-new structuredClone of the compressed payload (different object identity!)
-  // to the same ImageProcessor: must NOT re-encode the WebP output!
   const cloned = structuredClone(firstPayload);
   const second = await runResponsesStages({ payload: cloned, imageProcessor: processor });
   if (second.result.outcome.kind === 'stream') await collectManagedStream(second.testHost.host, second.result.outcome.stream);
@@ -295,8 +485,6 @@ test('compress-images deduplicates within a request and reuses compressed WebP a
 
   assertEquals(calls, 2);
 
-  // Sending a different image still compresses, and sending the same WebP to a model
-  // with a stricter cap (gpt-4o) recompresses to honor the stricter cap.
   const stricter = await runResponsesStages({
     model: responsesModel('gpt-4o'),
     payload: structuredClone(firstPayload),
@@ -342,7 +530,6 @@ test('item-id-membrane normalizes recognized items, restores owned input ids, an
   run.testHost.host.close();
   await run.testHost.settle();
 
-  // Input ids were restored to raw upstream ids
   expect(run.getCaptured()!.payload.input).toEqual([
     { type: 'reasoning', id: 'rs_raw', summary: [], encrypted_content: 'reasoning state' },
     { type: 'program', id: 'cm_raw', call_id: 'call_program', code: 'return 1', fingerprint: 'program state' },
@@ -367,7 +554,6 @@ test('item-id-membrane normalizes recognized items, restores owned input ids, an
   expect(outFc.id).toMatch(/^fc_[0-9a-f]{32}$/);
   expect(JSON.stringify(collected.items)).not.toContain('"fc_raw"');
 
-  // Conflicting owned ids on one input item return local 400 error without hitting terminal
   const conflict = await runResponsesStages({
     payload: {
       model: 'gpt-5.6-sol',
@@ -455,29 +641,20 @@ test('item-id-membrane uses open structural forwarding for unknown future output
   expect(run.testHost.errors).toEqual([]);
   expect(collected.items).toHaveLength(7);
 
-  // Untracked orphan delta passed through verbatim without panicking
   expect(collected.items[0]).toEqual(earlyOrphanDelta);
 
-  // Known message at index 0 received a randomized public id
   const addedKnown = collected.items[1];
   assert(addedKnown.type === 'response.output_item.added');
   expect(addedKnown.item.id).toMatch(/^msg_[0-9a-f]{32}$/);
 
-  // Unknown future item at index 1 forwarded verbatim without panicking
   const addedFuture = collected.items[2];
   assert(addedFuture.type === 'response.output_item.added');
   expect(addedFuture.item).toEqual(futureItem);
 
-  // Unknown future event envelope forwarded verbatim without panicking
   expect(collected.items[3]).toEqual(futureEnvelopeEvent);
-
-  // Unknown scalar delta referencing tracked index 0 had its item_id rewritten
   expect((collected.items[4] as unknown as { item_id: string }).item_id).toBe(addedKnown.item.id);
-
-  // Shell command event without item_id forwarded verbatim
   expect(collected.items[5]).toEqual(shellCommandEvent);
 
-  // Completed response normalized index 0 and kept unknown future item at index 1 intact
   const completed = collected.items[6];
   assert(completed.type === 'response.completed');
   expect(completed.response.output[0].id).toBe(addedKnown.item.id);
@@ -493,7 +670,7 @@ test('compaction item-id-membrane normalizes compaction items without touching r
         'http.headers': required<HttpHeaders>(),
         upstream: required<UpstreamSnapshot>(),
         model: required<UpstreamModel>(),
-        payload: required<CanonicalOpenAIResponsesPayload['input'] extends never ? never : import('@floway-dev/protocols/openai-responses').CanonicalOpenAIResponsesCompactPayload>(),
+        payload: required<CanonicalOpenAIResponsesCompactPayload>(),
       },
     },
     return: {
@@ -675,7 +852,7 @@ test('item-id-membrane normalizes response.failed terminal Err envelopes and gua
       },
     })}\n\n`;
 
-  const entry = asEntry(copilotUpstreamPlugin.pipelines.openaiResponses!);
+  const entry = entryForUpstreamPipeline('openaiResponses', copilotUpstreamPlugin.pipelines.openaiResponses!);
   const testHost = createTestHostScope();
   const call = testHost.host.run(
     entry,

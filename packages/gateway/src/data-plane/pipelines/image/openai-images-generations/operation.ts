@@ -1,25 +1,23 @@
 import { createOpenAIImagesGenerationsEgressPipeline } from './egress.ts';
+import { openaiImagesGenerationsFinalizeOperationStage } from './stages/finalize-operation.ts';
 import {
   gatewayOperationFacts,
-  type GatewayAuth,
   type OpenAIImagesGenerationsOperationEntry,
 } from '../../common/facts.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
-import { createOpenAIImagesFinalizeOperationStage } from '../common/stages/finalize-operation.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { asEntry, required } from '@floway-dev/pipeline';
 import type { OpenAIImagesGenerationsPayload } from '@floway-dev/protocols/openai-images';
 import type { UpstreamKind, UpstreamOutcome, UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createOpenAIImagesGenerationsOperationEntry = (
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
 ): OpenAIImagesGenerationsOperationEntry => asEntry(
-  gatewayOperationFacts<'openaiImagesGenerations'>().compose('openai-images-generations:operation', {
+  gatewayOperationFacts<'openaiImagesGenerations'>().compose('image:openai-images-generations:operation', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       payload: required<OpenAIImagesGenerationsPayload>(),
     },
@@ -28,14 +26,14 @@ export const createOpenAIImagesGenerationsOperationEntry = (
       outcome: required<UpstreamOutcome<'openaiImagesGenerations'>>(),
     },
     stages: [
-      createOpenAIImagesFinalizeOperationStage<'openaiImagesGenerations'>('openai-images-generations:finalize-operation'),
-      createResolveCandidatesStage({
+      openaiImagesGenerationsFinalizeOperationStage,
+      createDiscoverCandidatesStage({
         kind: 'image',
-        name: 'openai-images-generations:resolve-candidates',
+        name: 'discover-candidates:openai-images-generations',
         filter: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
       }),
       createFailoverStage<'openaiImagesGenerations'>({
-        name: 'openai-images-generations:failover',
+        name: 'failover:openai-images-generations',
         onEmptyCandidates: ({ requestedModel, sawModel }) => ({
           source: 'local',
           status: sawModel ? 400 : 404,
@@ -50,7 +48,7 @@ export const createOpenAIImagesGenerationsOperationEntry = (
         }),
       }),
     ],
-    ending: createEnterEgressStage<'openaiImagesGenerations'>('openai-images-generations:enter-egress'),
+    ending: createEnterEgressStage<'openaiImagesGenerations'>('enter-egress:openai-images-generations'),
     targets: {
       egress: createOpenAIImagesGenerationsEgressPipeline(plugins),
     },

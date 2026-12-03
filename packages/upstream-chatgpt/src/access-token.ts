@@ -16,7 +16,7 @@ import {
 } from './state.ts';
 import {
   raceFlightWithSignal,
-  startDetachedRefreshFlight,
+  startOAuthRefreshFlight,
   UpstreamGoneError,
   type DetachOAuthFlight,
   type Fetcher,
@@ -201,7 +201,7 @@ interface ChatGPTInFlightRefresh extends InFlightOAuthRefresh<ChatGPTAccessToken
   readonly accountId: string | null;
 }
 
-// Per-isolate single-flight refresh map keyed ONLY by upstreamId (not by
+// Per-isolate single-flight refresh map keyed only by upstreamId (not by
 // `force`), unifying data-plane cold starts, 401 retries, and control-plane
 // forced refreshes onto one OAuth refresh-token rotation.
 const inFlightRefreshes = new Map<string, ChatGPTInFlightRefresh>();
@@ -214,7 +214,8 @@ const startChatGPTRefreshFlight = (args: {
   readonly failedAccessToken: string | undefined;
   readonly fallbackPlan: ChatGPTPlanObservation | undefined;
   readonly resolveFetcher: () => Promise<Fetcher>;
-}): ChatGPTInFlightRefresh => startDetachedRefreshFlight(
+  readonly detach?: DetachOAuthFlight;
+}): ChatGPTInFlightRefresh => startOAuthRefreshFlight(
   inFlightRefreshes,
   args.upstreamId,
   () => performOAuthRefreshAndPersist(
@@ -227,7 +228,10 @@ const startChatGPTRefreshFlight = (args: {
     args.resolveFetcher,
     true,
   ),
-  base => ({ ...base, accountId: args.accountId }),
+  {
+    ...(args.detach === undefined ? {} : { detach: args.detach }),
+    createFlight: base => ({ ...base, accountId: args.accountId }),
+  },
 );
 
 export const resolveChatGPTAccessToken = async (
@@ -241,7 +245,7 @@ export const resolveChatGPTAccessToken = async (
   const existing = inFlightRefreshes.get(args.upstreamId);
   if (existing !== undefined && existing.accountId === args.accountId) {
     joinedPriorFlight = true;
-    const joined = await raceFlightWithSignal(existing, args.signal, args.detach);
+    const joined = await raceFlightWithSignal(existing, args.signal);
     if (!joined.ok) return joined;
     if (
       (args.failedAccessToken === undefined || joined.value.token !== args.failedAccessToken)
@@ -296,7 +300,7 @@ export const resolveChatGPTAccessToken = async (
 
     const concurrent = inFlightRefreshes.get(args.upstreamId);
     if (concurrent !== undefined && concurrent.accountId === args.accountId) {
-      const joined = await raceFlightWithSignal(concurrent, args.signal, args.detach);
+      const joined = await raceFlightWithSignal(concurrent, args.signal);
       if (!joined.ok) return joined;
       const usable = (args.failedAccessToken === undefined || joined.value.token !== args.failedAccessToken)
         && isChatGPTAccessTokenUsable(joined.value, true);
@@ -314,8 +318,9 @@ export const resolveChatGPTAccessToken = async (
       failedAccessToken: args.failedAccessToken,
       fallbackPlan: args.fallbackPlan ?? chatgptPlanObservation(account.accessToken) ?? undefined,
       resolveFetcher: args.resolveFetcher,
+      ...(args.detach === undefined ? {} : { detach: args.detach }),
     });
-    return await raceFlightWithSignal(flight, args.signal, args.detach);
+    return await raceFlightWithSignal(flight, args.signal);
   }
 
   throw new Error(`ChatGPT access token resolution exhausted retries for upstream ${args.upstreamId}`);

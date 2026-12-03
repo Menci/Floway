@@ -10,10 +10,8 @@ import {
   CHATGPT_USER_AGENT,
 } from '../src/constants.ts';
 import * as modelsModule from '../src/models.ts';
+import { chatgptOpenAIResponsesAuthorizeStage } from '../src/pipelines/chat/openai-responses/pipeline.ts';
 import { parseResponsesStage } from '../src/pipelines/chat/openai-responses/stages/parse-responses.ts';
-import { prepareResponsesStage } from '../src/pipelines/chat/openai-responses/stages/prepare-responses.ts';
-import { chatgptOperationFacts } from '../src/pipelines/common/facts.ts';
-import { createAuthorizeAndRetryStage } from '../src/pipelines/common/stages/authorize-and-retry.ts';
 import { createObserveQuotaStage } from '../src/pipelines/common/stages/observe-quota.ts';
 import * as responsesLite from '../src/responses-lite.ts';
 import type {
@@ -24,7 +22,7 @@ import type {
 } from '../src/state.ts';
 import { chatgptUpstreamPlugin } from '../src/upstream.ts';
 import { getHeader, type HttpHeaders, type HttpResponseFact, type HttpTransportResult } from '@floway-dev/http';
-import { asEntry, required } from '@floway-dev/pipeline';
+import { asEntry, required, type Entry } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesCompactPayload,
   CanonicalOpenAIResponsesInputItem,
@@ -49,12 +47,17 @@ import {
 import {
   directFetcher,
   upstreamEntrySlots,
+  upstreamExitSlots,
+  upstreamOperationFacts,
   type Fetcher,
   type UpstreamFetcherOptions,
   type UpstreamOperation,
   type UpstreamOutcome,
   type UpstreamPayload,
+  type UpstreamPipeline,
   type UpstreamRecord,
+  type UpstreamRequestEntry,
+  type UpstreamResponseExit,
   type UpstreamRuntimeRepo,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -212,6 +215,33 @@ const readStoredAccount = (): ChatGPTAccountCredential =>
 const readQuotaEntry = (): ChatGPTQuotaSnapshotEntryMap | null =>
   readStoredAccount().quotaSnapshot;
 
+const entryForUpstreamPipeline = <Op extends UpstreamOperation>(
+  pipeline: UpstreamPipeline<Op>,
+): Entry<UpstreamRequestEntry<Op>, UpstreamResponseExit<Op>, UpstreamServices> => {
+  const space = upstreamOperationFacts<Op>();
+  const dispatch = space.defineStage({
+    name: `test:enter:${pipeline.name}`,
+    request: { needs: upstreamEntrySlots<Op>() },
+    into: {
+      target: {
+        request: { provides: upstreamEntrySlots<Op>() },
+        response: {
+          needs: upstreamExitSlots<Op>(),
+          provides: upstreamExitSlots<Op>(),
+        },
+      },
+    },
+    execute: async (facts, scope) => await scope.into.target(facts),
+  });
+  return asEntry(space.compose(`test:entry:${pipeline.name}`, {
+    entry: upstreamEntrySlots<Op>(),
+    exit: upstreamExitSlots<Op>(),
+    stages: [],
+    ending: dispatch,
+    targets: { target: pipeline },
+  }));
+};
+
 const runChatGPTPipeline = async <Op extends UpstreamOperation>(
   op: Op,
   options: {
@@ -234,7 +264,7 @@ const runChatGPTPipeline = async <Op extends UpstreamOperation>(
     fetcher: options.fetcher ?? (async () => testFetcher),
   });
   const call = harness.host.run(
-    asEntry(pipeline),
+    entryForUpstreamPipeline(pipeline),
     {
       'http.headers': options.headers ?? [],
       upstream: makeSnapshot(record),
@@ -881,7 +911,7 @@ describe('chatgpt openaiResponses pipeline', () => {
     const harness = createTestHostScope();
     const pipeline = chatgptUpstreamPlugin.pipelines.openaiResponses!;
     const call = harness.host.run(
-      asEntry(pipeline),
+      entryForUpstreamPipeline(pipeline),
       {
         'http.headers': [],
         upstream: makeSnapshot(currentRecord),
@@ -1126,11 +1156,19 @@ describe('chatgpt standard operations', () => {
       commands: { search_query: [{ q: 'Floway' }] },
     });
   });
+
+  test('alphaSearch fails explicitly when payload is missing id instead of fabricating a UUID', async () => {
+    await expect(runChatGPTPipeline('alphaSearch', {
+      payload: { commands: { search_query: [{ q: 'Floway' }] } },
+    })).rejects.toThrow('Normalized ChatGPT alpha search request is missing id');
+  });
 });
 
 describe('chatgpt bespoke stages canary preservation', () => {
-  test('prepareResponses, authorizeAndRetry, observeQuota, and parseResponses preserve unknown response canary facts', async () => {
-    const canarySpace = withCanarySpace(chatgptOperationFacts<'openaiResponses'>());
+  test('authorizeAndRetry, observeQuota, and parseResponses preserve unknown response canary facts and keep credentials out of facts', async () => {
+    const canarySpace = withCanarySpace(upstreamOperationFacts<'openaiResponses'>());
+    let seenFactKeys: string[] = [];
+    let seenAuthEntry: unknown;
     const canaryEnding = canarySpace.defineStage({
       name: 'test:canary-ending',
       request: {
@@ -1147,17 +1185,21 @@ describe('chatgpt bespoke stages canary preservation', () => {
           [PIPELINE_CANARY_KEY]: required<unknown>(),
         },
       },
-      execute: async () => withCanaryResponse({
-        'http.result': {
-          ok: true as const,
-          value: {
-            status: 400,
-            headers: [['content-type', 'application/json']] as HttpHeaders,
-            body: null,
-            startedAt: Date.now(),
+      execute: async facts => {
+        seenFactKeys = Object.keys(facts);
+        seenAuthEntry = facts['http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
+        return withCanaryResponse({
+          'http.result': {
+            ok: true as const,
+            value: {
+              status: 400,
+              headers: [['content-type', 'application/json']] as HttpHeaders,
+              body: null,
+              startedAt: Date.now(),
+            },
           },
-        },
-      }, 'chatgpt-canary-value'),
+        }, 'chatgpt-canary-value');
+      },
     });
 
     const pipeline = canarySpace.compose('test:chatgpt-canary', {
@@ -1167,8 +1209,7 @@ describe('chatgpt bespoke stages canary preservation', () => {
         outcome: required<UpstreamOutcome<'openaiResponses'>>(),
       }),
       stages: [
-        prepareResponsesStage,
-        createAuthorizeAndRetryStage<'openaiResponses'>(),
+        chatgptOpenAIResponsesAuthorizeStage,
         createObserveQuotaStage<'openaiResponses'>({ quotaPolicy: 'always' }),
         parseResponsesStage,
       ],
@@ -1189,6 +1230,11 @@ describe('chatgpt bespoke stages canary preservation', () => {
     const answer = await call;
     expect(answer[PIPELINE_CANARY_KEY]).toBe('chatgpt-canary-value');
     expect(answer.http?.status).toBe(400);
+    expect(seenFactKeys).not.toContain('chatgpt.account');
+    expect(typeof seenAuthEntry).toBe('object');
+    expect(seenAuthEntry).not.toBeNull();
+    expect(String(seenAuthEntry)).toBe('[secret]');
+    expect(typeof (seenAuthEntry as { map?: unknown }).map).toBe('function');
     harness.host.discard(call);
     harness.host.close();
     await harness.settle();
@@ -1217,7 +1263,7 @@ describe('real-seam concurrent control-plane and data-plane OAuth single-flight 
     models: [{ slug: 'gpt-5.4', display_name: 'gpt-5.4', supported_in_api: true, context_window: 200000 }],
   }), { status: 200, headers: { 'content-type': 'application/json' } });
 
-  const responsesEntry = asEntry(chatgptUpstreamPlugin.pipelines.openaiResponses!);
+  const responsesEntry = entryForUpstreamPipeline(chatgptUpstreamPlugin.pipelines.openaiResponses!);
 
   test('shares one /oauth/token flight between data-plane openaiResponses and control-plane getModels when data-plane aborts', async () => {
     currentRecord = makeRecord({ accounts: [{ ...activeAccount, accessToken: null }] });

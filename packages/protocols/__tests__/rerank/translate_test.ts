@@ -7,7 +7,6 @@ import {
   parseRerankResponse,
   parseRerankUsage,
   renderRerankResponse,
-  RerankResponseValidationError,
   serializeRerankRequest,
 } from '../../src/rerank/translate.ts';
 
@@ -196,6 +195,6 @@ describe('decodeRerankResponse', () => {
 
     const invalid = decodeRerankResponse('jina-v1', { object: 'wrong' });
     expect(invalid.ok).toBe(false);
-    if (!invalid.ok) expect(invalid.error).toBeInstanceOf(RerankResponseValidationError);
+    if (!invalid.ok) expect(invalid.error).toBeInstanceOf(Error);
   });
 });

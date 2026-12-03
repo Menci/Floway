@@ -6,9 +6,9 @@ import {
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
 import {
-  createProviderDispatchStage,
+  createDispatchUpstreamStage,
   providerTargetsForOperation,
-} from '../../common/stages/provider-dispatch.ts';
+} from '../../common/stages/dispatch-upstream.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { required, type Pipeline } from '@floway-dev/pipeline';
 import type {
@@ -38,10 +38,10 @@ export type AnthropicMessagesCountTokensEgressPipeline = Pipeline<
   keyof AnthropicMessagesCountTokensEgressExit
 >;
 
-// Intentionally omits `computeUsage`, `recordUsage`, and `measurePerformance`:
-// token counting is neither billed nor recorded as a generation latency sample.
+// Token counting is non-billable and excluded from chat performance metrics, so
+// egress mounts only native request shaping and provider dispatch.
 export const createAnthropicMessagesCountTokensEgressPipeline = (
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
 ): AnthropicMessagesCountTokensEgressPipeline =>
   gatewayOperationFacts<'anthropicMessagesCountTokens'>().compose('chat:anthropic-messages-count-tokens:egress', {
     entry: {
@@ -55,8 +55,8 @@ export const createAnthropicMessagesCountTokensEgressPipeline = (
       selectedCandidate: required<SelectedCandidate>(),
     },
     stages: [shapeAnthropicMessagesCountTokensEgressStage],
-    ending: createProviderDispatchStage<'anthropicMessagesCountTokens'>({
-      name: 'provider-dispatch:anthropic-messages-count-tokens',
+    ending: createDispatchUpstreamStage<'anthropicMessagesCountTokens'>({
+      name: 'dispatch-upstream:anthropic-messages-count-tokens',
     }),
     targets: providerTargetsForOperation(plugins, 'anthropicMessagesCountTokens'),
   });

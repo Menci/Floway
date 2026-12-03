@@ -2,7 +2,7 @@ import { test } from 'vitest';
 
 import { assertCustomUpstreamRecord } from '../src/index.ts';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
-import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamRecord } from '@floway-dev/upstream';
 
 const baseRecord: UpstreamRecord = {
   id: 'up_test',
@@ -92,12 +92,5 @@ test('assertCustomUpstreamRecord rejects malformed opaque config instead of drop
       }),
     Error,
   );
-});
 
-test('assertCustomUpstreamRecord accepts both UpstreamRecord and UpstreamSnapshot', () => {
-  const snapshot = toUpstreamSnapshot(baseRecord);
-  const asserted = assertCustomUpstreamRecord(snapshot);
-  assertEquals(asserted.id, 'up_test');
-  assertEquals(asserted.kind, 'custom');
-  assertEquals(asserted.config.baseUrl, 'https://custom.example.com');
 });

@@ -1,18 +1,26 @@
-import type { ApiKey } from '../../../../repo/types.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import {
-  gatewayOperationFacts,
+  gatewayBaseFacts,
   type ChatTargetApi,
-  type GatewayAuth,
-  type GatewayRequestFacts,
-  type GatewayResponseFacts,
+  type GatewayBaseRequestFacts,
+  type GatewayBaseResponseFacts,
   type SelectedCandidate,
   type UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import type { Deferred, FactSpace, Pipeline } from '@floway-dev/pipeline';
-import type { UpstreamOperation, UpstreamOutcome, UpstreamPayload } from '@floway-dev/upstream';
+import type { UpstreamOutcome, UpstreamPayload } from '@floway-dev/upstream';
+
+export type ChatOperation =
+  | 'openaiChatCompletions'
+  | 'openaiResponses'
+  | 'openaiResponsesCompact'
+  | 'anthropicMessages'
+  | 'anthropicMessagesCountTokens'
+  | 'geminiGenerateContent'
+  | 'geminiGenerateContentCountTokens'
+  | 'openaiCompletions';
 
 export interface OpenAIChatCompletionsDelivery {
   readonly stream: boolean;
@@ -45,55 +53,94 @@ export interface OpenAICompletionsDelivery {
   readonly includeUsageChunk: boolean;
 }
 
-export type OpenAIResponsesStatePolicy = Pick<ApiKey, 'id' | 'openaiResponsesRetentionSeconds'>;
-
-// Connection-local WebSocket session backing for OpenAI Responses turns.
-// Carried solely on the optional `'ws.session'` request fact so WebSocket
-// warmup and stateful persistence inspect request facts without a mutable
-// per-run store shuttle on `GatewayServices`.
-export interface OpenAIResponsesWsSession<Store = unknown> {
-  createStore(apiKey: OpenAIResponsesStatePolicy, requestStartedAt: number, store: boolean | undefined): Store;
-  evictSnapshot(apiKeyId: string, id: string): void;
-  commitInterruptedSnapshot(responseId: string, outputItemIds: readonly string[]): Promise<void>;
-}
-
-export interface ChatExtraRequestFacts {
+export interface ChatBaseExtraRequestFacts {
   readonly 'ws.responseId': string;
-  readonly 'ws.session': OpenAIResponsesWsSession;
   readonly targetApi: ChatTargetApi;
 }
 
-export type ChatRequestFacts<
-  Op extends UpstreamOperation,
-  Delivery = never,
-> = GatewayRequestFacts<Op> & ChatExtraRequestFacts & {
-  readonly delivery: Delivery;
-};
+export type ChatBaseRequestFacts = GatewayBaseRequestFacts & ChatBaseExtraRequestFacts;
+export type ChatBaseResponseFacts = GatewayBaseResponseFacts;
 
-export type ChatResponseFacts<Op extends UpstreamOperation> = GatewayResponseFacts<Op>;
-
-const sharedChatOperationFacts = gatewayOperationFacts<UpstreamOperation>().extend<
-  ChatExtraRequestFacts & { readonly delivery: unknown },
+export const chatBaseFacts: FactSpace<
+  ChatBaseRequestFacts,
+  ChatBaseResponseFacts,
+  GatewayServices
+> = gatewayBaseFacts.extend<
+  ChatBaseExtraRequestFacts,
   object,
   GatewayServices
 >();
 
-export const chatOperationFacts = <
-  Op extends UpstreamOperation,
-  Delivery = never,
->(): FactSpace<
-  ChatRequestFacts<Op, Delivery>,
+export type ChatRequestFacts<Op extends ChatOperation> = ChatBaseRequestFacts & {
+  readonly payload: UpstreamPayload<Op>;
+};
+
+export type ChatDeliveryRequestFacts<Op extends ChatOperation, Delivery> = ChatRequestFacts<Op> & {
+  readonly delivery: Delivery;
+};
+
+export type ChatResponseFacts<Op extends ChatOperation> = ChatBaseResponseFacts & {
+  readonly outcome: UpstreamOutcome<Op>;
+};
+
+const makeChatOpSpace = <Op extends ChatOperation>(): FactSpace<
+  ChatRequestFacts<Op>,
   ChatResponseFacts<Op>,
   GatewayServices
-> => sharedChatOperationFacts as unknown as FactSpace<
-  ChatRequestFacts<Op, Delivery>,
-  ChatResponseFacts<Op>,
-  GatewayServices
->;
+> =>
+  chatBaseFacts.extend<
+    { readonly payload: UpstreamPayload<Op> },
+    { readonly outcome: UpstreamOutcome<Op> }
+  >({
+    handles: {
+      response: {
+        outcome: { stream: true },
+      },
+    },
+  });
+
+export type ChatOperationSpaceMap = {
+  readonly [Op in ChatOperation]: FactSpace<
+    ChatRequestFacts<Op>,
+    ChatResponseFacts<Op>,
+    GatewayServices
+  >;
+};
+
+// Singleton per-operation spaces extending `chatBaseFacts` so `http`, `websocket`,
+// `body`, `egress`, and pairwise `translate` edges share exact lineage across
+// cross-`into` whole-graph reachability checks without any type casts.
+export const chatOperationSpaces: ChatOperationSpaceMap = {
+  openaiChatCompletions: makeChatOpSpace<'openaiChatCompletions'>(),
+  openaiResponses: makeChatOpSpace<'openaiResponses'>(),
+  openaiResponsesCompact: makeChatOpSpace<'openaiResponsesCompact'>(),
+  anthropicMessages: makeChatOpSpace<'anthropicMessages'>(),
+  anthropicMessagesCountTokens: makeChatOpSpace<'anthropicMessagesCountTokens'>(),
+  geminiGenerateContent: makeChatOpSpace<'geminiGenerateContent'>(),
+  geminiGenerateContentCountTokens: makeChatOpSpace<'geminiGenerateContentCountTokens'>(),
+  openaiCompletions: makeChatOpSpace<'openaiCompletions'>(),
+};
+
+export const chatOperationFacts = <Op extends ChatOperation>(
+  op: Op,
+): FactSpace<ChatRequestFacts<Op>, ChatResponseFacts<Op>, GatewayServices> =>
+  chatOperationSpaces[op];
+
+export const chatDeliveryFacts = <Op extends ChatOperation, Delivery>(
+  op: Op,
+): FactSpace<ChatDeliveryRequestFacts<Op, Delivery>, ChatResponseFacts<Op>, GatewayServices> =>
+  chatOperationSpaces[op].extend<{ readonly delivery: Delivery }>();
+
+export const openaiChatCompletionsHttpFacts = chatDeliveryFacts<'openaiChatCompletions', OpenAIChatCompletionsDelivery>('openaiChatCompletions');
+export const openaiResponsesHttpFacts = chatDeliveryFacts<'openaiResponses', OpenAIResponsesHttpDelivery>('openaiResponses');
+export const openaiResponsesWebSocketFacts = chatDeliveryFacts<'openaiResponses', OpenAIResponsesWebSocketDelivery>('openaiResponses');
+export const openaiResponsesCompactHttpFacts = chatDeliveryFacts<'openaiResponsesCompact', OpenAIResponsesCompactDelivery>('openaiResponsesCompact');
+export const anthropicMessagesHttpFacts = chatDeliveryFacts<'anthropicMessages', AnthropicMessagesDelivery>('anthropicMessages');
+export const geminiGenerateContentHttpFacts = chatDeliveryFacts<'geminiGenerateContent', GeminiGenerateContentDelivery>('geminiGenerateContent');
+export const openaiCompletionsHttpFacts = chatDeliveryFacts<'openaiCompletions', OpenAICompletionsDelivery>('openaiCompletions');
 
 export interface ChatBodyEntry<Op extends ChatTargetApi> {
   readonly 'http.headers': HttpHeaders;
-  readonly auth: GatewayAuth;
   readonly requestedModel: string;
   readonly candidate: ModelCandidate;
   readonly payload: UpstreamPayload<Op>;
@@ -126,7 +173,6 @@ export type ChatCountTokensOp = 'anthropicMessagesCountTokens' | 'geminiGenerate
 
 export interface ChatCountTokensBodyEntry<Op extends ChatCountTokensOp> {
   readonly 'http.headers': HttpHeaders;
-  readonly auth: GatewayAuth;
   readonly requestedModel: string;
   readonly candidate: ModelCandidate;
   readonly payload: UpstreamPayload<Op>;

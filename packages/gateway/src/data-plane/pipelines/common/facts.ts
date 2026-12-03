@@ -1,14 +1,11 @@
-import type { UsageEntry } from './lib/usage.ts';
+import type { UsageEntry } from './lib/usage-normalization.ts';
 import type {
-  WebSearchBackend,
-  WebSearchBackendName,
   WebSearchBackendRequest,
   WebSearchBackendResult,
   WebSearchFetchPageRequest,
   WebSearchFetchPageResult,
 } from './lib/web-search-types.ts';
 import type { GatewayServices } from './services.ts';
-import type { ApiKey, User } from '../../../repo/types.ts';
 import type { ModelCandidate } from '../../models/resolution.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import type { Deferred, Entry, FactSpace } from '@floway-dev/pipeline';
@@ -25,7 +22,7 @@ import {
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export type { UsageEntry } from './lib/usage.ts';
+export type { UsageEntry } from './lib/usage-normalization.ts';
 
 export const CHAT_TARGET_APIS = [
   'anthropicMessages',
@@ -36,11 +33,6 @@ export const CHAT_TARGET_APIS = [
 
 export type ChatTargetApi = typeof CHAT_TARGET_APIS[number];
 
-export interface GatewayAuth {
-  readonly apiKey: ApiKey;
-  readonly user: User;
-}
-
 export interface SelectedCandidate {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
@@ -50,7 +42,6 @@ export interface SelectedCandidate {
 
 export interface GatewayBaseExtraRequestFacts {
   readonly 'serve.startedAt': number;
-  readonly auth: GatewayAuth;
   readonly requestedModel: string;
   readonly candidates: readonly ModelCandidate[];
   readonly sawModel: boolean;
@@ -83,32 +74,41 @@ export const gatewayBaseFacts: FactSpace<
   GatewayServices
 >();
 
-const sharedGatewayOperationFacts = gatewayBaseFacts.extend<
-  { readonly payload: UpstreamPayload<UpstreamOperation> },
-  { readonly outcome: UpstreamOutcome<UpstreamOperation> },
-  GatewayServices
->({
-  handles: {
-    response: {
-      outcome: [['stream']],
-    },
-  },
-});
-
 export const gatewayOperationFacts = <Op extends UpstreamOperation>(): FactSpace<
   GatewayRequestFacts<Op>,
   GatewayResponseFacts<Op>,
   GatewayServices
-> => sharedGatewayOperationFacts as unknown as FactSpace<
-  GatewayRequestFacts<Op>,
-  GatewayResponseFacts<Op>,
-  GatewayServices
->;
+> =>
+  gatewayBaseFacts.extend<
+    { readonly payload: UpstreamPayload<Op> },
+    { readonly outcome: UpstreamOutcome<Op> }
+  >({
+    handles: {
+      response: {
+        outcome: { stream: true },
+      },
+    },
+  });
+
+export interface HttpPipelineEntryInput {
+  readonly 'http.url': string;
+  readonly 'http.method': string;
+  readonly 'http.headers': HttpHeaders;
+  readonly 'http.body': Uint8Array | null;
+  readonly 'serve.startedAt': number;
+}
+
+export interface HttpPipelineEntryOutput {
+  readonly http: HttpResponseFact | null;
+  readonly selectedCandidate?: SelectedCandidate;
+  readonly usage?: Deferred<readonly UsageEntry[]>;
+}
+
+export type HttpPipelineEntry = Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
 
 export type OpenAIImagesGenerationsOperationEntry = Entry<
   {
     readonly 'http.headers': HttpHeaders;
-    readonly auth: GatewayAuth;
     readonly requestedModel: string;
     readonly payload: OpenAIImagesGenerationsPayload;
   },
@@ -122,7 +122,6 @@ export type OpenAIImagesGenerationsOperationEntry = Entry<
 export type OpenAIImagesEditsOperationEntry = Entry<
   {
     readonly 'http.headers': HttpHeaders;
-    readonly auth: GatewayAuth;
     readonly requestedModel: string;
     readonly payload: OpenAIImagesEditsPayload;
   },
@@ -136,7 +135,6 @@ export type OpenAIImagesEditsOperationEntry = Entry<
 export type AlphaSearchOperationEntry = Entry<
   {
     readonly 'http.headers': HttpHeaders;
-    readonly auth: GatewayAuth;
     readonly requestedModel: string;
     readonly upstreamId: string;
     readonly payload: JsonObject;
@@ -150,9 +148,6 @@ export type AlphaSearchOperationEntry = Entry<
 
 export type LocalWebSearchQueryEntry = Entry<
   {
-    readonly auth: GatewayAuth;
-    readonly backend: WebSearchBackend;
-    readonly backendName: WebSearchBackendName;
     readonly request: Omit<WebSearchBackendRequest, 'signal'>;
   },
   {
@@ -163,9 +158,6 @@ export type LocalWebSearchQueryEntry = Entry<
 
 export type LocalWebSearchFetchPageEntry = Entry<
   {
-    readonly auth: GatewayAuth;
-    readonly backend: WebSearchBackend;
-    readonly backendName: WebSearchBackendName;
     readonly request: Omit<WebSearchFetchPageRequest, 'signal'>;
   },
   {

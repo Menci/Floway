@@ -1,6 +1,6 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import { gatewayOperationFacts } from '../../../common/facts.ts';
-import type { NormalizeOpenAIUsageOptions } from '../../../common/lib/usage.ts';
+import type { NormalizeOpenAIUsageOptions } from '../../../common/lib/usage-normalization.ts';
 import { required } from '@floway-dev/pipeline';
 import type {
   UpstreamOperation,
@@ -67,19 +67,23 @@ export const createNormalizeOpenAIUsageStage = <Op extends UpstreamOperation>(
     const stream = scope.wrapStream(back.outcome.stream, async function* (inner, producer) {
       const cursor = producer.read(inner);
       const warn = (message: string) => producer.log.warn(message);
-      for await (const item of cursor) {
-        if (!item.ok) {
-          yield item;
-          return;
+      try {
+        for await (const item of cursor) {
+          if (!item.ok) {
+            yield item;
+            return;
+          }
+          const normalized = normalizeStreamItem(item.value, {
+            declaredExclusive,
+            identity,
+            warn,
+          });
+          for (const chunk of normalized) {
+            yield { ok: true, value: chunk };
+          }
         }
-        const normalized = normalizeStreamItem(item.value, {
-          declaredExclusive,
-          identity,
-          warn,
-        });
-        for (const chunk of normalized) {
-          yield { ok: true, value: chunk };
-        }
+      } finally {
+        cursor.discard();
       }
     });
 

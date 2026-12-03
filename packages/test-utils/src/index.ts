@@ -12,7 +12,6 @@ export {
   collectManagedStream,
   createTestHostScope,
   PIPELINE_CANARY_KEY,
-  stripCanary,
   withCanaryExit,
   withCanaryResponse,
   withCanarySpace,

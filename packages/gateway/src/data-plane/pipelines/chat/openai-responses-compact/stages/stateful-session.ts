@@ -1,22 +1,19 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
-import type {
-  GatewayAuth,
-  SelectedCandidate,
-} from '../../../common/facts.ts';
+import type { SelectedCandidate } from '../../../common/facts.ts';
 import { chatOperationFacts } from '../../common/facts.ts';
-import {
-  affinityIdentityForCandidate,
-  selectAffinityCandidates,
-} from '../../common/lib/affinity.ts';
+import { collectOpenAIResponsesEventStream } from '../../common/lib/compact.ts';
 import {
   noViableCandidateFailure,
   openaiResponsesServeFailureError,
 } from '../../common/lib/protocol-errors.ts';
 import {
+  affinityIdentityForCandidate,
+  selectAffinityCandidates,
+} from '../../common/lib/round-trip.ts';
+import {
   analyzeOpenAIResponsesAffinity,
   wrapOpenAIResponsesAffinityEgress,
 } from '../../openai-responses/lib/affinity.ts';
-import { collectOpenAIResponsesEventStream } from '../../openai-responses/lib/compact-shim.ts';
 import { createOpenAIResponsesResponseId } from '../../openai-responses/lib/items.ts';
 import { openaiResponsesTarget } from '../../openai-responses/lib/request-shaping.ts';
 import {
@@ -35,13 +32,12 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
-export const openAIResponsesCompactStatefulSessionStage = chatOperationFacts<'openaiResponsesCompact'>().defineStage({
+export const openAIResponsesCompactStatefulSessionStage = chatOperationFacts('openaiResponsesCompact').defineStage({
   name: 'openai-responses-compact:stateful-session',
   through: {
     request: {
       needs: {
         'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
         requestedModel: required<string>(),
         payload: required<CanonicalOpenAIResponsesCompactPayload>(),
         candidates: required<readonly ModelCandidate[]>(),
@@ -74,7 +70,7 @@ export const openAIResponsesCompactStatefulSessionStage = chatOperationFacts<'op
     const { 'serve.startedAt': startedAt, ...forward } = facts;
     const store = createOpenAIResponsesHttpStore(
       scope.services.gatewayRepo,
-      facts.auth.apiKey,
+      scope.services.auth.apiKey,
       startedAt,
       facts.payload.store ?? undefined,
     );

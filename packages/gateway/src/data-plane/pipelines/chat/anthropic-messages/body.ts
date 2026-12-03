@@ -6,7 +6,6 @@ import { createAnthropicMessagesWebSearchShimStage } from './stages/web-search-s
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   GatewaySubRequestEntries,
   SelectedCandidate,
   UsageEntry,
@@ -35,14 +34,13 @@ import type {
 } from '@floway-dev/upstream';
 
 export interface CreateAnthropicMessagesBodyPipelineOptions {
-  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
+  readonly plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
   readonly targets: Pick<ChatBodyTargets, 'openaiResponses' | 'openaiChatCompletions' | 'geminiGenerateContent'>;
   readonly subRequests: Pick<GatewaySubRequestEntries, 'localWebSearchQuery'>;
 }
 
 const translateEntrySlots = () => ({
   'http.headers': required<HttpHeaders>(),
-  auth: required<GatewayAuth>(),
   requestedModel: required<string>(),
   candidate: required<ModelCandidate>(),
   payload: required<AnthropicMessagesRequestPayload>(),
@@ -58,9 +56,10 @@ const translateExitSlots = () => ({
 export const createAnthropicMessagesBodyPipeline = (
   options: CreateAnthropicMessagesBodyPipelineOptions,
 ): ChatBodyPipeline<'anthropicMessages'> => {
+  const space = chatOperationFacts('anthropicMessages');
   const egress = createAnthropicMessagesEgressPipeline(options.plugins);
 
-  const viaOpenAIResponses = chatOperationFacts<'anthropicMessages'>().compose(
+  const viaOpenAIResponses = space.compose(
     'anthropic-messages:translate:openai-responses',
     {
       entry: translateEntrySlots(),
@@ -81,7 +80,7 @@ export const createAnthropicMessagesBodyPipeline = (
     },
   );
 
-  const viaOpenAIChatCompletions = chatOperationFacts<'anthropicMessages'>().compose(
+  const viaOpenAIChatCompletions = space.compose(
     'anthropic-messages:translate:openai-chat-completions',
     {
       entry: translateEntrySlots(),
@@ -101,7 +100,7 @@ export const createAnthropicMessagesBodyPipeline = (
     },
   );
 
-  const viaGeminiGenerateContent = chatOperationFacts<'anthropicMessages'>().compose(
+  const viaGeminiGenerateContent = space.compose(
     'anthropic-messages:translate:gemini-generate-content',
     {
       entry: translateEntrySlots(),
@@ -127,10 +126,9 @@ export const createAnthropicMessagesBodyPipeline = (
     },
   );
 
-  return chatOperationFacts<'anthropicMessages'>().compose('chat:anthropic-messages:body', {
+  return space.compose('chat:anthropic-messages:body', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<AnthropicMessagesRequestPayload>(),

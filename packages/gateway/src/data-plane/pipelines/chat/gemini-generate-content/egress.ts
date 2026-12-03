@@ -1,26 +1,29 @@
-import { isGeminiGenerateContentOutputEvent } from './lib/usage.ts';
-import { computeGeminiGenerateContentUsageStage } from './stages/compute-usage.ts';
+import {
+  billableUsageFromGeminiEventSafe,
+  isGeminiGenerateContentOutputEvent,
+} from './lib/usage.ts';
 import { shapeGeminiGenerateContentStage } from './stages/shape.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import {
   gatewayOperationFacts,
-  type GatewayAuth,
   type UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
+import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
 import {
-  createProviderDispatchStage,
+  createDispatchUpstreamStage,
   providerTargetsForOperation,
-} from '../../common/stages/provider-dispatch.ts';
+} from '../../common/stages/dispatch-upstream.ts';
+import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
 import { recordUsageStage } from '../../common/stages/record-usage.ts';
 import { createGeminiGenerateContentCompletenessValidator } from '../common/lib/stream-completeness.ts';
 import { createStreamCompletenessStage } from '../common/stages/stream-completeness.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
 import {
-  isGeminiGenerateContentErrorEvent,
+  createGeminiGenerateContentCandidateCompletion,
   isGeminiGenerateContentPromptBlockReason,
+  type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type {
   UpstreamKind,
@@ -31,7 +34,6 @@ import type {
 
 export interface GeminiGenerateContentEgressEntry {
   readonly 'http.headers': HttpHeaders;
-  readonly auth: GatewayAuth;
   readonly candidate: ModelCandidate;
   readonly payload: UpstreamPayload<'geminiGenerateContent'>;
 }
@@ -50,13 +52,27 @@ export type GeminiGenerateContentEgressPipeline = Pipeline<
   keyof GeminiGenerateContentEgressExit
 >;
 
+// Gemini wire errors travel as terminal `Err` items from `decodeGeminiGenerateContentStream`.
+// `promptFeedback.blockReason` terminates the stream monotonically, while candidate
+// completion tracks every observed candidate index across chunks so multi-candidate
+// streams are not marked complete before all observed candidates finish.
+const isGeminiPromptBlockedEvent = (event: GeminiGenerateContentStreamEvent): boolean =>
+  'promptFeedback' in event && isGeminiGenerateContentPromptBlockReason(event.promptFeedback?.blockReason);
+
+const createGeminiTerminalCompleteObserver = (): ((event: GeminiGenerateContentStreamEvent) => boolean) => {
+  const completion = createGeminiGenerateContentCandidateCompletion();
+  return event => {
+    completion.observe(event);
+    return completion.isComplete();
+  };
+};
+
 export const createGeminiGenerateContentEgressPipeline = (
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
 ): GeminiGenerateContentEgressPipeline =>
   gatewayOperationFacts<'geminiGenerateContent'>().compose('chat:gemini-generate-content:egress', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<'geminiGenerateContent'>>(),
     },
@@ -70,20 +86,24 @@ export const createGeminiGenerateContentEgressPipeline = (
       createMeasurePerformanceStage<'geminiGenerateContent'>({
         operation: 'chat',
         isFirstOutputToken: isGeminiGenerateContentOutputEvent,
-        isTerminalComplete: event =>
-          !isGeminiGenerateContentErrorEvent(event)
-          && 'promptFeedback' in event
-          && isGeminiGenerateContentPromptBlockReason(event.promptFeedback?.blockReason),
+        isTerminalComplete: isGeminiPromptBlockedEvent,
+        createTerminalCompleteObserver: createGeminiTerminalCompleteObserver,
       }),
-      computeGeminiGenerateContentUsageStage,
+      createComputeUsageStage<'geminiGenerateContent'>({
+        name: 'compute-usage:gemini-generate-content',
+        createStreamReader: context => event => {
+          const billableUsage = billableUsageFromGeminiEventSafe(event, context.warn);
+          return billableUsage === null ? null : { billableUsage };
+        },
+      }),
       createStreamCompletenessStage<'geminiGenerateContent'>({
         name: 'stream-completeness:gemini-generate-content',
         createValidator: () => createGeminiGenerateContentCompletenessValidator(),
       }),
       shapeGeminiGenerateContentStage,
     ],
-    ending: createProviderDispatchStage<'geminiGenerateContent'>({
-      name: 'provider-dispatch:gemini-generate-content',
+    ending: createDispatchUpstreamStage<'geminiGenerateContent'>({
+      name: 'dispatch-upstream:gemini-generate-content',
     }),
     targets: providerTargetsForOperation(plugins, 'geminiGenerateContent'),
   });

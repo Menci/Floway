@@ -1,6 +1,7 @@
 export type Facts = Readonly<Record<string, unknown>>;
 
-export type Result<T, E> = { readonly ok: true; readonly value: T }
+export type Result<T, E> =
+  | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: E };
 
 declare const managedStream: unique symbol;

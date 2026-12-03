@@ -11,7 +11,10 @@ import { finiteJsonNumberValue, type JsonNumber } from '@floway-dev/protocols/co
 export const reasoningEffortForBudget = (budget: JsonNumber): string => {
   const numericBudget = finiteJsonNumberValue(budget);
   if (numericBudget === undefined) {
-    return typeof budget === 'number' && budget <= 0 ? 'none' : 'high';
+    const isNegative = typeof budget === 'number'
+      ? budget <= 0
+      : budget.rawJSON.trimStart().startsWith('-');
+    return isNegative ? 'none' : 'high';
   }
   if (numericBudget <= 0) return 'none';
   if (numericBudget <= 2048) return 'low';

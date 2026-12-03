@@ -3,9 +3,9 @@ import type { ModelCandidate } from '../../../models/resolution.ts';
 import { gatewayOperationFacts } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
 import {
-  createProviderDispatchStage,
+  createDispatchUpstreamStage,
   providerTargetsForOperation,
-} from '../../common/stages/provider-dispatch.ts';
+} from '../../common/stages/dispatch-upstream.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { required, type Pipeline } from '@floway-dev/pipeline';
 import type {
@@ -37,7 +37,7 @@ export type GeminiGenerateContentCountTokensEgressPipeline = Pipeline<
 // Token counting is non-billable and excluded from chat performance metrics, so
 // egress mounts only native request shaping and provider dispatch.
 export const createGeminiGenerateContentCountTokensEgressPipeline = (
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
 ): GeminiGenerateContentCountTokensEgressPipeline =>
   gatewayOperationFacts<'geminiGenerateContentCountTokens'>().compose(
     'chat:gemini-generate-content-count-tokens:egress',
@@ -52,8 +52,8 @@ export const createGeminiGenerateContentCountTokensEgressPipeline = (
         outcome: required<UpstreamOutcome<'geminiGenerateContentCountTokens'>>(),
       },
       stages: [shapeGeminiGenerateContentCountTokensStage],
-      ending: createProviderDispatchStage<'geminiGenerateContentCountTokens'>({
-        name: 'provider-dispatch:gemini-generate-content-count-tokens',
+      ending: createDispatchUpstreamStage<'geminiGenerateContentCountTokens'>({
+        name: 'dispatch-upstream:gemini-generate-content-count-tokens',
       }),
       targets: providerTargetsForOperation(plugins, 'geminiGenerateContentCountTokens'),
     },

@@ -1,19 +1,19 @@
 import { isAnthropicMessagesFirstOutputToken } from './lib/first-output-token.ts';
-import { computeAnthropicMessagesUsageStage } from './stages/compute-usage.ts';
+import { createAnthropicMessagesBillableUsageReader } from './lib/usage.ts';
 import { shapeAnthropicMessagesEgressRequestStage } from './stages/shape-egress-request.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import {
   gatewayOperationFacts,
-  type GatewayAuth,
   type SelectedCandidate,
   type UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
-import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
+import { createComputeUsageStage } from '../../common/stages/compute-usage.ts';
 import {
-  createProviderDispatchStage,
+  createDispatchUpstreamStage,
   providerTargetsForOperation,
-} from '../../common/stages/provider-dispatch.ts';
+} from '../../common/stages/dispatch-upstream.ts';
+import { createMeasurePerformanceStage } from '../../common/stages/measure-performance.ts';
 import { recordUsageStage } from '../../common/stages/record-usage.ts';
 import { createAnthropicMessagesCompletenessValidator } from '../common/lib/stream-completeness.ts';
 import { createStreamCompletenessStage } from '../common/stages/stream-completeness.ts';
@@ -28,7 +28,6 @@ import type {
 
 export interface AnthropicMessagesEgressEntry {
   readonly 'http.headers': HttpHeaders;
-  readonly auth: GatewayAuth;
   readonly candidate: ModelCandidate;
   readonly payload: AnthropicMessagesRequestPayload;
 }
@@ -49,12 +48,11 @@ export type AnthropicMessagesEgressPipeline = Pipeline<
 >;
 
 export const createAnthropicMessagesEgressPipeline = (
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
+  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
 ): AnthropicMessagesEgressPipeline =>
   gatewayOperationFacts<'anthropicMessages'>().compose('chat:anthropic-messages:egress', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       candidate: required<ModelCandidate>(),
       payload: required<AnthropicMessagesRequestPayload>(),
     },
@@ -73,14 +71,23 @@ export const createAnthropicMessagesEgressPipeline = (
         isFirstOutputToken: isAnthropicMessagesFirstOutputToken,
         isTerminalComplete: event => event.type === 'message_stop',
       }),
-      computeAnthropicMessagesUsageStage,
+      createComputeUsageStage<'anthropicMessages'>({
+        name: 'compute-usage:anthropic-messages',
+        createStreamReader: context => {
+          const readUsage = createAnthropicMessagesBillableUsageReader(context.warn);
+          return event => {
+            const billableUsage = readUsage(event);
+            return billableUsage === null ? null : { billableUsage };
+          };
+        },
+      }),
       createStreamCompletenessStage<'anthropicMessages'>({
         name: 'stream-completeness:anthropic-messages',
         createValidator: () => createAnthropicMessagesCompletenessValidator(),
       }),
     ],
-    ending: createProviderDispatchStage<'anthropicMessages'>({
-      name: 'provider-dispatch:anthropic-messages',
+    ending: createDispatchUpstreamStage<'anthropicMessages'>({
+      name: 'dispatch-upstream:anthropic-messages',
     }),
     targets: providerTargetsForOperation(plugins, 'anthropicMessages'),
   });

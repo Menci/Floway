@@ -9,8 +9,7 @@ import {
 } from '../src/access-token.ts';
 import { ChatGPTOAuthRequestError, ChatGPTOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ChatGPTUpstreamState } from '../src/state.ts';
-import type { WorkerScope } from '@floway-dev/pipeline';
-import { directFetcher, type Fetcher, type UpstreamRecord, type UpstreamServices } from '@floway-dev/upstream';
+import { directFetcher, type Fetcher, type UpstreamRecord } from '@floway-dev/upstream';
 
 const accountId = 'acc_1';
 const upstreamId = 'up_a';
@@ -198,7 +197,7 @@ describe('ensureChatGPTAccessToken', () => {
     await expect(nullAccountEnsure).resolves.toMatchObject({ token: 'at_null_acc' });
   });
 
-  test('coalesces concurrent forced, 401-retry, and cold requests onto one single-flight rotation', async () => {
+  test('coalesces concurrent forced, 401-retry, and cold requests onto one single-flight rotation and detaches only on initiator', async () => {
     current = makeRecord({
       accounts: [{
         ...baseAccount,
@@ -218,15 +217,46 @@ describe('ensureChatGPTAccessToken', () => {
       return await oauthPending;
     });
 
-    const forcedCall = ensureChatGPTAccessToken({ upstreamId, accountId, repo, fetcher, force: true });
+    const initiatorDetached: Promise<unknown>[] = [];
+    const initiatorDetach = vi.fn((worker: () => Promise<unknown>) => {
+      initiatorDetached.push(Promise.resolve().then(worker));
+    });
+    const waiterDetach = vi.fn((_worker: () => Promise<unknown>) => {});
+
+    const forcedCall = ensureChatGPTAccessToken({
+      upstreamId,
+      accountId,
+      repo,
+      fetcher,
+      force: true,
+      detach: initiatorDetach,
+    });
     await started;
-    const retry401Call = ensureChatGPTAccessToken({ upstreamId, accountId, repo, fetcher, failedAccessToken: 'at_stale' });
-    const another401Call = ensureChatGPTAccessToken({ upstreamId, accountId, repo, fetcher, failedAccessToken: 'at_stale' });
+    const retry401Call = ensureChatGPTAccessToken({
+      upstreamId,
+      accountId,
+      repo,
+      fetcher,
+      failedAccessToken: 'at_stale',
+      detach: waiterDetach,
+    });
+    const another401Call = ensureChatGPTAccessToken({
+      upstreamId,
+      accountId,
+      repo,
+      fetcher,
+      failedAccessToken: 'at_stale',
+      detach: waiterDetach,
+    });
     const controlPlaneCall = ensureChatGPTAccessToken({ upstreamId, accountId, repo, fetcher });
 
     finishOAuth(oauthOkResponse({ access_token: 'at_single', refresh_token: 'rt_v2' }));
     const results = await Promise.all([forcedCall, retry401Call, another401Call, controlPlaneCall]);
+    await Promise.all(initiatorDetached);
+
     expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(initiatorDetach).toHaveBeenCalledTimes(1);
+    expect(waiterDetach).not.toHaveBeenCalled();
     for (const entry of results) {
       expect(entry.token).toBe('at_single');
     }
@@ -268,8 +298,8 @@ describe('ensureChatGPTAccessToken', () => {
     });
 
     const detachedPromises: Promise<unknown>[] = [];
-    const detach = (worker: (scope: WorkerScope<UpstreamServices>) => Promise<unknown>) => {
-      detachedPromises.push(Promise.resolve().then(() => worker({} as WorkerScope<UpstreamServices>)));
+    const detach = (worker: () => Promise<unknown>) => {
+      detachedPromises.push(Promise.resolve().then(worker));
     };
 
     const controller = new AbortController();
@@ -311,8 +341,8 @@ describe('ensureChatGPTAccessToken', () => {
     });
 
     const detachedPromises: Promise<unknown>[] = [];
-    const detach = (worker: (scope: WorkerScope<UpstreamServices>) => Promise<unknown>) => {
-      detachedPromises.push(Promise.resolve().then(() => worker({} as WorkerScope<UpstreamServices>)));
+    const detach = (worker: () => Promise<unknown>) => {
+      detachedPromises.push(Promise.resolve().then(worker));
     };
 
     const controller = new AbortController();
@@ -452,7 +482,6 @@ describe('ensureChatGPTAccessToken', () => {
   });
 
   test('failedAccessToken + invalid_grant race recovery re-refreshes with sibling rotated RT when sibling accessToken equals failedAccessToken, and reuses sibling token when distinct', async () => {
-    // Subcase 1: sibling rotated rt_v1 -> rt_v2, but its persisted accessToken is still the rejected failedAccessToken.
     const rejectedEntry: ChatGPTAccessTokenEntry = {
       token: 'at_rejected',
       expiresAt: farFutureMs,
@@ -488,7 +517,6 @@ describe('ensureChatGPTAccessToken', () => {
     expect(storedState().accounts[0].refresh_token).toBe('rt_v3');
     expect(storedState().accounts[0].state).toBe('active');
 
-    // Subcase 2: sibling rotated rt_v3 -> rt_v4 AND stored a fresh distinct accessToken -> reuse directly without extra refresh.
     const siblingFresh: ChatGPTAccessTokenEntry = {
       token: 'at_sibling_fresh',
       expiresAt: farFutureMs,

@@ -16,7 +16,7 @@ import type {
   UpstreamOutcome,
 } from '@floway-dev/upstream';
 
-export const prepareAnthropicMessagesCountTokensBodyStage = chatOperationFacts<'anthropicMessagesCountTokens'>().defineStage({
+export const prepareAnthropicMessagesCountTokensBodyStage = chatOperationFacts('anthropicMessagesCountTokens').defineStage({
   name: 'anthropic-messages-count-tokens:prepare-body',
   through: {
     request: {

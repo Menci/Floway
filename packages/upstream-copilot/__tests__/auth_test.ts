@@ -12,7 +12,7 @@ import {
 import type { CopilotUpstreamState } from '../src/state.ts';
 import { copilotUpstreamPlugin } from '../src/upstream.ts';
 import { getHeader } from '@floway-dev/http';
-import { asEntry } from '@floway-dev/pipeline';
+import { asEntry, type Entry } from '@floway-dev/pipeline';
 import {
   assertEquals,
   createTestHostScope,
@@ -21,7 +21,45 @@ import {
   stubUpstreamRuntimeRepo,
   stubUpstreamSnapshot,
 } from '@floway-dev/test-utils';
-import type { Fetcher, UpstreamFetcherOptions, UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import {
+  upstreamEntrySlots,
+  upstreamExitSlots,
+  upstreamOperationFacts,
+  type Fetcher,
+  type UpstreamFetcherOptions,
+  type UpstreamOperation,
+  type UpstreamPipeline,
+  type UpstreamRecord,
+  type UpstreamRequestEntry,
+  type UpstreamResponseExit,
+  type UpstreamRuntimeRepo,
+  type UpstreamServices,
+} from '@floway-dev/upstream';
+
+const entryForUpstreamPipeline = <Op extends UpstreamOperation>(
+  op: Op,
+  pipeline: UpstreamPipeline<Op>,
+): Entry<UpstreamRequestEntry<Op>, UpstreamResponseExit<Op>, UpstreamServices> => {
+  const space = upstreamOperationFacts<Op>();
+  const dispatch = space.defineStage({
+    name: `test:dispatch:${op}`,
+    request: { needs: upstreamEntrySlots<Op>() },
+    into: {
+      target: {
+        request: {},
+        response: { needs: upstreamExitSlots<Op>() },
+      },
+    },
+    execute: async (facts, scope) => await scope.into.target(facts),
+  });
+  return asEntry(space.compose(`test:entry:${op}`, {
+    entry: upstreamEntrySlots<Op>(),
+    exit: upstreamExitSlots<Op>(),
+    stages: [],
+    ending: dispatch,
+    targets: { target: pipeline },
+  }));
+};
 
 const UPSTREAM_ID = 'up_copilot_test';
 const TOKEN_BASE_URL = 'https://api.individual.githubcopilot.com';
@@ -322,7 +360,7 @@ test('data-plane token exchange requests purpose auxiliary fetcher and keeps Aut
   const fetcherPurposes: Array<UpstreamFetcherOptions['purpose']> = [];
   let wireAuthHeader: string | null = null;
 
-  const entry = asEntry(copilotUpstreamPlugin.pipelines.openaiEmbeddings!);
+  const entry = entryForUpstreamPipeline('openaiEmbeddings', copilotUpstreamPlugin.pipelines.openaiEmbeddings!);
   const testHost = createTestHostScope();
   const call = testHost.host.run(
     entry,

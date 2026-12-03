@@ -5,9 +5,7 @@ import {
   CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH,
 } from '../constants.ts';
 import { uuidV7 } from '../ids.ts';
-import type { ChatGPTAccountCredential } from '../state.ts';
 import { chatgptOpenAIResponsesPipeline } from './chat/openai-responses/pipeline.ts';
-import { chatgptOperationFacts } from './common/facts.ts';
 import {
   buildChatGPTCodexHeaders,
   buildChatGPTImageHeaders,
@@ -18,12 +16,11 @@ import {
   prepareChatGPTResponsesWireRequest,
   stringField,
 } from './common/lib/responses-request.ts';
-import { createAuthorizeAndRetryStage } from './common/stages/authorize-and-retry.ts';
-import { createObserveQuotaStage } from './common/stages/observe-quota.ts';
 import {
-  createPrepareRequestStage,
+  createAuthorizeAndRetryStage,
   type PreparedChatGPTHttpRequest,
-} from './common/stages/prepare-request.ts';
+} from './common/stages/authorize-and-retry.ts';
+import { createObserveQuotaStage } from './common/stages/observe-quota.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
 import { required } from '@floway-dev/pipeline';
 import {
@@ -34,6 +31,7 @@ import {
   httpTerminal,
   serializeOpenAIImagesEditsJsonPayload,
   upstreamEntrySlots,
+  upstreamOperationFacts,
   type UpstreamOperation,
   type UpstreamOutcome,
   type UpstreamPipeline,
@@ -48,9 +46,9 @@ const composeStandardChatGPTPipeline = <Op extends UpstreamOperation>(options: {
   readonly requireImagePlan?: boolean;
   readonly prepare: (
     facts: UpstreamRequestEntry<Op>,
-    account: ChatGPTAccountCredential,
+    openaiDeviceId: string,
   ) => PreparedChatGPTHttpRequest;
-}): UpstreamPipeline<Op> => chatgptOperationFacts<Op>().compose(options.name, {
+}): UpstreamPipeline<Op> => upstreamOperationFacts<Op>().compose(options.name, {
   entry: upstreamEntrySlots<Op>(),
   exit: {
     http: required<HttpResponseFact | null>(),
@@ -58,12 +56,9 @@ const composeStandardChatGPTPipeline = <Op extends UpstreamOperation>(options: {
   },
   stages: [
     createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, `${options.name}:header-filter`),
-    createPrepareRequestStage<Op>({
-      name: `${options.name}:prepare`,
-      prepare: options.prepare,
-    }),
     createAuthorizeAndRetryStage<Op>({
       name: `${options.name}:authorize-and-retry`,
+      prepare: options.prepare,
       ...(options.requireImagePlan === undefined ? {} : { requireImagePlan: options.requireImagePlan }),
     }),
     createObserveQuotaStage<Op>({
@@ -81,12 +76,12 @@ const chatgptOpenAIResponsesCompactPipeline = composeStandardChatGPTPipeline({
   name: 'chatgpt:openai-responses-compact',
   op: 'openaiResponsesCompact',
   quotaPolicy: 'always',
-  prepare: (facts, account) => prepareChatGPTResponsesWireRequest({
+  prepare: (facts, openaiDeviceId) => prepareChatGPTResponsesWireRequest({
     action: 'compact',
     headers: facts['http.headers'],
     payload: facts.payload,
     model: facts.model,
-    openaiDeviceId: account.openaiDeviceId,
+    openaiDeviceId,
   }),
 });
 
@@ -126,10 +121,11 @@ const chatgptAlphaSearchPipeline = composeStandardChatGPTPipeline({
   name: 'chatgpt:alpha-search',
   op: 'alphaSearch',
   quotaPolicy: 'always',
-  prepare: (facts, account) => {
-    const requestId = stringField(facts.payload, 'id') ?? uuidV7();
+  prepare: (facts, openaiDeviceId) => {
+    const requestId = stringField(facts.payload, 'id');
+    if (requestId === null) throw new Error('Normalized ChatGPT alpha search request is missing id');
     const identity = {
-      installationId: account.openaiDeviceId,
+      installationId: openaiDeviceId,
       sessionId: requestId,
       threadId: requestId,
       clientRequestId: requestId,
@@ -146,7 +142,7 @@ const chatgptAlphaSearchPipeline = composeStandardChatGPTPipeline({
         turnMetadataJson,
         responsesLite: false,
       }),
-      body: encodeJsonBody({ ...facts.payload, id: requestId, model: facts.model.id }),
+      body: encodeJsonBody({ ...facts.payload, model: facts.model.id }),
     };
   },
 });

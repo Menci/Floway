@@ -1,37 +1,34 @@
 import { createOpenAIEmbeddingsEgressPipeline } from './egress.ts';
 import { openaiEmbeddingsEncodeStage } from './stages/encode.ts';
 import { openaiEmbeddingsParseStage } from './stages/parse.ts';
-import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../../http/serve-pipeline-http.ts';
 import {
   gatewayOperationFacts,
-  type GatewayAuth,
+  type HttpPipelineEntryInput,
+  type HttpPipelineEntryOutput,
   type SelectedCandidate,
   type UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createEnterEgressStage } from '../../common/stages/enter-egress.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { optional, required, type ComposedPipeline, type Deferred } from '@floway-dev/pipeline';
 import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 
 export const createOpenAIEmbeddingsHttpPipeline = (
-  plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>,
-): Pipeline<
+  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
+): ComposedPipeline<
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-  GatewayServices,
-  keyof HttpPipelineEntryInput,
-  keyof HttpPipelineEntryOutput
-> => gatewayOperationFacts<'openaiEmbeddings'>().compose('openai-embeddings:http', {
+  GatewayServices
+> => gatewayOperationFacts<'openaiEmbeddings'>().compose('embedding:openai-embeddings:http', {
   entry: {
     'http.url': required<string>(),
     'http.method': required<string>(),
     'http.headers': required<HttpHeaders>(),
     'http.body': required<Uint8Array | null>(),
     'serve.startedAt': required<number>(),
-    auth: required<GatewayAuth>(),
   },
   exit: {
     http: required<HttpResponseFact | null>(),
@@ -41,13 +38,13 @@ export const createOpenAIEmbeddingsHttpPipeline = (
   stages: [
     openaiEmbeddingsParseStage,
     openaiEmbeddingsEncodeStage,
-    createResolveCandidatesStage({
+    createDiscoverCandidatesStage({
       kind: 'embedding',
-      name: 'openai-embeddings:resolve-candidates',
+      name: 'discover-candidates:openai-embeddings',
       filter: candidate => candidate.model.endpoints.openaiEmbeddings !== undefined,
     }),
     createFailoverStage<'openaiEmbeddings'>({
-      name: 'openai-embeddings:failover',
+      name: 'failover:openai-embeddings',
       onEmptyCandidates: ({ requestedModel, sawModel }) => ({
         source: 'local',
         status: sawModel ? 400 : 404,
@@ -62,7 +59,7 @@ export const createOpenAIEmbeddingsHttpPipeline = (
       }),
     }),
   ],
-  ending: createEnterEgressStage<'openaiEmbeddings'>('openai-embeddings:enter-egress'),
+  ending: createEnterEgressStage<'openaiEmbeddings'>('enter-egress:openai-embeddings'),
   targets: {
     egress: createOpenAIEmbeddingsEgressPipeline(plugins),
   },

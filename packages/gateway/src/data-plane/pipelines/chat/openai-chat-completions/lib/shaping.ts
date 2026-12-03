@@ -1,7 +1,9 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
-import { applyOpenAIChatCompletionsRoleCompatibility } from '../../common/lib/role-compatibility.ts';
+import {
+  applyAliasRulesToOpenAIChatCompletions,
+  applyOpenAIChatCompletionsRoleCompatibility,
+} from '../../common/lib/shaping.ts';
 import { chatTargetPicker } from '../../common/lib/target-picker.ts';
-import type { AliasRules } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsAssistantDeltaEx,
   OpenAIChatCompletionsAssistantMessageEx,
@@ -18,22 +20,6 @@ export const openaiChatCompletionsTargetPicker = chatTargetPicker([
   'openaiResponses',
   'geminiGenerateContent',
 ]);
-
-export const applyOpenAIChatCompletionsAliasRules = (
-  payload: OpenAIChatCompletionsPayloadEx,
-  rules: AliasRules,
-): OpenAIChatCompletionsPayloadEx => {
-  const effort = rules.reasoning?.effort;
-  if (effort === undefined && rules.verbosity === undefined && rules.serviceTier === undefined) {
-    return payload;
-  }
-  return {
-    ...payload,
-    ...(effort !== undefined ? { reasoning_effort: effort } : {}),
-    ...(rules.verbosity !== undefined ? { verbosity: rules.verbosity } : {}),
-    ...(rules.serviceTier !== undefined ? { service_tier: rules.serviceTier } : {}),
-  };
-};
 
 // OpenAI Chat Completions streaming emits the final usage chunk only when
 // `stream_options.include_usage` is enabled. Force it on upstream so usage
@@ -266,7 +252,7 @@ export const shapeOpenAIChatCompletionsRequest = (
   const flags = candidate.model.enabledFlags;
   let next: OpenAIChatCompletionsPayloadEx = { ...payload, model: candidate.model.id };
   if (candidate.rules !== undefined) {
-    next = applyOpenAIChatCompletionsAliasRules(next, candidate.rules);
+    next = applyAliasRulesToOpenAIChatCompletions(next, candidate.rules);
   }
   next = includeUsageStreamOptions(next);
   next = disableReasoningOnForcedToolChoice(next, flags);

@@ -33,10 +33,6 @@ export const upstreamRequiresNetworkForModels = (record: Pick<UpstreamRecord, 'k
   return true;
 };
 
-const noNetworkFetcher: Fetcher = async url => {
-  throw new Error(`Unexpected network request during local model projection: ${url}`);
-};
-
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error);
 const credentialHeaders = ['authorization', 'x-api-key', 'api-key'] as const;
 const credentialQueryWords = new Set(['key', 'token', 'secret', 'password', 'credential', 'auth', 'sig', 'signature']);
@@ -154,19 +150,18 @@ const tagModelEntries = (
   }));
 };
 
+const noNetworkFetcher: Fetcher = async () => {
+  throw new Error('Network fetch is disabled for local model projection');
+};
+
 const discoverModels = async (
   plugin: UpstreamPlugin,
   record: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[],
   fetcher: Fetcher,
-  runtimeRepo: UpstreamRuntimeRepo,
-): Promise<UpstreamModel[]> => await withRedactedCredentialEcho(fetcher, async trackedFetcher => [
-  ...await plugin.getModels(record, {
-    fetcher: trackedFetcher,
-    repo: runtimeRepo,
-    manualModels,
-  }),
-]);
+  repo: UpstreamRuntimeRepo,
+): Promise<UpstreamModel[]> => await withRedactedCredentialEcho(fetcher, async trackedFetcher =>
+  [...await plugin.getModels(record, { fetcher: trackedFetcher, repo, manualModels })]);
 
 const runSavedRefresh = async (input: {
   readonly upstreamId: string;

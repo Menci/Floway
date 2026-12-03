@@ -103,12 +103,11 @@ export const shapeAnthropicMessagesStage = copilotOperationFacts<'anthropicMessa
       ),
     );
 
-    // Derive x-initiator first, then apply compact overrides so compact and
-    // auto-continue prompts reliably keep `x-initiator: agent` without being
-    // overwritten. Claude agent headers run after compact so Claude Code SDK
-    // compact calls keep `x-initiator: agent` while adopting `messages-proxy`.
-    let headers = setHeader(facts['http.headers'], 'x-initiator', deriveAnthropicInitiator(body.messages));
-    headers = applyCompactHeaders(headers, compactClass);
+    // Apply compact/auto-continue headers first, then Claude agent overrides
+    // for SDK traffic, then derive `x-initiator` last from the final wire
+    // message structure (mirroring the upstream boundary chain where wire-shape
+    // initiator derivation runs after compact classification).
+    let headers = applyCompactHeaders(facts['http.headers'], compactClass);
     headers = applyClaudeAgentHeaders(headers, facts.model.id, metadata);
     if (metadata.sessionId) {
       headers = setHeader(headers, 'x-interaction-id', await sessionUuid(metadata.sessionId));
@@ -116,6 +115,7 @@ export const shapeAnthropicMessagesStage = copilotOperationFacts<'anthropicMessa
     if (hasAnthropicImage(body.messages)) {
       headers = setHeader(headers, 'copilot-vision-request', 'true');
     }
+    headers = setHeader(headers, 'x-initiator', deriveAnthropicInitiator(body.messages));
 
     const anthropicBeta = normalizeAnthropicBeta(facts.payload.anthropicBeta, body);
     const back = await scope.next({

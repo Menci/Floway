@@ -56,7 +56,7 @@ const RESTRICTED_IMPORT_PATTERNS = [
   ...BASE_RESTRICTED_IMPORT_PATTERNS,
   {
     group: ['@floway-dev/pipeline/transport'],
-    message: '@floway-dev/pipeline/transport exposes secret unwrapping and is restricted to packages/pipeline and packages/http.',
+    message: '@floway-dev/pipeline/transport exposes secret unwrapping and is restricted to packages/http.',
   },
 ];
 
@@ -243,22 +243,19 @@ const config: Linter.Config[] = [
   },
   {
     // `@floway-dev/pipeline/transport` is the secret-unwrapping boundary for
-    // transport implementations and the pipeline package's own tests.
-    files: ['packages/pipeline/**/*.ts', 'packages/http/**/*.ts'],
+    // transport implementations in `@floway-dev/http`.
+    files: ['packages/http/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: BASE_RESTRICTED_IMPORT_PATTERNS }],
     },
   },
   {
-    // Gateway data-plane pipelines, hosts, dump, and model refresh remain
-    // decoupled from concrete provider packages; provider plugins are injected
-    // at host/app assembly through `@floway-dev/upstream`.
+    // Gateway data-plane routing and pipelines consume opaque `UpstreamPlugin`
+    // instances injected via services and never import concrete provider
+    // packages statically.
     files: [
       'packages/gateway/src/data-plane/pipelines/**/*.ts',
-      'packages/gateway/src/data-plane/http/**/*.ts',
-      'packages/gateway/src/data-plane/websocket/**/*.ts',
-      'packages/gateway/src/dump/**/*.ts',
-      'packages/gateway/src/upstreams/models-refresh.ts',
+      'packages/gateway/src/data-plane/routes.ts',
     ],
     rules: {
       'no-restricted-imports': ['error', {
@@ -266,7 +263,7 @@ const config: Linter.Config[] = [
           ...RESTRICTED_IMPORT_PATTERNS,
           {
             group: ['@floway-dev/upstream-*', '@floway-dev/upstream-*/*'],
-            message: 'Gateway data-plane pipelines, hosts, dump, and models-refresh must not import concrete provider packages; depend on @floway-dev/upstream contracts and injected plugins.',
+            message: 'Data-plane pipelines and routes must consume opaque UpstreamPlugin instances from services, not import concrete @floway-dev/upstream-* packages.',
           },
         ],
       }],

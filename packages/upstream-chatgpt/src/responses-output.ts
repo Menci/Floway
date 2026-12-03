@@ -1,5 +1,5 @@
 import type { Result } from '@floway-dev/pipeline';
-import type { ProtocolDecodeError } from '@floway-dev/protocols/common';
+import { isRawNumber, type ProtocolDecodeError } from '@floway-dev/protocols/common';
 import type { OpenAIResponsesOutputItemEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import { DEFAULT_MAX_UPSTREAM_BODY_BYTES } from '@floway-dev/upstream';
 
@@ -17,38 +17,83 @@ const decodeFailure = (message: string): Result<never, ProtocolDecodeError> => (
   },
 });
 
-// Cheap structural byte accounting without per-event JSON.stringify. Uses UTF-16
-// string code-unit bytes plus fixed per-node overhead and stops as soon as the
-// remaining budget is exceeded.
+const formatItemId = (value: unknown): string => {
+  if (typeof value === 'string') return value;
+  if (isRawNumber(value)) return value.rawJSON;
+  if (
+    typeof value === 'number'
+    || typeof value === 'boolean'
+    || typeof value === 'bigint'
+    || value === null
+    || value === undefined
+  ) {
+    return String(value);
+  }
+  try {
+    const serialized = JSON.stringify(value);
+    if (typeof serialized === 'string') return serialized;
+  } catch {
+    // Fall back to Object.prototype.toString for non-JSON-serializable values.
+  }
+  return Object.prototype.toString.call(value);
+};
+
+// Iterative structural byte accounting with O(1) JS call stack depth and no
+// per-event JSON.stringify. Uses UTF-16 string code-unit bytes plus fixed
+// per-node overhead and returns early as soon as the budget is exceeded.
 const estimateValueBytes = (value: unknown, budget: number): number => {
   if (budget < 0) return 0;
-  if (value === null || value === undefined) return 4;
-  switch (typeof value) {
-  case 'string':
-    return value.length * 2;
-  case 'number':
-  case 'boolean':
-    return 8;
-  case 'object': {
-    if (Array.isArray(value)) {
-      let bytes = 16;
-      for (const entry of value) {
-        bytes += 8 + estimateValueBytes(entry, budget - bytes);
-        if (bytes > budget) return bytes;
+  let bytes = 0;
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current === null || current === undefined) {
+      bytes += 4;
+    } else {
+      switch (typeof current) {
+      case 'string':
+        bytes += Math.max(4, current.length * 2);
+        break;
+      case 'number':
+      case 'boolean':
+        bytes += 8;
+        break;
+      case 'object': {
+        if (isRawNumber(current)) {
+          bytes += Math.max(8, current.rawJSON.length * 2);
+        } else if (Array.isArray(current)) {
+          bytes += 16;
+          for (let index = current.length - 1; index >= 0; index -= 1) {
+            bytes += 8;
+            if (bytes > budget) return bytes;
+            stack.push(current[index]);
+          }
+        } else {
+          bytes += 16;
+          const entries = Object.entries(current as Record<string, unknown>);
+          for (let index = entries.length - 1; index >= 0; index -= 1) {
+            const [key, entry] = entries[index]!;
+            bytes += key.length * 2 + 16;
+            if (bytes > budget) return bytes;
+            stack.push(entry);
+          }
+        }
+        break;
       }
-      return bytes;
+      default:
+        bytes += 8;
+        break;
+      }
     }
-    let bytes = 16;
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      bytes += key.length * 2 + 16 + estimateValueBytes(entry, budget - bytes);
-      if (bytes > budget) return bytes;
-    }
-    return bytes;
+    if (bytes > budget) return bytes;
   }
-  default:
-    return 8;
-  }
+  return bytes;
 };
+
+// Always yields a finite positive byte count even when an untrusted upstream
+// sends a non-string `item.id`, preventing `NaN` from poisoning the budget.
+const estimateItemIdBytes = (id: unknown, budget: number): number =>
+  (typeof id === 'string' ? id.length * 2 : estimateValueBytes(id, budget)) + 32;
 
 export interface ChatGPTResponsesOutputRestorer {
   readonly push: (event: OpenAIResponsesStreamEventEx) => Result<OpenAIResponsesStreamEventEx, ProtocolDecodeError>;
@@ -68,37 +113,40 @@ export const createChatGPTResponsesOutputRestorer = (
   const maxBytes = options?.maxBytes ?? CHATGPT_RESPONSES_OUTPUT_MAX_BYTES;
   const closedItems = new Map<number, OpenAIResponsesOutputItemEx>();
   const closedItemSizes = new Map<number, number>();
-  const itemIndices = new Map<string, number>();
-  const indexedIds = new Map<number, string>();
+  const itemIndices = new Map<unknown, number>();
+  const indexedIds = new Map<number, unknown>();
   let bufferedBytes = 0;
 
   return {
     push: (event: OpenAIResponsesStreamEventEx): Result<OpenAIResponsesStreamEventEx, ProtocolDecodeError> => {
       if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
-        if (event.item.id != null) {
-          const previousIndex = itemIndices.get(event.item.id);
+        const itemId: unknown = event.item != null ? event.item.id : undefined;
+        if (itemId != null) {
+          const previousIndex = itemIndices.get(itemId);
           if (previousIndex !== undefined && previousIndex !== event.output_index) {
-            return decodeFailure(`ChatGPT output item ${event.item.id} has conflicting output_index values ${previousIndex} and ${event.output_index}`);
+            return decodeFailure(`ChatGPT output item ${formatItemId(itemId)} has conflicting output_index values ${previousIndex} and ${event.output_index}`);
           }
           const previousId = indexedIds.get(event.output_index);
-          if (previousId !== undefined && previousId !== event.item.id) {
-            return decodeFailure(`ChatGPT output_index ${event.output_index} has conflicting item IDs ${previousId} and ${event.item.id}`);
+          if (previousId !== undefined && previousId !== itemId) {
+            return decodeFailure(`ChatGPT output_index ${event.output_index} has conflicting item IDs ${formatItemId(previousId)} and ${formatItemId(itemId)}`);
           }
           if (previousIndex === undefined) {
-            bufferedBytes += event.item.id.length * 2 + 32;
-            if (bufferedBytes > maxBytes) {
+            const idBytes = estimateItemIdBytes(itemId, maxBytes - bufferedBytes);
+            if (bufferedBytes + idBytes > maxBytes) {
               return decodeFailure(`ChatGPT responses output buffer exceeded ${maxBytes} bytes`);
             }
-            itemIndices.set(event.item.id, event.output_index);
-            indexedIds.set(event.output_index, event.item.id);
+            bufferedBytes += idBytes;
+            itemIndices.set(itemId, event.output_index);
+            indexedIds.set(event.output_index, itemId);
           }
         }
       }
 
       if (event.type === 'response.output_item.done') {
         const previousSize = closedItemSizes.get(event.output_index) ?? 0;
-        const nextSize = estimateValueBytes(event.item, maxBytes - (bufferedBytes - previousSize));
-        const nextTotal = bufferedBytes - previousSize + nextSize;
+        const baseBytes = bufferedBytes - previousSize;
+        const nextSize = estimateValueBytes(event.item, maxBytes - baseBytes);
+        const nextTotal = baseBytes + nextSize;
         if (nextTotal > maxBytes) {
           return decodeFailure(`ChatGPT responses output buffer exceeded ${maxBytes} bytes`);
         }
@@ -120,7 +168,7 @@ export const createChatGPTResponsesOutputRestorer = (
           for (const item of stated) {
             const outputIndex = item.id == null ? undefined : itemIndices.get(item.id);
             if (outputIndex === undefined) {
-              return decodeFailure(`ChatGPT terminal output item ${item.id ?? item.type} has no observed output_index; cannot restore omitted output`);
+              return decodeFailure(`ChatGPT terminal output item ${formatItemId(item.id ?? item.type)} has no observed output_index; cannot restore omitted output`);
             }
             if (statedIndices.has(outputIndex)) {
               return decodeFailure(`ChatGPT terminal output repeats output_index ${outputIndex}`);

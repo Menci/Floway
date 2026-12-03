@@ -5,7 +5,7 @@ import { anthropicMessagesGenerateTarget } from '../lib/request-shaping.ts';
 import { optional, required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesRequestPayload } from '@floway-dev/upstream';
 
-export const prepareAnthropicMessagesTargetStage = chatOperationFacts<'anthropicMessages'>().defineStage({
+export const prepareAnthropicMessagesTargetStage = chatOperationFacts('anthropicMessages').defineStage({
   name: 'anthropic-messages:prepare-target',
   through: {
     request: {

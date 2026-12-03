@@ -1,34 +1,31 @@
+import { materializeOpenAIResponsesAffinityForCandidate } from './lib/affinity.ts';
 import { createCompleteResponseResourceStage } from './stages/complete-response-resource.ts';
 import {
   createEncodeOpenAIResponsesHttpStage,
   type CreateEncodeOpenAIResponsesHttpStageOptions,
 } from './stages/encode-http.ts';
-import { enterOpenAIResponsesBodyStage } from './stages/enter-body.ts';
 import { parseOpenAIResponsesHttpStage } from './stages/parse-http.ts';
-import { openAIResponsesStatefulSessionStage } from './stages/stateful-session.ts';
+import { openAIResponsesHttpStatefulSessionStage } from './stages/stateful-session.ts';
 import type {
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-} from '../../../http/serve-pipeline-http.ts';
-import type {
-  GatewayAuth,
   SelectedCandidate,
   UsageEntry,
 } from '../../common/facts.ts';
 import type { GatewayServices } from '../../common/services.ts';
+import { createDiscoverCandidatesStage } from '../../common/stages/discover-candidates.ts';
 import { createFailoverStage } from '../../common/stages/failover.ts';
-import { createResolveCandidatesStage } from '../../common/stages/resolve-candidates.ts';
 import {
-  chatOperationFacts,
+  openaiResponsesHttpFacts,
   type ChatBodyPipeline,
-  type OpenAIResponsesHttpDelivery,
 } from '../common/facts.ts';
 import {
   noViableCandidateFailure,
   openaiResponsesServeFailureError,
 } from '../common/lib/protocol-errors.ts';
+import { createEnterBodyStage } from '../common/stages/enter-body.ts';
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import { optional, required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
+import { optional, required, type ComposedPipeline, type Deferred } from '@floway-dev/pipeline';
 
 export interface CreateOpenAIResponsesHttpPipelineOptions {
   readonly body: ChatBodyPipeline<'openaiResponses'> | (() => ChatBodyPipeline<'openaiResponses'>);
@@ -37,14 +34,12 @@ export interface CreateOpenAIResponsesHttpPipelineOptions {
 
 export const createOpenAIResponsesHttpPipeline = (
   options: CreateOpenAIResponsesHttpPipelineOptions,
-): Pipeline<
+): ComposedPipeline<
   HttpPipelineEntryInput,
   HttpPipelineEntryOutput,
-  GatewayServices,
-  keyof HttpPipelineEntryInput,
-  keyof HttpPipelineEntryOutput
+  GatewayServices
 > =>
-  chatOperationFacts<'openaiResponses', OpenAIResponsesHttpDelivery>().compose(
+  openaiResponsesHttpFacts.compose(
     'chat:openai-responses:http',
     {
       entry: {
@@ -53,7 +48,6 @@ export const createOpenAIResponsesHttpPipeline = (
         'http.headers': required<HttpHeaders>(),
         'http.body': required<Uint8Array | null>(),
         'serve.startedAt': required<number>(),
-        auth: required<GatewayAuth>(),
       },
       exit: {
         http: required<HttpResponseFact | null>(),
@@ -63,16 +57,21 @@ export const createOpenAIResponsesHttpPipeline = (
       stages: [
         parseOpenAIResponsesHttpStage,
         createEncodeOpenAIResponsesHttpStage(options.encode),
-        createCompleteResponseResourceStage<OpenAIResponsesHttpDelivery>(),
-        createResolveCandidatesStage({ kind: 'chat' }),
-        openAIResponsesStatefulSessionStage,
+        createCompleteResponseResourceStage(openaiResponsesHttpFacts),
+        createDiscoverCandidatesStage({ kind: 'chat' }),
+        openAIResponsesHttpStatefulSessionStage,
         createFailoverStage<'openaiResponses'>({
           name: 'failover:openai-responses',
           onEmptyCandidates: ({ requestedModel, sawModel }) =>
             openaiResponsesServeFailureError(noViableCandidateFailure(sawModel, requestedModel)),
         }),
       ],
-      ending: enterOpenAIResponsesBodyStage,
+      ending: createEnterBodyStage({
+        name: 'openai-responses:enter-body',
+        op: 'openaiResponses',
+        preparePayload: (payload, candidate, scope) =>
+          materializeOpenAIResponsesAffinityForCandidate(payload, candidate, scope.services.affinityCodec),
+      }),
       targets: {
         body: options.body,
       },

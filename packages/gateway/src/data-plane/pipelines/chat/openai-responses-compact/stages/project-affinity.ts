@@ -1,8 +1,8 @@
 import type { ModelCandidate } from '../../../../models/resolution.ts';
 import { chatOperationFacts } from '../../common/facts.ts';
+import { expandShimCompactionItems } from '../../common/lib/compact.ts';
 import { openaiResponsesInputProtocolError } from '../../common/lib/protocol-errors.ts';
-import { analyzeOpenAIResponsesAffinity } from '../../openai-responses/lib/affinity.ts';
-import { expandShimCompactionItems } from '../../openai-responses/lib/compact-shim.ts';
+import { materializeOpenAIResponsesAffinityForCandidate } from '../../openai-responses/lib/affinity.ts';
 import {
   lowerOpenAIResponsesAgentMessages,
   lowerOpenAIResponsesStandaloneToolOutputs,
@@ -17,7 +17,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
-export const projectOpenAIResponsesCompactAffinityStage = chatOperationFacts<'openaiResponsesCompact'>().defineStage({
+export const projectOpenAIResponsesCompactAffinityStage = chatOperationFacts('openaiResponsesCompact').defineStage({
   name: 'openai-responses-compact:project-affinity',
   through: {
     request: {
@@ -37,15 +37,11 @@ export const projectOpenAIResponsesCompactAffinityStage = chatOperationFacts<'op
     },
   },
   execute: async (facts, scope) => {
-    const affinity = await analyzeOpenAIResponsesAffinity(
+    const projected = await materializeOpenAIResponsesAffinityForCandidate(
       facts.payload as CanonicalOpenAIResponsesPayload,
+      facts.candidate,
       scope.services.affinityCodec,
     );
-    const evaluation = affinity.evaluateCandidate(facts.candidate);
-    if (evaluation.kind !== 'accepted') {
-      throw new Error(`OpenAI Responses compact affinity rejected selected candidate: ${evaluation.kind}`);
-    }
-    const projected = evaluation.materialize();
     const targetApi = openaiResponsesTarget.pick(facts.candidate.model.endpoints);
     const enabledFlags = facts.candidate.model.enabledFlags;
 

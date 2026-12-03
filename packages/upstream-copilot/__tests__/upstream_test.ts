@@ -5,7 +5,7 @@ import { emptyKnownModels, mergeKnownModels } from '../src/known-models.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from '../src/state.ts';
 import { copilotUpstreamPlugin } from '../src/upstream.ts';
 import { getHeader } from '@floway-dev/http';
-import { asEntry } from '@floway-dev/pipeline';
+import { asEntry, type Entry } from '@floway-dev/pipeline';
 import { createInMemoryImageProcessor, type ImageProcessor } from '@floway-dev/platform';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
@@ -20,15 +20,46 @@ import {
 } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
+  upstreamEntrySlots,
+  upstreamExitSlots,
+  upstreamOperationFacts,
   type Fetcher,
   type FetchInit,
   type UpstreamModel,
   type UpstreamOperation,
   type UpstreamPayload,
+  type UpstreamPipeline,
   type UpstreamRecord,
+  type UpstreamRequestEntry,
   type UpstreamResponseExit,
   type UpstreamRuntimeRepo,
+  type UpstreamServices,
 } from '@floway-dev/upstream';
+
+const entryForUpstreamPipeline = <Op extends UpstreamOperation>(
+  op: Op,
+  pipeline: UpstreamPipeline<Op>,
+): Entry<UpstreamRequestEntry<Op>, UpstreamResponseExit<Op>, UpstreamServices> => {
+  const space = upstreamOperationFacts<Op>();
+  const dispatch = space.defineStage({
+    name: `test:dispatch:${op}`,
+    request: { needs: upstreamEntrySlots<Op>() },
+    into: {
+      target: {
+        request: {},
+        response: { needs: upstreamExitSlots<Op>() },
+      },
+    },
+    execute: async (facts, scope) => await scope.into.target(facts),
+  });
+  return asEntry(space.compose(`test:entry:${op}`, {
+    entry: upstreamEntrySlots<Op>(),
+    exit: upstreamExitSlots<Op>(),
+    stages: [],
+    ending: dispatch,
+    targets: { target: pipeline },
+  }));
+};
 
 const buildCopilotUpstream = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
   const { config: overrideConfig, ...rest } = overrides;
@@ -103,7 +134,7 @@ const runCopilotOp = async <Op extends UpstreamOperation>(
   const pipeline = copilotUpstreamPlugin.pipelines[op];
   if (!pipeline) throw new Error(`Missing Copilot pipeline for ${op}`);
 
-  const entry = asEntry(pipeline);
+  const entry = entryForUpstreamPipeline(op, pipeline);
   const testHost = createTestHostScope();
   const services = {
     fetcher: async () => fetcher,
@@ -466,11 +497,11 @@ test.each([
     object: 'response',
     output: [{ type: 'compaction', id: 'cmp_raw', encrypted_content: 'blob' }],
   }],
-  ['invalid usage', {
+  ['non-object usage', {
     id: 'resp_test',
     object: 'response',
     output: [{ type: 'compaction', id: 'cmp_raw', encrypted_content: 'blob' }],
-    usage: { input_tokens: -5, output_tokens: 1, total_tokens: 1 },
+    usage: 'invalid',
   }],
 ])('Copilot openaiResponsesCompact turns %s into an ordinary 502 error instead of panicking', async (_label, body) => {
   const harness = setupCopilotTest();

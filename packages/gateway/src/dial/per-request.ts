@@ -6,7 +6,14 @@ import { entryMatchesColo, isDirectFallbackId, normalizeProxyFallbackList } from
 import type { Repo } from '../repo/types.ts';
 import { getFetch, getHttpContentDecoders, getSocketDial } from '@floway-dev/platform';
 import { runDirectConnectRequest, runProxiedRequest } from '@floway-dev/proxy';
-import type { Fetcher, ProxyFallbackEntry, UpstreamFetcherOptions, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
+import type {
+  Fetcher,
+  ProxyFallbackEntry,
+  UpstreamFetcherOptions,
+  UpstreamRecord,
+  UpstreamServices,
+  UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
 export class InvalidProxyConfigurationError extends Error {
   constructor(message: string, cause?: unknown) {
@@ -27,8 +34,8 @@ export interface RunUpstreamFetcherOptions {
 }
 
 export interface RunUpstreamFetcher {
-  readonly fetcher: (upstream: UpstreamSnapshot, options?: UpstreamFetcherOptions) => Promise<Fetcher>;
-  readonly unwrappedFetcher: (upstream: UpstreamSnapshot, options?: UpstreamFetcherOptions) => Promise<Fetcher>;
+  readonly fetcher: UpstreamServices['fetcher'];
+  readonly unwrappedFetcher: UpstreamServices['fetcher'];
 }
 
 // Per-run lazy upstream fetcher resolver shared across data-plane calls,
@@ -69,7 +76,7 @@ export const createRunUpstreamFetcher = (options: RunUpstreamFetcherOptions): Ru
     });
   };
 
-  const unwrappedFetcher = (upstream: UpstreamSnapshot): Promise<Fetcher> => {
+  const unwrappedFetcher: UpstreamServices['fetcher'] = (upstream: UpstreamSnapshot): Promise<Fetcher> => {
     let cached = rawByUpstreamId.get(upstream.id);
     if (cached === undefined) {
       cached = buildRawFetcher(upstream);
@@ -78,7 +85,10 @@ export const createRunUpstreamFetcher = (options: RunUpstreamFetcherOptions): Ru
     return cached;
   };
 
-  const fetcher = (upstream: UpstreamSnapshot, fetchOptions?: UpstreamFetcherOptions): Promise<Fetcher> => {
+  const fetcher: UpstreamServices['fetcher'] = (
+    upstream: UpstreamSnapshot,
+    fetchOptions?: UpstreamFetcherOptions,
+  ): Promise<Fetcher> => {
     if (fetchOptions?.purpose === 'auxiliary' || options.capture === undefined) {
       return unwrappedFetcher(upstream);
     }

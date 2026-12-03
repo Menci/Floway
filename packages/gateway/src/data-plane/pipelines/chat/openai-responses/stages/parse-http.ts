@@ -1,21 +1,17 @@
 import { parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { badRequestResponse } from '../../../common/lib/errors.ts';
+import { badRequestResponse } from '../../../common/lib/error-envelope.ts';
 import {
-  chatOperationFacts,
+  openaiResponsesHttpFacts,
   type OpenAIResponsesHttpDelivery,
-  type OpenAIResponsesWsSession,
 } from '../../common/facts.ts';
 import type { HttpResponseFact } from '@floway-dev/http';
-import { optional, required } from '@floway-dev/pipeline';
+import { required } from '@floway-dev/pipeline';
 import {
   canonicalizeOpenAIResponsesPayload,
   type CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
 
-export const parseOpenAIResponsesHttpStage = chatOperationFacts<
-  'openaiResponses',
-  OpenAIResponsesHttpDelivery
->().defineStage({
+export const parseOpenAIResponsesHttpStage = openaiResponsesHttpFacts.defineStage({
   name: 'openai-responses:parse-http',
   through: {
     request: {
@@ -29,10 +25,6 @@ export const parseOpenAIResponsesHttpStage = chatOperationFacts<
         requestedModel: required<string>(),
         payload: required<CanonicalOpenAIResponsesPayload>(),
         delivery: required<OpenAIResponsesHttpDelivery>(),
-        // Declare optional WebSocket slots so shared downstream stages can
-        // branch on WebSocket presence while HTTP entry keeps its exact keys.
-        'ws.session': optional<OpenAIResponsesWsSession>(),
-        'ws.responseId': optional<string>(),
       },
       consumes: ['http.url', 'http.method', 'http.body'],
     },

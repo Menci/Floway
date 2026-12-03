@@ -49,7 +49,6 @@ export const billableUsageFromOpenAIChatCompletionsEvent = (
 
   let input: number;
   if (cacheRead + cacheWrite > promptTokens) {
-    // Degrade safely without throwing RangeError on third-party usage anomalies.
     warn(`OpenAI Chat Completions cache counts (${cacheRead} + ${cacheWrite}) exceed prompt_tokens (${promptTokens}); clamping non-cached input to 0`);
     input = 0;
   } else {

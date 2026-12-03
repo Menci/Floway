@@ -7,41 +7,40 @@ import {
   type AuthedContext,
   userFromContext,
 } from '../../middleware/auth.ts';
-import { getRepo } from '../../repo/index.ts';
 import type { Repo } from '../../repo/types.ts';
-import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
-import type {
-  OpenAIResponsesWebSocketDelivery,
-  OpenAIResponsesWsSession,
-} from '../pipelines/chat/common/facts.ts';
-import type { GatewayAuth, SelectedCandidate, UsageEntry } from '../pipelines/common/facts.ts';
+import { createOpenAIResponsesResponseId } from '../pipelines/chat/openai-responses/lib/items.ts';
+import {
+  OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
+  OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
+} from '../pipelines/chat/openai-responses/lib/response-resource.ts';
+import {
+  createOpenAIResponsesWsSession,
+  type OpenAIResponsesWebSocketEntry,
+  type OpenAIResponsesWebSocketEntryOutput,
+} from '../pipelines/chat/openai-responses/websocket.ts';
 import { encodeUtf8 } from '../pipelines/common/lib/body-reader.ts';
 import { httpHeadersToPairs } from '../pipelines/common/lib/headers.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../pipelines/common/lib/sse.ts';
-import { dumpTokenUsageFromEntry } from '../pipelines/common/lib/usage.ts';
+import { dumpTokenUsageFromEntry } from '../pipelines/common/lib/usage-normalization.ts';
 import {
   createGatewayServices,
-  type GatewayServices,
+  toGatewayRequestAuth,
   type LocalWebSearchService,
+  type OpenAIResponsesWsSession,
 } from '../pipelines/common/services.ts';
 import {
   getHeader,
   headersFromWeb,
-  type HttpHeaders,
-  type HttpResponseFact,
   type HttpStreamError,
 } from '@floway-dev/http';
 import {
   createHostScope,
-  type Deferred,
-  type Entry,
   type Result,
   type StreamCursor,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler, ImageProcessor } from '@floway-dev/platform';
 import {
-  encodeHex,
   eventFrame,
   isJsonObject,
   type ProtocolStreamError,
@@ -50,7 +49,6 @@ import {
   canonicalizeOpenAIResponsesPayload,
   isOpenAIResponsesTerminalEvent,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
-  type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesOutputItemEx,
   type OpenAIResponsesRequestPayloadEx,
   type OpenAIResponsesResultEx,
@@ -58,22 +56,18 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   internalDebugErrorFields,
+  safeErrorMessage,
   toInternalDebugError,
   type ProtocolError,
   type UpstreamKind,
-  type UpstreamOutcome,
   type UpstreamPlugin,
 } from '@floway-dev/upstream';
-
-// Codex reads this header on upgrade as the signal that server-reported usage
-// accounts for historical encrypted reasoning.
-// https://github.com/openai/codex/blob/a9b0815167c27ab13719dd12d13b63e02b70d221/codex-rs/codex-api/src/endpoint/responses_websocket.rs#L489-L539
-export const OPENAI_RESPONSES_REASONING_INCLUDED_HEADER = 'x-reasoning-included';
-export const OPENAI_RESPONSES_REASONING_INCLUDED_VALUE = 'true';
 
 // Implementor-prefixed keep-alive frame type per the OpenResponses spec.
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L758-L765
 export const KEEP_ALIVE_EVENT_TYPE = 'floway:keep_alive';
+
+export const DEFAULT_MAX_TERMINAL_RESPONSE_IDS = 1024;
 
 export interface OpenAIResponsesWebSocketSocket {
   readonly readyState: number;
@@ -110,42 +104,41 @@ export const initOpenAIResponsesWebSocketUpgradeResolver = (
   upgradeResolver = resolver;
 };
 
-export interface OpenAIResponsesWebSocketEntryInput {
-  readonly 'http.headers': HttpHeaders;
-  readonly 'serve.startedAt': number;
-  readonly auth: GatewayAuth;
-  readonly requestedModel: string;
-  readonly payload: CanonicalOpenAIResponsesPayload;
-  readonly delivery: OpenAIResponsesWebSocketDelivery;
-  readonly 'ws.responseId': string;
-  readonly 'ws.session': OpenAIResponsesWsSession;
+export interface OpenAIResponsesWebSocketRuntime {
+  readonly repo: Repo;
+  readonly waitUntil: (work: Promise<unknown>) => void;
+  readonly imageProcessor?: ImageProcessor;
+  readonly localWebSearch?: LocalWebSearchService;
 }
 
-export interface OpenAIResponsesWebSocketEntryOutput {
-  readonly http: HttpResponseFact | null;
-  readonly outcome: UpstreamOutcome<'openaiResponses'>;
-  readonly selectedCandidate?: SelectedCandidate;
-  readonly usage?: Deferred<readonly UsageEntry[]>;
+export interface CreateOpenAIResponsesWebSocketEventsOptions {
+  readonly entry: OpenAIResponsesWebSocketEntry;
+  readonly plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
+  readonly repo: Repo;
+  readonly waitUntil: (work: Promise<unknown>) => void;
+  readonly createSession?: (repo: Repo) => OpenAIResponsesWsSession;
+  readonly imageProcessor?: ImageProcessor;
+  readonly localWebSearch?: LocalWebSearchService;
+  readonly runtimeLocation?: string;
+  readonly keepAliveIntervalMs?: number;
+  readonly maxTerminalResponseIds?: number;
+  readonly reauthenticate?: (c: AuthedContext, rawKey: string) => Promise<boolean>;
+  readonly createResponseId?: () => string;
+  readonly onPanic?: (error: unknown) => void;
+  readonly onBackgroundError?: (error: unknown) => void;
 }
-
-export type OpenAIResponsesWebSocketEntry = Entry<
-  OpenAIResponsesWebSocketEntryInput,
-  OpenAIResponsesWebSocketEntryOutput,
-  GatewayServices
->;
 
 export interface CreateOpenAIResponsesWebSocketHandlerOptions {
   readonly entry: OpenAIResponsesWebSocketEntry;
-  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
-  readonly createSession: () => OpenAIResponsesWsSession;
-  readonly repo?: Repo;
-  readonly imageProcessor?: ImageProcessor;
-  readonly localWebSearch?: LocalWebSearchService;
-  readonly waitUntil?: (work: Promise<unknown>) => void;
+  readonly plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
+  readonly resolveRuntime: (c: AuthedContext) => OpenAIResponsesWebSocketRuntime;
+  readonly createSession?: (repo: Repo) => OpenAIResponsesWsSession;
   readonly runtimeLocation?: string;
   readonly keepAliveIntervalMs?: number;
+  readonly maxTerminalResponseIds?: number;
   readonly reauthenticate?: (c: AuthedContext, rawKey: string) => Promise<boolean>;
   readonly createResponseId?: () => string;
+  readonly onPanic?: (error: unknown) => void;
   readonly onBackgroundError?: (error: unknown) => void;
 }
 
@@ -157,6 +150,11 @@ type OpenAIResponsesWebSocketClientEvent = Partial<OpenAIResponsesRequestPayload
   response?: Partial<OpenAIResponsesRequestPayloadEx>;
   [key: string]: unknown;
 };
+
+type DecodedClientFrame =
+  | { readonly kind: 'bytes-error'; readonly message: string }
+  | { readonly kind: 'json-error'; readonly bytes: Uint8Array; readonly message: string }
+  | { readonly kind: 'parsed'; readonly bytes: Uint8Array; readonly value: unknown };
 
 // Per-turn host state coordinating graceful `response.interrupt` while keeping
 // `host.abort(call)` dedicated to pure cancellation.
@@ -192,11 +190,6 @@ const createDownstreamSequence = (): DownstreamSequence => {
   };
 };
 
-const defaultCreateResponseId = (): string => {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return `resp_${encodeHex(bytes)}`;
-};
-
 class WebSocketClientMessageError extends Error {}
 
 const utf8Decoder = new TextDecoder();
@@ -208,15 +201,25 @@ const wsDataToBytes = (data: unknown): Uint8Array => {
   throw new WebSocketClientMessageError(`Unsupported WebSocket message data: ${typeof data}`);
 };
 
-const parseControlMessage = (data: unknown): OpenAIResponsesWebSocketClientEvent | undefined => {
+const decodeClientFrame = (data: unknown): DecodedClientFrame => {
+  let bytes: Uint8Array;
   try {
-    const parsed = JSON.parse(utf8Decoder.decode(wsDataToBytes(data))) as unknown;
-    if (!parsed || typeof parsed !== 'object' || (parsed as { type?: unknown }).type !== 'response.interrupt') {
-      return undefined;
-    }
-    return parsed as OpenAIResponsesWebSocketClientEvent;
-  } catch {
-    return undefined;
+    bytes = wsDataToBytes(data);
+  } catch (error) {
+    return {
+      kind: 'bytes-error',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+  try {
+    const value: unknown = JSON.parse(utf8Decoder.decode(bytes));
+    return { kind: 'parsed', bytes, value };
+  } catch (cause) {
+    return {
+      kind: 'json-error',
+      bytes,
+      message: `WebSocket message must be valid JSON: ${cause instanceof Error ? cause.message : String(cause)}`,
+    };
   }
 };
 
@@ -295,23 +298,35 @@ const sendError = (
 
 export const createOpenAIResponsesWebSocketEvents = (
   c: AuthedContext,
-  options: CreateOpenAIResponsesWebSocketHandlerOptions,
+  options: CreateOpenAIResponsesWebSocketEventsOptions,
 ): OpenAIResponsesWebSocketHandlers => {
   const authenticatedRawKey = apiKeyFromContext(c).key;
-  const repo = options.repo ?? getRepo();
+  const { repo, waitUntil } = options;
   const runtimeLocation = options.runtimeLocation ?? getRuntimeLocation(c.req.raw);
-  const reauthenticate = options.reauthenticate ?? authenticateApiKey;
-  const createResponseId = options.createResponseId ?? defaultCreateResponseId;
+  const reauthenticate = options.reauthenticate ?? ((ctx, rawKey) => authenticateApiKey(ctx, rawKey, repo));
+  const createResponseId = options.createResponseId ?? createOpenAIResponsesResponseId;
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
+  const maxTerminalResponseIds = options.maxTerminalResponseIds ?? DEFAULT_MAX_TERMINAL_RESPONSE_IDS;
+  const onPanic = options.onPanic ?? (error => console.error('[ws-pipeline]', error));
   const onBackgroundError = options.onBackgroundError
     ?? (error => console.error('[ws-background]', error));
 
-  const session = options.createSession();
+  const session = (options.createSession ?? createOpenAIResponsesWsSession)(repo);
   const connectionAbort = new AbortController();
   let closed = false;
   let activeTurn: ActiveWsTurn | undefined;
   const terminalResponseIds = new Set<string>();
   let queue = Promise.resolve();
+
+  const recordTerminalResponseId = (responseId: string): void => {
+    if (terminalResponseIds.has(responseId)) return;
+    terminalResponseIds.add(responseId);
+    while (terminalResponseIds.size > maxTerminalResponseIds) {
+      const oldest = terminalResponseIds.values().next().value;
+      if (oldest === undefined) break;
+      terminalResponseIds.delete(oldest);
+    }
+  };
 
   // Register one lifetime waitUntil promise up front while the fetch handler
   // is still active (required on Cloudflare Workers after returning 101) and
@@ -325,8 +340,7 @@ export const createOpenAIResponsesWebSocketEvents = (
       .finally(() => { pendingWork.delete(tracked); });
     pendingWork.add(tracked);
   };
-  const outerWaitUntil = options.waitUntil ?? backgroundSchedulerFromContext(c);
-  outerWaitUntil((async () => {
+  waitUntil((async () => {
     await sessionClosed;
     while (pendingWork.size > 0) {
       await Promise.allSettled([...pendingWork]);
@@ -383,20 +397,18 @@ export const createOpenAIResponsesWebSocketEvents = (
     activeTurn.requestInterrupt(eventId);
   };
 
-  const handleClientMessage = async (
+  const handleClientFrame = async (
     socket: OpenAIResponsesWebSocketSocket,
-    data: unknown,
+    frame: DecodedClientFrame,
     turn: ActiveWsTurn,
   ): Promise<void> => {
-    let bytes: Uint8Array;
-    try {
-      bytes = wsDataToBytes(data);
-    } catch (error) {
-      if (error instanceof WebSocketClientMessageError) {
-        sendError(socket, 400, { type: 'invalid_request_error', code: 'invalid_request_error', message: error.message });
-        return;
-      }
-      throw error;
+    if (frame.kind === 'bytes-error') {
+      sendError(socket, 400, {
+        type: 'invalid_request_error',
+        code: 'invalid_request_error',
+        message: frame.message,
+      });
+      return;
     }
 
     if (!(await reauthenticate(c, authenticatedRawKey))) {
@@ -404,18 +416,16 @@ export const createOpenAIResponsesWebSocketEvents = (
       return;
     }
 
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(utf8Decoder.decode(bytes)) as unknown;
-    } catch (cause) {
+    if (frame.kind === 'json-error') {
       sendError(socket, 400, {
         type: 'invalid_request_error',
         code: 'invalid_request_error',
-        message: `WebSocket message must be valid JSON: ${cause instanceof Error ? cause.message : String(cause)}`,
+        message: frame.message,
       });
       return;
     }
 
+    const parsed = frame.value;
     const eventId = parsed && typeof parsed === 'object' && typeof (parsed as { event_id?: unknown }).event_id === 'string'
       ? (parsed as { event_id: string }).event_id
       : undefined;
@@ -468,7 +478,7 @@ export const createOpenAIResponsesWebSocketEvents = (
       method: 'WS',
       path: `${upgradeUrl.pathname}${upgradeUrl.search}`,
       headers: httpHeadersToPairs(inboundHeaders),
-      requestBody: bytes,
+      requestBody: frame.bytes,
       startedAt,
       repo,
     });
@@ -485,44 +495,49 @@ export const createOpenAIResponsesWebSocketEvents = (
       sendError(socket, status, error, eventId, dump, retryAfter);
     };
 
-    const services = createGatewayServices({
-      repo,
-      runtimeLocation,
-      plugins: options.plugins,
-      serverSecret: apiKey.serverSecret,
-      dump,
-      ...(options.imageProcessor !== undefined ? { imageProcessor: options.imageProcessor } : {}),
-      ...(options.localWebSearch !== undefined ? { localWebSearch: options.localWebSearch } : {}),
-    });
-
     const host = createHostScope({
       signal: connectionAbort.signal,
       waitUntil: sessionScheduler,
     });
 
-    const call = host.run(
-      options.entry,
-      {
-        'http.headers': inboundHeaders,
-        'serve.startedAt': startedAt,
-        auth: { apiKey, user },
-        requestedModel: payload.model,
-        payload,
-        delivery: { createdAt: Math.floor(startedAt / 1000) },
-        'ws.responseId': turn.responseId,
-        'ws.session': session,
-      },
-      { services },
-    );
-
+    let call: Promise<OpenAIResponsesWebSocketEntryOutput> | undefined;
     let answer: OpenAIResponsesWebSocketEntryOutput;
     try {
+      const services = createGatewayServices({
+        auth: toGatewayRequestAuth(apiKey, user),
+        repo,
+        runtimeLocation,
+        plugins: options.plugins,
+        serverSecret: apiKey.serverSecret,
+        dump,
+        wsSession: session,
+        ...(options.imageProcessor !== undefined ? { imageProcessor: options.imageProcessor } : {}),
+        ...(options.localWebSearch !== undefined ? { localWebSearch: options.localWebSearch } : {}),
+      });
+
+      call = host.run(
+        options.entry,
+        {
+          'http.headers': inboundHeaders,
+          'serve.startedAt': startedAt,
+          requestedModel: payload.model,
+          payload,
+          delivery: { createdAt: Math.floor(startedAt / 1000) },
+          'ws.responseId': turn.responseId,
+        },
+        { services },
+      );
       answer = await call;
     } catch (panic) {
-      host.abort(call, panic).discard();
+      if (call !== undefined) {
+        host.abort(call, panic).discard();
+      }
       host.close();
+      onPanic(panic);
       if (!closed && !connectionAbort.signal.aborted) {
         failTurn(500, serverErrorEnvelope(panic));
+      } else {
+        evictPreviousResponse();
       }
       if (dump !== null) {
         dump.failed(panic);
@@ -530,6 +545,7 @@ export const createOpenAIResponsesWebSocketEvents = (
       }
       return;
     }
+    const activeCall = call;
 
     if (dump !== null) {
       if (answer.selectedCandidate !== undefined) {
@@ -561,12 +577,18 @@ export const createOpenAIResponsesWebSocketEvents = (
       const status = protocolError.status ?? answer.http?.status ?? 502;
       const errorHeaders = protocolError.headers ?? answer.http?.headers;
       const retryAfter = errorHeaders !== undefined ? getHeader(errorHeaders, 'retry-after') : undefined;
-      dump?.error(protocolError.source === 'upstream' ? 'upstream' : 'gateway', answer.selectedCandidate?.upstream.id);
-      if (!closed && !connectionAbort.signal.aborted) {
-        failTurn(status, normalizeProtocolErrorBody(protocolError.body, status), retryAfter);
-      }
-      host.discard(call);
+      const aborted = closed || connectionAbort.signal.aborted;
+      host.abort(activeCall).discard();
       host.close();
+      if (aborted) {
+        evictPreviousResponse();
+        return;
+      }
+      dump?.error(
+        protocolError.source === 'upstream' ? 'upstream' : 'gateway',
+        protocolError.source === 'upstream' ? answer.selectedCandidate?.upstream.id : undefined,
+      );
+      failTurn(status, normalizeProtocolErrorBody(protocolError.body, status), retryAfter);
       if (dump !== null) {
         sessionScheduler(dump.write({ status, headers: [], rawCaptured: false }));
       }
@@ -575,10 +597,13 @@ export const createOpenAIResponsesWebSocketEvents = (
 
     if (answer.outcome.kind === 'result') {
       const unexpectedError = new Error('OpenAI Responses WebSocket pipeline returned a scalar result instead of a stream');
-      host.abort(call, unexpectedError).discard();
+      host.abort(activeCall, unexpectedError).discard();
       host.close();
+      onPanic(unexpectedError);
       if (!closed && !connectionAbort.signal.aborted) {
         failTurn(500, serverErrorEnvelope(unexpectedError));
+      } else {
+        evictPreviousResponse();
       }
       if (dump !== null) {
         dump.failed(unexpectedError);
@@ -598,7 +623,6 @@ export const createOpenAIResponsesWebSocketEvents = (
     let turnStatus = 200;
     let turnFailed = false;
     let dumpErrorRecorded = false;
-    let cursorNeedsDiscard = true;
 
     type PullOutcome =
       | { readonly kind: 'item'; readonly result: IteratorResult<Result<OpenAIResponsesStreamEventEx, ProtocolStreamError<HttpStreamError>>, void> }
@@ -626,7 +650,7 @@ export const createOpenAIResponsesWebSocketEvents = (
     };
 
     const emitInterruptedCompletion = async (): Promise<void> => {
-      if (turn.terminal) return;
+      if (turn.terminal || closed || connectionAbort.signal.aborted) return;
       for (const [outputIndex, itemId] of [...pendingItems].sort(([left], [right]) => left - right)) {
         const interruptedItem = {
           type: 'response.output_item.interrupted' as const,
@@ -647,8 +671,6 @@ export const createOpenAIResponsesWebSocketEvents = (
       await session.commitInterruptedSnapshot(turn.responseId, outputItemIds);
 
       const completedAt = Math.floor(Date.now() / 1000);
-      // `response.interrupt` is accepted only after `response.created`, so
-      // `lastResponse` is guaranteed to hold the client response envelope.
       const incompleteResponse = lastResponse !== undefined
         ? {
             ...lastResponse,
@@ -686,7 +708,7 @@ export const createOpenAIResponsesWebSocketEvents = (
         sequence_number: sequence.take(),
       }, interruptEventId, dump, true);
       // Pure cancellation on the active pipeline call — interrupt state lives on `turn`.
-      host.abort(call);
+      host.abort(activeCall);
       wake?.();
     };
 
@@ -746,54 +768,57 @@ export const createOpenAIResponsesWebSocketEvents = (
         pendingOutcome = undefined;
 
         if (settled.kind === 'throw') {
-          cursorNeedsDiscard = false;
           pullPanicHandled = true;
           throw settled.error;
         }
 
         const step = settled.result;
         if (step.done) {
-          cursorNeedsDiscard = false;
           break;
         }
 
         if (!step.value.ok) {
-          cursorNeedsDiscard = false;
+          if (closed || connectionAbort.signal.aborted) {
+            turnFailed = true;
+            break;
+          }
           const err = step.value.error;
           turnFailed = true;
           turnStatus = 500;
           if (turn.created) turn.terminal = true;
           const messageText = err.kind === 'transport'
             ? err.message
-            : (err.cause instanceof Error ? err.cause.message : String(err.cause));
+            : safeErrorMessage(err.cause);
           dump?.failed(messageText);
           dumpErrorRecorded = true;
-          if (!closed && !connectionAbort.signal.aborted) {
-            const failureEvent = err.kind === 'protocol' && err.event !== undefined ? err.event : undefined;
-            const notification = failureEvent !== undefined && isJsonObject(failureEvent.notification)
-              ? failureEvent.notification
-              : undefined;
-            const failed = failureEvent !== undefined && isJsonObject(failureEvent.failed)
-              ? failureEvent.failed
-              : undefined;
-            if (notification !== undefined || failed !== undefined) {
-              if (notification !== undefined) {
-                sendJson(socket, sequence.renumber(notification), eventId, dump, true);
-              }
-              if (failed !== undefined) {
-                const rewrittenFailed = isJsonObject(failed.response)
-                  ? { ...failed, response: { ...failed.response, id: turn.responseId } }
-                  : failed;
-                sendJson(socket, sequence.renumber(rewrittenFailed), eventId, dump, true);
-                turn.terminal = true;
-              }
-            } else {
-              failTurn(500, {
-                type: 'server_error',
-                code: 'server_error',
-                message: messageText,
-              });
+          const failureEvent = err.kind === 'protocol' && err.event !== undefined ? err.event : undefined;
+          const notification = failureEvent !== undefined && isJsonObject(failureEvent.notification)
+            ? failureEvent.notification
+            : undefined;
+          const failed = failureEvent !== undefined && isJsonObject(failureEvent.failed)
+            ? failureEvent.failed
+            : undefined;
+          if (notification !== undefined || failed !== undefined) {
+            if (notification !== undefined) {
+              sendJson(socket, sequence.renumber(notification), eventId, dump, true);
             }
+            if (failed !== undefined) {
+              const rewrittenFailed = isJsonObject(failed.response)
+                ? { ...failed, response: { ...failed.response, id: turn.responseId } }
+                : failed;
+              sendJson(socket, sequence.renumber(rewrittenFailed), eventId, dump, true);
+              turn.terminal = true;
+            }
+          } else {
+            const cause = err.kind === 'transport'
+              ? new Error(err.message, { cause: err.cause })
+              : err.cause;
+            failTurn(500, {
+              type: 'server_error',
+              code: 'server_error',
+              message: messageText,
+              provider_specific_fields: internalDebugErrorFields(toInternalDebugError(cause)),
+            });
           }
           break;
         }
@@ -814,10 +839,28 @@ export const createOpenAIResponsesWebSocketEvents = (
         }
 
         if (terminalEvent !== undefined) continue;
+        if (event.type === 'error') {
+          turnFailed = true;
+          if (turn.created) turn.terminal = true;
+          const errorMessage = 'message' in event && typeof event.message === 'string' && event.message.length > 0
+            ? event.message
+            : 'error' in event && typeof event.error.message === 'string' && event.error.message.length > 0
+              ? event.error.message
+              : 'Upstream OpenAI Responses SSE error';
+          dump?.failed(errorMessage);
+          dumpErrorRecorded = true;
+          const renumbered = sequence.renumber(event);
+          sendJson(socket, renumbered, eventId, dump, true);
+          streamed = true;
+          continue;
+        }
         if (isOpenAIResponsesTerminalEvent(event)) {
           turn.terminal = true;
           terminalEvent = event;
-          if (event.type === 'response.incomplete' && event.response.error != null) {
+          if (
+            event.type === 'response.failed'
+            || (event.type === 'response.incomplete' && event.response.error != null)
+          ) {
             turnFailed = true;
           }
           continue;
@@ -854,6 +897,7 @@ export const createOpenAIResponsesWebSocketEvents = (
     } catch (panic) {
       turnFailed = true;
       turnStatus = 500;
+      onPanic(panic);
       dump?.failed(panic);
       dumpErrorRecorded = true;
       if (closed || connectionAbort.signal.aborted) {
@@ -865,7 +909,6 @@ export const createOpenAIResponsesWebSocketEvents = (
       turn.requestInterrupt = undefined;
       if (!pullPanicHandled) {
         if (pendingOutcome?.kind === 'throw') {
-          cursorNeedsDiscard = false;
           sessionScheduler(Promise.reject(pendingOutcome.error));
         } else if (pendingPull !== undefined && pendingOutcome === undefined) {
           sessionScheduler(pendingPull.then(() => undefined));
@@ -876,10 +919,7 @@ export const createOpenAIResponsesWebSocketEvents = (
         if (!dumpErrorRecorded) dump?.failed('responses ws turn failed');
         evictPreviousResponse();
       }
-      if (cursorNeedsDiscard) {
-        cursor.discard();
-      }
-      host.abort(call).discard();
+      host.abort(activeCall).discard();
       host.close();
       if (dump !== null) {
         sessionScheduler(dump.write({
@@ -895,9 +935,9 @@ export const createOpenAIResponsesWebSocketEvents = (
     onClose: closeActiveConnection,
     onError: closeActiveConnection,
     onMessage: (event, socket) => {
-      const control = parseControlMessage(event.data);
-      if (control?.type === 'response.interrupt') {
-        sessionScheduler(handleInterruptMessage(control, socket));
+      const frame = decodeClientFrame(event.data);
+      if (frame.kind === 'parsed' && isJsonObject(frame.value) && frame.value.type === 'response.interrupt') {
+        sessionScheduler(handleInterruptMessage(frame.value as OpenAIResponsesWebSocketClientEvent, socket));
         return;
       }
 
@@ -912,13 +952,14 @@ export const createOpenAIResponsesWebSocketEvents = (
           };
           activeTurn = turn;
           try {
-            await handleClientMessage(socket, event.data, turn);
+            await handleClientFrame(socket, frame, turn);
           } finally {
             if (activeTurn === turn) activeTurn = undefined;
-            if (turn.terminal) terminalResponseIds.add(turn.responseId);
+            if (turn.terminal) recordTerminalResponseId(turn.responseId);
           }
         })
         .catch(error => {
+          onPanic(error);
           if (!closed) sendError(socket, 500, serverErrorEnvelope(error));
         });
       sessionScheduler(queue);
@@ -933,7 +974,23 @@ export const createOpenAIResponsesWebSocketHandler = (
     return Response.json({ error: 'Expected Upgrade: websocket' }, { status: 426 });
   }
 
-  const events = createOpenAIResponsesWebSocketEvents(c, options);
+  const runtime = options.resolveRuntime(c);
+  const events = createOpenAIResponsesWebSocketEvents(c, {
+    entry: options.entry,
+    plugins: options.plugins,
+    repo: runtime.repo,
+    waitUntil: runtime.waitUntil,
+    ...(runtime.imageProcessor !== undefined ? { imageProcessor: runtime.imageProcessor } : {}),
+    ...(runtime.localWebSearch !== undefined ? { localWebSearch: runtime.localWebSearch } : {}),
+    ...(options.createSession !== undefined ? { createSession: options.createSession } : {}),
+    ...(options.runtimeLocation !== undefined ? { runtimeLocation: options.runtimeLocation } : {}),
+    ...(options.keepAliveIntervalMs !== undefined ? { keepAliveIntervalMs: options.keepAliveIntervalMs } : {}),
+    ...(options.maxTerminalResponseIds !== undefined ? { maxTerminalResponseIds: options.maxTerminalResponseIds } : {}),
+    ...(options.reauthenticate !== undefined ? { reauthenticate: options.reauthenticate } : {}),
+    ...(options.createResponseId !== undefined ? { createResponseId: options.createResponseId } : {}),
+    ...(options.onPanic !== undefined ? { onPanic: options.onPanic } : {}),
+    ...(options.onBackgroundError !== undefined ? { onBackgroundError: options.onBackgroundError } : {}),
+  });
   c.header(OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE);
   if (upgradeResolver !== null) {
     return await upgradeResolver(c, events);

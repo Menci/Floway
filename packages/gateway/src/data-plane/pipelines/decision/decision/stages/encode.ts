@@ -1,61 +1,50 @@
-import { gatewayOperationFacts, type SelectedCandidate } from '../../../common/facts.ts';
-import { encodeUtf8, parseJsonBytes } from '../../../common/lib/body-reader.ts';
-import { renderProtocolError } from '../../../common/lib/errors.ts';
-import { mergeForwardedHttpHeaders } from '../../../common/lib/headers.ts';
+import type { SelectedCandidate } from '../../../common/facts.ts';
+import {
+  bytesHttpResponse,
+  jsonHttpResponse,
+  protocolErrorHttpResponse,
+} from '../../../common/lib/encode-response.ts';
+import { decisionFacts } from '../lib/facts.ts';
 import { getHeader, type HttpResponseFact } from '@floway-dev/http';
 import { optional, required } from '@floway-dev/pipeline';
 import type { DecisionProtocol } from '@floway-dev/protocols/common';
 import {
-  parseDecisionResponse,
   renderDecisionResponse,
+  type CanonicalDecisionResponse,
 } from '@floway-dev/protocols/decision';
 import type { UpstreamOutcome } from '@floway-dev/upstream';
 
 export const createDecisionEncodeStage = (dialect: DecisionProtocol) =>
-  gatewayOperationFacts<'decision'>().defineStage({
-    name: `decision:${dialect}:encode`,
+  decisionFacts.defineStage({
+    name: `encode:decision:${dialect}`,
     through: {
       response: {
         needs: {
           http: required<HttpResponseFact | null>(),
           outcome: required<UpstreamOutcome<'decision'>>(),
           selectedCandidate: optional<SelectedCandidate>(),
+          decodedDecision: optional<CanonicalDecisionResponse>(),
         },
         provides: {
           http: required<HttpResponseFact | null>(),
         },
-        consumes: ['outcome'],
+        consumes: ['outcome', 'decodedDecision'],
       },
     },
     execute: async (facts, scope) => {
       const back = await scope.next(facts);
-      const { outcome, ...rest } = back;
+      const { outcome, decodedDecision, ...rest } = back;
+      const startedAt = back.http?.startedAt ?? performance.now();
 
       if (outcome.kind === 'error') {
-        if (scope.signal.aborted) {
-          return {
-            ...rest,
-            http: {
-              status: 499,
-              headers: [],
-              body: new Uint8Array(),
-              startedAt: back.http?.startedAt ?? performance.now(),
-            },
-          };
-        }
-        scope.services.dump?.error(
-          outcome.error.source === 'upstream' ? 'upstream' : 'gateway',
-          back.selectedCandidate?.upstream.id,
-        );
-        const rendered = renderProtocolError(outcome.error, back.http, 'openai');
         return {
           ...rest,
-          http: {
-            status: rendered.status,
-            headers: rendered.headers,
-            body: rendered.body,
-            startedAt: back.http?.startedAt ?? performance.now(),
-          },
+          http: protocolErrorHttpResponse(outcome.error, back.http, 'openai', {
+            signal: scope.signal,
+            ...(scope.services.dump !== undefined ? { dump: scope.services.dump } : {}),
+            ...(back.selectedCandidate !== undefined ? { upstreamId: back.selectedCandidate.upstream.id } : {}),
+            startedAt,
+          }),
         };
       }
 
@@ -69,32 +58,18 @@ export const createDecisionEncodeStage = (dialect: DecisionProtocol) =>
           ?? 'application/json';
         return {
           ...rest,
-          http: {
-            status: back.http?.status ?? 200,
-            headers: mergeForwardedHttpHeaders([['content-type', contentType]], back.http?.headers),
-            body: outcome.value,
-            startedAt: back.http?.startedAt ?? performance.now(),
-          },
+          http: bytesHttpResponse(outcome.value, back.http, { contentType, startedAt }),
         };
       }
 
-      // Raw-number parsing keeps each probability's source token so a
-      // cross-dialect render writes the exact digits back unchanged.
-      const parsedJson = parseJsonBytes(outcome.value, { preserveRawNumbers: true });
-      if (!parsedJson.ok) {
-        throw new Error(`Invalid upstream decision JSON response: ${parsedJson.message}`);
+      if (decodedDecision === undefined) {
+        throw new Error(`Missing decoded cross-dialect decision response for target protocol ${targetProtocol}`);
       }
-      const canonical = parseDecisionResponse(targetProtocol, parsedJson.value);
-      const rendered = renderDecisionResponse(dialect, canonical);
 
+      const rendered = renderDecisionResponse(dialect, decodedDecision);
       return {
         ...rest,
-        http: {
-          status: back.http?.status ?? 200,
-          headers: mergeForwardedHttpHeaders([['content-type', 'application/json']], back.http?.headers),
-          body: encodeUtf8(JSON.stringify(rendered)),
-          startedAt: back.http?.startedAt ?? performance.now(),
-        },
+        http: jsonHttpResponse(rendered, back.http, { startedAt }),
       };
     },
   });

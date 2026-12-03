@@ -3,7 +3,6 @@ import { openaiChatCompletionsTargetPicker } from './lib/shaping.ts';
 import type { ModelCandidate } from '../../../models/resolution.ts';
 import type {
   ChatTargetApi,
-  GatewayAuth,
   SelectedCandidate,
   UsageEntry,
 } from '../../common/facts.ts';
@@ -31,20 +30,19 @@ import type {
 } from '@floway-dev/upstream';
 
 export interface CreateOpenAIChatCompletionsBodyPipelineOptions {
-  readonly plugins: Readonly<Partial<Record<UpstreamKind, UpstreamPlugin>>>;
+  readonly plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
   readonly targets: Pick<ChatBodyTargets, 'anthropicMessages' | 'openaiResponses' | 'geminiGenerateContent'>;
 }
 
 export const createOpenAIChatCompletionsBodyPipeline = (
   options: CreateOpenAIChatCompletionsBodyPipelineOptions,
 ): ChatBodyPipeline<'openaiChatCompletions'> => {
-  const space = chatOperationFacts<'openaiChatCompletions'>();
+  const space = chatOperationFacts('openaiChatCompletions');
   const egress = createOpenAIChatCompletionsEgressPipeline(options.plugins);
 
   const translateToAnthropic = space.compose('chat:openai-chat-completions->anthropic-messages', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<'openaiChatCompletions'>>(),
@@ -61,8 +59,6 @@ export const createOpenAIChatCompletionsBodyPipeline = (
       targetOp: 'anthropicMessages',
       targetApi: 'anthropicMessages',
       translate: async (payload, candidate, scope) => {
-        // Translation trips always produce an event stream; non-streaming
-        // client delivery is handled by the outer encode stage.
         const trip = await routeOpenAIChatCompletionsViaAnthropicMessages(
           { ...payload, model: candidate.model.id, stream: true },
           {
@@ -86,7 +82,6 @@ export const createOpenAIChatCompletionsBodyPipeline = (
   const translateToResponses = space.compose('chat:openai-chat-completions->openai-responses', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<'openaiChatCompletions'>>(),
@@ -117,7 +112,6 @@ export const createOpenAIChatCompletionsBodyPipeline = (
   const translateToGemini = space.compose('chat:openai-chat-completions->gemini-generate-content', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<'openaiChatCompletions'>>(),
@@ -152,7 +146,6 @@ export const createOpenAIChatCompletionsBodyPipeline = (
   return space.compose('chat:openai-chat-completions:body', {
     entry: {
       'http.headers': required<HttpHeaders>(),
-      auth: required<GatewayAuth>(),
       requestedModel: required<string>(),
       candidate: required<ModelCandidate>(),
       payload: required<UpstreamPayload<'openaiChatCompletions'>>(),
