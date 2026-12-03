@@ -1,5 +1,6 @@
 import type {
   AnthropicMessagesAssistantContentBlock,
+  AnthropicMessagesErrorEventEx,
   AnthropicMessagesRefusalStopDetails,
   AnthropicMessagesResult,
   AnthropicMessagesStreamEventEx,
@@ -8,8 +9,15 @@ import type {
   AnthropicMessagesUsageDelta,
 } from './index.ts';
 import { cloneAnthropicMessagesUsageIterations, splitAnthropicMessagesCacheCreationTokens, usageDeltaKeys } from './usage.ts';
-import { parsePartialJSONWithRawNumbers } from '../common/json.ts';
+import { isJsonObject, parsePartialJSONWithRawNumbers } from '../common/json.ts';
 import { captureExtras } from '../common/reassemble-extras.ts';
+
+export const isAnthropicMessagesErrorEvent = (value: unknown): value is AnthropicMessagesErrorEventEx =>
+  isJsonObject(value)
+  && value.type === 'error'
+  && isJsonObject(value.error)
+  && typeof value.error.type === 'string'
+  && typeof value.error.message === 'string';
 
 const normalizeAnthropicMessagesTextCitations = (value: AnthropicMessagesTextCitation[] | null | undefined): AnthropicMessagesTextCitation[] => value == null ? [] : [...value];
 
@@ -190,7 +198,12 @@ export const createAnthropicMessagesEventAccumulator = (): AnthropicMessagesEven
       if (deltaUsage?.inference_geo != null) usage.inference_geo = deltaUsage.inference_geo;
       break;
     case 'error':
-      throw new Error(`Upstream SSE error: ${event.error?.type ?? 'unknown'}: ${event.error?.message ?? JSON.stringify(event)}`);
+      throw new Error(
+        isAnthropicMessagesErrorEvent(event)
+          ? `${event.error.type}: ${event.error.message}`
+          : `Upstream SSE error: ${JSON.stringify(event)}`,
+        { cause: event },
+      );
     case 'message_stop':
       for (const block of blocks) {
         finalizeToolUseInput(block);
