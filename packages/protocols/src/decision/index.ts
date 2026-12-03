@@ -173,7 +173,6 @@ export { DEFAULT_DECISION_PATHS } from './default-paths.ts';
 export {
   decodeDecisionResponse,
   parseDecisionRequest,
-  parseDecisionResponse,
   parseDecisionUsage,
   renderDecisionResponse,
   serializeDecisionRequest,

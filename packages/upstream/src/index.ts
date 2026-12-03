@@ -5,7 +5,7 @@ export {
 } from './audio.ts';
 
 export type { InternalDebugError } from './error.ts';
-export { internalDebugErrorFields, toInternalDebugError } from './error.ts';
+export { internalDebugErrorFields, safeErrorMessage, toInternalDebugError } from './error.ts';
 
 export type { FlagDefaults, FlagId, FlagOverrides } from './flags.ts';
 export {

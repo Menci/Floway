@@ -209,7 +209,6 @@ export { DEFAULT_RERANK_PATHS } from './rerank/default-paths.ts';
 
 export {
   parseRerankRequest,
-  parseRerankResponse,
   parseRerankUsage,
   rerankRequestIncompatibility,
   renderRerankResponse,
@@ -220,7 +219,6 @@ export { DEFAULT_DECISION_PATHS } from './decision/default-paths.ts';
 
 export {
   parseDecisionRequest,
-  parseDecisionResponse,
   parseDecisionUsage,
   renderDecisionResponse,
   serializeDecisionRequest,

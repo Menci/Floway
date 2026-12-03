@@ -203,6 +203,7 @@ const makeAnthropicPlugin = (
 const makeResponsesGraph = (
   plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
   subRequests: GatewaySubRequestEntries = {} as unknown as GatewaySubRequestEntries,
+  options?: { readonly maxHostedToolsBufferBytes?: number },
 ) => {
   const targets = {
     openaiChatCompletions: () => chatBody,
@@ -211,7 +212,14 @@ const makeResponsesGraph = (
     geminiGenerateContent: () => geminiBody,
   };
   const chatBody = createOpenAIChatCompletionsBodyPipeline({ plugins, targets });
-  const responsesBody = createOpenAIResponsesBodyPipeline({ plugins, targets, subRequests });
+  const responsesBody = createOpenAIResponsesBodyPipeline({
+    plugins,
+    targets,
+    subRequests,
+    ...(options?.maxHostedToolsBufferBytes !== undefined
+      ? { maxHostedToolsBufferBytes: options.maxHostedToolsBufferBytes }
+      : {}),
+  });
   const anthropicBody = createAnthropicMessagesBodyPipeline({ plugins, targets, subRequests });
   const geminiBody = createGeminiGenerateContentBodyPipeline({ plugins, targets });
   const http = createOpenAIResponsesHttpPipeline({ body: () => responsesBody });
@@ -279,7 +287,8 @@ const makeLocalSearchQueryEntry = (
   handler: (
     request: Omit<WebSearchBackendRequest, 'signal'>,
     services: GatewayServices,
-  ) => WebSearchBackendResult,
+    scope: ProducerScope<GatewayServices>,
+  ) => WebSearchBackendResult | Promise<WebSearchBackendResult>,
 ): LocalWebSearchQueryEntry => {
   const space = defineFacts<
     { readonly request: Omit<WebSearchBackendRequest, 'signal'> },
@@ -294,7 +303,7 @@ const makeLocalSearchQueryEntry = (
       name: 'test:local-web-search-query:exec',
       request: { needs: { request: required<Omit<WebSearchBackendRequest, 'signal'>>() } },
       return: { provides: { result: required<WebSearchBackendResult>() } },
-      execute: async (facts, scope) => ({ result: handler(facts.request, scope.services) }),
+      execute: async (facts, scope) => ({ result: await handler(facts.request, scope.services, scope) }),
     }),
   }));
 };
@@ -1406,5 +1415,240 @@ describe('openaiResponses pipeline', () => {
     failJsonHost.host.close();
     await failJsonHost.settle();
     expect(failJsonHost.errors).toEqual([]);
+  });
+
+  test('hosted-tools aborts hanging Round 2 stream promptly on buffer overflow, yields Err first, and settles Round 1 + Round 2 usage', async () => {
+    const repo = new InMemoryRepo();
+    await seedModel(repo, { enabledFlags: ['openai-responses-web-search-shim'] });
+
+    const localWebSearchQuery = makeLocalSearchQueryEntry(() => ({
+      type: 'ok',
+      results: [{
+        title: 'Result',
+        source: 'https://example.com',
+        content: [{ type: 'text', text: 'short' }],
+      }],
+    }));
+
+    let round = 0;
+    let round2Aborted = false;
+    const plugins = new Map<UpstreamKind, UpstreamPlugin>([
+      ['custom', makeResponsesPlugin((_facts, scope) => {
+        round += 1;
+        if (round === 1) {
+          const fnCall: OpenAIResponsesOutputItemEx = {
+            type: 'function_call',
+            id: 'fc_ovf_1',
+            call_id: 'call_ws_ovf_1',
+            name: 'web_search',
+            arguments: JSON.stringify({ search_query: [{ q: 'overflow test' }] }),
+            status: 'completed',
+          };
+          return {
+            http: { status: 200, headers: [], body: null, startedAt: 10 },
+            outcome: {
+              kind: 'stream',
+              stream: scope.createStream<OpenAIResponsesStreamEventEx, ProtocolStreamError<HttpStreamError>>(async function* () {
+                yield { ok: true, value: { type: 'response.created', sequence_number: 0, response: baseResponse() } };
+                yield { ok: true, value: { type: 'response.output_item.added', sequence_number: 1, output_index: 0, item: { ...fnCall, arguments: '', status: 'in_progress' } } };
+                yield { ok: true, value: { type: 'response.output_item.done', sequence_number: 2, output_index: 0, item: fnCall } };
+                yield {
+                  ok: true,
+                  value: {
+                    type: 'response.completed',
+                    sequence_number: 3,
+                    response: baseResponse({
+                      status: 'completed',
+                      output: [fnCall],
+                      usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+                    }),
+                  },
+                };
+              }),
+            },
+          };
+        }
+
+        // Round 2: emits usage, then an oversized item that overflows maxBufferBytes,
+        // then hangs indefinitely until Round 2's AbortSignal fires.
+        return {
+          http: { status: 200, headers: [], body: null, startedAt: 20 },
+          outcome: {
+            kind: 'stream',
+            stream: scope.createStream<OpenAIResponsesStreamEventEx, ProtocolStreamError<HttpStreamError>>(async function* (producer) {
+              const hugeMsg: OpenAIResponsesOutputItemEx = {
+                type: 'message',
+                id: 'msg_ovf',
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: 'A'.repeat(2_048), annotations: [] }],
+              };
+              yield {
+                ok: true,
+                value: {
+                  type: 'response.in_progress',
+                  sequence_number: 0,
+                  response: baseResponse({
+                    usage: { input_tokens: 150, output_tokens: 10, total_tokens: 160 },
+                  }),
+                },
+              };
+              yield {
+                ok: true,
+                value: {
+                  type: 'response.output_item.added',
+                  sequence_number: 1,
+                  output_index: 0,
+                  item: { ...hugeMsg, content: [], status: 'in_progress' },
+                },
+              };
+              yield {
+                ok: true,
+                value: {
+                  type: 'response.output_item.done',
+                  sequence_number: 2,
+                  output_index: 0,
+                  item: hugeMsg,
+                },
+              };
+              if (!producer.signal.aborted) {
+                await new Promise<void>(resolve => {
+                  producer.signal.addEventListener('abort', () => {
+                    round2Aborted = true;
+                    resolve();
+                  }, { once: true });
+                });
+              } else {
+                round2Aborted = true;
+              }
+            }),
+          },
+        };
+      })],
+    ]);
+
+    const subRequests = { localWebSearchQuery } as unknown as GatewaySubRequestEntries;
+    const entry = asEntry(makeResponsesGraph(plugins, subRequests, { maxHostedToolsBufferBytes: 1_024 }).http);
+    const hostScope = createTestHostScope();
+    const call = hostScope.host.run(entry, {
+      'http.url': 'https://gateway.local/v1/responses',
+      'http.method': 'POST',
+      'http.headers': [['content-type', 'application/json']],
+      'http.body': encoder.encode(JSON.stringify({
+        model: 'gpt-5',
+        stream: true,
+        tools: [{ type: 'web_search' }],
+        input: 'overflow round 2',
+      })),
+      'serve.startedAt': 1000,
+    }, { services: makeServices({ repo, plugins }) });
+    const answer = await call;
+
+    const collected = await collectManagedStream(
+      hostScope.host,
+      answer.http!.body as ManagedStream<Uint8Array, HttpStreamError>,
+    );
+    expect(collected.ok).toBe(true);
+    const wire = collected.items.map(chunk => decoder.decode(chunk)).join('');
+    expect(wire).toContain('buffer exceeded maximum size');
+
+    const usage = await hostScope.host.read(answer.usage!);
+    expect(round2Aborted).toBe(true);
+    expect(usage).toHaveLength(1);
+    expect(usage[0]?.billableUsage).toEqual({
+      input: 250,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cacheWrite1h: 0,
+      output: 30,
+    });
+
+    hostScope.host.abort(call).discard();
+    hostScope.host.close();
+    await hostScope.settle();
+    expect(hostScope.errors).toEqual([]);
+  });
+
+  test('hosted-tools web_search forwards sibling sub-request panic to waitUntil instead of swallowing it', async () => {
+    const repo = new InMemoryRepo();
+    await seedModel(repo, { enabledFlags: ['openai-responses-web-search-shim'] });
+
+    const err1 = new Error('web search sub-request 1 panic');
+    const err2 = new Error('web search sub-request 2 panic');
+    const localWebSearchQuery = makeLocalSearchQueryEntry(async (request, _services, scope) => {
+      if (request.query === 'q1') {
+        throw err1;
+      }
+      // Sibling sub-request 2 rejects asynchronously after cleanupAll aborts it.
+      if (!scope.signal.aborted) {
+        await new Promise<void>(resolve => {
+          scope.signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+      }
+      throw err2;
+    });
+
+    const plugins = new Map<UpstreamKind, UpstreamPlugin>([
+      ['custom', makeResponsesPlugin((_facts, scope) => {
+        const fnCall: OpenAIResponsesOutputItemEx = {
+          type: 'function_call',
+          id: 'fc_ws_sib',
+          call_id: 'call_ws_sib',
+          name: 'web_search',
+          arguments: JSON.stringify({ search_query: [{ q: 'q1' }, { q: 'q2' }] }),
+          status: 'completed',
+        };
+        return {
+          http: { status: 200, headers: [], body: null, startedAt: 10 },
+          outcome: {
+            kind: 'stream',
+            stream: scope.createStream<OpenAIResponsesStreamEventEx, ProtocolStreamError<HttpStreamError>>(async function* () {
+              yield { ok: true, value: { type: 'response.created', sequence_number: 0, response: baseResponse() } };
+              yield { ok: true, value: { type: 'response.output_item.added', sequence_number: 1, output_index: 0, item: { ...fnCall, arguments: '', status: 'in_progress' } } };
+              yield { ok: true, value: { type: 'response.output_item.done', sequence_number: 2, output_index: 0, item: fnCall } };
+              yield {
+                ok: true,
+                value: {
+                  type: 'response.completed',
+                  sequence_number: 3,
+                  response: baseResponse({ status: 'completed', output: [fnCall] }),
+                },
+              };
+            }),
+          },
+        };
+      })],
+    ]);
+
+    const subRequests = { localWebSearchQuery } as unknown as GatewaySubRequestEntries;
+    const entry = asEntry(makeResponsesGraph(plugins, subRequests).http);
+    const hostScope = createTestHostScope();
+    const call = hostScope.host.run(entry, {
+      'http.url': 'https://gateway.local/v1/responses',
+      'http.method': 'POST',
+      'http.headers': [['content-type', 'application/json']],
+      'http.body': encoder.encode(JSON.stringify({
+        model: 'gpt-5',
+        stream: true,
+        tools: [{ type: 'web_search' }],
+        input: 'parallel search',
+      })),
+      'serve.startedAt': 1000,
+    }, { services: makeServices({ repo, plugins }) });
+    const answer = await call;
+
+    const collected = await collectManagedStream(
+      hostScope.host,
+      answer.http!.body as ManagedStream<Uint8Array, HttpStreamError>,
+    );
+    expect(collected.ok).toBe(true);
+    const wire = collected.items.map(chunk => decoder.decode(chunk)).join('');
+    expect(wire).toContain('web search sub-request 1 panic');
+
+    hostScope.host.abort(call).discard();
+    hostScope.host.close();
+    await hostScope.settle();
+    expect(hostScope.errors).toContain(err2);
+    expect(hostScope.errors.some(err => err instanceof Error && err.message.includes('has exited'))).toBe(false);
   });
 });

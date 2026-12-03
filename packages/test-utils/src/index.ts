@@ -12,18 +12,14 @@ export {
   collectManagedStream,
   createTestHostScope,
   PIPELINE_CANARY_KEY,
-  stripCanary,
   withCanaryExit,
   withCanaryResponse,
   withCanarySpace,
 } from './pipeline.ts';
 export type { CollectedStream, TestHostScope, WithCanaryFacts } from './pipeline.ts';
 export {
-  mockPerfTelemetryContext,
-  stubInternalModel,
   stubUpstreamModel,
   stubUpstreamRuntimeRepo,
   stubUpstreamServices,
   stubUpstreamSnapshot,
-  testTelemetryModelIdentity,
 } from './stubs.ts';

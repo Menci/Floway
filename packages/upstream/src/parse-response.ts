@@ -1,3 +1,4 @@
+import { safeErrorMessage } from './error.ts';
 import type {
   ProtocolError,
   UpstreamOperation,
@@ -421,9 +422,6 @@ export const parseResponse = async <Op extends UpstreamOperation>(
   };
 };
 
-const formatErrorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
 export const decodeJsonBody = <Value>(
   label: string,
   validate: (parsed: unknown) => Result<Value, unknown>,
@@ -433,11 +431,11 @@ export const decodeJsonBody = <Value>(
   try {
     parsed = parseJSONWithRawNumbers(text);
   } catch (error) {
-    return { ok: false, error: `Invalid ${label} JSON response: ${formatErrorMessage(error)}` };
+    return { ok: false, error: `Invalid ${label} JSON response: ${safeErrorMessage(error)}` };
   }
   const validated = validate(parsed);
   if (!validated.ok) {
-    return { ok: false, error: formatErrorMessage(validated.error) };
+    return { ok: false, error: safeErrorMessage(validated.error) };
   }
   return validated;
 };

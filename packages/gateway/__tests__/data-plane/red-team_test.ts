@@ -10,7 +10,6 @@ import { initDumpBroker, initDumpStore } from '../../src/dump/registry.ts';
 import { MODEL_CATALOG_REVISION } from '../../src/repo/models-cache-contract.ts';
 import { SqlRepo } from '../../src/repo/sql.ts';
 import type { ApiKey, User } from '../../src/repo/types.ts';
-import { upstreamPluginsMap } from '../../src/upstreams/plugins.ts';
 import { installDumpStubs } from '../dump/test-fixtures.ts';
 import { createSqliteTestDb } from '../repo/test-sqlite.ts';
 import {
@@ -18,6 +17,7 @@ import {
   MOCKED_FETCH_EGRESS,
   parseSSEText,
   sseResponse,
+  upstreamPluginsMap,
 } from '../test-utils/app.ts';
 import {
   installWorkerWebSocketRuntime,
@@ -1154,5 +1154,139 @@ describe('hosted-tools Round 2 usage preservation and compact upstream anomaly f
     const byModel = new Map(usageRows.map(row => [row.model, row]));
     expect(byModel.get('gpt-5-shim')?.upstream).toBe('up_cmp_2');
     expect(byModel.get('gpt-5-native')?.upstream).toBe('up_cmp_2');
+  });
+
+  test('keeps HttpCapture exchange complete: true, error: null on Anthropic message_stop and Responses response.completed over hanging keep-alive sockets', async () => {
+    const { repo, apiKey, app, tracker, dumpStubs } = await setupRealSqlApp({ dumpRetentionSeconds: 3600 });
+    await seedCustomUpstream(repo, {
+      id: 'up_keepalive_sse',
+      baseUrl: 'https://keepalive.example.com',
+      endpoints: {
+        anthropicMessages: {},
+        openaiResponses: {},
+      },
+      models: [
+        { id: 'claude-keepalive', endpoints: { anthropicMessages: {} } },
+        { id: 'gpt-keepalive', endpoints: { openaiResponses: {} } },
+      ],
+    });
+
+    const makeHangingSseResponse = (payload: string, signal: AbortSignal): Response => {
+      let sent = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(textEncoder.encode(payload));
+            return;
+          }
+          // Simulate a keep-alive upstream socket that never sends EOF and rejects
+          // with AbortError when fetch's AbortSignal fires during host teardown.
+          return new Promise<void>((_resolve, reject) => {
+            if (signal.aborted) {
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+              return;
+            }
+            signal.addEventListener('abort', () => {
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+            }, { once: true });
+          });
+        },
+      }, { highWaterMark: 0 });
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    };
+
+    const anthropicPayload = [
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_ka","type":"message","role":"assistant","model":"claude-keepalive","content":[],"stop_reason":null,"stop_details":null,"stop_sequence":null,"container":null,"usage":{"input_tokens":7,"output_tokens":0}}}\n\n',
+      'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}\n\n',
+      'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_details":null,"stop_sequence":null,"container":null},"usage":{"output_tokens":2}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ].join('');
+
+    const baseResp = {
+      id: 'resp_ka',
+      object: 'response',
+      created_at: 1,
+      model: 'gpt-keepalive',
+      status: 'in_progress',
+      output: [],
+      incomplete_details: null,
+      error: null,
+    };
+    const msgItem = {
+      type: 'message',
+      id: 'msg_r_ka',
+      role: 'assistant',
+      status: 'completed',
+      content: [{ type: 'output_text', text: 'hello', annotations: [] }],
+    };
+    const responsesPayload = [
+      `event: response.created\ndata: ${JSON.stringify({ type: 'response.created', sequence_number: 0, response: baseResp })}\n\n`,
+      `event: response.output_item.added\ndata: ${JSON.stringify({ type: 'response.output_item.added', sequence_number: 1, output_index: 0, item: msgItem })}\n\n`,
+      `event: response.output_item.done\ndata: ${JSON.stringify({ type: 'response.output_item.done', sequence_number: 2, output_index: 0, item: msgItem })}\n\n`,
+      `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', sequence_number: 3, response: { ...baseResp, status: 'completed', output: [msgItem], usage: { input_tokens: 9, output_tokens: 3, total_tokens: 12 } } })}\n\n`,
+    ].join('');
+
+    await withMockedFetch(
+      async request => {
+        const url = new URL(request.url);
+        if (url.pathname === '/v1/messages') {
+          return makeHangingSseResponse(anthropicPayload, request.signal);
+        }
+        if (url.pathname === '/v1/responses') {
+          return makeHangingSseResponse(responsesPayload, request.signal);
+        }
+        throw new Error(`Unexpected upstream fetch ${request.url}`);
+      },
+      async () => {
+        const anthRes = await app.request('/v1/messages', {
+          method: 'POST',
+          headers: {
+            'x-api-key': apiKey.key,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: 'claude-keepalive',
+            max_tokens: 16,
+            stream: true,
+            messages: [{ role: 'user', content: 'hi' }],
+          }),
+        });
+        expect(anthRes.status).toBe(200);
+        expect(await anthRes.text()).toContain('message_stop');
+
+        const respRes = await app.request('/v1/responses', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${apiKey.key}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: 'gpt-keepalive',
+            stream: true,
+            input: 'hello',
+          }),
+        });
+        expect(respRes.status).toBe(200);
+        expect(await respRes.text()).toContain('response.completed');
+      },
+    );
+
+    await tracker.drain();
+    expect(tracker.errors).toEqual([]);
+
+    const keyDumps = dumpStubs.stored.filter(entry => entry.keyId === apiKey.id).map(entry => entry.record);
+    expect(keyDumps).toHaveLength(2);
+    for (const record of keyDumps) {
+      expect(record.meta.error).toBeNull();
+      expect(record.capture?.exchanges).toHaveLength(1);
+      expect(record.capture?.exchanges[0]?.response?.complete).toBe(true);
+      expect(record.capture?.exchanges[0]?.response?.error).toBeNull();
+    }
   });
 });

@@ -17,9 +17,5 @@ export const upstreamPluginsByKind: Readonly<Record<UpstreamKind, UpstreamPlugin
   ollama: ollamaUpstreamPlugin,
 };
 
-export const upstreamPluginsMap: ReadonlyMap<UpstreamKind, UpstreamPlugin> = new Map(
-  Object.entries(upstreamPluginsByKind) as [UpstreamKind, UpstreamPlugin][],
-);
-
 export const flagDefaultsForKind = (kind: UpstreamKind): FlagDefaults =>
   upstreamPluginsByKind[kind].defaultFlags;

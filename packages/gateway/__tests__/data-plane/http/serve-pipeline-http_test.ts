@@ -15,9 +15,9 @@ import { createDataPlanePipelines } from '../../../src/data-plane/pipelines/http
 import { initDumpBroker, initDumpStore } from '../../../src/dump/registry.ts';
 import type { AuthVars } from '../../../src/middleware/auth.ts';
 import type { ApiKey, User } from '../../../src/repo/types.ts';
-import { upstreamPluginsMap } from '../../../src/upstreams/plugins.ts';
 import { installDumpStubs } from '../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../repo/memory.ts';
+import { upstreamPluginsMap } from '../../test-utils/app.ts';
 import type { HttpHeaders, HttpResponseFact, HttpStreamError } from '@floway-dev/http';
 import { asEntry, optional, required, type Deferred } from '@floway-dev/pipeline';
 import { stubUpstreamModel } from '@floway-dev/test-utils';
@@ -482,5 +482,60 @@ describe('servePipelineHttp', () => {
     const usage = await repo.usage.listAll();
     expect(usage).toHaveLength(1);
     expect(usage[0]!.model).toBe('gpt-test');
+  });
+
+  test('cancelling a streaming response with a null-prototype or throwing reason still runs finalizeStream and closes host', async () => {
+    const repo = new InMemoryRepo();
+    const { waitUntil, drain, errors } = createWaitUntilTracker();
+    const { stored } = installDumpStubs(initDumpStore, initDumpBroker);
+    let observedSignal: AbortSignal | undefined;
+
+    const hangingEntry = makeEntry('hanging-null-cancel', async (_facts, scope) => {
+      observedSignal = scope.signal;
+      const stream = scope.createStream<Uint8Array, HttpStreamError>(async function* (producer) {
+        yield { ok: true, value: encodeUtf8('first-chunk\n') };
+        if (!producer.signal.aborted) {
+          await new Promise<void>(resolve => {
+            producer.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+        }
+      });
+      return {
+        http: {
+          status: 200,
+          headers: [['content-type', 'text/plain']],
+          body: stream,
+          startedAt: 1,
+        },
+      };
+    });
+
+    const apiKey = makeApiKey({ dumpRetentionSeconds: 3600 });
+    const app = makeHostApp(apiKey, c => servePipelineHttp(c, {
+      entry: hangingEntry,
+      panicResponse: DATA_PLANE_HTTP_ROUTES_BY_ID.openaiChatCompletions.panicResponse,
+      plugins: new Map(),
+      repo,
+      waitUntil,
+      runtimeLocation: 'TEST',
+    }));
+
+    const response = await app.request('/v1/chat/completions', { method: 'POST', body: '{}' });
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    expect(first.done).toBe(false);
+
+    const nullProtoReason = Object.create(null) as Record<string, unknown>;
+    nullProtoReason.reason = 'disconnect';
+    await expect(reader.cancel(nullProtoReason)).resolves.toBeUndefined();
+
+    expect(observedSignal?.aborted).toBe(true);
+    await drain();
+    expect(errors).toEqual([]);
+
+    const keyRecords = stored.filter(entry => entry.keyId === apiKey.id).map(entry => entry.record);
+    expect(keyRecords).toHaveLength(1);
+    expect(keyRecords[0]!.meta.error).toEqual({ kind: 'failed', reason: '[object Object]' });
   });
 });

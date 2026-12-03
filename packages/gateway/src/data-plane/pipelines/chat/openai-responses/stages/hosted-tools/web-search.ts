@@ -465,6 +465,7 @@ const createTrackedSubRequestRunner = (
   producer: ProducerScope<GatewayServices>,
 ): TrackedSubRequestRunner => {
   const active = new Map<Promise<unknown>, Promise<unknown>>();
+  const rejectedErrors: unknown[] = [];
   let closed = false;
   const track = <T>(call: Promise<T>): Promise<T> => {
     const settled = call.then(
@@ -473,7 +474,10 @@ const createTrackedSubRequestRunner = (
         return value;
       },
       error => {
-        if (!closed && active.delete(call)) producer.abort(call, error).discard();
+        if (!closed && active.delete(call)) {
+          rejectedErrors.push(error);
+          producer.abort(call, error).discard();
+        }
         throw error;
       },
     );
@@ -483,8 +487,28 @@ const createTrackedSubRequestRunner = (
   const cleanupAll = (reason?: unknown): void => {
     if (closed) return;
     closed = true;
+    // Siblings that already rejected before cleanupAll ran had `rejectionObserved`
+    // flipped to true by `track(call)`, so pipeline discard skipped waitUntil and
+    // `Promise.all` dropped non-primary rejections. Forward every non-primary error.
+    let skippedPrimary = false;
+    for (const err of rejectedErrors) {
+      if (!skippedPrimary && reason !== undefined && Object.is(err, reason)) {
+        skippedPrimary = true;
+        continue;
+      }
+      producer.detach(async () => {
+        throw err;
+      });
+    }
+    rejectedErrors.length = 0;
+
     for (const [call, settled] of active) {
-      void settled.catch(() => undefined);
+      // Register the detached waiter synchronously while `producer` is active so
+      // any sibling panic settling after cleanupAll reaches `waitUntil` without
+      // hitting scope-exited errors or swallowing the rejection.
+      producer.detach(async () => {
+        await settled;
+      });
       producer.abort(call, reason).discard();
     }
     active.clear();

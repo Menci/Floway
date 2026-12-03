@@ -56,6 +56,7 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   internalDebugErrorFields,
+  safeErrorMessage,
   toInternalDebugError,
   type ProtocolError,
   type UpstreamKind,
@@ -787,7 +788,7 @@ export const createOpenAIResponsesWebSocketEvents = (
           if (turn.created) turn.terminal = true;
           const messageText = err.kind === 'transport'
             ? err.message
-            : (err.cause instanceof Error ? err.cause.message : String(err.cause));
+            : safeErrorMessage(err.cause);
           dump?.failed(messageText);
           dumpErrorRecorded = true;
           const failureEvent = err.kind === 'protocol' && err.event !== undefined ? err.event : undefined;

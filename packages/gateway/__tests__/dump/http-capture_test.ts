@@ -140,7 +140,7 @@ test('genuine mid-stream cancel without markComplete records complete: false and
   expect(capture.exchanges[0]?.response?.error).toContain('client disconnected');
 });
 
-test('markComplete never masks a genuine transport read error', async () => {
+test('unmarked pre-completion TCP RST keeps complete: false and error text', async () => {
   const capture = new HttpCapture();
   const failure = new Error('socket reset');
   let sent = false;
@@ -160,10 +160,121 @@ test('markComplete never masks a genuine transport read error', async () => {
   );
   const response = await fetcher('https://upstream.test/v1/chat/completions', {});
   await expect(response.text()).rejects.toBe(failure);
-  capture.markComplete();
 
   expect(capture.exchanges[0]?.response?.complete).toBe(false);
   expect(capture.exchanges[0]?.response?.error).toContain('socket reset');
+});
+
+test('pull hitting AbortError when signal is aborted or post-[DONE] TCP RST before markComplete still yields complete: true, error: null once marked', async () => {
+  // Race A: host abort fires init.signal and inner reader.read() rejects with AbortError before markComplete().
+  const captureA = new HttpCapture();
+  const abortController = new AbortController();
+  const rawDoneA = 'event: message_stop\ndata: {"type":"message_stop"}\n\n';
+  let sentA = false;
+  const abortingStream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (!sentA) {
+        sentA = true;
+        controller.enqueue(utf8(rawDoneA));
+        return;
+      }
+      return new Promise<void>((_resolve, reject) => {
+        if (abortController.signal.aborted) {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+          return;
+        }
+        abortController.signal.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+        }, { once: true });
+      });
+    },
+  }, { highWaterMark: 0 });
+  const fetcherA = captureA.wrapFetcher(
+    async () => new Response(abortingStream, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    'upstream-race-a',
+  );
+  const responseA = await fetcherA('https://upstream.test/v1/messages', {
+    method: 'POST',
+    body: utf8('{}'),
+    signal: abortController.signal,
+  });
+  const readerA = responseA.body!.getReader();
+  await readerA.read();
+  const secondReadA = readerA.read();
+  abortController.abort();
+  await expect(secondReadA).rejects.toThrow();
+
+  // Before markComplete, aborted mid-stream records incomplete with cancel error.
+  expect(captureA.exchanges[0]?.response?.complete).toBe(false);
+  expect(captureA.exchanges[0]?.response?.error).toContain('aborted');
+
+  // Once protocol completion marks the exchange complete, snapshot clears post-protocol error.
+  captureA.markComplete();
+  expect(captureA.exchanges[0]?.response).toMatchObject({
+    complete: true,
+    error: null,
+    body: { encoding: 'utf8', data: rawDoneA },
+  });
+
+  // Race B: queued TCP RST arrives after [DONE] before markComplete() runs.
+  const captureB = new HttpCapture();
+  const rawDoneB = 'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n';
+  const resetError = new Error('ECONNRESET after [DONE]');
+  let sentB = false;
+  const rstStream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (!sentB) {
+        sentB = true;
+        controller.enqueue(utf8(rawDoneB));
+        return;
+      }
+      controller.error(resetError);
+    },
+  }, { highWaterMark: 0 });
+  const fetcherB = captureB.wrapFetcher(
+    async () => new Response(rstStream, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    'upstream-race-b',
+  );
+  const responseB = await fetcherB('https://upstream.test/v1/chat/completions', { method: 'POST', body: utf8('{}') });
+  const readerB = responseB.body!.getReader();
+  await readerB.read();
+  await expect(readerB.read()).rejects.toBe(resetError);
+  captureB.markComplete();
+
+  expect(captureB.exchanges[0]?.response).toMatchObject({
+    complete: true,
+    error: null,
+    body: { encoding: 'utf8', data: rawDoneB },
+  });
+});
+
+test('cancelling a captured response with null-prototype or throwing reason still cancels inner reader and releases lock', async () => {
+  const capture = new HttpCapture();
+  let innerCancelled = false;
+  const openStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(utf8('data: chunk\n\n'));
+    },
+    cancel() {
+      innerCancelled = true;
+    },
+  });
+  const fetcher = capture.wrapFetcher(
+    async () => new Response(openStream, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    'upstream-null-cancel',
+  );
+  const response = await fetcher('https://upstream.test/v1/chat/completions', { method: 'POST', body: utf8('{}') });
+  const reader = response.body!.getReader();
+  await reader.read();
+
+  const nullProtoReason = Object.create(null) as Record<string, unknown>;
+  nullProtoReason.code = 'abort';
+  await expect(reader.cancel(nullProtoReason)).resolves.toBeUndefined();
+
+  expect(innerCancelled).toBe(true);
+  expect(openStream.locked).toBe(false);
+  expect(capture.exchanges[0]?.response?.complete).toBe(false);
+  expect(capture.exchanges[0]?.response?.error).toBe('[object Object]');
 });
 
 test('transport read error after markComplete preserves complete: true and error: null', async () => {

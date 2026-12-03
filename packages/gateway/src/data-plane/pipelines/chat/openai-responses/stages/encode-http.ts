@@ -41,6 +41,7 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   internalDebugErrorFields,
+  safeErrorMessage,
   toInternalDebugError,
   type UpstreamOutcome,
 } from '@floway-dev/upstream';
@@ -237,7 +238,7 @@ export const createEncodeOpenAIResponsesHttpStage = (
             onError: error => {
               const message = error.kind === 'transport'
                 ? error.message
-                : error.cause instanceof Error ? error.cause.message : String(error.cause);
+                : safeErrorMessage(error.cause);
               if (!producer.signal.aborted) {
                 producer.services.dump?.failed(message);
               }
@@ -339,7 +340,7 @@ export const createEncodeOpenAIResponsesHttpStage = (
         ? rawFailed
         : undefined;
       if (notification !== undefined) {
-        const message = err.cause instanceof Error ? err.cause.message : String(err.cause);
+        const message = safeErrorMessage(err.cause);
         scope.services.dump?.failed(message);
         const { sequence_number: _seq, ...body } = notification;
         return {
@@ -353,7 +354,7 @@ export const createEncodeOpenAIResponsesHttpStage = (
         };
       }
       if (failed !== undefined && isJsonObject(failed.response)) {
-        const message = err.cause instanceof Error ? err.cause.message : String(err.cause);
+        const message = safeErrorMessage(err.cause);
         scope.services.dump?.failed(message);
         return {
           ...rest,

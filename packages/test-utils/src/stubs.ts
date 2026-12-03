@@ -1,9 +1,6 @@
 import { testFetcher } from './mock-fetch.ts';
 import type {
   FlagId,
-  InternalModel,
-  PerformanceTelemetryContext,
-  TelemetryModelIdentity,
   UpstreamModel,
   UpstreamRuntimeRepo,
   UpstreamServices,
@@ -18,32 +15,6 @@ export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): Upstr
   endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
   opaqueBlobCompatibilityScope: { bindToUpstream: true },
   enabledFlags: [] as readonly FlagId[],
-  ...overrides,
-});
-
-export const stubInternalModel = (
-  overrides: Partial<InternalModel> = {},
-): InternalModel => ({
-  id: 'test-model',
-  limits: {},
-  kind: 'chat',
-  endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
-  ...overrides,
-});
-
-export const testTelemetryModelIdentity: TelemetryModelIdentity = {
-  model: 'test-model',
-  upstream: 'test-upstream',
-  modelKey: 'test-model-key',
-  pricing: null,
-};
-
-export const mockPerfTelemetryContext = (overrides: Partial<PerformanceTelemetryContext> = {}): PerformanceTelemetryContext => ({
-  keyId: 'test-key',
-  model: 'test-model',
-  upstream: 'test-upstream',
-  operation: 'chat',
-  runtimeLocation: 'SJC',
   ...overrides,
 });
 

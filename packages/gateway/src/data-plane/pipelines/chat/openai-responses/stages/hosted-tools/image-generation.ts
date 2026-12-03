@@ -41,7 +41,7 @@ import {
   type OpenAIResponsesOutputImageGenerationCall,
   type OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
-import type { ProtocolError } from '@floway-dev/upstream';
+import { safeErrorMessage, type ProtocolError } from '@floway-dev/upstream';
 
 export const SHIM_TOOL_NAME = 'image_generation';
 export const DEFAULT_IMAGE_MODEL = 'gpt-image-2';
@@ -1184,7 +1184,7 @@ const streamImageGeneration = (
           }
           const message = item.error.kind === 'transport'
             ? item.error.message
-            : item.error.cause instanceof Error ? item.error.cause.message : String(item.error.cause);
+            : safeErrorMessage(item.error.cause);
           return imageTerminal(prompt, action, {
             ok: false,
             error: {

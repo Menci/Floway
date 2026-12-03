@@ -34,6 +34,7 @@ export interface CreateOpenAIResponsesBodyPipelineOptions {
   readonly plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
   readonly targets: Pick<ChatBodyTargets, 'openaiChatCompletions' | 'anthropicMessages' | 'geminiGenerateContent'>;
   readonly subRequests: GatewaySubRequestEntries;
+  readonly maxHostedToolsBufferBytes?: number;
 }
 
 const translateEntrySlots = () => ({
@@ -153,6 +154,9 @@ export const createOpenAIResponsesBodyPipeline = (
       collaborationShimStage,
       createOpenAIResponsesHostedToolsStage({
         subRequests: options.subRequests,
+        ...(options.maxHostedToolsBufferBytes !== undefined
+          ? { maxBufferBytes: options.maxHostedToolsBufferBytes }
+          : {}),
       }),
     ],
     ending: createChatBodyDispatchStage({

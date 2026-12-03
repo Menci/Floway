@@ -1018,13 +1018,14 @@ const consumeTurnStreaming = async function* (
 
 export interface CreateOpenAIResponsesHostedToolsStageOptions {
   readonly subRequests: GatewaySubRequestEntries;
+  readonly maxBufferBytes?: number;
 }
 
 export const createOpenAIResponsesHostedToolsStage = (
   options: CreateOpenAIResponsesHostedToolsStageOptions,
 ) => {
   const registrations: readonly ServerToolRegistration[] = [webSearchServerTool, imageGenerationServerTool];
-  const maxBufferBytes = DEFAULT_MAX_COLLECTED_RESPONSE_BYTES;
+  const maxBufferBytes = options.maxBufferBytes ?? DEFAULT_MAX_COLLECTED_RESPONSE_BYTES;
 
   return chatOperationFacts('openaiResponses').defineStage({
     name: 'openai-responses:hosted-tools',
@@ -1480,8 +1481,6 @@ export const createOpenAIResponsesHostedToolsStage = (
                   { kind: 'failed', error: responseErrorFromNotification(notification) },
                   active,
                 ) as unknown as JsonObject;
-                await collectNextUsage();
-                disposeNext();
                 yield {
                   ok: false,
                   error: {
@@ -1516,32 +1515,29 @@ export const createOpenAIResponsesHostedToolsStage = (
                   const ok = yield* materializeSlots(currentTurn.dispatchedSlots);
                   if (!ok) return;
                 }
-                // Discard the inner cursor and collect Round 2+ usage BEFORE
-                // yielding `Err` so a consumer that immediately stops on `Err`
-                // never bypasses billable Round 2 token accounting.
-                nextCursor.discard();
-                await collectNextUsage();
-                disposeNext();
                 yield { ok: false, error: rewriteTurnProtocolError(err) };
                 return;
               }
-              nextCursor.discard();
-              await collectNextUsage();
-              disposeNext();
             } catch (panic) {
               panicked = true;
               nextCursor?.discard();
               disposeNext(panic);
               throw panic;
             } finally {
-              nextCursor?.discard();
               if (!panicked) {
                 try {
+                  // Phase-1 abort fires Round 2+'s AbortSignal immediately (stopping
+                  // any hanging or runaway upstream stream) while keeping `nextAnswer.usage`
+                  // alive in custody until `collectNextUsage()` settles; inner `finally`
+                  // then discards `nextCall`.
+                  producer.abort(nextCall);
+                  nextCursor?.discard();
                   await collectNextUsage();
                 } finally {
                   disposeNext();
                 }
               } else {
+                nextCursor?.discard();
                 disposeNext();
               }
             }

@@ -501,6 +501,10 @@ export const collectOpenAIResponsesCompactionTurn = async (
       scope.read(answer.outcome.stream),
       maxBytes,
     );
+    // Phase-1 abort fires the child turn's AbortSignal immediately after stream
+    // collection stops (including early overflow on a hanging upstream) while
+    // keeping `answer.usage` alive in custody until `scope.read` settles.
+    scope.abort(call);
     const usageEntries = answer.usage !== undefined ? await scope.read(answer.usage) : [];
     if (!collected.ok) {
       return {

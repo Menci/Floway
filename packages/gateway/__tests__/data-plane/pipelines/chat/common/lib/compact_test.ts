@@ -7,21 +7,25 @@ import {
   runOpenAIResponsesCompactionShim,
   type OpenAIResponsesChildAnswer,
 } from '../../../../../../src/data-plane/pipelines/chat/common/lib/compact.ts';
+import type { UsageEntry } from '../../../../../../src/data-plane/pipelines/common/facts.ts';
 import {
   createGatewayServices,
   type GatewayRequestAuth,
   type GatewayServices,
 } from '../../../../../../src/data-plane/pipelines/common/services.ts';
 import { InMemoryRepo } from '../../../../../repo/memory.ts';
+import type { HttpStreamError } from '@floway-dev/http';
 import {
   asEntry,
   createHostScope,
   defineFacts,
   required,
 } from '@floway-dev/pipeline';
+import type { ProtocolStreamError } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesResultEx,
+  OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import { stubUpstreamModel, stubUpstreamSnapshot } from '@floway-dev/test-utils';
 
@@ -336,6 +340,171 @@ describe('OpenAI Responses compaction orchestration', () => {
     const call = host.run(entry, { run: true }, { services: makeServices() });
     const out = await call;
     expect(out).toEqual({ ok: true, text: 'Collected from stream' });
+    expect(innerAborted).toBe(true);
+    host.discard(call);
+    host.close();
+  });
+
+  test('collectOpenAIResponsesCompactionTurn aborts a hanging overflowing stream before awaiting usage and returns bounded 502 error', async () => {
+    type InnerResponse = {
+      readonly http: OpenAIResponsesChildAnswer['http'];
+      readonly outcome: OpenAIResponsesChildAnswer['outcome'];
+      readonly selectedCandidate: NonNullable<OpenAIResponsesChildAnswer['selectedCandidate']>;
+      readonly usage: NonNullable<OpenAIResponsesChildAnswer['usage']>;
+    };
+    const innerSpace = defineFacts<{ readonly run: true }, InnerResponse, GatewayServices>({
+      handles: { response: { outcome: { stream: true } } },
+    });
+    const outerSpace = defineFacts<
+      { readonly run: true },
+      { readonly kind: 'ok' | 'error'; readonly status: number | undefined; readonly inputTokens: number; readonly outputTokens: number },
+      GatewayServices
+    >();
+
+    let innerAborted = false;
+    const innerEnding = innerSpace.defineStage({
+      name: 'inner-hanging-overflow',
+      request: { needs: { run: required<true>() } },
+      return: {
+        provides: {
+          http: required<InnerResponse['http']>(),
+          outcome: required<InnerResponse['outcome']>(),
+          selectedCandidate: required<InnerResponse['selectedCandidate']>(),
+          usage: required<InnerResponse['usage']>(),
+        },
+      },
+      execute: async (_facts, scope) => {
+        let resolveUsage!: (entries: readonly UsageEntry[]) => void;
+        const usagePromise = new Promise<readonly UsageEntry[]>(resolve => {
+          resolveUsage = resolve;
+        });
+
+        const stream = scope.createStream<OpenAIResponsesStreamEventEx, ProtocolStreamError<HttpStreamError>>(async function* (producer) {
+          try {
+            yield {
+              ok: true,
+              value: {
+                type: 'response.output_item.done',
+                sequence_number: 0,
+                output_index: 0,
+                item: {
+                  type: 'message',
+                  id: 'msg_huge',
+                  role: 'assistant',
+                  status: 'completed',
+                  content: [{ type: 'output_text', text: 'x'.repeat(1_024), annotations: [] }],
+                },
+              },
+            };
+            // Simulate a runaway/non-closing upstream stream that only unblocks when aborted.
+            if (!producer.signal.aborted) {
+              await new Promise<void>(resolve => {
+                producer.signal.addEventListener('abort', () => {
+                  innerAborted = true;
+                  resolve();
+                }, { once: true });
+              });
+            } else {
+              innerAborted = true;
+            }
+          } finally {
+            resolveUsage([{
+              modelIdentity: { model: 'gpt-5', upstream: 'up_1', modelKey: 'gpt-5', pricing: null },
+              billableUsage: { input: 80, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 12 },
+            }]);
+          }
+        });
+
+        return {
+          http: { status: 200, headers: [], body: null, startedAt: 1 },
+          outcome: { kind: 'stream', stream },
+          selectedCandidate: {
+            upstream: stubUpstreamSnapshot({ id: 'up_1' }),
+            model: stubUpstreamModel({ id: 'gpt-5' }),
+          },
+          usage: scope.createDeferred(async () => await usagePromise),
+        };
+      },
+    });
+
+    const innerPipeline = innerSpace.compose('test:compact-overflow-inner', {
+      entry: { run: required<true>() },
+      exit: {
+        http: required<InnerResponse['http']>(),
+        outcome: required<InnerResponse['outcome']>(),
+        selectedCandidate: required<InnerResponse['selectedCandidate']>(),
+        usage: required<InnerResponse['usage']>(),
+      },
+      stages: [],
+      ending: innerEnding,
+    });
+
+    const outerEnding = outerSpace.defineStage({
+      name: 'outer-compact-overflow',
+      request: { needs: { run: required<true>() } },
+      into: {
+        turn: {
+          target: innerSpace,
+          response: {
+            needs: {
+              http: required<InnerResponse['http']>(),
+              outcome: required<InnerResponse['outcome']>(),
+              selectedCandidate: required<InnerResponse['selectedCandidate']>(),
+              usage: required<InnerResponse['usage']>(),
+            },
+            provides: {
+              kind: required<'ok' | 'error'>(),
+              status: required<number | undefined>(),
+              inputTokens: required<number>(),
+              outputTokens: required<number>(),
+            },
+            consumes: ['http', 'outcome', 'selectedCandidate', 'usage'],
+          },
+        },
+      },
+      return: {
+        provides: {
+          kind: required<'ok' | 'error'>(),
+          status: required<number | undefined>(),
+          inputTokens: required<number>(),
+          outputTokens: required<number>(),
+        },
+      },
+      execute: async (facts, scope) => {
+        const turn = await collectOpenAIResponsesCompactionTurn(scope.into.turn(facts), scope, 256);
+        const inputTokens = turn.usageEntries.reduce((sum, entry) => sum + (entry.billableUsage?.input ?? 0), 0);
+        const outputTokens = turn.usageEntries.reduce((sum, entry) => sum + (entry.billableUsage?.output ?? 0), 0);
+        return {
+          kind: turn.kind,
+          status: turn.kind === 'error' ? turn.error.status : 200,
+          inputTokens,
+          outputTokens,
+        };
+      },
+    });
+
+    const entry = asEntry(outerSpace.compose('test:compact-overflow-outer', {
+      entry: { run: required<true>() },
+      exit: {
+        kind: required<'ok' | 'error'>(),
+        status: required<number | undefined>(),
+        inputTokens: required<number>(),
+        outputTokens: required<number>(),
+      },
+      stages: [],
+      ending: outerEnding,
+      targets: { turn: innerPipeline },
+    }));
+
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => undefined });
+    const call = host.run(entry, { run: true }, { services: makeServices() });
+    const out = await call;
+    expect(out).toEqual({
+      kind: 'error',
+      status: 502,
+      inputTokens: 80,
+      outputTokens: 12,
+    });
     expect(innerAborted).toBe(true);
     host.discard(call);
     host.close();

@@ -19,6 +19,9 @@ export interface MeasurePerformanceStageOptions<Op extends UpstreamOperation> {
   // Marks protocol-level terminal completion before stream EOF so a later host
   // teardown abort still records success.
   readonly isTerminalComplete?: (item: UpstreamStreamItem<Op>) => boolean;
+  // Stateful per-stream alternative to `isTerminalComplete` for protocols whose
+  // terminal completion depends on accumulating multiple events (e.g. multi-candidate Gemini).
+  readonly createTerminalCompleteObserver?: () => (item: UpstreamStreamItem<Op>) => boolean;
   // Provided only for protocols that emit in-band errors on `Ok` frames (such
   // as OpenAI Responses `response.incomplete` with a non-null error).
   readonly isInBandError?: (item: UpstreamStreamItem<Op>) => boolean;
@@ -158,6 +161,7 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
 
     const stream = scope.wrapStream(back.outcome.stream, async function* (inner, producer) {
       const cursor = producer.read(inner);
+      const observeTerminalComplete = options.createTerminalCompleteObserver?.() ?? options.isTerminalComplete;
       let firstOutputTokenAt: number | null = null;
       let ttftMs: number | null = null;
       let observedTerminalComplete = false;
@@ -188,8 +192,16 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
 
           if (options.isInBandError?.(item.value)) {
             observedInBandError = true;
-          } else if (options.isTerminalComplete?.(item.value)) {
-            observedTerminalComplete = true;
+          } else if (observeTerminalComplete !== undefined) {
+            const complete = observeTerminalComplete(item.value);
+            if (options.createTerminalCompleteObserver !== undefined) {
+              observedTerminalComplete = complete;
+            } else if (complete) {
+              observedTerminalComplete = true;
+            }
+            if (observedTerminalComplete && !observedInBandError && exchangeIndex >= 0) {
+              producer.services.dump?.http.markComplete(exchangeIndex);
+            }
           }
 
           yield item;

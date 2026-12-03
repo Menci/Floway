@@ -30,7 +30,7 @@ import {
   sseFrame,
   type ProtocolStreamError,
 } from '@floway-dev/protocols/common';
-import { toInternalDebugError, type UpstreamOutcome } from '@floway-dev/upstream';
+import { safeErrorMessage, toInternalDebugError, type UpstreamOutcome } from '@floway-dev/upstream';
 
 export interface CreateEncodeAnthropicMessagesHttpStageOptions {
   readonly keepAliveIntervalMs?: number;
@@ -145,7 +145,7 @@ export const createEncodeAnthropicMessagesHttpStage = (
             sawError = true;
             const message = error.kind === 'transport'
               ? error.message
-              : error.cause instanceof Error ? error.cause.message : String(error.cause);
+              : safeErrorMessage(error.cause);
             if (!producer.signal.aborted) {
               producer.services.dump?.failed(message);
             }

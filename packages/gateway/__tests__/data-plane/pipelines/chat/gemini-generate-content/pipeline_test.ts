@@ -477,4 +477,130 @@ describe('geminiGenerateContent pipeline', () => {
     panicHost.host.close();
     await panicHost.settle();
   });
+
+  test('egress requires all observed candidates to finish before marking multi-candidate stream complete', async () => {
+    const runMultiCandidateCase = async (candidate1Finished: boolean) => {
+      const repo = new InMemoryRepo();
+      await seedModel(repo, { id: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {} } });
+
+      let markCompleteCalls = 0;
+      const dump = {
+        http: {
+          exchanges: [{}],
+          markComplete: () => { markCompleteCalls += 1; },
+        },
+        setWantsStream: () => undefined,
+        requestedModel: () => undefined,
+        setTtftMs: () => undefined,
+        clientFrame: () => undefined,
+        error: () => undefined,
+        failed: () => undefined,
+      } as unknown as DumpAccumulator;
+
+      const testHost = createTestHostScope();
+      let releaseAfterEvents!: () => void;
+      const waitAfterEvents = new Promise<void>(resolve => {
+        releaseAfterEvents = resolve;
+      });
+
+      const plugins = new Map<UpstreamKind, UpstreamPlugin>([
+        ['custom', makePlugin({
+          gemini: (_facts, scope) => {
+            // Simulate an upstream HTTP exchange recorded during dispatch.
+            dump.http.exchanges.push({} as never);
+            return {
+              http: { status: 200, headers: [], body: null, startedAt: 10 },
+              outcome: {
+                kind: 'stream',
+                stream: scope.createStream<GeminiGenerateContentResult, ProtocolStreamError<HttpStreamError>>(async function* () {
+                  yield {
+                    ok: true,
+                    value: {
+                      candidates: [
+                        {
+                          index: 0,
+                          content: { role: 'model', parts: [{ text: 'cand-0-done' }] },
+                          finishReason: 'STOP',
+                        },
+                        {
+                          index: 1,
+                          content: { role: 'model', parts: [{ text: 'cand-1-partial' }] },
+                          ...(candidate1Finished ? { finishReason: 'STOP' } : {}),
+                        },
+                      ],
+                      usageMetadata: {
+                        promptTokenCount: 10,
+                        candidatesTokenCount: 6,
+                        totalTokenCount: 16,
+                      },
+                    },
+                  };
+                  // Flush lookahead buffer so client observes both candidates before aborting.
+                  yield {
+                    ok: true,
+                    value: {
+                      usageMetadata: {
+                        promptTokenCount: 10,
+                        candidatesTokenCount: 6,
+                        totalTokenCount: 16,
+                      },
+                    },
+                  };
+                  await waitAfterEvents;
+                }),
+              },
+            };
+          },
+        })],
+      ]);
+
+      const entry = asEntry(makeGeminiHttp(plugins));
+      const call = testHost.host.run(entry, {
+        'http.url': 'https://gateway.local/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
+        'http.method': 'POST',
+        'http.headers': [['content-type', 'application/json']],
+        'http.body': encoder.encode(JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+          generationConfig: { candidateCount: 2 },
+        })),
+        'serve.startedAt': 100,
+      }, { services: makeServices(repo, plugins, dump) });
+      const answer = await call;
+
+      const cursor = testHost.host.read(answer.http!.body as ManagedStream<Uint8Array, HttpStreamError>);
+      let wire = '';
+      for await (const item of cursor) {
+        if (item.ok) {
+          wire += decoder.decode(item.value);
+          if (wire.includes('cand-1-partial')) {
+            testHost.abort('client disconnected');
+            releaseAfterEvents();
+            cursor.discard();
+            break;
+          }
+        }
+      }
+
+      testHost.host.abort(call).discard();
+      testHost.host.close();
+      await testHost.settle();
+      expect(testHost.errors).toEqual([]);
+
+      const perf = await repo.performance.listAll();
+      return {
+        ttftSamplesOk: perf[0]?.ttftSamplesOk ?? 0,
+        markCompleteCalls,
+      };
+    };
+
+    // Candidate 0 finished STOP while candidate 1 is still streaming -> NOT complete.
+    const partial = await runMultiCandidateCase(false);
+    expect(partial.ttftSamplesOk).toBe(0);
+    expect(partial.markCompleteCalls).toBe(0);
+
+    // Both candidate 0 and candidate 1 emitted finishReason STOP -> complete!
+    const complete = await runMultiCandidateCase(true);
+    expect(complete.ttftSamplesOk).toBe(1);
+    expect(complete.markCompleteCalls).toBeGreaterThan(0);
+  });
 });

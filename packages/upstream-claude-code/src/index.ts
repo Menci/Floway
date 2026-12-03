@@ -14,8 +14,6 @@ export * from './auth/import.ts';
 export {
   buildClaudeCodeAuthorizeUrl,
   ClaudeCodeOAuthSessionTerminatedError,
-  exchangeClaudeCodeAuthorizationCode,
-  refreshClaudeCodeAccessToken,
   type ClaudeCodeOAuthFlowKind,
   type ClaudeCodeOAuthTokenResponse,
 } from './auth/oauth.ts';
@@ -24,7 +22,6 @@ export * from './detection.ts';
 export * from './headers.ts';
 export * from './log.ts';
 export * from './quota.ts';
-export * from './pipelines/chat/anthropic-messages/lib/system-blocks.ts';
 export * from './pricing.ts';
 
 export { claudeCodeProbeMetrics } from './upstream-metrics.ts';

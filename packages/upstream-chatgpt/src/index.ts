@@ -2,7 +2,6 @@ export { chatgptUpstreamPlugin } from './upstream.ts';
 
 export {
   ChatGPTAccessOnlyCredentialError,
-  chatgptPlanObservation,
   ensureChatGPTAccessToken,
   invalidateChatGPTAccessToken,
   type ChatGPTAccessTokenEntry,
@@ -14,9 +13,6 @@ export * from './auth/import.ts';
 export {
   buildChatGPTAuthorizeUrl,
   ChatGPTOAuthSessionTerminatedError,
-  chatgptTokenExpiresAt,
-  exchangeChatGPTAuthorizationCode,
-  refreshChatGPTAccessToken,
   type ChatGPTOAuthRefreshTokens,
   type ChatGPTOAuthTokens,
 } from './auth/oauth.ts';

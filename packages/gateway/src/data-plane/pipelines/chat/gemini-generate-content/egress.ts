@@ -21,8 +21,8 @@ import { createStreamCompletenessStage } from '../common/stages/stream-completen
 import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
 import { required, type Deferred, type Pipeline } from '@floway-dev/pipeline';
 import {
+  createGeminiGenerateContentCandidateCompletion,
   isGeminiGenerateContentPromptBlockReason,
-  isGeminiGenerateContentTerminalFinishReason,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type {
@@ -53,12 +53,20 @@ export type GeminiGenerateContentEgressPipeline = Pipeline<
 >;
 
 // Gemini wire errors travel as terminal `Err` items from `decodeGeminiGenerateContentStream`.
-// On `Ok` frames, either a prompt block reason or a candidate terminal finishReason marks
-// protocol completion so a later host teardown abort still records success.
-const isGeminiTerminalCompleteEvent = (event: GeminiGenerateContentStreamEvent): boolean =>
-  ('promptFeedback' in event && isGeminiGenerateContentPromptBlockReason(event.promptFeedback?.blockReason))
-  || ('candidates' in event && (event.candidates?.some(candidate =>
-    isGeminiGenerateContentTerminalFinishReason(candidate.finishReason)) ?? false));
+// On `Ok` frames, either a prompt block reason or every observed candidate reaching a
+// terminal `finishReason` marks protocol completion so a later host teardown abort still
+// records success without prematurely marking multi-candidate streams complete.
+const createGeminiTerminalCompleteObserver = (): ((event: GeminiGenerateContentStreamEvent) => boolean) => {
+  const completion = createGeminiGenerateContentCandidateCompletion();
+  let promptBlocked = false;
+  return event => {
+    if ('promptFeedback' in event && isGeminiGenerateContentPromptBlockReason(event.promptFeedback?.blockReason)) {
+      promptBlocked = true;
+    }
+    completion.observe(event);
+    return promptBlocked || completion.isComplete();
+  };
+};
 
 export const createGeminiGenerateContentEgressPipeline = (
   plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
@@ -79,7 +87,7 @@ export const createGeminiGenerateContentEgressPipeline = (
       createMeasurePerformanceStage<'geminiGenerateContent'>({
         operation: 'chat',
         isFirstOutputToken: isGeminiGenerateContentOutputEvent,
-        isTerminalComplete: isGeminiTerminalCompleteEvent,
+        createTerminalCompleteObserver: createGeminiTerminalCompleteObserver,
       }),
       createComputeUsageStage<'geminiGenerateContent'>({
         name: 'compute-usage:gemini-generate-content',

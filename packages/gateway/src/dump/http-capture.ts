@@ -1,10 +1,18 @@
 import type { DumpCapture } from './types.ts';
 import { encodeBodyForWire } from './wire.ts';
 import { toRequestInit, type Fetcher, type FetchInit } from '@floway-dev/http';
+import { safeErrorMessage } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();
 
-const errorText = (error: unknown): string => error instanceof Error ? error.stack ?? error.message : String(error);
+const errorText = (error: unknown): string => {
+  try {
+    if (error instanceof Error) return error.stack ?? error.message;
+  } catch {
+    // Fall through to safe formatting when custom Error getters throw.
+  }
+  return safeErrorMessage(error);
+};
 
 const readHeadersPairs = (headers: HeadersInit | undefined): Array<[string, string]> => {
   if (headers === undefined) return [];
@@ -117,7 +125,7 @@ export class HttpCapture {
           ...(captured.forwardHeaders === undefined ? {} : { headers: captured.forwardHeaders }),
           body: captured.forwardBody,
         });
-        const capture = new RawResponseCapture(response);
+        const capture = new RawResponseCapture(response, init.signal ?? undefined);
         this.captures[index] = capture;
         Object.defineProperty(exchange, 'response', { enumerable: true, get: () => capture.snapshot() });
         return capture.wrap();
@@ -137,11 +145,14 @@ class RawResponseCapture {
   private readError: string | null = null;
   private cancelError: string | null = null;
 
-  constructor(private readonly response: Response) {}
+  constructor(
+    private readonly response: Response,
+    private readonly signal?: AbortSignal,
+  ) {}
 
   markComplete(): void {
-    if (this.readError !== null) return;
     this.logicalComplete = true;
+    this.readError = null;
     this.cancelError = null;
   }
 
@@ -158,7 +169,7 @@ class RawResponseCapture {
       headers: [...this.response.headers],
       body: encodeBodyForWire(bytes, this.response.headers.get('content-type') ?? ''),
       complete,
-      error: this.readError ?? (complete ? null : this.cancelError),
+      error: this.logicalComplete ? null : (this.readError ?? (complete ? null : this.cancelError)),
     };
   }
 
@@ -187,19 +198,29 @@ class RawResponseCapture {
           }
         } catch (error) {
           if (this.cancelled) return;
-          if (!this.logicalComplete) {
-            this.readError = errorText(error);
+          try {
+            if (!this.logicalComplete) {
+              if (this.signal?.aborted) {
+                this.cancelError = errorText(error);
+              } else {
+                this.readError = errorText(error);
+              }
+            }
+          } finally {
+            finish();
           }
-          finish();
           controller.error(error);
         }
       },
       cancel: async reason => {
         this.cancelled = true;
-        if (!this.eofComplete && !this.logicalComplete && reason !== undefined) {
-          this.cancelError = errorText(reason);
+        try {
+          if (!this.eofComplete && !this.logicalComplete && reason !== undefined) {
+            this.cancelError = errorText(reason);
+          }
+        } finally {
+          try { await reader.cancel(reason); } finally { finish(); }
         }
-        try { await reader.cancel(reason); } finally { finish(); }
       },
     }, { highWaterMark: 0 });
     return new Response(stream, { status: this.response.status, statusText: this.response.statusText, headers: this.response.headers });

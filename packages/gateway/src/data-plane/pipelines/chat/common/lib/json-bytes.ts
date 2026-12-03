@@ -2,36 +2,57 @@ import { isRawNumber } from '@floway-dev/protocols/common';
 
 export const DEFAULT_MAX_COLLECTED_RESPONSE_BYTES = 64 * 1024 * 1024;
 
-// Cheap zero-allocation byte estimator for incremental collection bounds
-// without hot-path per-event `JSON.stringify` serialization.
+// Cheap iterative byte estimator for incremental collection bounds without
+// hot-path per-event `JSON.stringify` serialization or call-stack recursion.
 export const estimateJsonValueBytes = (value: unknown, budget: number): number => {
-  if (budget <= 0) return 1;
-  if (value === null || value === undefined) return 4;
-  switch (typeof value) {
-  case 'string':
-    return value.length + 2;
-  case 'number':
-    return 16;
-  case 'boolean':
-    return 5;
-  case 'object': {
-    if (isRawNumber(value)) return (value as { readonly rawJSON: string }).rawJSON.length;
-    if (Array.isArray(value)) {
-      let total = 2;
-      for (const item of value) {
-        total += estimateJsonValueBytes(item, budget - total) + 1;
-        if (total > budget) return total;
+  if (!(budget > 0)) return 1;
+
+  const stack: unknown[] = [value];
+  let total = 0;
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current === null || current === undefined) {
+      total += 4;
+    } else {
+      switch (typeof current) {
+      case 'string':
+        total += current.length + 2;
+        break;
+      case 'number':
+        total += 16;
+        break;
+      case 'boolean':
+        total += 5;
+        break;
+      case 'object': {
+        if (isRawNumber(current)) {
+          total += (current as { readonly rawJSON: string }).rawJSON.length;
+        } else if (Array.isArray(current)) {
+          total += 2 + current.length;
+          if (total > budget) return total;
+          for (let i = current.length - 1; i >= 0; i--) {
+            stack.push(current[i]);
+          }
+        } else {
+          total += 2;
+          if (total > budget) return total;
+          for (const key in current) {
+            if (!Object.hasOwn(current, key)) continue;
+            total += key.length + 4;
+            if (total > budget) return total;
+            stack.push((current as Record<string, unknown>)[key]);
+          }
+        }
+        break;
       }
-      return total;
+      default:
+        total += 8;
+        break;
+      }
     }
-    let total = 2;
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      total += key.length + 4 + estimateJsonValueBytes(entry, budget - total);
-      if (total > budget) return total;
-    }
-    return total;
+    if (total > budget) return total;
   }
-  default:
-    return 8;
-  }
+
+  return total;
 };
