@@ -486,6 +486,12 @@ importers:
         specifier: workspace:*
         version: link:../test-utils
 
+  packages/pipeline:
+    devDependencies:
+      '@floway-dev/test-utils':
+        specifier: workspace:*
+        version: link:../test-utils
+
   packages/platform:
     dependencies:
       '@floway-dev/http':
@@ -547,6 +553,9 @@ importers:
 
   packages/test-utils:
     dependencies:
+      '@floway-dev/pipeline':
+        specifier: workspace:*
+        version: link:../pipeline
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../upstream
