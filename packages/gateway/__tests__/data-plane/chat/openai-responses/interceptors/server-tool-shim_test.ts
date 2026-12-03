@@ -47,7 +47,7 @@ import type {
   OpenAIResponsesWebSearchAction,
 } from '@floway-dev/protocols/openai-responses';
 import { assert, assertEquals, assertFalse, assertRejects, stubModelCandidate } from '@floway-dev/test-utils';
-import { routeOpenAIResponsesViaAnthropicMessages, routeOpenAIResponsesViaOpenAIChatCompletions } from '@floway-dev/translate';
+import { routeOpenAIResponsesViaAnthropicMessages, routeOpenAIResponsesViaGeminiGenerateContent, routeOpenAIResponsesViaOpenAIChatCompletions } from '@floway-dev/translate';
 import { decodeResponseBody, eventResult, type EventResult, type ExecuteResult, type FlagId } from '@floway-dev/upstream';
 
 const withOpenAIResponsesWebSearchShim = withOpenAIResponsesServerToolShim([webSearchServerTool]);
@@ -1927,26 +1927,112 @@ test('a forced namespaced client tool choice is not mistaken for the hosted shim
   assertEquals(backend.calls.length, 1);
 });
 
-test('max_tool_calls is forwarded to upstream turns but does not locally bypass server tools', async () => {
+test('max_tool_calls decrements until exhausted, then omits max_tool_calls with tool_choice "none" without locally bypassing server tools', async () => {
   const { backend } = makeStubDeps();
   const shim = withOpenAIResponsesWebSearchShim;
-  const inv = makeInvocation({ payload: { max_tool_calls: 1 } });
-  const seenMaxToolCalls: unknown[] = [];
+  const inv = makeInvocation({ payload: { max_tool_calls: 2 } });
+  const seenTurns: Array<{ hasMaxToolCalls: boolean; maxToolCalls: unknown; toolChoice: unknown }> = [];
   const baseScript = scriptedRun([
     searchCallTurn(0, 'call_1', 'q1'),
     searchCallTurn(0, 'call_2', 'q2'),
+    searchCallTurn(0, 'call_3', 'q3'),
     messageTurn('done', 0),
   ]);
   const run = async () => {
-    seenMaxToolCalls.push(inv.payload.max_tool_calls);
+    seenTurns.push({
+      hasMaxToolCalls: Object.hasOwn(inv.payload, 'max_tool_calls'),
+      maxToolCalls: inv.payload.max_tool_calls,
+      toolChoice: inv.payload.tool_choice,
+    });
     return await baseScript.run();
   };
 
   const result = await shim(inv, makeGatewayCtx(), run);
   assert(result.type === 'events');
   await collectFrames(result.events);
-  assertEquals(seenMaxToolCalls, [1, 0, 0]);
-  assertEquals(backend.calls.filter(c => c.kind === 'search').length, 2);
+  assertEquals(seenTurns, [
+    { hasMaxToolCalls: true, maxToolCalls: 2, toolChoice: undefined },
+    { hasMaxToolCalls: true, maxToolCalls: 1, toolChoice: undefined },
+    { hasMaxToolCalls: false, maxToolCalls: undefined, toolChoice: 'none' },
+    { hasMaxToolCalls: false, maxToolCalls: undefined, toolChoice: 'none' },
+  ]);
+  assertEquals(backend.calls.filter(c => c.kind === 'search').length, 3);
+});
+
+test('exhausted max_tool_calls overrides forced tool_choice demotion, translates cleanly, and restores first-turn response echoes', async () => {
+  makeStubDeps();
+  const inv = makeInvocation({
+    payload: {
+      tools: [{ type: 'web_search' }, { type: 'function', name: 'client_fn', parameters: { type: 'object' } }],
+      tool_choice: 'required',
+      max_tool_calls: 1,
+    },
+  });
+  const turn1Response: OpenAIResponsesResultEx = { ...emptyResult('upstream', 'completed'), tool_choice: 'required', max_tool_calls: 1 };
+  const turn2Response: OpenAIResponsesResultEx = { ...emptyResult('upstream', 'completed'), tool_choice: 'none', max_tool_calls: null };
+  const turn1: ScriptedTurn = [
+    eventFrame({ type: 'response.created', response: { ...turn1Response, status: 'in_progress' } }),
+    mkResponseInProgress(),
+    mkFunctionCallAdded(0, 'call_1', SHIM_TOOL_NAME),
+    mkFunctionCallArgsDone(0, JSON.stringify({ search_query: [{ q: 'q1' }] })),
+    mkFunctionCallDone(0, 'call_1', SHIM_TOOL_NAME, JSON.stringify({ search_query: [{ q: 'q1' }] })),
+    eventFrame({ type: 'response.completed', response: turn1Response }),
+  ];
+  const turn2: ScriptedTurn = [
+    eventFrame({ type: 'response.created', response: { ...turn2Response, status: 'in_progress' } }),
+    mkResponseInProgress(),
+    mkMessageAdded(0),
+    mkMessageDone(0, 'done'),
+    eventFrame({ type: 'response.completed', response: turn2Response }),
+  ];
+  const script = scriptedRun([turn1, turn2]);
+  const seenTurns: Array<{ hasMaxToolCalls: boolean; maxToolCalls: unknown; toolChoice: unknown }> = [];
+  const sidecarCodec = mockChatGatewayCtx().sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn);
+  const run = async () => {
+    seenTurns.push({
+      hasMaxToolCalls: Object.hasOwn(inv.payload, 'max_tool_calls'),
+      maxToolCalls: inv.payload.max_tool_calls,
+      toolChoice: inv.payload.tool_choice,
+    });
+    if (seenTurns.length === 2) {
+      const anthropic = await routeOpenAIResponsesViaAnthropicMessages(inv.payload, { sidecarCodec });
+      assert(anthropic.type === 'trip');
+      assertEquals(anthropic.target.tool_choice, { type: 'none' });
+      const gemini = await routeOpenAIResponsesViaGeminiGenerateContent(inv.payload, { sidecarCodec });
+      assert(gemini.type === 'trip');
+      assertEquals(gemini.target.toolConfig, { functionCallingConfig: { mode: 'NONE' } });
+      const chat = await routeOpenAIResponsesViaOpenAIChatCompletions(inv.payload, { sidecarCodec });
+      assert(chat.type === 'trip');
+      assertEquals(chat.target.tool_choice, 'none');
+    }
+    return await script.run();
+  };
+
+  const { frames } = await runShimAndDrain(withOpenAIResponsesWebSearchShim, inv, makeGatewayCtx(), run);
+  assertEquals(seenTurns, [
+    { hasMaxToolCalls: true, maxToolCalls: 1, toolChoice: 'required' },
+    { hasMaxToolCalls: false, maxToolCalls: undefined, toolChoice: 'none' },
+  ]);
+  const completed = findResponseCompleted(frames).response;
+  assertEquals(completed.tool_choice, 'required');
+  assertEquals(completed.max_tool_calls, 1);
+
+  // When turn 1 omitted tool_choice and max_tool_calls (e.g. translated targets),
+  // turn 2's echoed tool_choice: 'none' must not leak into the terminal envelope.
+  const absentEchoInv = makeInvocation({ payload: { max_tool_calls: 1 } });
+  const absentEchoScript = scriptedRun([
+    searchCallTurn(0, 'call_1', 'q1'),
+    [
+      eventFrame({ type: 'response.created', response: { ...emptyResult('upstream', 'in_progress'), tool_choice: 'none' } }),
+      mkMessageAdded(0),
+      mkMessageDone(0, 'done'),
+      eventFrame({ type: 'response.completed', response: { ...emptyResult('upstream', 'completed'), tool_choice: 'none' } }),
+    ],
+  ]);
+  const absentEcho = await runShimAndDrain(withOpenAIResponsesWebSearchShim, absentEchoInv, makeGatewayCtx(), absentEchoScript.run);
+  const absentCompleted = findResponseCompleted(absentEcho.frames).response;
+  assertEquals(Object.hasOwn(absentCompleted, 'tool_choice'), false);
+  assertEquals(Object.hasOwn(absentCompleted, 'max_tool_calls'), false);
 });
 
 test('lifecycle start frames yield BEFORE backend resolves, giving searching real wall-clock duration', async () => {
