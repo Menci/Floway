@@ -13,7 +13,7 @@ import {
   withAnthropicMessagesWebSearchShim,
 } from '../../../../../src/data-plane/chat/anthropic-messages/interceptors/web-search-shim.ts';
 import { DEFAULT_WEB_SEARCH_CONFIG } from '../../../../../src/data-plane/tools/web-search/config.ts';
-import type { WebSearchProvider } from '../../../../../src/data-plane/tools/web-search/types.ts';
+import type { WebSearchBackend } from '../../../../../src/data-plane/tools/web-search/types.ts';
 import { initRepo } from '../../../../../src/repo/index.ts';
 import { InMemoryRepo } from '../../../../repo/memory.ts';
 import { mockChatGatewayCtx } from '../../../../test-utils/gateway-ctx.ts';
@@ -31,6 +31,7 @@ import type {
 } from '@floway-dev/protocols/anthropic-messages';
 import { type ProtocolFrame, eventFrame } from '@floway-dev/protocols/common';
 import { assertEquals, assertExists, stubModelCandidate } from '@floway-dev/test-utils';
+import { decodeResponseBody, plainResult } from '@floway-dev/upstream';
 
 const testTelemetryModelIdentity = {
   model: 'test-model',
@@ -126,15 +127,15 @@ const activeAnthropicMessagesWebSearchShimState = (overrides: Partial<Extract<An
   ...overrides,
 });
 
-const unusedFetchPage: WebSearchProvider['fetchPage'] = () =>
+const unusedFetchPage: WebSearchBackend['fetchPage'] = () =>
   Promise.reject(new Error('fetchPage should not be called from messages shim test'));
 
-const searchOnlyProvider = (search: WebSearchProvider['search']): WebSearchProvider => ({
+const searchOnlyProvider = (search: WebSearchBackend['search']): WebSearchBackend => ({
   search,
   fetchPage: unusedFetchPage,
 });
 
-const fakeProviderOk: WebSearchProvider = searchOnlyProvider(() =>
+const fakeProviderOk: WebSearchBackend = searchOnlyProvider(() =>
   Promise.resolve({
     type: 'ok',
     results: [
@@ -147,8 +148,8 @@ const fakeProviderOk: WebSearchProvider = searchOnlyProvider(() =>
     ],
   }));
 
-const activeProvider = (impl: WebSearchProvider, apiKeyId: string = 'test-key') => ({
-  providerName: 'tavily' as const,
+const activeProvider = (impl: WebSearchBackend, apiKeyId: string = 'test-key') => ({
+  backendName: 'tavily' as const,
   impl,
   apiKeyId,
 });
@@ -371,7 +372,7 @@ const initEnabledSearchRepo = async (): Promise<void> => {
   initRepo(repo);
   await repo.webSearchConfig.save({
     ...DEFAULT_WEB_SEARCH_CONFIG,
-    provider: 'tavily',
+    backend: 'tavily',
     tavily: { apiKey: 'test-key' },
   });
 };
@@ -390,10 +391,10 @@ test('generation and count_tokens prepare identical web-search request payloads'
   const countResponse = await withAnthropicMessagesWebSearchRequestPrepared(
     countInvocation,
     mockChatGatewayCtx(),
-    () => Promise.resolve(new Response(null, { status: 204 })),
+    () => Promise.resolve(plainResult({ status: 204, headers: new Headers() }, null)),
   );
 
-  assertEquals(countResponse.status, 204);
+  assertEquals(countResponse.http.status, 204);
   assertEquals(countInvocation.payload, generationInvocation.payload);
   const rewrittenTool = generationInvocation.payload.tools?.[0] as AnthropicMessagesClientTool;
   assertEquals(rewrittenTool.name, 'web_search');
@@ -412,8 +413,10 @@ test('count_tokens returns a native error response for invalid web-search tools'
     () => Promise.reject(new Error('run should not be called')),
   );
 
-  assertEquals(response.status, 400);
-  expect(await response.json()).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } });
+  assertEquals(response.type, 'api-error');
+  if (response.type !== 'api-error') throw new Error('unreachable');
+  assertEquals(response.http.status, 400);
+  expect(JSON.parse(decodeResponseBody(response.body))).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } });
 });
 
 const runReplayOnlyShim = async (messageId: string): Promise<ProtocolFrame<AnthropicMessagesStreamEventEx>[]> => {

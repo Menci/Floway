@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { expect, test, vi } from 'vitest';
 
-import { serializeSseFrame, serveSse, type SseOutcome } from '../../../src/data-plane/shared/sse.ts';
+import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame, serveSse, type SseOutcome } from '../../../src/data-plane/shared/sse.ts';
 import { FakeTime } from '../../test-time.ts';
 import { parseSSEStream } from '@floway-dev/protocols/common';
 import { sseCommentFrame, type SseFrame, type SseWritableFrame, sseFrame, sseRawFrame } from '@floway-dev/protocols/common';
@@ -82,6 +82,7 @@ const requestSSE = async (events: AsyncIterable<SseWritableFrame>, options: Part
   app.get('/', c =>
     serveSse(c, {
       events,
+      keepAlive: sseCommentFrame('keepalive'),
       downstreamAbortController: undefined,
       protocol: {
         encode: frame => ({ wire: serializeSseFrame(frame) }),
@@ -114,19 +115,17 @@ const cancelStateWithin = async (promise: Promise<void>, timeoutMs: number): Pro
   }
 };
 
-test('SSE egress emits comment keepalive frames while idle', async () => {
+test('SSE egress emits the keepalive frame while idle', async () => {
   const time = new FakeTime();
   const idle = createIdleSSEEvents();
 
   try {
-    const response = await requestSSE(idle.events, {
-      keepAlive: { intervalMs: 1_000, frame: sseCommentFrame('keepalive') },
-    });
+    const response = await requestSSE(idle.events, {});
     const reader = response.body!.getReader();
 
     await waitForIteratorStart(idle);
     const read = reader.read();
-    await time.tickAsync(1_000);
+    await time.tickAsync(DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
 
     const chunk = await read;
     assertEquals(decodeChunk(chunk.value), ': keepalive\n\n');
@@ -174,7 +173,6 @@ test('SSE egress aborts a pending upstream SSE reader when the downstream respon
       signal: downstreamAbortController.signal,
     }),
     {
-      keepAlive: { intervalMs: 1_000, frame: sseCommentFrame('keepalive') },
       downstreamAbortController,
     },
   );

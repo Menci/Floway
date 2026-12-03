@@ -6,7 +6,7 @@ import { serializeSseFrame, serveSse } from '../shared/sse.ts';
 import { recordSseOutcome, settleUsageMeasurement } from '../shared/telemetry/settle.ts';
 import { requestOnlyUsageMeasurement } from '../shared/telemetry/usage.ts';
 import { forwardUpstreamHeaders, forwardUpstreamResponse } from '../shared/upstream-response.ts';
-import { eventFrame, isEventStreamMediaType, isJsonMediaType, parseSSEStream } from '@floway-dev/protocols/common';
+import { eventFrame, isEventStreamMediaType, isJsonMediaType, parseSSEStream, sseCommentFrame } from '@floway-dev/protocols/common';
 import { isOpenAIAudioTranscriptionDoneEvent } from '@floway-dev/protocols/openai-audio';
 
 const respondNonStreaming = async ({ ctx, sourceApi, response, performance, identity }: PassthroughResponseStrategyContext): Promise<Response> => {
@@ -42,6 +42,7 @@ const respondStreaming = ({ c, ctx, sourceApi, response, performance, identity }
   forwardUpstreamHeaders(c, response.headers);
   return serveSse(c, {
     events: parseSSEStream(upstreamBody, { signal: ctx.abortSignal }),
+    keepAlive: sseCommentFrame('keepalive'),
     downstreamAbortController: ctx.downstreamAbortController,
     protocol: {
       encode: frame => {

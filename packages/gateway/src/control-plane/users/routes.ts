@@ -9,7 +9,7 @@ import { generateApiKeyToken } from '../../shared/api-key-tokens.ts';
 import { hashPassword, verifyPassword } from '../../shared/passwords.ts';
 import { generateServerSecret } from '../../shared/server-secret.ts';
 import type { changeOwnPasswordBody, createUserBody, updateOwnPreferencesBody, updateUserBody } from '../schemas.ts';
-import { defaultUserPreferences } from '@floway-dev/protocols/common';
+import { defaultUserPreferences, type UserPreferences } from '@floway-dev/protocols/common';
 
 const parseUserId = (raw: string): number | null => {
   const n = Number(raw);
@@ -77,15 +77,9 @@ export const createUser = async (c: CtxWithJson<typeof createUserBody>) => {
     dumpRetentionSeconds: null,
     openaiResponsesRetentionSeconds: 0,
   };
-  await Promise.all([
-    repo.apiKeys.save(defaultKey),
-    repo.accessRecords.save({
-      principal: { kind: 'user', id: user.id },
-      scope: { kind: 'upstreams' },
-      sortOrder: 0,
-      values: { 'Model.Use': true },
-    }),
-  ]);
+  // A new user holds no rule of their own: access comes from the groups picked
+  // below and rules an operator writes, never from a grant nobody chose.
+  await repo.apiKeys.save(defaultKey);
   if (body.groupIds !== undefined) await repo.groups.replaceUserGroups(user.id, body.groupIds);
 
   return c.json({
@@ -163,11 +157,7 @@ export const updateOwnPreferences = async (c: CtxWithJson<typeof updateOwnPrefer
   const repo = getRepo();
   const current = await repo.userPreferences.get(userId);
   const body = c.req.valid('json');
-  const next = {
-    quotaDisplay: body.quotaDisplay ?? current.quotaDisplay,
-    language: body.language === undefined ? current.language : body.language,
-    uiTextEditor: body.uiTextEditor ?? current.uiTextEditor,
-  };
+  const next: UserPreferences = { ...current, ...body };
   await repo.userPreferences.save(userId, next);
   return c.json({ preferences: next });
 };

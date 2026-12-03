@@ -131,7 +131,7 @@ const zhHansCN = {
     },
     upstreams: {
       title: '上游',
-      description: '管理模型提供商的路由优先级、可用状态、模型目录和连接配置',
+      description: '管理上游的路由优先级、可用状态、模型目录和连接配置',
       kinds: {
         custom: {
           label: '自定义',
@@ -253,7 +253,7 @@ const zhHansCN = {
       editor: {
         readyToSave: {
           title: '可以保存了',
-          description: '保存这个 {{provider}} 上游即可加载它的模型目录。',
+          description: '保存这个 {{kind}} 上游即可加载它的模型目录。',
         },
         documentTitleNew: '新建上游',
         documentTitleEdit: '上游详情',
@@ -348,7 +348,7 @@ const zhHansCN = {
           flags: '上游特性开关',
         },
         flags: {
-          intro: '不同提供商、API 和模型的上游行为可能不同。仅在兼容性需要时调整这些默认设置。',
+          intro: '不同上游类型、API 和模型的行为可能不同。仅在兼容性需要时调整这些默认设置。',
           inherit: '默认',
           on: '开',
           off: '关',
@@ -362,15 +362,11 @@ const zhHansCN = {
           entries: {
             'vendor-deepseek': {
               label: 'DeepSeek 兼容',
-              description: 'DeepSeek 的“OpenAI 兼容 API”在思考字段和结构化输出等方面采用了非标准格式。\n开启此开关，以在 OpenAI 规范格式与 DeepSeek 非标准格式之间双向转换请求和响应，包括转换思考开关 (`thinking`) 与思考内容 (`reasoning_text`)、归一化缓存 Token 用量，以及将不支持的 `json_schema` 格式化模式降级为 `json_object`。\n当上游为 **DeepSeek chat completions API** 时应开启。',
+              description: 'DeepSeek 的“OpenAI 兼容 API”在思考字段和结构化输出等方面采用了非标准格式。\n开启此开关，以在 OpenAI 规范格式与 DeepSeek 非标准格式之间双向转换请求和响应，包括转换思考开关 (`thinking`) 与思考内容 (`reasoning_text`)，以及将不支持的 `json_schema` 格式化模式降级为 `json_object`。\n当上游为 **DeepSeek chat completions API** 时应开启。',
             },
             'vendor-qwen': {
               label: '阿里云百炼兼容',
               description: '阿里云百炼的“OpenAI 兼容 - Chat API”在禁用思考的控制方式上采用了非标准格式。\n开启此开关，以将 OpenAI 规范格式中的“禁用思考”请求 (`reasoning_effort: "none"`) 转换为 Qwen 使用的顶层字段 (`enable_thinking: false`)。\n当上游为**阿里云百炼（Qwen）chat completions API** 时应开启。',
-            },
-            'vendor-kimi': {
-              label: 'Kimi 兼容',
-              description: 'Kimi 的 API 在缓存 Token 用量统计方面采用了非标准格式。\n开启此开关，以将 Kimi 响应中的扁平缓存 Token 字段 (`cached_tokens`) 归一化为 OpenAI 规范格式 (`prompt_tokens_details.cached_tokens`)。\n当上游为 **Kimi（月之暗面）chat completions API** 时应开启。',
             },
             'vendor-mistral': {
               label: 'Mistral 兼容',
@@ -378,11 +374,11 @@ const zhHansCN = {
             },
             'anthropic-messages-web-search-shim': {
               label: 'Anthropic Messages 网页搜索兼容层',
-              description: 'Anthropic Messages API 包含搜索能力，但本上游可能不支持搜索。\n开启此开关，以通过 Floway 配置的搜索提供商来处理网页搜索工具调用，而非转发到上游。\n当上游不提供 Messages API 时，此开关被视为开启。',
+              description: 'Anthropic Messages API 包含搜索能力，但本上游可能不支持搜索。\n开启此开关，以通过 Floway 配置的搜索后端来处理网页搜索工具调用，而非转发到上游。\n当上游不提供 Messages API 时，此开关被视为开启。',
             },
             'openai-responses-web-search-shim': {
               label: 'OpenAI Responses 网页搜索兼容层',
-              description: 'OpenAI Responses API 包含搜索能力，但本上游可能不支持搜索。\n开启此开关，以通过 Floway 配置的搜索提供商来处理网页搜索 (`web_search`) 工具调用，而非转发到上游。\n当上游不提供 OpenAI Responses API 时，此开关被视为开启。',
+              description: 'OpenAI Responses API 包含搜索能力，但本上游可能不支持搜索。\n开启此开关，以通过 Floway 配置的搜索后端来处理网页搜索 (`web_search`) 工具调用，而非转发到上游。\n当上游不提供 OpenAI Responses API 时，此开关被视为开启。',
             },
             'openai-responses-image-generation-shim': {
               label: 'OpenAI Responses 图像生成兼容层',
@@ -390,7 +386,7 @@ const zhHansCN = {
             },
             'openai-responses-collaboration-shim': {
               label: 'OpenAI Responses 协作兼容',
-              description: '通过普通工具命名空间使用明文 Codex 协作消息。所有提供商默认启用；如果某个上游或模型需要使用原生协作协议，可单独关闭。',
+              description: '通过普通工具命名空间使用明文 Codex 协作消息。所有上游默认启用；如果某个上游或模型需要使用原生协作协议，可单独关闭。',
             },
             'openai-responses-agent-message-shim': {
               label: 'OpenAI Responses 智能体消息兼容层',
@@ -1065,7 +1061,7 @@ const zhHansCN = {
       },
       generation: {
         reasoningEffort: '思考强度',
-        providerDefault: '提供商默认值',
+        upstreamDefault: '上游默认值',
       },
       customJsonHint: '协议原生字段会覆盖上方控件的值。',
       errors: {
@@ -1199,11 +1195,11 @@ const zhHansCN = {
     },
     search: {
       title: '搜索',
-      heading: '搜索提供商',
-      description: '配置 Anthropic Messages / OpenAI Responses API 网络搜索工具调用的提供商',
-      providerLabel: '提供商',
-      providerHint: '响应网络搜索工具调用的服务',
-      provider: {
+      heading: '搜索后端',
+      description: '配置 Anthropic Messages / OpenAI Responses API 网络搜索工具调用的搜索后端',
+      backendLabel: '后端',
+      backendHint: '响应网络搜索工具调用的服务',
+      backend: {
         disabled: '禁用',
         tavily: 'Tavily',
         microsoftWebIq: 'Microsoft Web IQ',
@@ -1233,7 +1229,7 @@ const zhHansCN = {
         ok: '成功',
         error: '失败',
       },
-      testedProvider: '提供商：{{provider}}',
+      testedBackend: '后端：{{backend}}',
       testedQuery: '查询：{{query}}',
       testSuccess: '连接测试成功，返回 {{count, number}} 条结果。',
       testFailed: '测试失败',
@@ -1559,11 +1555,26 @@ const zhHansCN = {
         },
       },
       charts: {
+        displayOptions: {
+          label: '显示选项',
+          mergeModelVariants: '合并模型变体',
+          foldSmallSeries: '将小占比项折叠为“其他”',
+          saveFailed: '无法保存偏好设置：{{error}}',
+        },
         series: {
           all: '显示全部序列',
           invert: '反选序列',
           none: '隐藏全部序列',
           toggleHint: '点击切换。Shift 点击或双击可单独显示。',
+          other: '其他',
+          otherCount_other: '其他（{{count, number}}）',
+          otherPartial: '其他（{{visible, number}}/{{count, number}}）',
+          otherToggleHint: '点击整组切换。Shift 点击或双击可单独显示。',
+          expandOther: '展开',
+          collapseOther: '收起',
+          listSeparator: '、',
+          includes: '<strong>包含：</strong>{{members}}',
+          includesTruncated_other: '<strong>包含：</strong>{{members}}，以及另外 {{count, number}} 项',
         },
       },
       usage: {
@@ -1611,7 +1622,7 @@ const zhHansCN = {
         },
         charts: {
           search: '搜索使用量',
-          searchWithProvider: '搜索使用量（{{provider}}）',
+          searchWithBackend: '搜索使用量（{{backend}}）',
         },
         metrics: {
           requests: '请求数',
@@ -1859,6 +1870,7 @@ const zhHansCN = {
           message: '删除 {{username}}？该用户的会话会被撤销，API 密钥将停止工作。',
         },
         createdDefaultKey: '每个新用户都会自动创建一个 Default API 密钥。',
+        createdWithoutAccess: '没有选择用户组：这个用户创建后不能使用任何上游，需要把他加入用户组，或在权限中为他授权。',
       },
       groups: {
         createdAt: '创建于 {{date}}',

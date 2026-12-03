@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
-import { assignCallIds } from '../../../src/composition/request/call-ids.ts';
+import type { RestoredAssistantTurn } from '../../../src/composition/reading.ts';
+import { assignCallIds, type PendingCall } from '../../../src/composition/request/call-ids.ts';
 import type { IRInputTurn } from '../../../src/ir/input/types.ts';
 import { TranslateInputException } from '../../../src/shared/input-error.ts';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
@@ -44,4 +45,30 @@ test('an invented id does not collide with one the conversation states', () => {
   const ids = assignCallIds([call('read'), call('read', 'read_call_1')], () => [])
     .flatMap(turn => turn.kind === 'assistant' ? turn.items.flatMap(item => item.type === 'function_call' ? [item.call_id] : []) : []);
   assertEquals(new Set(ids).size, ids.length);
+  // An orphan result spelling the first candidate must not accidentally match an id-less call.
+  assertThrows(() => assignCallIds([call('read'), result('read', 'read_call_1')], () => []), TranslateInputException);
+});
+
+test('allocates collision-free IDs for id-less restored calls and reports exact call order for restored and ordinary matches', () => {
+  interface TaggedCall extends PendingCall {
+    readonly tag: string;
+  }
+  const first: RestoredAssistantTurn<string> = { kind: 'restored', turn: 'first', sourceCallIds: [undefined] };
+  const second: RestoredAssistantTurn<string> = { kind: 'restored', turn: 'second', sourceCallIds: ['dup'] };
+  const third: RestoredAssistantTurn<string> = { kind: 'restored', turn: 'third', sourceCallIds: ['dup'] };
+  const matched: Array<[number, string, string | undefined]> = [];
+  const turns = assignCallIds<string, TaggedCall>(
+    [first, second, third, call('extra', 'ord_1'), result('lookup'), result(undefined, 'dup'), result(undefined, 'ord_1'), result(undefined, 'dup')],
+    piece => piece.turn === 'first'
+      ? [{ name: 'lookup', tag: 'idless' }]
+      : [{ name: 'lookup', callId: 'dup', tag: piece.turn }],
+    { onMatch: (item, match) => { matched.push([match.order, item.call_id, match.restored?.tag]); } },
+  );
+  assertEquals(matched, [
+    [0, 'lookup_call_1', 'idless'],
+    [1, 'dup', 'second'],
+    [3, 'ord_1', undefined],
+    [2, 'dup', 'third'],
+  ]);
+  assertEquals(lastResult(turns).call_id, 'dup');
 });

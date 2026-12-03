@@ -1,6 +1,7 @@
 import { answerClaudeCodeProbe } from './answer-claude-code-probe.ts';
 import { withRoleCompatibilityApplied } from './apply-role-compatibility.ts';
 import { withReasoningDisabledOnForcedToolChoice } from './disable-reasoning-on-forced-tool-choice.ts';
+import { withBillableUsageMetered } from './meter-billable-usage.ts';
 import { withEmptyToolsToolChoiceNormalized } from './normalize-empty-tools-tool-choice.ts';
 import { stripBillingAttribution } from './strip-billing-attribution.ts';
 import type { AnthropicMessagesCountTokensInterceptor, AnthropicMessagesInterceptor, AnthropicMessagesPayloadInterceptor } from './types.ts';
@@ -21,10 +22,10 @@ import { withAnthropicMessagesWebSearchRequestPrepared, withAnthropicMessagesWeb
 //     not of the candidate.
 //   - withAnthropicMessagesWebSearchShim: registered next so its request preparation,
 //     replay rewrite, and intercept loop wrap the rest of the generation chain.
-//     Unconditional for translated targets (OpenAI Responses / OpenAI Chat Completions cannot
-//     carry Anthropic server tools); gated by `anthropic-messages-web-search-shim` for
-//     native Anthropic Messages targets. count_tokens runs the same request preparation
-//     without the stream-response wrapper.
+//     Unconditional for translated targets (OpenAI Responses / OpenAI Chat Completions /
+//     Gemini GenerateContent cannot carry Anthropic server tools); gated by
+//     `anthropic-messages-web-search-shim` for native Anthropic Messages targets.
+//     count_tokens runs the same request preparation without the stream-response wrapper.
 //   - stripBillingAttribution: gated by `strip-billing-attribution` (default
 //     on for copilot/azure/custom, off for claude-code). On candidates
 //     where it runs, it scrubs Claude Code's `x-anthropic-billing-header` /
@@ -41,11 +42,14 @@ import { withAnthropicMessagesWebSearchRequestPrepared, withAnthropicMessagesWeb
 //     inline-system support rewrite every inline system message; Anthropic
 //     models that support the role rewrite only content-bearing system groups
 //     outside the placement rules documented by the API.
+//   - withBillableUsageMetered: unconditional on an Anthropic Messages target.
+//     Positioned below the probe and web-search shim so turns that never dialed
+//     stay unbilled and each upstream turn is metered on its own.
 //
-// The remaining three entries mutate only the request payload and are shared
+// The four payload entries mutate only the request payload and are shared
 // with count_tokens in the same order. Token counting therefore observes the
-// same gateway-level billing-attribution, reasoning, and role shape as
-// generation.
+// same gateway-level billing-attribution, reasoning, tool-choice, and role
+// shape as generation.
 const anthropicMessagesPayloadInterceptors: readonly AnthropicMessagesPayloadInterceptor[] = [
   stripBillingAttribution,
   withReasoningDisabledOnForcedToolChoice,
@@ -57,6 +61,7 @@ export const anthropicMessagesInterceptors: readonly AnthropicMessagesIntercepto
   answerClaudeCodeProbe,
   withAnthropicMessagesWebSearchShim,
   ...anthropicMessagesPayloadInterceptors,
+  withBillableUsageMetered,
 ];
 
 export const anthropicMessagesCountTokensInterceptors: readonly AnthropicMessagesCountTokensInterceptor[] = [

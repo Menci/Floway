@@ -2,15 +2,10 @@ import type { Context } from 'hono';
 import { type SSEStreamingApi, streamSSE } from 'hono/streaming';
 
 import { prepareSseResponse } from './upstream-response.ts';
-import { type SseWritableFrame, sseCommentFrame } from '@floway-dev/protocols/common';
-import type { HttpHead } from '@floway-dev/provider';
+import type { SseWritableFrame } from '@floway-dev/protocols/common';
+import type { HttpHead } from '@floway-dev/upstream';
 
 export const DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS = 15_000;
-
-interface SseKeepAliveOptions {
-  intervalMs?: number;
-  frame: SseWritableFrame;
-}
 
 interface SseFinished {
   type: 'completed' | 'protocol-error';
@@ -33,7 +28,9 @@ interface SseStreamOptions<T> {
   http?: HttpHead | undefined;
   events: AsyncIterable<T>;
   protocol: SseProtocol<T>;
-  keepAlive?: SseKeepAliveOptions;
+  // Written after every idle interval. Each protocol picks a frame its
+  // clients skip; an SSE comment is not one for every client.
+  keepAlive: SseWritableFrame;
   downstreamAbortController: AbortController | undefined;
   settle: (outcome: SseOutcome) => void | Promise<void>;
 }
@@ -56,7 +53,7 @@ export const serializeSseFrame = (frame: SseWritableFrame): string => {
 const drainSse = async <T>(
   stream: SSEStreamingApi,
   { events, protocol, downstreamAbortController }: SseStreamOptions<T>,
-  keepAlive: { intervalMs: number; wire: string },
+  keepAliveWire: string,
 ): Promise<SseOutcome> => {
   let iterator: AsyncIterator<T> | undefined;
   let wake: (() => void) | undefined;
@@ -83,14 +80,14 @@ const drainSse = async <T>(
     );
     while (!next && !disconnected()) {
       await new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, keepAlive.intervalMs);
+        const timer = setTimeout(resolve, DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS);
         wake = () => {
           clearTimeout(timer);
           resolve();
         };
       });
       wake = undefined;
-      if (!next) await write(keepAlive.wire);
+      if (!next) await write(keepAliveWire);
     }
     return disconnected() ? undefined : next;
   };
@@ -166,16 +163,10 @@ const drainSse = async <T>(
 };
 
 export const serveSse = <T>(c: Context, options: SseStreamOptions<T>): Response => {
-  const keepAlive = {
-    intervalMs: options.keepAlive?.intervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
-    wire: serializeSseFrame(options.keepAlive?.frame ?? sseCommentFrame('keepalive')),
-  };
-  if (!Number.isFinite(keepAlive.intervalMs) || keepAlive.intervalMs <= 0) {
-    throw new Error('SSE keepalive interval must be a positive number');
-  }
+  const keepAliveWire = serializeSseFrame(options.keepAlive);
   prepareSseResponse(c, options.http);
   return streamSSE(c, async stream => {
-    const outcome = await drainSse(stream, options, keepAlive);
+    const outcome = await drainSse(stream, options, keepAliveWire);
     await options.settle(outcome);
   });
 };

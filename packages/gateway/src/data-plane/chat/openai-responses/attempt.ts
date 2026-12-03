@@ -5,30 +5,33 @@ import { openaiResponsesInterceptors } from './interceptors/index.ts';
 import type { OpenAIResponsesAttemptResult, OpenAIResponsesInvocation } from './interceptors/types.ts';
 import { normalizeAssistantInputText } from './items/normalize-assistant-content.ts';
 import { syntheticEventsFromCompaction } from './items/output.ts';
-import { billableUsageFromOpenAIResponsesEvent, billableUsageFromOpenAIResponsesResult } from './usage.ts';
+import { billableUsageFromOpenAIResponsesResult } from './usage.ts';
 import { telemetryModelIdentity, upstreamPerformanceContext } from '../../shared/telemetry/attribution.ts';
 import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
 import { buildUpstreamCallOptions } from '../../shared/upstream-call-options.ts';
 import { anthropicMessagesAttempt } from '../anthropic-messages/attempt.ts';
+import { geminiGenerateContentAttempt } from '../gemini-generate-content/attempt.ts';
 import { openaiChatCompletionsAttempt } from '../openai-chat-completions/attempt.ts';
 import { applyRulesToUpstreamOpenAIResponses } from '../shared/alias-rules.ts';
 import { captureFromDump, executeTranslation } from '../shared/execute-translation.ts';
 import type { ChatGatewayCtx } from '../shared/gateway-ctx.ts';
-import { providerStreamResultToExecuteResult } from '../shared/provider-stream-result.ts';
 import { SidecarDomain } from '../shared/sidecar-codec.ts';
 import { chatTargetPicker } from '../shared/target-picker.ts';
+import { upstreamStreamResultToExecuteResult } from '../shared/upstream-stream-result.ts';
 import { runInterceptors } from '@floway-dev/interceptor';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import { collectOpenAIResponsesProtocolEventsToResult, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { type ModelCandidate, eventResult, readUpstreamApiError, providerModelOf, type ChatTargetApi, type ExecuteResult, type ProviderOpenAIResponsesResult, type OpenAIResponsesAction } from '@floway-dev/provider';
-import { routeOpenAIResponsesViaAnthropicMessages, routeOpenAIResponsesViaOpenAIChatCompletions, type TranslateInputError } from '@floway-dev/translate';
+import {
+  routeOpenAIResponsesViaAnthropicMessages,
+  routeOpenAIResponsesViaGeminiGenerateContent,
+  routeOpenAIResponsesViaOpenAIChatCompletions,
+  type TranslateInputError,
+} from '@floway-dev/translate';
+import { type ModelCandidate, eventResult, readUpstreamApiError, type ChatTargetApi, type ExecuteResult, type UpstreamOpenAIResponsesResult, type OpenAIResponsesAction } from '@floway-dev/upstream';
 
-// `/v1/responses` generate prefers the native OpenAI Responses target, then the
-// translated Anthropic Messages path, then the translated OpenAI Chat Completions path. The
-// same picker covers compact: every OpenAI Responses target is reachable via the
-// shim, which pivots compact→generate inside the chain on non-openai-responses
-// targets.
-export const openaiResponsesTarget = chatTargetPicker(['openaiResponses', 'anthropicMessages', 'openaiChatCompletions']);
+// Covers both generate and compact: every non-Responses target is reachable
+// via the compact shim, which pivots compact→generate inside the chain.
+export const openaiResponsesTarget = chatTargetPicker(['openaiResponses', 'anthropicMessages', 'openaiChatCompletions', 'geminiGenerateContent']);
 
 interface OpenAIResponsesAttemptBaseArgs {
   readonly action: OpenAIResponsesAction;
@@ -110,8 +113,7 @@ const dispatchOpenAIResponses = async (
   ctx: ChatGatewayCtx,
 ): Promise<ExecuteResult<ProtocolFrame<OpenAIResponsesStreamEventEx>> | TranslateInputError> => {
   const { candidate, targetApi } = invocation;
-  switch (targetApi) {
-  case 'openaiResponses': {
+  if (targetApi === 'openaiResponses') {
     if (candidate.rules !== undefined) applyRulesToUpstreamOpenAIResponses(invocation.payload, candidate.rules);
     // Compact drops `stream` and `store` before hitting the wire: `store` is a
     // gateway-only snapshot-persistence hint the upstream compact endpoint
@@ -126,29 +128,31 @@ const dispatchOpenAIResponses = async (
       const { model: _model, ...rest } = invocation.payload;
       body = rest;
     }
-    const providerResult = await candidate.provider.instance.callOpenAIResponses(
-      providerModelOf(candidate),
+    const upstreamResult = await candidate.upstream.instance.callOpenAIResponses(
+      candidate.model,
       body,
       invocation.action,
       ctx.abortSignal,
       buildUpstreamCallOptions(candidate, ctx, invocation.headers),
     );
-    return await providerOpenAIResponsesResultToExecuteResult(providerResult, candidate, targetApi, ctx);
+    return await upstreamOpenAIResponsesResultToExecuteResult(upstreamResult, candidate, targetApi, ctx);
   }
+  if (invocation.action === 'compact') {
+    // The openai-responses-compact-shim is structurally required on non-openai-responses
+    // targets and pivots ctx.action to 'generate' before reaching here;
+    // reaching translated dispatch with action='compact' means the shim
+    // disengaged or was wired out of the chain. A compaction_trigger in
+    // input is caught one layer down by the translator's
+    // unexpected-input-item guard.
+    throw new Error(`openaiResponsesAttempt: action='compact' reached dispatch on targetApi='${targetApi}' — the openai-responses-compact-shim must engage and pivot the action`);
+  }
+  const sidecarCodec = ctx.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn);
+  switch (targetApi) {
   case 'anthropicMessages':
-    if (invocation.action === 'compact') {
-      // The openai-responses-compact-shim is structurally required on non-openai-responses
-      // targets and pivots ctx.action to 'generate' before reaching here;
-      // landing inside this case with action='compact' means the shim
-      // disengaged or was wired out of the chain. A compaction_trigger in
-      // input is caught one layer down by the translator's
-      // unexpected-input-item guard.
-      throw new Error(`openaiResponsesAttempt: action='compact' reached dispatch on targetApi='anthropicMessages' — the openai-responses-compact-shim must engage and pivot the action`);
-    }
     return await executeTranslation(
       invocation.payload,
       p => routeOpenAIResponsesViaAnthropicMessages(p, {
-        sidecarCodec: ctx.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn),
+        sidecarCodec,
         fallbackMaxOutputTokens: candidate.model.limits.max_output_tokens,
       }),
       translated => anthropicMessagesAttempt.generate({
@@ -157,22 +161,23 @@ const dispatchOpenAIResponses = async (
       captureFromDump(ctx.dump, targetApi),
     );
   case 'openaiChatCompletions':
-    if (invocation.action === 'compact') {
-      throw new Error(`openaiResponsesAttempt: action='compact' reached dispatch on targetApi='openaiChatCompletions' — the openai-responses-compact-shim must engage and pivot the action`);
-    }
     return await executeTranslation(
       invocation.payload,
-      p => routeOpenAIResponsesViaOpenAIChatCompletions(p, { sidecarCodec: ctx.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn) }),
+      p => routeOpenAIResponsesViaOpenAIChatCompletions(p, { sidecarCodec }),
       translated => openaiChatCompletionsAttempt.generate({
         payload: translated, ctx, candidate, headers: invocation.headers,
       }),
       captureFromDump(ctx.dump, targetApi),
     );
   case 'geminiGenerateContent':
-    // The picker above never selects Gemini, because no translate pair emits
-    // its wire. Refuse rather than translating into a protocol the trip has no
-    // route for.
-    throw new Error('openaiResponsesAttempt: Gemini generateContent is not a translation target');
+    return await executeTranslation(
+      invocation.payload,
+      p => routeOpenAIResponsesViaGeminiGenerateContent(p, { sidecarCodec }),
+      ({ model: _model, ...body }) => geminiGenerateContentAttempt.generate({
+        payload: body, ctx, candidate, headers: invocation.headers,
+      }),
+      captureFromDump(ctx.dump, targetApi),
+    );
   default: {
     const exhaustive: never = targetApi;
     throw new Error(`unexpected targetApi '${exhaustive as string}'`);
@@ -180,40 +185,34 @@ const dispatchOpenAIResponses = async (
   }
 };
 
-// Lowers a `ProviderOpenAIResponsesResult` into the chain's
+// Lowers a `UpstreamOpenAIResponsesResult` into the chain's
 // ExecuteResult<ProtocolFrame<OpenAIResponsesStreamEvent>> currency. The compact
 // branch synthesizes SSE frames from the envelope so every downstream
 // interceptor sees the same event-stream contract regardless of which action
 // the provider executed.
-const providerOpenAIResponsesResultToExecuteResult = async (
-  providerResult: ProviderOpenAIResponsesResult,
+const upstreamOpenAIResponsesResultToExecuteResult = async (
+  upstreamResult: UpstreamOpenAIResponsesResult,
   candidate: ModelCandidate,
   targetApi: ChatTargetApi,
   ctx: ChatGatewayCtx,
 ): Promise<ExecuteResult<ProtocolFrame<OpenAIResponsesStreamEventEx>>> => {
-  if (providerResult.action === 'generate') {
-    return await providerStreamResultToExecuteResult(
-      providerResult,
-      candidate,
-      targetApi,
-      ctx,
-      billableUsageFromOpenAIResponsesEvent,
-    );
+  if (upstreamResult.action === 'generate') {
+    return await upstreamStreamResultToExecuteResult(upstreamResult, candidate, targetApi, ctx);
   }
   const context = upstreamPerformanceContext(ctx, candidate, 'chat');
-  if (!providerResult.ok) {
-    return { ...(await readUpstreamApiError(providerResult.http, candidate.provider.upstreamId)), performance: context };
+  if (!upstreamResult.ok) {
+    return { ...(await readUpstreamApiError(upstreamResult.http, candidate.upstream.upstreamId)), performance: context };
   }
   // A native compaction is a turn the upstream ran and charged for, and its
   // body states the counts.
-  const modelIdentity = telemetryModelIdentity(candidate, providerResult.modelKey);
-  const billableUsage = billableUsageFromOpenAIResponsesResult(providerResult.result);
+  const modelIdentity = telemetryModelIdentity(candidate, upstreamResult.modelKey);
+  const billableUsage = billableUsageFromOpenAIResponsesResult(upstreamResult.result);
   return eventResult(
-    syntheticEventsFromCompaction(providerResult.result),
+    syntheticEventsFromCompaction(upstreamResult.result),
     modelIdentity,
     {
       performance: context,
-      http: providerResult.http,
+      http: upstreamResult.http,
       ...(billableUsage === null ? {} : { finalMetadata: Promise.resolve({ modelIdentity, billableUsage }) }),
     },
   );

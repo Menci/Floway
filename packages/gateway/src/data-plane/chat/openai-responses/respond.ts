@@ -9,10 +9,10 @@ import { settle } from '../../shared/telemetry/settle.ts';
 import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
 import { forwardBufferedUpstreamResponse } from '../../shared/upstream-response.ts';
 import { SourceStreamState, eventResultMetadata, jsonResponseInit, observeChatFrames, settleChatSse } from '../shared/respond.ts';
-import { eventFrame, isJsonObject, type ProtocolFrame, sseFrame } from '@floway-dev/protocols/common';
+import { eventFrame, isJsonObject, type ProtocolFrame, sseCommentFrame, sseFrame } from '@floway-dev/protocols/common';
 import { openaiResponsesProtocolFrameToSSEFrame, OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE, collectOpenAIResponsesProtocolEventsToResult } from '@floway-dev/protocols/openai-responses';
 import { isOpenAIResponsesErrorEvent, isOpenAIResponsesTerminalEvent, type CanonicalOpenAIResponsesPayload, type ClientResponseResource, type ClientOpenAIResponsesStreamEvent, type OpenAIResponsesStreamEventEx, type OpenAIResponsesErrorEx } from '@floway-dev/protocols/openai-responses';
-import { type ExecuteResult, type PlainResult, type InternalDebugError, internalDebugErrorFields, toInternalDebugError } from '@floway-dev/provider';
+import { type ExecuteResult, type PlainResult, type InternalDebugError, internalDebugErrorFields, toInternalDebugError } from '@floway-dev/upstream';
 
 // Renders an OpenAI Responses failure that never opened a stream. Separate entry
 // because a request that fails before its payload parses has no payload to
@@ -83,6 +83,7 @@ export const respondOpenAIResponses = async (
   return serveSse(c, {
     http: { status: result.http?.status ?? 200, headers },
     events: wrapOpenAIResponsesClientEgress(observeChatFrames(result.events, ctx), ctx, request),
+    keepAlive: sseCommentFrame('keepalive'),
     downstreamAbortController: ctx.downstreamAbortController,
     protocol: openaiResponsesSseProtocol(ctx),
     settle: outcome => settleChatSse(ctx, result, outcome),
@@ -105,6 +106,8 @@ const ERROR_HTTP_STATUS = new Map<string, number>([
   ['insufficient_quota', 429],
   ['server_error', 500],
   ['internal_error', 500],
+  ['api_error', 500],
+  ['overloaded_error', 503],
 ]);
 
 // OpenAI SDKs classify API failures by these HTTP categories.

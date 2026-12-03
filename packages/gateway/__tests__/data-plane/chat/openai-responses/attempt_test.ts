@@ -1,4 +1,4 @@
-import { test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { TEST_OPENAI_RESPONSES_RETENTION_SECONDS, testOpenAIResponsesStatePolicy } from './test-policy.ts';
 import { analyzeOpenAIResponsesAffinity } from '../../../../src/data-plane/chat/openai-responses/affinity/ingress.ts';
@@ -17,10 +17,11 @@ import { acceptedAffinityEvaluation } from '../shared/affinity/helpers.ts';
 import { initExternalResourceFetcher } from '@floway-dev/platform';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import type { GeminiGenerateContentPayload, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesPayloadEx, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { type AnthropicMessagesUpstreamCallOptions, type ModelCandidate, directFetcher, type ProviderModel, type ProviderOpenAIResponsesResult, type ProviderStreamResult, type OpenAIResponsesAction, type UpstreamCallOptions, type FlagId } from '@floway-dev/provider';
-import { assert, assertEquals, stubProvider, stubInternalModel, stubProviderModel } from '@floway-dev/test-utils';
+import { collectOpenAIResponsesProtocolEventsToResult, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesPayloadEx, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
+import { assert, assertEquals, stubUpstream, stubUpstreamModel } from '@floway-dev/test-utils';
+import { type AnthropicMessagesUpstreamCallOptions, type ModelCandidate, directFetcher, type UpstreamModel, type UpstreamOpenAIResponsesResult, type UpstreamStreamResult, type OpenAIResponsesAction, type UpstreamCallOptions, type FlagId } from '@floway-dev/upstream';
 
 const API_KEY_ID = 'key_attempt_test';
 
@@ -55,25 +56,20 @@ const makeProviderEvents = async function* (events: readonly OpenAIResponsesStre
 };
 
 const makeCandidate = (
-  callOpenAIResponses: (model: ProviderModel, body: Omit<CanonicalOpenAIResponsesPayload, 'model'>, action: OpenAIResponsesAction, signal: AbortSignal | undefined, opts: UpstreamCallOptions) => Promise<ProviderOpenAIResponsesResult>,
+  callOpenAIResponses: (model: UpstreamModel, body: Omit<CanonicalOpenAIResponsesPayload, 'model'>, action: OpenAIResponsesAction, signal: AbortSignal | undefined, opts: UpstreamCallOptions) => Promise<UpstreamOpenAIResponsesResult>,
   enabledFlags: ReadonlySet<FlagId> = new Set<FlagId>(),
 ): ModelCandidate => {
-  const provider = stubProvider({ callOpenAIResponses });
+  const instance = stubUpstream({ callOpenAIResponses });
   const upstream = 'up_test';
   return {
-    provider: {
+    upstream: {
       upstreamId: upstream,
       kind: 'custom',
       name: upstream,
       inboundHeaderAllowlist: [],
-      disabledPublicModelIds: [],
-      modelPrefix: null,
-      modelsCache: null,
-      instance: provider,
+      instance,
     },
-    model: stubInternalModel({
-      providerModels: { [upstream]: stubProviderModel({ enabledFlags }) },
-    }, upstream),
+    model: stubUpstreamModel({ enabledFlags }),
     fetcher: directFetcher,
   };
 };
@@ -103,7 +99,7 @@ test('generate isolates provider mutations with JSON-safe container cloning', as
   const metadata = JSON.parse('{"__proto__":{"retained":true},"nested":{"value":"source"}}') as Record<string, unknown>;
   const payload = makePayload({ metadata: metadata as unknown as Record<string, string> });
   const sourceItem = payload.input[0];
-  const callOpenAIResponses = vi.fn(async (_model, body): Promise<ProviderOpenAIResponsesResult> => {
+  const callOpenAIResponses = vi.fn(async (_model, body): Promise<UpstreamOpenAIResponsesResult> => {
     const clonedMetadata = body.metadata as { nested: { value: string } } & Record<string, unknown>;
     assert(Object.hasOwn(clonedMetadata, '__proto__'), 'clone lost the own __proto__ JSON field');
     clonedMetadata.nested.value = 'provider';
@@ -159,7 +155,7 @@ test('generate sends an explicit null namespace for unresolved calls to previous
       { ...call('qualified'), namespace: 'first' },
     ],
   });
-  const providerCall = vi.fn(async (_model: ProviderModel, _body: Omit<CanonicalOpenAIResponsesPayload, 'model'>): Promise<ProviderOpenAIResponsesResult> => ({
+  const providerCall = vi.fn(async (_model: UpstreamModel, _body: Omit<CanonicalOpenAIResponsesPayload, 'model'>): Promise<UpstreamOpenAIResponsesResult> => ({
     action: 'generate', ok: true, events: makeProviderEvents([]), modelKey: 'test-model-key',
   }));
 
@@ -183,9 +179,9 @@ test('generate treats a translated OpenAI Responses payload as opaque to native 
   installRepo();
   let observedBody: Omit<CanonicalOpenAIResponsesPayload, 'model'> | undefined;
   const callOpenAIResponses = vi.fn(async (
-    _model: ProviderModel,
+    _model: UpstreamModel,
     body: Omit<CanonicalOpenAIResponsesPayload, 'model'>,
-  ): Promise<ProviderOpenAIResponsesResult> => {
+  ): Promise<UpstreamOpenAIResponsesResult> => {
     observedBody = body;
     return {
       action: 'generate',
@@ -205,9 +201,9 @@ test('generate treats a translated OpenAI Responses payload as opaque to native 
   const carrier = await ctx.affinity.codec.wrap(
     undefined,
     {
-      upstreamId: candidate.provider.upstreamId,
+      upstreamId: candidate.upstream.upstreamId,
       modelId: candidate.model.id,
-      opaqueBlobCompatibilityIdentity: { upstreamId: candidate.provider.upstreamId, key: candidate.model.id },
+      opaqueBlobCompatibilityIdentity: { upstreamId: candidate.upstream.upstreamId, key: candidate.model.id },
     },
     'openai-responses.reasoning.encrypted_content',
   );
@@ -236,9 +232,9 @@ test('generate defers the role rewrite until after translation to OpenAI Chat Co
   installRepo();
   let observedBody: Omit<OpenAIChatCompletionsPayloadEx, 'model'> | undefined;
   const callOpenAIChatCompletions = vi.fn(async (
-    _model: ProviderModel,
+    _model: UpstreamModel,
     body: Omit<OpenAIChatCompletionsPayloadEx, 'model'>,
-  ): Promise<ProviderStreamResult<OpenAIChatCompletionsStreamEvent>> => {
+  ): Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>> => {
     observedBody = body;
     return {
       ok: true,
@@ -273,25 +269,17 @@ test('generate defers the role rewrite until after translation to OpenAI Chat Co
   const upstream = 'up_chat';
   const endpoints = { openaiChatCompletions: {} };
   const candidate: ModelCandidate = {
-    provider: {
+    upstream: {
       upstreamId: upstream,
       kind: 'custom',
       name: upstream,
       inboundHeaderAllowlist: [],
-      disabledPublicModelIds: [],
-      modelPrefix: null,
-      modelsCache: null,
-      instance: stubProvider({ callOpenAIChatCompletions }),
+      instance: stubUpstream({ callOpenAIChatCompletions }),
     },
-    model: stubInternalModel({
+    model: stubUpstreamModel({
       endpoints,
-      providerModels: {
-        [upstream]: stubProviderModel({
-          endpoints,
-          enabledFlags: new Set(['rewrite-system-to-developer']),
-        }),
-      },
-    }, upstream),
+      enabledFlags: new Set(['rewrite-system-to-developer']),
+    }),
     fetcher: directFetcher,
   };
 
@@ -326,9 +314,9 @@ test('generate strips disallowed headers and states a remote image URL to Anthro
   let observedHeaders: Headers | undefined;
   let observedAnthropicBeta: readonly string[] | undefined;
   let observedBody: Omit<AnthropicMessagesPayload, 'model'> | undefined;
-  const upstreamModel = stubInternalModel({ endpoints: { anthropicMessages: {} } }, 'up_test');
-  const anthropicMessagesProvider = stubProvider({
-    callAnthropicMessages: async (_model, body, _signal, opts): Promise<ProviderStreamResult<AnthropicMessagesStreamEventEx>> => {
+  const upstreamModel = stubUpstreamModel({ endpoints: { anthropicMessages: {} } });
+  const anthropicMessagesProvider = stubUpstream({
+    callAnthropicMessages: async (_model, body, _signal, opts): Promise<UpstreamStreamResult<AnthropicMessagesStreamEventEx>> => {
       observedHeaders = opts.headers;
       observedAnthropicBeta = (opts as AnthropicMessagesUpstreamCallOptions).anthropicBeta;
       observedBody = body as Omit<AnthropicMessagesPayload, 'model'>;
@@ -353,9 +341,9 @@ test('generate strips disallowed headers and states a remote image URL to Anthro
     },
   });
   const candidate: ModelCandidate = {
-    provider: {
+    upstream: {
       upstreamId: 'up_test', kind: 'custom', name: 'up_test', inboundHeaderAllowlist: [],
-      disabledPublicModelIds: [], modelPrefix: null, modelsCache: null, instance: anthropicMessagesProvider,
+      instance: anthropicMessagesProvider,
     },
     model: upstreamModel,
     fetcher: directFetcher,
@@ -421,7 +409,7 @@ test('generate restores signed hosted-tool replay data without stored state', as
     { type: 'response.in_progress', sequence_number: 1, response: upstreamResponse },
     { type: 'response.completed', sequence_number: 2, response: upstreamResponse },
   ];
-  const callOpenAIResponses = vi.fn(async (_model, body): Promise<ProviderOpenAIResponsesResult> => {
+  const callOpenAIResponses = vi.fn(async (_model, body): Promise<UpstreamOpenAIResponsesResult> => {
     capturedBody = body as { input?: unknown[] };
     return { action: 'generate', ok: true, events: makeProviderEvents(upstreamEvents), modelKey: 'test-model-key', http: { status: 200, headers: new Headers() } };
   });
@@ -431,9 +419,9 @@ test('generate restores signed hosted-tool replay data without stored state', as
   const carrier = await ctx.affinity.codec.wrap(
     await ctx.sidecarCodecFactory.codecFor(SidecarDomain.OpenAIResponsesHostedToolCall).encode({ v: 1, type: storedItem.type, ...replay }),
     {
-      upstreamId: candidate.provider.upstreamId,
+      upstreamId: candidate.upstream.upstreamId,
       modelId: candidate.model.id,
-      opaqueBlobCompatibilityIdentity: { upstreamId: candidate.provider.upstreamId, key: candidate.model.id },
+      opaqueBlobCompatibilityIdentity: { upstreamId: candidate.upstream.upstreamId, key: candidate.model.id },
     },
     'openai-responses.reasoning.encrypted_content',
   );
@@ -485,9 +473,9 @@ test('namespace wire mapping follows compact expansion and is isolated from oute
   const endpoints = { openaiChatCompletions: {} };
   const candidate: ModelCandidate = {
     ...makeCandidate(async () => { throw new Error('native Responses must not be called'); }),
-    model: stubInternalModel({ endpoints, providerModels: { up_test: stubProviderModel({ endpoints }) } }, 'up_test'),
+    model: stubUpstreamModel({ endpoints }),
   };
-  candidate.provider.instance.callOpenAIChatCompletions = async (_model, body) => {
+  candidate.upstream.instance.callOpenAIChatCompletions = async (_model, body) => {
     providerBodies.push(structuredClone(body));
     assert(JSON.stringify(body.messages).includes('files_read_2'), 'compact-expanded history must be mapped at dispatch');
     const tool = body.tools?.[1];
@@ -553,11 +541,10 @@ test('generate lowers a standalone function_call_output to external context acro
   let observedBody: Omit<OpenAIChatCompletionsPayloadEx, 'model'> | undefined;
   const endpoints = { openaiChatCompletions: {} };
   const candidate: ModelCandidate = {
-    provider: {
+    upstream: {
       upstreamId: 'up_chat', kind: 'custom', name: 'up_chat', inboundHeaderAllowlist: [],
-      disabledPublicModelIds: [], modelPrefix: null, modelsCache: null,
-      instance: stubProvider({
-        callOpenAIChatCompletions: async (_model, body): Promise<ProviderStreamResult<OpenAIChatCompletionsStreamEvent>> => {
+      instance: stubUpstream({
+        callOpenAIChatCompletions: async (_model, body): Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>> => {
           observedBody = body;
           return {
             ok: true,
@@ -571,10 +558,7 @@ test('generate lowers a standalone function_call_output to external context acro
         },
       }),
     },
-    model: stubInternalModel({
-      endpoints,
-      providerModels: { up_chat: stubProviderModel({ endpoints }) },
-    }, 'up_chat'),
+    model: stubUpstreamModel({ endpoints }),
     fetcher: directFetcher,
   };
 
@@ -593,4 +577,169 @@ test('generate lowers a standalone function_call_output to external context acro
     { role: 'tool', tool_call_id: 'call_goal', content: '{"goal":{"status":"active"}}' },
     { role: 'user', content: '<external_goal_objective>Write unit tests</external_goal_objective>' },
   ]);
+});
+
+test('generate translates through GenerateContent, lowers agent_message, preserves rawJSON numbers, and pivots compact via the shim', async () => {
+  installRepo();
+  let capturedBody: GeminiGenerateContentPayload | undefined;
+  let wireBody = '';
+  const callGeminiGenerateContent = vi.fn(async (_model: unknown, body: GeminiGenerateContentPayload): Promise<UpstreamStreamResult<GeminiGenerateContentStreamEvent>> => {
+    capturedBody = body;
+    wireBody = JSON.stringify(body);
+    return {
+      ok: true,
+      modelKey: 'k',
+      http: { status: 200, headers: new Headers() },
+      events: (async function* () {
+        yield eventFrame<GeminiGenerateContentStreamEvent>({
+          responseId: 'gem_resp_gw',
+          modelVersion: 'test-model',
+          candidates: [{
+            index: 0,
+            content: { role: 'model', parts: [{ thought: true, text: 'Gemini thought.' }, { text: 'Compacted summary.' }] },
+            finishReason: 'STOP',
+          }],
+        });
+        yield doneFrame();
+      })(),
+    };
+  });
+  const candidate: ModelCandidate = {
+    upstream: {
+      upstreamId: 'up_gemini', kind: 'custom', name: 'up_gemini', inboundHeaderAllowlist: [],
+      instance: stubUpstream({ callGeminiGenerateContent }),
+    },
+    model: stubUpstreamModel({ endpoints: { geminiGenerateContent: {} } }),
+    fetcher: directFetcher,
+  };
+
+  const result = await openaiResponsesAttempt.generate({
+    payload: makePayload({
+      instructions: 'Follow protocol.',
+      reasoning: { effort: 'medium' },
+      tools: [{ type: 'function', name: 'score', parameters: { type: 'object' } }],
+      input: [
+        { type: 'agent_message', author: 'lead', recipient: 'worker', content: [{ type: 'input_text', text: 'Subagent task prompt' }] },
+        { type: 'message', role: 'user', content: 'Score it.' },
+        { type: 'function_call', call_id: 'call_score', name: 'score', arguments: '{"threshold":1.0}' },
+        { type: 'function_call_output', call_id: 'call_score', output: '{"score":12.50}' },
+      ],
+    }),
+    ctx: makeGatewayCtx(),
+    candidate,
+    headers: new Headers(),
+  });
+  expect(capturedBody).toBeDefined();
+  expect('model' in capturedBody!).toBe(false);
+  expect(wireBody).toContain('Subagent task prompt');
+  expect(wireBody).toContain('"args":{"threshold":1.0}');
+  expect(wireBody).toContain('"response":{"score":12.50}');
+  expect(result.type).toBe('events');
+  if (result.type !== 'events') throw new Error('unreachable');
+  const assembled = await collectOpenAIResponsesProtocolEventsToResult(result.events);
+  expect(assembled.output).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'reasoning', summary: [{ type: 'summary_text', text: 'Gemini thought.' }] }),
+    expect.objectContaining({ type: 'message', content: [expect.objectContaining({ type: 'output_text', text: 'Compacted summary.' })] }),
+  ]));
+
+  const compacted = await openaiResponsesAttempt.invoke({
+    action: 'compact',
+    payload: makePayload({ input: [{ type: 'message', role: 'user', content: 'Summarize this conversation.' }] }),
+    ctx: mockChatGatewayCtx({ apiKeyId: API_KEY_ID, wantsStream: false }),
+    candidate,
+    headers: new Headers(),
+  });
+  expect(compacted.type).toBe('result');
+  if (compacted.type !== 'result') throw new Error('unreachable');
+  expect(compacted.result.output).toEqual([
+    expect.objectContaining({ type: 'compaction', encrypted_content: expect.any(String) }),
+  ]);
+});
+
+test('generate bills a declared exclusive-cache upstream from its folded usage', async () => {
+  installRepo();
+  const callOpenAIResponses = vi.fn(async (): Promise<UpstreamOpenAIResponsesResult> => ({
+    action: 'generate',
+    ok: true,
+    events: makeProviderEvents([{
+      type: 'response.completed',
+      sequence_number: 0,
+      response: {
+        ...makeOpenAIResponsesResult(),
+        usage: {
+          input_tokens: 50,
+          output_tokens: 7,
+          total_tokens: 5500,
+          input_tokens_details: { cached_tokens: 5450 },
+        },
+      },
+    }]),
+    modelKey: 'test-model-key',
+    http: { status: 200, headers: new Headers() },
+  }));
+
+  const result = await openaiResponsesAttempt.generate({
+    payload: makePayload(),
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate(callOpenAIResponses, new Set<FlagId>(['usage-exclusive-cached-tokens'])),
+    headers: new Headers(),
+  });
+
+  assertEquals(result.type, 'events');
+  if (result.type !== 'events') throw new Error('unreachable');
+  await collectEvents(result.events);
+  assertEquals((await result.finalMetadata)?.billableUsage, {
+    input: 50, cacheRead: 5450, cacheWrite: 0, cacheWrite1h: 0, output: 7,
+  });
+});
+
+test('generate translates flat Chat Completions reasoning_tokens into OpenAI Responses output_tokens_details', async () => {
+  installRepo();
+  const endpoints = { openaiChatCompletions: {} };
+  const candidate: ModelCandidate = {
+    upstream: {
+      upstreamId: 'up_copilot', kind: 'custom', name: 'up_copilot', inboundHeaderAllowlist: [],
+      instance: stubUpstream({
+        callOpenAIChatCompletions: async (): Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>> => ({
+          ok: true,
+          modelKey: 'gemini-4-neon',
+          http: { status: 200, headers: new Headers() },
+          events: (async function* () {
+            yield eventFrame<OpenAIChatCompletionsStreamEvent>({
+              id: 'chatcmpl_gem', object: 'chat.completion.chunk', created: 0, model: 'gemini-4-neon',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: null }],
+            });
+            yield eventFrame<OpenAIChatCompletionsStreamEvent>({
+              id: 'chatcmpl_gem', object: 'chat.completion.chunk', created: 0, model: 'gemini-4-neon',
+              choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+              usage: {
+                prompt_tokens: 96,
+                completion_tokens: 45,
+                total_tokens: 141,
+                prompt_tokens_details: { cached_tokens: 0 },
+                reasoning_tokens: 26,
+              } as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']>,
+            });
+            yield doneFrame();
+          })(),
+        }),
+      }),
+    },
+    model: stubUpstreamModel({ endpoints }),
+    fetcher: directFetcher,
+  };
+
+  const result = await openaiResponsesAttempt.generate({
+    payload: makePayload(),
+    ctx: makeGatewayCtx(),
+    candidate,
+    headers: new Headers(),
+  });
+  assertEquals(result.type, 'events');
+  if (result.type !== 'events') throw new Error('unreachable');
+  const assembled = await collectOpenAIResponsesProtocolEventsToResult(result.events);
+  expect(assembled.usage?.output_tokens_details?.reasoning_tokens).toBe(26);
+  assertEquals((await result.finalMetadata)?.billableUsage, {
+    input: 96, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 45,
+  });
 });

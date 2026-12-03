@@ -1,3 +1,4 @@
+import { withBillableUsageMetered } from './meter-billable-usage.ts';
 import { stripSafetySettings } from './strip-safety-settings.ts';
 import { stripUnsupportedPartFields } from './strip-unsupported-part-fields.ts';
 import { stripUnsupportedTools } from './strip-unsupported-tools.ts';
@@ -16,10 +17,13 @@ const shapeCleanup = [stripUnsupportedPartFields, stripUnsupportedTools, stripSa
 
 // The full `generate` chain. Thought suppression runs after the turn: it hides
 // thought summaries a translated target surfaced unless the caller opted in,
-// while a native upstream decides for itself from the same flag.
+// while a native upstream decides for itself from the same flag. Billable usage
+// metering runs at the end of the chain on native Gemini GenerateContent
+// targets.
 export const geminiGenerateContentInterceptors: readonly GeminiGenerateContentInterceptor[] = [
   ...shapeCleanup,
   suppressThoughtParts,
+  withBillableUsageMetered,
 ];
 
 // countTokens reaches a native Gemini upstream when the candidate declares one

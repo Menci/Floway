@@ -10,10 +10,10 @@ import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
 import { forwardBufferedUpstreamResponse } from '../../shared/upstream-response.ts';
 import { affinityEgressOptions } from '../shared/affinity/index.ts';
 import { eventResultMetadata, jsonResponseInit, observeChatFrames, settleChatSse } from '../shared/respond.ts';
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
+import { type ProtocolFrame, sseCommentFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 import { openaiChatCompletionsProtocolFrameToSSEFrame, collectOpenAIChatCompletionsProtocolEventsToResult, openaiChatCompletionsErrorPayloadMessage } from '@floway-dev/protocols/openai-chat-completions';
-import { type ExecuteResult, type PlainResult, type InternalDebugError, toInternalDebugError } from '@floway-dev/provider';
+import { type ExecuteResult, type PlainResult, type InternalDebugError, toInternalDebugError } from '@floway-dev/upstream';
 
 export const respondOpenAIChatCompletions = async (
   c: Context,
@@ -63,6 +63,7 @@ export const respondOpenAIChatCompletions = async (
   return serveSse(c, {
     http: result.http,
     events: frames,
+    keepAlive: sseCommentFrame('keepalive'),
     downstreamAbortController: ctx.downstreamAbortController,
     protocol: {
       encode: frame => {

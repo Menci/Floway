@@ -4,10 +4,11 @@ import { geminiGenerateContentAttempt } from '../../../../src/data-plane/chat/ge
 import { initRepo } from '../../../../src/repo/index.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
 import { mockChatGatewayCtx } from '../../../test-utils/gateway-ctx.ts';
-import type { ModelEndpoints } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
-import { decodeResponseBody, type AnthropicMessagesUpstreamCallOptions, type ModelCandidate, directFetcher, type ProviderCallResult, type UpstreamCallOptions } from '@floway-dev/provider';
-import { assertEquals, stubProvider, stubInternalModel } from '@floway-dev/test-utils';
+import { doneFrame, eventFrame, parseJSONWithRawNumbers, type ModelEndpoints } from '@floway-dev/protocols/common';
+import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import { assertEquals, stubUpstream, stubUpstreamModel } from '@floway-dev/test-utils';
+import { decodeResponseBody, type AnthropicMessagesUpstreamCallOptions, type ModelCandidate, directFetcher, type UpstreamCallResult, type UpstreamCallOptions, type UpstreamStreamResult } from '@floway-dev/upstream';
 
 const API_KEY_ID = 'key_gemini_attempt_test';
 
@@ -27,20 +28,24 @@ const installRepo = (): InMemoryRepo => {
 const makeCandidate = (overrides: {
   upstream?: string;
   endpoints?: ModelEndpoints;
-  callAnthropicMessagesCountTokens?: (model: unknown, body: unknown, signal?: AbortSignal, opts?: AnthropicMessagesUpstreamCallOptions) => Promise<ProviderCallResult>;
-  callGeminiGenerateContentCountTokens?: (model: unknown, body: unknown, signal?: AbortSignal, opts?: UpstreamCallOptions) => Promise<ProviderCallResult>;
+  rules?: ModelCandidate['rules'];
+  callAnthropicMessagesCountTokens?: (model: unknown, body: unknown, signal?: AbortSignal, opts?: AnthropicMessagesUpstreamCallOptions) => Promise<UpstreamCallResult>;
+  callGeminiGenerateContentCountTokens?: (model: unknown, body: unknown, signal?: AbortSignal, opts?: UpstreamCallOptions) => Promise<UpstreamCallResult>;
+  callOpenAIChatCompletions?: (model: unknown, body: unknown, signal?: AbortSignal, opts?: UpstreamCallOptions) => Promise<UpstreamStreamResult<OpenAIChatCompletionsStreamEvent>>;
 } = {}): ModelCandidate => {
   const upstream = overrides.upstream ?? 'up_test';
-  const provider = stubProvider({
+  const instance = stubUpstream({
     callAnthropicMessagesCountTokens: overrides.callAnthropicMessagesCountTokens,
     callGeminiGenerateContentCountTokens: overrides.callGeminiGenerateContentCountTokens,
+    callOpenAIChatCompletions: overrides.callOpenAIChatCompletions,
   });
   return {
-    provider: {
+    upstream: {
       upstreamId: upstream, kind: 'custom', name: upstream, inboundHeaderAllowlist: [],
-      disabledPublicModelIds: [], modelPrefix: null, modelsCache: null, instance: provider,
+      instance,
     },
-    model: stubInternalModel(overrides.endpoints ? { endpoints: overrides.endpoints } : {}, upstream),
+    model: stubUpstreamModel(overrides.endpoints ? { endpoints: overrides.endpoints } : {}),
+    ...(overrides.rules === undefined ? {} : { rules: overrides.rules }),
     fetcher: directFetcher,
   };
 };
@@ -49,7 +54,7 @@ test('countTokens translates Gemini generateContent to Anthropic Messages count_
   installRepo();
   let upstreamBody: Record<string, unknown> | undefined;
   let callOptions: AnthropicMessagesUpstreamCallOptions | undefined;
-  const callAnthropicMessagesCountTokens = vi.fn(async (_model, body, _signal, opts): Promise<ProviderCallResult> => {
+  const callAnthropicMessagesCountTokens = vi.fn(async (_model, body, _signal, opts): Promise<UpstreamCallResult> => {
     upstreamBody = body as Record<string, unknown>;
     callOptions = opts;
     return {
@@ -80,7 +85,7 @@ test('countTokens translates Gemini generateContent to Anthropic Messages count_
   assertEquals('stream' in upstreamBody, false);
 });
 
-test('countTokens accepts the upstream total_tokens dialect and refuses unknown shapes with a 502', async () => {
+test('countTokens accepts the upstream total_tokens dialect', async () => {
   installRepo();
   const totalTokensResp = await geminiGenerateContentAttempt.countTokens({
     payload: makePayload(),
@@ -96,23 +101,6 @@ test('countTokens accepts the upstream total_tokens dialect and refuses unknown 
   assertEquals(totalTokensResp.type, 'plain');
   if (totalTokensResp.type !== 'plain') throw new Error('unreachable');
   assertEquals(JSON.parse(decodeResponseBody(totalTokensResp.body)), { totalTokens: 19 });
-
-  const unexpectedResp = await geminiGenerateContentAttempt.countTokens({
-    payload: makePayload(),
-    ctx: makeGatewayCtx(),
-    candidate: makeCandidate({
-      callAnthropicMessagesCountTokens: async () => ({
-        http: new Response(JSON.stringify({ unexpected: true }), { status: 200, headers: new Headers({ 'content-type': 'application/json' }) }),
-        modelKey: 'k',
-      }),
-    }),
-    headers: new Headers(),
-  });
-  assertEquals(unexpectedResp.type, 'plain');
-  if (unexpectedResp.type !== 'plain') throw new Error('unreachable');
-  assertEquals(unexpectedResp.http.status, 502);
-  const body = JSON.parse(decodeResponseBody(unexpectedResp.body));
-  assertEquals(body.error.status, 'UNAVAILABLE');
 });
 
 test('countTokens runs the same shape cleanup chain generate does, and skips it natively', async () => {
@@ -157,4 +145,134 @@ test('countTokens runs the same shape cleanup chain generate does, and skips it 
   assertEquals(nativeBody?.safetySettings, payload.safetySettings);
   assertEquals(nativeBody?.contents, payload.contents);
   assertEquals(nativeBody?.tools, payload.tools);
+});
+
+test('native countTokens clones rawJSON values and applies alias rules', async () => {
+  installRepo();
+  let capturedBody: Record<string, unknown> | undefined;
+  const parsedArgs = parseJSONWithRawNumbers('{"huge":1e400}') as Record<string, unknown>;
+  const payload = makePayload({
+    contents: [{
+      role: 'model',
+      parts: [{ functionCall: { name: 'calc', args: parsedArgs } }],
+    }],
+  });
+
+  const result = await geminiGenerateContentAttempt.countTokens({
+    payload,
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate({
+      endpoints: { geminiGenerateContent: {} },
+      rules: { reasoning: { budget_tokens: 2048 } },
+      callGeminiGenerateContentCountTokens: async (_model, body) => {
+        capturedBody = body as Record<string, unknown>;
+        return { http: Response.json({ totalTokens: 12 }), modelKey: 'k' };
+      },
+    }),
+    headers: new Headers(),
+  });
+
+  assertEquals(result.type, 'plain');
+  if (result.type !== 'plain') throw new Error('unreachable');
+  assertEquals(JSON.parse(decodeResponseBody(result.body)), { totalTokens: 12 });
+  assertEquals(capturedBody?.generationConfig, { thinkingConfig: { thinkingBudget: 2048 } });
+  const forwardedArgs = (capturedBody?.contents as Array<{ parts?: Array<{ functionCall?: { args?: Record<string, unknown> } }> }>)[0]?.parts?.[0]?.functionCall?.args;
+  assertEquals(JSON.stringify(forwardedArgs), '{"huge":1e400}');
+});
+
+test('translated countTokens uses trip.error for structured Anthropic upstream errors and falls back on non-JSON bodies', async () => {
+  installRepo();
+  const structuredResp = await geminiGenerateContentAttempt.countTokens({
+    payload: makePayload(),
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate({
+      callAnthropicMessagesCountTokens: async () => ({
+        http: Response.json(
+          { type: 'error', error: { type: 'invalid_request_error', message: 'messages is invalid' } },
+          { status: 400, headers: { 'request-id': 'req-anthropic-err' } },
+        ),
+        modelKey: 'k',
+      }),
+    }),
+    headers: new Headers(),
+  });
+
+  assertEquals(structuredResp.type, 'plain');
+  if (structuredResp.type !== 'plain') throw new Error('unreachable');
+  assertEquals(structuredResp.http.status, 400);
+  assertEquals(structuredResp.http.headers.get('request-id'), 'req-anthropic-err');
+  assertEquals(JSON.parse(decodeResponseBody(structuredResp.body)), {
+    error: {
+      code: 400,
+      message: 'messages is invalid',
+      status: 'INVALID_ARGUMENT',
+      details: [{ '@type': 'type.googleapis.com/google.protobuf.Struct', value: { type: 'invalid_request_error' } }],
+    },
+  });
+
+  const plainTextResp = await geminiGenerateContentAttempt.countTokens({
+    payload: makePayload(),
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate({
+      callAnthropicMessagesCountTokens: async () => ({
+        http: new Response('upstream unavailable', { status: 503, headers: { 'content-type': 'text/plain' } }),
+        modelKey: 'k',
+      }),
+    }),
+    headers: new Headers(),
+  });
+  assertEquals(plainTextResp.type, 'plain');
+  if (plainTextResp.type !== 'plain') throw new Error('unreachable');
+  assertEquals(plainTextResp.http.status, 503);
+  assertEquals(JSON.parse(decodeResponseBody(plainTextResp.body)), {
+    error: { code: 503, message: 'upstream unavailable', status: 'UNAVAILABLE' },
+  });
+});
+
+test('generate translates flat Chat Completions reasoning_tokens into thoughtsTokenCount and splits candidatesTokenCount', async () => {
+  installRepo();
+  const result = await geminiGenerateContentAttempt.generate({
+    payload: makePayload(),
+    ctx: makeGatewayCtx(),
+    candidate: makeCandidate({
+      endpoints: { openaiChatCompletions: {} },
+      callOpenAIChatCompletions: async () => ({
+        ok: true,
+        modelKey: 'gemini-4-neon',
+        http: { status: 200, headers: new Headers() },
+        events: (async function* () {
+          yield eventFrame<OpenAIChatCompletionsStreamEvent>({
+            id: 'chatcmpl_gem', object: 'chat.completion.chunk', created: 0, model: 'gemini-4-neon',
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: null }],
+          });
+          yield eventFrame<OpenAIChatCompletionsStreamEvent>({
+            id: 'chatcmpl_gem', object: 'chat.completion.chunk', created: 0, model: 'gemini-4-neon',
+            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+            usage: {
+              prompt_tokens: 96,
+              completion_tokens: 45,
+              total_tokens: 141,
+              prompt_tokens_details: { cached_tokens: 0 },
+              reasoning_tokens: 26,
+            } as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']>,
+          });
+          yield doneFrame();
+        })(),
+      }),
+    }),
+    headers: new Headers(),
+  });
+  assertEquals(result.type, 'events');
+  if (result.type !== 'events') throw new Error('unreachable');
+  const assembled = await collectGeminiGenerateContentProtocolEventsToResult(result.events);
+  assertEquals(assembled.usageMetadata, {
+    promptTokenCount: 96,
+    candidatesTokenCount: 19,
+    thoughtsTokenCount: 26,
+    totalTokenCount: 141,
+    cachedContentTokenCount: 0,
+  });
+  assertEquals((await result.finalMetadata)?.billableUsage, {
+    input: 96, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 45,
+  });
 });

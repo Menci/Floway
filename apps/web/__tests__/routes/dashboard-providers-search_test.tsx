@@ -7,6 +7,7 @@ import DashboardProvidersSearch, { clientLoader } from '../../src/routes/dashboa
 import { useAuthStore } from '../../src/stores/auth-store';
 import { stubLocalStorage } from '../local-storage-stub';
 import { renderInApp } from '../render';
+import { defaultUserPreferences } from '@floway-dev/protocols/browser';
 
 stubLocalStorage();
 
@@ -17,7 +18,7 @@ afterEach(() => {
 
 describe('who search settings open for', () => {
   it('redirects an operator away before calling an admin endpoint', async () => {
-    const user = { id: 2, username: 'operator', isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { quotaDisplay: 'remaining' as const, language: null, uiTextEditor: false } };
+    const user = { id: 2, username: 'operator', isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } };
     useAuthStore.getState().primeFromLogin({ token: 'operator-session', user });
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
@@ -32,7 +33,7 @@ describe('who search settings open for', () => {
 
 const loaderData = {
   config: {
-    provider: 'tavily' as const,
+    backend: 'tavily' as const,
     tavily: { apiKey: 'key' },
     microsoftWebIq: { apiKey: '' },
     jina: { apiKey: '' },
@@ -68,7 +69,7 @@ describe('what a failed search test says', () => {
   it('reads the probe verdict out of the structured 400 body', async () => {
     await pressTest(() => Response.json({
       ok: false,
-      provider: 'tavily',
+      backend: 'tavily',
       query: 'floway',
       error: { code: 'unauthorized', message: 'Invalid API key.' },
     }, { status: 400 }));

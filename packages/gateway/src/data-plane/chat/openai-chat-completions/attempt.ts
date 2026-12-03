@@ -1,25 +1,28 @@
 import { inputErrorResult } from './errors.ts';
 import { openaiChatCompletionsInterceptors } from './interceptors/index.ts';
 import type { OpenAIChatCompletionsInvocation } from './interceptors/types.ts';
-import { billableUsageFromOpenAIChatCompletionsEvent } from './usage.ts';
 import { buildUpstreamCallOptions } from '../../shared/upstream-call-options.ts';
 import { anthropicMessagesAttempt } from '../anthropic-messages/attempt.ts';
+import { geminiGenerateContentAttempt } from '../gemini-generate-content/attempt.ts';
 import { openaiResponsesAttempt } from '../openai-responses/attempt.ts';
 import { applyRulesToUpstreamOpenAIChatCompletions } from '../shared/alias-rules.ts';
 import { captureFromDump, executeTranslation } from '../shared/execute-translation.ts';
 import type { ChatGatewayCtx } from '../shared/gateway-ctx.ts';
-import { providerStreamResultToExecuteResult } from '../shared/provider-stream-result.ts';
 import { SidecarDomain } from '../shared/sidecar-codec.ts';
 import { chatTargetPicker } from '../shared/target-picker.ts';
+import { upstreamStreamResultToExecuteResult } from '../shared/upstream-stream-result.ts';
 import { runInterceptors } from '@floway-dev/interceptor';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { type ModelCandidate, type ExecuteResult, providerModelOf } from '@floway-dev/provider';
-import { routeOpenAIChatCompletionsViaAnthropicMessages, routeOpenAIChatCompletionsViaOpenAIResponses, type TranslateInputError } from '@floway-dev/translate';
+import {
+  routeOpenAIChatCompletionsViaAnthropicMessages,
+  routeOpenAIChatCompletionsViaGeminiGenerateContent,
+  routeOpenAIChatCompletionsViaOpenAIResponses,
+  type TranslateInputError,
+} from '@floway-dev/translate';
+import { type ModelCandidate, type ExecuteResult } from '@floway-dev/upstream';
 
-// `/v1/chat/completions` generate prefers a native OpenAI Chat Completions target,
-// then the translated Anthropic Messages path, then the translated OpenAI Responses path.
-export const openaiChatCompletionsTarget = chatTargetPicker(['openaiChatCompletions', 'anthropicMessages', 'openaiResponses']);
+export const openaiChatCompletionsTarget = chatTargetPicker(['openaiChatCompletions', 'anthropicMessages', 'openaiResponses', 'geminiGenerateContent']);
 
 export interface OpenAIChatCompletionsAttemptArgs {
   readonly payload: OpenAIChatCompletionsPayloadEx;
@@ -55,19 +58,21 @@ const dispatchOpenAIChatCompletions = async (
   if (targetApi === 'openaiChatCompletions') {
     if (candidate.rules !== undefined) applyRulesToUpstreamOpenAIChatCompletions(invocation.payload, candidate.rules);
     const { model: _model, ...body } = invocation.payload;
-    const providerResult = await candidate.provider.instance.callOpenAIChatCompletions(
-      providerModelOf(candidate),
+    const upstreamResult = await candidate.upstream.instance.callOpenAIChatCompletions(
+      candidate.model,
       body,
       ctx.abortSignal,
       buildUpstreamCallOptions(candidate, ctx, invocation.headers),
     );
-    return await providerStreamResultToExecuteResult(providerResult, candidate, 'openaiChatCompletions', ctx, billableUsageFromOpenAIChatCompletionsEvent);
+    return await upstreamStreamResultToExecuteResult(upstreamResult, candidate, 'openaiChatCompletions', ctx);
   }
-  if (targetApi === 'anthropicMessages') {
+  const sidecarCodec = ctx.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn);
+  switch (targetApi) {
+  case 'anthropicMessages':
     return await executeTranslation(
       invocation.payload,
       p => routeOpenAIChatCompletionsViaAnthropicMessages(p, {
-        sidecarCodec: ctx.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn),
+        sidecarCodec,
         fallbackMaxOutputTokens: candidate.model.limits.max_output_tokens,
       }),
       translated => anthropicMessagesAttempt.generate({
@@ -75,16 +80,27 @@ const dispatchOpenAIChatCompletions = async (
       }),
       captureFromDump(ctx.dump, targetApi),
     );
-  }
-  if (targetApi === 'openaiResponses') {
+  case 'openaiResponses':
     return await executeTranslation(
       invocation.payload,
-      p => routeOpenAIChatCompletionsViaOpenAIResponses(p, { sidecarCodec: ctx.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn) }),
+      p => routeOpenAIChatCompletionsViaOpenAIResponses(p, { sidecarCodec }),
       translated => openaiResponsesAttempt.generate({
         payload: translated, ctx, candidate, headers: invocation.headers,
       }),
       captureFromDump(ctx.dump, targetApi),
     );
+  case 'geminiGenerateContent':
+    return await executeTranslation(
+      invocation.payload,
+      p => routeOpenAIChatCompletionsViaGeminiGenerateContent(p, { sidecarCodec }),
+      ({ model: _model, ...body }) => geminiGenerateContentAttempt.generate({
+        payload: body, ctx, candidate, headers: invocation.headers,
+      }),
+      captureFromDump(ctx.dump, targetApi),
+    );
+  default: {
+    const exhaustive: never = targetApi;
+    throw new Error(`openaiChatCompletionsAttempt.generate: unexpected targetApi '${exhaustive as string}'`);
   }
-  throw new Error(`openaiChatCompletionsAttempt.generate: unexpected targetApi '${targetApi as string}'`);
+  }
 };

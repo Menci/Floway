@@ -1,5 +1,5 @@
 import type { AnthropicMessagesInputAssistantTurnState } from './assistant-turn.ts';
-import { unwrapToolArguments } from './tool-schema-envelope.ts';
+import { anthropicMessagesErrorFromEvent } from './error.ts';
 import { type AnthropicMessagesInputCounts, usageToIR } from './usage.ts';
 import type { ToolNameContext } from '../../../composition/request/tool-names.ts';
 import { createIRBuilder, type IRItemHandle, type IRPartHandle } from '../../../ir/output/builder.ts';
@@ -9,6 +9,7 @@ import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, type ReadFieldState, type ReadFieldStates } from '../../../round-trip/reference/reference-builder.ts';
 import { unwrapCustomToolInput } from '../../../shared/custom-tool.ts';
 import { requireJSONObject } from '../../../shared/json/object.ts';
+import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import {
   type AnthropicMessagesAssistantContentBlock,
   type AnthropicMessagesStreamEventEx,
@@ -213,8 +214,23 @@ export const readAnthropicMessagesEvents = async function* (
       blocks.delete(e.index);
       if (block.item !== undefined) {
         if (block.tool === 'custom') {
-          const input = unwrapCustomToolInput(block.wrappedInput);
-          if (input !== '') block.item.append('input', input);
+          const nativeBlock = nativeAccumulator.contentBlock(e.index);
+          if (nativeBlock?.type !== 'tool_use') throw new TypeError('Expected a Messages tool_use block');
+          const nativeObject = requireJSONObject(nativeBlock.input);
+          const nativeInput = nativeObject.input;
+          const wrapped = block.wrappedInput === ''
+            ? Object.keys(nativeObject).length === 0 ? '' : JSON.stringify(nativeObject)
+            : block.wrappedInput;
+          const input = unwrapCustomToolInput(wrapped);
+          if (input !== '') {
+            if (input === nativeInput) {
+              const field = createReadFieldState('text');
+              block.fieldState = { input: { input: field } };
+              block.item.append('input', input, [appendReadField(options.roundTrip.builder, field, input)]);
+            } else {
+              block.item.append('input', input);
+            }
+          }
         } else if (block.tool === 'enveloped' || (block.tool === 'function' && block.jsonField === undefined)) {
           let input = block.wrappedInput;
           if (input === '') {
@@ -274,7 +290,7 @@ export const readAnthropicMessagesEvents = async function* (
       break;
     }
     case 'error':
-      ir.event({ type: 'error', error: e.error });
+      ir.event({ type: 'error', error: anthropicMessagesErrorFromEvent(e) });
       yield* ir.drain();
       return;
     case 'ping':

@@ -6,11 +6,12 @@ import { OutcomeToastProvider } from '../../../src/components/ui/outcome-toast';
 import { UserDialog } from '../../../src/components/users/dialog';
 import { i18n } from '../../../src/i18n';
 import { renderInApp } from '../../render';
+import { defaultUserPreferences } from '@floway-dev/protocols/browser';
 
 const user: ControlPlaneUser = {
   id: 2, username: 'operator', isAdmin: false,
   createdAt: '2026-01-01T00:00:00.000Z',
-  preferences: { quotaDisplay: 'remaining', language: null, uiTextEditor: false },
+  preferences: { ...defaultUserPreferences },
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -37,5 +38,15 @@ describe('user identity settings', () => {
       method: mode === 'create' ? 'POST' : 'PATCH',
       body: JSON.stringify({ username: 'operator', ...(mode === 'create' ? { password: 'password' } : {}), isAdmin: false, groupIds: [] }),
     }));
+  });
+});
+
+describe('a new user without a group', () => {
+  it('is warned to have no upstream until an administrator is chosen', async () => {
+    renderInApp(<OutcomeToastProvider><UserDialog mode="create" actorId={1} groups={[]} onOpenChange={vi.fn()} onSaved={vi.fn(async () => {})} open /></OutcomeToastProvider>);
+    const warning = () => screen.queryByText(i18n.t('directory.users.createdWithoutAccess'));
+    expect(warning()).not.toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: i18n.t('directory.users.form.administrator') })); });
+    expect(warning()).toBeNull();
   });
 });

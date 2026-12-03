@@ -3,7 +3,7 @@ import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { Dropdown } from '../ui/fluent-form-controls';
 import { InlineMarkdown } from '../ui/markdown';
-import { OPTIONAL_FLAG_IDS, type FlagDefaults, type FlagId, type FlagOverrides } from '@floway-dev/provider/browser';
+import { OPTIONAL_FLAG_IDS, type FlagDefaults, type FlagId, type FlagOverrides } from '@floway-dev/upstream/browser';
 
 const { Option, Text } = fluentComponents;
 
@@ -14,7 +14,6 @@ const flagGroupOrder: readonly FlagGroupId[] = ['vendor', 'shims', 'apiCompatibi
 const flagGroupById = {
   'vendor-deepseek': 'vendor',
   'vendor-qwen': 'vendor',
-  'vendor-kimi': 'vendor',
   'vendor-mistral': 'vendor',
   'anthropic-messages-web-search-shim': 'shims',
   'openai-responses-web-search-shim': 'shims',

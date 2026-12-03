@@ -4,8 +4,8 @@ import { suppressThoughtParts } from '../../../../../src/data-plane/chat/gemini-
 import { mockChatGatewayCtx } from '../../../../test-utils/gateway-ctx.ts';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
-import { type ExecuteResult, eventResult, type GeminiGenerateContentInvocation } from '@floway-dev/provider';
 import { assertEquals, stubModelCandidate, testTelemetryModelIdentity } from '@floway-dev/test-utils';
+import { type ExecuteResult, eventResult, type GeminiGenerateContentInvocation } from '@floway-dev/upstream';
 
 const stubCtx = mockChatGatewayCtx();
 
@@ -120,6 +120,32 @@ test('passes thought parts through when includeThoughts is opted in', async () =
 
   const res = await suppressThoughtParts(
     invocation({ contents: [], generationConfig: { thinkingConfig: { includeThoughts: true } } }),
+    stubCtx,
+    streamingResult(upstream),
+  );
+  if (res.type !== 'events') throw new Error('expected events');
+
+  assertEquals(await collect(res.events), upstream);
+});
+
+test('passes thought parts through on native geminiGenerateContent target even without includeThoughts', async () => {
+  const upstream: GeminiGenerateContentStreamEvent[] = [
+    {
+      candidates: [{
+        index: 0,
+        content: {
+          role: 'model',
+          parts: [
+            { thought: true, text: 'reasoning...', thoughtSignature: 'sig_1' },
+            { text: 'final answer' },
+          ],
+        },
+        finishReason: 'STOP',
+      }],
+    },
+  ];
+  const res = await suppressThoughtParts(
+    { ...invocation({ contents: [] }), targetApi: 'geminiGenerateContent' },
     stubCtx,
     streamingResult(upstream),
   );

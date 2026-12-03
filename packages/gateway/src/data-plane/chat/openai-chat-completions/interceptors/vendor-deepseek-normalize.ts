@@ -26,22 +26,16 @@
 //
 // - Each delta: rewrite `reasoning_content` → `reasoning_text` so downstream
 //   gateway code sees the OpenAI shape.
-// - Each usage chunk: remap `prompt_cache_hit_tokens` /
-//   `prompt_cache_miss_tokens` into OpenAI's
-//   `prompt_tokens_details.cached_tokens`. The remap is computed from
-//   `prompt_cache_hit_tokens` alone (DeepSeek's "hit" count is the cached
-//   prefix length); the "miss" field is dropped.
+//   (DeepSeek's flat `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`
+//   usage fields are normalized unconditionally by `normalize-usage.ts`.)
 //
 // References:
 // - https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
-// - https://api-docs.deepseek.com/guides/kv_cache
 // - https://api-docs.deepseek.com/quick_start/agent_integrations/oh_my_pi
 
 import type { OpenAIChatCompletionsInterceptor } from './types.ts';
-import { asJsonObject, type JsonObject, readJsonNumber } from '../../../../shared/json-helpers.ts';
 import { eventFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsAssistantMessageEx, OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsReasoningItemEx, OpenAIChatCompletionsMessage } from '@floway-dev/protocols/openai-chat-completions';
-import { providerModelOf } from '@floway-dev/provider';
 
 const synthesizeFromItems = (items: OpenAIChatCompletionsReasoningItemEx[] | null | undefined): string | undefined => {
   if (!items?.length) return undefined;
@@ -100,28 +94,8 @@ const rewriteInboundDeltas = (chunk: OpenAIChatCompletionsStreamEvent): OpenAICh
   return changed ? { ...chunk, choices } : chunk;
 };
 
-const VENDOR_CACHE_FIELDS = ['prompt_cache_hit_tokens', 'prompt_cache_miss_tokens'] as const;
-
-const rewriteInboundUsage = (chunk: OpenAIChatCompletionsStreamEvent): OpenAIChatCompletionsStreamEvent => {
-  const usage = asJsonObject(chunk.usage);
-  if (!usage) return chunk;
-  const hit = readJsonNumber(usage.prompt_cache_hit_tokens);
-  const hasVendorField = VENDOR_CACHE_FIELDS.some(field => usage[field] !== undefined);
-  if (!hasVendorField) return chunk;
-
-  const next: JsonObject = { ...usage };
-  for (const field of VENDOR_CACHE_FIELDS) delete next[field];
-  if (hit != null) {
-    next.prompt_tokens_details = {
-      ...(asJsonObject(usage.prompt_tokens_details) ?? {}),
-      cached_tokens: hit,
-    };
-  }
-  return { ...chunk, usage: next as unknown as NonNullable<OpenAIChatCompletionsStreamEvent['usage']> };
-};
-
 export const withVendorDeepSeekOpenAIChatCompletionsNormalize: OpenAIChatCompletionsInterceptor = async (ctx, _gatewayCtx, run) => {
-  if (!providerModelOf(ctx.candidate).enabledFlags.has('vendor-deepseek')) return await run();
+  if (!ctx.candidate.model.enabledFlags.has('vendor-deepseek')) return await run();
 
   ctx.payload = rewriteOutboundPayload(ctx.payload);
 
@@ -136,7 +110,7 @@ export const withVendorDeepSeekOpenAIChatCompletionsNormalize: OpenAIChatComplet
           yield frame;
           continue;
         }
-        const event = rewriteInboundUsage(rewriteInboundDeltas(frame.event));
+        const event = rewriteInboundDeltas(frame.event);
         yield event === frame.event ? frame : eventFrame(event);
       }
     })(),
