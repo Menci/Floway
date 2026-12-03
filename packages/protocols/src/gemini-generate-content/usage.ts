@@ -1,3 +1,4 @@
+import { isGeminiGenerateContentErrorEvent } from './error-event.ts';
 import type { GeminiGenerateContentStreamEvent, GeminiGenerateContentUsageMetadata } from './index.ts';
 import { billableServiceTier, splitInclusiveInputTokens, type BillableUsage } from '../common/usage.ts';
 
@@ -36,4 +37,4 @@ export const billableUsageFromGeminiGenerateContentUsage = (
 // non-null reading lets the gateway's last-writer-wins bookkeeping land on the
 // terminal figure.
 export const billableUsageFromGeminiGenerateContentEvent = (event: GeminiGenerateContentStreamEvent): BillableUsage | null =>
-  'error' in event || event.usageMetadata === undefined ? null : billableUsageFromGeminiGenerateContentUsage(event.usageMetadata);
+  isGeminiGenerateContentErrorEvent(event) || event.usageMetadata === undefined ? null : billableUsageFromGeminiGenerateContentUsage(event.usageMetadata);

@@ -1,5 +1,5 @@
+import { isGeminiGenerateContentErrorEvent } from './error-event.ts';
 import type { GeminiGenerateContentStreamEvent } from './index.ts';
-import { isGeminiGenerateContentErrorEvent } from './to-result.ts';
 import { type ProtocolFrame, type SseFrame, type SseRawFrame, sseFrame, sseRawFrame } from '../common/index.ts';
 
 // Google streams can finish with a bare JSON error after ordinary SSE chunks.

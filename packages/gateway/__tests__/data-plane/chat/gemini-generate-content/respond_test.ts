@@ -208,3 +208,45 @@ test.each([false, true])('Gemini internal collect and SSE errors retain structur
     ],
   });
 });
+
+test.each([false, true])('respondGeminiGenerateContent treats null error fields as ordinary candidate chunks (stream=%s)', async stream => {
+  const settled = Promise.withResolvers<string>();
+  const dump = {
+    frame: () => {},
+    failed: () => settled.resolve('failed'),
+    success: () => settled.resolve('completed'),
+  } as unknown as DumpAccumulator;
+  const first = { error: null, candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Hel' }] } }] } as unknown as GeminiGenerateContentStreamEvent;
+  const second = { error: null, candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'lo' }] }, finishReason: 'STOP' }] } as unknown as GeminiGenerateContentStreamEvent;
+  const app = new Hono().get('/', c => respondGeminiGenerateContent(c, {
+    type: 'events',
+    events: (async function* () {
+      yield eventFrame(first);
+      yield eventFrame(second);
+    })(),
+    modelIdentity: testTelemetryModelIdentity,
+  }, stream, mockChatGatewayCtx({ dump })));
+
+  const response = await app.request('/');
+  assertEquals(response.status, 200);
+  if (stream) {
+    const frames = (await response.text()).trim().split('\n\n');
+    expect(frames).toHaveLength(2);
+    expect(frames.every(frame => frame.startsWith('data: '))).toBe(true);
+    expect(JSON.parse(frames[0].slice('data: '.length))).toEqual(first);
+    expect(JSON.parse(frames[1].slice('data: '.length))).toMatchObject({
+      error: null,
+      candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'lo' }] }, finishReason: 'STOP' }],
+    });
+  } else {
+    expect(await response.json()).toMatchObject({
+      error: null,
+      candidates: [{
+        index: 0,
+        content: { role: 'model', parts: [{ text: 'Hel' }, { text: 'lo', thoughtSignature: expect.any(String) }] },
+        finishReason: 'STOP',
+      }],
+    });
+  }
+  assertEquals(await settled.promise, 'completed');
+});

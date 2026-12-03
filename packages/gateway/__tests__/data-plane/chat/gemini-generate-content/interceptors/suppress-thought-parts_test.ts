@@ -153,3 +153,41 @@ test('passes thought parts through on native geminiGenerateContent target even w
 
   assertEquals(await collect(res.events), upstream);
 });
+
+test('strips thought parts from candidate chunks that carry a null error field', async () => {
+  const upstream = [
+    {
+      error: null,
+      candidates: [{
+        index: 0,
+        content: {
+          role: 'model',
+          parts: [
+            { thought: true, text: 'reasoning...' },
+            { text: 'visible' },
+          ],
+        },
+      }],
+    },
+    {
+      error: null,
+      candidates: [{
+        index: 0,
+        content: { role: 'model', parts: [{ thought: true, text: 'only thought' }] },
+      }],
+    },
+  ] as unknown as GeminiGenerateContentStreamEvent[];
+
+  const res = await suppressThoughtParts(invocation({ contents: [] }), stubCtx, streamingResult(upstream));
+  if (res.type !== 'events') throw new Error('expected events');
+
+  assertEquals(await collect(res.events), [
+    {
+      error: null,
+      candidates: [{
+        index: 0,
+        content: { role: 'model', parts: [{ text: 'visible' }] },
+      }],
+    },
+  ] as unknown as GeminiGenerateContentStreamEvent[]);
+});

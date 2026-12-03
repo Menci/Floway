@@ -696,3 +696,16 @@ test('maps safety refusal_details, promptFeedback blocking, failed output reason
     }),
   ]))).rejects.toThrow(TypeError);
 });
+
+test('reads ordinary candidates from frames with a null error field', async () => {
+  const { state, records } = await runReader(iterate([
+    eventFrame({
+      error: null,
+      modelVersion: 'gemini-2.5-pro',
+      candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'hello' }] }, finishReason: 'STOP' }],
+    } as unknown as GeminiGenerateContentStreamEvent),
+  ]));
+
+  expect(state.choices[0]?.items).toEqual([{ type: 'message', content: [{ type: 'text', text: 'hello' }] }]);
+  expect(records.at(-1)).toEqual({ type: 'finish', status: 'completed' });
+});

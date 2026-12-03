@@ -156,6 +156,8 @@ export {
   splitInclusiveOutputTokens,
 } from './common/usage.ts';
 
+export { isGeminiGenerateContentErrorEvent } from './gemini-generate-content/error-event.ts';
+
 export {
   GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS,
   GEMINI_GENERATE_CONTENT_RESULT_KEYS,
@@ -165,7 +167,6 @@ export { reassembleGeminiGenerateContentEvents } from './gemini-generate-content
 
 export {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
-  isGeminiGenerateContentErrorEvent,
   isGeminiGenerateContentTerminalEvent,
   collectGeminiGenerateContentProtocolEventsToResult,
 } from './gemini-generate-content/to-result.ts';

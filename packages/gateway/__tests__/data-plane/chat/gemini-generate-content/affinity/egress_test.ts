@@ -205,4 +205,16 @@ describe('Gemini generateContent affinity egress', () => {
     });
     await expect(iterator.next()).rejects.toThrow('upstream failed');
   });
+
+  test('continues streaming and anchors affinity across chunks with null error fields', async () => {
+    const output: ProtocolFrame<GeminiGenerateContentStreamEvent>[] = [];
+    for await (const frame of wrapGeminiGenerateContentAffinityEgress(frames([
+      eventFrame({ error: null, candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'first' }] } }] } as unknown as GeminiGenerateContentStreamEvent),
+      eventFrame({ error: null, candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'second' }] }, finishReason: 'STOP' }] } as unknown as GeminiGenerateContentStreamEvent),
+    ]), { codec: immediateCodec, affinity })) output.push(frame);
+
+    expect(output).toHaveLength(2);
+    expect(output[0]).toMatchObject({ event: { error: null, candidates: [{ content: { parts: [{ text: 'first' }] } }] } });
+    expect(output[1]).toMatchObject({ event: { error: null, candidates: [{ content: { parts: [{ text: 'second', thoughtSignature: 'wrapped:synthetic' }] }, finishReason: 'STOP' }] } });
+  });
 });

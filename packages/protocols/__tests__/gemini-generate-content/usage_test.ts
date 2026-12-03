@@ -24,7 +24,9 @@ test('bills prompt plus tool-use prompt as input and candidates plus thoughts as
 
 test('reads usage off stream chunks and ignores error events', () => {
   const chunk = { candidates: [], usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 4, totalTokenCount: 7 } } satisfies GeminiGenerateContentStreamEvent;
+  const nullErrorChunk = { error: null, candidates: [], usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 4, totalTokenCount: 7 } } as unknown as GeminiGenerateContentStreamEvent;
   assertEquals(billableUsageFromGeminiGenerateContentEvent(chunk), { input: 3, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 4 });
+  assertEquals(billableUsageFromGeminiGenerateContentEvent(nullErrorChunk), { input: 3, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 4 });
   assertEquals(billableUsageFromGeminiGenerateContentEvent({ error: { code: 500, message: 'x', status: 'INTERNAL' } }), null);
   assertEquals(billableUsageFromGeminiGenerateContentEvent({ candidates: [] }), null);
 });

@@ -1,3 +1,4 @@
+import { isGeminiGenerateContentErrorEvent } from './error-event.ts';
 import { GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, GEMINI_GENERATE_CONTENT_RESULT_KEYS } from './field-keys.ts';
 import type { GeminiGenerateContentCandidate, GeminiGenerateContentContent, GeminiGenerateContentFinishReason, GeminiGenerateContentPart, GeminiGenerateContentResult, GeminiGenerateContentStreamEvent } from './index.ts';
 import { captureExtras } from '../common/reassemble-extras.ts';
@@ -61,7 +62,7 @@ export const createGeminiGenerateContentEventAccumulator = (): GeminiGenerateCon
   const resultExtras: Record<string, unknown> = {};
 
   const accept = (event: GeminiGenerateContentStreamEvent): void => {
-    if ('error' in event) throw new Error(`${event.error.status}: ${event.error.message}`, { cause: event });
+    if (isGeminiGenerateContentErrorEvent(event)) throw new Error(`${event.error.status}: ${event.error.message}`, { cause: event });
     for (const incoming of event.candidates ?? []) {
       // Protobuf omits an index whose value is zero; finish-only candidates may have no Content.
       // https://github.com/googleapis/googleapis/blob/e09e85d32ca349e1b205514a412817a7692595c6/google/ai/generativelanguage/v1beta/generative_service.proto

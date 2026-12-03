@@ -1,7 +1,7 @@
 import type { AffinityEgressOptions } from '../../shared/affinity/index.ts';
 import { captureExtras, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentCandidate as WireCandidate, GeminiGenerateContentPart, GeminiGenerateContentContent, GeminiGenerateContentResult as WireResult, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
-import { GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, GEMINI_GENERATE_CONTENT_RESULT_KEYS, mergeGeminiGenerateContentLogprobsResult } from '@floway-dev/protocols/gemini-generate-content';
+import { GEMINI_GENERATE_CONTENT_CANDIDATE_KEYS, GEMINI_GENERATE_CONTENT_RESULT_KEYS, isGeminiGenerateContentErrorEvent, mergeGeminiGenerateContentLogprobsResult } from '@floway-dev/protocols/gemini-generate-content';
 
 interface GeminiGenerateContentCandidateWithParts extends WireCandidate { index: number; content: GeminiGenerateContentContent & { parts: GeminiGenerateContentPart[] } }
 interface GeminiGenerateContentResult extends Omit<WireResult, 'candidates'> { candidates?: Array<WireCandidate & { index: number }> }
@@ -79,7 +79,7 @@ export const wrapGeminiGenerateContentAffinityEgress = async function* (
         yield frame;
         continue;
       }
-      if ('error' in frame.event) {
+      if (isGeminiGenerateContentErrorEvent(frame.event)) {
         if (pending !== undefined) {
           const wrapped = await wrapGeminiGenerateContentEventAffinity(
             pending,
