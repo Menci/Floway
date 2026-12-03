@@ -1,15 +1,15 @@
 import type { GeminiGenerateContentInterceptor } from './types.ts';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
+import { isGeminiGenerateContentErrorEvent, type GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 
 const hasEventPayload = (event: GeminiGenerateContentStreamEvent): boolean => {
-  if ('error' in event) return true;
+  if (isGeminiGenerateContentErrorEvent(event)) return true;
   return (event.candidates?.length ?? 0) > 0 || event.usageMetadata !== undefined || event.modelVersion !== undefined || event.responseId !== undefined || event.promptFeedback !== undefined || event.modelStatus !== undefined;
 };
 
 const suppressThoughtPartsFromFrames = async function* (frames: AsyncIterable<ProtocolFrame<GeminiGenerateContentStreamEvent>>): AsyncGenerator<ProtocolFrame<GeminiGenerateContentStreamEvent>> {
   for await (const frame of frames) {
-    if (frame.type !== 'event' || 'error' in frame.event) {
+    if (frame.type !== 'event' || isGeminiGenerateContentErrorEvent(frame.event)) {
       yield frame;
       continue;
     }

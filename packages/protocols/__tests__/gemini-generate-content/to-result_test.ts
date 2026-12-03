@@ -122,3 +122,20 @@ test('collectGeminiGenerateContentProtocolEventsToResult ignores non-blocking pr
   })());
   assertEquals(result.candidates, [{ index: 0, content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }]);
 });
+
+test('collectGeminiGenerateContentProtocolEventsToResult treats null error fields as ordinary candidate events', async () => {
+  const result = await collectGeminiGenerateContentProtocolEventsToResult((async function* () {
+    yield eventFrame({
+      error: null,
+      candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Hel' }] } }],
+    } as unknown as GeminiGenerateContentStreamEvent);
+    yield eventFrame({
+      error: null,
+      candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'lo' }] }, finishReason: 'STOP' }],
+    } as unknown as GeminiGenerateContentStreamEvent);
+  })());
+  assertEquals(result, {
+    error: null,
+    candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Hello' }] }, finishReason: 'STOP' }],
+  } as unknown as typeof result);
+});
