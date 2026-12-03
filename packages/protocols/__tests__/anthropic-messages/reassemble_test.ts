@@ -5,7 +5,7 @@ import type {
   AnthropicMessagesStreamEventEx,
   AnthropicMessagesTextBlock,
 } from '../../src/anthropic-messages/index.ts';
-import { createAnthropicMessagesEventAccumulator, reassembleAnthropicMessagesEvents } from '../../src/anthropic-messages/reassemble.ts';
+import { createAnthropicMessagesEventAccumulator, isAnthropicMessagesErrorEvent, reassembleAnthropicMessagesEvents } from '../../src/anthropic-messages/reassemble.ts';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
 function makeEvents<T = AnthropicMessagesStreamEventEx>(chunks: Array<{ event?: string; data: unknown }>): AsyncIterable<T> {
@@ -482,4 +482,29 @@ test('result reflects all events accepted before each read', () => {
   assertEquals(JSON.stringify(tool.input), '{"large":900719925474099312345}');
   assertEquals(Object.keys(tool).sort(), ['id', 'input', 'name', 'type', 'vendorText']);
   assertEquals(tool, accumulator.result().content[1]);
+});
+
+test('reassembleAnthropicMessagesEvents attaches the raw error event as cause', async () => {
+  const errorEvent = {
+    type: 'error' as const,
+    error: {
+      type: 'overloaded_error',
+      message: 'Overloaded',
+      details: { error_code: 'capacity' },
+    },
+    request_id: 'req_overloaded_1',
+  };
+  let caught: unknown;
+  try {
+    await reassembleAnthropicMessagesEvents(makeEvents([{ event: 'error', data: errorEvent }]));
+  } catch (error) {
+    caught = error;
+  }
+  assert(caught instanceof Error);
+  assertEquals(caught.message, 'overloaded_error: Overloaded');
+  assertEquals(caught.cause, errorEvent);
+  assertEquals(isAnthropicMessagesErrorEvent(caught.cause), true);
+  assertEquals(isAnthropicMessagesErrorEvent({ type: 'error' }), false);
+  assertEquals(isAnthropicMessagesErrorEvent({ type: 'error', error: { type: 'api_error' } }), false);
+  assertEquals(isAnthropicMessagesErrorEvent({ type: 'message_stop' }), false);
 });

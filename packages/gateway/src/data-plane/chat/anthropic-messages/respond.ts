@@ -9,8 +9,13 @@ import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
 import { forwardBufferedUpstreamResponse } from '../../shared/upstream-response.ts';
 import { affinityEgressOptions } from '../shared/affinity/index.ts';
 import { eventResultMetadata, jsonResponseInit, observeChatFrames, settleChatSse } from '../shared/respond.ts';
-import { anthropicMessagesProtocolFrameToSSEFrame, ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE, collectAnthropicMessagesProtocolEventsToResult } from '@floway-dev/protocols/anthropic-messages';
-import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import {
+  anthropicMessagesProtocolFrameToSSEFrame,
+  ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
+  collectAnthropicMessagesProtocolEventsToResult,
+  isAnthropicMessagesErrorEvent,
+} from '@floway-dev/protocols/anthropic-messages';
+import type { AnthropicMessagesErrorEventEx, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { eventFrame, type ProtocolFrame, sseFrame } from '@floway-dev/protocols/common';
 import { type ExecuteResult, type PlainResult, type InternalDebugError, internalDebugErrorFields, toInternalDebugError } from '@floway-dev/upstream';
 
@@ -54,8 +59,18 @@ export const respondAnthropicMessages = async (
       settle(ctx, metadata.performance, metadata.modelIdentity, usage, false);
       return Response.json(response, jsonResponseInit(result.http));
     } catch (error) {
-      recordFailedRequest(ctx, result.performance);
       ctx.dump?.failed(error);
+      if (error instanceof Error && isAnthropicMessagesErrorEvent(error.cause)) {
+        const metadata = await eventResultMetadata(result);
+        const usage = tokenUsageFromBillableUsage(metadata.billableUsage);
+        ctx.dump?.success(metadata.modelIdentity, usage);
+        settle(ctx, metadata.performance, metadata.modelIdentity, usage, true);
+        return Response.json(error.cause, {
+          ...jsonResponseInit(result.http),
+          status: anthropicMessagesErrorHttpStatus(error.cause),
+        });
+      }
+      recordFailedRequest(ctx, result.performance);
       return internalAnthropicMessagesErrorResponse({ status: 502 }, toInternalDebugError(error));
     }
   }
@@ -88,6 +103,27 @@ export const respondAnthropicMessages = async (
     settle: outcome => settleChatSse(ctx, result, outcome),
   });
 };
+
+// Anthropic documents each Messages API error type with its HTTP status, and
+// `@anthropic-ai/sdk` maps those statuses to typed error subclasses.
+// https://platform.claude.com/docs/en/api/errors#http-errors
+// https://github.com/anthropics/anthropic-sdk-typescript/blob/e63850c48d2718df49897f5767f754b91d3d45c2/src/core/error.ts#L344-L362
+const ERROR_HTTP_STATUS = new Map<string, number>([
+  ['invalid_request_error', 400],
+  ['authentication_error', 401],
+  ['billing_error', 402],
+  ['permission_error', 403],
+  ['not_found_error', 404],
+  ['conflict_error', 409],
+  ['request_too_large', 413],
+  ['rate_limit_error', 429],
+  ['api_error', 500],
+  ['timeout_error', 504],
+  ['overloaded_error', 529],
+]);
+
+const anthropicMessagesErrorHttpStatus = (event: AnthropicMessagesErrorEventEx): number =>
+  ERROR_HTTP_STATUS.get(event.error.type) ?? 502;
 
 const internalAnthropicMessagesErrorPayload = (error: InternalDebugError) => ({
   type: 'error',

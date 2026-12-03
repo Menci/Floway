@@ -3,7 +3,7 @@ import { test } from 'vitest';
 import type { AnthropicMessagesStreamEventEx } from '../../src/anthropic-messages/index.ts';
 import { collectAnthropicMessagesProtocolEventsToResult } from '../../src/anthropic-messages/to-result.ts';
 import { eventFrame } from '../../src/common/index.ts';
-import { assertRejects } from '@floway-dev/test-utils';
+import { assert, assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 test('collectAnthropicMessagesProtocolEventsToResult rejects streams without message_stop', async () => {
   async function* events() {
@@ -47,4 +47,27 @@ test('collectAnthropicMessagesProtocolEventsToResult rejects streams without mes
   }
 
   await assertRejects(async () => await collectAnthropicMessagesProtocolEventsToResult(events()), Error);
+});
+
+test('collectAnthropicMessagesProtocolEventsToResult rejects on error frames with the event as cause', async () => {
+  const errorEvent: AnthropicMessagesStreamEventEx = {
+    type: 'error',
+    error: { type: 'rate_limit_error', message: 'Rate limit exceeded' },
+  };
+  let readPastError = false;
+  async function* events() {
+    yield eventFrame(errorEvent);
+    readPastError = true;
+    yield eventFrame<AnthropicMessagesStreamEventEx>({ type: 'message_stop' });
+  }
+
+  let caught: unknown;
+  try {
+    await collectAnthropicMessagesProtocolEventsToResult(events());
+  } catch (error) {
+    caught = error;
+  }
+  assert(caught instanceof Error);
+  assertEquals(caught.cause, errorEvent);
+  assertEquals(readPastError, false);
 });
