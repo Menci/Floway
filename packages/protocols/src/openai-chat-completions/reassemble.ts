@@ -1,7 +1,19 @@
 import { openaiChatCompletionsErrorPayloadMessage } from './errors.ts';
-import type { OpenAIChatCompletionsChoiceNonStreaming, OpenAIChatCompletionsChoiceNonStreamingEx, OpenAIChatCompletionsDelta, OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsAssistantOutputMessageEx, OpenAIChatCompletionsResultEx, OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsToolCall, OpenAIChatCompletionsAudio, OpenAIChatCompletionsLogprobs } from './index.ts';
+import type { OpenAIChatCompletionsChoiceNonStreaming, OpenAIChatCompletionsChoiceNonStreamingEx, OpenAIChatCompletionsDelta, OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsAssistantOutputMessageEx, OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsResultEx, OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsToolCall, OpenAIChatCompletionsAudio, OpenAIChatCompletionsLogprobs } from './index.ts';
 import { isJsonObject } from '../common/json.ts';
 import { captureExtras } from '../common/reassemble-extras.ts';
+
+// OpenAI-compatible relays (e.g. SenseNova) can serialize an unset streaming
+// `finish_reason` as `""` instead of `null`; official SDKs and gateways treat
+// only non-empty strings as terminal.
+// https://github.com/QoderAI/qoder-community/issues/11
+// https://github.com/openai/openai-node/blob/1799f19552d40e49df09d6114ee77a1779bab37c/src/lib/ChatCompletionStream.ts#L1961-L1962
+// https://github.com/BerriAI/litellm/blob/018104fa406415f8d0a9b84634aa5a708a998aa3/litellm/litellm_core_utils/streaming_handler.py#L241-L246
+// https://github.com/QuantumNous/new-api/blob/080997bf237508908ceac2f95b4721daa5c06b4e/relay/channel/openai/relay-openai.go#L209
+export const isOpenAIChatCompletionsTerminalFinishReason = (
+  reason: OpenAIChatCompletionsFinishReason | null | undefined,
+): reason is OpenAIChatCompletionsFinishReason =>
+  typeof reason === 'string' && reason !== '';
 
 // Field-fidelity contract: every field an upstream emits must reach the
 // non-streaming result. Known streaming fields use their protocol semantics;
@@ -188,7 +200,7 @@ export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatComplet
 
   const accept = (chunk: OpenAIChatCompletionsStreamEvent): void => {
     const errorMessage = openaiChatCompletionsErrorPayloadMessage(chunk);
-    if (errorMessage) throw new Error(`Upstream OpenAI Chat Completions SSE error: ${errorMessage}`);
+    if (errorMessage !== null) throw new Error(`Upstream OpenAI Chat Completions SSE error: ${errorMessage}`);
 
     if (!id && chunk.id) {
       id = chunk.id;
@@ -229,7 +241,7 @@ export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatComplet
       }
       accumulateToolCalls(choice, delta.tool_calls);
       accumulateAudio(choice, delta.audio);
-      if (streamed.finish_reason != null) choice.finishReason = streamed.finish_reason;
+      if (isOpenAIChatCompletionsTerminalFinishReason(streamed.finish_reason)) choice.finishReason = streamed.finish_reason;
     }
   };
 

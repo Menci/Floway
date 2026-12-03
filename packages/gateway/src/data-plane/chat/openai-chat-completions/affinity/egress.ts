@@ -1,7 +1,7 @@
 import { isEncryptedReasoningDetail } from './reasoning-details.ts';
 import type { AffinityEgressOptions } from '../../shared/affinity/index.ts';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
-import { openaiChatCompletionsErrorPayloadMessage, type OpenAIChatCompletionsAssistantDeltaEx, type OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import { isOpenAIChatCompletionsTerminalFinishReason, openaiChatCompletionsErrorPayloadMessage, type OpenAIChatCompletionsAssistantDeltaEx, type OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 
 interface ChoiceState {
   opaque?: string;
@@ -96,7 +96,7 @@ export const wrapOpenAIChatCompletionsAffinityEgress = async function* (
         : sourceVisibleDelta;
       const hasVisibleProjection = Object.keys(delta).length > 0 || Object.keys(choiceExtras).length > 0;
 
-      if (finishReason == null) {
+      if (!isOpenAIChatCompletionsTerminalFinishReason(finishReason)) {
         if (hasVisibleProjection) visibleChoices.push({ index, ...choiceExtras, delta, finish_reason: null } as StreamingChoice);
         continue;
       }

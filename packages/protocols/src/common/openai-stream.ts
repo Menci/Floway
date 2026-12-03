@@ -29,7 +29,10 @@ export const isOpenAIUsageOnlyEventShape = (event: unknown): boolean => {
     if (typeof choice !== 'object' || choice === null) return false;
     const { text, delta, finish_reason: finishReason } = choice as { text?: unknown; delta?: unknown; finish_reason?: unknown };
     if (typeof text === 'string' && text.length > 0) return false;
-    if (finishReason !== undefined && finishReason !== null) return false;
+    // Relays that serialize unset `finish_reason` as `""` instead of `null`
+    // remain structural placeholders when no content is present.
+    // https://github.com/QoderAI/qoder-community/issues/11
+    if (finishReason !== undefined && finishReason !== null && finishReason !== '') return false;
     if (delta !== undefined && delta !== null) {
       if (typeof delta !== 'object') return false;
       if (Object.keys(delta as object).length > 0) return false;

@@ -30,3 +30,9 @@ test('isOpenAIUsageOnlyEventShape rejects content chunks even when the upstream 
     false,
   );
 });
+
+test('isOpenAIUsageOnlyEventShape treats empty-string finish_reason as unset and rejects terminal finish_reason', () => {
+  const usage = { prompt_tokens: 4, completion_tokens: 20, total_tokens: 24 };
+  assertEquals(isOpenAIUsageOnlyEventShape({ choices: [{ index: 0, delta: {}, finish_reason: '' }], usage }), true);
+  assertEquals(isOpenAIUsageOnlyEventShape({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage }), false);
+});

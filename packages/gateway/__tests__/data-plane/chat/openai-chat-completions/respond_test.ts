@@ -90,3 +90,25 @@ test('openai-chat-completions collecting a broken stream retains the nested erro
   assertEquals(response.status, 502);
   assertEquals(await response.json(), { error: { type: 'internal_error', message: 'broken', provider_specific_fields: { name: 'Error', stack: failure.stack, cause: { name: 'TypeError', message: 'nested', stack: cause.stack } } } });
 });
+
+test('empty-string finish_reason does not count as choice completion on EOF without DONE', async () => {
+  const { dump } = recordingDump();
+  const body = await serve(dump, (async function* () {
+    yield eventFrame({ ...chunk('partial'), choices: [{ index: 0, delta: { content: 'partial' }, finish_reason: '' }] });
+  })(), 1);
+  expect(body).toContain('partial');
+  expect(body).toContain('OpenAI Chat Completions stream ended before all choices finished.');
+  expect(body).not.toContain('data: [DONE]');
+});
+
+test('string-valued SSE error frame terminates the stream as a protocol error', async () => {
+  const { dump, frames } = recordingDump();
+  const body = await serve(dump, (async function* () {
+    yield eventFrame(chunk('before'));
+    yield eventFrame({ error: 'rate limit' } as unknown as OpenAIChatCompletionsStreamEvent);
+  })(), 1);
+  expect(body).toContain('data: {"error":"rate limit"}');
+  expect(body).not.toContain('OpenAI Chat Completions stream ended before all choices finished.');
+  expect(body).not.toContain('data: [DONE]');
+  expect(frames).toHaveLength(2);
+});
