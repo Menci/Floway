@@ -42,7 +42,8 @@ export interface MergeState {
   lastSeenModel: string | null;
   synthesizedResponseId: string;
   upstreamResponseSnapshot: OpenAIResponsesResultEx | undefined;
-  firstTurnResponseSnapshot: OpenAIResponsesResultEx | undefined;
+  firstTurnEchoedToolChoice: OpenAIResponsesToolChoice | null | undefined;
+  firstTurnEchoedMaxToolCalls: OpenAIResponsesResultEx['max_tool_calls'];
 }
 
 export interface InterceptedFunctionCall {
@@ -184,7 +185,8 @@ export const createMergeState = (): MergeState => ({
   lastSeenModel: null,
   synthesizedResponseId: `resp_shim_${crypto.randomUUID().replace(/-/g, '')}`,
   upstreamResponseSnapshot: undefined,
-  firstTurnResponseSnapshot: undefined,
+  firstTurnEchoedToolChoice: undefined,
+  firstTurnEchoedMaxToolCalls: undefined,
 });
 
 export const materializeAccumulatedOutput = (state: MergeState): OpenAIResponsesOutputItemEx[] => {
@@ -504,26 +506,35 @@ const rewriteOutputIndex = (
   } as OpenAIResponsesStreamEventEx;
 };
 
+const captureUpstreamSnapshot = (
+  merge: MergeState,
+  response: OpenAIResponsesResultEx,
+  isFirstTurn: boolean,
+): void => {
+  merge.upstreamResponseSnapshot = response;
+  if (isFirstTurn) {
+    merge.firstTurnEchoedToolChoice = response.tool_choice;
+    merge.firstTurnEchoedMaxToolCalls = response.max_tool_calls;
+  }
+};
+
 const captureTerminalEvent = (
   event: OpenAIResponsesStreamEventEx,
   merge: MergeState,
   isFirstTurn: boolean,
 ): { status: UpstreamTerminal; usage: MergeUsage } | null => {
   if (event.type === 'response.completed') {
-    merge.upstreamResponseSnapshot = event.response;
-    if (isFirstTurn) merge.firstTurnResponseSnapshot = event.response;
+    captureUpstreamSnapshot(merge, event.response, isFirstTurn);
     return { status: { kind: 'completed' }, usage: usageOf(event.response.usage) };
   }
   if (event.type === 'response.failed') {
     if (merge.lastSeenModel === null && typeof event.response.model === 'string' && event.response.model.length > 0) merge.lastSeenModel = event.response.model;
-    merge.upstreamResponseSnapshot = event.response;
-    if (isFirstTurn) merge.firstTurnResponseSnapshot = event.response;
+    captureUpstreamSnapshot(merge, event.response, isFirstTurn);
     return { status: { kind: 'failed', response: event.response }, usage: usageOf(event.response.usage) };
   }
   if (event.type === 'response.incomplete') {
     if (merge.lastSeenModel === null && typeof event.response.model === 'string' && event.response.model.length > 0) merge.lastSeenModel = event.response.model;
-    merge.upstreamResponseSnapshot = event.response;
-    if (isFirstTurn) merge.firstTurnResponseSnapshot = event.response;
+    captureUpstreamSnapshot(merge, event.response, isFirstTurn);
     return { status: { kind: 'incomplete', response: event.response }, usage: usageOf(event.response.usage) };
   }
   return null;
@@ -736,8 +747,7 @@ export const consumeTurnStreaming = async function* (
     if (event.type === 'response.queued' || event.type === 'response.created') {
       const reportedModel = event.response.model;
       if (typeof reportedModel === 'string' && reportedModel.length > 0) merge.lastSeenModel = reportedModel;
-      merge.upstreamResponseSnapshot = event.response;
-      if (isFirstTurn) merge.firstTurnResponseSnapshot = event.response;
+      captureUpstreamSnapshot(merge, event.response, isFirstTurn);
       ensureModel();
       if (isFirstTurn) {
         const status = event.type === 'response.queued' ? 'queued' : 'in_progress';
@@ -1030,17 +1040,16 @@ const synthesizeTerminalEnvelope = (
   if (state.lastSeenModel === null) {
     throw new Error('Server-tool shim cannot synthesize an OpenAI Responses terminal envelope before upstream `response.created` reports a model.');
   }
-  if (state.upstreamResponseSnapshot === undefined || state.firstTurnResponseSnapshot === undefined) {
+  if (state.upstreamResponseSnapshot === undefined) {
     throw new Error('Server-tool shim cannot synthesize an OpenAI Responses terminal envelope before upstream `response.created` is captured.');
   }
   const output = materializeAccumulatedOutput(state);
   const usage = usageForWire(state);
   const frame = SYNTHESIZED_TERMINAL_FRAME[kind.kind];
   const snapshot = state.upstreamResponseSnapshot;
-  const initialSnapshot = state.firstTurnResponseSnapshot;
   const restoredTools = restoreEchoedTools(snapshot.tools, active);
-  const restoredToolChoice = restoreEchoedToolChoice(initialSnapshot.tool_choice, active);
-  const restoredMaxToolCalls = initialSnapshot.max_tool_calls;
+  const restoredToolChoice = restoreEchoedToolChoice(state.firstTurnEchoedToolChoice, active);
+  const restoredMaxToolCalls = state.firstTurnEchoedMaxToolCalls;
   const { tool_choice: _ignoredToolChoice, max_tool_calls: _ignoredMaxToolCalls, ...baseSnapshot } = snapshot;
   return eventFrame({
     type: frame.type,
