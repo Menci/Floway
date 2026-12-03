@@ -139,4 +139,35 @@ describe('OpenAI Chat Completions affinity egress', () => {
     };
     expect(await reassembleOpenAIChatCompletionsEvents(chunks())).toMatchObject({ vendor_text: 'x' });
   });
+
+  test('treats empty-string finish_reason as non-terminal and forwards string-valued error frames without flushing a carrier', async () => {
+    const completed: ProtocolFrame<OpenAIChatCompletionsStreamEvent>[] = [];
+    for await (const frame of wrapOpenAIChatCompletionsAffinityEgress(frames([
+      eventFrame(chunk([{ index: 0, delta: { content: 'hi', reasoning_opaque: 'op1' }, finish_reason: '' }])),
+      eventFrame(chunk([{ index: 0, delta: { content: '!', reasoning_opaque: 'op2' }, finish_reason: 'stop' }])),
+      doneFrame(),
+    ]), { codec: immediateCodec, affinity })) completed.push(frame);
+
+    expect(completed).toEqual([
+      eventFrame(chunk([{ index: 0, delta: { content: 'hi' }, finish_reason: null }])),
+      eventFrame(chunk([{ index: 0, delta: { content: '!' }, finish_reason: null }])),
+      eventFrame(chunk([{ index: 0, delta: { reasoning_opaque: 'wrapped:op2' }, finish_reason: null }])),
+      eventFrame(chunk([{ index: 0, delta: {}, finish_reason: 'stop' }])),
+      doneFrame(),
+    ]);
+
+    const errored: ProtocolFrame<OpenAIChatCompletionsStreamEvent>[] = [];
+    const errorEvent = { error: 'rate limit' } as unknown as OpenAIChatCompletionsStreamEvent;
+    for await (const frame of wrapOpenAIChatCompletionsAffinityEgress(frames([
+      eventFrame(chunk([{ index: 0, delta: { content: 'partial' }, finish_reason: null }])),
+      eventFrame(errorEvent),
+      doneFrame(),
+    ]), { codec: immediateCodec, affinity })) errored.push(frame);
+
+    expect(errored).toEqual([
+      eventFrame(chunk([{ index: 0, delta: { content: 'partial' }, finish_reason: null }])),
+      eventFrame(errorEvent),
+      doneFrame(),
+    ]);
+  });
 });

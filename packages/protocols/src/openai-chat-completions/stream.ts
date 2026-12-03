@@ -23,7 +23,7 @@ export const parseOpenAIChatCompletionsStream = (
     // instead of an HTTP failure; bubble as a thrown Error so the target
     // boundary 502s.
     const errorMessage = openaiChatCompletionsErrorPayloadMessage(frame.data);
-    if (errorMessage) throw new Error(`Upstream OpenAI Chat Completions SSE error: ${errorMessage}`);
+    if (errorMessage !== null) throw new Error(`Upstream OpenAI Chat Completions SSE error: ${errorMessage}`);
     yield eventFrame(frame.data);
   }
 })();

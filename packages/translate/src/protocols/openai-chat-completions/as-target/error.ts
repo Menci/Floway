@@ -16,6 +16,7 @@ export const readOpenAIChatCompletionsErrorBody = ({ body }: HttpErrorResponse):
 };
 
 export const openaiChatCompletionsErrorFromEvent = (error: unknown): IRErrorPayload => {
+  if (typeof error === 'string') return { message: error };
   const { source, envelopeDetails } = unwrapErrorEnvelope(isPlainJSONObject(error) ? error : {});
   return irErrorFromStandardWire(source, envelopeDetails);
 };

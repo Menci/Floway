@@ -131,7 +131,7 @@ export type OpenAIChatCompletionsStreamEvent = Omit<OpenWire<Official.ChatComple
 export * from './errors.ts';
 export { parseOpenAIChatCompletionsStream, type ParseOpenAIChatCompletionsStreamOptions } from './stream.ts';
 export { collectOpenAIChatCompletionsProtocolEventsToResult } from './to-result.ts';
-export { createOpenAIChatCompletionsEventAccumulator, reassembleOpenAIChatCompletionsEvents, type OpenAIChatCompletionsEventAccumulator } from './reassemble.ts';
+export { createOpenAIChatCompletionsEventAccumulator, isOpenAIChatCompletionsTerminalFinishReason, reassembleOpenAIChatCompletionsEvents, type OpenAIChatCompletionsEventAccumulator } from './reassemble.ts';
 export { openaiChatCompletionsProtocolFrameToSSEFrame } from './to-sse.ts';
 
 export { toOpenAIChatCompletionsInputAssistantMessage } from './history.ts';
