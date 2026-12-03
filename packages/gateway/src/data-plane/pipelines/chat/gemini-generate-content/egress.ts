@@ -53,18 +53,17 @@ export type GeminiGenerateContentEgressPipeline = Pipeline<
 >;
 
 // Gemini wire errors travel as terminal `Err` items from `decodeGeminiGenerateContentStream`.
-// On `Ok` frames, either a prompt block reason or every observed candidate reaching a
-// terminal `finishReason` marks protocol completion so a later host teardown abort still
-// records success without prematurely marking multi-candidate streams complete.
+// `promptFeedback.blockReason` terminates the stream monotonically, while candidate
+// completion tracks every observed candidate index across chunks so multi-candidate
+// streams are not marked complete before all observed candidates finish.
+const isGeminiPromptBlockedEvent = (event: GeminiGenerateContentStreamEvent): boolean =>
+  'promptFeedback' in event && isGeminiGenerateContentPromptBlockReason(event.promptFeedback?.blockReason);
+
 const createGeminiTerminalCompleteObserver = (): ((event: GeminiGenerateContentStreamEvent) => boolean) => {
   const completion = createGeminiGenerateContentCandidateCompletion();
-  let promptBlocked = false;
   return event => {
-    if ('promptFeedback' in event && isGeminiGenerateContentPromptBlockReason(event.promptFeedback?.blockReason)) {
-      promptBlocked = true;
-    }
     completion.observe(event);
-    return promptBlocked || completion.isComplete();
+    return completion.isComplete();
   };
 };
 
@@ -87,6 +86,7 @@ export const createGeminiGenerateContentEgressPipeline = (
       createMeasurePerformanceStage<'geminiGenerateContent'>({
         operation: 'chat',
         isFirstOutputToken: isGeminiGenerateContentOutputEvent,
+        isTerminalComplete: isGeminiPromptBlockedEvent,
         createTerminalCompleteObserver: createGeminiTerminalCompleteObserver,
       }),
       createComputeUsageStage<'geminiGenerateContent'>({

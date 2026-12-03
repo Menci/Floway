@@ -161,9 +161,10 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
 
     const stream = scope.wrapStream(back.outcome.stream, async function* (inner, producer) {
       const cursor = producer.read(inner);
-      const observeTerminalComplete = options.createTerminalCompleteObserver?.() ?? options.isTerminalComplete;
+      const observeTerminalComplete = options.createTerminalCompleteObserver?.();
       let firstOutputTokenAt: number | null = null;
       let ttftMs: number | null = null;
+      let observedMonotonicComplete = false;
       let observedTerminalComplete = false;
       let observedInBandError = false;
       let observedStreamErr = false;
@@ -192,15 +193,15 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOperation>(
 
           if (options.isInBandError?.(item.value)) {
             observedInBandError = true;
-          } else if (observeTerminalComplete !== undefined) {
-            const complete = observeTerminalComplete(item.value);
-            if (options.createTerminalCompleteObserver !== undefined) {
-              observedTerminalComplete = complete;
-            } else if (complete) {
+          } else if (!observedMonotonicComplete) {
+            if (options.isTerminalComplete?.(item.value)) {
+              observedMonotonicComplete = true;
               observedTerminalComplete = true;
-            }
-            if (observedTerminalComplete && !observedInBandError && exchangeIndex >= 0) {
-              producer.services.dump?.http.markComplete(exchangeIndex);
+              if (exchangeIndex >= 0) {
+                producer.services.dump?.http.markComplete(exchangeIndex);
+              }
+            } else if (observeTerminalComplete !== undefined) {
+              observedTerminalComplete = observeTerminalComplete(item.value);
             }
           }
 

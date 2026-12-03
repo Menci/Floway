@@ -603,4 +603,107 @@ describe('geminiGenerateContent pipeline', () => {
     expect(complete.ttftSamplesOk).toBe(1);
     expect(complete.markCompleteCalls).toBeGreaterThan(0);
   });
+
+  test('does not eagerly latch HttpCapture markComplete on chunk 1 when chunk 2 opens an unfinished candidate before a transport error', async () => {
+    const repo = new InMemoryRepo();
+    await seedModel(repo, { id: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {} } });
+
+    const testHost = createTestHostScope();
+    let markCompleteCalls = 0;
+    let markCompleteAfterChunk1 = -1;
+    const dump = {
+      http: {
+        exchanges: [] as unknown[],
+        markComplete: () => {
+          markCompleteCalls += 1;
+        },
+      },
+      setWantsStream: () => undefined,
+      requestedModel: () => undefined,
+      setTtftMs: () => undefined,
+      clientFrame: () => undefined,
+      error: () => undefined,
+      failed: () => undefined,
+    } as unknown as DumpAccumulator;
+
+    const plugins = new Map<UpstreamKind, UpstreamPlugin>([
+      ['custom', makePlugin({
+        gemini: (_facts, scope) => {
+          dump.http.exchanges.push({} as never);
+          return {
+            http: { status: 200, headers: [], body: null, startedAt: 10 },
+            outcome: {
+              kind: 'stream',
+              stream: scope.createStream<GeminiGenerateContentResult, ProtocolStreamError<HttpStreamError>>(async function* () {
+                yield {
+                  ok: true,
+                  value: {
+                    candidates: [{
+                      index: 0,
+                      content: { role: 'model', parts: [{ text: 'cand-0-done' }] },
+                      finishReason: 'STOP',
+                    }],
+                    usageMetadata: {
+                      promptTokenCount: 10,
+                      candidatesTokenCount: 4,
+                      totalTokenCount: 14,
+                    },
+                  },
+                };
+                yield {
+                  ok: true,
+                  value: {
+                    candidates: [{
+                      index: 1,
+                      content: { role: 'model', parts: [{ text: 'cand-1-partial' }] },
+                    }],
+                  },
+                };
+                markCompleteAfterChunk1 = markCompleteCalls;
+                yield {
+                  ok: false,
+                  error: {
+                    kind: 'transport',
+                    message: 'TCP RST',
+                    cause: new Error('ECONNRESET'),
+                  },
+                };
+              }),
+            },
+          };
+        },
+      })],
+    ]);
+
+    const entry = asEntry(makeGeminiHttp(plugins));
+    const call = testHost.host.run(entry, {
+      'http.url': 'https://gateway.local/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse',
+      'http.method': 'POST',
+      'http.headers': [['content-type', 'application/json']],
+      'http.body': encoder.encode(JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+        generationConfig: { candidateCount: 2 },
+      })),
+      'serve.startedAt': 100,
+    }, { services: makeServices(repo, plugins, dump) });
+    const answer = await call;
+
+    const cursor = testHost.host.read(answer.http!.body as ManagedStream<Uint8Array, HttpStreamError>);
+    for await (const _item of cursor) {
+      // Consume until stream ends on transport error.
+    }
+
+    testHost.host.abort(call).discard();
+    testHost.host.close();
+    await testHost.settle();
+    expect(testHost.errors).toEqual([]);
+
+    expect(markCompleteAfterChunk1).toBe(0);
+    expect(markCompleteCalls).toBe(0);
+
+    const perf = await repo.performance.listAll();
+    expect(perf).toHaveLength(1);
+    expect(perf[0]?.ttftSamplesOk).toBe(0);
+    expect(perf[0]?.errorsWithOutput).toBe(1);
+  });
 });

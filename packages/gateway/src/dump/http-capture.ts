@@ -93,10 +93,11 @@ export class HttpCapture {
   readonly exchanges: DumpCapture['exchanges'] = [];
   private readonly captures: Array<RawResponseCapture | null> = [];
 
-  // Marks an exchange as logically complete once its protocol response finishes
-  // cleanly (e.g. on `[DONE]` or `message_stop` while a keep-alive socket stays
-  // open) so a subsequent host teardown `abort` cancelling the background tail
-  // drain preserves `complete: true, error: null` without masking real read errors.
+  // Marks an exchange as logically complete once protocol completion is
+  // established (e.g. on `[DONE]`, `message_stop`, or `response.completed`
+  // while a keep-alive socket stays open), clearing any post-completion tail
+  // abort or transport reset so the snapshot stays `complete: true, error: null`.
+  // Callers invoke this strictly after verified error-free protocol completion.
   markComplete(exchangeIndex = this.captures.length - 1): void {
     if (exchangeIndex < 0 || exchangeIndex >= this.captures.length) return;
     this.captures[exchangeIndex]?.markComplete();

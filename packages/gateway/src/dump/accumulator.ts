@@ -269,9 +269,6 @@ export class DumpAccumulator {
     const recordId = ulid(completedAt);
     const rawCaptured = response.rawCaptured ?? this.requestSnapshot.method !== 'WS';
     const streamError = response.streamError ?? null;
-    if (streamError === null && this.errorMeta === null && this.requestSnapshot.streamError === null) {
-      this.http.markComplete();
-    }
 
     const responseBytes = concatChunks(this.responseChunks, this.responseChunksByteLength);
     const payloadBytes = rawCaptured ? responseBytes.byteLength : this.sentPayloadBytes;

@@ -1289,4 +1289,117 @@ describe('hosted-tools Round 2 usage preservation and compact upstream anomaly f
       expect(record.capture?.exchanges[0]?.response?.error).toBeNull();
     }
   });
+
+  test('preserves capture incomplete status and error on mid-stream HTTP client abort and non-streaming 499 abort', async () => {
+    const { repo, apiKey, app, tracker, dumpStubs } = await setupRealSqlApp({ dumpRetentionSeconds: 3600 });
+    await seedCustomUpstream(repo, {
+      id: 'up_client_abort',
+      baseUrl: 'https://abort.example.com',
+      endpoints: { openaiChatCompletions: {} },
+      models: [{ id: 'gpt-abort', endpoints: { openaiChatCompletions: {} } }],
+    });
+
+    const partialChunk = `data: ${JSON.stringify({
+      id: 'chatcmpl-abort',
+      object: 'chat.completion.chunk',
+      created: 1,
+      model: 'gpt-abort',
+      choices: [{ index: 0, delta: { role: 'assistant', content: 'partial' }, finish_reason: null }],
+    })}\n\n`;
+
+    let nonStreamFirstChunkSent!: () => void;
+    const nonStreamChunkReady = new Promise<void>(resolve => {
+      nonStreamFirstChunkSent = resolve;
+    });
+    let callIndex = 0;
+
+    await withMockedFetch(
+      async request => {
+        callIndex += 1;
+        const currentCall = callIndex;
+        let sent = false;
+        const body = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (!sent) {
+              sent = true;
+              controller.enqueue(textEncoder.encode(partialChunk));
+              if (currentCall === 2) nonStreamFirstChunkSent();
+              return;
+            }
+            return new Promise<void>((_resolve, reject) => {
+              const onAbort = (): void => {
+                reject(new DOMException('The operation was aborted.', 'AbortError'));
+              };
+              if (request.signal.aborted) {
+                onAbort();
+                return;
+              }
+              request.signal.addEventListener('abort', onAbort, { once: true });
+            });
+          },
+        }, { highWaterMark: 0 });
+        return new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        });
+      },
+      async () => {
+        // 1) Mid-stream SSE client abort via request AbortSignal.
+        const streamAbort = new AbortController();
+        const streamRes = await app.request('/v1/chat/completions', {
+          method: 'POST',
+          signal: streamAbort.signal,
+          headers: {
+            authorization: `Bearer ${apiKey.key}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: 'gpt-abort',
+            stream: true,
+            messages: [{ role: 'user', content: 'abort streaming' }],
+          }),
+        });
+        expect(streamRes.status).toBe(200);
+        const reader = streamRes.body!.getReader();
+        const firstRead = await reader.read();
+        expect(firstRead.done).toBe(false);
+        expect(new TextDecoder().decode(firstRead.value)).toContain('partial');
+        streamAbort.abort('client aborted mid-stream');
+        while (!(await reader.read()).done) {
+          // Drain until host closes stream on abort.
+        }
+
+        // 2) Non-streaming collection client abort returning HTTP 499.
+        const bufferedAbort = new AbortController();
+        const bufferedPromise = app.request('/v1/chat/completions', {
+          method: 'POST',
+          signal: bufferedAbort.signal,
+          headers: {
+            authorization: `Bearer ${apiKey.key}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: 'gpt-abort',
+            stream: false,
+            messages: [{ role: 'user', content: 'abort buffered' }],
+          }),
+        });
+        await nonStreamChunkReady;
+        bufferedAbort.abort('client aborted buffered');
+        const bufferedRes = await bufferedPromise;
+        expect(bufferedRes.status).toBe(499);
+      },
+    );
+
+    await tracker.drain();
+    expect(tracker.errors).toEqual([]);
+
+    const keyDumps = dumpStubs.stored.filter(entry => entry.keyId === apiKey.id).map(entry => entry.record);
+    expect(keyDumps).toHaveLength(2);
+    for (const record of keyDumps) {
+      expect(record.capture?.exchanges).toHaveLength(1);
+      expect(record.capture?.exchanges[0]?.response?.complete).toBe(false);
+      expect(record.capture?.exchanges[0]?.response?.error).not.toBeNull();
+    }
+  });
 });

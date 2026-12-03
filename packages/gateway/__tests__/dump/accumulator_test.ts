@@ -104,9 +104,10 @@ test('DumpAccumulator derives response.upstream from last exchange and keeps com
     targetApi: 'openaiChatCompletions',
   });
 
-  // Teardown cancel on the open keep-alive socket after [DONE] followed by
-  // clean dump.write() keeps the exchange capture marked complete: true.
+  // Teardown cancel on the open keep-alive socket after [DONE] paired with
+  // explicit `dump.http.markComplete()` keeps the exchange capture complete: true.
   await reader.cancel(new DOMException('aborted', 'AbortError'));
+  dump.http.markComplete();
   await dump.write({ status: 200, headers: [['content-type', 'text/event-stream']] });
 
   expect(stubs.stored).toHaveLength(1);
@@ -118,6 +119,41 @@ test('DumpAccumulator derives response.upstream from last exchange and keeps com
   expect(record.response.upstream?.body.type).toBe('stream');
   expect(record.capture?.exchanges[0]?.response?.complete).toBe(true);
   expect(record.capture?.exchanges[0]?.response?.error).toBeNull();
+});
+
+test('DumpAccumulator.write does not overwrite incomplete aborted captures when markComplete was not called', async () => {
+  const stubs = installDumpStubs(initDumpStore, initDumpBroker);
+  const repo = new InMemoryRepo();
+  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'up_aborted', name: 'Aborted' }));
+
+  const dump = new DumpAccumulator(buildApiKey(), makeSnapshot(), new Uint8Array([123, 125]), Date.now(), repo);
+  dump.setWantsStream(true);
+
+  const partial = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"partial":true}\n\n'));
+    },
+  });
+  const fetcher = dump.http.wrapFetcher(
+    async () => new Response(partial, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }),
+    'up_aborted',
+  );
+  const response = await fetcher('https://upstream.test/v1/chat/completions', {
+    method: 'POST',
+    body: new TextEncoder().encode('{}'),
+  });
+  const reader = response.body!.getReader();
+  await reader.read();
+  await reader.cancel(new DOMException('client aborted', 'AbortError'));
+
+  await dump.write({ status: 200, headers: [['content-type', 'text/event-stream']] });
+  expect(stubs.stored).toHaveLength(1);
+  const record = stubs.stored[0]!.record;
+  expect(record.capture?.exchanges[0]?.response?.complete).toBe(false);
+  expect(record.capture?.exchanges[0]?.response?.error).toContain('client aborted');
 });
 
 test('DumpAccumulator.write rejects when storage fails instead of swallowing errors', async () => {
