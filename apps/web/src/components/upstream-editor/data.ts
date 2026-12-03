@@ -82,6 +82,7 @@ export interface UpstreamEditorValues {
 export const upstreamDefaultName: Record<UpstreamKind, string> = {
   custom: 'Custom upstream',
   azure: 'Azure AI',
+  vertex: 'Vertex AI',
   copilot: 'GitHub Copilot',
   chatgpt: 'ChatGPT',
   'claude-code': 'Claude Code',
@@ -106,11 +107,16 @@ export const loadEditorAux = async (upstreamId?: string): Promise<EditorAuxData>
   };
 };
 
+// Kinds whose catalog is exactly the operator's manual models, so there is no
+// upstream listing to fetch or a cache to report on.
+export const hasLocalManualCatalog = (record: UpstreamRecord): boolean =>
+  record.kind === 'azure' || record.kind === 'vertex';
+
 // Whether a saved upstream has what it takes to fetch its model catalog.
 // Reads the edited config so typing a base URL or toggling fetch on a saved
 // upstream activates the Refresh action (which prompts to save first).
 export const canFetchModelCatalog = (record: UpstreamRecord, config: UpstreamEditorValues['config']): boolean => {
-  if (!isPersisted(record)) return false;
+  if (!isPersisted(record) || hasLocalManualCatalog(record)) return false;
   switch (record.kind) {
   case 'custom': {
     const custom = config as Extract<UpstreamRecord, { kind: 'custom' }>['config'];
@@ -118,8 +124,6 @@ export const canFetchModelCatalog = (record: UpstreamRecord, config: UpstreamEdi
   }
   case 'ollama':
     return Boolean((config as Extract<UpstreamRecord, { kind: 'ollama' }>['config']).baseUrl);
-  case 'azure':
-    return false;
   default:
     return true;
   }
@@ -136,8 +140,8 @@ export const modelsEditable = (editLevel: UpstreamEditLevel): boolean => editLev
 
 // For other kinds the catalog is the provider's, and the editor can only
 // enable and disable what it lists.
-export const manualModelsSupported = (record: UpstreamRecord): record is Extract<UpstreamRecord, { kind: 'custom' | 'azure' | 'ollama' }> =>
-  record.kind === 'custom' || record.kind === 'azure' || record.kind === 'ollama';
+export const manualModelsSupported = (record: UpstreamRecord): record is Extract<UpstreamRecord, { kind: 'custom' | 'azure' | 'vertex' | 'ollama' }> =>
+  record.kind === 'custom' || record.kind === 'azure' || record.kind === 'vertex' || record.kind === 'ollama';
 
 export interface ModelCatalogFetch {
   /** Null when the request produced no new catalog. */
@@ -218,7 +222,11 @@ export const valuesFromRecord = (record: UpstreamRecord): UpstreamEditorValues =
       }
     : record.kind === 'azure' || record.kind === 'ollama' || record.kind === 'kimi-code'
       ? withApiKeyField(record.config)
-      : structuredClone(record.config);
+      : record.kind === 'vertex'
+        // The credentials field registers `config.credentials` and the project
+        // field `config.projectId`, so both open present, like the API key.
+        ? { ...structuredClone(record.config), projectId: record.config.projectId ?? '', credentials: record.config.credentials ?? '' }
+        : structuredClone(record.config);
   const manualModels = manualModelsSupported(record) ? structuredClone(record.manual_models) : [];
   return {
     name: record.name,
@@ -242,6 +250,11 @@ const configFromValues = (record: UpstreamRecord, values: UpstreamEditorValues):
   // An emptied key must reach the provider as a cleared credential; omitting
   // it would let the config merge restore the stored key.
   if (typeof config.apiKey === 'string') config.apiKey = config.apiKey.trim();
+  if (record.kind === 'vertex') {
+    for (const field of ['projectId', 'location', 'credentials'] as const) {
+      if (typeof config[field] === 'string') config[field] = config[field].trim();
+    }
+  }
   if (record.kind === 'custom') {
     const custom = config as Record<string, unknown>;
     const ingressHeadersRules = custom.ingressHeadersRules as { key: string; value: string | null }[];

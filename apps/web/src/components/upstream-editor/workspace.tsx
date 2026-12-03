@@ -14,7 +14,7 @@ import { Controller, useFieldArray, useFormContext, useWatch } from 'react-hook-
 import { useSearchParams } from 'react-router';
 
 import type { ModelListingFailure, ModelRow, UpstreamEditLevel, UpstreamEditorValues } from './data';
-import { canFetchModelCatalog, manualModelsSupported, modelsEditable, publicModelId } from './data';
+import { canFetchModelCatalog, hasLocalManualCatalog, manualModelsSupported, modelsEditable, publicModelId } from './data';
 import { shapeForKind } from './endpoints';
 import { FeatureFlagsEditor } from './feature-flags';
 import { ModelDetail } from './model-detail';
@@ -470,7 +470,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
       actions={<>
         {editableModels && !readOnly && <Button appearance="primary" icon={<AddRegular />} onClick={addModel}>{t('models.editor.add')}</Button>}
         {editableModels && !readOnly && <Button className="!min-w-[160px]" icon={<CodeRegular />} onClick={() => onViewChange('yaml')}>{t('models.editor.editAsYaml')}</Button>}
-        {record.kind !== 'azure' && <>
+        {!hasLocalManualCatalog(record) && <>
           <ModelsCacheStatus cache={record.modelsCache} />
           <Button disabled={!canFetch || !editableModels} disabledFocusable={modelsLoading} icon={modelsLoading ? <Spinner size="tiny" /> : <ArrowClockwiseRegular />} onClick={onRefreshModels}>{t('models.editor.refresh')}</Button>
         </>}

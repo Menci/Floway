@@ -4,6 +4,7 @@ import {
   ChevronDown12Regular,
   EyeOffRegular,
   EyeRegular,
+  FolderOpenRegular,
   PlugConnectedRegular,
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState } from 'react';
@@ -79,6 +80,7 @@ export function UpstreamKindConfigSection({
 }) {
   if (record.kind === 'custom') return <CustomConfig readOnly={readOnly} />;
   if (record.kind === 'azure') return <AzureConfig readOnly={readOnly} />;
+  if (record.kind === 'vertex') return <VertexConfig readOnly={readOnly} />;
   if (record.kind === 'ollama') return <OllamaConfig readOnly={readOnly} record={record} />;
   if (record.kind === 'kimi-code') return <KimiCodeConfig readOnly={readOnly} record={record} />;
   if (record.kind === 'copilot') return <CopilotConfig onPatch={onPatch} readOnly={readOnly} record={record} />;
@@ -223,6 +225,71 @@ function AzureConfig({ readOnly }: { readOnly: boolean }) {
       <Controller control={control} name="config.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder="https://resource.openai.azure.com/openai/v1" readOnly={readOnly} ref={field.ref} value={field.value} />} />
     </Field>
     <SecretField readOnly={readOnly} />
+  </div>;
+}
+
+function VertexConfig({ readOnly }: { readOnly: boolean }) {
+  const { t } = useTranslation();
+  const { control, getValues, setValue } = useFormContext<ValuesForKind<'vertex'>>();
+  // A saved credential opens masked; a new upstream opens on the box the
+  // document is pasted into.
+  const [visible, setVisible] = useState(() => !getValues('config.credentials'));
+  const [error, setError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const loadFile = async (file: File) => {
+    setError(null);
+    try {
+      setValue('config.credentials', await file.text(), { shouldDirty: true });
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+  return <div className="grid gap-4">
+    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.projectId'), t('upstreams.editor.vertex.projectIdHint')) }}>
+      <Controller control={control} name="config.projectId" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder="my-project" readOnly={readOnly} ref={field.ref} value={field.value} />} />
+    </Field>
+    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.location'), t('upstreams.editor.vertex.locationHint')) }}>
+      <Controller control={control} name="config.location" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder="global" readOnly={readOnly} ref={field.ref} value={field.value} />} />
+    </Field>
+    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.credentials'), t('upstreams.editor.vertex.credentialsHint')) }}>
+      <Controller
+        control={control}
+        name="config.credentials"
+        render={({ field }) => visible
+          ? <Textarea className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder='{ "type": "authorized_user", … }' readOnly={readOnly} ref={field.ref} rows={8} spellCheck={false} value={field.value ?? ''} />
+          : <SecretInput
+              className="font-mono"
+              onBlur={field.onBlur}
+              onChange={(_, data) => field.onChange(data.value)}
+              readOnly={readOnly}
+              revealed={false}
+              value={field.value ?? ''}
+            />}
+      />
+    </Field>
+    {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
+    <div className="flex flex-wrap items-center gap-2">
+      <Button icon={visible ? <EyeOffRegular /> : <EyeRegular />} onClick={() => setVisible(value => !value)}>
+        {visible ? t('upstreams.editor.vertex.hideCredentials') : t('upstreams.editor.vertex.showCredentials')}
+      </Button>
+      {!readOnly && <>
+        <Button icon={<FolderOpenRegular />} onClick={() => fileInput.current?.click()}>{t('upstreams.editor.vertex.loadFile')}</Button>
+        <input
+          accept=".json,application/json"
+          className="hidden"
+          onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) {
+              setVisible(false);
+              void loadFile(file);
+            }
+          }}
+          ref={fileInput}
+          type="file"
+        />
+      </>}
+    </div>
   </div>;
 }
 

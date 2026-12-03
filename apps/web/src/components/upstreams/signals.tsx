@@ -267,6 +267,7 @@ const upstreamSignals = (record: UpstreamRecord, t: TFunction, locale: string, n
   // An operator-configured endpoint publishes no account of its own to report on.
   case 'custom':
   case 'azure':
+  case 'vertex':
     return [];
   case 'copilot': return copilotSignals(record, t, locale, quotaDisplay);
   case 'chatgpt': return chatgptSignals(record, t, locale, now, quotaDisplay);
@@ -284,6 +285,7 @@ const upstreamPlan = (record: UpstreamRecord): string | null => {
   switch (record.kind) {
   case 'custom':
   case 'azure':
+  case 'vertex':
     return null;
   case 'copilot': return copilotPlanLabel(record);
   case 'ollama': return ollamaPlanLabel(record);
