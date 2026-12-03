@@ -33,7 +33,7 @@ import type {
 //   rows carried by `response.output_item.done` and a snapshot record of their
 //   ordered ids, and awaits that before the terminal frame leaves it, so no
 //   response resource is ever stored. Affinity egress runs underneath too, and
-//   billing reads `billableUsage` off the `ExecuteResult` rather than the
+//   billing reads `billableTurns` off the `ExecuteResult` rather than the
 //   resource. One reader sits above this stage, the non-streaming `settle`
 //   call, and it reads only `status`, which rides through from the upstream and
 //   is never stated here. The WebSocket transport buffers the terminal event

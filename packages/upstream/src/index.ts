@@ -12,6 +12,7 @@ export { internalDebugErrorFields, toInternalDebugError } from './error.ts';
 
 export type {
   ApiErrorResult,
+  BillableTurn,
   BufferedHttpResult,
   EventResult,
   EventResultMetadata,

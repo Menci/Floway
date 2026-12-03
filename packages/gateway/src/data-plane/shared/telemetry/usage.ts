@@ -1,9 +1,9 @@
 import { currentHour } from './hour.ts';
 import { getRepo } from '../../../repo/index.ts';
-import type { TokenUsage, UsageQuantities } from '../../../repo/types.ts';
+import type { TokenUsage, UsageQuantities, UsageRecord } from '../../../repo/types.ts';
 import { tokenUsageQuantities, usageMetrics } from '../../../repo/usage-metrics.ts';
-import { priceRequest, type BillableUsage, type PricingRuntimeFacts } from '@floway-dev/protocols/common';
-import type { TelemetryModelIdentity } from '@floway-dev/upstream';
+import { priceRequest, sumBillableUsage, type BillableUsage, type PricingRuntimeFacts } from '@floway-dev/protocols/common';
+import type { BillableTurn, TelemetryModelIdentity } from '@floway-dev/upstream';
 
 const TOKEN_USAGE_KEYS = ['input', 'input_cache_read', 'input_cache_write', 'input_cache_write_1h', 'input_image', 'output', 'output_image'] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
 const INPUT_TOKEN_USAGE_KEYS = ['input', 'input_cache_read', 'input_cache_write', 'input_cache_write_1h', 'input_image'] as const satisfies readonly Exclude<keyof TokenUsage, 'tier'>[];
@@ -242,26 +242,37 @@ const splitModalityCounts = (
   return { [textUsageKey]: text ?? 0, [imageUsageKey]: image ?? 0 };
 };
 
+const pricedUsageRecord = (
+  keyId: string,
+  modelIdentity: TelemetryModelIdentity,
+  quantities: UsageQuantities,
+  pricingFacts: PricingRuntimeFacts,
+  hour: string,
+  requests: number,
+): UsageRecord => {
+  const priced = priceRequest(modelIdentity.pricing, pricingFacts);
+  return {
+    keyId,
+    model: modelIdentity.model,
+    upstream: modelIdentity.upstream,
+    modelKey: modelIdentity.modelKey,
+    hour,
+    pricingSelector: priced.selector,
+    requests,
+    metrics: usageMetrics(quantities, priced.rates),
+  };
+};
+
 export const recordUsage = async (
   keyId: string,
   modelIdentity: TelemetryModelIdentity,
   quantities: UsageQuantities,
   pricingFacts: PricingRuntimeFacts,
 ): Promise<void> => {
-  const priced = priceRequest(modelIdentity.pricing, pricingFacts);
-  const metrics = usageMetrics(quantities, priced.rates);
+  const repo = getRepo();
   await Promise.all([
-    getRepo().usage.record({
-      keyId,
-      model: modelIdentity.model,
-      upstream: modelIdentity.upstream,
-      modelKey: modelIdentity.modelKey,
-      hour: currentHour(),
-      pricingSelector: priced.selector,
-      requests: 1,
-      metrics,
-    }),
-    getRepo().apiKeys.setLastUsedAt(keyId, new Date().toISOString()),
+    repo.usage.record(pricedUsageRecord(keyId, modelIdentity, quantities, pricingFacts, currentHour(), 1)),
+    repo.apiKeys.setLastUsedAt(keyId, new Date().toISOString()),
   ]);
 };
 
@@ -273,7 +284,7 @@ export const recordTokenUsage = async (keyId: string, modelIdentity: TelemetryMo
 // `BillableUsage` is already the canonical exclusive/split shape, so pricing is
 // a rename rather than a computation. It is the sole input: the usage Floway
 // sends the client is a wire projection and is never read here.
-export const tokenUsageFromBillableUsage = (billable: BillableUsage | undefined): TokenUsage | null =>
+const tokenUsageFromBillableUsage = (billable: BillableUsage | undefined): TokenUsage | null =>
   billable === undefined ? null : tokenUsage({
     input: billable.input,
     input_cache_read: billable.cacheRead,
@@ -282,3 +293,31 @@ export const tokenUsageFromBillableUsage = (billable: BillableUsage | undefined)
     output: billable.output,
     ...(billable.tier !== undefined ? { tier: billable.tier } : {}),
   });
+
+export const summarizeBillableTurns = (turns: readonly BillableTurn[] | undefined): TokenUsage | null =>
+  tokenUsageFromBillableUsage(turns?.reduce<BillableUsage | undefined>(
+    (total, turn) => sumBillableUsage(total, turn.usage), undefined,
+  ));
+
+export const recordBillableTurns = async (
+  keyId: string,
+  modelIdentity: TelemetryModelIdentity,
+  turns: readonly BillableTurn[] | undefined,
+): Promise<void> => {
+  if (!turns?.length) {
+    await recordTokenUsage(keyId, modelIdentity, null);
+    return;
+  }
+
+  const hour = currentHour();
+  const [first, ...additional] = turns.map(({ modelIdentity: turnModel, usage }, index) => {
+    const { quantities, pricingFacts } = tokenUsageMeasurement(tokenUsageFromBillableUsage(usage));
+    // One client request can incur multiple independently priced calls.
+    return pricedUsageRecord(keyId, turnModel, quantities, pricingFacts, hour, index === 0 ? 1 : 0);
+  });
+  const repo = getRepo();
+  await Promise.all([
+    repo.usage.record(first, ...additional),
+    repo.apiKeys.setLastUsedAt(keyId, new Date().toISOString()),
+  ]);
+};

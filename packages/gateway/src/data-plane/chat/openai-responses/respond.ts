@@ -5,8 +5,8 @@ import { OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_
 import type { GatewayCtx } from '../../shared/gateway-ctx.ts';
 import { serializeSseFrame, serveSse, type SseProtocol } from '../../shared/sse.ts';
 import { recordFailedRequest } from '../../shared/telemetry/performance.ts';
-import { settle } from '../../shared/telemetry/settle.ts';
-import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
+import { settleBillableTurns } from '../../shared/telemetry/settle.ts';
+import { summarizeBillableTurns } from '../../shared/telemetry/usage.ts';
 import { forwardBufferedUpstreamResponse } from '../../shared/upstream-response.ts';
 import { SourceStreamState, eventResultMetadata, jsonResponseInit, observeChatFrames, settleChatSse } from '../shared/respond.ts';
 import { eventFrame, isJsonObject, type ProtocolFrame, sseCommentFrame, sseFrame } from '@floway-dev/protocols/common';
@@ -57,9 +57,9 @@ export const respondOpenAIResponses = async (
     try {
       const response = await collectOpenAIResponsesProtocolEventsToResult(frames);
       const metadata = await eventResultMetadata(result);
-      const usage = tokenUsageFromBillableUsage(metadata.billableUsage);
+      const usage = summarizeBillableTurns(metadata.billableTurns);
       ctx.dump?.success(metadata.modelIdentity, usage);
-      settle(ctx, metadata.performance, metadata.modelIdentity, usage, state.failed || response.status === 'failed');
+      settleBillableTurns(ctx, metadata, state.failed || response.status === 'failed');
       const init = jsonResponseInit(result.http);
       init.headers.set(OPENAI_RESPONSES_REASONING_INCLUDED_HEADER, OPENAI_RESPONSES_REASONING_INCLUDED_VALUE);
       return Response.json(response, init);
@@ -67,9 +67,9 @@ export const respondOpenAIResponses = async (
       ctx.dump?.failed(error);
       if (error instanceof Error && isOpenAIResponsesErrorEvent(error.cause)) {
         const metadata = await eventResultMetadata(result);
-        const usage = tokenUsageFromBillableUsage(metadata.billableUsage);
+        const usage = summarizeBillableTurns(metadata.billableTurns);
         ctx.dump?.success(metadata.modelIdentity, usage);
-        settle(ctx, metadata.performance, metadata.modelIdentity, usage, true);
+        settleBillableTurns(ctx, metadata, true);
         const { sequence_number: _sequenceNumber, ...body } = error.cause;
         return Response.json(body, { status: openAIResponsesErrorHttpStatus(error.cause) });
       }

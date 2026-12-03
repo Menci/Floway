@@ -281,7 +281,7 @@ test('generate bills a declared exclusive-cache upstream from its folded usage',
     completion_tokens: 7,
     prompt_tokens_details: { cached_tokens: 5450 },
   }, ['usage-exclusive-cached-tokens']);
-  assertEquals(metadata?.billableUsage, { input: 50, cacheRead: 5450, cacheWrite: 0, cacheWrite1h: 0, output: 7 });
+  assertEquals(metadata?.billableTurns?.[0]?.usage, { input: 50, cacheRead: 5450, cacheWrite: 0, cacheWrite1h: 0, output: 7 });
 });
 
 test('generate bills from the folded usage when total_tokens witnesses the exclusive convention', async () => {
@@ -291,7 +291,7 @@ test('generate bills from the folded usage when total_tokens witnesses the exclu
     total_tokens: 14164,
     prompt_tokens_details: { cached_tokens: 13312 },
   });
-  assertEquals(metadata?.billableUsage, { input: 479, cacheRead: 13312, cacheWrite: 0, cacheWrite1h: 0, output: 373 });
+  assertEquals(metadata?.billableTurns?.[0]?.usage, { input: 479, cacheRead: 13312, cacheWrite: 0, cacheWrite1h: 0, output: 373 });
 });
 
 test('generate bills flat DeepSeek and Kimi cache-hit counts without requiring vendor flags', async () => {
@@ -302,7 +302,7 @@ test('generate bills flat DeepSeek and Kimi cache-hit counts without requiring v
     prompt_cache_hit_tokens: 60,
     prompt_cache_miss_tokens: 40,
   });
-  assertEquals(deepseek.metadata?.billableUsage, { input: 40, cacheRead: 60, cacheWrite: 0, cacheWrite1h: 0, output: 5 });
+  assertEquals(deepseek.metadata?.billableTurns?.[0]?.usage, { input: 40, cacheRead: 60, cacheWrite: 0, cacheWrite1h: 0, output: 5 });
 
   const kimi = await generateWithUsage({
     prompt_tokens: 100,
@@ -310,7 +310,7 @@ test('generate bills flat DeepSeek and Kimi cache-hit counts without requiring v
     total_tokens: 105,
     cached_tokens: 55,
   });
-  assertEquals(kimi.metadata?.billableUsage, { input: 45, cacheRead: 55, cacheWrite: 0, cacheWrite1h: 0, output: 5 });
+  assertEquals(kimi.metadata?.billableTurns?.[0]?.usage, { input: 45, cacheRead: 55, cacheWrite: 0, cacheWrite1h: 0, output: 5 });
 });
 
 test('generate normalizes flat reasoning_tokens onto completion_tokens_details for native and translated clients', async () => {

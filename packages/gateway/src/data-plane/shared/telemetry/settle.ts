@@ -1,9 +1,9 @@
 import { recordPerformance, type PerformanceTelemetryContext } from './performance.ts';
-import { recordTokenUsage, recordUsage, type UsageMeasurement } from './usage.ts';
+import { recordBillableTurns, recordTokenUsage, recordUsage, type UsageMeasurement } from './usage.ts';
 import type { TokenUsage } from '../../../repo/types.ts';
 import type { GatewayCtx } from '../gateway-ctx.ts';
 import type { SseOutcome } from '../sse.ts';
-import type { TelemetryModelIdentity } from '@floway-dev/upstream';
+import type { EventResultMetadata, TelemetryModelIdentity } from '@floway-dev/upstream';
 
 export const recordSseOutcome = (ctx: GatewayCtx, outcome: SseOutcome, identity: TelemetryModelIdentity, usage: TokenUsage | null): boolean => {
   if (outcome.type === 'completed') {
@@ -63,4 +63,17 @@ export const settleUsageMeasurement = (
     console.error('Failed to record usage:', error);
   }));
   recordPerformance(ctx, telemetry, failed, outputTokens, requestFinishedAt);
+};
+
+export const settleBillableTurns = (
+  ctx: GatewayCtx,
+  metadata: EventResultMetadata,
+  failed: boolean,
+  requestFinishedAt: number = performance.now(),
+): void => {
+  ctx.backgroundScheduler(recordBillableTurns(ctx.apiKeyId, metadata.modelIdentity, metadata.billableTurns).catch(error => {
+    console.error('Failed to record usage:', error);
+  }));
+  const outputTokens = metadata.billableTurns?.reduce((sum, turn) => sum + turn.usage.output, 0) ?? 0;
+  recordPerformance(ctx, metadata.performance, failed, outputTokens, requestFinishedAt);
 };

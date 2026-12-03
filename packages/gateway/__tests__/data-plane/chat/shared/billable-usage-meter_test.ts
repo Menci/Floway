@@ -40,7 +40,7 @@ test('bills the last report carrying real counts', async () => {
     { type: 'response.completed', usage: usage(7, 3) },
   ));
   for await (const _ of result.events) { /* drain */ }
-  expect((await result.finalMetadata!).billableUsage).toEqual(usage(7, 3));
+  expect((await result.finalMetadata!).billableTurns?.[0]?.usage).toEqual(usage(7, 3));
 });
 
 test('stands down when the chain translated into another protocol', async () => {
@@ -53,10 +53,10 @@ test('stands down when the chain translated into another protocol', async () => 
 // and a probe answered without dialing states that it has none. Neither is a
 // figure the meter may overwrite from synthesized frames.
 test('leaves an inner figure alone when the stream reports none', async () => {
-  const inner: EventResultMetadata = { modelIdentity: testTelemetryModelIdentity, billableUsage: usage(11, 5) };
+  const inner: EventResultMetadata = { modelIdentity: testTelemetryModelIdentity, billableTurns: [{ modelIdentity: testTelemetryModelIdentity, usage: usage(11, 5) }] };
   const result = await meterOver(framesOf({ type: 'response.completed' }), { finalMetadata: Promise.resolve(inner) });
   for await (const _ of result.events) { /* drain */ }
-  expect((await result.finalMetadata!).billableUsage).toEqual(usage(11, 5));
+  expect((await result.finalMetadata!).billableTurns?.[0]?.usage).toEqual(usage(11, 5));
 });
 
 test('settles on cancellation, because a cancelled turn is billed like any other', async () => {
@@ -67,7 +67,7 @@ test('settles on cancellation, because a cancelled turn is billed like any other
   const iterator = result.events[Symbol.asyncIterator]();
   await iterator.next();
   await iterator.return!();
-  expect((await result.finalMetadata!).billableUsage).toEqual(usage(7, 1));
+  expect((await result.finalMetadata!).billableTurns?.[0]?.usage).toEqual(usage(7, 1));
 });
 
 test('does not settle before the terminal usage frame is drained', async () => {
@@ -88,5 +88,5 @@ test('does not settle before the terminal usage frame is drained', async () => {
   releaseTerminal({ type: 'event', event: { type: 'response.completed', usage: usage(7, 3) } });
   await iterator.next();
   await iterator.next();
-  expect((await result.finalMetadata!).billableUsage).toEqual(usage(7, 3));
+  expect((await result.finalMetadata!).billableTurns?.[0]?.usage).toEqual(usage(7, 3));
 });

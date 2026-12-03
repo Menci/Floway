@@ -1,4 +1,3 @@
-import type { TokenUsage } from '../../../../repo/types.ts';
 import type { ChatGatewayCtx } from '../../shared/gateway-ctx.ts';
 import type { Interceptor } from '@floway-dev/interceptor';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
@@ -10,7 +9,7 @@ export type { OpenAIResponsesInvocation };
 // The chain runner produces an event stream for both actions — the attempt
 // drains it into a single non-streaming result when the caller's intent action
 // was 'compact', and serve completes that result into the compaction resource.
-// `modelIdentity`, `usage`, and `performance` carry the per-turn attribution
+// `modelIdentity`, `billableTurns`, and `performance` carry upstream attribution
 // forward so the http layer records the success path identically to streaming
 // generate.
 // The non-streaming result is parameterized because `/responses/compact`
@@ -23,7 +22,7 @@ export type OpenAIResponsesAttemptResult<Result = OpenAIResponsesResultEx> =
     readonly http?: HttpHead;
     readonly result: Result;
     readonly modelIdentity: TelemetryModelIdentity;
-    readonly usage: TokenUsage | null;
+    readonly billableTurns: EventResultMetadata['billableTurns'];
     readonly performance: EventResultMetadata['performance'];
   };
 

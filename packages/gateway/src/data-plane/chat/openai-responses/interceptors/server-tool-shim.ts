@@ -5,7 +5,7 @@ import type { ChatGatewayCtx } from '../../shared/gateway-ctx.ts';
 import { SidecarDomain } from '../../shared/sidecar-codec.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../usage.ts';
 import type { InterceptorRun } from '@floway-dev/interceptor';
-import { eventFrame, isJsonObject, parseJSONWithRawNumbers, sumBillableUsage, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { eventFrame, isJsonObject, parseJSONWithRawNumbers, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesAssistantInputItem,
@@ -168,7 +168,7 @@ export interface TurnSummary {
   terminalStatus: UpstreamTerminal;
 }
 
-type LatestUpstreamMetadata = Pick<EventResultMetadata, 'modelIdentity' | 'performance' | 'billableUsage'>;
+type LatestUpstreamMetadata = Pick<EventResultMetadata, 'modelIdentity' | 'performance' | 'billableTurns'>;
 
 export const createMergeState = (): MergeState => ({
   sequenceNumber: 0,
@@ -1043,8 +1043,8 @@ const accumulateBillableUsage = async (
   metadata: LatestUpstreamMetadata,
   result: Extract<ExecuteResult<ProtocolFrame<OpenAIResponsesStreamEventEx>>, { type: 'events' }>,
 ): Promise<void> => {
-  const turn = result.finalMetadata === undefined ? undefined : (await result.finalMetadata).billableUsage;
-  metadata.billableUsage = sumBillableUsage(metadata.billableUsage, turn);
+  const turns = (await result.finalMetadata)?.billableTurns;
+  if (turns !== undefined) metadata.billableTurns = [...(metadata.billableTurns ?? []), ...turns];
 };
 
 // Stream-backed billing metadata can depend on draining the events. Await it

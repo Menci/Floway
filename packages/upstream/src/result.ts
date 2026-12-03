@@ -30,9 +30,13 @@ export interface EventResult<T> {
 export interface EventResultMetadata {
   modelIdentity: TelemetryModelIdentity;
   performance?: PerformanceTelemetryContext | undefined;
-  // What the upstream turn cost, read from the upstream's own usage. Absent
-  // until the stream that reports it has been consumed.
-  billableUsage?: BillableUsage | undefined;
+  // Preserve each upstream call until it has been priced.
+  billableTurns?: readonly BillableTurn[] | undefined;
+}
+
+export interface BillableTurn {
+  readonly modelIdentity: TelemetryModelIdentity;
+  readonly usage: BillableUsage;
 }
 
 // HTTP-shaped error envelope the respond layer forwards to the client

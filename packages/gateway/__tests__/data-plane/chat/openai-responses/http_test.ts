@@ -7,7 +7,7 @@ import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import { initRepo } from '../../../../src/repo/index.ts';
 import type { ApiKey, User } from '../../../../src/repo/types.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
-import { type AliasRules, doneFrame, eventFrame, type ModelEndpoints, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { type AliasRules, doneFrame, eventFrame, type ModelEndpoints, modelPricing, type ModelPricing, type ProtocolFrame, tokenPricingEntry } from '@floway-dev/protocols/common';
 import { openaiResponsesResultToEvents, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import { assert, assertEquals, assertStringIncludes, stubUpstream, stubUpstreamModel } from '@floway-dev/test-utils';
 import { type FlagId, type ModelCandidate, directFetcher, type UpstreamOpenAIResponsesResult, type OpenAIResponsesAction, type UpstreamCallOptions } from '@floway-dev/upstream';
@@ -119,6 +119,7 @@ const makeCandidate = (overrides: {
   upstream?: string;
   endpoints?: ModelEndpoints;
   enabledFlags?: ReadonlySet<FlagId>;
+  pricing?: ModelPricing;
   callOpenAIResponses?: (model: unknown, body: unknown, action: OpenAIResponsesAction, signal?: AbortSignal, opts?: UpstreamCallOptions) => Promise<UpstreamOpenAIResponsesResult>;
 } = {}): ModelCandidate => {
   const upstream = overrides.upstream ?? 'up_test';
@@ -137,6 +138,7 @@ const makeCandidate = (overrides: {
     model: stubUpstreamModel({
       endpoints,
       enabledFlags: overrides.enabledFlags ?? new Set(),
+      ...(overrides.pricing === undefined ? {} : { pricing: overrides.pricing }),
     }),
     fetcher: directFetcher,
   };
@@ -328,4 +330,81 @@ test('POST /v1/responses/compact reports the failure when the upstream reported 
   const body = await response.json() as { error: { type: string; message: string } };
   assertEquals(body.error.type, 'internal_error');
   assertStringIncludes(body.error.message, 'no token usage');
+});
+
+test.each([
+  {
+    secondInput: 200000, secondTier: 'priority', expectedRows: [
+      {
+        pricingSelector: { serviceTier: 'priority' }, requests: 1, metrics: [
+          { metric: 'input_tokens', quantity: '200000', unitPrice: '0.000016' },
+          { metric: 'input_cache_read_tokens', quantity: '200000', unitPrice: '0.0000008' },
+          { metric: 'output_tokens', quantity: '20', unitPrice: '0.00008' },
+        ],
+      },
+    ],
+  },
+  {
+    secondInput: 272001, secondTier: 'default', expectedRows: [
+      {
+        pricingSelector: { serviceTier: 'priority' }, requests: 1, metrics: [
+          { metric: 'input_tokens', quantity: '100000', unitPrice: '0.000016' },
+          { metric: 'input_cache_read_tokens', quantity: '100000', unitPrice: '0.0000008' },
+          { metric: 'output_tokens', quantity: '10', unitPrice: '0.00008' },
+        ],
+      },
+      {
+        pricingSelector: { inputTokens: { operator: 'gt', value: 272000 } }, requests: 0, metrics: [
+          { metric: 'input_tokens', quantity: '172001', unitPrice: '0.000016' },
+          { metric: 'input_cache_read_tokens', quantity: '100000', unitPrice: '0.0000008' },
+          { metric: 'output_tokens', quantity: '10', unitPrice: '0.00006' },
+        ],
+      },
+    ],
+  },
+])('compaction fallback prices each upstream call (second input $secondInput, tier $secondTier)', async ({ secondInput, secondTier, expectedRows }) => {
+  const repo = installRepo();
+  const threshold = { operator: 'gt', value: 272000 } as const;
+  const pricing = modelPricing(
+    tokenPricingEntry({ input_tokens: '8', input_cache_read_tokens: '0.4', output_tokens: '40' }),
+    tokenPricingEntry({ input_tokens: '16', input_cache_read_tokens: '0.8', output_tokens: '60' }, { inputTokens: threshold }),
+    tokenPricingEntry({ input_tokens: '16', input_cache_read_tokens: '0.8', output_tokens: '80' }, { serviceTier: 'priority' }),
+    tokenPricingEntry({ input_tokens: '32', input_cache_read_tokens: '1.6', output_tokens: '120' }, { serviceTier: 'priority', inputTokens: threshold }),
+  );
+  let attempts = 0;
+  const callOpenAIResponses: NonNullable<Parameters<typeof makeCandidate>[0]>['callOpenAIResponses'] = async (_model, body, action) => {
+    assertEquals(action, 'generate');
+    assertEquals((body as { service_tier: string }).service_tier, 'priority');
+    const first = ++attempts === 1;
+    const input = first ? 200000 : secondInput;
+    const result = makeOpenAIResponsesResult();
+    return {
+      action: 'generate', ok: true, modelKey: 'test-model-key', http: { status: 200, headers: new Headers() },
+      events: makeProviderEvents([{
+        type: 'response.completed', response: {
+          ...result,
+          output: first ? [] : result.output,
+          service_tier: first ? 'priority' : secondTier,
+          usage: { input_tokens: input, input_tokens_details: { cached_tokens: 100000 }, output_tokens: 10, total_tokens: input + 10 },
+        },
+      }]),
+    };
+  };
+  queueResolution([makeCandidate({
+    callOpenAIResponses,
+    pricing,
+    enabledFlags: new Set(['openai-responses-compact-shim']),
+  })]);
+  const response = await makeApp().request('/v1/responses/compact', {
+    method: 'POST',
+    headers: new Headers({ 'content-type': 'application/json' }),
+    body: JSON.stringify({
+      model: 'test-model', input: [{ type: 'message', role: 'user', content: 'summarize' }], service_tier: 'priority', store: false,
+    }),
+  });
+
+  assertEquals(response.status, 200, await response.text());
+  assertEquals(attempts, 2);
+  const rows = await repo.usage.listAll();
+  assertEquals(rows.map(({ pricingSelector, requests, metrics }) => ({ pricingSelector, requests, metrics })), expectedRows);
 });

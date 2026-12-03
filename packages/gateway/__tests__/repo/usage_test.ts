@@ -85,6 +85,22 @@ for (const backend of backends) {
   });
 }
 
+test('SQL usage repo rolls back every priced row when a later write in a request fails', async () => {
+  const db = await createSqliteTestDb();
+  const repo = new SqlRepo(db);
+  const base = record({});
+  const priority = record({ pricingSelector: { serviceTier: 'priority' }, requests: 0 });
+  await db.prepare(`CREATE TRIGGER fail_priority_usage BEFORE INSERT ON usage
+    WHEN json_extract(NEW.pricing_selector, '$.serviceTier') = 'priority'
+    BEGIN SELECT RAISE(ABORT, 'injected usage write failure'); END`).run();
+
+  await expect(repo.usage.record(base, priority)).rejects.toThrow('injected usage write failure');
+  assertEquals(await query(repo), []);
+  await db.prepare('DROP TRIGGER fail_priority_usage').run();
+  await repo.usage.record(base, priority);
+  assertEquals(await query(repo), [base, priority]);
+});
+
 test('SQL usage hydration rejects vocabulary unknown to the current application', async () => {
   const db = await createSqliteTestDb();
   await db.prepare(`INSERT INTO usage (
