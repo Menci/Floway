@@ -1626,7 +1626,7 @@ const zhHansCN = {
         },
         heatmap: {
           title: 'Token 日历',
-          description: 'Floway 记录的全部 token，每天一格，当天用得越多颜色越深。不受上面筛选的影响。',
+          description: 'Floway 记录的全部 token，每天一格，当天用得越多颜色越深。不受用量筛选的影响。点击某一天，下方的用量会切换到那一天。',
           periods: {
             label: '时间段',
             recent: '最近一年',

@@ -26,7 +26,7 @@ import { SectionHeader } from '../../ui/section-header';
 import { formatCompactDecimalCount } from '../format';
 import { telemetryDayOrdinal } from '@floway-dev/protocols/browser';
 
-const { Text, Tooltip, makeStyles, mergeClasses, tokens } = fluentComponents;
+const { Text, Tooltip, makeStyles, mergeClasses, tokens, useArrowNavigationGroup } = fluentComponents;
 
 const DAY_MS = 86_400_000;
 const CELL_MIN_PX = 11;
@@ -92,6 +92,16 @@ const useStyles = makeStyles({
   hovered: {
     outlineColor: 'var(--winui-text-fill-primary)',
   },
+  selected: {
+    outlineColor: 'var(--winui-accent-base)',
+    outlineWidth: '2px',
+  },
+  button: {
+    border: 'none',
+    cursor: 'pointer',
+    display: 'block',
+    padding: 0,
+  },
   swatch: {
     borderRadius: tokens.borderRadiusSmall,
     display: 'inline-block',
@@ -130,7 +140,12 @@ function DayDetails({ cell, formatDate }: { cell: HeatmapCell; formatDate: (ordi
   </div>;
 }
 
-export function UsageHeatmapSection({ refreshedAt }: { refreshedAt: number }) {
+// A day with usage is a button that shows that day in the usage view below.
+export function UsageHeatmapSection({ onSelectDay, refreshedAt, selectedDate }: {
+  onSelectDay: (date: string) => void;
+  refreshedAt: number;
+  selectedDate: string | null;
+}) {
   const { t } = useTranslation();
   const locale = useLocale();
   const styles = useStyles();
@@ -140,6 +155,7 @@ export function UsageHeatmapSection({ refreshedAt }: { refreshedAt: number }) {
   const [period, setPeriod] = useState<HeatmapPeriod>('recent');
   const [hovered, setHovered] = useState<{ cell: HeatmapCell; element: HTMLElement } | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const arrowNavigation = useArrowNavigationGroup({ axis: 'grid' });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -256,6 +272,7 @@ export function UsageHeatmapSection({ refreshedAt }: { refreshedAt: number }) {
           visible={hovered !== null}
         >
           <div
+            {...arrowNavigation}
             aria-label={t('monitoring.usage.heatmap.title')}
             className={styles.grid}
             onPointerLeave={() => setHovered(null)}
@@ -274,20 +291,27 @@ export function UsageHeatmapSection({ refreshedAt }: { refreshedAt: number }) {
             {WEEKDAY_LABEL_ROWS.map(row => <span className={styles.weekday} key={`weekday-${row}`} style={{ gridRow: row + 2 }}>
               {formatters.weekday.format(ordinalToUtcDate(FIRST_MONDAY + row))}
             </span>)}
-            {grid.columns.flatMap((cells, column) => cells.map((cell, row) => cell === null ? null : <span
-              aria-label={`${formatFullDate(cell.ordinal)}: ${cell.day === null ? t('monitoring.usage.heatmap.day.none') : t('monitoring.usage.heatmap.day.tokens', { tokens: formatDecimalQuantity(cell.day.tokens) })}`}
-              className={mergeClasses(styles.cell, cell.today && styles.today, hovered?.cell.ordinal === cell.ordinal && styles.hovered)}
-              data-level={cell.level}
-              data-ordinal={cell.ordinal}
-              key={cell.ordinal}
-              role="img"
-              style={{
-                backgroundColor: LEVEL_FILL[cell.level],
-                gridColumn: column + 2,
-                gridRow: row + 2,
-                transitionDelay: `${column * COLUMN_STAGGER_MS}ms`,
-              } satisfies CSSProperties}
-            />))}
+            {/* Rows come first in the document: Fluent's grid arrow navigation walks a row in document order. */}
+            {Array.from({ length: 7 }, (_, row) => row).flatMap(row => grid.columns.map((cells, column) => {
+              const cell = cells[row] ?? null;
+              if (cell === null) return null;
+              const selected = cell.date === selectedDate;
+              const props = {
+                'aria-label': `${formatFullDate(cell.ordinal)}: ${cell.day === null ? t('monitoring.usage.heatmap.day.none') : t('monitoring.usage.heatmap.day.tokens', { tokens: formatDecimalQuantity(cell.day.tokens) })}`,
+                className: mergeClasses(styles.cell, cell.today && styles.today, hovered?.cell.ordinal === cell.ordinal && styles.hovered, selected && styles.selected),
+                'data-level': cell.level,
+                'data-ordinal': cell.ordinal,
+                style: {
+                  backgroundColor: LEVEL_FILL[cell.level],
+                  gridColumn: column + 2,
+                  gridRow: row + 2,
+                  transitionDelay: `${column * COLUMN_STAGGER_MS}ms`,
+                } satisfies CSSProperties,
+              };
+              return cell.day !== null && decimalStringToPlottableNumber(cell.day.tokens) > 0
+                ? <button {...props} aria-pressed={selected} className={mergeClasses(props.className, styles.button, 'winui-focus-rect')} key={cell.ordinal} onClick={() => onSelectDay(cell.date)} type="button" />
+                : <span {...props} key={cell.ordinal} role="img" />;
+            }))}
           </div>
         </Tooltip>
       </div>

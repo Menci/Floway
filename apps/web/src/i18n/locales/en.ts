@@ -1644,7 +1644,7 @@ const en = {
         },
         heatmap: {
           title: 'Token calendar',
-          description: 'Every token Floway has recorded, one square per day. The more a day used, the darker its square. The filters above do not apply here.',
+          description: 'Every token Floway has recorded, one square per day. The more a day used, the darker its square. The usage filters do not apply here. Select a day to see it in the usage view below.',
           periods: {
             label: 'Period',
             recent: 'Last year',
