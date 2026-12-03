@@ -12,6 +12,7 @@ import { upstreamErrorMessage as errorMessage } from './shared.ts';
 import { fullUpstreamActionError } from '../../access-control/upstream-edit.ts';
 import { userFromContext } from '../../middleware/auth.ts';
 import type { CtxWithJson } from '../../middleware/zod-validator.ts';
+import { createUpstreamRuntimeRepo, getRepo } from '../../repo/index.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { ollamaUsageBody } from '../schemas.ts';
 import type { Fetcher } from '@floway-dev/upstream';
@@ -46,17 +47,18 @@ export const ollamaUsage = async (c: CtxWithJson<typeof ollamaUsageBody>) => {
     return c.json({ error: 'This upstream does not have Ollama Cloud usage enabled with an API key' }, 400);
   }
 
+  const runtimeRepo = createUpstreamRuntimeRepo(getRepo());
   // Usage and balance are what the operator pressed for, so their failure is the
   // request's. The account is read alongside them — its own background cadence
   // is a day, which is too long to wait for after fixing a key — and a failure
   // there costs the card a name rather than the reading.
   const account = (record.id === ''
     ? fetchOllamaAccount(config, fetcher)
-    : refreshOllamaAccount(record.id, config, fetcher)
+    : refreshOllamaAccount(record.id, config, fetcher, runtimeRepo)
   ).catch((): null => null);
 
   try {
-    const observation = await refreshOllamaUsageProbe(record.id, config, fetcher);
+    const observation = await refreshOllamaUsageProbe(record.id, config, fetcher, runtimeRepo);
     return c.json({ observation, account: await account });
   } catch (err) {
     return c.json({ error: errorMessage(err) }, 502);

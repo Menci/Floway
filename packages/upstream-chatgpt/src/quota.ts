@@ -1,7 +1,7 @@
 import { isUnsafeObjectKey } from './auth/guards.ts';
 import { findChatGPTAccountIndex, readChatGPTUpstreamState, replaceChatGPTAccount, type ChatGPTQuotaSnapshot, type ChatGPTQuotaSnapshotMap } from './state.ts';
 import { chatgptMetrics } from './upstream-metrics.ts';
-import { recordUpstreamMetrics, getUpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { recordUpstreamMetrics, type UpstreamRuntimeRepo, type UpstreamsRepoSlim } from '@floway-dev/upstream';
 
 export const CHATGPT_QUOTA_UNKNOWN_ACTIVE_LIMIT = 'unknown';
 
@@ -131,10 +131,11 @@ export const hasChatGPTQuotaReading = (snapshot: ChatGPTQuotaSnapshot): boolean 
 // dashboard reads this -- the data plane routes without consulting it -- so
 // withholding a reading buys nothing and costs the page the only answer it has.
 export const getChatGPTQuota = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
 ): Promise<ChatGPTQuotaSnapshotMap | null> => {
-  const fresh = await getUpstreamRuntimeRepo().upstreams.getById(upstreamId);
+  const fresh = await repo.getById(upstreamId);
   if (!fresh) return null;
   const state = readChatGPTUpstreamState(fresh.state);
   const account = state.accounts.find(a => a.chatgptAccountId === accountId);
@@ -144,12 +145,13 @@ export const getChatGPTQuota = async (
 };
 
 export const putChatGPTQuota = async (
+  repo: UpstreamRuntimeRepo,
   upstreamId: string,
   accountId: string | null,
   snapshot: ChatGPTQuotaSnapshot,
 ): Promise<void> => {
   const fetchedAt = Date.parse(snapshot.observed_at);
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+  await repo.upstreams.saveState(upstreamId, current => {
     const state = readChatGPTUpstreamState(current);
     const idx = findChatGPTAccountIndex(state, accountId);
     if (idx < 0) throw new Error(`putChatGPTQuota: ChatGPT account ${accountId} not found in upstream ${upstreamId}`);
@@ -158,7 +160,7 @@ export const putChatGPTQuota = async (
       quotaSnapshot: { ...account.quotaSnapshot ?? {}, [chatgptQuotaActiveLimitKey(snapshot)]: { fetchedAt, data: snapshot } },
     }));
   });
-  await recordUpstreamMetrics(upstreamId, chatgptMetrics(snapshot), fetchedAt);
+  await recordUpstreamMetrics(repo, upstreamId, chatgptMetrics(snapshot), fetchedAt);
 };
 
 // A successful earned reset invalidates every locally observed window. Do not
@@ -166,10 +168,11 @@ export const putChatGPTQuota = async (
 // redemption, and the next ChatGPT response will repopulate the same slot.
 // https://github.com/openai/codex/blob/ac7634b9f73ec1bf96466be7a5869f0949d20b30/codex-rs/app-server/README.md#8-earned-rate-limit-resets-chatgpt
 export const clearChatGPTQuota = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
 ): Promise<void> => {
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+  await repo.saveState(upstreamId, current => {
     const state = readChatGPTUpstreamState(current);
     const idx = findChatGPTAccountIndex(state, accountId);
     if (idx < 0) throw new Error(`clearChatGPTQuota: ChatGPT account ${accountId} not found in upstream ${upstreamId}`);

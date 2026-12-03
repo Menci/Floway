@@ -2,10 +2,10 @@ import { test } from 'vitest';
 
 import { fetchCopilotModels } from '../src/fetch-models.ts';
 import { clearInProcessCopilotTokenCache } from '../src/index.ts';
-import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import { UpstreamModelsUnavailableError, initUpstreamRuntimeRepo, directFetcher, type UpstreamRecord } from '@floway-dev/upstream';
+import { assertEquals, jsonResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
+import { UpstreamModelsUnavailableError, directFetcher, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
-const installRepoAndConfig = async () => {
+const createRepoAndConfig = (): { config: { id: string; githubHost: string; githubToken: string }; repo: UpstreamRuntimeRepo } => {
   const id = 'up_copilot_fetch_models_test';
   const githubToken = `ghu_${crypto.randomUUID().replace(/-/g, '')}`;
   const stub: UpstreamRecord = {
@@ -25,15 +25,14 @@ const installRepoAndConfig = async () => {
     hue: 210,
     config: { githubHost: 'github.com', githubToken, user: { id: 1, login: 't', name: null, avatar_url: '' } },
   };
-  initUpstreamRuntimeRepo(() => ({
-    recordUpstreamMetric: async () => {},
+  const repo = stubUpstreamRuntimeRepo({
     upstreams: {
       getById: async () => ({ ...stub, version: 1 }),
       saveState: async () => {},
     },
-  }));
+  });
   clearInProcessCopilotTokenCache();
-  return { id, githubHost: 'github.com', githubToken };
+  return { config: { id, githubHost: 'github.com', githubToken }, repo };
 };
 
 const copilotTokenResponse = (request: Request): Response | null => {
@@ -46,7 +45,7 @@ const copilotTokenResponse = (request: Request): Response | null => {
 };
 
 test('fetchCopilotModels throws UpstreamModelsUnavailableError with null httpResponse on shape error', async () => {
-  const config = await installRepoAndConfig();
+  const { config, repo } = createRepoAndConfig();
 
   let thrown: unknown;
   await withMockedFetch(
@@ -58,7 +57,7 @@ test('fetchCopilotModels throws UpstreamModelsUnavailableError with null httpRes
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      try { await fetchCopilotModels(config, directFetcher); } catch (e) { thrown = e; }
+      try { await fetchCopilotModels(config, directFetcher, repo); } catch (e) { thrown = e; }
     },
   );
   if (!(thrown instanceof UpstreamModelsUnavailableError)) throw new Error('expected UpstreamModelsUnavailableError');
@@ -66,7 +65,7 @@ test('fetchCopilotModels throws UpstreamModelsUnavailableError with null httpRes
 });
 
 test('fetchCopilotModels tags the request with the model-access intent and omits content-type', async () => {
-  const config = await installRepoAndConfig();
+  const { config, repo } = createRepoAndConfig();
 
   let observed: Headers | undefined;
   await withMockedFetch(
@@ -81,7 +80,7 @@ test('fetchCopilotModels tags the request with the model-access intent and omits
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      await fetchCopilotModels(config, directFetcher);
+      await fetchCopilotModels(config, directFetcher, repo);
     },
   );
 

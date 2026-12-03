@@ -1,5 +1,13 @@
 import { testFetcher } from './mock-fetch.ts';
-import { type FlagId, type InternalModel, type PerformanceTelemetryContext, type UpstreamInstance, type Upstream, type UpstreamModel, type ModelCandidate, type TelemetryModelIdentity, type AnthropicMessagesUpstreamCallOptions, type UpstreamCallOptions, identityWrapUpstreamCall } from '@floway-dev/upstream';
+import { type FlagId, type InternalModel, type PerformanceTelemetryContext, type UpstreamInstance, type Upstream, type UpstreamModel, type ModelCandidate, type TelemetryModelIdentity, type AnthropicMessagesUpstreamCallOptions, type UpstreamCallOptions, type UpstreamRuntimeRepo, identityWrapUpstreamCall } from '@floway-dev/upstream';
+
+export const stubUpstreamRuntimeRepo = (overrides: Partial<UpstreamRuntimeRepo> = {}): UpstreamRuntimeRepo => ({
+  recordUpstreamMetric: overrides.recordUpstreamMetric ?? (async () => {}),
+  upstreams: overrides.upstreams ?? {
+    getById: async () => null,
+    saveState: async () => {},
+  },
+});
 
 // No-op UpstreamCallOptions factory for tests calling provider methods
 // directly: the fetcher uses runtime fetch so `globalThis.fetch` spies still
@@ -8,6 +16,7 @@ import { type FlagId, type InternalModel, type PerformanceTelemetryContext, type
 // bleed state across cases.
 export const noopUpstreamCallOptions = (overrides: Partial<UpstreamCallOptions> = {}): UpstreamCallOptions => ({
   fetcher: testFetcher,
+  repo: stubUpstreamRuntimeRepo(),
   waitUntil: () => {},
   headers: new Headers(),
   wrapUpstreamCall: identityWrapUpstreamCall,

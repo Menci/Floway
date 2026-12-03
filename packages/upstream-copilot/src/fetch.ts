@@ -1,10 +1,11 @@
 import { copilotAuthedFetch, isCopilotTokenFetchError, type CopilotAuth } from './auth.ts';
 import { parseCopilotQuotaHeaders, putCopilotQuota } from './quota.ts';
-import type { FetchInit, UpstreamFetchOptions } from '@floway-dev/upstream';
+import type { FetchInit, UpstreamFetchOptions, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 export type CopilotFetchConfig = CopilotAuth;
 
 export interface CopilotDataPlaneFetchOptions extends UpstreamFetchOptions {
+  repo: UpstreamRuntimeRepo;
   /** Extends the runtime past the response so the quota persist below
    *  survives on workerd, which cancels orphan promises the moment the client
    *  response is sent. The catalog fetch threads none: a `/models` response
@@ -25,6 +26,7 @@ export interface CopilotDataPlaneFetchOptions extends UpstreamFetchOptions {
 const captureQuotaFireAndForget = (
   upstreamId: string,
   headers: Headers,
+  repo: UpstreamRuntimeRepo,
   waitUntil: ((promise: Promise<unknown>) => void) | undefined,
 ): void => {
   let snapshot;
@@ -35,7 +37,7 @@ const captureQuotaFireAndForget = (
     return;
   }
   if (snapshot === null) return;
-  const persist = putCopilotQuota(upstreamId, snapshot).catch((error: unknown) => {
+  const persist = putCopilotQuota(upstreamId, snapshot, repo).catch((error: unknown) => {
     console.warn(`Failed to persist Copilot quota snapshot for ${upstreamId}:`, error);
   });
   waitUntil?.(persist);
@@ -51,6 +53,7 @@ const copilotFetchInternal = async (
   const response = await copilotAuthedFetch(path, init, config, {
     headers: options.extraHeaders,
     fetcher: options.fetcher,
+    repo: options.repo,
     wrapUpstreamCall: options.wrapUpstreamCall,
   }).catch(error => {
     if (!isCopilotTokenFetchError(error)) throw error;
@@ -59,7 +62,7 @@ const copilotFetchInternal = async (
       headers: new Headers(error.headers),
     });
   });
-  captureQuotaFireAndForget(config.id, response.headers, options.waitUntil);
+  captureQuotaFireAndForget(config.id, response.headers, options.repo, options.waitUntil);
   return response;
 };
 

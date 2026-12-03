@@ -3,7 +3,7 @@ import { upstreamErrorMessage as errorMessage } from './shared.ts';
 import { fullUpstreamActionError } from '../../access-control/upstream-edit.ts';
 import { userFromContext } from '../../middleware/auth.ts';
 import type { CtxWithJson } from '../../middleware/zod-validator.ts';
-import { getRepo } from '../../repo/index.ts';
+import { createUpstreamRuntimeRepo, getRepo } from '../../repo/index.ts';
 import { backgroundSchedulerFromContext } from '../../runtime/background.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { claudeCodeOAuthAuthorizeUrlBody, claudeCodeOAuthExchangeBody, claudeCodeOAuthRefreshBody, claudeCodeProbeBody, claudeCodeSetupTokenAuthorizeUrlBody, claudeCodeSetupTokenExchangeBody } from '../schemas.ts';
@@ -261,7 +261,7 @@ export const claudeCodeProbe = async (c: CtxWithJson<typeof claudeCodeProbeBody>
   }
 
   const merged = mergeClaudeCodeUsageProbe(readClaudeCodeUpstreamState(record.state), probe);
-  if (record.id !== '') await persistClaudeCodeUsageProbe(record.id, probe);
+  if (record.id !== '') await persistClaudeCodeUsageProbe(record.id, probe, createUpstreamRuntimeRepo(getRepo()));
 
   logInfo('claude_code_admin_action', { upstream_id: record.id, action: 'quota_probe', actor, outcome: 'ok' });
   return c.json({

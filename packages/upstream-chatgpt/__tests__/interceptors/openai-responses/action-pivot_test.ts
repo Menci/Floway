@@ -4,7 +4,7 @@ import type { OpenAIResponsesBoundaryCtx } from '../../../src/interceptors/opena
 import { createUpstreamStateRepoStub } from '../../upstream-state-repo.ts';
 import type { Interceptor } from '@floway-dev/interceptor';
 import { assertEquals, readJsonRequest } from '@floway-dev/test-utils';
-import { initUpstreamRuntimeRepo, type UpstreamOpenAIResponsesResult, type UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamOpenAIResponsesResult, UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // Terminal dispatch must use the post-chain action and preserve late Standard
 // tool/instruction changes until the private wire encoder and compact projector.
@@ -51,11 +51,13 @@ const baseRecord: UpstreamRecord = {
   hue: 210,
 };
 
+let runtimeRepo: UpstreamRuntimeRepo;
+
 beforeEach(() => {
-  initUpstreamRuntimeRepo(() => ({
+  runtimeRepo = {
     recordUpstreamMetric: async () => {},
     upstreams: createUpstreamStateRepoStub(() => baseRecord, () => {}),
-  }));
+  };
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -100,7 +102,7 @@ test('ChatGPT projects a post-chain compact pivot after catalog-selected Lite en
     },
     'generate',
     undefined,
-    noopUpstreamCallOptions(),
+    noopUpstreamCallOptions({ repo: runtimeRepo }),
   );
 
   if (!result.ok) throw new Error('expected ok result');

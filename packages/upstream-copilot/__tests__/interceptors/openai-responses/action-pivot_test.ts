@@ -32,8 +32,8 @@ vi.mock('../../../src/interceptors/openai-responses/index.ts', async () => {
 const { clearInProcessCopilotTokenCache } = await import('../../../src/auth.ts');
 const { createCopilotUpstream } = await import('../../../src/upstream.ts');
 const { createInMemoryImageProcessor, initImageProcessor } = await import('@floway-dev/platform');
-const { directFetcher, initUpstreamRuntimeRepo } = await import('@floway-dev/upstream');
-const { jsonResponse, noopUpstreamCallOptions, sseResponse, withMockedFetch } = await import('@floway-dev/test-utils');
+const { directFetcher } = await import('@floway-dev/upstream');
+const { jsonResponse, noopUpstreamCallOptions, sseResponse, stubUpstreamRuntimeRepo, withMockedFetch } = await import('@floway-dev/test-utils');
 type UpstreamRecord = import('@floway-dev/upstream').UpstreamRecord;
 
 test('Copilot provider terminal dispatches on post-chain ctx.action (interceptor flip compact→generate routes to the streaming generate path)', async () => {
@@ -58,13 +58,12 @@ test('Copilot provider terminal dispatches on post-chain ctx.action (interceptor
       user: { id: 1, login: 'tester', name: 'Test User', avatar_url: 'https://example.com/avatar.png' },
     },
   };
-  initUpstreamRuntimeRepo(() => ({
-    recordUpstreamMetric: async () => {},
+  const repo = stubUpstreamRuntimeRepo({
     upstreams: {
       getById: async () => ({ ...upstream, version: 1 }),
       saveState: async () => {},
     },
-  }));
+  });
   initImageProcessor(createInMemoryImageProcessor());
   clearInProcessCopilotTokenCache();
 
@@ -98,10 +97,10 @@ test('Copilot provider terminal dispatches on post-chain ctx.action (interceptor
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await provider.getModels(directFetcher);
+      const [upstreamModel] = await provider.getModels({ fetcher: directFetcher, repo });
       const result = await provider.callOpenAIResponses(upstreamModel, {
         input: [{ type: 'message', role: 'user', content: 'hi' }],
-      }, 'compact', undefined, noopUpstreamCallOptions());
+      }, 'compact', undefined, noopUpstreamCallOptions({ repo }));
       if (!result.ok) throw new Error('expected ok result');
       if (result.action !== 'generate') throw new Error(`expected generate variant after pivot, got ${result.action}`);
     },

@@ -8,8 +8,8 @@ import type {
   ClaudeCodeUpstreamState,
 } from '../src/state.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import { noopAnthropicMessagesUpstreamCallOptions as noopUpstreamCallOptions, readJsonRequest, stubUpstreamModel } from '@floway-dev/test-utils';
-import { initUpstreamRuntimeRepo, type AnthropicMessagesUpstreamCallOptions, type UpstreamRecord } from '@floway-dev/upstream';
+import { noopAnthropicMessagesUpstreamCallOptions as baseNoopUpstreamCallOptions, readJsonRequest, stubUpstreamModel } from '@floway-dev/test-utils';
+import type { AnthropicMessagesUpstreamCallOptions, UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const upstreamId = 'up_cc';
 
@@ -57,6 +57,10 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord => ({
 });
 
 let currentRecord: UpstreamRecord;
+let runtimeRepo: UpstreamRuntimeRepo;
+
+const noopUpstreamCallOptions = (overrides: Partial<AnthropicMessagesUpstreamCallOptions> = {}): AnthropicMessagesUpstreamCallOptions =>
+  baseNoopUpstreamCallOptions({ repo: runtimeRepo, ...overrides });
 
 // `UpstreamRecord.state` is typed `unknown` at the provider boundary; tests
 // only ever seed it as ClaudeCodeUpstreamState, so this helper centralises
@@ -82,7 +86,7 @@ const flushAsyncQueue = (): Promise<void> => new Promise(resolve => setTimeout(r
 beforeEach(() => {
   vi.useRealTimers();
   seedAccount();
-  initUpstreamRuntimeRepo(() => ({
+  runtimeRepo = {
     recordUpstreamMetric: async () => {},
     upstreams: {
       getById: async () => ({ ...currentRecord, version: 1 }),
@@ -90,7 +94,7 @@ beforeEach(() => {
         currentRecord = { ...currentRecord, state: mutate(currentRecord.state, 1) };
       },
     },
-  }));
+  };
 });
 
 afterEach(() => vi.restoreAllMocks());

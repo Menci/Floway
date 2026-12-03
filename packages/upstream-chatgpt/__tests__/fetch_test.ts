@@ -7,8 +7,8 @@ import * as responsesLite from '../src/responses-lite.ts';
 import type { ChatGPTAccessTokenEntry, ChatGPTAccountCredential, ChatGPTQuotaSnapshotEntryMap, ChatGPTUpstreamState } from '../src/state.ts';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import { type OpenAIResponsesCompactionItemEx, collectOpenAIResponsesProtocolEventsToResult, type CanonicalOpenAIResponsesInputItem, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { noopUpstreamCallOptions, readJsonRequest, stubUpstreamModel } from '@floway-dev/test-utils';
-import { initUpstreamRuntimeRepo, type UpstreamRecord } from '@floway-dev/upstream';
+import { noopUpstreamCallOptions as baseNoopUpstreamCallOptions, readJsonRequest, stubUpstreamModel } from '@floway-dev/test-utils';
+import type { UpstreamCallOptions, UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const makeEffects = (): ChatGPTCallEffects => ({
   persistRefreshTokenRotation: vi.fn(async () => {}),
@@ -49,6 +49,10 @@ const makeRecord = (state: ChatGPTUpstreamState): UpstreamRecord => ({
 });
 
 let currentRecord: UpstreamRecord;
+let runtimeRepo: UpstreamRuntimeRepo;
+
+const noopUpstreamCallOptions = (overrides: Partial<UpstreamCallOptions> = {}): UpstreamCallOptions =>
+  baseNoopUpstreamCallOptions({ repo: runtimeRepo, ...overrides });
 
 // Mirrors what the data-plane refresh hook persists when a fresh token arrives.
 const seedFreshAccessToken = (entry: ChatGPTAccessTokenEntry = farFutureAccessToken): void => {
@@ -69,12 +73,12 @@ const flushMicrotasks = (): Promise<void> => new Promise(resolve => setTimeout(r
 beforeEach(() => {
   vi.useRealTimers();
   currentRecord = makeRecord({ accounts: [{ ...activeAccount }] });
-  initUpstreamRuntimeRepo(() => ({
+  runtimeRepo = {
     recordUpstreamMetric: async () => {},
     upstreams: createUpstreamStateRepoStub(() => currentRecord, state => {
       currentRecord = { ...currentRecord, state: state as ChatGPTUpstreamState };
     }),
-  }));
+  };
 });
 
 afterEach(() => vi.restoreAllMocks());

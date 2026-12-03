@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
 import { createCustomUpstream } from '../src/upstream.ts';
-import { assertEquals, assertExists, jsonResponse, noopUpstreamCallOptions, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
+import { assertEquals, assertExists, jsonResponse, noopUpstreamCallOptions, sseResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
 import { directFetcher } from '@floway-dev/upstream';
 
@@ -43,7 +43,7 @@ test('Gemini generation posts to the model action path with alt=sse and the x-go
       return sseResponse();
     },
     async () => {
-      const [model] = await provider.instance.getModels(directFetcher, defaultGeminiModels);
+      const [model] = await provider.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels: defaultGeminiModels });
       await provider.instance.callGeminiGenerateContent(
         model,
         { contents: [{ role: 'user', parts: [{ text: 'hello' }] }] },
@@ -75,9 +75,13 @@ test('baseUrl places the generation root, and a stored models/ prefix is strippe
       return sseResponse();
     },
     async () => {
-      const [model] = await provider.instance.getModels(directFetcher, [
-        { upstreamModelId: 'models/gemini-3-flash', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
-      ]);
+      const [model] = await provider.instance.getModels({
+        fetcher: directFetcher,
+        repo: stubUpstreamRuntimeRepo(),
+        manualModels: [
+          { upstreamModelId: 'models/gemini-3-flash', kind: 'chat', endpoints: { geminiGenerateContent: {} } },
+        ],
+      });
       await provider.instance.callGeminiGenerateContent(model, { contents: [] }, undefined, noopUpstreamCallOptions());
     },
   );
@@ -96,7 +100,7 @@ test('countTokens posts the generate payload inside the generateContentRequest e
       return jsonResponse({ totalTokens: 12 });
     },
     async () => {
-      const [model] = await provider.instance.getModels(directFetcher, defaultGeminiModels);
+      const [model] = await provider.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo(), manualModels: defaultGeminiModels });
       const { http: response } = await provider.instance.callGeminiGenerateContentCountTokens(
         model,
         { contents: [{ role: 'user', parts: [{ text: 'hello' }] }], systemInstruction: { parts: [{ text: 'be brief' }] } },
@@ -142,7 +146,7 @@ test('the catalog parser reads Gemini models and keeps only generateContent-capa
       ],
     }), { status: 200, headers: { 'content-type': 'application/json' } }),
     async () => {
-      const models = await provider.instance.getModels(directFetcher);
+      const models = await provider.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo() });
       assertEquals(models.map(model => model.id), ['gemini-3-flash']);
       assertEquals(models[0].display_name, 'Gemini 3 Flash');
       assertEquals(models[0].limits, { max_prompt_tokens: 1048576, max_context_window_tokens: 1048576, max_output_tokens: 65536 });
@@ -167,7 +171,7 @@ test('the catalog fetch follows nextPageToken until the Gemini listing is comple
         : jsonResponse({ models: [{ name: 'models/gemini-3-pro' }] });
     },
     async () => {
-      const models = await provider.instance.getModels(directFetcher);
+      const models = await provider.instance.getModels({ fetcher: directFetcher, repo: stubUpstreamRuntimeRepo() });
       assertEquals(models.map(model => model.id), ['gemini-3-flash', 'gemini-3-pro']);
     },
   );

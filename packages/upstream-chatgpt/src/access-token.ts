@@ -1,7 +1,7 @@
 import { parseChatGPTIdTokenPlanType } from './auth/jwt.ts';
 import { ChatGPTOAuthSessionTerminatedError, chatgptTokenExpiresAt, refreshChatGPTAccessToken } from './auth/oauth.ts';
 import { findChatGPTAccountIndex, readChatGPTUpstreamState, replaceChatGPTAccount, type ChatGPTAccessTokenEntry } from './state.ts';
-import { getUpstreamRuntimeRepo, UpstreamGoneError, type Fetcher } from '@floway-dev/upstream';
+import { UpstreamGoneError, type Fetcher, type UpstreamsRepoSlim } from '@floway-dev/upstream';
 
 export type { ChatGPTAccessTokenEntry };
 
@@ -81,6 +81,7 @@ const mergeChatGPTAccessTokenEntry = (
 };
 
 interface PersistChatGPTAccessTokenOptions {
+  repo: UpstreamsRepoSlim;
   upstreamId: string;
   accountId: string | null;
   entry: ChatGPTAccessTokenEntry | null;
@@ -98,7 +99,7 @@ const persistAccessToken = async (opts: PersistChatGPTAccessTokenOptions): Promi
   let accountMissing = false;
   let effectiveEntry = opts.entry;
   try {
-    await getUpstreamRuntimeRepo().upstreams.saveState(opts.upstreamId, current => {
+    await opts.repo.saveState(opts.upstreamId, current => {
       const state = readChatGPTUpstreamState(current);
       const idx = findChatGPTAccountIndex(state, opts.accountId);
       if (idx < 0) {
@@ -130,23 +131,25 @@ const persistAccessToken = async (opts: PersistChatGPTAccessTokenOptions): Promi
 };
 
 export const putChatGPTAccessToken = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
   entry: ChatGPTAccessTokenEntry,
   fallbackPlan?: ChatGPTPlanObservation,
 ): Promise<ChatGPTAccessTokenEntry> =>
-  (await persistAccessToken({ upstreamId, accountId, entry, where: 'putChatGPTAccessToken', fallbackPlan })) ?? entry;
+  (await persistAccessToken({ repo, upstreamId, accountId, entry, where: 'putChatGPTAccessToken', fallbackPlan })) ?? entry;
 
 export const invalidateChatGPTAccessToken = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
   expectedToken?: string,
 ): Promise<ChatGPTAccessTokenEntry | null> => {
   if (expectedToken === undefined) {
-    return await persistAccessToken({ upstreamId, accountId, entry: null, where: 'invalidateChatGPTAccessToken' });
+    return await persistAccessToken({ repo, upstreamId, accountId, entry: null, where: 'invalidateChatGPTAccessToken' });
   }
   let retained: ChatGPTAccessTokenEntry | null = null;
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+  await repo.saveState(upstreamId, current => {
     const state = readChatGPTUpstreamState(current);
     const idx = findChatGPTAccountIndex(state, accountId);
     if (idx < 0) throw new Error(`invalidateChatGPTAccessToken: ChatGPT account ${accountId} not found in upstream ${upstreamId}`);
@@ -192,6 +195,7 @@ export const invalidateChatGPTAccessToken = async (
 const inFlightEnsures = new Map<string, Promise<ChatGPTAccessTokenEntry>>();
 
 export const ensureChatGPTAccessToken = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
   mint: (refreshToken: string) => Promise<ChatGPTAccessTokenEntry>,
@@ -206,7 +210,7 @@ export const ensureChatGPTAccessToken = async (
   const key = JSON.stringify([upstreamId, accountId, force]);
   const existing = inFlightEnsures.get(key);
   if (existing) return await existing;
-  const promise = ensureChatGPTAccessTokenInner(upstreamId, accountId, mint, true, force);
+  const promise = ensureChatGPTAccessTokenInner(repo, upstreamId, accountId, mint, true, force);
   inFlightEnsures.set(key, promise);
   try {
     return await promise;
@@ -216,13 +220,14 @@ export const ensureChatGPTAccessToken = async (
 };
 
 const ensureChatGPTAccessTokenInner = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
   mint: (refreshToken: string) => Promise<ChatGPTAccessTokenEntry>,
   recoveryAllowed: boolean,
   force: boolean,
 ): Promise<ChatGPTAccessTokenEntry> => {
-  const fresh = await getUpstreamRuntimeRepo().upstreams.getById(upstreamId);
+  const fresh = await repo.getById(upstreamId);
   if (!fresh) throw new Error(`ChatGPT upstream ${upstreamId} not found`);
   const state = readChatGPTUpstreamState(fresh.state);
   const account = state.accounts.find(a => a.chatgptAccountId === accountId);
@@ -250,12 +255,13 @@ const ensureChatGPTAccessTokenInner = async (
     minted = await mint(refreshToken);
   } catch (err) {
     if (err instanceof ChatGPTOAuthSessionTerminatedError && err.code === 'invalid_grant' && recoveryAllowed) {
-      const recovered = await recoverFromRefreshRace(upstreamId, accountId, refreshToken, mint);
+      const recovered = await recoverFromRefreshRace(repo, upstreamId, accountId, refreshToken, mint);
       if (recovered) return recovered;
     }
     throw err;
   }
   return (await persistAccessToken({
+    repo,
     upstreamId,
     accountId,
     entry: minted,
@@ -273,12 +279,13 @@ const ensureChatGPTAccessTokenInner = async (
 // stale view. Returns `null` when the original error should be re-raised as
 // a real session termination.
 const recoverFromRefreshRace = async (
+  repo: UpstreamsRepoSlim,
   upstreamId: string,
   accountId: string | null,
   usedRefreshToken: string,
   mint: (refreshToken: string) => Promise<ChatGPTAccessTokenEntry>,
 ): Promise<ChatGPTAccessTokenEntry | null> => {
-  const reread = await getUpstreamRuntimeRepo().upstreams.getById(upstreamId);
+  const reread = await repo.getById(upstreamId);
   if (!reread) return null;
   const rereadState = readChatGPTUpstreamState(reread.state);
   const rereadAccount = rereadState.accounts.find(a => a.chatgptAccountId === accountId);
@@ -298,7 +305,7 @@ const recoverFromRefreshRace = async (
   // through the standard mint path. The depth guard suppresses a second
   // recovery attempt — if `invalid_grant` strikes again the refresh token
   // really is dead and we want the terminal flip.
-  return await ensureChatGPTAccessTokenInner(upstreamId, accountId, mint, false, false);
+  return await ensureChatGPTAccessTokenInner(repo, upstreamId, accountId, mint, false, false);
 };
 
 // Mints a fresh access token via /oauth/token and routes the rotated

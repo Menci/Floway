@@ -9,7 +9,7 @@ import { chatgptImageUpstreamModel, chatgptPlanSupportsImages, chatgptRawToUpstr
 import { assertChatGPTUpstreamState, findChatGPTAccountIndex, persistChatGPTRefreshTokenRotation, persistChatGPTTerminalState } from './state.ts';
 import { runChatGPTScheduledTask } from './usage-probe.ts';
 import { runInterceptors } from '@floway-dev/interceptor';
-import { getUpstreamRuntimeRepo, resolveEffectiveFlags, type UpstreamInstance, type Upstream, type UpstreamCallResult, type UpstreamOpenAIResponsesResult, type UpstreamStreamResult, type UpstreamRecord } from '@floway-dev/upstream';
+import { resolveEffectiveFlags, type UpstreamInstance, type Upstream, type UpstreamCallResult, type UpstreamOpenAIResponsesResult, type UpstreamsRepoSlim, type UpstreamStreamResult, type UpstreamRecord } from '@floway-dev/upstream';
 
 // https://github.com/openai/codex/blob/c607da9f371bb66a41cc772c6ddf1989d28137d3/codex-rs/codex-api/src/requests/headers.rs#L5-L12
 // https://github.com/openai/codex/blob/c607da9f371bb66a41cc772c6ddf1989d28137d3/codex-rs/codex-api/src/endpoint/responses.rs#L87-L96
@@ -58,22 +58,22 @@ export const createChatGPTUpstream = (record: UpstreamRecord): Upstream => {
   // Re-read upstream state on every request rather than capturing the record's
   // state at construction. Refresh-token rotation, terminal-state transitions,
   // and operator re-imports must all be visible to the next in-flight call.
-  const readActiveAccount = async () => {
-    const fresh = await getUpstreamRuntimeRepo().upstreams.getById(record.id);
+  const readActiveAccount = async (repo: UpstreamsRepoSlim) => {
+    const fresh = await repo.getById(record.id);
     if (!fresh) throw new Error(`ChatGPT upstream ${record.id} disappeared mid-request`);
     return locateActiveAccount(fresh.state);
   };
 
-  const effects: ChatGPTCallEffects = {
+  const effectsFor = (repo: UpstreamsRepoSlim): ChatGPTCallEffects => ({
     persistRefreshTokenRotation: newRefreshToken =>
-      persistChatGPTRefreshTokenRotation(record.id, accountIdentity.chatgptAccountId, newRefreshToken, { onMissing: 'throw' }),
+      persistChatGPTRefreshTokenRotation(repo, record.id, accountIdentity.chatgptAccountId, newRefreshToken, { onMissing: 'throw' }),
     persistTerminalState: (newState, message) =>
-      persistChatGPTTerminalState(record.id, accountIdentity.chatgptAccountId, newState, message, { onMissing: 'throw' }),
-  };
+      persistChatGPTTerminalState(repo, record.id, accountIdentity.chatgptAccountId, newState, message, { onMissing: 'throw' }),
+  });
 
   const instance: UpstreamInstance = {
     runScheduledTask: options => runChatGPTScheduledTask(record, options),
-    getModels: async fetcher => {
+    getModels: async ({ fetcher, repo }) => {
       // A model-list refresh is the first thing a brand-new ChatGPT upstream
       // does, and it is the only place outside the data plane that mints an
       // access token. If the refresh_token has been revoked upstream, the
@@ -81,9 +81,10 @@ export const createChatGPTUpstream = (record: UpstreamRecord): Upstream => {
       // `refresh_failed` so the dashboard stops claiming the credential is
       // active, then rethrow so the caller's models-cache records the
       // failure and surfaces it to the operator.
+      const effects = effectsFor(repo.upstreams);
       let access;
       try {
-        access = await ensureChatGPTAccessToken(record.id, accountIdentity.chatgptAccountId, refreshToken =>
+        access = await ensureChatGPTAccessToken(repo.upstreams, record.id, accountIdentity.chatgptAccountId, refreshToken =>
           mintChatGPTAccessToken(refreshToken, fetcher, effects.persistRefreshTokenRotation));
       } catch (err) {
         if (err instanceof ChatGPTOAuthSessionTerminatedError) {
@@ -103,14 +104,14 @@ export const createChatGPTUpstream = (record: UpstreamRecord): Upstream => {
     },
 
     callAlphaSearch: async (model, body, signal, opts) => {
-      const { account } = await readActiveAccount();
+      const { account } = await readActiveAccount(opts.repo.upstreams);
       return await callChatGPTAlphaSearch({
         upstreamId: record.id,
         account,
         model,
         headers: new Headers(opts.headers),
         signal,
-        effects,
+        effects: effectsFor(opts.repo.upstreams),
         call: opts,
         body,
       });
@@ -125,9 +126,9 @@ export const createChatGPTUpstream = (record: UpstreamRecord): Upstream => {
       };
       return await runInterceptors<OpenAIResponsesBoundaryCtx, object, UpstreamOpenAIResponsesResult>(
         ctx, {}, CHATGPT_OPENAI_RESPONSES_BOUNDARY, async () => {
-          const { account } = await readActiveAccount();
+          const { account } = await readActiveAccount(opts.repo.upstreams);
           const { model: _ignored, ...wireBody } = ctx.payload;
-          const backendCallBase = { upstreamId: record.id, account, model, headers: ctx.headers, signal, effects, call: opts };
+          const backendCallBase = { upstreamId: record.id, account, model, headers: ctx.headers, signal, effects: effectsFor(opts.repo.upstreams), call: opts };
           switch (ctx.action) {
           case 'compact':
             // The fetch boundary selects the private wire format before compact
@@ -154,12 +155,12 @@ export const createChatGPTUpstream = (record: UpstreamRecord): Upstream => {
     callOpenAIChatCompletions: () => unsupportedStreamResult(),
     callOpenAIEmbeddings: () => unsupportedCallResult(),
     callOpenAIImagesGenerations: async (model, body, signal, opts) => {
-      const { account } = await readActiveAccount();
-      return await callChatGPTOpenAIImagesGenerations({ upstreamId: record.id, account, model, headers: opts.headers, signal, effects, call: opts, body, fallbackPlanType: accountIdentity.planType ?? undefined });
+      const { account } = await readActiveAccount(opts.repo.upstreams);
+      return await callChatGPTOpenAIImagesGenerations({ upstreamId: record.id, account, model, headers: opts.headers, signal, effects: effectsFor(opts.repo.upstreams), call: opts, body, fallbackPlanType: accountIdentity.planType ?? undefined });
     },
     callOpenAIImagesEdits: async (model, request, signal, opts) => {
-      const { account } = await readActiveAccount();
-      return await callChatGPTOpenAIImagesEdits({ upstreamId: record.id, account, model, headers: opts.headers, signal, effects, call: opts, request, fallbackPlanType: accountIdentity.planType ?? undefined });
+      const { account } = await readActiveAccount(opts.repo.upstreams);
+      return await callChatGPTOpenAIImagesEdits({ upstreamId: record.id, account, model, headers: opts.headers, signal, effects: effectsFor(opts.repo.upstreams), call: opts, request, fallbackPlanType: accountIdentity.planType ?? undefined });
     },
     callOpenAIAudioTranscriptions: () => unsupportedCallResult(),
     callRerank: () => Promise.reject(new Error('ChatGPT upstream does not support callRerank')),

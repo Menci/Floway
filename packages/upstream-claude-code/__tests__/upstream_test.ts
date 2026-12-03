@@ -5,7 +5,7 @@ import type { ClaudeCodeAccessTokenEntry, ClaudeCodeAccountCredential, ClaudeCod
 import { createClaudeCodeUpstream } from '../src/upstream.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
 import { noopAnthropicMessagesUpstreamCallOptions, readJsonRequest } from '@floway-dev/test-utils';
-import { initUpstreamRuntimeRepo, type FlagId, type AnthropicMessagesUpstreamCallOptions, type UpstreamRecord } from '@floway-dev/upstream';
+import type { FlagId, AnthropicMessagesUpstreamCallOptions, UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const upstreamId = 'up_cc_provider';
 
@@ -56,10 +56,11 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord => ({
 });
 
 let currentRecord: UpstreamRecord;
+let runtimeRepo: UpstreamRuntimeRepo;
 
 beforeEach(() => {
   currentRecord = makeRecord({ accounts: [{ ...activeAccount }] });
-  initUpstreamRuntimeRepo(() => ({
+  runtimeRepo = {
     recordUpstreamMetric: async () => {},
     upstreams: {
       getById: async () => ({ ...currentRecord, version: 1 }),
@@ -67,7 +68,7 @@ beforeEach(() => {
         currentRecord = { ...currentRecord, state: mutate(currentRecord.state, 1) };
       },
     },
-  }));
+  };
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -83,7 +84,7 @@ const sseResponse = (): Response => new Response(
 );
 
 const cliClientCallOpts = (overrides: Partial<AnthropicMessagesUpstreamCallOptions> = {}): AnthropicMessagesUpstreamCallOptions => ({
-  ...noopAnthropicMessagesUpstreamCallOptions(),
+  ...noopAnthropicMessagesUpstreamCallOptions({ repo: runtimeRepo }),
   headers: new Headers({
     'user-agent': 'claude-cli/2.1.280 (external, cli)',
     'x-app': 'cli',
@@ -102,7 +103,7 @@ describe('createClaudeCodeUpstream — callAnthropicMessages routes through chai
       sonnetUpstreamModel,
       { max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
       undefined,
-      noopAnthropicMessagesUpstreamCallOptions(),
+      noopAnthropicMessagesUpstreamCallOptions({ repo: runtimeRepo }),
     );
 
     const init = fetchSpy.mock.calls[0]![1] as RequestInit;

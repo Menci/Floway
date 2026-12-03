@@ -1,4 +1,4 @@
-import { getUpstreamRuntimeRepo } from './repo.ts';
+import type { UpstreamRuntimeRepo } from './repo.ts';
 import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, type UpstreamMetricIdentity, type UpstreamMetricLabels } from './upstream-metric-identity.ts';
 import type { QuotaDisplay } from '@floway-dev/protocols/common';
 
@@ -141,15 +141,23 @@ export const resolveUpstreamMetricDisplaySeries = (
   display: resolve(group.identity, options) ?? rawMetricDisplay(group.identity),
 }));
 
-export const recordUpstreamMetric = (upstreamId: string, name: string, labels: UpstreamMetricLabels, value: number, timestamp: number): Promise<void> => {
+export const recordUpstreamMetric = (
+  repo: UpstreamRuntimeRepo,
+  upstreamId: string,
+  name: string,
+  labels: UpstreamMetricLabels,
+  value: number,
+  timestamp: number,
+): Promise<void> => {
   const identity = normalizeUpstreamMetricIdentity(name, labels);
-  return getUpstreamRuntimeRepo().recordUpstreamMetric(upstreamId, identity.name, identity.labels, value, timestamp);
+  return repo.recordUpstreamMetric(upstreamId, identity.name, identity.labels, value, timestamp);
 };
 
 export const recordUpstreamMetrics = async (
+  repo: UpstreamRuntimeRepo,
   upstreamId: string,
   metrics: UpstreamMetrics,
   timestamp: number,
 ): Promise<void> => {
-  await Promise.all(metrics.map(metric => recordUpstreamMetric(upstreamId, metric.name, metric.labels, metric.value, timestamp)));
+  await Promise.all(metrics.map(metric => recordUpstreamMetric(repo, upstreamId, metric.name, metric.labels, metric.value, timestamp)));
 };

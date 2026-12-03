@@ -6,8 +6,8 @@ import { AffinityCodec } from '../../../../../src/data-plane/chat/shared/affinit
 import { acceptedAffinityEvaluation } from '../../shared/affinity/helpers.ts';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload, OpenAIResponsesOutputItemEx, OpenAIResponsesResultEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { noopUpstreamCallOptions, sseResponse, stubModelCandidate, stubUpstream, withMockedFetch } from '@floway-dev/test-utils';
-import { initUpstreamRuntimeRepo, type UpstreamRecord } from '@floway-dev/upstream';
+import { noopUpstreamCallOptions, sseResponse, stubModelCandidate, stubUpstream, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
+import type { UpstreamRecord } from '@floway-dev/upstream';
 import { clearInProcessCopilotTokenCache, copilotUpstreamModule } from '@floway-dev/upstream-copilot';
 
 const upstream: UpstreamRecord = {
@@ -63,13 +63,12 @@ const collectEvents = async (
 };
 
 test('Copilot item-id and generic affinity trailers compose and unwrap in boundary order', async () => {
-  initUpstreamRuntimeRepo(() => ({
-    recordUpstreamMetric: async () => {},
+  const repo = stubUpstreamRuntimeRepo({
     upstreams: {
       getById: async () => ({ ...upstream, version: 1 }),
       saveState: async () => {},
     },
-  }));
+  });
   clearInProcessCopilotTokenCache();
   const copilotUpstream = copilotUpstreamModule.create(upstream);
   const rawModel = { id: 'gpt-test', supported_endpoints: ['/responses'] };
@@ -120,7 +119,7 @@ test('Copilot item-id and generic affinity trailers compose and unwrap in bounda
         { input: [], stream: true, store: false },
         'generate',
         undefined,
-        noopUpstreamCallOptions(),
+        noopUpstreamCallOptions({ repo }),
       );
       if (!first.ok || first.action !== 'generate') throw new Error('expected first Copilot stream');
 
@@ -158,7 +157,7 @@ test('Copilot item-id and generic affinity trailers compose and unwrap in bounda
         exactBody,
         'generate',
         undefined,
-        noopUpstreamCallOptions(),
+        noopUpstreamCallOptions({ repo }),
       );
       if (!second.ok || second.action !== 'generate') throw new Error('expected replay Copilot stream');
     },

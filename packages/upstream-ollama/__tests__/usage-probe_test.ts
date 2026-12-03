@@ -10,7 +10,7 @@ import {
   refreshOllamaUsageProbe,
 } from '../src/usage-probe.ts';
 import { assertEquals, assertRejects, noopUpstreamCallOptions, stubUpstreamModel, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher, initUpstreamRuntimeRepo, type UpstreamRecord } from '@floway-dev/upstream';
+import { directFetcher, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_ollama_usage';
 
@@ -33,12 +33,12 @@ const cloudRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord =>
   ...overrides,
 });
 
-// Installs a repo whose single row starts from `state` and records every write.
+// Creates a repo whose single row starts from `state` and records every write.
 const withStateRepo = (state: unknown = null) => {
   let current = state;
   const writes: unknown[] = [];
   const metrics: Array<{ name: string; labels: Record<string, string | number | boolean | null>; value: number; timestamp: number }> = [];
-  initUpstreamRuntimeRepo(() => ({
+  const repo: UpstreamRuntimeRepo = {
     recordUpstreamMetric: async (_upstreamId, name, labels, value, timestamp) => { metrics.push({ name, labels: { ...labels }, value, timestamp }); },
     upstreams: {
       getById: async () => ({ ...cloudRecord(), state: current, version: 1 }),
@@ -47,23 +47,23 @@ const withStateRepo = (state: unknown = null) => {
         writes.push(current);
       },
     },
-  }));
-  return { read: () => readOllamaUpstreamState(current), writes, metrics };
+  };
+  return { repo, read: () => readOllamaUpstreamState(current), writes, metrics };
 };
 
 test('a failed endpoint preserves both prior readings and records one refresh outcome', async () => {
   const failedPath = '/api/balance';
   const { config } = assertOllamaUpstreamRecord(cloudRecord());
-  const repo = withStateRepo();
+  const stateRepo = withStateRepo();
   await withMockedFetch(
     request => Response.json(new URL(request.url).pathname === '/api/usage' ? USAGE_BODY : BALANCE_BODY),
-    () => refreshOllamaUsageProbe(UPSTREAM_ID, config, directFetcher),
+    () => refreshOllamaUsageProbe(UPSTREAM_ID, config, directFetcher, stateRepo.repo),
   );
-  const observed = repo.read();
+  const observed = stateRepo.read();
   assertEquals(observed.usageProbe?.observation?.data.usage, USAGE_BODY);
   assertEquals(observed.usageProbe?.observation?.data.balance, BALANCE_BODY);
-  assertEquals(repo.writes.length, 1);
-  assertEquals(repo.metrics.map(({ name, labels, value }) => [name, labels, value]), [
+  assertEquals(stateRepo.writes.length, 1);
+  assertEquals(stateRepo.metrics.map(({ name, labels, value }) => [name, labels, value]), [
     ['balance.usd', { source: 'included' }, 18], ['allowance.usd', { source: 'included' }, 60],
     ['balance.usd', { source: 'purchased' }, 25], ['activity.cost_usd', { range: '7d' }, 3.25],
   ]);
@@ -72,13 +72,13 @@ test('a failed endpoint preserves both prior readings and records one refresh ou
     request => new URL(request.url).pathname === failedPath
       ? new Response('invalid credentials', { status: 401 })
       : Response.json({ changed: true }),
-    () => assertRejects(() => refreshOllamaUsageProbe(UPSTREAM_ID, config, directFetcher)),
+    () => assertRejects(() => refreshOllamaUsageProbe(UPSTREAM_ID, config, directFetcher, stateRepo.repo)),
   );
-  const after = repo.read();
+  const after = stateRepo.read();
   assertEquals(after.usageProbe?.observation, observed.usageProbe?.observation);
   assertEquals(after.usageProbe?.error, `Ollama ${failedPath} returned 401: invalid credentials`);
-  assertEquals(repo.writes.length, 2);
-  assertEquals(repo.metrics.length, 4);
+  assertEquals(stateRepo.writes.length, 2);
+  assertEquals(stateRepo.metrics.length, 4);
 });
 
 test('usage is probed when the operator enabled it and a key is configured, and not otherwise', () => {
@@ -98,7 +98,7 @@ test('usage is probed when the operator enabled it and a key is configured, and 
 // Drives the provider rather than the probe helpers so the arming decision —
 // which call consumes the account's windows, and what the debounce reads — is
 // exercised where it is made.
-const callChat = async (record: UpstreamRecord, onUsageProbe: (path: string) => void): Promise<void> => {
+const callChat = async (record: UpstreamRecord, repo: UpstreamRuntimeRepo, onUsageProbe: (path: string) => void): Promise<void> => {
   const provider = createOllamaUpstream(record);
   const pending: Promise<unknown>[] = [];
   await withMockedFetch(
@@ -115,7 +115,7 @@ const callChat = async (record: UpstreamRecord, onUsageProbe: (path: string) => 
         stubUpstreamModel({ upstreamData: 'gpt-oss:120b' }),
         { messages: [] },
         undefined,
-        noopUpstreamCallOptions({ waitUntil: promise => { pending.push(promise); } }),
+        noopUpstreamCallOptions({ repo, waitUntil: promise => { pending.push(promise); } }),
       );
       await Promise.all(pending);
     },
@@ -123,16 +123,16 @@ const callChat = async (record: UpstreamRecord, onUsageProbe: (path: string) => 
 };
 
 test('an inference call arms the probe, and the stored attempt time debounces the next one', async () => {
-  withStateRepo();
+  const { repo } = withStateRepo();
   const probes: string[] = [];
-  await callChat(cloudRecord(), path => { probes.push(path); });
+  await callChat(cloudRecord(), repo, path => { probes.push(path); });
   assertEquals(probes, ['/api/usage', '/api/balance']);
 
   const justProbed = { usageProbe: { attemptedAt: Date.now(), observation: null, error: null } };
-  await callChat(cloudRecord({ state: justProbed }), path => { probes.push(path); });
+  await callChat(cloudRecord({ state: justProbed }), repo, path => { probes.push(path); });
   assertEquals(probes.length, 2);
 
   const stale = { usageProbe: { attemptedAt: Date.now() - OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS, observation: null, error: null } };
-  await callChat(cloudRecord({ state: stale }), path => { probes.push(path); });
+  await callChat(cloudRecord({ state: stale }), repo, path => { probes.push(path); });
   assertEquals(probes, ['/api/usage', '/api/balance', '/api/usage', '/api/balance']);
 });

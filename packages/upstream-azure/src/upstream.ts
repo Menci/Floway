@@ -77,7 +77,7 @@ export const createAzureUpstream = (record: UpstreamRecord): Upstream => {
   const instance: UpstreamInstance = {
     runScheduledTask: async () => {},
     callAlphaSearch: () => Promise.reject(new Error('Azure upstream does not support callAlphaSearch')),
-    getModels(_fetcher, manualModels = []) {
+    getModels({ manualModels = [] }) {
       return Promise.resolve(projectAzureModels(azure, manualModels));
     },
     callOpenAICompletions: (model, body, signal, opts) => callNonStreaming(azureFetchOpenAICompletions, model, body, signal, [...opts.headers], opts),

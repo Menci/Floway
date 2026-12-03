@@ -3,8 +3,7 @@ import { expect, test } from 'vitest';
 import { config, rawModel, record, speedCatalog } from './fixtures.ts';
 import { createKimiCodeUpstream } from '../src/upstream.ts';
 import { priceRequest } from '@floway-dev/protocols/common';
-import { noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
-import { initUpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, stubUpstreamRuntimeRepo, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 
 const frames = {
   chat: 'data: {"id":"turn","object":"chat.completion.chunk","created":1,"model":"kimi-for-coding","choices":[{"index":0,"delta":{"content":"PONG"},"finish_reason":null}]}\n\ndata: [DONE]\n\n',
@@ -25,7 +24,7 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) test(`${proto
     captured = await request.json() as Record<string, unknown>;
     return new Response(frames[protocol], { headers: { 'content-type': 'text/event-stream', 'x-upstream': 'kept' } });
   }, async () => {
-    const [model] = await provider.instance.getModels(testFetcher);
+    const [model] = await provider.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
     expect(model.id).toBe('kimi-k9.9-preview');
     expect(model.upstreamModelId).toBe('kimi-for-coding');
     expect(model.upstreamData).toEqual({ standardModelId: 'kimi-for-coding' });
@@ -49,7 +48,6 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) test(`${proto
 });
 
 test.each([400, 429])('Kimi Code preserves upstream status %i, headers and body', async status => {
-  initUpstreamRuntimeRepo(() => ({ recordUpstreamMetric: async () => {}, upstreams: { getById: async () => null, saveState: async () => {} } }));
   const provider = createKimiCodeUpstream(record());
   const background: Promise<unknown>[] = [];
   const message = 'K3.1 Pro does not support disabled thinking mode';
@@ -58,7 +56,7 @@ test.each([400, 429])('Kimi Code preserves upstream status %i, headers and body'
     if (request.url.endsWith('/usages')) return Response.json({ usages: {} }, { status: 503 });
     return Response.json({ error: { message, type: 'invalid_request_error' } }, { status, headers: { 'x-upstream': 'kept' } });
   }, async () => {
-    const [model] = await provider.instance.getModels(testFetcher);
+    const [model] = await provider.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
     const body = { messages: [], thinking: { type: 'disabled' } };
     const result = await provider.instance.callOpenAIChatCompletions(model, body, undefined, noopUpstreamCallOptions({ waitUntil: promise => { background.push(promise); } }));
     expect(result.ok).toBe(false);
@@ -89,7 +87,7 @@ for (const protocol of ['chat', 'responses'] as const) test.each([
       : ['response.created', 'response.in_progress', 'response.completed'].map(type => `event: ${type}\ndata: ${JSON.stringify({ type, response: { id: 'turn', object: 'response', status: type === 'response.completed' ? 'completed' : 'in_progress', output: [], model: rawId, service_tier: body.service_tier === 'future-tier' ? 'future-tier' : 'default' } })}\n\n`).join('');
     return new Response(data, { headers: { 'content-type': 'text/event-stream', 'x-upstream': 'kept' } });
   }, async () => {
-    const model = (await provider.instance.getModels(testFetcher)).find(model => model.id === publicId)!;
+    const model = (await provider.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(model => model.id === publicId)!;
     const common = { service_tier: requestedTier, vendor_extension: 'kept' };
     const result = protocol === 'chat'
       ? await provider.instance.callOpenAIChatCompletions(model, { ...common, messages: [] }, undefined, noopUpstreamCallOptions())
@@ -123,7 +121,7 @@ test.each([
     else expect(body).not.toHaveProperty('speed');
     return new Response(frames.messages, { headers: { 'content-type': 'text/event-stream' } });
   }, async () => {
-    const model = (await provider.instance.getModels(testFetcher)).find(model => model.id === publicId)!;
+    const model = (await provider.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(model => model.id === publicId)!;
     const payload = { speed, max_tokens: 64, messages: [], vendor_extension: 'kept' };
     const result = await provider.instance.callAnthropicMessages(model, payload, undefined, noopAnthropicMessagesUpstreamCallOptions());
     expect(result.modelKey).toBe(rawId);
@@ -150,7 +148,7 @@ test('Anthropic refuses fast on a standard-only model before issuing any inferen
     expect(request.url).toBe('https://api.kimi.com/coding/v1/models');
     return Response.json({ data: speedCatalog() });
   }, async () => {
-    const model = (await provider.instance.getModels(testFetcher)).find(model => model.id === publicId)!;
+    const model = (await provider.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(model => model.id === publicId)!;
     const result = await provider.instance.callAnthropicMessages(model, { speed: 'fast', max_tokens: 64, messages: [] }, undefined, noopAnthropicMessagesUpstreamCallOptions());
     if (result.ok) throw new Error('Expected unsupported speed error');
     expect(result.modelKey).toBe(model.upstreamModelId);
@@ -172,7 +170,7 @@ for (const protocol of ['chat', 'responses', 'messages'] as const) test(`${proto
     expect(await request.json()).toMatchObject({ model: 'kimi-for-coding-highspeed' });
     return new Response(frames[protocol], { headers: { 'content-type': 'text/event-stream' } });
   }, async () => {
-    const [model] = await provider.instance.getModels(testFetcher);
+    const [model] = await provider.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() });
     expect(model.id).toBe('kimi-k9.9-code');
     const result = protocol === 'chat'
       ? await provider.instance.callOpenAIChatCompletions(model, { service_tier: 'fast', messages: [] }, undefined, noopUpstreamCallOptions())
@@ -193,7 +191,7 @@ for (const protocol of ['chat', 'messages'] as const) test(`${protocol} refuses 
     expect(request.url).toBe('https://api.kimi.com/coding/v1/models');
     return Response.json({ data: speedCatalog() });
   }, async () => {
-    const model = (await provider.instance.getModels(testFetcher)).find(model => model.id === 'kimi-k2.7-code')!;
+    const model = (await provider.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(model => model.id === 'kimi-k2.7-code')!;
     const result = protocol === 'chat'
       ? await provider.instance.callOpenAIChatCompletions(model, { service_tier: 'standard', messages: [] }, undefined, noopUpstreamCallOptions())
       : await provider.instance.callAnthropicMessages(model, { speed: 'standard', max_tokens: 64, messages: [] }, undefined, noopAnthropicMessagesUpstreamCallOptions());
@@ -218,7 +216,7 @@ for (const speed of ['standard', 'fast']) test(`count_tokens selects the fast-on
     expect(await request.json()).toMatchObject({ model: 'kimi-for-coding-highspeed' });
     return Response.json({ input_tokens: 7 });
   }, async () => {
-    const model = (await provider.instance.getModels(testFetcher)).find(model => model.id === 'kimi-k2.7-code')!;
+    const model = (await provider.instance.getModels({ fetcher: testFetcher, repo: stubUpstreamRuntimeRepo() })).find(model => model.id === 'kimi-k2.7-code')!;
     const result = await provider.instance.callAnthropicMessagesCountTokens(model, { messages: [], max_tokens: 1, speed }, undefined, noopAnthropicMessagesUpstreamCallOptions());
     expect(result.modelKey).toBe('kimi-for-coding-highspeed');
     expect(result.http.status).toBe(speed === 'fast' ? 200 : 400);

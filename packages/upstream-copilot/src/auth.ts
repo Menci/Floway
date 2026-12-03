@@ -2,7 +2,7 @@ import pRetry, { AbortError as RetryAbortError } from 'p-retry';
 
 import { githubApiOrigin } from './github-host.ts';
 import { readCopilotUpstreamState, type CopilotTokenEntry, type CopilotUpstreamState } from './state.ts';
-import { dispatchUpstreamFetch, getUpstreamRuntimeRepo as getRepo, isAbortError, type Fetcher, type FetchInit, type HttpHeaderLines } from '@floway-dev/upstream';
+import { dispatchUpstreamFetch, isAbortError, type Fetcher, type FetchInit, type HttpHeaderLines, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // Version constants pinned to a known-good fingerprint that mirrors what a
 // current VSCode Copilot Chat install sends. The Copilot Chat plugin version,
@@ -127,14 +127,21 @@ function isTokenValid(token: string | null, expiresAt: number): boolean {
   return expiresAt > now + 60;
 }
 
-async function getCopilotToken(upstreamId: string, githubHost: string, githubToken: string, fetcher: Fetcher, signal: AbortSignal | undefined): Promise<CopilotTokenEntry> {
+async function getCopilotToken(
+  upstreamId: string,
+  githubHost: string,
+  githubToken: string,
+  fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
+  signal: AbortSignal | undefined,
+): Promise<CopilotTokenEntry> {
   const now = Date.now();
   const cached = inProcessTokenCache.get(upstreamId);
   if (cached && isTokenValid(cached.entry.token, cached.entry.expiresAt) && now - cached.cachedAt < IN_PROCESS_TTL_MS) {
     return cached.entry;
   }
 
-  const fresh = await getRepo().upstreams.getById(upstreamId);
+  const fresh = await repo.upstreams.getById(upstreamId);
   if (!fresh) throw new Error(`Copilot upstream ${upstreamId} disappeared mid-token-refresh`);
   const state = readCopilotUpstreamState(fresh.state);
   const persisted = state.copilotToken;
@@ -157,7 +164,7 @@ async function getCopilotToken(upstreamId: string, githubHost: string, githubTok
     // of retryCopilotTokenFetch, which would otherwise answer it by minting
     // again.
     try {
-      await getRepo().upstreams.saveState(upstreamId, current => ({
+      await repo.upstreams.saveState(upstreamId, current => ({
         ...readCopilotUpstreamState(current),
         copilotToken: entry,
       } satisfies CopilotUpstreamState));
@@ -214,6 +221,7 @@ export interface CopilotFetchOptions {
    *  request and the selected GitHub host's token exchange so a single
    *  fallback chain covers both paths under restricted egress. */
   fetcher: Fetcher;
+  repo: UpstreamRuntimeRepo;
   /** See UpstreamCallOptions.wrapUpstreamCall. Fires on the data-plane
    *  request only, after any token-exchange round trip. */
   wrapUpstreamCall: <T>(dispatch: () => Promise<T>) => Promise<T>;
@@ -232,7 +240,7 @@ export async function copilotAuthedFetch(path: string, init: FetchInit, auth: Co
   // the body in an explicit owner and replace the generator parameter so the
   // final network wait cannot retain both copies after ownership transfers.
   init = { signal };
-  const entry = await getCopilotToken(auth.id, auth.githubHost, auth.githubToken, options.fetcher, signal);
+  const entry = await getCopilotToken(auth.id, auth.githubHost, auth.githubToken, options.fetcher, options.repo, signal);
 
   // x-request-id and x-agent-task-id share a single per-call UUID, mirroring
   // VSCode Copilot Chat's "one id ties the request to its background task" pattern.

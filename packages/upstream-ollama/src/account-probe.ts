@@ -25,7 +25,7 @@ import { type OllamaUpstreamConfig } from './config.ts';
 import { ollamaFetchMe } from './fetch.ts';
 import { type OllamaAccountEntry, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
 import { isOllamaUsageEnabled } from './usage-probe.ts';
-import { type Fetcher, getUpstreamRuntimeRepo, identityWrapUpstreamCall } from '@floway-dev/upstream';
+import { type Fetcher, identityWrapUpstreamCall, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // A subscription changes on a billing boundary at most, so this refreshes on a
 // wholly different cadence from the usage windows beside it: an upstream
@@ -66,8 +66,8 @@ export const fetchOllamaAccount = async (
   };
 };
 
-const persistAccountEntry = async (upstreamId: string, entry: OllamaAccountEntry): Promise<void> => {
-  await getUpstreamRuntimeRepo().upstreams.saveState(upstreamId, current => {
+const persistAccountEntry = async (repo: UpstreamRuntimeRepo, upstreamId: string, entry: OllamaAccountEntry): Promise<void> => {
+  await repo.upstreams.saveState(upstreamId, current => {
     const state = readOllamaUpstreamState(current);
     // Races resolve by read time rather than by write order, as the usage slot
     // beside this one does, and equal stamps mean equally fresh rather than a
@@ -81,9 +81,10 @@ export const refreshOllamaAccount = async (
   upstreamId: string,
   config: OllamaUpstreamConfig,
   fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
 ): Promise<OllamaAccountEntry> => {
   const entry = await fetchOllamaAccount(config, fetcher);
-  await persistAccountEntry(upstreamId, entry);
+  await persistAccountEntry(repo, upstreamId, entry);
   return entry;
 };
 
@@ -101,11 +102,12 @@ export const scheduleOllamaAccountProbe = (
   config: OllamaUpstreamConfig,
   state: OllamaUpstreamState,
   fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
   waitUntil: (promise: Promise<unknown>) => void,
 ): void => {
   if (!isOllamaUsageEnabled(config)) return;
   if (!isOllamaAccountProbeDue(state, Date.now())) return;
-  waitUntil(refreshOllamaAccount(upstreamId, config, fetcher).catch((error: unknown) => {
+  waitUntil(refreshOllamaAccount(upstreamId, config, fetcher, repo).catch((error: unknown) => {
     console.warn(`Failed to refresh Ollama account for ${upstreamId}:`, error);
   }));
 };

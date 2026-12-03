@@ -139,7 +139,7 @@ const prepareChatGPTCall = async (opts: ChatGPTBackendCallBase): Promise<{ ok: t
   }
 
   try {
-    const entry = await ensureChatGPTAccessToken(opts.upstreamId, opts.account.chatgptAccountId, refresh => mintAccessToken(opts, refresh));
+    const entry = await ensureChatGPTAccessToken(opts.call.repo.upstreams, opts.upstreamId, opts.account.chatgptAccountId, refresh => mintAccessToken(opts, refresh));
     return { ok: true, accessToken: entry };
   } catch (err) {
     if (err instanceof ChatGPTOAuthSessionTerminatedError) return await chatgptRefreshFailed(opts, err);
@@ -588,7 +588,7 @@ const persistChatGPTQuotaObservation = (
 ): void => {
   const snapshot = parseChatGPTQuotaHeaders(response.headers, { now: new Date(), isRateLimited });
   if (policy === 'when-present' && !hasChatGPTQuotaReading(snapshot)) return;
-  registerBackgroundWrite(opts, putChatGPTQuota(opts.upstreamId, opts.account.chatgptAccountId, snapshot));
+  registerBackgroundWrite(opts, putChatGPTQuota(opts.call.repo, opts.upstreamId, opts.account.chatgptAccountId, snapshot));
 };
 
 const dispatchChatGPTImageCall = async (
@@ -623,12 +623,14 @@ const refreshAccessTokenForRetry = async (
 ): Promise<{ ok: true; accessToken: ChatGPTAccessTokenEntry } | { ok: false; response: Response }> => {
   try {
     const retained = await invalidateChatGPTAccessToken(
+      opts.call.repo.upstreams,
       opts.upstreamId,
       opts.account.chatgptAccountId,
       failedEntry.token,
     );
     if (retained !== null) return { ok: true, accessToken: retained };
     const effective = await ensureChatGPTAccessToken(
+      opts.call.repo.upstreams,
       opts.upstreamId,
       opts.account.chatgptAccountId,
       async refreshToken => {

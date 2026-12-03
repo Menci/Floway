@@ -5,7 +5,7 @@ import { runScheduledUsageRefresh, type UpstreamScheduledOptions, type UpstreamR
 
 export const runCopilotScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {
   const snapshot = readCopilotUpstreamState(record.state).quotaSnapshot;
-  await runScheduledUsageRefresh(record, options, snapshot?.fetchedAt ?? null, async (fresh, fetcher) => {
+  await runScheduledUsageRefresh(record, options, snapshot?.fetchedAt ?? null, async (fresh, fetcher, repo) => {
     const { config } = assertCopilotUpstreamRecord(fresh);
     const response = await fetchCopilotUsage(config.githubHost, config.githubToken, fetcher);
     if (!response.ok) throw new Error(`Copilot usage returned ${response.status}: ${(await response.text()).slice(0, 256)}`);
@@ -13,7 +13,7 @@ export const runCopilotScheduledTask = async (record: UpstreamRecord, options: U
     const now = new Date();
     const quota = projectCopilotUsageResponse(body, now);
     const seat = projectCopilotSeat(body, now);
-    if (quota !== null) await putCopilotQuota(fresh.id, quota);
-    if (seat !== null) await putCopilotSeat(fresh.id, seat);
+    if (quota !== null) await putCopilotQuota(fresh.id, quota, repo);
+    if (seat !== null) await putCopilotSeat(fresh.id, seat, repo);
   });
 };

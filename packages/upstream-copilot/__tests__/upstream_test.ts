@@ -7,9 +7,8 @@ import { createCopilotUpstream } from '../src/upstream.ts';
 import { createInMemoryImageProcessor, initImageProcessor } from '@floway-dev/platform';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
-import { assertEquals, assertRejects, jsonResponse, noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, sseResponse, withMockedFetch } from '@floway-dev/test-utils';
-import type { UpstreamRecord } from '@floway-dev/upstream';
-import { directFetcher, initUpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { assertEquals, assertRejects, jsonResponse, noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, sseResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
+import { directFetcher, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const buildCopilotUpstream = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
   const { config: overrideConfig, ...rest } = overrides;
@@ -39,6 +38,7 @@ const buildCopilotUpstream = (overrides: Partial<UpstreamRecord> = {}): Upstream
 
 interface CopilotTestRepo {
   copilotUpstream: UpstreamRecord;
+  repo: UpstreamRuntimeRepo;
   setUpstreamState: (state: unknown) => void;
   getCurrentState: () => unknown;
   overrideSaveState: (impl: (id: string, mutate: (current: unknown) => unknown) => Promise<void>) => void;
@@ -51,17 +51,17 @@ const setupCopilotTest = async (recordOverrides: Partial<UpstreamRecord> = {}): 
     const next = mutate(upstream.state);
     upstream = { ...upstream, state: next };
   };
-  initUpstreamRuntimeRepo(() => ({
-    recordUpstreamMetric: async () => {},
+  const repo = stubUpstreamRuntimeRepo({
     upstreams: {
       getById: async () => ({ ...upstream, version: 1 }),
       saveState: (id, mutate) => saveStateImpl(id, current => mutate(current, 1)),
     },
-  }));
+  });
   initImageProcessor(createInMemoryImageProcessor());
   clearInProcessCopilotTokenCache();
   return {
     copilotUpstream: upstream,
+    repo,
     setUpstreamState: state => { upstream = { ...upstream, state }; },
     getCurrentState: () => upstream.state,
     overrideSaveState: impl => { saveStateImpl = impl; },
@@ -100,7 +100,7 @@ const copilotModels = (models: CopilotModelFixture[]) => ({
 });
 
 test('Copilot provider exposes the highest-priority non-Claude endpoint', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const instance = createCopilotUpstream(copilotUpstream);
   const provider = instance.instance;
 
@@ -133,7 +133,7 @@ test('Copilot provider exposes the highest-priority non-Claude endpoint', async 
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const models = await provider.getModels(directFetcher);
+      const models = await provider.getModels({ fetcher: directFetcher, repo });
 
       assertEquals(
         models.map(model => model.id),
@@ -145,7 +145,7 @@ test('Copilot provider exposes the highest-priority non-Claude endpoint', async 
 });
 
 test('Copilot provider owns the claude-* Anthropic Messages capability workaround', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const instance = createCopilotUpstream(copilotUpstream);
   const provider = instance.instance;
   let upstreamBody: Record<string, unknown> | undefined;
@@ -183,7 +183,7 @@ test('Copilot provider owns the claude-* Anthropic Messages capability workaroun
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await provider.getModels(directFetcher);
+      const [upstreamModel] = await provider.getModels({ fetcher: directFetcher, repo });
 
       assertEquals(upstreamModel.id, 'claude-haiku-chat-listed');
       assertEquals(upstreamModel.endpoints, { anthropicMessages: {} });
@@ -191,7 +191,7 @@ test('Copilot provider owns the claude-* Anthropic Messages capability workaroun
       await provider.callAnthropicMessages(upstreamModel, {
         max_tokens: 100,
         messages: [{ role: 'user', content: 'hello' }],
-      }, undefined, noopAnthropicMessagesUpstreamCallOptions());
+      }, undefined, noopAnthropicMessagesUpstreamCallOptions({ repo }));
     },
   );
 
@@ -199,7 +199,7 @@ test('Copilot provider owns the claude-* Anthropic Messages capability workaroun
 });
 
 test('Copilot provider selects raw variants that support the target endpoint', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const instance = createCopilotUpstream(copilotUpstream);
   const provider = instance.instance;
   let openaiResponsesBody: Record<string, unknown> | undefined;
@@ -243,7 +243,7 @@ test('Copilot provider selects raw variants that support the target endpoint', a
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await provider.getModels(directFetcher);
+      const [upstreamModel] = await provider.getModels({ fetcher: directFetcher, repo });
       await provider.callOpenAIResponses(upstreamModel, {
         input: [{
           type: 'additional_tools',
@@ -256,7 +256,7 @@ test('Copilot provider selects raw variants that support the target endpoint', a
           }],
         }],
         reasoning: { effort: 'xhigh' },
-      }, 'generate', undefined, noopUpstreamCallOptions());
+      }, 'generate', undefined, noopUpstreamCallOptions({ repo }));
     },
   );
 
@@ -271,7 +271,7 @@ test('Copilot provider runs the OpenAI Responses boundary chain on the compact p
   // payload mutators reach the wire body, the header derivers reach the wire
   // request headers, and the compact-shaped envelope still comes back through
   // `compactionResponse`.
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const instance = createCopilotUpstream(copilotUpstream);
   const provider = instance.instance;
   let openaiResponsesBody: Record<string, unknown> | undefined;
@@ -307,7 +307,7 @@ test('Copilot provider runs the OpenAI Responses boundary chain on the compact p
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await provider.getModels(directFetcher);
+      const [upstreamModel] = await provider.getModels({ fetcher: directFetcher, repo });
       // service_tier is set so withServiceTierStripped has something to strip;
       // an input_image is included so withVisionHeaderSet fires; the last
       // input item is a user message so withInitiatorHeaderSet picks 'user'.
@@ -333,7 +333,7 @@ test('Copilot provider runs the OpenAI Responses boundary chain on the compact p
           },
         ],
         service_tier: 'priority',
-      }, 'compact', undefined, noopUpstreamCallOptions());
+      }, 'compact', undefined, noopUpstreamCallOptions({ repo }));
 
       if (!result.ok) throw new Error('expected ok compaction result');
       if (result.action !== 'compact') throw new Error(`expected compact action tag, got ${result.action}`);
@@ -352,7 +352,7 @@ test('Copilot provider runs the OpenAI Responses boundary chain on the compact p
 });
 
 test('per-model provider default beats operator upstream override — Claude < 4.8 keeps the system rewrite even when the upstream flag is off', async () => {
-  const { copilotUpstream } = await setupCopilotTest({
+  const { copilotUpstream, repo } = await setupCopilotTest({
     // Operator flipped the upstream-wide flag off. Provider says
     // Claude < 4.8 must keep the system rewrite (its Vertex backend rejects
     // inline `role:'system'`), and the per-model layer sits after the
@@ -387,7 +387,7 @@ test('per-model provider default beats operator upstream override — Claude < 4
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const models = await instance.instance.getModels(directFetcher);
+      const models = await instance.instance.getModels({ fetcher: directFetcher, repo });
       const claude46 = models.find(m => m.id === 'claude-opus-4-6');
       const claude48 = models.find(m => m.id === 'claude-opus-4-8');
       const gpt = models.find(m => m.id === 'gpt-test');
@@ -406,7 +406,7 @@ test('per-model provider default beats operator upstream override — Claude < 4
 });
 
 test('Copilot provider forces stream=true for streaming endpoints and leaves count-tokens/embeddings alone', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const instance = createCopilotUpstream(copilotUpstream);
   const provider = instance.instance;
   const bodies: Record<string, Record<string, unknown>> = {};
@@ -453,10 +453,10 @@ test('Copilot provider forces stream=true for streaming endpoints and leaves cou
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const models = await provider.getModels(directFetcher);
+      const models = await provider.getModels({ fetcher: directFetcher, repo });
       const byId = new Map(models.map(model => [model.id, model]));
-      const opts = noopUpstreamCallOptions();
-      const anthropicMessagesOpts = noopAnthropicMessagesUpstreamCallOptions();
+      const opts = noopUpstreamCallOptions({ repo });
+      const anthropicMessagesOpts = noopAnthropicMessagesUpstreamCallOptions({ repo });
 
       await provider.callOpenAIChatCompletions(byId.get('gpt-chat')!, { messages: [{ role: 'user', content: 'hi' }] }, undefined, opts);
       await provider.callOpenAIResponses(byId.get('gpt-resp')!, { input: [] }, 'generate', undefined, opts);
@@ -505,7 +505,7 @@ test('Copilot provider merges known-models into the row as it stands after the f
     },
     async () => {
       const instance = createCopilotUpstream(copilotUpstream);
-      await instance.instance.getModels(directFetcher);
+      await instance.instance.getModels({ fetcher: directFetcher, repo: harness.repo });
     },
   );
 
@@ -537,7 +537,7 @@ test('Copilot provider throws when the upstream fetch fails — no in-provider f
     },
     async () => {
       const instance = createCopilotUpstream(harness.copilotUpstream);
-      await assertRejects(() => instance.instance.getModels(directFetcher));
+      await assertRejects(() => instance.instance.getModels({ fetcher: directFetcher, repo: harness.repo }));
     },
   );
 });
@@ -599,7 +599,7 @@ const betaModelCatalog = () => copilotModels([
 const betaIntent = ['context-1m-2025-08-07', 'advanced-tool-use-2025-11-20', 'unknown-beta'];
 
 test('Copilot consumes Anthropic Messages beta intent before serializing its supported wire subset', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const provider = createCopilotUpstream(copilotUpstream).instance;
   let upstreamModel: unknown;
   let upstreamBeta: string | null = null;
@@ -622,12 +622,12 @@ test('Copilot consumes Anthropic Messages beta intent before serializing its sup
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await provider.getModels(directFetcher);
+      const [upstreamModel] = await provider.getModels({ fetcher: directFetcher, repo });
       const result = await provider.callAnthropicMessages(
         upstreamModel,
         { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
         undefined,
-        noopAnthropicMessagesUpstreamCallOptions({ anthropicBeta: betaIntent }),
+        noopAnthropicMessagesUpstreamCallOptions({ repo, anthropicBeta: betaIntent }),
       );
       assertEquals(result.modelKey, 'claude-opus-4.6-1m');
     },
@@ -638,7 +638,7 @@ test('Copilot consumes Anthropic Messages beta intent before serializing its sup
 });
 
 test('Copilot provider routes speed=fast to the -fast raw variant and stamps usage.speed on the way out', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const instance = createCopilotUpstream(copilotUpstream);
   const provider = instance.instance;
   let upstreamBody: Record<string, unknown> | undefined;
@@ -658,14 +658,14 @@ test('Copilot provider routes speed=fast to the -fast raw variant and stamps usa
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await provider.getModels(directFetcher);
+      const [upstreamModel] = await provider.getModels({ fetcher: directFetcher, repo });
       assertEquals(upstreamModel.id, 'claude-opus-4-6');
 
       const result = await provider.callAnthropicMessages(
         upstreamModel,
         { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }], speed: 'fast' },
         undefined,
-        noopAnthropicMessagesUpstreamCallOptions(),
+        noopAnthropicMessagesUpstreamCallOptions({ repo }),
       );
 
       if (!result.ok) throw new Error(`expected ok stream, got ${JSON.stringify(result.http)}`);
@@ -695,7 +695,7 @@ test('Copilot provider routes speed=fast to the -fast raw variant and stamps usa
 });
 
 test('Copilot provider carries the rewritten context-window failure status and headers', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const provider = createCopilotUpstream(copilotUpstream).instance;
 
   await withMockedFetch(
@@ -714,12 +714,12 @@ test('Copilot provider carries the rewritten context-window failure status and h
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [model] = await provider.getModels(directFetcher);
+      const [model] = await provider.getModels({ fetcher: directFetcher, repo });
       const result = await provider.callAnthropicMessages(
         model,
         { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
         undefined,
-        noopAnthropicMessagesUpstreamCallOptions(),
+        noopAnthropicMessagesUpstreamCallOptions({ repo }),
       );
 
       if (result.ok) throw new Error('expected rewritten context-window error');
@@ -732,7 +732,7 @@ test('Copilot provider carries the rewritten context-window failure status and h
 });
 
 test('Copilot provider returns HTTP 400 invalid_request_error when speed=fast hits a model without a -fast variant', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const instance = createCopilotUpstream(copilotUpstream);
   const provider = instance.instance;
   let anthropicMessagesHit = false;
@@ -754,13 +754,13 @@ test('Copilot provider returns HTTP 400 invalid_request_error when speed=fast hi
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [upstreamModel] = await provider.getModels(directFetcher);
+      const [upstreamModel] = await provider.getModels({ fetcher: directFetcher, repo });
 
       const result = await provider.callAnthropicMessages(
         upstreamModel,
         { max_tokens: 16, messages: [{ role: 'user', content: 'hi' }], speed: 'fast' },
         undefined,
-        noopAnthropicMessagesUpstreamCallOptions(),
+        noopAnthropicMessagesUpstreamCallOptions({ repo }),
       );
 
       if (result.ok) throw new Error('expected 400 error, got ok stream');
@@ -804,8 +804,8 @@ const imageModelCatalog = () => copilotModelsWithCapabilities([
 ]);
 
 const setupImageModelTest = async () => {
-  const { copilotUpstream } = await setupCopilotTest();
-  return createCopilotUpstream(copilotUpstream).instance;
+  const { copilotUpstream, repo } = await setupCopilotTest();
+  return { provider: createCopilotUpstream(copilotUpstream).instance, repo };
 };
 
 // The regression this guards: `copilotAuthedFetch` used to pin
@@ -814,7 +814,7 @@ const setupImageModelTest = async () => {
 // reading a single part. A FormData body must reach the runtime untouched so
 // it can set its own boundary.
 test('Copilot image edits keeps multipart uploads free of a JSON content-type', async () => {
-  const provider = await setupImageModelTest();
+  const { provider, repo } = await setupImageModelTest();
   let captured: { path: string; contentType: string | null; body: string } | undefined;
 
   await withMockedFetch(
@@ -833,9 +833,9 @@ test('Copilot image edits keeps multipart uploads free of a JSON content-type', 
       return jsonResponse({ created: 1, data: [{ b64_json: 'AAAA' }] });
     },
     async () => {
-      const [model] = await provider.getModels(directFetcher);
+      const [model] = await provider.getModels({ fetcher: directFetcher, repo });
       const file = new File([new Uint8Array([0x89, 0x50, 0x4E, 0x47])], 'in.png', { type: 'image/png' });
-      const result = await provider.callOpenAIImagesEdits(model, { images: [{ type: 'upload', file }], parameters: { prompt: 'make it blue' } }, undefined, noopUpstreamCallOptions());
+      const result = await provider.callOpenAIImagesEdits(model, { images: [{ type: 'upload', file }], parameters: { prompt: 'make it blue' } }, undefined, noopUpstreamCallOptions({ repo }));
       assertEquals(result.http.status, 200);
     },
   );
@@ -877,8 +877,8 @@ test('Copilot provider persists the quota snapshot a data-plane response carries
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [model] = await provider.getModels(directFetcher);
-      await provider.callOpenAIChatCompletions(model, { messages: [{ role: 'user', content: 'hi' }] }, undefined, noopUpstreamCallOptions());
+      const [model] = await provider.getModels({ fetcher: directFetcher, repo: harness.repo });
+      await provider.callOpenAIChatCompletions(model, { messages: [{ role: 'user', content: 'hi' }] }, undefined, noopUpstreamCallOptions({ repo: harness.repo }));
       // The persist is fire-and-forget: on workerd `waitUntil` keeps it alive
       // past the response, and here it settles on the host event loop.
       await vi.waitFor(() => {
@@ -922,8 +922,8 @@ test('Copilot provider returns the upstream response when passive quota headers 
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const [model] = await provider.getModels(directFetcher);
-      const result = await provider.callOpenAIChatCompletions(model, { messages: [{ role: 'user', content: 'hi' }] }, undefined, noopUpstreamCallOptions());
+      const [model] = await provider.getModels({ fetcher: directFetcher, repo: harness.repo });
+      const result = await provider.callOpenAIChatCompletions(model, { messages: [{ role: 'user', content: 'hi' }] }, undefined, noopUpstreamCallOptions({ repo: harness.repo }));
       assertEquals(result.ok, true);
     },
   );
@@ -937,7 +937,7 @@ test('Copilot provider merges the -fast raw variant and reaches it through servi
   // its own: it is merged out of the public catalog, and a request naming the
   // lane through `service_tier` is what selects the raw id. The field itself
   // never reaches Copilot, which answers HTTP 400 for any value of it.
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const instance = createCopilotUpstream(copilotUpstream);
   const provider = instance.instance;
   const sent: Record<string, unknown>[] = [];
@@ -976,10 +976,10 @@ test('Copilot provider merges the -fast raw variant and reaches it through servi
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const models = await provider.getModels(directFetcher);
+      const models = await provider.getModels({ fetcher: directFetcher, repo });
       listed = models.map(model => model.id);
       const sol = models.find(model => model.id === 'gpt-5.6-sol')!;
-      const opts = noopUpstreamCallOptions();
+      const opts = noopUpstreamCallOptions({ repo });
 
       await provider.callOpenAIResponses(sol, { input: [] }, 'generate', undefined, opts);
       await provider.callOpenAIResponses(sol, { input: [], service_tier: 'priority' }, 'generate', undefined, opts);
@@ -994,7 +994,7 @@ test('Copilot provider merges the -fast raw variant and reaches it through servi
 });
 
 test('Copilot provider derives decision endpoints and forwards the System One body', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const instance = createCopilotUpstream(copilotUpstream);
   const provider = instance.instance;
   const sent: Record<string, unknown>[] = [];
@@ -1034,7 +1034,7 @@ test('Copilot provider derives decision endpoints and forwards the System One bo
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const models = await provider.getModels(directFetcher);
+      const models = await provider.getModels({ fetcher: directFetcher, repo });
       const decision = models.find(model => model.id === 'microsoft-decision-1')!;
       assertEquals(decision.kind, 'decision');
       assertEquals(decision.endpoints, { decision: {} });
@@ -1045,7 +1045,7 @@ test('Copilot provider derives decision endpoints and forwards the System One bo
         state: 'The API returns 500 on every call.',
         questions: { team: { type: 'choice', instructions: 'Which team?', criteria: { billing: 'Charges', engineering: 'Bugs' } } },
       });
-      const result = await provider.callDecision(decision, parsed.request, undefined, noopUpstreamCallOptions());
+      const result = await provider.callDecision(decision, parsed.request, undefined, noopUpstreamCallOptions({ repo }));
       assertEquals(result.target, { protocol: 'typesafe-systemone' });
       assertEquals(result.http.status, 200);
     },
@@ -1058,7 +1058,7 @@ test('Copilot provider derives decision endpoints and forwards the System One bo
 });
 
 test('Copilot sends an OpenAI Decisions model to /v1/decisions in its own dialect', async () => {
-  const { copilotUpstream } = await setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const provider = createCopilotUpstream(copilotUpstream).instance;
   const sent: { path: string; body: Record<string, unknown> }[] = [];
 
@@ -1083,13 +1083,13 @@ test('Copilot sends an OpenAI Decisions model to /v1/decisions in its own dialec
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const decision = (await provider.getModels(directFetcher))[0]!;
+      const decision = (await provider.getModels({ fetcher: directFetcher, repo }))[0]!;
       const parsed = parseDecisionRequest('openai-decisions', {
         model: 'gpt-6-luna-decisions',
         input: 'The API returns 500 on every call.',
         questions: [{ type: 'predicate', name: 'p', instructions: 'Is this a bug?' }],
       });
-      const result = await provider.callDecision(decision, parsed.request, undefined, noopUpstreamCallOptions());
+      const result = await provider.callDecision(decision, parsed.request, undefined, noopUpstreamCallOptions({ repo }));
       assertEquals(result.target, { protocol: 'openai-decisions' });
       assertEquals(result.http.status, 200);
     },

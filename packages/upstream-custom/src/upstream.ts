@@ -200,7 +200,7 @@ export const createCustomUpstream = (record: UpstreamRecord): Upstream => {
 
   const instance: UpstreamInstance = {
     runScheduledTask: async () => {},
-    getModels: async (fetcher, manualModels = []) => {
+    getModels: async ({ fetcher, manualModels = [] }) => {
       if (!config.modelsFetch.enabled) return projectCustomModels(record, manualModels);
       const response = await fetchCustomModels(config, fetcher);
       return projectCustomModels(record, manualModels, response);

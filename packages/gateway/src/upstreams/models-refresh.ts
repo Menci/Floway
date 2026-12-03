@@ -1,11 +1,11 @@
 import { createUpstream } from '../data-plane/upstreams/registry.ts';
 import { createPerRequestFetcher, createValidatedPerRequestFetcher, InvalidProxyConfigurationError } from '../dial/per-request.ts';
-import { getRepo } from '../repo/index.ts';
+import { createUpstreamRuntimeRepo, getRepo } from '../repo/index.ts';
 import { isModelsCacheDue, MODEL_CATALOG_REVISION } from '../repo/models-cache-contract.ts';
 import { modelsRefreshRetryAt } from '../repo/models-refresh-backoff.ts';
 import type { StoredUpstreamRecord, UpstreamModelEntry } from '../repo/types.ts';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import { UpstreamModelsUnavailableError, type Fetcher, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { UpstreamModelsUnavailableError, type Fetcher, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 import { projectAzureModels } from '@floway-dev/upstream-azure';
 import { assertCustomUpstreamRecord, fetchCustomModels, projectCustomModels } from '@floway-dev/upstream-custom';
 
@@ -147,13 +147,14 @@ const discoverModels = async (
   record: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[],
   fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
 ): Promise<UpstreamModel[]> => await withRedactedCredentialEcho(fetcher, async trackedFetcher => {
   if (record.kind === 'custom') {
     const custom = assertCustomUpstreamRecord(record);
     const response = await fetchCustomModels(custom.config, trackedFetcher);
     return projectCustomModels(record, manualModels, response);
   }
-  return [...await createUpstream(record).instance.getModels(trackedFetcher, manualModels)];
+  return [...await createUpstream(record).instance.getModels({ fetcher: trackedFetcher, repo, manualModels })];
 });
 
 const runSavedRefresh = async (input: {
@@ -188,7 +189,7 @@ const runSavedRefresh = async (input: {
     } else {
       const createFetcher = input.mode === 'explicit' ? createValidatedPerRequestFetcher : createPerRequestFetcher;
       const fetcher = (await createFetcher(input.runtimeLocation, [record]))(record.id);
-      models = await discoverModels(record, manualModels, fetcher);
+      models = await discoverModels(record, manualModels, fetcher, createUpstreamRuntimeRepo(repo));
     }
   } catch (error) {
     if (input.mode === 'explicit' && isModelsRefreshConfigurationError(error)) throw error;

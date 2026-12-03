@@ -4,7 +4,7 @@ import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstr
 import type { ChatGPTAccessTokenEntry, ChatGPTUpstreamState } from '../src/state.ts';
 import { createChatGPTUpstream } from '../src/upstream.ts';
 import { noopUpstreamCallOptions, readJsonRequest, stubUpstreamModel } from '@floway-dev/test-utils';
-import { directFetcher, initUpstreamRuntimeRepo, type UpstreamRecord } from '@floway-dev/upstream';
+import { directFetcher, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const farFutureMs = Date.now() + 24 * 60 * 60 * 1000;
 
@@ -35,13 +35,14 @@ const recordWithAccessToken = (entry: ChatGPTAccessTokenEntry = freshAccessToken
 
 let current: UpstreamRecord | null;
 let repo: UpstreamStateRepoStub;
+let runtimeRepo: UpstreamRuntimeRepo;
 
 beforeEach(() => {
   current = recordWithAccessToken();
   repo = createUpstreamStateRepoStub(() => current, state => {
     current = { ...current!, state: state as ChatGPTUpstreamState };
   });
-  initUpstreamRuntimeRepo(() => ({ recordUpstreamMetric: async () => {}, upstreams: repo }));
+  runtimeRepo = { recordUpstreamMetric: async () => {}, upstreams: repo };
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -88,7 +89,7 @@ describe('createChatGPTUpstream', () => {
   test('getModels uses the cached access token when fresh and surfaces every catalog entry', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(modelsResponse());
     const instance = createChatGPTUpstream(baseRecord);
-    const models = await instance.instance.getModels(directFetcher);
+    const models = await instance.instance.getModels({ fetcher: directFetcher, repo: runtimeRepo });
     // Provider surfaces both visible and hidden upstream models — operators
     // can dispatch to `codex-auto-review` even though ChatGPT's UI hides it.
     expect(models.map(m => m.id)).toEqual(['gpt-5.4', 'codex-auto-review', 'gpt-image-2']);
@@ -107,7 +108,7 @@ describe('createChatGPTUpstream', () => {
       throw new Error(`unexpected fetch ${url}`);
     });
     const instance = createChatGPTUpstream(baseRecord);
-    const models = await instance.instance.getModels(directFetcher);
+    const models = await instance.instance.getModels({ fetcher: directFetcher, repo: runtimeRepo });
     expect(models.map(m => m.id)).toEqual(['gpt-5.4', 'codex-auto-review', 'gpt-image-2']);
     const urls = fetchSpy.mock.calls.map(c => typeof c[0] === 'string' ? c[0] : (c[0] as URL | Request).toString());
     expect(urls.some(u => u.includes('/oauth/token'))).toBe(true);
@@ -125,7 +126,7 @@ describe('createChatGPTUpstream', () => {
   test('getModels uses the refreshed access-token plan over import-time config', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => modelsResponse());
     current = recordWithAccessToken({ ...freshAccessToken, planType: 'free' });
-    const downgraded = await createChatGPTUpstream(baseRecord).instance.getModels(directFetcher);
+    const downgraded = await createChatGPTUpstream(baseRecord).instance.getModels({ fetcher: directFetcher, repo: runtimeRepo });
     expect(downgraded.map(model => model.id)).not.toContain('gpt-image-2');
 
     const importedFree: UpstreamRecord = {
@@ -133,7 +134,7 @@ describe('createChatGPTUpstream', () => {
       config: { accounts: [{ email: 'a@b.com', chatgptAccountId: 'acc', chatgptUserId: 'usr', planType: 'free' }] },
     };
     current = recordWithAccessToken({ ...freshAccessToken, planType: 'plus' });
-    const upgraded = await createChatGPTUpstream(importedFree).instance.getModels(directFetcher);
+    const upgraded = await createChatGPTUpstream(importedFree).instance.getModels({ fetcher: directFetcher, repo: runtimeRepo });
     expect(upgraded.map(model => model.id)).toContain('gpt-image-2');
   });
 
@@ -152,7 +153,7 @@ describe('createChatGPTUpstream', () => {
       },
       'generate',
       undefined,
-      noopUpstreamCallOptions(),
+      noopUpstreamCallOptions({ repo: runtimeRepo }),
     );
     expect(result.ok).toBe(true);
     expect(result.action).toBe('generate');
@@ -174,7 +175,7 @@ describe('createChatGPTUpstream', () => {
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
     const instance = createChatGPTUpstream(baseRecord);
     const model = stubUpstreamModel({ id: 'gpt-image-2', display_name: 'GPT-Image-2', kind: 'image', endpoints: { openaiImagesGenerations: {}, openaiImagesEdits: {} } });
-    const options = noopUpstreamCallOptions();
+    const options = noopUpstreamCallOptions({ repo: runtimeRepo });
     options.headers.set('originator', 'chatgpt_cca');
     const result = await instance.instance.callOpenAIImagesEdits(model, {
       images: [{ type: 'upload', file: new File(['image'], 'image.png', { type: 'image/png' }) }],

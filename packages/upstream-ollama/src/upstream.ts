@@ -127,8 +127,8 @@ export const createOllamaUpstream = (record: UpstreamRecord): Upstream => {
   // Cloud inference arms a paired usage/balance refresh. Account identity has
   // its own longer cadence. Token counting consumes neither, so it arms neither.
   const armProbes = (opts: UpstreamCallOptions): void => {
-    scheduleOllamaUsageProbe(record.id, config, state, opts.fetcher, opts.waitUntil);
-    scheduleOllamaAccountProbe(record.id, config, state, opts.fetcher, opts.waitUntil);
+    scheduleOllamaUsageProbe(record.id, config, state, opts.fetcher, opts.repo, opts.waitUntil);
+    scheduleOllamaAccountProbe(record.id, config, state, opts.fetcher, opts.repo, opts.waitUntil);
   };
 
   // Rate-limited responses also trigger a refresh so the balances explaining
@@ -184,7 +184,7 @@ export const createOllamaUpstream = (record: UpstreamRecord): Upstream => {
     callAlphaSearch: rejectUnsupported('callAlphaSearch'),
     callGeminiGenerateContent: rejectUnsupported('callGeminiGenerateContent'),
     callGeminiGenerateContentCountTokens: rejectUnsupported('callGeminiGenerateContentCountTokens'),
-    getModels: async (fetcher, manualModels = []) => {
+    getModels: async ({ fetcher, manualModels = [] }) => {
       const catalog = await fetchOllamaCatalog(config, fetcher);
       const overriddenIds = new Set(manualModels.map(m => m.upstreamModelId));
       const projectedManual = projectOllamaManualModels(record, manualModels);
