@@ -42,6 +42,7 @@ export interface MergeState {
   lastSeenModel: string | null;
   synthesizedResponseId: string;
   upstreamResponseSnapshot: OpenAIResponsesResultEx | undefined;
+  firstTurnResponseSnapshot: OpenAIResponsesResultEx | undefined;
 }
 
 export interface InterceptedFunctionCall {
@@ -183,6 +184,7 @@ export const createMergeState = (): MergeState => ({
   lastSeenModel: null,
   synthesizedResponseId: `resp_shim_${crypto.randomUUID().replace(/-/g, '')}`,
   upstreamResponseSnapshot: undefined,
+  firstTurnResponseSnapshot: undefined,
 });
 
 export const materializeAccumulatedOutput = (state: MergeState): OpenAIResponsesOutputItemEx[] => {
@@ -292,8 +294,9 @@ const isForcedServerToolChoice = (
     && typeof selector.name === 'string' && dispatchers.has(selector.name));
 };
 
-// The shim demotes forced choice to `auto` after the first turn, so synthesized
-// echoes restore the captured client shape rather than the final upstream echo.
+// Internal continuations may demote forced choice to `auto` or set `none` when
+// `max_tool_calls` is exhausted, so synthesized echoes restore the first-turn
+// client shape rather than the final upstream echo.
 const restoreEchoedToolChoice = (
   toolChoice: OpenAIResponsesToolChoice | null | undefined,
   active: readonly ActiveServerTool[],
@@ -504,19 +507,23 @@ const rewriteOutputIndex = (
 const captureTerminalEvent = (
   event: OpenAIResponsesStreamEventEx,
   merge: MergeState,
+  isFirstTurn: boolean,
 ): { status: UpstreamTerminal; usage: MergeUsage } | null => {
   if (event.type === 'response.completed') {
     merge.upstreamResponseSnapshot = event.response;
+    if (isFirstTurn) merge.firstTurnResponseSnapshot = event.response;
     return { status: { kind: 'completed' }, usage: usageOf(event.response.usage) };
   }
   if (event.type === 'response.failed') {
     if (merge.lastSeenModel === null && typeof event.response.model === 'string' && event.response.model.length > 0) merge.lastSeenModel = event.response.model;
     merge.upstreamResponseSnapshot = event.response;
+    if (isFirstTurn) merge.firstTurnResponseSnapshot = event.response;
     return { status: { kind: 'failed', response: event.response }, usage: usageOf(event.response.usage) };
   }
   if (event.type === 'response.incomplete') {
     if (merge.lastSeenModel === null && typeof event.response.model === 'string' && event.response.model.length > 0) merge.lastSeenModel = event.response.model;
     merge.upstreamResponseSnapshot = event.response;
+    if (isFirstTurn) merge.firstTurnResponseSnapshot = event.response;
     return { status: { kind: 'incomplete', response: event.response }, usage: usageOf(event.response.usage) };
   }
   return null;
@@ -730,6 +737,7 @@ export const consumeTurnStreaming = async function* (
       const reportedModel = event.response.model;
       if (typeof reportedModel === 'string' && reportedModel.length > 0) merge.lastSeenModel = reportedModel;
       merge.upstreamResponseSnapshot = event.response;
+      if (isFirstTurn) merge.firstTurnResponseSnapshot = event.response;
       ensureModel();
       if (isFirstTurn) {
         const status = event.type === 'response.queued' ? 'queued' : 'in_progress';
@@ -757,7 +765,7 @@ export const consumeTurnStreaming = async function* (
       continue;
     }
 
-    const terminal = captureTerminalEvent(event, merge);
+    const terminal = captureTerminalEvent(event, merge, isFirstTurn);
     if (terminal !== null) {
       terminalStatus = terminal.status;
       turnUsage = terminal.usage;
@@ -1022,20 +1030,23 @@ const synthesizeTerminalEnvelope = (
   if (state.lastSeenModel === null) {
     throw new Error('Server-tool shim cannot synthesize an OpenAI Responses terminal envelope before upstream `response.created` reports a model.');
   }
-  if (state.upstreamResponseSnapshot === undefined) {
+  if (state.upstreamResponseSnapshot === undefined || state.firstTurnResponseSnapshot === undefined) {
     throw new Error('Server-tool shim cannot synthesize an OpenAI Responses terminal envelope before upstream `response.created` is captured.');
   }
   const output = materializeAccumulatedOutput(state);
   const usage = usageForWire(state);
   const frame = SYNTHESIZED_TERMINAL_FRAME[kind.kind];
   const snapshot = state.upstreamResponseSnapshot;
+  const initialSnapshot = state.firstTurnResponseSnapshot;
   const restoredTools = restoreEchoedTools(snapshot.tools, active);
-  const restoredToolChoice = restoreEchoedToolChoice(snapshot.tool_choice, active);
+  const restoredToolChoice = restoreEchoedToolChoice(initialSnapshot.tool_choice, active);
+  const restoredMaxToolCalls = initialSnapshot.max_tool_calls;
+  const { tool_choice: _ignoredToolChoice, max_tool_calls: _ignoredMaxToolCalls, ...baseSnapshot } = snapshot;
   return eventFrame({
     type: frame.type,
     sequence_number: state.sequenceNumber++,
     response: {
-      ...snapshot,
+      ...baseSnapshot,
       id: state.synthesizedResponseId,
       object: 'response',
       model: state.lastSeenModel,
@@ -1043,6 +1054,7 @@ const synthesizeTerminalEnvelope = (
       output,
       ...(restoredTools !== undefined ? { tools: restoredTools } : {}),
       ...(restoredToolChoice !== undefined ? { tool_choice: restoredToolChoice } : {}),
+      ...(restoredMaxToolCalls !== undefined ? { max_tool_calls: restoredMaxToolCalls } : {}),
       ...(usage !== undefined ? { usage } : {}),
       ...(kind.kind === 'failed' ? { error: kind.error } : {}),
       ...(kind.kind === 'incomplete' ? { incomplete_details: kind.incompleteDetails } : {}),
@@ -1166,25 +1178,32 @@ async function* runMultiTurnLoop(args: {
         ...materializeAccumulatedOutput(merge).map(item => item as CanonicalOpenAIResponsesInputItem),
       ];
       const nextPayload: CanonicalOpenAIResponsesPayload = { ...ctx.payload, input: await expandServerToolHistory(nextCanonicalInput, active, replayCodec) };
-      if (loopState.remainingToolCalls !== undefined) {
-        nextPayload.max_tool_calls = Math.max(0, loopState.remainingToolCalls);
-      } else {
+      if (loopState.remainingToolCalls !== undefined && loopState.remainingToolCalls <= 0) {
+        // OpenResponses and OpenAI/Azure Responses enforce `minimum: 1` on `max_tool_calls`
+        // (0 is rejected with 400 `integer_below_min_value`). Omit `max_tool_calls` and
+        // signal exhaustion with `tool_choice: 'none'`, which also translates cleanly to
+        // non-Responses targets that do not carry `max_tool_calls`.
+        // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L1282-L1293
         delete nextPayload.max_tool_calls;
+        nextPayload.tool_choice = 'none';
+      } else {
+        if (loopState.remainingToolCalls !== undefined) {
+          nextPayload.max_tool_calls = loopState.remainingToolCalls;
+        } else {
+          delete nextPayload.max_tool_calls;
+        }
+
+        // OpenAI's allowed_tools mode "required" requires at least one listed tool;
+        // "auto" also permits a message.
+        // https://developers.openai.com/api/reference/resources/responses/methods/create
+        // After a server tool runs, Floway relaxes the forced choice for this internal
+        // continuation so the model can answer, keeping any allowed_tools subset.
+        if (demoteForcedServerToolChoiceAfterFirstTurn) {
+          const choice = nextPayload.tool_choice;
+          nextPayload.tool_choice = typeof choice === 'object' && choice?.type === 'allowed_tools' ? { ...choice, mode: 'auto' } : 'auto';
+        }
       }
       ctx.payload = nextPayload;
-
-      // OpenAI's allowed_tools mode "required" requires at least one listed tool;
-      // "auto" also permits a message.
-      // https://developers.openai.com/api/reference/resources/responses/methods/create
-      // After a server tool runs, Floway relaxes the forced choice for this internal
-      // continuation so the model can answer, keeping any allowed_tools subset.
-      if (demoteForcedServerToolChoiceAfterFirstTurn) {
-        const choice = ctx.payload.tool_choice;
-        ctx.payload = {
-          ...ctx.payload,
-          tool_choice: typeof choice === 'object' && choice?.type === 'allowed_tools' ? { ...choice, mode: 'auto' } : 'auto',
-        };
-      }
       loopState.iterationCount += 1;
 
       const nextResult = await run();
