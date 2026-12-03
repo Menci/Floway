@@ -309,6 +309,15 @@ const en = {
         auth: {
           bearer: 'Bearer Auth',
         },
+        clientProfile: {
+          label: 'Client profile',
+          description: 'Emulate a first-party client’s headers, system prompt, and metadata on non-matching requests while passing genuine client requests through untouched.',
+          claudeCodeEndpointHint: 'Applies only to Anthropic Messages requests. Enable Anthropic Messages under API paths to use this profile.',
+          options: {
+            none: 'None',
+            'claude-code': 'Claude Code',
+          },
+        },
         headers: {
           title: 'Upstream request headers',
           description: 'Each rule decides what one header carries to this upstream. Passthrough forwards the client’s value and is the only behavior that needs the client to send the header; an empty or typed value is written on every request.',
@@ -436,6 +445,14 @@ const en = {
             'rewrite-disallowed-mid-conv-system-to-user': {
               label: 'Rewrite Disallowed system Roles to user',
               description: 'Some models, such as Claude, allow inline `system` messages only at a turn boundary: a content-bearing system group must follow a `user` turn or a server-tool continuation, then precede an `assistant` turn or end the request.\nWhen this option is enabled, Floway preserves valid inline system messages and rewrites only content-bearing system messages in disallowed positions to `user`. Directive-only system messages remain unchanged.',
+            },
+            'rewrite-all-system-to-user': {
+              label: 'Rewrite All system Roles to user',
+              description: 'When this option is enabled, Floway rewrites all `system` and `developer` instructions as `user` messages before sending the request upstream. Non-empty top-level system instructions move to a leading `user` message. Floway sends an empty leading system instruction when it moves a top-level instruction or when the conversation did not originally start with a `user` message.',
+            },
+            'merge-consecutive-same-role-messages': {
+              label: 'Merge Consecutive Same-Role Messages',
+              description: 'Some upstreams require strict role alternation and reject adjacent messages with the same role.\nEnable this option to merge consecutive `user`, `developer`, or `system` messages into a single message after role rewrites, while leaving `assistant` messages, non-mergeable items, and distinct metadata intact.',
             },
             'rewrite-developer-to-system': {
               label: 'Rewrite developer Roles to system',

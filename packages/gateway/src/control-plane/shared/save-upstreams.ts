@@ -7,7 +7,7 @@ import type { StoredUpstreamRecord, UpstreamModelEntry, UpstreamModelsWritePaylo
 import { serializeStoredConfig, serializeStoredState } from '../../repo/upstream-json.ts';
 import { scheduleUpstreamModelsRefresh, supportsManualModels, upstreamRequiresNetworkForModels } from '../../upstreams/models-refresh.ts';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import { resolveEffectiveFlags, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
+import { CLIENT_PROFILE_DEFAULT_FLAGS, resolveEffectiveFlags, type FlagOverrides, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import { projectAzureModels } from '@floway-dev/upstream-azure';
 import { assertCustomUpstreamRecord, projectCustomManualModels } from '@floway-dev/upstream-custom';
 import { assertOllamaUpstreamRecord, projectOllamaManualModels } from '@floway-dev/upstream-ollama';
@@ -23,6 +23,12 @@ export interface UpstreamChange {
   readonly manualModels?: readonly UpstreamModelConfig[];
   readonly refreshContext: SaveRefreshContext;
 }
+
+const profileFlagsForRecord = (record: UpstreamRecord): FlagOverrides | undefined => {
+  if (record.kind !== 'custom') return undefined;
+  const { clientProfile } = assertCustomUpstreamRecord(record).config;
+  return clientProfile ? CLIENT_PROFILE_DEFAULT_FLAGS[clientProfile] : undefined;
+};
 
 const sameRemoteConnection = (previous: UpstreamRecord, next: UpstreamRecord): boolean => {
   if (previous.kind !== next.kind) return false;
@@ -161,12 +167,15 @@ const planReplaceModelsWrite = async (
     if (sameRemoteConnection(previous, next)) {
       const existingAuto = await repo.upstreamModels.listByUpstream(next.id, { source: 'auto' });
       const overriddenIds = new Set(effectiveManual.map(model => model.upstreamModelId));
-      const upstreamFlags = resolveEffectiveFlags([flagDefaultsForKind(next.kind), next.flagOverrides]);
+      const prevProfileFlags = profileFlagsForRecord(previous);
+      const nextProfileFlags = profileFlagsForRecord(next);
+      const profileFlagsChanged = serializeStoredConfig(prevProfileFlags ?? {}) !== serializeStoredConfig(nextProfileFlags ?? {});
+      const upstreamFlags = resolveEffectiveFlags([flagDefaultsForKind(next.kind), nextProfileFlags, next.flagOverrides]);
       const keptAuto: UpstreamModelEntry[] = existingAuto
         .filter(({ model }) => !overriddenIds.has(model.upstreamModelId))
         .map(({ model }) => ({
           source: 'auto',
-          model: flagsChanged ? { ...model, enabledFlags: upstreamFlags } : model,
+          model: flagsChanged || profileFlagsChanged ? { ...model, enabledFlags: upstreamFlags } : model,
         }));
       const manualRemoved = previousManualModels.some(prev => !overriddenIds.has(prev.upstreamModelId));
       const clearErrorForTransport = transportChanged && hadError;

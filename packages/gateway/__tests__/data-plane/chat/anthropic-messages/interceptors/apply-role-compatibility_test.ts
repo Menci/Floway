@@ -11,13 +11,13 @@ import { type ExecuteResult, eventResult, type FlagId } from '@floway-dev/upstre
 const gatewayCtx = mockChatGatewayCtx();
 const okEvents = (): Promise<ExecuteResult<ProtocolFrame<AnthropicMessagesStreamEventEx>>> =>
   Promise.resolve(eventResult((async function* (): AsyncGenerator<ProtocolFrame<AnthropicMessagesStreamEventEx>> {})(), testTelemetryModelIdentity));
+const rewriteAllSystemToUserFlag: FlagId = 'rewrite-all-system-to-user';
 
-const applyRoles = async (
-  messages: AnthropicMessagesMessage[],
+const applyInvokedRoles = async (
+  payload: AnthropicMessagesPayload,
   enabledFlags: ReadonlySet<FlagId>,
   targetApi: AnthropicMessagesInvocation['targetApi'] = 'anthropicMessages',
-): Promise<AnthropicMessagesMessage[]> => {
-  const payload: AnthropicMessagesPayload = { model: 'test-model', max_tokens: 1, messages };
+): Promise<AnthropicMessagesPayload> => {
   const invocation: AnthropicMessagesInvocation = {
     payload,
     candidate: stubModelCandidate({ enabledFlags }),
@@ -26,8 +26,58 @@ const applyRoles = async (
     anthropicBeta: [],
   };
   await withRoleCompatibilityApplied(invocation, gatewayCtx, okEvents);
-  return invocation.payload.messages;
+  return invocation.payload;
 };
+
+const applyRoles = async (messages: AnthropicMessagesMessage[], enabledFlags: ReadonlySet<FlagId>, targetApi?: AnthropicMessagesInvocation['targetApi']) =>
+  (await applyInvokedRoles({ model: 'test-model', max_tokens: 1, messages }, enabledFlags, targetApi)).messages;
+
+test('rewrites Anthropic system blocks and inline system roles to user', async () => {
+  const user = { role: 'user' as const, content: 'hello' };
+  const system = [{ type: 'text' as const, text: 'base rules', cache_control: { type: 'ephemeral' as const }, citations: null }];
+  const toolResult = { role: 'user' as const, content: [{ type: 'tool_result' as const, tool_use_id: 'toolu_1', content: 'result' }] };
+  const payload: AnthropicMessagesPayload = {
+    model: 'test-model',
+    max_tokens: 1,
+    system,
+    messages: [user, { role: 'system', content: 'inline rules' }, toolResult],
+  };
+  assertEquals(await applyInvokedRoles(payload, new Set([rewriteAllSystemToUserFlag])), {
+    ...payload,
+    system: '',
+    messages: [
+      { role: 'user', content: system },
+      user,
+      { role: 'user', content: 'inline rules' },
+      toolResult,
+    ],
+  });
+});
+
+test('keeps an Anthropic user-first conversation without a system prefix', async () => {
+  const payload: AnthropicMessagesPayload = {
+    model: 'test-model',
+    max_tokens: 1,
+    messages: [{ role: 'user', content: 'hello' }, { role: 'system', content: 'inline rules' }],
+  };
+  assertEquals(await applyInvokedRoles(payload, new Set([rewriteAllSystemToUserFlag])), {
+    ...payload,
+    messages: [{ role: 'user', content: 'hello' }, { role: 'user', content: 'inline rules' }],
+  });
+});
+
+test('sends an empty Anthropic system field for a leading inline system message', async () => {
+  const payload: AnthropicMessagesPayload = {
+    model: 'test-model',
+    max_tokens: 1,
+    messages: [{ role: 'system', content: 'inline rules' }, { role: 'user', content: 'hello' }],
+  };
+  assertEquals(await applyInvokedRoles(payload, new Set([rewriteAllSystemToUserFlag])), {
+    ...payload,
+    system: '',
+    messages: [{ role: 'user', content: 'inline rules' }, { role: 'user', content: 'hello' }],
+  });
+});
 
 test('rewrites only content-bearing system messages in disallowed Anthropic positions', async () => {
   const directive = { role: 'system' as const, content: [], output_config: { effort: 'high' as const } };
@@ -72,4 +122,53 @@ test('preserves valid content-bearing system turn boundaries', async () => {
   assertEquals(await applyRoles(beforeAssistant, flag), beforeAssistant);
   assertEquals(await applyRoles(atEnd, flag), atEnd);
   assertEquals(await applyRoles(afterServerToolResult, flag), afterServerToolResult);
+});
+
+test('merges consecutive user and content-bearing system messages without merging assistant or directive system messages', async () => {
+  const directive = { role: 'system' as const, content: [], output_config: { effort: 'high' as const } };
+  const result = await applyRoles(
+    [
+      { role: 'user', content: 'part 1' },
+      { role: 'user', content: 'part 2' },
+      { role: 'assistant', content: 'reply 1' },
+      { role: 'assistant', content: 'reply 2' },
+      { role: 'system', content: 'sys 1' },
+      { role: 'system', content: [{ type: 'text', text: 'sys 2' }] },
+      directive,
+      { role: 'system', content: 'sys 3' },
+      { role: 'user', content: [{ type: 'text', text: 'block 1' }] },
+      { role: 'user', content: 'tail text' },
+    ],
+    new Set<FlagId>(['merge-consecutive-same-role-messages']),
+  );
+
+  assertEquals(result, [
+    { role: 'user', content: 'part 1\n\npart 2' },
+    { role: 'assistant', content: 'reply 1' },
+    { role: 'assistant', content: 'reply 2' },
+    { role: 'system', content: [{ type: 'text', text: 'sys 1' }, { type: 'text', text: 'sys 2' }] },
+    directive,
+    { role: 'system', content: 'sys 3' },
+    { role: 'user', content: [{ type: 'text', text: 'block 1' }, { type: 'text', text: 'tail text' }] },
+  ]);
+});
+
+test('merges newly adjacent user messages after rewrite-all-system-to-user', async () => {
+  const result = await applyInvokedRoles(
+    {
+      model: 'test-model',
+      max_tokens: 1,
+      system: 'top rules',
+      messages: [
+        { role: 'user', content: 'hello' },
+        { role: 'system', content: 'inline rules' },
+      ],
+    },
+    new Set<FlagId>(['rewrite-all-system-to-user', 'merge-consecutive-same-role-messages']),
+  );
+
+  assertEquals(result.system, '');
+  assertEquals(result.messages, [
+    { role: 'user', content: 'top rules\n\nhello\n\ninline rules' },
+  ]);
 });

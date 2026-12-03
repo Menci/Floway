@@ -19,6 +19,8 @@ export const CUSTOM_DEFAULT_FLAGS: FlagDefaults = {
   'openai-responses-null-unresolved-function-call-namespace': true,
   'rewrite-mid-conv-system-to-user': false,
   'rewrite-disallowed-mid-conv-system-to-user': false,
+  'rewrite-all-system-to-user': false,
+  'merge-consecutive-same-role-messages': false,
   'rewrite-developer-to-system': false,
   'rewrite-system-to-developer': false,
   // `x-anthropic-billing-header:` from Claude Code clients is meaningful
