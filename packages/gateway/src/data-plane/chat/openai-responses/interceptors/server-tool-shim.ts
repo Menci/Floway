@@ -3,6 +3,7 @@ import { jsonrepair } from 'jsonrepair';
 import type { OpenAIResponsesInterceptor, OpenAIResponsesInvocation } from './types.ts';
 import type { ChatGatewayCtx } from '../../shared/gateway-ctx.ts';
 import { SidecarDomain } from '../../shared/sidecar-codec.ts';
+import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../usage.ts';
 import type { InterceptorRun } from '@floway-dev/interceptor';
 import { eventFrame, isJsonObject, parseJSONWithRawNumbers, sumBillableUsage, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
@@ -26,19 +27,11 @@ import {
 import type { SidecarCodec } from '@floway-dev/translate';
 import { decodeResponseBody, internalDebugErrorFields, toInternalDebugError, type EventResultMetadata, type ExecuteResult } from '@floway-dev/upstream';
 
-export interface MergeUsage {
-  input_tokens?: number;
-  output_tokens?: number;
-  total_tokens?: number;
-  input_tokens_details?: { cached_tokens: number };
-  output_tokens_details?: { reasoning_tokens: number };
-}
-
 export interface MergeState {
   sequenceNumber: number;
   outputIndex: number;
   accumulatedOutput: Map<number, OpenAIResponsesOutputItemEx>;
-  accumulatedUsage: MergeUsage;
+  accumulatedUsage: OpenAIResponsesUsage | undefined;
   lastSeenModel: string | null;
   synthesizedResponseId: string;
   upstreamResponseSnapshot: OpenAIResponsesResultEx | undefined;
@@ -169,7 +162,7 @@ export interface TurnSummary {
   dispatchedSlots: DispatchedServerToolSlot[];
   sawServerToolCall: boolean;
   sawClientToolCall: boolean;
-  turnUsage: MergeUsage;
+  turnUsage: OpenAIResponsesUsage | undefined;
   terminalStatus: UpstreamTerminal;
 }
 
@@ -179,7 +172,7 @@ export const createMergeState = (): MergeState => ({
   sequenceNumber: 0,
   outputIndex: 0,
   accumulatedOutput: new Map(),
-  accumulatedUsage: {},
+  accumulatedUsage: undefined,
   lastSeenModel: null,
   synthesizedResponseId: `resp_shim_${crypto.randomUUID().replace(/-/g, '')}`,
   upstreamResponseSnapshot: undefined,
@@ -188,58 +181,6 @@ export const createMergeState = (): MergeState => ({
 export const materializeAccumulatedOutput = (state: MergeState): OpenAIResponsesOutputItemEx[] => {
   const sorted = [...state.accumulatedOutput.keys()].sort((a, b) => a - b);
   return sorted.map(k => state.accumulatedOutput.get(k)!);
-};
-
-export const sumUsage = (a: MergeUsage, b: MergeUsage): MergeUsage => {
-  const out: MergeUsage = {};
-  const sumScalar = (key: 'input_tokens' | 'output_tokens' | 'total_tokens') => {
-    if (a[key] !== undefined || b[key] !== undefined) out[key] = (a[key] ?? 0) + (b[key] ?? 0);
-  };
-  sumScalar('input_tokens');
-  sumScalar('output_tokens');
-  sumScalar('total_tokens');
-  if (a.input_tokens_details !== undefined || b.input_tokens_details !== undefined) {
-    out.input_tokens_details = {
-      cached_tokens: (a.input_tokens_details?.cached_tokens ?? 0) + (b.input_tokens_details?.cached_tokens ?? 0),
-    };
-  }
-  if (a.output_tokens_details !== undefined || b.output_tokens_details !== undefined) {
-    out.output_tokens_details = {
-      reasoning_tokens: (a.output_tokens_details?.reasoning_tokens ?? 0) + (b.output_tokens_details?.reasoning_tokens ?? 0),
-    };
-  }
-  return out;
-};
-
-const usageForWire = (state: MergeState): NonNullable<OpenAIResponsesResultEx['usage']> | undefined => {
-  const u = state.accumulatedUsage;
-  if (
-    u.input_tokens === undefined
-    && u.output_tokens === undefined
-    && u.total_tokens === undefined
-    && u.input_tokens_details === undefined
-    && u.output_tokens_details === undefined
-  ) {
-    return undefined;
-  }
-  return {
-    input_tokens: u.input_tokens ?? 0,
-    output_tokens: u.output_tokens ?? 0,
-    total_tokens: u.total_tokens ?? 0,
-    ...(u.input_tokens_details !== undefined ? { input_tokens_details: u.input_tokens_details } : {}),
-    ...(u.output_tokens_details !== undefined ? { output_tokens_details: u.output_tokens_details } : {}),
-  };
-};
-
-const usageOf = (usage: OpenAIResponsesResultEx['usage']): MergeUsage => {
-  if (usage == null) return {};
-  const out: MergeUsage = {};
-  if (usage.input_tokens !== undefined) out.input_tokens = usage.input_tokens;
-  if (usage.output_tokens !== undefined) out.output_tokens = usage.output_tokens;
-  if (usage.total_tokens !== undefined) out.total_tokens = usage.total_tokens;
-  if (usage.input_tokens_details !== undefined) out.input_tokens_details = usage.input_tokens_details;
-  if (usage.output_tokens_details !== undefined) out.output_tokens_details = usage.output_tokens_details;
-  return out;
 };
 
 const rewriteHostedToolChoice = (
@@ -504,20 +445,20 @@ const rewriteOutputIndex = (
 const captureTerminalEvent = (
   event: OpenAIResponsesStreamEventEx,
   merge: MergeState,
-): { status: UpstreamTerminal; usage: MergeUsage } | null => {
+): { status: UpstreamTerminal; usage: OpenAIResponsesUsage | undefined } | null => {
   if (event.type === 'response.completed') {
     merge.upstreamResponseSnapshot = event.response;
-    return { status: { kind: 'completed' }, usage: usageOf(event.response.usage) };
+    return { status: { kind: 'completed' }, usage: event.response.usage ?? undefined };
   }
   if (event.type === 'response.failed') {
     if (merge.lastSeenModel === null && typeof event.response.model === 'string' && event.response.model.length > 0) merge.lastSeenModel = event.response.model;
     merge.upstreamResponseSnapshot = event.response;
-    return { status: { kind: 'failed', response: event.response }, usage: usageOf(event.response.usage) };
+    return { status: { kind: 'failed', response: event.response }, usage: event.response.usage ?? undefined };
   }
   if (event.type === 'response.incomplete') {
     if (merge.lastSeenModel === null && typeof event.response.model === 'string' && event.response.model.length > 0) merge.lastSeenModel = event.response.model;
     merge.upstreamResponseSnapshot = event.response;
-    return { status: { kind: 'incomplete', response: event.response }, usage: usageOf(event.response.usage) };
+    return { status: { kind: 'incomplete', response: event.response }, usage: event.response.usage ?? undefined };
   }
   return null;
 };
@@ -694,7 +635,7 @@ export const consumeTurnStreaming = async function* (
   const dispatchedSlots: DispatchedServerToolSlot[] = [];
   let sawServerToolCall = false;
   let sawClientToolCall = false;
-  let turnUsage: MergeUsage = {};
+  let turnUsage: OpenAIResponsesUsage | undefined = undefined;
   let terminalStatus: UpstreamTerminal | undefined = undefined;
   let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
 
@@ -1026,7 +967,7 @@ const synthesizeTerminalEnvelope = (
     throw new Error('Server-tool shim cannot synthesize an OpenAI Responses terminal envelope before upstream `response.created` is captured.');
   }
   const output = materializeAccumulatedOutput(state);
-  const usage = usageForWire(state);
+  const usage = state.accumulatedUsage;
   const frame = SYNTHESIZED_TERMINAL_FRAME[kind.kind];
   const snapshot = state.upstreamResponseSnapshot;
   const restoredTools = restoreEchoedTools(snapshot.tools, active);
@@ -1119,7 +1060,7 @@ async function* runMultiTurnLoop(args: {
   let midStreamError: unknown = undefined;
   try {
     let currentTurn: TurnSummary = yield* consumeBilledTurn(turn1Iter, args.firstResult, metadata);
-    merge.accumulatedUsage = sumUsage(merge.accumulatedUsage, currentTurn.turnUsage);
+    merge.accumulatedUsage = sumOpenAIResponsesUsage(merge.accumulatedUsage, currentTurn.turnUsage);
     while (true) {
       const turn = currentTurn;
 
@@ -1204,7 +1145,7 @@ async function* runMultiTurnLoop(args: {
         nextResult,
         metadata,
       );
-      merge.accumulatedUsage = sumUsage(merge.accumulatedUsage, currentTurn.turnUsage);
+      merge.accumulatedUsage = sumOpenAIResponsesUsage(merge.accumulatedUsage, currentTurn.turnUsage);
     }
   } catch (error) {
     if (merge.lastSeenModel === null) {

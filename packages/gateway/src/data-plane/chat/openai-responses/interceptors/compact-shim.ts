@@ -64,6 +64,7 @@ import type { OpenAIResponsesInterceptor, OpenAIResponsesInvocation } from './ty
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../shared/base64url-json.ts';
 import { isJsonObject } from '../../../../shared/json-helpers.ts';
 import { syntheticEventsFromCompaction, syntheticEventsFromResult } from '../items/output.ts';
+import { sumOpenAIResponsesUsage } from '../usage.ts';
 import { sumBillableUsage, type ProtocolFrame } from '@floway-dev/protocols/common';
 import { collectOpenAIResponsesProtocolEventsToResult, createRandomOpenAIResponsesItemId, isOpenAIResponsesCompactionItem, type CanonicalOpenAIResponsesPayload, type CanonicalOpenAIResponsesInputItem, type OpenAIResponsesOutputItemEx, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import { type EventResultMetadata, type ExecuteResult } from '@floway-dev/upstream';
@@ -216,38 +217,6 @@ export const expandShimCompactionItems = (payload: CanonicalOpenAIResponsesPaylo
 
 type ChainRun = () => Promise<ExecuteResult<ProtocolFrame<OpenAIResponsesStreamEventEx>>>;
 
-type ResponseUsage = NonNullable<OpenAIResponsesResultEx['usage']>;
-
-const sumResponseUsage = (left: ResponseUsage | null | undefined, right: ResponseUsage | null | undefined): ResponseUsage | undefined => {
-  if (left == null) return right ?? undefined;
-  if (right == null) return left;
-  return {
-    input_tokens: left.input_tokens + right.input_tokens,
-    output_tokens: left.output_tokens + right.output_tokens,
-    total_tokens: left.total_tokens + right.total_tokens,
-    ...(left.input_tokens_details !== undefined || right.input_tokens_details !== undefined
-      ? {
-          input_tokens_details: {
-            cached_tokens: (left.input_tokens_details?.cached_tokens ?? 0) + (right.input_tokens_details?.cached_tokens ?? 0),
-            ...(
-              left.input_tokens_details?.cache_write_tokens !== undefined
-              || right.input_tokens_details?.cache_write_tokens !== undefined
-                ? { cache_write_tokens: (left.input_tokens_details?.cache_write_tokens ?? 0) + (right.input_tokens_details?.cache_write_tokens ?? 0) }
-                : {}
-            ),
-          },
-        }
-      : {}),
-    ...(left.output_tokens_details !== undefined || right.output_tokens_details !== undefined
-      ? {
-          output_tokens_details: {
-            reasoning_tokens: (left.output_tokens_details?.reasoning_tokens ?? 0) + (right.output_tokens_details?.reasoning_tokens ?? 0),
-          },
-        }
-      : {}),
-  };
-};
-
 const resultMetadata = async (
   result: Extract<ExecuteResult<ProtocolFrame<OpenAIResponsesStreamEventEx>>, { type: 'events' }>,
 ): Promise<EventResultMetadata> =>
@@ -396,7 +365,7 @@ const simulateCompaction = async (ctx: OpenAIResponsesInvocation, run: ChainRun)
     throw new Error('OpenAI Responses compact shim: the summarization turn closed no assistant text to summarize');
   }
 
-  const combinedUsage = sumResponseUsage(cacheSharingTurn.response.usage, fallbackTurn.response.usage);
+  const combinedUsage = sumOpenAIResponsesUsage(cacheSharingTurn.response.usage, fallbackTurn.response.usage);
   const combinedResponse: OpenAIResponsesResultEx = {
     ...fallbackTurn.response,
     ...(combinedUsage === undefined ? {} : { usage: combinedUsage }),
@@ -466,7 +435,7 @@ const decryptNativeCompaction = async (
     if (text.length === 0) {
       throw new Error('OpenAI Responses compact decryption: the replay turn closed no assistant text');
     }
-    usage = sumResponseUsage(usage, replayResponse.usage);
+    usage = sumOpenAIResponsesUsage(usage, replayResponse.usage);
     const replayMetadata = await resultMetadata(replayResult);
     const billableUsage = sumBillableUsage(metadata.billableUsage, replayMetadata.billableUsage);
     metadata = {
