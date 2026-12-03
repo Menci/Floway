@@ -4,9 +4,27 @@ import { createFetcher } from '../../src/dial/fetcher.ts';
 import type { ProxyEntry } from '../../src/dial/proxy-catalog.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
-import { buildCustomUpstreamRecord } from '../test-utils/app.ts';
 import { ProxyDialError, type ProxyConfig, type SocketDial } from '@floway-dev/proxy';
-import { isReplayableBody, type ReplayableBody } from '@floway-dev/upstream';
+import type { UpstreamRecord } from '@floway-dev/upstream';
+
+const buildCustomUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
+  id: 'up_custom',
+  kind: 'custom',
+  name: 'Custom',
+  enabled: true,
+  usageRefreshIntervalMinutes: 0,
+  sortOrder: 0,
+  createdAt: '2026-06-01T00:00:00Z',
+  updatedAt: '2026-06-01T00:00:00Z',
+  flagOverrides: {},
+  disabledPublicModelIds: [],
+  proxyFallbackList: [],
+  modelPrefix: null,
+  hue: 210,
+  config: { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test' },
+  state: null,
+  ...overrides,
+});
 
 const stubSocketDial: SocketDial = {
   connect: async () => {
@@ -171,6 +189,7 @@ describe('createFetcher', () => {
   it('rethrows AbortError without continuing the chain', async () => {
     const repo = await seededRepo();
     const calls: string[] = [];
+    const abort = new AbortController();
     const fetcher = createFetcher({
       repo,
       upstreamId: 'u',
@@ -183,29 +202,23 @@ describe('createFetcher', () => {
       },
       runDirectFetch: async () => {
         calls.push('direct');
+        abort.abort();
         throw new DOMException('client gone', 'AbortError');
       },
       runDirectConnect: async () => new Response('direct connect'),
       socketDial: () => stubSocketDial,
     });
-    await expect(fetcher('https://api.openai.com', { method: 'GET' }))
+    await expect(fetcher('https://api.openai.com', { method: 'GET', signal: abort.signal }))
       .rejects.toMatchObject({ name: 'AbortError' });
     expect(calls).toEqual(['direct']);
     // No proxy was attempted, so backoff stays empty.
     expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
   });
 
-  it('opens a fresh replayable body stream for each fallback attempt', async () => {
+  it('replays a buffered Uint8Array body cleanly across fallback attempts', async () => {
     const repo = await seededRepo();
-    let opens = 0;
     const observed: string[] = [];
-    const body: ReplayableBody = {
-      contentLength: 12,
-      open: () => {
-        opens += 1;
-        return new Blob(['request body']).stream();
-      },
-    };
+    const body = new TextEncoder().encode('request body');
     const fetcher = createFetcher({
       repo,
       upstreamId: 'u',
@@ -213,13 +226,13 @@ describe('createFetcher', () => {
       runtimeLocation: 'TEST',
       proxyById: new Map([['a', proxyA]]),
       runProxied: async (_config, _target, request) => {
-        if (request.body instanceof Uint8Array || request.body === undefined) throw new Error('expected replayable body');
-        observed.push(await new Response(request.body.open()).text());
+        if (!(request.body instanceof Uint8Array)) throw new Error('expected Uint8Array body');
+        observed.push(new TextDecoder().decode(request.body));
         throw new ProxyDialError('proxy unavailable', 'tcp-connect');
       },
       runDirectFetch: async (_url, init) => {
-        if (!isReplayableBody(init.body)) throw new Error('expected replayable body');
-        observed.push(await new Response(init.body.open()).text());
+        if (!(init.body instanceof Uint8Array)) throw new Error('expected Uint8Array body');
+        observed.push(new TextDecoder().decode(init.body));
         return new Response('direct');
       },
       runDirectConnect: async () => new Response('direct connect'),
@@ -230,7 +243,6 @@ describe('createFetcher', () => {
 
     expect(await response.text()).toBe('direct');
     expect(observed).toEqual(['request body', 'request body']);
-    expect(opens).toBe(2);
   });
 
   it('does not discard a healthy Response when the success-path backoff clear rejects', async () => {

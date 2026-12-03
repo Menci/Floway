@@ -1,10 +1,19 @@
-import { createFetcher } from './fetcher.ts';
-import { loadProxyCatalog } from './proxy-catalog.ts';
+import { createFetcher, type CreateFetcherInput } from './fetcher.ts';
+import { createLazyProxyCatalog, loadProxyCatalog } from './proxy-catalog.ts';
+import type { HttpCapture } from '../dump/http-capture.ts';
 import { getRepo } from '../repo/index.ts';
 import { entryMatchesColo, isDirectFallbackId, normalizeProxyFallbackList } from '../repo/proxy-fallback-list.ts';
+import type { Repo } from '../repo/types.ts';
 import { getFetch, getHttpContentDecoders, getSocketDial } from '@floway-dev/platform';
 import { runDirectConnectRequest, runProxiedRequest } from '@floway-dev/proxy';
-import type { Fetcher, ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
+import type {
+  Fetcher,
+  ProxyFallbackEntry,
+  UpstreamFetcherOptions,
+  UpstreamRecord,
+  UpstreamServices,
+  UpstreamSnapshot,
+} from '@floway-dev/upstream';
 
 export class InvalidProxyConfigurationError extends Error {
   constructor(message: string, cause?: unknown) {
@@ -12,6 +21,88 @@ export class InvalidProxyConfigurationError extends Error {
     this.name = 'InvalidProxyConfigurationError';
   }
 }
+
+export interface RunUpstreamFetcherOptions {
+  readonly repo: Pick<Repo, 'proxies' | 'proxyBackoffs'>;
+  readonly runtimeLocation: string | null;
+  readonly capture?: HttpCapture;
+  readonly runProxied?: CreateFetcherInput['runProxied'];
+  readonly runDirectFetch?: Fetcher;
+  readonly runDirectConnect?: CreateFetcherInput['runDirectConnect'];
+  readonly socketDial?: CreateFetcherInput['socketDial'];
+  readonly contentDecoders?: CreateFetcherInput['contentDecoders'];
+}
+
+export interface RunUpstreamFetcher {
+  readonly fetcher: UpstreamServices['fetcher'];
+  readonly unwrappedFetcher: UpstreamServices['fetcher'];
+}
+
+// Per-run lazy upstream fetcher resolver shared across data-plane calls,
+// auxiliary token exchanges/probes, and isolated sub-requests. Proxy catalog
+// records are loaded on demand and cached alongside raw per-upstream fetchers
+// keyed by upstream id, while HttpCapture wrapping applies only to data-plane
+// calls so auxiliary and sub-request traffic never pollutes capture.exchanges.
+export const createRunUpstreamFetcher = (options: RunUpstreamFetcherOptions): RunUpstreamFetcher => {
+  const catalog = createLazyProxyCatalog(options.repo);
+  const rawByUpstreamId = new Map<string, Promise<Fetcher>>();
+  const capturedByUpstreamId = new Map<string, Promise<Fetcher>>();
+
+  const buildRawFetcher = async (upstream: UpstreamSnapshot): Promise<Fetcher> => {
+    const matched = upstream.proxyFallbackList.filter(entry => entryMatchesColo(entry, options.runtimeLocation));
+    const referencedProxyIds = new Set<string>();
+    for (const entry of matched) {
+      if (!isDirectFallbackId(entry.id)) referencedProxyIds.add(entry.id);
+    }
+    const { proxyById, parseErrors } = await catalog.resolve(referencedProxyIds);
+    const bad = matched.find(entry => parseErrors.has(entry.id));
+    if (bad !== undefined) {
+      const err = parseErrors.get(bad.id)!;
+      return async () => {
+        throw new Error(`upstream ${upstream.id} references malformed proxy ${bad.id}: ${err.message}`);
+      };
+    }
+    return createFetcher({
+      repo: options.repo,
+      upstreamId: upstream.id,
+      fallbackList: upstream.proxyFallbackList,
+      runtimeLocation: options.runtimeLocation,
+      proxyById,
+      runProxied: options.runProxied ?? runProxiedRequest,
+      runDirectFetch: options.runDirectFetch ?? getFetch(),
+      runDirectConnect: options.runDirectConnect ?? runDirectConnectRequest,
+      socketDial: options.socketDial ?? getSocketDial,
+      contentDecoders: options.contentDecoders ?? getHttpContentDecoders,
+    });
+  };
+
+  const unwrappedFetcher: UpstreamServices['fetcher'] = (upstream: UpstreamSnapshot): Promise<Fetcher> => {
+    let cached = rawByUpstreamId.get(upstream.id);
+    if (cached === undefined) {
+      cached = buildRawFetcher(upstream);
+      rawByUpstreamId.set(upstream.id, cached);
+    }
+    return cached;
+  };
+
+  const fetcher: UpstreamServices['fetcher'] = (
+    upstream: UpstreamSnapshot,
+    fetchOptions?: UpstreamFetcherOptions,
+  ): Promise<Fetcher> => {
+    if (fetchOptions?.purpose === 'auxiliary' || options.capture === undefined) {
+      return unwrappedFetcher(upstream);
+    }
+    let cached = capturedByUpstreamId.get(upstream.id);
+    if (cached === undefined) {
+      const capture = options.capture;
+      cached = unwrappedFetcher(upstream).then(raw => capture.wrapFetcher(raw, upstream.id));
+      capturedByUpstreamId.set(upstream.id, cached);
+    }
+    return cached;
+  };
+
+  return { fetcher, unwrappedFetcher };
+};
 
 // Parse failures on individual proxy rows are isolated to the upstreams that
 // actually request their fetcher: a single malformed URL does not take down
@@ -39,10 +130,6 @@ const createFetcherResolver = async (
   const { proxyById, parseErrors: proxyParseErrors } = await loadProxyCatalog(repo, referencedProxyIds);
 
   return upstreamId => {
-    // Fail loud on an unknown upstream id. Silently substituting `[]`
-    // would route the request through direct-fetch only, masking a stale
-    // api-key→upstream binding or a typo in the caller as a working
-    // proxy-bypass.
     const list = fallbackById.get(upstreamId);
     if (list === undefined) {
       throw new Error(`unknown upstream id requested from per-request fetcher: ${upstreamId}`);

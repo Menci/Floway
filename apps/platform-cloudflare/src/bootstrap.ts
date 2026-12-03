@@ -17,10 +17,10 @@ import {
   initFetch,
   initFileStore,
   initImageCacheStore,
-  initImageProcessor,
   initRuntimeKind,
   initSocketDial,
   initTimingSafeEqual,
+  type ImageProcessor,
   type SqlDatabase,
 } from '@floway-dev/platform';
 
@@ -41,7 +41,7 @@ export interface CloudflareEnv {
 // than 503 on first use of the absent binding.
 const REQUIRED_BINDINGS = ['DB', 'FILES', 'IMAGES', 'KV', 'EXECUTION_DO'] as const;
 
-export const bootstrapCloudflarePlatform = (env: CloudflareEnv): { db: SqlDatabase } => {
+export const bootstrapCloudflarePlatform = (env: CloudflareEnv): { db: SqlDatabase; imageProcessor: ImageProcessor } => {
   const missing = REQUIRED_BINDINGS.filter(name => env[name] === undefined);
   if (missing.length > 0) {
     throw new Error(
@@ -62,9 +62,9 @@ export const bootstrapCloudflarePlatform = (env: CloudflareEnv): { db: SqlDataba
   const files = new R2FileStore(env.FILES);
   initFileStore(files);
   initImageCacheStore(new KvImageCacheStore(env.KV, IMAGE_CACHE_POLICY));
-  initImageProcessor(createCloudflareImageProcessor(env.IMAGES));
+  const imageProcessor = createCloudflareImageProcessor(env.IMAGES);
   initSocketDial(cloudflareSocketDial);
   initDumpStore(new FileDumpStore(env.DB, files));
   initDumpBroker(new DurableObjectChannelBroker<DumpMetadata>(env.EXECUTION_DO, dumpCodec));
-  return { db: env.DB };
+  return { db: env.DB, imageProcessor };
 };

@@ -77,7 +77,6 @@ const projectList = [
   './packages/agent-setup/tsconfig.scripts.json',
   './packages/gateway/tsconfig.json',
   './packages/http/tsconfig.json',
-  './packages/interceptor/tsconfig.json',
   './packages/pipeline/tsconfig.json',
   './packages/platform/tsconfig.json',
   './packages/protocols/tsconfig.json',
@@ -248,6 +247,26 @@ const config: Linter.Config[] = [
     files: ['packages/http/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: BASE_RESTRICTED_IMPORT_PATTERNS }],
+    },
+  },
+  {
+    // Gateway data-plane routing and pipelines consume opaque `UpstreamPlugin`
+    // instances injected via services and never import concrete provider
+    // packages statically.
+    files: [
+      'packages/gateway/src/data-plane/pipelines/**/*.ts',
+      'packages/gateway/src/data-plane/routes.ts',
+    ],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          {
+            group: ['@floway-dev/upstream-*', '@floway-dev/upstream-*/*'],
+            message: 'Data-plane pipelines and routes must consume opaque UpstreamPlugin instances from services, not import concrete @floway-dev/upstream-* packages.',
+          },
+        ],
+      }],
     },
   },
   {

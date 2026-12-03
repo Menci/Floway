@@ -3,6 +3,7 @@ import { upstreamErrorMessage } from './shared.ts';
 import { fullUpstreamActionError } from '../../access-control/upstream-edit.ts';
 import { userFromContext } from '../../middleware/auth.ts';
 import type { CtxWithJson } from '../../middleware/zod-validator.ts';
+import { createUpstreamRuntimeRepo, getRepo } from '../../repo/index.ts';
 import { getRuntimeLocation } from '../../runtime/runtime-info.ts';
 import type { kimiCodeUsageBody } from '../schemas.ts';
 import type { Fetcher } from '@floway-dev/upstream';
@@ -21,9 +22,10 @@ export const kimiCodeUsage = async (c: CtxWithJson<typeof kimiCodeUsageBody>) =>
   } catch (error) {
     return c.json({ error: upstreamErrorMessage(error) }, 400);
   }
+  const runtimeRepo = createUpstreamRuntimeRepo(getRepo());
   const [usage, account] = await Promise.allSettled([
-    refreshKimiCodeUsageProbe(record.id, config, fetcher),
-    refreshKimiCodeAccountProbe(record.id, config, fetcher),
+    refreshKimiCodeUsageProbe(record.id, config, fetcher, runtimeRepo),
+    refreshKimiCodeAccountProbe(record.id, config, fetcher, runtimeRepo),
   ]);
   if (usage.status === 'rejected') return c.json({ error: upstreamErrorMessage(usage.reason) }, 502);
   return c.json({

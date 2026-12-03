@@ -41,7 +41,7 @@
   "dependencies": {
     "@floway-dev/agent-setup": "workspace:*",
     "@floway-dev/http": "workspace:*",
-    "@floway-dev/interceptor": "workspace:*",
+    "@floway-dev/pipeline": "workspace:*",
     "@floway-dev/platform": "workspace:*",
     "@floway-dev/protocols": "workspace:*",
     "@floway-dev/upstream": "workspace:*",
@@ -60,7 +60,6 @@
     "hono": "^4.13.20",
     "http-dates": "1.2.0",
     "jsonrepair": "^3.14.0",
-    "klona": "2.0.6",
     "nanoid": "^5.1.16",
     "ulid": "^3.0.2",
     "zod": "^4.4.3"
