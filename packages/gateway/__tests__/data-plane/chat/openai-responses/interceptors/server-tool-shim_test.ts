@@ -1200,6 +1200,87 @@ test('usage cached_tokens reported on one turn carries through (last-turn omissi
   assertEquals(completed.response.usage?.input_tokens_details, { cached_tokens: 7 });
 });
 
+test('single-turn response preserves input_tokens_details.cache_write_tokens on the wire', async () => {
+  makeStubDeps();
+  const shim = withOpenAIResponsesWebSearchShim;
+  const inv = makeInvocation();
+
+  const turn: ScriptedTurn = [
+    mkResponseCreated(),
+    mkResponseInProgress(),
+    mkMessageAdded(0),
+    mkMessageDone(0, 'direct answer'),
+    mkResponseCompleted({
+      input_tokens: 100,
+      output_tokens: 40,
+      total_tokens: 140,
+      input_tokens_details: { cached_tokens: 20, cache_write_tokens: 30 },
+      output_tokens_details: { reasoning_tokens: 12 },
+    }),
+  ];
+
+  const result = await shim(inv, makeGatewayCtx(), scriptedRun([turn]).run);
+  assert(result.type === 'events');
+  const events = eventPayloads(await collectFrames(result.events));
+  const completed = events.find((e): e is Extract<OpenAIResponsesStreamEventEx, { type: 'response.completed' }> => e.type === 'response.completed');
+  assert(completed !== undefined);
+  assertEquals(completed.response.usage, {
+    input_tokens: 100,
+    output_tokens: 40,
+    total_tokens: 140,
+    input_tokens_details: { cached_tokens: 20, cache_write_tokens: 30 },
+    output_tokens_details: { reasoning_tokens: 12 },
+  });
+});
+
+test('multi-turn response sums input_tokens_details.cache_write_tokens across turns', async () => {
+  makeStubDeps();
+  const shim = withOpenAIResponsesWebSearchShim;
+  const inv = makeInvocation();
+
+  const turn1Args = JSON.stringify({ search_query: [{ q: 'q1' }] });
+  const turn1: ScriptedTurn = [
+    mkResponseCreated(),
+    mkResponseInProgress(),
+    mkFunctionCallAdded(0, 'call_1', SHIM_TOOL_NAME),
+    mkFunctionCallArgsDone(0, turn1Args),
+    mkFunctionCallDone(0, 'call_1', SHIM_TOOL_NAME, turn1Args),
+    mkResponseCompleted({
+      input_tokens: 100,
+      output_tokens: 50,
+      total_tokens: 150,
+      input_tokens_details: { cached_tokens: 10, cache_write_tokens: 25 },
+      output_tokens_details: { reasoning_tokens: 5 },
+    }),
+  ];
+  const turn2: ScriptedTurn = [
+    mkResponseCreated(),
+    mkResponseInProgress(),
+    mkMessageAdded(0),
+    mkMessageDone(0, 'done'),
+    mkResponseCompleted({
+      input_tokens: 120,
+      output_tokens: 20,
+      total_tokens: 140,
+      input_tokens_details: { cached_tokens: 35, cache_write_tokens: 15 },
+      output_tokens_details: { reasoning_tokens: 7 },
+    }),
+  ];
+
+  const result = await shim(inv, makeGatewayCtx(), scriptedRun([turn1, turn2]).run);
+  assert(result.type === 'events');
+  const events = eventPayloads(await collectFrames(result.events));
+  const completed = events.find((e): e is Extract<OpenAIResponsesStreamEventEx, { type: 'response.completed' }> => e.type === 'response.completed');
+  assert(completed !== undefined);
+  assertEquals(completed.response.usage, {
+    input_tokens: 220,
+    output_tokens: 70,
+    total_tokens: 290,
+    input_tokens_details: { cached_tokens: 45, cache_write_tokens: 40 },
+    output_tokens_details: { reasoning_tokens: 12 },
+  });
+});
+
 test('upstream sends an error event before response.created: shim forwards it without inventing a response', async () => {
   makeStubDeps();
   const shim = withOpenAIResponsesWebSearchShim;
