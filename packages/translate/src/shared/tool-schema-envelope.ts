@@ -35,18 +35,46 @@ const relocateSchema = (schema: Record<string, unknown>, rebaseReferences: boole
   // Fragment references in a schema resource with its own $id resolve against that resource.
   const rebase = rebaseReferences && typeof schema.$id !== 'string';
   const relocateChild = (value: unknown): unknown => isPlainJSONObject(value) ? relocateSchema(value, rebase) : value;
-  return Object.fromEntries(Object.entries(schema).map(([keyword, value]) => {
+  let changed = false;
+  const entries = Object.entries(schema).map(([keyword, value]): [string, unknown] => {
     if (DYNAMIC_RECURSION_KEYS.has(keyword)) {
       throw new TranslateInputException('Cannot translate a tool schema with a root combinator and dynamic recursive references.');
     }
-    if (keyword === '$ref' && rebase && typeof value === 'string') return [keyword, rewriteLocalReference(value)];
-    if (SCHEMA_MAP_KEYWORDS.has(keyword) && isPlainJSONObject(value)) {
-      return [keyword, Object.fromEntries(Object.entries(value).map(([name, child]) => [name, relocateChild(child)]))];
+    if (keyword === '$ref' && rebase && typeof value === 'string') {
+      const rewritten = rewriteLocalReference(value);
+      if (rewritten !== value) changed = true;
+      return [keyword, rewritten];
     }
-    if (SCHEMA_ARRAY_KEYWORDS.has(keyword) && Array.isArray(value)) return [keyword, value.map(relocateChild)];
-    if (SCHEMA_VALUE_KEYWORDS.has(keyword)) return [keyword, relocateChild(value)];
+    if (SCHEMA_MAP_KEYWORDS.has(keyword) && isPlainJSONObject(value)) {
+      let mapChanged = false;
+      const relocatedEntries = Object.entries(value).map(([name, child]): [string, unknown] => {
+        const relocated = relocateChild(child);
+        if (relocated !== child) mapChanged = true;
+        return [name, relocated];
+      });
+      if (!mapChanged) return [keyword, value];
+      changed = true;
+      return [keyword, Object.fromEntries(relocatedEntries)];
+    }
+    if (SCHEMA_ARRAY_KEYWORDS.has(keyword) && Array.isArray(value)) {
+      let arrayChanged = false;
+      const relocatedItems = value.map(item => {
+        const relocated = relocateChild(item);
+        if (relocated !== item) arrayChanged = true;
+        return relocated;
+      });
+      if (!arrayChanged) return [keyword, value];
+      changed = true;
+      return [keyword, relocatedItems];
+    }
+    if (SCHEMA_VALUE_KEYWORDS.has(keyword)) {
+      const relocated = relocateChild(value);
+      if (relocated !== value) changed = true;
+      return [keyword, relocated];
+    }
     return [keyword, value];
-  }));
+  });
+  return changed ? Object.fromEntries(entries) : schema;
 };
 
 // Anthropic Messages `input_schema` and GenerateContent `parametersJsonSchema`

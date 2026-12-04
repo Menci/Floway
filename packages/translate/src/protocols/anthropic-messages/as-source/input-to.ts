@@ -1,5 +1,3 @@
-import { klona } from 'klona/json';
-
 import { partitionAnthropicMessagesTurns, type AnthropicMessagesConversationTurn } from './conversation-turns.ts';
 import type { AnthropicMessagesSourceAssistantTurn } from './round-trip.ts';
 import type { SourceReading, SourceTurnSlot } from '../../../composition/reading.ts';
@@ -307,7 +305,7 @@ const toolToIR = (tool: AnthropicMessagesClientTool): IRInputTool => {
     type: 'function',
     name: tool.name,
     ...(tool.description === undefined ? {} : { description: tool.description }),
-    parameters: klona(tool.input_schema),
+    parameters: tool.input_schema,
     ...(tool.strict === undefined ? {} : { strict: tool.strict }),
   };
 };
@@ -349,7 +347,7 @@ const anthropicMessagesSettingsToIR = (payload: AnthropicMessagesPayload): IRInp
   // Messages schemas are strict. We assign a stable name because the source format has none.
   // https://platform.claude.com/docs/en/build-with-claude/structured-outputs
   const outputFormat: IRInputOutputFormat | undefined = format?.type === 'json_schema'
-    ? { type: 'json_schema', name: 'messages_response', schema: klona(format.schema), strict: true }
+    ? { type: 'json_schema', name: 'messages_response', schema: format.schema, strict: true }
     : undefined;
 
   const reasoningEffort = reasoningEffortToIR(payload);

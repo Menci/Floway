@@ -10,16 +10,11 @@ export interface DuplexStream {
   writable: WritableStream<Uint8Array>;
 }
 
-export interface ReplayableBody {
-  readonly contentLength: number;
-  open(): ReadableStream<Uint8Array>;
-}
-
 // Callers thread cancellation as `AbortSignal | undefined`, so the slot admits
 // an explicit `undefined`; `toRequestInit` drops it before a runtime `fetch`,
 // whose own `RequestInit` does not.
 export type FetchInit = Omit<RequestInit, 'body' | 'signal'> & {
-  body?: BodyInit | ReplayableBody | null;
+  body?: BodyInit | null;
   signal?: AbortSignal | null | undefined;
 };
 
@@ -46,7 +41,7 @@ export type HttpHeaderLines = readonly (readonly [name: string, value: string])[
  * transport; this package has no knowledge of the dial target).
  *
  * Caller-supplied `Content-Length`, `Transfer-Encoding`, and
- * `Connection` are stripped: the body's measured or declared length is
+ * `Connection` are stripped: the body's measured length is
  * the source of truth, and this layer is one-shot per duplex (it always
  * emits `Connection: close`) so a `keep-alive` would mislead the server
  * into reusing a transport we plan to tear down.
@@ -56,8 +51,8 @@ export interface HttpRequest {
   /** Path + query string, e.g. `/v1/messages?stream=true`. */
   path: string;
   headers: HttpHeaderLines;
-  /** Optional bytes or a fresh-stream factory with an exact content length. */
-  body?: Uint8Array | ReplayableBody;
+  /** Optional request body bytes. */
+  body?: Uint8Array;
 }
 
 /**

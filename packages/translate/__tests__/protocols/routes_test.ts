@@ -83,46 +83,35 @@ const gemini: GeminiGenerateContentRequest = {
   generationConfig: { responseSchema: formatSchema, stopSequences: ['END'], maxOutputTokens: 16 },
 };
 
-const objectsIn = (value: unknown): Set<object> => {
-  const objects = new Set<object>();
-  const visit = (current: unknown): void => {
-    if (typeof current !== 'object' || current === null || objects.has(current)) return;
-    objects.add(current);
-    for (const child of Object.values(current)) visit(child);
-  };
-  visit(value);
-  return objects;
+const deepFreeze = <T>(value: T): T => {
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const child of Object.values(value)) deepFreeze(child);
+  return value;
 };
 
 const translations: Array<{ name: string; source: unknown; translate: () => Promise<unknown> }> = [
-  { name: 'Responses to Chat Completions', source: responses, translate: async () => (expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(responses, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Responses to Anthropic Messages', source: responses, translate: async () => (expectTrip(await routeOpenAIResponsesViaAnthropicMessages(responses, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Responses to Gemini', source: responses, translate: async () => (expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent(responses, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Chat Completions to Responses', source: chat, translate: async () => (expectTrip(await routeOpenAIChatCompletionsViaOpenAIResponses(chat, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Chat Completions to Anthropic Messages', source: chat, translate: async () => (expectTrip(await routeOpenAIChatCompletionsViaAnthropicMessages(chat, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Chat Completions to Gemini', source: chat, translate: async () => (expectTrip(await routeOpenAIChatCompletionsViaGeminiGenerateContent(chat, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Anthropic Messages to Responses', source: anthropic, translate: async () => (expectTrip(await routeAnthropicMessagesViaOpenAIResponses(anthropic, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Anthropic Messages to Chat Completions', source: anthropic, translate: async () => (expectTrip(await routeAnthropicMessagesViaOpenAIChatCompletions(anthropic, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Anthropic Messages to Gemini', source: anthropic, translate: async () => (expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent(anthropic, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Gemini to Responses', source: gemini, translate: async () => (expectTrip(await routeGeminiGenerateContentViaOpenAIResponses(gemini, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Gemini to Chat Completions', source: gemini, translate: async () => (expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions(gemini, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Gemini to Anthropic Messages', source: gemini, translate: async () => (expectTrip(await routeGeminiGenerateContentViaAnthropicMessages(gemini, { sidecarCodec: createTestSidecarCodec('test-codec-scope'), fallbackMaxOutputTokens: 16 }))).target },
+  { name: 'Responses to Chat Completions', source: responses, translate: async () => (expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(deepFreeze(structuredClone(responses)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Responses to Anthropic Messages', source: responses, translate: async () => (expectTrip(await routeOpenAIResponsesViaAnthropicMessages(deepFreeze(structuredClone(responses)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Responses to Gemini', source: responses, translate: async () => (expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent(deepFreeze(structuredClone(responses)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Chat Completions to Responses', source: chat, translate: async () => (expectTrip(await routeOpenAIChatCompletionsViaOpenAIResponses(deepFreeze(structuredClone(chat)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Chat Completions to Anthropic Messages', source: chat, translate: async () => (expectTrip(await routeOpenAIChatCompletionsViaAnthropicMessages(deepFreeze(structuredClone(chat)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Chat Completions to Gemini', source: chat, translate: async () => (expectTrip(await routeOpenAIChatCompletionsViaGeminiGenerateContent(deepFreeze(structuredClone(chat)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Anthropic Messages to Responses', source: anthropic, translate: async () => (expectTrip(await routeAnthropicMessagesViaOpenAIResponses(deepFreeze(structuredClone(anthropic)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Anthropic Messages to Chat Completions', source: anthropic, translate: async () => (expectTrip(await routeAnthropicMessagesViaOpenAIChatCompletions(deepFreeze(structuredClone(anthropic)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Anthropic Messages to Gemini', source: anthropic, translate: async () => (expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent(deepFreeze(structuredClone(anthropic)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Gemini to Responses', source: gemini, translate: async () => (expectTrip(await routeGeminiGenerateContentViaOpenAIResponses(deepFreeze(structuredClone(gemini)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Gemini to Chat Completions', source: gemini, translate: async () => (expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions(deepFreeze(structuredClone(gemini)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Gemini to Anthropic Messages', source: gemini, translate: async () => (expectTrip(await routeGeminiGenerateContentViaAnthropicMessages(deepFreeze(structuredClone(gemini)), { sidecarCodec: createTestSidecarCodec('test-codec-scope'), fallbackMaxOutputTokens: 16 }))).target },
 ];
 
-test.each(translations)('$name owns its target payload without retaining source or prior target objects', async ({ source, translate }) => {
+test.each(translations)('$name translates deeply frozen payloads without mutating source state', async ({ source, translate }) => {
   const original = structuredClone(source);
   const first = await translate();
   const second = await translate();
-  const sourceObjects = objectsIn(source);
-  const firstObjects = objectsIn(first);
-  const secondObjects = objectsIn(second);
 
   assertEquals(source, original);
-  for (const object of firstObjects) assertEquals(sourceObjects.has(object), false);
-  for (const object of secondObjects) {
-    assertEquals(sourceObjects.has(object), false);
-    assertEquals(firstObjects.has(object), false);
-  }
+  assertEquals(first, second);
 });
 
 test.each([

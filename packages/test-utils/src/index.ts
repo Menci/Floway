@@ -20,4 +20,13 @@ export type {
   TerminalStageContractOptions,
   ThroughStageContractOptions,
 } from './pipeline.ts';
-export { mockPerfTelemetryContext, noopAnthropicMessagesUpstreamCallOptions, noopUpstreamCallOptions, stubInternalModel, stubUpstream, stubUpstreamModel, stubUpstreamRuntimeRepo, stubModelCandidate, testTelemetryModelIdentity } from './stubs.ts';
+export {
+  mockPerfTelemetryContext,
+  stubInternalModel,
+  stubUpstreamModel,
+  stubUpstreamPlugin,
+  stubUpstreamRuntimeRepo,
+  stubUpstreamServices,
+  stubUpstreamSnapshot,
+  testTelemetryModelIdentity,
+} from './stubs.ts';

@@ -1,5 +1,5 @@
-import { openaiChatCompletionsErrorPayloadMessage } from './errors.ts';
-import type { OpenAIChatCompletionsChoiceNonStreaming, OpenAIChatCompletionsChoiceNonStreamingEx, OpenAIChatCompletionsDelta, OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsAssistantOutputMessageEx, OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsResultEx, OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsToolCall, OpenAIChatCompletionsAudio, OpenAIChatCompletionsLogprobs } from './index.ts';
+import { isOpenAIChatCompletionsErrorEvent, openaiChatCompletionsErrorPayloadMessage } from './errors.ts';
+import type { OpenAIChatCompletionsChoiceNonStreaming, OpenAIChatCompletionsChoiceNonStreamingEx, OpenAIChatCompletionsDelta, OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsAssistantOutputMessageEx, OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsResultEx, OpenAIChatCompletionsStreamEventEx, OpenAIChatCompletionsToolCall, OpenAIChatCompletionsAudio, OpenAIChatCompletionsLogprobs } from './index.ts';
 import { isJsonObject } from '../common/json.ts';
 import { captureExtras } from '../common/reassemble-extras.ts';
 
@@ -177,14 +177,14 @@ const finalizeChoice = (choice: ChoiceAccumulator): OpenAIChatCompletionsChoiceN
   };
 };
 
-export async function reassembleOpenAIChatCompletionsEvents(chunks: AsyncIterable<OpenAIChatCompletionsStreamEvent>): Promise<OpenAIChatCompletionsResultEx> {
+export async function reassembleOpenAIChatCompletionsEvents(chunks: AsyncIterable<OpenAIChatCompletionsStreamEventEx>): Promise<OpenAIChatCompletionsResultEx> {
   const accumulator = createOpenAIChatCompletionsEventAccumulator();
   for await (const chunk of chunks) accumulator.accept(chunk);
   return accumulator.result();
 }
 
 export interface OpenAIChatCompletionsEventAccumulator {
-  accept: (chunk: OpenAIChatCompletionsStreamEvent) => void;
+  accept: (chunk: OpenAIChatCompletionsStreamEventEx) => void;
   result: () => OpenAIChatCompletionsResultEx;
 }
 
@@ -198,9 +198,10 @@ export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatComplet
   const choices = new Map<number, ChoiceAccumulator>();
   const chunkExtras: Record<string, unknown> = {};
 
-  const accept = (chunk: OpenAIChatCompletionsStreamEvent): void => {
-    const errorMessage = openaiChatCompletionsErrorPayloadMessage(chunk);
-    if (errorMessage !== null) throw new Error(`Upstream OpenAI Chat Completions SSE error: ${errorMessage}`);
+  const accept = (chunk: OpenAIChatCompletionsStreamEventEx): void => {
+    if (isOpenAIChatCompletionsErrorEvent(chunk)) {
+      throw new Error(`Upstream OpenAI Chat Completions SSE error: ${openaiChatCompletionsErrorPayloadMessage(chunk)}`);
+    }
 
     if (!id && chunk.id) {
       id = chunk.id;

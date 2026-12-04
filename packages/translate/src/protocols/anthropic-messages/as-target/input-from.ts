@@ -185,18 +185,21 @@ const parseArguments = (argumentsJson: string): unknown => {
   }
 };
 
+const isObjectSchema = (schema: Readonly<Record<string, unknown>>): schema is AnthropicMessagesClientTool['input_schema'] =>
+  schema.type === 'object';
+
 const toolFromIR = (tool: IRInputTool): AnthropicMessagesClientTool => {
   const schema = tool.type === 'function'
     ? tool.parameters ?? { type: 'object', properties: {} }
     : buildCustomToolInputSchema(tool.format);
-  if (schema.type !== 'object') throw new TranslateInputException('Anthropic Messages function tools require an object input schema.');
+  if (!isObjectSchema(schema)) throw new TranslateInputException('Anthropic Messages function tools require an object input schema.');
   return {
     // Messages states this kind for a declaration that is not one of its own
     // native tool types, which is every declaration this IR carries.
     type: 'custom',
     name: tool.name,
     ...(tool.description === undefined ? {} : { description: tool.description }),
-    input_schema: { ...schema, type: 'object' },
+    input_schema: schema,
     ...(tool.type === 'function' && tool.strict !== undefined ? { strict: tool.strict } : {}),
   };
 };

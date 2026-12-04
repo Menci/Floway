@@ -14,10 +14,10 @@
 // decision of which flags default on for its own upstream (and, when
 // per-model differentiation matters, per model). Vendor-specific
 // knowledge lives inside the provider package that talks to that vendor. See
-// `UpstreamModule.defaultFlags` in `provider.ts` for the module surface, and
-// each provider package's `defaults.ts` for the per-kind constants themselves.
-// Per-model deltas are provider-internal: `createXxxProvider` computes them
-// once and stakes the result into `UpstreamModel.enabledFlags`.
+// `UpstreamPlugin.defaultFlags` for the plugin surface, and each provider
+// package's `defaults.ts` for the per-kind constants themselves. Per-model
+// deltas are computed by each provider and stored in
+// `UpstreamModel.enabledFlags`.
 
 export const OPTIONAL_FLAG_IDS = [
   'vendor-deepseek',
@@ -109,10 +109,11 @@ export const parseFlagOverridesWire = (value: unknown): FlagOverrides =>
     unknownIds: ids => `Unknown flag_overrides ids: ${ids.join(', ')}`,
   });
 
-// Reduce ordered flag layers to the effective enabled set. Layers apply
-// left-to-right; a later layer's explicit `true` re-enables a previously-off
-// flag, an explicit `false` overrides any earlier `true`, and an absent key
-// inherits the previous layer's decision. `undefined` layers are skipped.
+// Reduce ordered flag layers to the deterministic, sorted, deduplicated list of
+// effective enabled flags. Layers apply left-to-right; a later layer's explicit
+// `true` re-enables a previously-off flag, an explicit `false` overrides any
+// earlier `true`, and an absent key inherits the previous layer's decision.
+// `undefined` layers are skipped.
 //
 // Canonical layer order across every provider:
 //   1. Provider upstream default (per-kind constant)
@@ -125,11 +126,9 @@ export const parseFlagOverridesWire = (value: unknown): FlagOverrides =>
 // survive an upstream-wide operator override. Operators who genuinely
 // want to opt out of a provider's per-model call switch the row to
 // Manual and override there — explicit and visible in the dashboard.
-// The function itself doesn't enforce this order; each provider's
-// `createXxx` composes its layer list in this shape.
 export const resolveEffectiveFlags = (
   layers: readonly (FlagOverrides | undefined)[],
-): ReadonlySet<FlagId> => {
+): readonly FlagId[] => {
   const effective = new Set<FlagId>();
   for (const layer of layers) {
     if (!layer) continue;
@@ -138,5 +137,10 @@ export const resolveEffectiveFlags = (
       else effective.delete(id);
     }
   }
-  return effective;
+  return [...effective].sort();
 };
+
+export const hasFlag = (
+  target: { readonly enabledFlags: readonly FlagId[] } | readonly FlagId[],
+  flag: FlagId,
+): boolean => ('enabledFlags' in target ? target.enabledFlags : target).includes(flag);

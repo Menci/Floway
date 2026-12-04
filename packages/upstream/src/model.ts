@@ -140,15 +140,15 @@ export interface InternalAliasedFrom {
   readonly targets: readonly AliasTarget[];
 }
 
-// Per-upstream projection returned by every provider's `getModels` and
-// the shape every provider's `callXxx(model, ...)` takes at dispatch time.
-// Carries the same metadata as `InternalModel` plus `upstreamData` (opaque
-// provider-private invocation data whose shape is owned by the emitting
-// provider), `enabledFlags` (the effective flag set for the model on the
-// emitting upstream, already resolved through every layer), and `flagOverrides` (optional dashboard-only
-// view of the per-model layer that fed into `enabledFlags`). Providers only
-// ever see their own emission — the surrounding `InternalModel` map is
-// assembled by the registry.
+// Per-upstream projection returned by every provider's `getModels` and carried
+// in `model` request facts at dispatch time. Carries the same metadata as
+// `InternalModel` plus `upstreamData` (opaque provider-private invocation data
+// whose shape is owned by the emitting provider), `enabledFlags` (the effective
+// flag list for the model on the emitting upstream, already resolved through
+// every layer), and `flagOverrides` (optional dashboard-only view of the
+// per-model layer that fed into `enabledFlags`). Providers only ever see their
+// own emission — the surrounding `InternalModel` map is assembled by the
+// registry.
 export interface UpstreamModel extends ModelMetadata {
   // The provider-neutral upstream catalog id shown on auto rows and used when
   // an opaque-blob scope omits its key. A provider that selects a request-time
@@ -158,7 +158,7 @@ export interface UpstreamModel extends ModelMetadata {
   upstreamData?: unknown;
   rerankTarget?: RerankTarget;
   decisionTarget?: DecisionTarget;
-  enabledFlags: ReadonlySet<FlagId>;
+  enabledFlags: readonly FlagId[];
   // Provider's per-model flag call as a sparse override — each entry
   // states the provider's opinion for that flag on this specific
   // model. Absent when the provider has no per-model call on this

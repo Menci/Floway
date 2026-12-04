@@ -1,52 +1,55 @@
 import { expect, test } from 'vitest';
 
-import { jsonRequestBody } from '../src/json-request.ts';
+import { encodeJsonBody, jsonByteChunks } from '../src/json-request.ts';
 import { jsonInteger } from '@floway-dev/protocols/common';
 
-const readChunks = async (body: ReturnType<typeof jsonRequestBody>): Promise<Uint8Array[]> => {
-  const chunks: Uint8Array[] = [];
-  for await (const chunk of body.open()) chunks.push(chunk);
-  return chunks;
-};
+const textDecoder = new TextDecoder();
 
-test('preserves exact raw integer tokens through snapshots and repeated request serialization', async () => {
+test('encodeJsonBody preserves exact raw integer tokens without precision loss', () => {
   const value = { properties: { items: { maxItems: jsonInteger(9007199254740993n) } } };
   const expected = '{"properties":{"items":{"maxItems":9007199254740993}}}';
-  const body = jsonRequestBody(value);
-  value.properties.items.maxItems = 1;
-  expect(body.contentLength).toBe(new TextEncoder().encode(expected).byteLength);
-  expect(await new Response(body.open()).text()).toBe(expected);
-  expect(await new Response(body.open()).text()).toBe(expected);
+  const bytes = encodeJsonBody(value);
+
+  expect(textDecoder.decode(bytes)).toBe(expected);
+  expect(bytes.byteLength).toBe(new TextEncoder().encode(expected).byteLength);
+});
+
+test('encodeJsonBody preserves custom Proxy ownKeys order by identity', () => {
+  const target: Record<string, number> = { a: 1, b: 2, c: 3 };
+  const proxy = new Proxy(target, {
+    ownKeys: () => ['c', 'a', 'b'],
+  });
+
+  const bytes = encodeJsonBody({ wrapped: proxy });
+  expect(textDecoder.decode(bytes)).toBe('{"wrapped":{"c":3,"a":1,"b":2}}');
 });
 
 test.each([
   { plain: 'text', escaped: '\b\f\n\r\t"\\', unicode: '中文😀', lone: '\ud800' },
   { exponent: 1e21, negativeExponent: -1e21, largeInteger: 1e20 },
-])('matches JSON.stringify bytes for JSON request values', async value => {
+])('encodeJsonBody matches JSON.stringify bytes for JSON request values', value => {
   const expected = JSON.stringify(value);
-  const body = jsonRequestBody(value);
+  const bytes = encodeJsonBody(value);
 
-  expect(body.contentLength).toBe(new TextEncoder().encode(expected).byteLength);
-  expect(await new Response(body.open()).text()).toBe(expected);
-  expect(await new Response(body.open()).text()).toBe(expected);
+  expect(bytes).toEqual(new TextEncoder().encode(expected));
 });
 
-test('streams a multi-image document without coalescing the complete payload', async () => {
+test('encodeJsonBody and jsonByteChunks handle large multi-image payloads cleanly', () => {
   const image = 'A'.repeat(1024 * 1024);
   const value = { input: Array.from({ length: 4 }, (_, index) => ({ index, image })) };
-  const body = jsonRequestBody(value);
 
-  const chunks = await readChunks(body);
-  const decoder = new TextDecoder();
-  const output = chunks.map(chunk => decoder.decode(chunk, { stream: true })).join('') + decoder.decode();
+  const chunks = [...jsonByteChunks(value)];
+  const body = encodeJsonBody(value);
+  const expected = JSON.stringify(value);
 
-  expect(output).toBe(JSON.stringify(value));
-  expect(Math.max(...chunks.map(chunk => chunk.byteLength))).toBeLessThan(body.contentLength / 2);
+  expect(textDecoder.decode(body)).toBe(expected);
+  expect(chunks.length).toBeGreaterThan(2);
+  expect(Math.max(...chunks.map(chunk => chunk.byteLength))).toBeLessThan(body.byteLength / 2);
 });
 
-test('rejects circular request values before dispatch', () => {
+test('encodeJsonBody rejects circular request values', () => {
   const value: { self?: unknown } = {};
   value.self = value;
 
-  expect(() => jsonRequestBody(value)).toThrow();
+  expect(() => encodeJsonBody(value)).toThrow(TypeError);
 });

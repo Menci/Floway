@@ -1,4 +1,13 @@
 import { isOpenAIResponsesTerminalEvent, type OpenAIResponsesResultEx, openaiResponsesResultToEvents, type OpenAIResponsesStreamEventEx } from './index.ts';
+import {
+  abortedProtocolStreamError,
+  decodeSSEFrames,
+  decodeTargetStreamFrames,
+  type ProtocolStreamError,
+  streamErr,
+  streamOk,
+  type StreamResult,
+} from '../common/decode-stream.ts';
 import { parseTargetStreamFrames } from '../common/parse-events.ts';
 import { parseSSEStream } from '../common/parse-sse.ts';
 import { doneFrame, eventFrame, type ProtocolFrame } from '../common/sse.ts';
@@ -102,3 +111,71 @@ export const parseOpenAIResponsesStream = (
     yield eventFrame(stamp(event));
   }
 })();
+
+export interface DecodeOpenAIResponsesStreamOptions {
+  signal?: AbortSignal | undefined;
+}
+
+export const decodeOpenAIResponsesStream = async function* <TTransport = unknown>(
+  bytes: AsyncIterable<StreamResult<Uint8Array, TTransport>>,
+  options: DecodeOpenAIResponsesStreamOptions = {},
+): AsyncGenerator<StreamResult<OpenAIResponsesStreamEventEx, ProtocolStreamError<TTransport>>, void, void> {
+  const { signal } = options;
+  let sawStructured = false;
+  const sentWrapperTypes = new Set<OpenAIResponsesStreamEventEx['type']>();
+  const { stamp, stampNext } = sequencer();
+
+  for await (const frame of decodeTargetStreamFrames<OpenAIResponsesStreamEventEx, TTransport>(
+    decodeSSEFrames(bytes, { signal }),
+    {
+      protocol: 'OpenAI Responses',
+      malformedJsonEventName: 'response',
+      signal,
+    },
+  )) {
+    if (!frame.ok) {
+      yield frame;
+      return;
+    }
+    if (frame.value.type === 'done') return;
+
+    const frameEvent = frame.value.frame.type === 'sse' ? frame.value.frame.event : undefined;
+    if (((frame.value.data as { type?: string }).type ?? frameEvent) === 'ping') continue;
+
+    const event = projectSseJsonEvent(frame.value.data, frameEvent);
+    const structured = isStructuredOpenAIResponsesEvent(event);
+    const terminal = isOpenAIResponsesTerminalEvent(event);
+
+    if (!sawStructured && terminal && !structured && 'response' in event) {
+      let expanded: ReturnType<typeof openaiResponsesResultToEvents>;
+      try {
+        expanded = openaiResponsesResultToEvents((event as { response: OpenAIResponsesResultEx }).response);
+      } catch (error) {
+        if (signal?.aborted) {
+          yield streamErr(abortedProtocolStreamError(signal));
+          return;
+        }
+        yield streamErr({
+          kind: 'parse',
+          message: error instanceof Error ? error.message : String(error),
+          raw: frame.value.frame.data,
+          cause: error,
+        });
+        return;
+      }
+      for (const item of expanded) {
+        if (sentWrapperTypes.has(item.event.type)) continue;
+        yield streamOk(stampNext(item.event));
+      }
+      return;
+    }
+
+    if (!sawStructured && structured) {
+      sawStructured = true;
+    }
+
+    if (!sawStructured && (event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress')) sentWrapperTypes.add(event.type);
+    yield streamOk(stamp(event));
+    if (terminal) return;
+  }
+};

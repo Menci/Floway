@@ -1,33 +1,26 @@
-import { isReplayableBody, toRequestInit } from '@floway-dev/http';
-import type { Fetcher, FetchInit, HttpHeaderLines } from '@floway-dev/http';
+import { toRequestInit } from '@floway-dev/http';
+import type { Fetcher, FetchInit } from '@floway-dev/http';
 
-export type { Fetcher, FetchInit, HttpHeaderLines, ReplayableBody } from '@floway-dev/http';
-export { isReplayableBody, toRequestInit } from '@floway-dev/http';
+export type { Fetcher, FetchInit, HttpHeaderLines } from '@floway-dev/http';
+export { toRequestInit } from '@floway-dev/http';
 
-export const directFetcher: Fetcher = (url, init) => {
-  const body = init.body;
-  if (!isReplayableBody(body)) return fetch(url, toRequestInit(init, body));
-  return Promise.reject(new Error('Replayable request bodies require a runtime-composed direct fetcher'));
-};
+export const directFetcher: Fetcher = (url, init) => fetch(url, toRequestInit(init));
 
 // extraHeaders are merged on top of the helper's own default headers. They
 // are field lines rather than a `Headers` so a caller can send one name
 // several times — see HttpHeaderLines.
 export interface UpstreamFetchOptions {
-  extraHeaders?: HttpHeaderLines;
+  extraHeaders?: readonly (readonly [name: string, value: string])[];
   fetcher: Fetcher;
-  /** See UpstreamCallOptions.wrapUpstreamCall — same contract. */
   wrapUpstreamCall: <T>(dispatch: () => Promise<T>) => Promise<T>;
 }
 
-// Identity wrapper for callers that don't participate in per-request TTFT
-// timing — model-listing helpers and interceptor sub-calls that dispatch
-// outside the primary data-plane fetch.
+// Identity wrapper for callers outside per-request timing — model-listing
+// helpers and auxiliary probes.
 export const identityWrapUpstreamCall = <T>(dispatch: () => Promise<T>): Promise<T> => dispatch();
 
-// Transfer a request into the fetcher exactly once. The wrapper used for
-// upstream-call timing can outlive dispatch for the whole network wait; clearing
-// its slot immediately leaves the fetcher as the request's only owner.
+// Transfer a request into the fetcher exactly once. Clearing the slot
+// immediately leaves the fetcher as the request's only owner.
 export const dispatchUpstreamFetch = (
   options: Pick<UpstreamFetchOptions, 'fetcher' | 'wrapUpstreamCall'>,
   url: string,

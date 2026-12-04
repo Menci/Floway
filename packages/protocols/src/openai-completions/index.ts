@@ -55,6 +55,23 @@ export interface OpenAICompletionsStreamEvent {
   system_fingerprint?: string;
 }
 
+export interface OpenAICompletionsErrorPayload {
+  message?: string;
+  type?: string;
+  code?: string | number | null;
+  param?: string | null;
+  provider_specific_fields?: Record<string, unknown>;
+  [field: string]: unknown;
+}
+
+export interface OpenAICompletionsErrorEvent {
+  error: OpenAICompletionsErrorPayload | string;
+}
+
+export type OpenAICompletionsStreamEventEx =
+  | OpenAICompletionsStreamEvent
+  | OpenAICompletionsErrorEvent;
+
 export interface OpenAICompletionsChoice {
   index: number;
   text: string;
@@ -72,5 +89,11 @@ export interface OpenAICompletionsResult {
   system_fingerprint?: string;
 }
 
+export {
+  decodeOpenAICompletionsStream,
+  isOpenAICompletionsErrorEvent,
+  openaiCompletionsErrorPayloadMessage,
+  type DecodeOpenAICompletionsStreamOptions,
+} from './stream.ts';
 export { reassembleOpenAICompletionsEvents } from './reassemble.ts';
 export { openaiCompletionsProtocolFrameToSSEFrame } from './to-sse.ts';

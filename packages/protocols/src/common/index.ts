@@ -14,6 +14,18 @@ export * from './opaque-value.ts';
 export * from './sse.ts';
 export * from './parse-sse.ts';
 export * from './parse-events.ts';
+export {
+  decodeSSEFrames,
+  decodeTargetStreamFrames,
+  streamErr,
+  streamOk,
+  type DecodeSSEFramesOptions,
+  type DecodeTargetStreamFramesOptions,
+  type ProtocolStreamError,
+  type StreamErr,
+  type StreamOk,
+  type StreamResult,
+} from './decode-stream.ts';
 export * from './preferences.ts';
 
 export { isJsonObject, isRawNumber, jsonInteger, parseJsonNumber, parseJSONWithRawNumbers, type JsonNumber, type JsonObject } from './json.ts';

@@ -1,5 +1,3 @@
-import { klona } from 'klona/json';
-
 import { partitionGeminiGenerateContentTurns, type GeminiGenerateContentConversationTurn as GeminiGenerateContentTurn } from './conversation-turns.ts';
 import type { GeminiGenerateContentSourceAssistantTurn } from './round-trip.ts';
 import { geminiFunctionParameters, geminiResponseSchema } from './schema.ts';
@@ -276,7 +274,7 @@ const geminiGenerateContentSettingsToIR = (payload: GeminiGenerateContentRequest
   const effort = statedLevel ?? (budget === 0 ? 'none' : undefined);
   const schema = config === undefined ? undefined : geminiResponseSchema(config);
   const outputFormat: IRInputOutputFormat | undefined = schema !== undefined
-    ? { type: 'json_schema', schema: klona(schema), name: 'gemini_response' }
+    ? { type: 'json_schema', schema, name: 'gemini_response' }
     : config?.responseMimeType === 'application/json' ? { type: 'json_object' } : undefined;
   const serviceTier = generateContentServiceTierToIR(payload.serviceTier);
 
