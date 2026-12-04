@@ -167,7 +167,10 @@ export const synthesizeCatalogEntry = (
   if (base === undefined) {
     const instructions = synthesizedBaseInstructions(model.id, model.display_name ?? model.id);
     entry.model_messages = { instructions_template: instructions };
-    entry.base_instructions = instructions;
+    if (!capabilities.omitBaseInstructions) entry.base_instructions = instructions;
+  }
+  if (capabilities.omitBaseInstructions && typeof entry.model_messages?.instructions_template === 'string') {
+    delete entry.base_instructions;
   }
 
   return entry;

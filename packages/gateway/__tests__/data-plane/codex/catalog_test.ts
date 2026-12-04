@@ -33,7 +33,7 @@ describe('resolveCodexCatalog', () => {
     const first = await resolve(ua);
     const second = await resolve(ua);
     expect(first.catalog).toEqual(fake);
-    expect(first.capabilities).toEqual({ audioInput: true });
+    expect(first.capabilities).toEqual({ audioInput: true, omitBaseInstructions: true });
     expect(second).toEqual(first);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[0]).toBe('https://raw.githubusercontent.com/openai/codex/rust-v0.999.0/codex-rs/models-manager/models.json');
@@ -48,7 +48,7 @@ describe('resolveCodexCatalog', () => {
     const first = await resolve(ua);
     await resolve(ua);
     expect(first.catalog.models.map(m => m.slug)).toEqual(bundled.models.map(m => m.slug));
-    expect(first.capabilities).toEqual({ audioInput: true });
+    expect(first.capabilities).toEqual({ audioInput: true, omitBaseInstructions: true });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -78,7 +78,18 @@ describe('resolveCodexCatalog', () => {
     const resolution = await resolve('codex_cli_rs/0.999.1 (Mac OS; arm64)');
     expect(resolution.capabilities).toEqual({
       audioInput: true,
+      omitBaseInstructions: true,
       ultraReasoningLevel: { effort: 'ultra', description: 'Maximum reasoning with automatic task delegation' },
     });
+  });
+
+  it('omits legacy base_instructions starting at 0.147.0 while preserving it for earlier clients and 0.147.0 prereleases', async () => {
+    const legacyCatalog = { models: [{ slug: 'gpt-5.5', base_instructions: 'legacy' }] };
+    globalThis.fetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify(legacyCatalog), { status: 200 })) as unknown as typeof fetch;
+
+    const { resolveCodexCatalog: resolve } = await import('../../../src/data-plane/codex/catalog.ts');
+    expect((await resolve('codex_cli_rs/0.146.1')).capabilities).toEqual({ audioInput: true });
+    expect((await resolve('codex_cli_rs/0.147.0-alpha.1')).capabilities).toEqual({ audioInput: true });
+    expect((await resolve('codex_cli_rs/0.147.0')).capabilities).toEqual({ audioInput: true, omitBaseInstructions: true });
   });
 });

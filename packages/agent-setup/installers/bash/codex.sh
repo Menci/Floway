@@ -231,9 +231,13 @@ codex_app_server_batch_write() {
 # config; `okOverridden` is reported with its non-secret layer metadata.
 codex_write_config() {
   _cwc_base="${SETUP_ENDPOINT%/}/azure-api.codex"
-  # Command auth opts a provider into online model refresh. The actor marker
-  # enables Codex's client-owned search and image extensions for this provider.
+  _cwc_catalog="${_cwc_base}/models"
+  # Command auth opts a provider into online model refresh. Explicit
+  # model_catalog_url lifts Codex's 1 MiB implicit gateway discovery cap while
+  # preserving same-origin catalog replacement. The actor marker enables Codex's
+  # client-owned search and image extensions for this provider.
   # https://github.com/openai/codex/blob/1bbdb32789e1f79932df44941236ea3658f6e965/codex-rs/models-manager/src/manager.rs#L413-L415
+  # https://github.com/openai/codex/blob/07963a34f282dfa1aec2380e675b9e5204bea7e1/codex-rs/model-provider/src/models_endpoint.rs#L251-L257
   # https://github.com/openai/codex/blob/1bbdb32789e1f79932df44941236ea3658f6e965/codex-rs/model-provider-info/src/lib.rs#L396-L408
   # standalone_web_search is under development, so its explicit opt-in is
   # paired with the top-level warning suppression instead of warning every run.
@@ -241,6 +245,7 @@ codex_write_config() {
   # https://github.com/openai/codex/blob/24e9b849fad8f506971dfa0313dbdea8abd90112/codex-rs/features/src/lib.rs#L1393-L1439
   _cwc_edits=$("$JQ" -cn \
     --arg base "$_cwc_base" \
+    --arg catalog "$_cwc_catalog" \
     --arg model "$SETUP_CODEX_MODEL" \
     --arg effort "$SETUP_CODEX_REASONING_EFFORT" '
     [
@@ -248,6 +253,7 @@ codex_write_config() {
       {keyPath:"suppress_unstable_features_warning",mergeStrategy:"replace",value:true},
       {keyPath:"model_providers.floway.name",mergeStrategy:"replace",value:"Floway"},
       {keyPath:"model_providers.floway.base_url",mergeStrategy:"replace",value:$base},
+      {keyPath:"model_providers.floway.model_catalog_url",mergeStrategy:"replace",value:$catalog},
       {keyPath:"model_providers.floway.auth",mergeStrategy:"replace",value:{command:"sh",args:["-c","cat \"${CODEX_HOME:-$HOME/.codex}/floway-token\""]}},
       {keyPath:"model_providers.floway.wire_api",mergeStrategy:"replace",value:"responses"},
       {keyPath:"model_providers.floway.supports_websockets",mergeStrategy:"replace",value:true},

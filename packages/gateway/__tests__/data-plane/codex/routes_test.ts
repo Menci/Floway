@@ -27,6 +27,8 @@ interface CodexModelsResponse {
     supports_image_detail_original?: boolean;
     supported_reasoning_levels?: Array<{ effort: string }>;
     default_reasoning_level?: string;
+    base_instructions?: string;
+    model_messages?: { instructions_template?: string | null } | null;
   }>;
 }
 
@@ -104,7 +106,11 @@ describe('Codex model-provider routes', () => {
         const catalog = await namespaced.json() as CodexModelsResponse;
         expect(await sharedCatalog.json()).toEqual(catalog);
         const old = await requestApp('/models', { headers: { authorization: `Bearer ${apiKey.key}`, 'user-agent': 'codex_cli_rs/0.144.0' } });
-        expect((await old.json() as CodexModelsResponse).models.find(m => m.slug === 'audio-model')).toMatchObject({ input_modalities: ['text'] });
+        const oldCatalog = await old.json() as CodexModelsResponse;
+        expect(oldCatalog.models.find(m => m.slug === 'audio-model')).toMatchObject({ input_modalities: ['text'] });
+        const oldFuture = oldCatalog.models.find(m => m.slug === 'future-model');
+        expect(oldFuture?.base_instructions).toBe(oldFuture?.model_messages?.instructions_template);
+        expect(typeof oldFuture?.base_instructions).toBe('string');
         return catalog;
       },
     );
@@ -123,6 +129,8 @@ describe('Codex model-provider routes', () => {
     expect(bySlug['gpt-5.5']).toMatchObject({ context_window: 272000, max_context_window: 272000 });
     expect(bySlug['future-model']).toMatchObject({ context_window: 80000, max_context_window: 600000, auto_compact_token_limit: null });
     expect(bySlug['future-model']).not.toHaveProperty('multi_agent_version');
+    expect(bySlug['future-model']).not.toHaveProperty('base_instructions');
+    expect(bySlug['future-model'].model_messages?.instructions_template).toContain('future-model');
     expect(bySlug['uncapped-model']).toMatchObject({ context_window: 64000 });
     expect(bySlug['uncapped-model']).not.toHaveProperty('max_context_window');
     expect(bySlug['codex-auto-review']).toMatchObject({

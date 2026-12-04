@@ -60,6 +60,25 @@ describe('synthesizeCatalogEntry', () => {
     expect(entry.model_messages?.instructions_template).toBe(entry.base_instructions);
   });
 
+  test('omits legacy base_instructions when the client reads model_messages.instructions_template directly', () => {
+    const entry = synthesizeCatalogEntry(base, undefined, { omitBaseInstructions: true });
+    expect(Object.hasOwn(entry, 'base_instructions')).toBe(false);
+    expect(entry.model_messages?.instructions_template).toContain('DeepSeek V4 Pro');
+    expect(entry.model_messages?.instructions_template).toContain('deepseek-v4-pro');
+  });
+
+  test('strips redundant base_instructions from matched entries only when instructions_template is present', () => {
+    const withTemplate = synthesizeCatalogEntry(base, {
+      ...bundledBase,
+      model_messages: { instructions_template: 'CANONICAL TEMPLATE' },
+    }, { omitBaseInstructions: true });
+    expect(Object.hasOwn(withTemplate, 'base_instructions')).toBe(false);
+    expect(withTemplate.model_messages?.instructions_template).toBe('CANONICAL TEMPLATE');
+
+    const legacyOnly = synthesizeCatalogEntry(base, bundledBase, { omitBaseInstructions: true });
+    expect(legacyOnly.base_instructions).toBe('BUNDLED PROMPT');
+  });
+
   test('uses the provider input cap for both windows', () => {
     const entry = synthesizeCatalogEntry({ ...base, limits: { max_context_window_tokens: 1000000, max_prompt_tokens: 936000 } });
     expect(entry.context_window).toBe(936000);
