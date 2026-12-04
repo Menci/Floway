@@ -256,13 +256,13 @@ describe.each(factories)('%s upstream models repository', (_name, createRepo) =>
     }
 
     const dueAfterHour = await repo.upstreams.listDueModelsRefresh(MODEL_CATALOG_REVISION, t0 + 60 * 60_000);
-    expect(dueAfterHour.map(c => [c.id, c.requiresNetwork])).toEqual([['up_net_custom', true]]);
+    expect(dueAfterHour.map(c => c.id)).toEqual(['up_net_custom']);
 
     const dueOnBump = await repo.upstreams.listDueModelsRefresh(MODEL_CATALOG_REVISION + 1, t0 + 1_000);
-    expect(dueOnBump.map(c => [c.id, c.requiresNetwork])).toEqual([
-      ['up_azure', false],
-      ['up_local_custom', false],
-      ['up_net_custom', true],
+    expect(dueOnBump.map(c => c.id)).toEqual([
+      'up_azure',
+      'up_local_custom',
+      'up_net_custom',
     ]);
   });
 });

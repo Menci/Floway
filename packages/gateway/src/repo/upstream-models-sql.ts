@@ -510,15 +510,7 @@ export class SqlUpstreamRepo implements UpstreamRepo {
     const staleBefore = nowMs - AUTOMATIC_REFRESH_INTERVAL_MS;
     const { results } = await this.db
       .prepare(
-        `SELECT
-           id,
-           version,
-           proxy_fallback_list_json,
-           CASE
-             WHEN kind = 'azure' THEN 0
-             WHEN kind = 'custom' AND coalesce(json_extract(config_json, '$.modelsFetch.enabled'), 1) = 0 THEN 0
-             ELSE 1
-           END AS requires_network
+        `SELECT id, version
          FROM upstreams
          WHERE enabled = 1
            AND (
@@ -540,14 +532,10 @@ export class SqlUpstreamRepo implements UpstreamRepo {
       .all<{
       id: string;
       version: number;
-      proxy_fallback_list_json: string;
-      requires_network: number;
     }>();
     return results.map(row => ({
       id: row.id,
       version: row.version,
-      proxyFallbackList: normalizeProxyFallbackList(decodeProxyFallbackList(row.proxy_fallback_list_json, row.id)),
-      requiresNetwork: row.requires_network !== 0,
     }));
   }
 

@@ -3,7 +3,7 @@ import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '../access
 import type { WebSearchConfig, WebSearchBackendName } from '../shared/web-search-backends.ts';
 import type { AgentSetupRepository } from '@floway-dev/agent-setup';
 import type { AliasSelection, AliasTarget, AnnouncedMetadata, BillingMetric, DecimalString, ModelKind, PricingSelector, UserPreferences } from '@floway-dev/protocols/common';
-import type { PerformanceTelemetryContext, UpstreamModel, ProxyFallbackEntry, ModelPrefixConfig, UpstreamMetricIdentity, UpstreamModelConfig, UpstreamModelSource, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
+import type { PerformanceTelemetryContext, UpstreamModel, ModelPrefixConfig, UpstreamMetricIdentity, UpstreamModelConfig, UpstreamModelSource, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
 
 export interface UpstreamModelsCacheError {
   message: string;
@@ -490,8 +490,6 @@ export interface UpstreamModelsWritePayload {
 export interface DueModelsRefreshCandidate {
   readonly id: string;
   readonly version: number;
-  readonly proxyFallbackList: ProxyFallbackEntry[];
-  readonly requiresNetwork: boolean;
 }
 
 export interface UpstreamInsertInput {

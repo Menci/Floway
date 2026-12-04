@@ -289,4 +289,35 @@ describe('createFetcher', () => {
     expect(calls).toEqual(['a', 'b']);
     expect(await repo.proxyBackoffs.listAll()).toEqual(before);
   });
+
+  it('falls back to direct connect and implicit fetch when runtimeLocation is null and no colo-scoped entry matches', async () => {
+    const repo = await seededRepo();
+    const blocked = new Error('blocked by workerd');
+    const dial: SocketDial & { shouldConnectErrorFallbackToFetch(error: unknown): boolean } = {
+      ...stubSocketDial,
+      shouldConnectErrorFallbackToFetch: error => error === blocked,
+    };
+    const calls: string[] = [];
+    const fetcher = createFetcher({
+      repo,
+      upstreamId: 'u',
+      fallbackList: [{ id: 'a', colos: ['HKG'] }],
+      runtimeLocation: null,
+      proxyById: new Map([['a', proxyA]]),
+      runProxied: async () => { throw new Error('unexpected proxy'); },
+      runDirectConnect: async () => {
+        calls.push('connect');
+        throw new ProxyDialError('tcp connect failed', 'tcp-connect', { cause: blocked });
+      },
+      runDirectFetch: async () => {
+        calls.push('fetch');
+        return new Response('direct');
+      },
+      socketDial: () => dial,
+    });
+
+    const response = await fetcher('https://api.openai.com/v1/models', { method: 'GET' });
+    expect(await response.text()).toBe('direct');
+    expect(calls).toEqual(['connect', 'fetch']);
+  });
 });
