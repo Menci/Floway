@@ -264,10 +264,6 @@ describe('assistant-turn sidecar protocols', () => {
         changed: [{ type: 'message', id: 'message-changed', role: 'assistant', status: 'incomplete', content: [{ type: 'output_text', text: 'answer', annotations: [] }] }],
       },
       {
-        original: [{ type: 'reasoning', id: 'reasoning', status: 'completed', summary: [] }],
-        changed: [{ type: 'reasoning', id: 'reasoning', status: 'incomplete', summary: [] }],
-      },
-      {
         original: [{ type: 'function_call', call_id: 'function', name: 'lookup', arguments: '{}', status: 'completed' }],
         changed: [{ type: 'function_call', call_id: 'function', name: 'lookup', arguments: '{}', status: 'incomplete' }],
       },
@@ -295,7 +291,30 @@ describe('assistant-turn sidecar protocols', () => {
     const statusless = [{ type: 'function_call' as const, call_id: 'function', name: 'lookup', arguments: '{}' }];
     const statuslessCheck = await computeOpenAIResponsesTurnDigest(statusless);
     expect(await verifyOpenAIResponsesTurnDigest(statusless, statuslessCheck, ROUND_TRIP_SIDECAR_VERSION)).toBe(true);
-    expect(await verifyOpenAIResponsesTurnDigest(cases[2].original, statuslessCheck, ROUND_TRIP_SIDECAR_VERSION)).toBe(false);
+    expect(await verifyOpenAIResponsesTurnDigest(cases[1].original, statuslessCheck, ROUND_TRIP_SIDECAR_VERSION)).toBe(false);
+  });
+
+  it('ignores reasoning status in v4 while retaining v3 reasoning status verification', async () => {
+    const withCompleted: Extract<OpenAIResponsesOutputItemEx, { type: 'reasoning' }> = {
+      type: 'reasoning',
+      id: 'rs-1',
+      status: 'completed',
+      summary: [{ type: 'summary_text', text: 'plan' }],
+      content: [{ type: 'reasoning_text', text: 'trace' }],
+    };
+    const withoutStatus: Extract<OpenAIResponsesOutputItemEx, { type: 'reasoning' }> = {
+      type: 'reasoning',
+      id: 'rs-1',
+      summary: [{ type: 'summary_text', text: 'plan' }],
+      content: [{ type: 'reasoning_text', text: 'trace' }],
+    };
+    const v4Digest = await computeOpenAIResponsesTurnDigest([withCompleted]);
+    expect(await verifyOpenAIResponsesTurnDigest([withoutStatus], v4Digest, 4)).toBe(true);
+
+    const v3Material = [['reasoning', [{ type: 'reasoning', status: 'completed', summary: 'plan', content: 'trace' }]]];
+    const v3Digest = await hashRoundTripContent(JSON.stringify(v3Material));
+    expect(await verifyOpenAIResponsesTurnDigest([withCompleted], v3Digest, 3)).toBe(true);
+    expect(await verifyOpenAIResponsesTurnDigest([withoutStatus], v3Digest, 3)).toBe(false);
   });
 
   it('locks Responses function_call and custom_tool_call relative order in v3 while retaining v1/v2 verification', async () => {

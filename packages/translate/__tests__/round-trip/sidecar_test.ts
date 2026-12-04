@@ -10,13 +10,13 @@ const envelope: RoundTripSidecar<'openaiChatCompletions'> = {
   sourceTurnDigest: new Uint8Array(8),
 };
 
-test('restores current v3 and legacy v1/v2 round-trip payloads recognized by the injected decoder', async () => {
+test('restores current v4 and legacy v1/v2/v3 round-trip payloads recognized by the injected decoder', async () => {
   const codec = createTestSidecarCodec();
   const encoded = await encodeRoundTripSidecar(codec, envelope);
   expect(await decodeRoundTripSidecar(codec, 'openaiResponses', encoded)).toEqual(envelope);
   expect(await decodeRoundTripSidecar(codec, 'anthropicMessages', encoded)).toBeUndefined();
 
-  for (const version of [1, 2] as const) {
+  for (const version of [1, 2, 3] as const) {
     const legacy: RoundTripSidecar<'openaiChatCompletions'> = { ...envelope, v: version };
     const encodedLegacy = await encodeRoundTripSidecar(codec, legacy);
     expect(await decodeRoundTripSidecar(codec, 'openaiResponses', encodedLegacy)).toEqual(legacy);
@@ -27,6 +27,6 @@ test('rejects a payload whose top-level wire version this build does not know', 
   const codec = createTestSidecarCodec();
   // One wire version covers every subsystem; an unknown value must fail here
   // rather than reach a turn-digest mapping that happens to accept it.
-  const future = await codec.encode({ ...envelope, v: 4 });
+  const future = await codec.encode({ ...envelope, v: ROUND_TRIP_SIDECAR_VERSION + 1 });
   await expect(decodeRoundTripSidecar(codec, 'openaiResponses', future)).rejects.toThrow(TypeError);
 });
