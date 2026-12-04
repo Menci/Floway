@@ -24,3 +24,10 @@ test('Copilot decision models carry vendor input and prompt-caching rates withou
   assertEquals(priceRequest(msDecision, { inputTokens: 0 }), { selector: {}, rates: msRate });
   assertEquals(priceRequest(msDecision, { inputTokens: 300000 }), { selector: {}, rates: msRate });
 });
+
+test('Copilot prices Claude Fable 5.2 at base standard rates without a Fast lane', () => {
+  const fable = pricingForCopilotPublicModelId('claude-fable-5-2');
+  const base = published({ input_tokens: '8', input_cache_read_tokens: '0.2', input_cache_write_tokens: '10', output_tokens: '40' });
+  assertEquals(priceRequest(fable, { inputTokens: 250000 }), { selector: {}, rates: base });
+  assertEquals(priceRequest(fable, { serviceTier: 'fast', inputTokens: 1000 }), { selector: {}, rates: base });
+});

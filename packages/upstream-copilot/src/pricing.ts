@@ -56,6 +56,11 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
     ),
   )],
   ['claude-haiku-4-5', tokenBasePricing({ input_tokens: '1', input_cache_read_tokens: '0.1', input_cache_write_tokens: '1.25', output_tokens: '5' })],
+  // Copilot's billing card lists Fable 5.2 GA at Anthropic's standard $8/$40
+  // rates with 0.025× cache reads and no separate Fast lane.
+  // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
+  // https://platform.claude.com/docs/en/models/fable-5-2/overview
+  ['claude-fable-5-2', tokenBasePricing({ input_tokens: '8', input_cache_read_tokens: '0.2', input_cache_write_tokens: '10', output_tokens: '40' })],
   // Fable 5.1 keeps Fable 5's input/output rates and cuts cache reads to
   // 0.025×. GitHub lists no separate Fast lane.
   // https://github.blog/changelog/2026-09-01-claude-fable-5-1-generally-available-in-github-copilot
