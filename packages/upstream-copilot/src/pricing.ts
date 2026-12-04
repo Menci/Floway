@@ -308,13 +308,16 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // https://github.com/microsoft/vscode/blob/5582533430f001c356c9eb45d2de5faae08e7481/src/vs/platform/agentHost/common/agentModelPricing.ts
   ['mai-code-1.1-flash', tokenBasePricing({ input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25', output_tokens: '1.2' })],
   [/^mai-code-1-flash/, tokenBasePricing({ input_tokens: '0.75', input_cache_read_tokens: '0.075', output_tokens: '4.5' })],
-  // MAI-Code-2.x1 is preview-gated to Business and Enterprise and quotes a
-  // cache-read rate but no cache-write rate, so the entry carries the metrics
-  // Copilot actually prices. MAI-Code-2-Flash quotes zero across every metric:
-  // like `trajectory-compaction` below, it gets no rule, because a promotional
-  // zero is Copilot's charge rather than a rate these entries can record.
-  // https://github.com/microsoft/vscode/blob/5582533430f001c356c9eb45d2de5faae08e7481/src/vs/platform/agentHost/common/agentModelPricing.ts
-  ['mai-code-2', tokenBasePricing({ input_tokens: '1', input_cache_read_tokens: '0.05', output_tokens: '5' })],
+  // MAI Code 2 and MAI Code 2 Flash reached GA on 2026-11-17 at half-price
+  // launch promotional rates through 2027-05-17, doubling on 2027-05-17
+  // ($1.00/$0.05/$5.00 and $0.10/$0.01/$0.50 respectively) — recheck both
+  // after that date. Neither quotes a cache-write rate or a long-context band.
+  // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
+  // https://microsoft.ai/news/introducing-mai-code-2-and-mai-code-2-flash/
+  // https://github.com/anomalyco/models.dev/blob/cd2f97fc0f772de252385285a3118a8ff170df12/providers/github-copilot/models/mai-code-2.toml
+  // https://github.com/anomalyco/models.dev/blob/d6f89810f3c6e55bc21b7aeb72fbe5819df598b2/providers/github-copilot/models/mai-code-2-flash.toml
+  ['mai-code-2', tokenBasePricing({ input_tokens: '0.5', input_cache_read_tokens: '0.025', output_tokens: '2.5' })],
+  ['mai-code-2-flash', tokenBasePricing({ input_tokens: '0.05', input_cache_read_tokens: '0.005', output_tokens: '0.25' })],
   // Copilot's catalog omits token metrics for Microsoft-Decision-1 and
   // GitHub's billing page does not list it. Microsoft sells the model in
   // Foundry at a single Global Standard input rate of $0.042 / 1M tokens

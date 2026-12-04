@@ -31,3 +31,14 @@ test('Copilot prices Claude Fable 5.2 at base standard rates without a Fast lane
   assertEquals(priceRequest(fable, { inputTokens: 250000 }), { selector: {}, rates: base });
   assertEquals(priceRequest(fable, { serviceTier: 'fast', inputTokens: 1000 }), { selector: {}, rates: base });
 });
+
+test('Copilot prices MAI Code 2 and MAI Code 2 Flash at single-band promotional rates', () => {
+  const mai2 = pricingForCopilotPublicModelId('mai-code-2');
+  const mai2Rates = published({ input_tokens: '0.5', input_cache_read_tokens: '0.025', output_tokens: '2.5' });
+  assertEquals(priceRequest(mai2, { inputTokens: 300000 }), { selector: {}, rates: mai2Rates });
+
+  const mai2Flash = pricingForCopilotPublicModelId('mai-code-2-flash');
+  const mai2FlashRates = published({ input_tokens: '0.05', input_cache_read_tokens: '0.005', output_tokens: '0.25' });
+  assertEquals(priceRequest(mai2Flash, { inputTokens: 300000 }), { selector: {}, rates: mai2FlashRates });
+  assertEquals(priceRequest(mai2Flash, { serviceTier: 'auto', inputTokens: 1000 }), { selector: {}, rates: mai2FlashRates });
+});
