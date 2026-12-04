@@ -6,6 +6,7 @@ import type { RestoredAssistantTurn } from '../../composition/reading.ts';
 import { assignCallIds, type IRInputToolResultItemWithCallId, type PendingCall } from '../../composition/request/call-ids.ts';
 import { allocateToolNames, type ToolNameContext } from '../../composition/request/tool-names.ts';
 import type { InputAssistantTurnFor } from '../../round-trip/input-assistant-turn.ts';
+import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
 import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 
 type ChatRestoredAssistantTurn = InputAssistantTurnFor<'openaiChatCompletions'>;
@@ -53,9 +54,9 @@ const callsOf = (piece: RestoredAssistantTurn<ChatRestoredAssistantTurn>): reado
   ];
 };
 
-/** Request name allocation records custom-call kinds and original logical identities for the event reader. */
+/** Request preparation records custom-call kinds, original logical identities, and enveloped function tool names for the event reader. */
 export const openaiChatCompletionsTargetProtocol: TargetProtocol<
-  'openaiChatCompletions', OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent, ToolNameContext
+  'openaiChatCompletions', OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsTargetContext
 > = {
   name: 'openaiChatCompletions',
   // This wire addresses a callable by one bare name, so every grouped
@@ -68,16 +69,21 @@ export const openaiChatCompletionsTargetProtocol: TargetProtocol<
       },
     });
     const flattened = allocateToolNames(request, assigned);
+    const enveloped = envelopeRootToolSchemas(flattened.request, flattened.turns);
     return {
       payload: openaiChatCompletionsPayloadFromSegments(
-        flattened.request,
-        flattened.turns,
+        enveloped.request,
+        enveloped.turns,
         legacyResults,
       ),
-      context: flattened.context,
+      context: { ...flattened.context, envelopedFunctionToolNames: enveloped.names },
     };
   },
   readEvents: (frames, context, roundTripReader) =>
     readOpenAIChatCompletionsEvents(frames, { ...context, roundTrip: roundTripReader }),
   readError: readOpenAIChatCompletionsErrorBody,
 };
+
+interface OpenAIChatCompletionsTargetContext extends ToolNameContext {
+  readonly envelopedFunctionToolNames: ReadonlySet<string>;
+}

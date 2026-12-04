@@ -11,6 +11,7 @@ import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, type ReadFieldStates, type ReadFieldState, type TextFragmentId } from '../../../round-trip/reference/reference-builder.ts';
 import { unwrapCustomToolInput } from '../../../shared/custom-tool.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
+import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createOpenAIChatCompletionsEventAccumulator,
@@ -33,7 +34,8 @@ interface ChatToolState {
   pendingTextFragmentIds: TextFragmentId[];
   fieldState?: ChatToolFieldState;
   custom: boolean;
-  wrapped: boolean;
+  wrappedCustom: boolean;
+  enveloped: boolean;
   callIdAssigned: boolean;
   emittedName?: string;
 }
@@ -123,6 +125,7 @@ interface ChatChoiceState {
 export const readOpenAIChatCompletionsEvents = async function* (
   frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>,
   options: Partial<ToolNameContext> & {
+    envelopedFunctionToolNames?: ReadonlySet<string>;
     roundTrip: RoundTripReader<'openaiChatCompletions'>;
   },
 ): AsyncGenerator<IRRecord> {
@@ -279,9 +282,15 @@ export const readOpenAIChatCompletionsEvents = async function* (
   const closeTool = (tool: ChatToolState, status: 'completed' | 'incomplete' = 'completed'): void => {
     if (tool.item === undefined) throw new TypeError('Completed tool calls require a name');
     if (!tool.item.isOpen) return;
-    if (tool.wrapped) {
+    if (tool.wrappedCustom) {
       const input = unwrapCustomToolInput(tool.pendingInput);
       if (input !== '') tool.item.append('input', input);
+      tool.pendingTextFragmentIds = [];
+    } else if (tool.enveloped) {
+      if (tool.pendingInput !== '') {
+        const { json } = unwrapToolArguments(tool.pendingInput);
+        if (json !== '') tool.item.append('arguments', json);
+      }
       tool.pendingTextFragmentIds = [];
     }
     tool.item.end(status);
@@ -382,7 +391,8 @@ export const readOpenAIChatCompletionsEvents = async function* (
         pendingInput: '',
         pendingTextFragmentIds: [],
         custom: call.type === 'custom' || call.custom !== undefined,
-        wrapped: false,
+        wrappedCustom: false,
+        enveloped: false,
         callIdAssigned: false,
       };
       choice.tools.set(call.index, tool);
@@ -417,7 +427,9 @@ export const readOpenAIChatCompletionsEvents = async function* (
       }
       textFragmentId = appendReadField(options.roundTrip.builder, field, fragment);
     }
-    tool.wrapped = !tool.custom && options.customToolNames?.has(tool.name) === true;
+    tool.wrappedCustom = !tool.custom && options.customToolNames?.has(tool.name) === true;
+    tool.enveloped = !tool.custom && !tool.wrappedCustom && options.envelopedFunctionToolNames?.has(tool.name) === true;
+    const buffersInput = tool.wrappedCustom || tool.enveloped;
     if (tool.item === undefined && fragment !== undefined) {
       tool.pendingInput += fragment;
       if (textFragmentId !== undefined) tool.pendingTextFragmentIds.push(textFragmentId);
@@ -430,14 +442,14 @@ export const readOpenAIChatCompletionsEvents = async function* (
       // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/lib/ChatCompletionStream.ts#L2059-L2107
       // Clients such as the Vercel AI SDK reject a first tool delta without one:
       // https://github.com/vercel/ai/blob/ba05943b69ad070558bb5bc912da99ec66d7d263/packages/provider-utils/src/streaming-tool-call-tracker.ts#L356-L395
-      const custom = tool.custom || tool.wrapped;
+      const custom = tool.custom || tool.wrappedCustom;
       const callId = call.index === -1 ? IRAbsent : tool.id;
       tool.item = createItem(index, choice, custom
         ? { type: 'custom_tool_call', ...(callId === undefined ? {} : { call_id: callId }), ...namingOf(tool.name), input: '' }
         : { type: 'function_call', ...(callId === undefined ? {} : { call_id: callId }), ...namingOf(tool.name), arguments: '' });
       tool.callIdAssigned = callId !== undefined;
       tool.emittedName = tool.name;
-      if (!tool.wrapped && tool.pendingInput !== '') {
+      if (!buffersInput && tool.pendingInput !== '') {
         const textFragmentIds = tool.pendingTextFragmentIds;
         tool.item.append(custom ? 'input' : 'arguments', tool.pendingInput, textFragmentIds.length > 0 ? textFragmentIds : undefined);
         tool.pendingInput = '';
@@ -455,8 +467,8 @@ export const readOpenAIChatCompletionsEvents = async function* (
         tool.item.assign('call_id', tool.id);
         tool.callIdAssigned = true;
       }
-      if (fragment !== undefined && fragment !== '' && !tool.wrapped) tool.item.append(tool.custom ? 'input' : 'arguments', fragment, textFragmentId === undefined ? undefined : [textFragmentId]);
-      if (fragment !== undefined && tool.wrapped) tool.pendingInput += fragment;
+      if (fragment !== undefined && fragment !== '' && !buffersInput) tool.item.append(tool.custom ? 'input' : 'arguments', fragment, textFragmentId === undefined ? undefined : [textFragmentId]);
+      if (fragment !== undefined && buffersInput) tool.pendingInput += fragment;
     }
   };
 
