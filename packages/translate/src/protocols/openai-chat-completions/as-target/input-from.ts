@@ -198,10 +198,10 @@ export const openaiChatCompletionsConversationFromIR = (
 
 // OpenAI's strict-mode validators reject an object schema without `properties`,
 // which is a target-side constraint rather than something the IR states.
-const normalizeParameters = (schema: Readonly<Record<string, unknown>>): Record<string, unknown> => {
-  const target = { ...schema };
-  return target.type === 'object' && target.properties === undefined ? { ...target, properties: {} } : target;
-};
+const normalizeParameters = (schema: Readonly<Record<string, unknown>>): Record<string, unknown> =>
+  schema.type === 'object' && schema.properties === undefined
+    ? { ...schema, properties: {} }
+    : schema as Record<string, unknown>;
 
 const toolFromIR = (tool: IRInputTool): OpenAIChatCompletionsTool => {
   if (tool.type === 'custom') {

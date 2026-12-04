@@ -36,7 +36,7 @@ const UI_PRIMITIVE_FORBIDDEN_SOURCES = [
   './apps/web/src/components/usage',
 ];
 
-const BASE_RESTRICTED_IMPORT_PATTERNS = [
+const RESTRICTED_IMPORT_PATTERNS = [
   {
     group: ['@floway-dev/*/src/**'],
     message: 'Cross-package deep imports are forbidden. Use the package\'s public exports map.',
@@ -49,14 +49,6 @@ const BASE_RESTRICTED_IMPORT_PATTERNS = [
       '@floway-dev/platform-node/*',
     ],
     message: 'Platform implementations are deployment-target apps, not libraries. They are reachable only from their own entry.ts via relative imports.',
-  },
-];
-
-const RESTRICTED_IMPORT_PATTERNS = [
-  ...BASE_RESTRICTED_IMPORT_PATTERNS,
-  {
-    group: ['@floway-dev/pipeline/transport'],
-    message: '@floway-dev/pipeline/transport exposes secret unwrapping and is restricted to packages/http.',
   },
 ];
 
@@ -242,34 +234,6 @@ const config: Linter.Config[] = [
     },
   },
   {
-    // `@floway-dev/pipeline/transport` is the secret-unwrapping boundary for
-    // transport implementations in `@floway-dev/http`.
-    files: ['packages/http/**/*.ts'],
-    rules: {
-      'no-restricted-imports': ['error', { patterns: BASE_RESTRICTED_IMPORT_PATTERNS }],
-    },
-  },
-  {
-    // Gateway data-plane routing and pipelines consume opaque `UpstreamPlugin`
-    // instances injected via services and never import concrete provider
-    // packages statically.
-    files: [
-      'packages/gateway/src/data-plane/pipelines/**/*.ts',
-      'packages/gateway/src/data-plane/routes.ts',
-    ],
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [
-          ...RESTRICTED_IMPORT_PATTERNS,
-          {
-            group: ['@floway-dev/upstream-*', '@floway-dev/upstream-*/*'],
-            message: 'Data-plane pipelines and routes must consume opaque UpstreamPlugin instances from services, not import concrete @floway-dev/upstream-* packages.',
-          },
-        ],
-      }],
-    },
-  },
-  {
     // Server-side production sources only. `apps/web` runs in a browser, where
     // Blob is the ordinary way to hand bytes to a download, and tests construct
     // Blobs deliberately as fixtures for code that must accept a caller-supplied
@@ -280,6 +244,23 @@ const config: Linter.Config[] = [
       'no-restricted-syntax': ['error', {
         selector: 'NewExpression[callee.name="Blob"]',
         message: 'Blob is a Node BaseObject rooted in the realm, and Blob.prototype.stream() never releases the source buffer, so the bytes are retained for the process lifetime and stay invisible to heapUsed. Build a ReadableStream directly — packages/gateway/src/shared/gzip.ts shows the shape. https://github.com/nodejs/node/issues/63574',
+      }],
+    },
+  },
+  {
+    files: [
+      'packages/gateway/src/data-plane/pipelines/**/*.ts',
+      'packages/gateway/src/data-plane/routes.ts',
+    ],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          {
+            group: ['@floway-dev/upstream-*'],
+            message: 'Gateway data-plane pipelines, routes, and GatewayServices must have no static dependency on @floway-dev/upstream-*; mount UpstreamPlugins at platform assembly.',
+          },
+        ],
       }],
     },
   },

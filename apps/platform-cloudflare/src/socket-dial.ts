@@ -1,7 +1,7 @@
 import { connect } from 'cloudflare:sockets';
 
-import { signalAbortReason, userspaceTls } from '@floway-dev/http';
-import { normalizeDialHost, type DialedSocket, type SocketDial } from '@floway-dev/platform';
+import { userspaceTls } from '@floway-dev/http';
+import { normalizeDialHost, throwAbort, type DialedSocket, type SocketDial } from '@floway-dev/platform';
 
 // workerd reports every non-2xx outbound CONNECT proxy status with this same
 // message; it covers Cloudflare IPs as well as other disallowed destinations.
@@ -25,7 +25,7 @@ class ProxyConnectRejection extends Error {}
 export const cloudflareSocketDial: SocketDial = {
   shouldConnectErrorFallbackToFetch: error => error instanceof ProxyConnectRejection,
   async connect(host, port, opts): Promise<DialedSocket> {
-    if (opts?.signal?.aborted) throw signalAbortReason(opts.signal);
+    if (opts?.signal?.aborted) throwAbort(opts.signal);
     const dialHost = normalizeDialHost(host);
     const socket = connect(
       { hostname: dialHost, port },
@@ -67,7 +67,7 @@ export const cloudflareSocketDial: SocketDial = {
       // If the failure was caused by the caller's abort, surface as
       // AbortError (preserving the original reason if it was an Error)
       // instead of an opaque connect failure.
-      if (opts?.signal?.aborted) throw signalAbortReason(opts.signal);
+      if (opts?.signal?.aborted) throwAbort(opts.signal);
       const ConnectError = cause instanceof Error && cause.message.startsWith(PROXY_CONNECT_REJECTION)
         ? ProxyConnectRejection
         : Error;
@@ -76,7 +76,7 @@ export const cloudflareSocketDial: SocketDial = {
 
     if (opts?.signal?.aborted) {
       await safeClose();
-      throw signalAbortReason(opts.signal);
+      throwAbort(opts.signal);
     }
 
     return {

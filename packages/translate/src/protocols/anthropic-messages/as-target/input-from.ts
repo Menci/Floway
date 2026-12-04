@@ -17,7 +17,7 @@ import type {
   AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
 import { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS } from '@floway-dev/protocols/anthropic-messages';
-import { finiteJsonNumberValue, isFastServiceTier, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import { isFastServiceTier, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 
 const requiredMediaType = (media: ParsedDataURL): string => media.media_type ?? 'application/octet-stream';
 
@@ -185,18 +185,21 @@ const parseArguments = (argumentsJson: string): unknown => {
   }
 };
 
+const isObjectSchema = (schema: Readonly<Record<string, unknown>>): schema is AnthropicMessagesClientTool['input_schema'] =>
+  schema.type === 'object';
+
 const toolFromIR = (tool: IRInputTool): AnthropicMessagesClientTool => {
   const schema = tool.type === 'function'
     ? tool.parameters ?? { type: 'object', properties: {} }
     : buildCustomToolInputSchema(tool.format);
-  if (schema.type !== 'object') throw new TranslateInputException('Anthropic Messages function tools require an object input schema.');
+  if (!isObjectSchema(schema)) throw new TranslateInputException('Anthropic Messages function tools require an object input schema.');
   return {
     // Messages states this kind for a declaration that is not one of its own
     // native tool types, which is every declaration this IR carries.
     type: 'custom',
     name: tool.name,
     ...(tool.description === undefined ? {} : { description: tool.description }),
-    input_schema: { ...schema, type: 'object' },
+    input_schema: schema,
     ...(tool.type === 'function' && tool.strict !== undefined ? { strict: tool.strict } : {}),
   };
 };
@@ -341,7 +344,7 @@ export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Omit
   const thinking = settings.reasoning_budget_dynamic === true
     ? { type: 'adaptive' as const }
     : settings.reasoning_budget !== undefined
-      ? finiteJsonNumberValue(settings.reasoning_budget) === 0
+      ? settings.reasoning_budget === 0
         ? { type: 'disabled' as const }
         : { type: 'enabled' as const, budget_tokens: settings.reasoning_budget }
       : settings.reasoning_effort === 'none'

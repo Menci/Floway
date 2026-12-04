@@ -66,8 +66,8 @@ export const fetchOnStream = async (
   );
 
   // Normalize the request header block in a single pass:
-  //   - drop Content-Length / Transfer-Encoding — the body's measured length is
-  //     the source of truth at this layer.
+  //   - drop Content-Length / Transfer-Encoding — the body's measured byte
+  //     length is the source of truth at this layer.
   //   - drop any Connection case-variant — this layer is one-shot per
   //     duplex (we always emit Connection: close below) and a caller-
   //     supplied `keep-alive` would mislead the upstream into reusing a

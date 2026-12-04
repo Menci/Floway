@@ -5,17 +5,10 @@
 
 import { readOllamaAccountUsage } from './account-usage.ts';
 import { assertOllamaUpstreamRecord, type OllamaUpstreamConfig } from './config.ts';
-import { ollamaFetchBalance, ollamaFetchUsage } from './fetch.ts';
-import { readOllamaUpstreamState, type OllamaUpstreamState, type OllamaUsageObservation } from './state.ts';
+import { ollamaFetchUsage, ollamaFetchBalance } from './fetch.ts';
+import { type OllamaUsageObservation, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
 import { ollamaMetrics } from './upstream-metrics.ts';
-import {
-  recordUpstreamMetrics,
-  runScheduledUsageRefresh,
-  type Fetcher,
-  type UpstreamRecord,
-  type UpstreamRuntimeRepo,
-  type UpstreamScheduledOptions,
-} from '@floway-dev/upstream';
+import { type Fetcher, identityWrapUpstreamCall, recordUpstreamMetrics, runScheduledUsageRefresh, type UpstreamRecord, type UpstreamRuntimeRepo, type UpstreamScheduledOptions } from '@floway-dev/upstream';
 
 // Reading account usage takes two things the operator states: that this upstream
 // is an Ollama Cloud account (`cloudUsage` — the endpoint belongs to
@@ -28,11 +21,6 @@ export const isOllamaUsageEnabled = (config: OllamaUpstreamConfig): boolean =>
 // that cadence.
 // https://github.com/ollama/ollama/blob/eab97e9f92b9a25c2d52d2cc6c1b1c99bd9fae21/docs/api/cloud-usage.mdx
 export const OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS = 60_000;
-
-export const isOllamaUsageProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
-  const probe = state.usageProbe;
-  return probe === null || now - probe.attemptedAt >= OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS;
-};
 
 const readOllamaObservation = async (response: Response, path: string): Promise<Record<string, unknown>> => {
   const rawText = await response.text();
@@ -77,9 +65,10 @@ export const refreshOllamaUsageProbe = async (
   let observation: OllamaUsageObservation;
   try {
     const init = { method: 'GET', headers: new Headers({ accept: 'application/json' }) };
+    const options = { fetcher, wrapUpstreamCall: identityWrapUpstreamCall };
     const [usage, balance] = await Promise.all([
-      ollamaFetchUsage(config, init, fetcher).then(response => readOllamaObservation(response, '/api/usage')),
-      ollamaFetchBalance(config, init, fetcher).then(response => readOllamaObservation(response, '/api/balance')),
+      ollamaFetchUsage(config, init, options).then(response => readOllamaObservation(response, '/api/usage')),
+      ollamaFetchBalance(config, init, options).then(response => readOllamaObservation(response, '/api/balance')),
     ]);
     const data = { usage, balance };
     readOllamaAccountUsage(data);
@@ -96,6 +85,11 @@ export const refreshOllamaUsageProbe = async (
   }
   if (upstreamId !== '') await persistUsageReading(repo, upstreamId, attemptedAt, observation, null);
   return observation;
+};
+
+export const isOllamaUsageProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
+  const probe = state.usageProbe;
+  return probe === null || now - probe.attemptedAt >= OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS;
 };
 
 export const runOllamaScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {

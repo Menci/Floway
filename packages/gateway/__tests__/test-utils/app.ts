@@ -1,32 +1,30 @@
 import { trackBackground } from './background-tracker.ts';
 import { createApp } from '../../src/app.ts';
-import type { WebSearchConfig } from '../../src/data-plane/pipelines/common/lib/web-search-types.ts';
+import type { WebSearchConfig } from '../../src/data-plane/tools/web-search/types.ts';
+import { allUpstreamPlugins } from '../../src/data-plane/upstreams/registry.ts';
+import { initDumpBroker, initDumpStore } from '../../src/dump/registry.ts';
 import { getRepo, initRepo } from '../../src/repo/index.ts';
 import type { ApiKey, User } from '../../src/repo/types.ts';
 import { initBackgroundSchedulerResolver } from '../../src/runtime/background.ts';
 import { refreshModels } from '../../src/upstreams/models-refresh.ts';
-import { upstreamPluginsByKind } from '../../src/upstreams/plugins.ts';
+import { installDumpStubs } from '../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
-import { createInMemoryImageProcessor, initEnv, initExternalResourceFetcher, initFileStore, initSocketDial, MemoryFileStore } from '@floway-dev/platform';
+import { createInMemoryImageProcessor, initEnv, initExternalResourceFetcher, initFileStore, initImageCacheStore, initImageProcessor, initSocketDial, MemoryFileStore, type ImageCacheStore } from '@floway-dev/platform';
 import type { UserPreferences } from '@floway-dev/protocols/common';
-import type { ProxyFallbackEntry, UpstreamKind, UpstreamPlugin, UpstreamRecord } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry, UpstreamRecord } from '@floway-dev/upstream';
 import { clearInProcessCopilotTokenCache } from '@floway-dev/upstream-copilot';
 
-export const upstreamPluginsMap: ReadonlyMap<UpstreamKind, UpstreamPlugin> = new Map(
-  Object.entries(upstreamPluginsByKind) as [UpstreamKind, UpstreamPlugin][],
-);
+export const app = createApp({ plugins: allUpstreamPlugins });
 
-const testImageProcessor = createInMemoryImageProcessor();
-
-export const testApp = createApp({
-  plugins: upstreamPluginsMap,
-  resolveRuntime: () => ({
-    repo: getRepo(),
-    waitUntil: trackBackground,
-    imageProcessor: testImageProcessor,
-  }),
-});
+const createInMemoryImageCacheStore = (): ImageCacheStore => {
+  const entries = new Map<string, Uint8Array>();
+  return {
+    get: async key => entries.get(key) ?? null,
+    put: async (key, value) => { entries.set(key, value); },
+    sweepExpired: async () => {},
+  };
+};
 
 interface SetupOptions {
   // `null` models an unset ADMIN_KEY — the platform EnvGetter contract says
@@ -196,6 +194,9 @@ export async function setupAppTest(options: SetupOptions = {}): Promise<AppTestC
   initRepo(repo);
   initExternalResourceFetcher(() => Promise.resolve(new Response(null, { status: 404 })));
   initFileStore(new MemoryFileStore());
+  initImageCacheStore(createInMemoryImageCacheStore());
+  initImageProcessor(createInMemoryImageProcessor());
+  installDumpStubs(initDumpStore, initDumpBroker);
   // Direct-connect egress terminates in userspace TLS, which no in-process
   // stub can serve, so these suites pin `MOCKED_FETCH_EGRESS` on any upstream
   // they actually dial. Installing a refusing dial keeps the default transport
@@ -384,7 +385,7 @@ export function sseOpenAIResponsesResponse(response: Record<string, unknown>): R
 }
 
 export async function requestApp(path: string, init: RequestInit): Promise<Response> {
-  return await testApp.request(path, init);
+  return await app.request(path, init);
 }
 
 export const requestAppWithWarmModels = async (path: string, init: RequestInit): Promise<Response> => {

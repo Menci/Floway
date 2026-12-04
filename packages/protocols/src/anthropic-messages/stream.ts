@@ -1,52 +1,70 @@
 import type { AnthropicMessagesStreamEventEx } from './index.ts';
-import { ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE } from './to-result.ts';
 import {
-  decodeSseEvents,
-  protocolDecodeError,
-  protocolSseError,
-  type ProtocolByteStream,
-  type ProtocolEventStream,
-} from '../common/decode-sse-events.ts';
-import { isJsonObject, type JsonObject } from '../common/json.ts';
+  decodeSSEFrames,
+  decodeTargetStreamFrames,
+  type ProtocolStreamError,
+  streamOk,
+  type StreamResult,
+} from '../common/decode-stream.ts';
+import { parseTargetStreamFrames } from '../common/parse-events.ts';
+import { parseSSEStream } from '../common/parse-sse.ts';
+import { doneFrame, eventFrame, type ProtocolFrame, type SseFrame } from '../common/sse.ts';
 
-const requiredObjects = new Map([
-  ['message_start', 'message'],
-  ['content_block_start', 'content_block'],
-  ['content_block_delta', 'delta'],
-  ['message_delta', 'delta'],
-]);
+export interface ParseAnthropicMessagesStreamOptions {
+  signal?: AbortSignal | undefined;
+  onSseFrame?: (frame: SseFrame) => void;
+}
 
-export const decodeAnthropicMessagesStream = async function* <TransportError = unknown>(
-  body: ProtocolByteStream<TransportError>,
-): ProtocolEventStream<AnthropicMessagesStreamEventEx, TransportError> {
-  for await (const item of decodeSseEvents<AnthropicMessagesStreamEventEx, TransportError>(body, {
+export const parseAnthropicMessagesStream = (
+  body: ReadableStream<Uint8Array>,
+  options: ParseAnthropicMessagesStreamOptions = {},
+): AsyncGenerator<ProtocolFrame<AnthropicMessagesStreamEventEx>> => (async function* () {
+  const rawFrames = (async function* () {
+    for await (const frame of parseSSEStream(body, options)) {
+      if (frame.type === 'sse') options.onSseFrame?.(frame);
+      yield frame;
+    }
+  })();
+  for await (const frame of parseTargetStreamFrames<AnthropicMessagesStreamEventEx>(rawFrames, {
     protocol: 'Anthropic Messages',
     malformedJsonEventName: 'message',
   })) {
-    if (!item.ok) {
-      yield item;
+    if (frame.type === 'done') {
+      yield doneFrame();
       return;
     }
-    const { data: rawEvent, eventName } = item.value;
-    const rawWire = rawEvent as JsonObject;
-    const event = rawWire.type === undefined && eventName !== undefined && eventName.length > 0
-      ? ({ ...rawWire, type: eventName } as AnthropicMessagesStreamEventEx & JsonObject)
-      : rawEvent;
-    if (event.type === 'error' || eventName === 'error') {
-      yield protocolSseError('Anthropic Messages', event, eventName);
-      return;
-    }
-    if (typeof event.type !== 'string' || event.type.length === 0) {
-      yield protocolDecodeError('Expected an Anthropic Messages SSE event type', event.type, event, eventName);
-      return;
-    }
-    const field = requiredObjects.get(event.type);
-    if (field !== undefined && !isJsonObject(event[field])) {
-      yield protocolDecodeError(`Expected Anthropic Messages SSE ${event.type}.${field} to be an object`, event[field], event, eventName);
-      return;
-    }
-    yield { ok: true, value: event };
-    if (event.type === 'message_stop') return;
+    yield eventFrame(frame.data);
   }
-  yield protocolDecodeError(ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE);
+})();
+
+export interface DecodeAnthropicMessagesStreamOptions {
+  signal?: AbortSignal | undefined;
+  onSseFrame?: (frame: SseFrame) => void;
+}
+
+export const decodeAnthropicMessagesStream = async function* <TTransport = unknown>(
+  bytes: AsyncIterable<StreamResult<Uint8Array, TTransport>>,
+  options: DecodeAnthropicMessagesStreamOptions = {},
+): AsyncGenerator<StreamResult<AnthropicMessagesStreamEventEx, ProtocolStreamError<TTransport>>, void, void> {
+  const { signal, onSseFrame } = options;
+
+  for await (const frame of decodeTargetStreamFrames<AnthropicMessagesStreamEventEx, TTransport>(
+    decodeSSEFrames(bytes, { signal }),
+    {
+      protocol: 'Anthropic Messages',
+      malformedJsonEventName: 'message',
+      signal,
+      ...(onSseFrame === undefined ? {} : { onSseFrame }),
+    },
+  )) {
+    if (!frame.ok) {
+      yield frame;
+      return;
+    }
+    if (frame.value.type === 'done') return;
+
+    const event = frame.value.data;
+    yield streamOk(event);
+    if (event.type === 'message_stop' || event.type === 'error') return;
+  }
 };

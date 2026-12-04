@@ -27,9 +27,9 @@ const collectModalityCounts = (
   }
 };
 
-// `promptTokenCount` + `toolUsePromptTokenCount` form inclusive input tokens
-// (with `promptTokenCount` already including `cachedContentTokenCount`), and
-// `candidatesTokenCount` + `thoughtsTokenCount` form inclusive output tokens.
+// Matches `@floway-dev/protocols`'s `billableUsageFromGeminiGenerateContentUsage`:
+// `promptTokenCount` + `toolUsePromptTokenCount` form inclusive input tokens,
+// and `candidatesTokenCount` + `thoughtsTokenCount` form inclusive output tokens.
 // https://ai.google.dev/api/generate-content#UsageMetadata
 export const usageToIR = (usage: GeminiGenerateContentUsageMetadata): IROutputUsage => {
   const result: Partial<Record<keyof IROutputUsage, number>> = {};

@@ -11,8 +11,10 @@ import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, type ReadFieldStates, type ReadFieldState, type TextFragmentId } from '../../../round-trip/reference/reference-builder.ts';
 import { unwrapCustomToolInput } from '../../../shared/custom-tool.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
+import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createOpenAIChatCompletionsEventAccumulator,
+  isOpenAIChatCompletionsTerminalFinishReason,
   type OpenAIChatCompletionsAnnotation,
   type OpenAIChatCompletionsAssistantDeltaEx,
   type OpenAIChatCompletionsLogprobs,
@@ -45,7 +47,7 @@ type ChatChoiceEvent = Omit<NativeChatChoice, 'delta'> & {
 };
 type ChatChunk = Omit<OpenAIChatCompletionsStreamEvent, keyof { choices: unknown }> & {
   choices: ChatChoiceEvent[];
-  error?: IRErrorPayload;
+  error?: IRErrorPayload | string | null;
 };
 
 const isDelta = (value: unknown): value is ChatDelta => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -119,7 +121,7 @@ interface ChatChoiceState {
 }
 
 export const readOpenAIChatCompletionsEvents = async function* (
-  events: AsyncIterable<OpenAIChatCompletionsStreamEvent>,
+  frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>,
   options: Partial<ToolNameContext> & {
     roundTrip: RoundTripReader<'openaiChatCompletions'>;
   },
@@ -495,7 +497,8 @@ export const readOpenAIChatCompletionsEvents = async function* (
     // Scalar reasoning fields are aliases; keep the first observed field for the choice.
     // https://github.com/OpenRouterTeam/docs/blob/8593a3e9d21db4ca3d4a2d92cc80ab989430e38e/guides/best-practices/reasoning-tokens.mdx#L495-L499
     choice.reasoningField ??= chatReasoningField(delta);
-    if (!hasContent && entry.finish_reason == null) return;
+    const finishReason = isOpenAIChatCompletionsTerminalFinishReason(entry.finish_reason) ? entry.finish_reason : undefined;
+    if (!hasContent && finishReason === undefined) return;
 
     startForContent(chunk);
     ir.choice(index);
@@ -507,12 +510,13 @@ export const readOpenAIChatCompletionsEvents = async function* (
       ...(delta.function_call === undefined ? [] : [{ index: -1, type: 'function' as const, function: delta.function_call }]),
     ];
     for (const call of calls) readToolCall(index, choice, call);
-    if (entry.finish_reason != null) endChoice(index, choice, entry.finish_reason);
+    if (finishReason !== undefined) endChoice(index, choice, finishReason);
   };
 
-  for await (const event of events) {
-    const chunk: ChatChunk = event;
-    if (chunk.error !== undefined) { ir.event({ type: 'error', error: openaiChatCompletionsErrorFromEvent(chunk.error) }); yield* ir.drain(); return; }
+  for await (const frame of frames) {
+    if (frame.type === 'done') { yield* finish(); return; }
+    const chunk: ChatChunk = frame.event;
+    if (chunk.error != null && chunk.error !== '') { ir.event({ type: 'error', error: openaiChatCompletionsErrorFromEvent(chunk.error) }); yield* ir.drain(); return; }
     const model = typeof chunk.model === 'string' && chunk.model !== '' ? chunk.model : undefined;
     if (model !== undefined) {
       ir.assign(['model'], model);

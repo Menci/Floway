@@ -1,5 +1,5 @@
 import { normalizeGitHubHost } from './github-host.ts';
-import type { UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
+import type { UpstreamRecord } from '@floway-dev/upstream';
 
 export interface CopilotUpstreamUser {
   login: string;
@@ -15,11 +15,6 @@ export interface CopilotUpstreamConfig {
 }
 
 export type CopilotUpstreamRecord = UpstreamRecord & {
-  kind: 'copilot';
-  config: CopilotUpstreamConfig;
-};
-
-export type CopilotUpstreamSnapshot = UpstreamSnapshot & {
   kind: 'copilot';
   config: CopilotUpstreamConfig;
 };
@@ -82,29 +77,16 @@ export const parseCopilotUpstreamConfig = (value: unknown, err: FieldErrorBuilde
   };
 };
 
-const parseStoredConfig = (config: unknown): CopilotUpstreamConfig => {
-  if (!isRecord(config)) throw malformedConfig('config', 'an object');
-  return {
-    githubHost: githubHostField(config.githubHost, malformedConfig),
-    githubToken: stringField(config.githubToken, 'githubToken', malformedConfig),
-    user: copilotUserField(config.user, malformedConfig),
-  };
-};
-
 export const assertCopilotUpstreamRecord = (record: UpstreamRecord): CopilotUpstreamRecord => {
   if (record.kind !== 'copilot') throw new Error(`Expected copilot upstream record, got ${record.kind}`);
+  if (!isRecord(record.config)) throw malformedConfig('config', 'an object');
   return {
     ...record,
     kind: 'copilot',
-    config: parseStoredConfig(record.config),
-  };
-};
-
-export const assertCopilotUpstreamSnapshot = (snapshot: UpstreamSnapshot): CopilotUpstreamSnapshot => {
-  if (snapshot.kind !== 'copilot') throw new Error(`Expected copilot upstream snapshot, got ${snapshot.kind}`);
-  return {
-    ...snapshot,
-    kind: 'copilot',
-    config: parseStoredConfig(snapshot.config),
+    config: {
+      githubHost: githubHostField(record.config.githubHost, malformedConfig),
+      githubToken: stringField(record.config.githubToken, 'githubToken', malformedConfig),
+      user: copilotUserField(record.config.user, malformedConfig),
+    },
   };
 };

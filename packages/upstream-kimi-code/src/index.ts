@@ -13,12 +13,6 @@ export const kimiCodeUpstreamPlugin: UpstreamPlugin = {
 };
 
 export { pricingForKimiCodePublicModelId } from './pricing.ts';
-export {
-  assertKimiCodeUpstreamRecord,
-  kimiCodeStateSurvivesConfigChange,
-  parseKimiCodeUpstreamConfig,
-  type KimiCodeUpstreamConfig,
-  type KimiCodeUpstreamRecord,
-} from './config.ts';
+export { parseKimiCodeUpstreamConfig, assertKimiCodeUpstreamRecord, kimiCodeStateSurvivesConfigChange, type KimiCodeUpstreamConfig } from './config.ts';
 export { readKimiCodeUpstreamState, type KimiCodeUpstreamState } from './state.ts';
-export { refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe } from './probe.ts';
+export { refreshKimiCodeUsageProbe, refreshKimiCodeAccountProbe } from './probe.ts';

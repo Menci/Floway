@@ -242,8 +242,12 @@ export interface AnthropicMessagesErrorEventEx {
   };
 }
 
-export { decodeAnthropicMessagesCountTokensResult, type AnthropicMessagesCountTokensResult } from './count-tokens.ts';
-export { decodeAnthropicMessagesStream } from './stream.ts';
+export {
+  decodeAnthropicMessagesStream,
+  parseAnthropicMessagesStream,
+  type DecodeAnthropicMessagesStreamOptions,
+  type ParseAnthropicMessagesStreamOptions,
+} from './stream.ts';
 
 // Parse an inbound `anthropic-beta` header into the comma-separated beta
 // slice that variant selection and policy filters consume. Returns an empty
@@ -253,6 +257,6 @@ export { parseAnthropicBetaHeader } from './beta-header.ts';
 
 export { ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE, collectAnthropicMessagesProtocolEventsToResult } from './to-result.ts';
 export { generateAnthropicId } from './id.ts';
-export { createAnthropicMessagesEventAccumulator, reassembleAnthropicMessagesEvents, type AnthropicMessagesEventAccumulator } from './reassemble.ts';
+export { createAnthropicMessagesEventAccumulator, isAnthropicMessagesErrorEvent, reassembleAnthropicMessagesEvents, type AnthropicMessagesEventAccumulator } from './reassemble.ts';
 export { anthropicMessagesProtocolFrameToSSEFrame } from './to-sse.ts';
-export { PROMPT_TOO_LONG_MESSAGE } from './context-window-error.ts';
+export { PROMPT_TOO_LONG_MESSAGE, buildPromptTooLongBody } from './context-window-error.ts';

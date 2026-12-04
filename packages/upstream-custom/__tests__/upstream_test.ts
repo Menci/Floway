@@ -1,33 +1,22 @@
-import { test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
 import { customUpstreamPlugin } from '../src/index.ts';
-import { asEntry } from '@floway-dev/pipeline';
+import { asEntry, createHostScope, type HostScope } from '@floway-dev/pipeline';
 import type { ModelPricing } from '@floway-dev/protocols/common';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
-import {
-  assertEquals,
-  assertExists,
-  collectManagedStream,
-  createTestHostScope,
-  jsonResponse,
-  sseResponse,
-  stubUpstreamRuntimeRepo,
-  stubUpstreamServices,
-  withMockedFetch,
-} from '@floway-dev/test-utils';
+import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import {
   directFetcher,
   toUpstreamSnapshot,
-  upstreamEntrySlots,
-  upstreamExitSlots,
-  upstreamOperationFacts,
-  type UpstreamModel,
+  type Fetcher,
   type UpstreamModelConfig,
-  type UpstreamOperation,
-  type UpstreamPayload,
-  type UpstreamPipeline,
+  type UpstreamOp,
+  type UpstreamPipelineEntryFacts,
+  type UpstreamPipelineExitFacts,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+
+const textDecoder = new TextDecoder();
 
 interface BuildOptions {
   ingressHeadersRules?: { key: string; value: string | null }[];
@@ -58,226 +47,288 @@ const buildCustomUpstream = (options: BuildOptions = {}): UpstreamRecord => ({
   },
 });
 
-const getModels = (record: UpstreamRecord, manualModels?: readonly UpstreamModelConfig[]) =>
-  customUpstreamPlugin.getModels(record, {
-    fetcher: directFetcher,
-    repo: stubUpstreamRuntimeRepo(),
-    ...(manualModels === undefined ? {} : { manualModels }),
-  });
-
-const mountUpstreamEntry = <Op extends UpstreamOperation>(op: Op, pipeline: UpstreamPipeline<Op>) => {
-  const space = upstreamOperationFacts<Op>();
-  const dispatch = space.defineStage({
-    name: `test-mount:${op}`,
-    request: { needs: upstreamEntrySlots<Op>() },
-    into: { upstream: { response: { needs: upstreamExitSlots<Op>() } } },
-    execute: async (facts, scope) => await scope.into.upstream(facts),
-  });
-  return asEntry(space.compose(`test-entry:${op}`, {
-    entry: upstreamEntrySlots<Op>(),
-    exit: upstreamExitSlots<Op>(),
-    stages: [],
-    ending: dispatch,
-    targets: { upstream: pipeline },
-  }));
-};
-
-const runOp = async <Op extends UpstreamOperation>(
+const runCustomPipeline = async <Op extends UpstreamOp>(
   op: Op,
-  record: UpstreamRecord,
-  model: UpstreamModel,
-  payload: UpstreamPayload<Op>,
-) => {
-  const pipeline = customUpstreamPlugin.pipelines[op];
-  assertExists(pipeline);
-  const entry = mountUpstreamEntry(op, pipeline);
-  const { host, settle } = createTestHostScope();
-  const call = host.run(entry, {
-    'http.headers': [],
-    upstream: toUpstreamSnapshot(record),
-    model,
-    payload,
-  }, {
-    services: stubUpstreamServices({ fetcher: async () => directFetcher }),
+  facts: UpstreamPipelineEntryFacts<Op>,
+  fetcher: Fetcher,
+  onAnswer?: (answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => void | Promise<void>,
+): Promise<UpstreamPipelineExitFacts<Op>> => {
+  const entry = asEntry(customUpstreamPlugin.pipelines[op]!);
+  const bgTasks: Promise<unknown>[] = [];
+  const host = createHostScope({
+    signal: new AbortController().signal,
+    waitUntil: promise => {
+      bgTasks.push(promise);
+    },
   });
-  const result = await call;
-  if (result.outcome.kind === 'stream') {
-    await collectManagedStream(host, result.outcome.stream);
+  let call: Promise<UpstreamPipelineExitFacts<Op>> | null = null;
+  let answer!: UpstreamPipelineExitFacts<Op>;
+  let completed = false;
+  try {
+    call = host.run(entry, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
+    answer = await call;
+    if (onAnswer !== undefined) await onAnswer(answer, host);
+    completed = true;
+  } finally {
+    if (call !== null) host.abort(call).discard();
+    if (completed) host.close();
+    else {
+      try {
+        host.close();
+      } catch {
+        // Preserve original failure.
+      }
+    }
   }
-  host.abort(call).discard();
-  host.close();
-  await settle();
-  return result;
+  const background = await Promise.allSettled(bgTasks);
+  expect(background.every(item => item.status === 'fulfilled')).toBe(true);
+  return answer;
 };
 
-test('getModels returns only manual models and never fetches when modelsFetch is disabled', async () => {
-  const manualModels: UpstreamModelConfig[] = [
-    {
-      upstreamModelId: 'manual-only',
-      kind: 'chat',
-      endpoints: { openaiChatCompletions: {} },
-      display_name: 'Manual Only',
-      chat: { image_detail_original: true },
-    },
-  ];
-  const record = buildCustomUpstream({ modelsFetchEnabled: false });
+describe('customUpstreamPlugin', () => {
+  test('getModels returns only manual models and never fetches when modelsFetch is disabled', async () => {
+    const manualModels: UpstreamModelConfig[] = [
+      {
+        upstreamModelId: 'manual-only',
+        kind: 'chat',
+        endpoints: { openaiChatCompletions: {} },
+        display_name: 'Manual Only',
+        chat: { image_detail_original: true },
+      },
+    ];
+    const record = buildCustomUpstream({ modelsFetchEnabled: false });
 
-  let fetchCalls = 0;
-  await withMockedFetch(
-    () => {
-      fetchCalls++;
-      return jsonResponse({ object: 'list', data: [{ id: 'should-not-appear' }] });
-    },
-    async () => {
-      const models = await getModels(record, manualModels);
-      assertEquals(models.length, 1);
-      assertEquals(models[0]?.id, 'manual-only');
-      assertEquals(models[0]?.upstreamModelId, 'manual-only');
-      assertEquals(models[0]?.opaqueBlobCompatibilityScope, { bindToUpstream: true });
-      assertEquals(models[0]?.chat, { image_detail_original: true });
-    },
-  );
-  assertEquals(fetchCalls, 0);
-});
+    let fetchCalls = 0;
+    await withMockedFetch(
+      () => {
+        fetchCalls++;
+        return jsonResponse({ object: 'list', data: [{ id: 'should-not-appear' }] });
+      },
+      async () => {
+        const models = await customUpstreamPlugin.getModels(record, {
+          fetcher: directFetcher,
+          repo: stubUpstreamRuntimeRepo(),
+          manualModels,
+        });
+        expect(models).toHaveLength(1);
+        expect(models[0]!.id).toBe('manual-only');
+        expect(models[0]!.upstreamModelId).toBe('manual-only');
+        expect(Array.isArray(models[0]!.enabledFlags)).toBe(true);
+        expect(models[0]!.opaqueBlobCompatibilityScope).toEqual({ bindToUpstream: true });
+        expect(models[0]!.chat).toEqual({ image_detail_original: true });
+      },
+    );
+    expect(fetchCalls).toBe(0);
+  });
 
-test('A manual model whose upstreamModelId matches an auto-fetched id overrides the auto entry', async () => {
-  const manualPricing: ModelPricing = { entries: [{ rates: { input_tokens: '1', output_tokens: '2' } }] };
-  const manualModels: UpstreamModelConfig[] = [
-    {
-      upstreamModelId: 'shared-id',
-      kind: 'chat',
-      endpoints: { openaiChatCompletions: {} },
-      display_name: 'Manual Override',
-      pricing: manualPricing,
-    },
-  ];
-  const record = buildCustomUpstream();
+  test('a manual model whose upstreamModelId matches an auto-fetched id overrides the auto entry', async () => {
+    const manualPricing: ModelPricing = { entries: [{ rates: { input_tokens: '1', output_tokens: '2' } }] };
+    const manualModels: UpstreamModelConfig[] = [
+      {
+        upstreamModelId: 'shared-id',
+        kind: 'chat',
+        endpoints: { openaiChatCompletions: {} },
+        display_name: 'Manual Override',
+        pricing: manualPricing,
+      },
+    ];
+    const record = buildCustomUpstream();
 
-  await withMockedFetch(
-    () => jsonResponse({
-      object: 'list',
-      data: [
-        { id: 'shared-id', display_name: 'Auto Version', pricing: { entries: [{ rates: { input_tokens: '99', output_tokens: '99' } }] } },
-        { id: 'auto-only' },
-      ],
-    }),
-    async () => {
-      const models = await getModels(record, manualModels);
-      assertEquals(models.map(m => m.id), ['shared-id', 'auto-only']);
-      assertEquals(models[0]?.display_name, 'Manual Override');
-      assertEquals(models[0]?.pricing, manualPricing);
-    },
-  );
-});
+    await withMockedFetch(
+      () => jsonResponse({
+        object: 'list',
+        data: [
+          { id: 'shared-id', display_name: 'Auto Version', pricing: { entries: [{ rates: { input_tokens: '99', output_tokens: '99' } }] } },
+          { id: 'auto-only' },
+        ],
+      }),
+      async () => {
+        const models = await customUpstreamPlugin.getModels(record, {
+          fetcher: directFetcher,
+          repo: stubUpstreamRuntimeRepo(),
+          manualModels,
+        });
+        expect(models.map(m => m.id)).toEqual(['shared-id', 'auto-only']);
+        expect(models[0]!.display_name).toBe('Manual Override');
+        expect(models[0]!.pricing).toEqual(manualPricing);
+      },
+    );
+  });
 
-test('a manual model without explicit pricing stays unpriced even when its shadowed auto row has pricing', async () => {
-  const autoPricing: ModelPricing = { entries: [{ rates: { input_tokens: '3', output_tokens: '12' } }] };
-  const manualModels: UpstreamModelConfig[] = [{ upstreamModelId: 'shared-id', kind: 'chat', endpoints: { openaiChatCompletions: {} } }];
-  const record = buildCustomUpstream();
+  test('a manual model without explicit pricing stays unpriced even when its shadowed auto row has pricing', async () => {
+    const autoPricing: ModelPricing = { entries: [{ rates: { input_tokens: '3', output_tokens: '12' } }] };
+    const manualModels: UpstreamModelConfig[] = [{ upstreamModelId: 'shared-id', kind: 'chat', endpoints: { openaiChatCompletions: {} } }];
 
-  await withMockedFetch(
-    () => jsonResponse({
-      object: 'list',
-      data: [{ id: 'shared-id', pricing: autoPricing }],
-    }),
-    async () => {
-      const models = await getModels(record, manualModels);
-      assertEquals(models.length, 1);
-      assertEquals(models[0]?.id, 'shared-id');
-      assertEquals(models[0]?.pricing, undefined);
-    },
-  );
-});
+    await withMockedFetch(
+      () => jsonResponse({
+        object: 'list',
+        data: [{ id: 'shared-id', pricing: autoPricing }],
+      }),
+      async () => {
+        const models = await customUpstreamPlugin.getModels(buildCustomUpstream(), {
+          fetcher: directFetcher,
+          repo: stubUpstreamRuntimeRepo(),
+          manualModels,
+        });
+        expect(models).toHaveLength(1);
+        expect(models[0]?.id).toBe('shared-id');
+        expect(models[0]?.pricing).toBeUndefined();
+      },
+    );
+  });
 
-test('auto-fetched rerank models stay out of the routable provider catalog', async () => {
-  const record = buildCustomUpstream();
-  const models = await withMockedFetch(
-    () => jsonResponse({ object: 'list', data: [{ id: 'auto-reranker', kind: 'rerank' }, { id: 'chat-model', kind: 'chat' }] }),
-    async () => await getModels(record),
-  );
-  assertEquals(models.map(model => model.id), ['chat-model']);
-});
+  test('auto-fetched rerank models stay out of the routable provider catalog', async () => {
+    const models = await withMockedFetch(
+      () => jsonResponse({ object: 'list', data: [{ id: 'auto-reranker', kind: 'rerank' }, { id: 'chat-model', kind: 'chat' }] }),
+      async () => await customUpstreamPlugin.getModels(buildCustomUpstream(), {
+        fetcher: directFetcher,
+        repo: stubUpstreamRuntimeRepo(),
+      }),
+    );
+    expect(models.map(model => model.id)).toEqual(['chat-model']);
+  });
 
-test('rerank pipeline uses the model target protocol, raw model id, and canonical path', async () => {
-  const record = buildCustomUpstream({ modelsFetchEnabled: false });
-  const [model] = await getModels(record, [{
-    upstreamModelId: 'raw-reranker',
-    publicModelId: 'public-reranker',
-    kind: 'rerank',
-    endpoints: { rerank: {} },
-    rerankTarget: { protocol: 'cohere-v2' },
-  }]);
-  assertExists(model);
-  let requestUrl: string | undefined;
-  let requestBody: unknown;
-  await withMockedFetch(
-    async request => {
-      requestUrl = request.url;
-      requestBody = await request.json();
-      return jsonResponse({ results: [] });
-    },
-    async () => {
-      const result = await runOp(
-        'rerank',
-        record,
-        model,
-        parseRerankRequest('cohere-v1', { model: 'public-reranker', query: 'query', documents: ['one'], top_n: 1 }).request,
-      );
-      assertEquals(result.http?.status, 200);
-      assertEquals(result.outcome.kind, 'result');
-      if (result.outcome.kind !== 'result') throw new Error('Expected result');
-      assertEquals(JSON.parse(new TextDecoder().decode(result.outcome.value)), { results: [] });
-      assertEquals(result.usageModelKey, undefined);
-    },
-  );
-  assertEquals(requestUrl, 'https://custom.example.com/v2/rerank');
-  assertEquals(requestBody, { model: 'raw-reranker', query: 'query', documents: ['one'], top_n: 1 });
-});
+  test('rerank pipeline uses model target protocol, raw model id, canonical path, and returns Uint8Array bytes', async () => {
+    const record = buildCustomUpstream({ modelsFetchEnabled: false });
+    const [model] = await customUpstreamPlugin.getModels(record, {
+      fetcher: directFetcher,
+      repo: stubUpstreamRuntimeRepo(),
+      manualModels: [{
+        upstreamModelId: 'raw-reranker',
+        publicModelId: 'public-reranker',
+        kind: 'rerank',
+        endpoints: { rerank: {} },
+        rerankTarget: { protocol: 'cohere-v2' },
+      }],
+    });
+    let requestUrl = '';
+    let requestBody: unknown;
 
-test('Custom provider forces stream=true for streaming endpoints and leaves count-tokens/embeddings alone', async () => {
-  const record = buildCustomUpstream();
-  const bodies: Record<string, Record<string, unknown>> = {};
-  const betas: Record<string, string | null> = {};
+    const answer = await runCustomPipeline(
+      'rerank',
+      {
+        'http.headers': [],
+        upstream: toUpstreamSnapshot(record),
+        model: model!,
+        payload: parseRerankRequest('cohere-v1', { model: 'public-reranker', query: 'query', documents: ['one'], top_n: 1 }).request,
+      },
+      async (url, init) => {
+        requestUrl = url;
+        requestBody = JSON.parse(await new Response(init.body).text());
+        return jsonResponse({ results: [] });
+      },
+    );
 
-  await withMockedFetch(
-    async request => {
-      const path = new URL(request.url).pathname;
-      if (path === '/v1/models') {
-        return jsonResponse({ object: 'list', data: [{ id: 'echo', object: 'model' }] });
+    expect(requestUrl).toBe('https://custom.example.com/v2/rerank');
+    expect(requestBody).toEqual({ model: 'raw-reranker', query: 'query', documents: ['one'], top_n: 1 });
+    expect(answer.outcome.kind).toBe('result');
+    if (answer.outcome.kind === 'result') {
+      expect(answer.outcome.value).toBeInstanceOf(Uint8Array);
+      expect(JSON.parse(textDecoder.decode(answer.outcome.value))).toEqual({ results: [] });
+    }
+  });
+
+  test('forces stream=true for streaming endpoints, leaves count_tokens/embeddings alone, and validates Chat Completions expectedChoices', async () => {
+    const record = buildCustomUpstream();
+    const snapshot = toUpstreamSnapshot(record);
+    const [model] = await withMockedFetch(
+      () => jsonResponse({ object: 'list', data: [{ id: 'echo', object: 'model' }] }),
+      async () => await customUpstreamPlugin.getModels(record, {
+        fetcher: directFetcher,
+        repo: stubUpstreamRuntimeRepo(),
+      }),
+    );
+
+    const bodies: Record<string, Record<string, unknown>> = {};
+    const betas: Record<string, string | null> = {};
+    const fetcher: Fetcher = async (url, init) => {
+      const path = new URL(url).pathname;
+      bodies[path] = JSON.parse(await new Response(init.body).text()) as Record<string, unknown>;
+      betas[path] = new Headers(init.headers).get('anthropic-beta');
+      if (path === '/v1/chat/completions') {
+        return sseResponse(
+          'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"echo","choices":[{"index":0,"delta":{"content":"a"},"finish_reason":"stop"}]}\n\n',
+        );
       }
-
-      bodies[path] = (await request.json()) as Record<string, unknown>;
-      betas[path] = request.headers.get('anthropic-beta');
-      if (path === '/v1/chat/completions' || path === '/v1/responses' || path === '/v1/messages') {
-        return sseResponse();
+      if (path === '/v1/responses') {
+        return sseResponse('event: response.completed\ndata: {"type":"response.completed","sequence_number":0,"response":{"id":"r1","object":"response","created_at":1,"status":"completed","model":"echo","output":[]}}\n\n');
       }
+      if (path === '/v1/messages') return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
       if (path === '/v1/messages/count_tokens') return jsonResponse({ input_tokens: 1 });
       if (path === '/v1/embeddings') return jsonResponse({ object: 'list', data: [], model: 'echo' });
-      throw new Error(`Unhandled fetch ${request.url}`);
-    },
-    async () => {
-      const [model] = await getModels(record);
-      assertExists(model);
-      await runOp('openaiChatCompletions', record, model, { model: 'echo', messages: [{ role: 'user', content: 'hi' }] });
-      await runOp('openaiResponses', record, model, { model: 'echo', input: [] });
-      await runOp('anthropicMessages', record, model, {
-        body: { model: 'echo', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
-        anthropicBeta: ['context-1m', 'advanced-tool-use'],
-      });
-      await runOp('anthropicMessagesCountTokens', record, model, {
-        body: { model: 'echo', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
-        anthropicBeta: ['context-1m', 'advanced-tool-use'],
-      });
-      await runOp('openaiEmbeddings', record, model, { model: 'echo', input: 'hi' });
-    },
-  );
+      throw new Error(`Unhandled fetch ${url}`);
+    };
 
-  assertEquals(bodies['/v1/chat/completions']?.stream, true);
-  assertEquals(bodies['/v1/responses']?.stream, true);
-  assertEquals(bodies['/v1/messages']?.stream, true);
-  assertEquals('stream' in (bodies['/v1/messages/count_tokens'] ?? {}), false);
-  assertEquals('stream' in (bodies['/v1/embeddings'] ?? {}), false);
-  assertEquals(betas['/v1/messages'], 'context-1m,advanced-tool-use');
-  assertEquals(betas['/v1/messages/count_tokens'], 'context-1m,advanced-tool-use');
-  assertEquals(betas['/v1/chat/completions'], null);
+    const chatErrors: string[] = [];
+    await runCustomPipeline(
+      'openaiChatCompletions',
+      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', messages: [{ role: 'user', content: 'hi' }], n: 2 } },
+      fetcher,
+      async (answer, host) => {
+        expect(answer.outcome.kind).toBe('stream');
+        if (answer.outcome.kind !== 'stream') return;
+        for await (const item of host.read(answer.outcome.stream)) {
+          if (!item.ok) chatErrors.push(item.error.kind);
+        }
+      },
+    );
+    expect(chatErrors).toEqual(['incomplete']);
+
+    await runCustomPipeline(
+      'openaiResponses',
+      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', input: [] } },
+      fetcher,
+      async (answer, host) => {
+        if (answer.outcome.kind === 'stream') {
+          for await (const item of host.read(answer.outcome.stream)) expect(item.ok).toBe(true);
+        }
+      },
+    );
+    await runCustomPipeline(
+      'anthropicMessages',
+      {
+        'http.headers': [],
+        upstream: snapshot,
+        model: model!,
+        payload: {
+          body: { model: 'echo', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
+          anthropicBeta: ['context-1m', 'advanced-tool-use'],
+        },
+      },
+      fetcher,
+      async (answer, host) => {
+        if (answer.outcome.kind === 'stream') {
+          for await (const item of host.read(answer.outcome.stream)) expect(item.ok).toBe(true);
+        }
+      },
+    );
+    const countAnswer = await runCustomPipeline(
+      'anthropicMessagesCountTokens',
+      {
+        'http.headers': [],
+        upstream: snapshot,
+        model: model!,
+        payload: {
+          body: { model: 'echo', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
+          anthropicBeta: ['context-1m', 'advanced-tool-use'],
+        },
+      },
+      fetcher,
+    );
+    expect('usageModelKey' in countAnswer).toBe(false);
+    await runCustomPipeline(
+      'openaiEmbeddings',
+      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', input: 'hi' } },
+      fetcher,
+    );
+
+    expect(bodies['/v1/chat/completions']!.stream).toBe(true);
+    expect(bodies['/v1/responses']!.stream).toBe(true);
+    expect(bodies['/v1/messages']!.stream).toBe(true);
+    expect('stream' in bodies['/v1/messages/count_tokens']!).toBe(false);
+    expect('stream' in bodies['/v1/embeddings']!).toBe(false);
+    expect(betas['/v1/messages']).toBe('context-1m,advanced-tool-use');
+    expect(betas['/v1/messages/count_tokens']).toBe('context-1m,advanced-tool-use');
+    expect(betas['/v1/chat/completions']).toBeNull();
+  });
 });

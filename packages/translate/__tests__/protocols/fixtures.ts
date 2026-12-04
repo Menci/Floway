@@ -4,10 +4,11 @@ import type { AssistantTurnProtocol } from '../../src/round-trip/input-assistant
 import { decodeRoundTripSidecar } from '../../src/round-trip/sidecar.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { collect, iterate } from '../shared/iterables.ts';
-import { reassembleAnthropicMessagesEvents } from '@floway-dev/protocols/anthropic-messages';
-import { reassembleGeminiGenerateContentEvents } from '@floway-dev/protocols/gemini-generate-content';
-import { reassembleOpenAIChatCompletionsEvents } from '@floway-dev/protocols/openai-chat-completions';
-import { openaiResponsesResultToEvents, reassembleOpenAIResponsesEvents } from '@floway-dev/protocols/openai-responses';
+import { collectAnthropicMessagesProtocolEventsToResult } from '@floway-dev/protocols/anthropic-messages';
+import { eventFrame, doneFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { collectGeminiGenerateContentProtocolEventsToResult } from '@floway-dev/protocols/gemini-generate-content';
+import { collectOpenAIChatCompletionsProtocolEventsToResult } from '@floway-dev/protocols/openai-chat-completions';
+import { collectOpenAIResponsesProtocolEventsToResult, openaiResponsesResultToEvents } from '@floway-dev/protocols/openai-responses';
 
 type Wire = Record<string, any>;
 export type IRTestProtocol = 'openai-chat-completions' | 'openai-responses' | 'anthropic-messages' | 'gemini-generate-content';
@@ -19,18 +20,18 @@ const protocolKeys: Record<IRTestProtocol, AssistantTurnProtocol> = {
 };
 interface Fixture { text?: string[]; refusal?: string; thinking?: string[]; signature?: string; tools?: { name: string; id: string; args: Wire }[]; stop?: string; usage?: Wire; tier?: string }
 
-export const fixtureEvents = (protocol: IRTestProtocol, fixture: Fixture): any[] => {
+export const fixtureFrames = (protocol: IRTestProtocol, fixture: Fixture): ProtocolFrame<any>[] => {
   const text = fixture.text ?? [];
   const thinking = fixture.thinking ?? [];
   const tools = fixture.tools ?? [];
   const stop = fixture.stop ?? (tools.length > 0 ? 'tool_calls' : 'stop');
   const usage = fixture.usage;
   if (protocol === 'openai-chat-completions') {
-    const chunk = (delta: Wire, finish_reason: string | null = null, extra: Wire = {}) => ({ id: 'chatcmpl_test', object: 'chat.completion.chunk', model: 'served-model', created: 100, choices: [{ index: 0, delta, finish_reason }], ...(fixture.tier === undefined ? {} : { service_tier: fixture.tier }), ...extra });
+    const chunk = (delta: Wire, finish_reason: string | null = null, extra: Wire = {}) => eventFrame({ id: 'chatcmpl_test', object: 'chat.completion.chunk', model: 'served-model', created: 100, choices: [{ index: 0, delta, finish_reason }], ...(fixture.tier === undefined ? {} : { service_tier: fixture.tier }), ...extra });
     return [chunk({ role: 'assistant' }), ...thinking.map(reasoning_text => chunk({ reasoning_text })), ...(fixture.signature === undefined ? [] : [chunk({ reasoning_opaque: fixture.signature })]), ...text.map(content => chunk({ content })), ...(fixture.refusal === undefined ? [] : [chunk({ refusal: fixture.refusal })]), ...tools.flatMap((tool, index) => {
       const args = JSON.stringify(tool.args);
       return [chunk({ tool_calls: [{ index, id: tool.id, type: 'function', function: { name: tool.name, arguments: args.slice(0, 2) } }] }), chunk({ tool_calls: [{ index, function: { arguments: args.slice(2) } }] })];
-    }), chunk({}, stop), ...(usage === undefined ? [] : [{ id: 'chatcmpl_test', model: 'served-model', created: 100, choices: [], usage }])];
+    }), chunk({}, stop), ...(usage === undefined ? [] : [eventFrame({ id: 'chatcmpl_test', model: 'served-model', created: 100, choices: [], usage })]), doneFrame()];
   }
   if (protocol === 'openai-responses') {
     const output: any[] = [
@@ -38,7 +39,7 @@ export const fixtureEvents = (protocol: IRTestProtocol, fixture: Fixture): any[]
       ...(text.length === 0 && fixture.refusal === undefined ? [] : [{ type: 'message', id: 'msg_source', role: 'assistant', status: 'completed', content: [...text.map(text => ({ type: 'output_text', text, annotations: [] })), ...(fixture.refusal === undefined ? [] : [{ type: 'refusal', refusal: fixture.refusal }])] }]),
       ...tools.map((tool, index) => ({ type: 'function_call', id: `fc_${index}`, call_id: tool.id, name: tool.name, arguments: JSON.stringify(tool.args), status: 'completed' })),
     ];
-    return openaiResponsesResultToEvents({ id: 'resp_test', object: 'response', created_at: 100, model: 'served-model', output, status: stop === 'length' || stop === 'content_filter' ? 'incomplete' : 'completed', error: null, incomplete_details: stop === 'length' ? { reason: 'max_output_tokens' } : stop === 'content_filter' ? { reason: 'content_filter' } : null, ...(usage === undefined ? {} : { usage }), ...(fixture.tier === undefined ? {} : { service_tier: fixture.tier }) } as any).map(frame => frame.event);
+    return openaiResponsesResultToEvents({ id: 'resp_test', object: 'response', created_at: 100, model: 'served-model', output, status: stop === 'length' || stop === 'content_filter' ? 'incomplete' : 'completed', error: null, incomplete_details: stop === 'length' ? { reason: 'max_output_tokens' } : stop === 'content_filter' ? { reason: 'content_filter' } : null, ...(usage === undefined ? {} : { usage }), ...(fixture.tier === undefined ? {} : { service_tier: fixture.tier }) } as any);
   }
   if (protocol === 'gemini-generate-content') {
     const parts: Wire[] = [
@@ -53,17 +54,18 @@ export const fixtureEvents = (protocol: IRTestProtocol, fixture: Fixture): any[]
       ? undefined
       : { ...(usage ?? {}), ...(fixture.tier === undefined ? {} : { serviceTier: fixture.tier }) };
     return [
-      {
+      eventFrame({
         responseId: 'gem_test',
         modelVersion: 'served-model',
         candidates: [{ index: 0, content: { role: 'model', parts } }],
-      },
-      {
+      }),
+      eventFrame({
         responseId: 'gem_test',
         modelVersion: 'served-model',
         candidates: [{ index: 0, finishReason }],
         ...(usageMetadata === undefined ? {} : { usageMetadata }),
-      },
+      }),
+      doneFrame(),
     ];
   }
   const blocks: Wire[] = [
@@ -73,29 +75,29 @@ export const fixtureEvents = (protocol: IRTestProtocol, fixture: Fixture): any[]
     ...(fixture.refusal === undefined ? [] : [{ type: 'text', text: fixture.refusal }]),
     ...tools.map(tool => ({ type: 'tool_use', id: tool.id, name: tool.name, input: tool.args })),
   ];
-  const events: any[] = [{ type: 'message_start', message: { id: 'msg_test', type: 'message', role: 'assistant', model: 'served-model', content: [], usage: { input_tokens: 0, output_tokens: 0, ...usage }, ...(fixture.tier === undefined ? {} : { usage: { input_tokens: 0, output_tokens: 0, ...usage, service_tier: fixture.tier } }) } }];
+  const frames: ProtocolFrame<any>[] = [eventFrame({ type: 'message_start', message: { id: 'msg_test', type: 'message', role: 'assistant', model: 'served-model', content: [], usage: { input_tokens: 0, output_tokens: 0, ...usage }, ...(fixture.tier === undefined ? {} : { usage: { input_tokens: 0, output_tokens: 0, ...usage, service_tier: fixture.tier } }) } })];
   blocks.forEach((block, index) => {
     const field = block.type === 'text' ? 'text' : block.type === 'thinking' ? 'thinking' : undefined;
-    events.push({ type: 'content_block_start', index, content_block: field === undefined ? block.type === 'tool_use' ? { ...block, input: {} } : block : { ...block, [field]: '', ...(block.type === 'thinking' ? { signature: '' } : {}) } });
+    frames.push(eventFrame({ type: 'content_block_start', index, content_block: field === undefined ? block.type === 'tool_use' ? { ...block, input: {} } : block : { ...block, [field]: '', ...(block.type === 'thinking' ? { signature: '' } : {}) } }));
     if (field !== undefined) {
       const value = block[field] as string;
-      for (const delta of [value.slice(0, 1), value.slice(1)]) events.push({ type: 'content_block_delta', index, delta: { type: `${field}_delta`, [field]: delta } });
-      if (block.type === 'thinking') events.push({ type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: block.signature } });
+      for (const delta of [value.slice(0, 1), value.slice(1)]) frames.push(eventFrame({ type: 'content_block_delta', index, delta: { type: `${field}_delta`, [field]: delta } }));
+      if (block.type === 'thinking') frames.push(eventFrame({ type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: block.signature } }));
     }
-    if (block.type === 'tool_use') events.push({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } });
-    events.push({ type: 'content_block_stop', index });
+    if (block.type === 'tool_use') frames.push(eventFrame({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } }));
+    frames.push(eventFrame({ type: 'content_block_stop', index }));
   });
-  events.push({ type: 'message_delta', delta: { stop_reason: stop === 'length' ? 'max_tokens' : stop === 'tool_calls' ? 'tool_use' : stop === 'content_filter' ? 'refusal' : 'end_turn', stop_details: stop === 'content_filter' ? { type: 'refusal', category: null, explanation: null } : null }, usage: { output_tokens: usage?.output_tokens ?? 0 } }, { type: 'message_stop' });
-  return events;
+  frames.push(eventFrame({ type: 'message_delta', delta: { stop_reason: stop === 'length' ? 'max_tokens' : stop === 'tool_calls' ? 'tool_use' : stop === 'content_filter' ? 'refusal' : 'end_turn', stop_details: stop === 'content_filter' ? { type: 'refusal', category: null, explanation: null } : null }, usage: { output_tokens: usage?.output_tokens ?? 0 } }), eventFrame({ type: 'message_stop' }));
+  return frames;
 };
 
-export const nativeResult = async (protocol: IRTestProtocol, events: any[]): Promise<Wire> => {
-  const source = iterate(events);
+export const nativeResult = async (protocol: IRTestProtocol, frames: ProtocolFrame<any>[]): Promise<Wire> => {
+  const source = iterate(frames);
   switch (protocol) {
-  case 'openai-chat-completions': return await reassembleOpenAIChatCompletionsEvents(source);
-  case 'openai-responses': return await reassembleOpenAIResponsesEvents(source);
-  case 'anthropic-messages': return await reassembleAnthropicMessagesEvents(source);
-  case 'gemini-generate-content': return await reassembleGeminiGenerateContentEvents(source);
+  case 'openai-chat-completions': return await collectOpenAIChatCompletionsProtocolEventsToResult(source);
+  case 'openai-responses': return await collectOpenAIResponsesProtocolEventsToResult(source);
+  case 'anthropic-messages': return await collectAnthropicMessagesProtocolEventsToResult(source);
+  case 'gemini-generate-content': return await collectGeminiGenerateContentProtocolEventsToResult(source);
   }
 };
 
@@ -118,10 +120,10 @@ const toolCalls = (protocol: IRTestProtocol, result: Wire): Wire[] => {
   return result.candidates[0]?.content?.parts.flatMap((p: Wire) => p.functionCall === undefined ? [] : [p.functionCall]) ?? [];
 };
 
-export const testOutputTranslation = (target: IRTestProtocol, source: IRTestProtocol, translate: (events: AsyncIterable<any>, codec: ReturnType<typeof createTestSidecarCodec>) => AsyncIterable<any>): void => {
+export const testOutputTranslation = (target: IRTestProtocol, source: IRTestProtocol, translate: (frames: AsyncIterable<ProtocolFrame<any>>, codec: ReturnType<typeof createTestSidecarCodec>) => AsyncIterable<ProtocolFrame<any>>): void => {
   const run = async (fixture: Fixture) => {
     const codec = createTestSidecarCodec();
-    return await nativeResult(target, await collect(translate(iterate(fixtureEvents(source, fixture)), codec)));
+    return await nativeResult(target, await collect(translate(iterate(fixtureFrames(source, fixture)), codec)));
   };
   test.each(['', 'A😀中B'])('preserves generated text %j through the native return stream', async text => {
     expect(bodyText(target, await run({ text: [text] }))).toBe(text);
@@ -137,7 +139,7 @@ export const testOutputTranslation = (target: IRTestProtocol, source: IRTestProt
   });
   test('stores native opaque reasoning in the sidecar while emitting readable semantics', async () => {
     const codec = createTestSidecarCodec();
-    const result = await nativeResult(target, await collect(translate(iterate(fixtureEvents(source, { thinking: ['reason'], signature: 'opaque', text: ['answer'] })), codec)));
+    const result = await nativeResult(target, await collect(translate(iterate(fixtureFrames(source, { thinking: ['reason'], signature: 'opaque', text: ['answer'] })), codec)));
     expect(reasoningText(target, result)).toBe('reason');
     expect(bodyText(target, result)).toBe('answer');
     const sourceName = protocolKeys[target];
@@ -183,23 +185,18 @@ export const testOutputTranslation = (target: IRTestProtocol, source: IRTestProt
     if (target === 'anthropic-messages') expect(result.usage).toMatchObject({ input_tokens: hasCacheWrite ? 5 : 7, output_tokens: 4, cache_read_input_tokens: 3, ...(hasCacheWrite ? { cache_creation_input_tokens: 2 } : {}), output_tokens_details: { thinking_tokens: 1 } });
     if (target === 'gemini-generate-content') expect(result.usageMetadata).toMatchObject({ promptTokenCount: 10, candidatesTokenCount: 3, totalTokenCount: 14, cachedContentTokenCount: 3, thoughtsTokenCount: 1 });
   });
-  if (source === 'anthropic-messages' || source === 'openai-responses') {
-    test('stops pulling the upstream after its native terminal', async () => {
-      let pulled = false;
-      const upstream = async function* () { yield* fixtureEvents(source, { text: ['answer'] }); pulled = true; throw new Error('Trailing event was pulled'); };
-      await collect(translate(upstream(), createTestSidecarCodec())); expect(pulled).toBe(false);
-    });
-  } else {
-    test('flushes trailing state when the upstream stream ends naturally', async () => {
-      const result = await run({ text: ['answer'] });
-      expect(bodyText(target, result)).toBe('answer');
-    });
-  }
+  test('stops pulling the upstream after its native terminal', async () => {
+    let pulled = false;
+    const upstream = async function* () { yield* fixtureFrames(source, { text: ['answer'] }); pulled = true; throw new Error('Trailing frame was pulled'); };
+    await collect(translate(upstream(), createTestSidecarCodec())); expect(pulled).toBe(false);
+  });
   test('rejects a truncated upstream lifecycle', async () => {
-    const input = fixtureEvents(source, { text: ['partial'] });
-    const truncated = source === 'openai-responses'
-      ? input.filter(event => !['response.completed', 'response.incomplete'].includes(event.type))
-      : input.slice(0, -1);
+    const input = fixtureFrames(source, { text: ['partial'] });
+    const truncated = source === 'openai-chat-completions' || source === 'gemini-generate-content'
+      ? input.slice(0, -2)
+      : source === 'openai-responses'
+        ? input.filter(frame => frame.type === 'event' && !['response.completed', 'response.incomplete'].includes(frame.event.type))
+        : input.slice(0, -1);
     await expect(collect(translate(iterate(truncated), createTestSidecarCodec()))).rejects.toThrow();
   });
 };

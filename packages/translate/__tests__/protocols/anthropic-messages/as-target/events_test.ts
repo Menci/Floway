@@ -5,28 +5,29 @@ import { readAnthropicMessagesEvents } from '../../../../src/protocols/anthropic
 import { appendEmittedField, collectEmittedFieldPlacements, createEmittedFieldState, createReferenceBuilder, type ReadFieldStates } from '../../../../src/round-trip/reference/reference-builder.ts';
 import { referenceAssistantTurn } from '../../../../src/round-trip/reference/reference-selection.ts';
 import { collectIR } from '../../../ir/output/helpers.ts';
-import { fixtureEvents } from '../../fixtures.ts';
+import { fixtureFrames } from '../../fixtures.ts';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 
 test('keeps native-shaped field state aligned through sparse block ordering and opaque slots', async () => {
-  const ordinary = fixtureEvents('anthropic-messages', {});
-  const start = ordinary.find(event => event.type === 'message_start');
+  const ordinary = fixtureFrames('anthropic-messages', {});
+  const start = ordinary.find(frame => frame.type === 'event' && frame.event.type === 'message_start');
   if (start === undefined) throw new Error('Fixture did not provide message_start');
-  const end = ordinary.filter(event => event.type === 'message_delta' || event.type === 'message_stop');
-  const events: AnthropicMessagesStreamEventEx[] = [
+  const end = ordinary.filter(frame => frame.type === 'event' && (frame.event.type === 'message_delta' || frame.event.type === 'message_stop'));
+  const frames: ProtocolFrame<AnthropicMessagesStreamEventEx>[] = [
     start,
-    { type: 'content_block_start', index: 7, content_block: { type: 'text', text: 'late', citations: [] } },
-    { type: 'content_block_stop', index: 7 },
-    { type: 'content_block_start', index: 4, content_block: { type: 'redacted_thinking', data: 'private' } },
-    { type: 'content_block_stop', index: 4 },
-    { type: 'content_block_start', index: 1, content_block: { type: 'text', text: 'early', citations: [] } },
-    { type: 'content_block_stop', index: 1 },
+    eventFrame({ type: 'content_block_start', index: 7, content_block: { type: 'text', text: 'late', citations: [] } }),
+    eventFrame({ type: 'content_block_stop', index: 7 }),
+    eventFrame({ type: 'content_block_start', index: 4, content_block: { type: 'redacted_thinking', data: 'private' } }),
+    eventFrame({ type: 'content_block_stop', index: 4 }),
+    eventFrame({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: 'early', citations: [] } }),
+    eventFrame({ type: 'content_block_stop', index: 1 }),
     ...end,
   ];
   const builder = createReferenceBuilder();
   const content = createEmittedFieldState(builder, 'text');
   let captured: { turn: AnthropicMessagesInputAssistantTurn; state: AnthropicMessagesInputAssistantTurnState<ReadFieldStates> } | undefined;
-  for await (const record of readAnthropicMessagesEvents((async function* () { yield* events; })(), {
+  for await (const record of readAnthropicMessagesEvents((async function* () { yield* frames; })(), {
     roundTrip: { builder, onAssistantTurn: (_choice, turn, state) => { captured = { turn, state }; } },
   })) {
     if (record.type === 'write' && record.kind === 'append' && record.path.at(-1) === 'text') appendEmittedField(builder, content, record.value, record.referencePieceIds);
@@ -48,14 +49,14 @@ test('keeps native-shaped field state aligned through sparse block ordering and 
 });
 
 test.each([false, true])('unwraps enveloped function output IR (initial input: %s)', async initialInput => {
-  const events = fixtureEvents('anthropic-messages', {
+  const frames = fixtureFrames('anthropic-messages', {
     tools: [{ name: 'update', id: 'call_update', args: { arguments: { mode: 'delete', id: 'job-1' } } }],
   });
-  const upstream = events.flatMap(event => {
-    if (!initialInput) return [event];
-    if (event.type === 'content_block_delta' && event.delta.type === 'input_json_delta') return [];
-    if (event.type !== 'content_block_start' || event.content_block.type !== 'tool_use') return [event];
-    return [{ ...event, content_block: { ...event.content_block, input: { arguments: { mode: 'delete', id: 'job-1' } } } }];
+  const upstream = frames.flatMap(frame => {
+    if (!initialInput || frame.type !== 'event') return [frame];
+    if (frame.event.type === 'content_block_delta' && frame.event.delta.type === 'input_json_delta') return [];
+    if (frame.event.type !== 'content_block_start' || frame.event.content_block.type !== 'tool_use') return [frame];
+    return [eventFrame({ ...frame.event, content_block: { ...frame.event.content_block, input: { arguments: { mode: 'delete', id: 'job-1' } } } })];
   });
   const builder = createReferenceBuilder();
   const result = await collectIR(readAnthropicMessagesEvents((async function* () { yield* upstream; })(), {

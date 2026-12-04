@@ -1,6 +1,6 @@
-import { listedRealModels, loadAddressableSurfaces, type AddressableIdEntry } from './addressable.ts';
-import { mergeAliasesIntoModels } from './alias.ts';
 import type { ModelAliasesRepo, User } from '../../repo/types.ts';
+import { listedRealModels, loadAddressableSurfaces, type AddressableIdEntry } from '../shared/listing/addressable.ts';
+import { mergeAliasesIntoModels } from '../shared/listing/alias.ts';
 import type { PublicModel, PublicModelsResponse } from '@floway-dev/protocols/common';
 import type { InternalModel } from '@floway-dev/upstream';
 

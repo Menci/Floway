@@ -7,48 +7,50 @@ import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { iterate } from '../shared/iterables.ts';
 import { expectTrip } from '../trip.ts';
 import { createAnthropicMessagesUsage, toAnthropicMessagesUsageDelta, type AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { reassembleGeminiGenerateContentEvents } from '@floway-dev/protocols/gemini-generate-content';
+import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { collectGeminiGenerateContentProtocolEventsToResult } from '@floway-dev/protocols/gemini-generate-content';
 import type { GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
-import { reassembleOpenAIChatCompletionsEvents, type OpenAIChatCompletionsAssistantDeltaEx, type OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
-import { reassembleOpenAIResponsesEvents, toOpenAIResponsesInputItems } from '@floway-dev/protocols/openai-responses';
+import { collectOpenAIChatCompletionsProtocolEventsToResult, type OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
+import { toOpenAIResponsesInputItems, collectOpenAIResponsesProtocolEventsToResult } from '@floway-dev/protocols/openai-responses';
 import type { OpenAIResponsesRequestPayloadEx, OpenAIResponsesStreamEventEx, OpenAIResponsesTool } from '@floway-dev/protocols/openai-responses';
 import { routeGeminiGenerateContentViaAnthropicMessages, routeGeminiGenerateContentViaOpenAIChatCompletions, routeGeminiGenerateContentViaOpenAIResponses, routeOpenAIChatCompletionsViaAnthropicMessages, routeOpenAIResponsesViaAnthropicMessages, routeOpenAIResponsesViaOpenAIChatCompletions } from '@floway-dev/translate';
 
-const chatEvents = (name: string, arguments_: string, legacy = false): OpenAIChatCompletionsStreamEvent[] => [
-  {
+const chatFrames = (name: string, arguments_: string, legacy = false): ProtocolFrame<OpenAIChatCompletionsStreamEvent>[] => [
+  eventFrame({
     id: 'chat', object: 'chat.completion.chunk', created: 1, model: 'm',
     choices: [{
       index: 0, delta: {
         role: 'assistant', reasoning_content: 'native reasoning',
         ...(legacy ? { function_call: { name, arguments: arguments_ } } : { tool_calls: [{ index: 0, type: 'function', id: 'native', function: { name, arguments: arguments_ } }] }),
-      } as OpenAIChatCompletionsAssistantDeltaEx, finish_reason: legacy ? 'function_call' : 'tool_calls',
+      }, finish_reason: legacy ? 'function_call' : 'tool_calls',
     }],
-  },
+  }),
+  doneFrame(),
 ];
 
-const messagesEvents = (name: string, input: string | string[] | Record<string, unknown>): AnthropicMessagesStreamEventEx[] => [
-  { type: 'message_start', message: { id: 'message', type: 'message', role: 'assistant', model: 'm', content: [], stop_reason: null, stop_sequence: null, stop_details: null, container: null, usage: createAnthropicMessagesUsage(1, 0) } },
-  { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: 'native reasoning', signature: 'native signature' } },
-  { type: 'content_block_stop', index: 0 },
-  { type: 'content_block_start', index: 1, content_block: { type: 'redacted_thinking', data: 'native encrypted blob' } },
-  { type: 'content_block_stop', index: 1 },
-  { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'native', name, input: typeof input === 'string' || Array.isArray(input) ? {} : input } },
-  ...(typeof input === 'string' ? [input] : Array.isArray(input) ? input : []).map((partial_json): AnthropicMessagesStreamEventEx =>
-    ({ type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json } })),
-  { type: 'content_block_stop', index: 2 },
-  { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null, container: null, stop_details: null }, usage: toAnthropicMessagesUsageDelta(createAnthropicMessagesUsage(1, 1)) },
-  { type: 'message_stop' },
+const messagesFrames = (name: string, input: string | string[] | Record<string, unknown>): ProtocolFrame<AnthropicMessagesStreamEventEx>[] => [
+  eventFrame({ type: 'message_start', message: { id: 'message', type: 'message', role: 'assistant', model: 'm', content: [], stop_reason: null, stop_sequence: null, stop_details: null, container: null, usage: createAnthropicMessagesUsage(1, 0) } }),
+  eventFrame({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: 'native reasoning', signature: 'native signature' } }),
+  eventFrame({ type: 'content_block_stop', index: 0 }),
+  eventFrame({ type: 'content_block_start', index: 1, content_block: { type: 'redacted_thinking', data: 'native encrypted blob' } }),
+  eventFrame({ type: 'content_block_stop', index: 1 }),
+  eventFrame({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'native', name, input: typeof input === 'string' || Array.isArray(input) ? {} : input } }),
+  ...(typeof input === 'string' ? [input] : Array.isArray(input) ? input : []).map(partial_json =>
+    eventFrame<AnthropicMessagesStreamEventEx>({ type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json } })),
+  eventFrame({ type: 'content_block_stop', index: 2 }),
+  eventFrame({ type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null, container: null, stop_details: null }, usage: toAnthropicMessagesUsageDelta(createAnthropicMessagesUsage(1, 1)) }),
+  eventFrame({ type: 'message_stop' }),
 ];
 
-const responsesEvents = (): OpenAIResponsesStreamEventEx[] => {
+const responsesFrames = (): ProtocolFrame<OpenAIResponsesStreamEventEx>[] => {
   const item = { type: 'function_call' as const, id: 'item', call_id: 'native', name: 'same', arguments: '{"n":1}', status: 'completed' as const };
   return [
-    { type: 'response.created', sequence_number: 0, response: { id: 'r', object: 'response', model: 'm', status: 'in_progress', incomplete_details: null, error: null, output: [] } },
-    { type: 'response.output_item.added', sequence_number: 1, output_index: 0, item: { ...item, arguments: '', status: 'in_progress' } },
-    { type: 'response.function_call_arguments.delta', sequence_number: 2, item_id: 'item', output_index: 0, delta: item.arguments },
-    { type: 'response.function_call_arguments.done', sequence_number: 3, item_id: 'item', output_index: 0, arguments: item.arguments },
-    { type: 'response.output_item.done', sequence_number: 4, output_index: 0, item },
-    { type: 'response.completed', sequence_number: 5, response: { id: 'r', object: 'response', model: 'm', status: 'completed', incomplete_details: null, error: null, output: [item] } },
+    eventFrame({ type: 'response.created', sequence_number: 0, response: { id: 'r', object: 'response', model: 'm', status: 'in_progress', incomplete_details: null, error: null, output: [] } }),
+    eventFrame({ type: 'response.output_item.added', sequence_number: 1, output_index: 0, item: { ...item, arguments: '', status: 'in_progress' } }),
+    eventFrame({ type: 'response.function_call_arguments.delta', sequence_number: 2, item_id: 'item', output_index: 0, delta: item.arguments }),
+    eventFrame({ type: 'response.function_call_arguments.done', sequence_number: 3, item_id: 'item', output_index: 0, arguments: item.arguments }),
+    eventFrame({ type: 'response.output_item.done', sequence_number: 4, output_index: 0, item }),
+    eventFrame({ type: 'response.completed', sequence_number: 5, response: { id: 'r', object: 'response', model: 'm', status: 'completed', incomplete_details: null, error: null, output: [item] } }),
   ];
 };
 
@@ -73,18 +75,19 @@ test.each([
     ],
   };
   const trip = expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(source, { sidecarCodec: createTestSidecarCodec() }));
-  const upstream: OpenAIChatCompletionsStreamEvent[] = [
-    {
+  const frames: ProtocolFrame<OpenAIChatCompletionsStreamEvent>[] = [
+    eventFrame({
       id: 'chat', object: 'chat.completion.chunk', created: 1, model: 'm',
       choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...(delayedId ? {} : { id: 'c' }), type: 'function', function: { name: initial, arguments: '' } }] }, finish_reason: null }],
-    },
-    {
+    }),
+    eventFrame({
       id: 'chat', object: 'chat.completion.chunk', created: 1, model: 'm',
       choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...(delayedId ? { id: 'c' } : {}), function: { name: final, arguments: '{}' } }] }, finish_reason: 'tool_calls' }],
-    },
+    }),
+    doneFrame(),
   ];
   const events: OpenAIResponsesStreamEventEx[] = [];
-  for await (const event of trip.events(iterate(upstream))) events.push(event);
+  for await (const frame of trip.events(iterate(frames))) if (frame.type === 'event') events.push(frame.event);
   const done = events.find(event => event.type === 'response.output_item.done' && event.item.type === 'function_call');
   const completed = events.find(event => event.type === 'response.completed');
   if (done?.type !== 'response.output_item.done' || completed?.type !== 'response.completed') throw new Error('Expected completed tool call');
@@ -107,8 +110,8 @@ test.each<readonly ['chat' | 'messages', 'function' | 'custom']>([['chat', 'cust
   const source: OpenAIResponsesRequestPayloadEx = { model: 'm', stream: true, input: 'start', tools: [group(kind)] };
   const args = kind === 'function' ? '{}' : '{"input":"raw"}';
   const result = target === 'chat'
-    ? await reassembleOpenAIResponsesEvents(expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(source, options)).events(iterate(chatEvents('web_run', args))))
-    : await reassembleOpenAIResponsesEvents(expectTrip(await routeOpenAIResponsesViaAnthropicMessages(source, options)).events(iterate(messagesEvents('web_run', args))));
+    ? await collectOpenAIResponsesProtocolEventsToResult(expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(source, options)).events(iterate(chatFrames('web_run', args))))
+    : await collectOpenAIResponsesProtocolEventsToResult(expectTrip(await routeOpenAIResponsesViaAnthropicMessages(source, options)).events(iterate(messagesFrames('web_run', args))));
   const call = result.output.find(item => item.type === 'function_call' || item.type === 'custom_tool_call');
   if (call === undefined) throw new Error('Expected the public callable and its replay sidecar.');
   expect(call).toMatchObject({ type: kind === 'function' ? 'function_call' : 'custom_tool_call', name: 'run', namespace: 'web' });
@@ -137,7 +140,7 @@ test.each<readonly ['chat' | 'messages', 'function' | 'custom']>([['chat', 'cust
       const calls = trip.target.messages.flatMap(message => message.role === 'assistant' ? message.tool_calls ?? [] : []);
       expect(calls.map(item => item.type === 'function' ? item.function.name : item.custom.name)).toEqual(['web_run', 'web_run_2']);
       expect(trip.target.messages[0]).toMatchObject({ reasoning_content: 'native reasoning' });
-      const returned = await reassembleOpenAIResponsesEvents(trip.events(iterate(chatEvents('web_run_2', args))));
+      const returned = await collectOpenAIResponsesProtocolEventsToResult(trip.events(iterate(chatFrames('web_run_2', args))));
       expect(returned.output.find(item => item.type === 'function_call' || item.type === 'custom_tool_call')).toMatchObject({ type: kind === 'function' ? 'function_call' : 'custom_tool_call', name: 'run', namespace: 'web' });
     } else {
       const trip = expectTrip(await routeOpenAIResponsesViaAnthropicMessages(request, options));
@@ -147,7 +150,7 @@ test.each<readonly ['chat' | 'messages', 'function' | 'custom']>([['chat', 'cust
       expect(calls.map(item => item.name)).toEqual(['web_run', 'web_run_2']);
       expect(trip.target.messages[0].content).toContainEqual({ type: 'thinking', thinking: 'native reasoning', signature: 'native signature' });
       expect(trip.target.messages[0].content).toContainEqual({ type: 'redacted_thinking', data: 'native encrypted blob' });
-      const returned = await reassembleOpenAIResponsesEvents(trip.events(iterate(messagesEvents('web_run_2', args))));
+      const returned = await collectOpenAIResponsesProtocolEventsToResult(trip.events(iterate(messagesFrames('web_run_2', args))));
       expect(returned.output.find(item => item.type === 'function_call' || item.type === 'custom_tool_call')).toMatchObject({ type: kind === 'function' ? 'function_call' : 'custom_tool_call', name: 'run', namespace: 'web' });
     }
     expect(toIR).not.toHaveBeenCalled();
@@ -161,10 +164,10 @@ test.each(['chat', 'messages', 'responses'] as const)('Gemini id-less results an
   const options = { sidecarCodec: createTestSidecarCodec() };
   const source: GeminiGenerateContentRequest = { model: 'm', contents: [{ role: 'user', parts: [{ text: 'start' }] }] };
   const first = target === 'chat'
-    ? await reassembleGeminiGenerateContentEvents(expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions(source, options)).events(iterate(chatEvents('same', '{"n":1}'))))
+    ? await collectGeminiGenerateContentProtocolEventsToResult(expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions(source, options)).events(iterate(chatFrames('same', '{"n":1}'))))
     : target === 'messages'
-      ? await reassembleGeminiGenerateContentEvents(expectTrip(await routeGeminiGenerateContentViaAnthropicMessages(source, options)).events(iterate(messagesEvents('same', '{"n":1}'))))
-      : await reassembleGeminiGenerateContentEvents(expectTrip(await routeGeminiGenerateContentViaOpenAIResponses(source, options)).events(iterate(responsesEvents())));
+      ? await collectGeminiGenerateContentProtocolEventsToResult(expectTrip(await routeGeminiGenerateContentViaAnthropicMessages(source, options)).events(iterate(messagesFrames('same', '{"n":1}'))))
+      : await collectGeminiGenerateContentProtocolEventsToResult(expectTrip(await routeGeminiGenerateContentViaOpenAIResponses(source, options)).events(iterate(responsesFrames())));
   const native = first.candidates?.[0]?.content;
   if (native === undefined) throw new Error('Expected a public Gemini assistant turn.');
   const request: GeminiGenerateContentRequest = {
@@ -215,7 +218,7 @@ test('Chat source custom identity renames native Messages calls independently fr
     model: 'm', stream: true, messages: [{ role: 'user', content: 'start' }],
     tools: [{ type: 'custom', custom: { name: 'edit' } }],
   }, options));
-  const result = await reassembleOpenAIChatCompletionsEvents(first.events(iterate(messagesEvents('edit', '{"input":"raw"}'))));
+  const result = await collectOpenAIChatCompletionsProtocolEventsToResult(first.events(iterate(messagesFrames('edit', '{"input":"raw"}'))));
   const replay = expectTrip(await routeOpenAIChatCompletionsViaAnthropicMessages({
     model: 'm', stream: true,
     tools: [{ type: 'function', function: { name: 'edit', parameters: { type: 'object', properties: {} } } }, { type: 'custom', custom: { name: 'edit' } }],
@@ -243,8 +246,8 @@ test.each(['deltas', 'initial input'])('Responses restores an enveloped Anthropi
 
   const wrapped = { arguments: args };
   const argumentsJson = JSON.stringify(args);
-  const events = messagesEvents('update', mode === 'deltas' ? [' { "arguments" : ', argumentsJson.slice(0, 100), argumentsJson.slice(100), ' }'] : wrapped);
-  const result = await reassembleOpenAIResponsesEvents(first.events(iterate(events)));
+  const frames = messagesFrames('update', mode === 'deltas' ? [' { "arguments" : ', argumentsJson.slice(0, 100), argumentsJson.slice(100), ' }'] : wrapped);
+  const result = await collectOpenAIResponsesProtocolEventsToResult(first.events(iterate(frames)));
   const call = result.output.find(item => item.type === 'function_call');
   expect(call).toMatchObject({ type: 'function_call', name: 'update', arguments: argumentsJson });
   if (call?.type !== 'function_call') throw new Error('expected function call');
@@ -276,8 +279,8 @@ test.each(['deltas', 'initial input'])('Responses restores an Anthropic custom t
   const tools: OpenAIResponsesTool[] = [{ type: 'custom', name: 'update', format: { type: 'text' } }];
   const first = expectTrip(await routeOpenAIResponsesViaAnthropicMessages({ model: 'm', stream: true, input: 'start', tools }, options));
   const json = JSON.stringify(wrapped);
-  const result = await reassembleOpenAIResponsesEvents(first.events(iterate(
-    messagesEvents('update', mode === 'deltas' ? [json.slice(0, 11), json.slice(11)] : wrapped),
+  const result = await collectOpenAIResponsesProtocolEventsToResult(first.events(iterate(
+    messagesFrames('update', mode === 'deltas' ? [json.slice(0, 11), json.slice(11)] : wrapped),
   )));
   const call = result.output.find(item => item.type === 'custom_tool_call');
   if (call === undefined) throw new Error('Expected a custom tool call');
@@ -307,8 +310,8 @@ test.each(['deltas', 'initial input'])('Responses keeps malformed Anthropic cust
     const json = JSON.stringify(malformed);
     const tools: OpenAIResponsesTool[] = [{ type: 'custom', name: 'update', format: { type: 'text' } }];
     const first = expectTrip(await routeOpenAIResponsesViaAnthropicMessages({ model: 'm', stream: true, input: 'start', tools }, options));
-    const result = await reassembleOpenAIResponsesEvents(first.events(iterate(
-      messagesEvents('update', mode === 'deltas' ? [json.slice(0, 6), json.slice(6)] : malformed),
+    const result = await collectOpenAIResponsesProtocolEventsToResult(first.events(iterate(
+      messagesFrames('update', mode === 'deltas' ? [json.slice(0, 6), json.slice(6)] : malformed),
     )));
     const call = result.output.find(item => item.type === 'custom_tool_call');
     expect(call?.input).toBe(json);
@@ -321,7 +324,7 @@ test.each(['deltas', 'initial input'])('Responses keeps malformed Anthropic cust
 
     if (mode === 'initial input') {
       warn.mockClear();
-      const empty = await reassembleOpenAIResponsesEvents(first.events(iterate(messagesEvents('update', {}))));
+      const empty = await collectOpenAIResponsesProtocolEventsToResult(first.events(iterate(messagesFrames('update', {}))));
       expect(empty.output.find(item => item.type === 'custom_tool_call')?.input).toBe('');
       expect(warn).not.toHaveBeenCalled();
     }

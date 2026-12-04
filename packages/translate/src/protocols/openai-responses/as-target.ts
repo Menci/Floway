@@ -26,6 +26,6 @@ export const openaiResponsesTargetProtocol: TargetProtocol<
     payload: openaiResponsesPayloadFromSegments(request, assignCallIds(turns, callsOf, { maxGeneratedCallIdLength: RESPONSES_MAX_CALL_ID_LENGTH })),
     context: undefined,
   }),
-  readEvents: (events, _context, roundTripReader) => readOpenAIResponsesEvents(events, { roundTrip: roundTripReader }),
+  readEvents: (frames, _context, roundTripReader) => readOpenAIResponsesEvents(frames, { roundTrip: roundTripReader }),
   readError: readOpenAIResponsesErrorBody,
 };

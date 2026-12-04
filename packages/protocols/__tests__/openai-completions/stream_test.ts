@@ -1,116 +1,135 @@
-import { expect, test } from 'vitest';
+import { test } from 'vitest';
 
-import { decodeOpenAICompletionsStream } from '../../src/openai-completions/stream.ts';
+import { streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
+import { eventFrame } from '../../src/common/sse.ts';
 import {
-  collect,
-  encodeSseFrames,
-  errorAfterByteStream,
-  hangingAfterByteStream,
-  resultByteStream,
-  sseByteStream,
-  sseFrame,
-} from '../common/test-utils.ts';
+  decodeOpenAICompletionsStream,
+  isOpenAICompletionsErrorEvent,
+  openaiCompletionsProtocolFrameToSSEFrame,
+  reassembleOpenAICompletionsEvents,
+  type OpenAICompletionsStreamEventEx,
+} from '../../src/openai-completions/index.ts';
+import { byteChunks, collectAsync, formatSseFrames, hangingByteChunks, sseFrame } from '../common/test-utils.ts';
+import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
-const completionChunk = {
-  id: 'cmpl_1',
-  object: 'text_completion',
+const completionChunk = (text: string, finishReason: string | null = null, extra: Record<string, unknown> = {}) => ({
+  id: 'cmpl-1',
+  object: 'text_completion' as const,
   created: 1,
-  model: 'gpt-test',
-  choices: [{ index: 0, text: 'hello', finish_reason: 'stop' }],
-};
+  model: 'davinci-002',
+  choices: [{ index: 0, text, finish_reason: finishReason }],
+  ...extra,
+});
 
-test('decodeOpenAICompletionsStream completes immediately on [DONE] without pulling transport EOF or post-completion errors', async () => {
-  const payload = encodeSseFrames(
-    sseFrame(JSON.stringify(completionChunk)),
+test('decodeOpenAICompletionsStream completes immediately on [DONE] without waiting for transport EOF', async () => {
+  const first = completionChunk('hello');
+  const second = completionChunk(' world', 'stop');
+
+  const items = await collectAsync(decodeOpenAICompletionsStream(hangingByteChunks(formatSseFrames(
+    sseFrame(JSON.stringify(first)),
+    sseFrame(JSON.stringify(second)),
     sseFrame('[DONE]'),
+  ))));
+
+  assertEquals(items, [streamOk(first), streamOk(second)]);
+});
+
+test('decodeOpenAICompletionsStream emits wire error payloads as typed Ok events without waiting for EOF and ignores null or empty errors', async () => {
+  const objectError = { error: { code: 'vendor_failure', message: 'upstream completion failed' } };
+  const objectItems = await collectAsync(decodeOpenAICompletionsStream(hangingByteChunks(formatSseFrames(
+    sseFrame(JSON.stringify(objectError)),
+  ))));
+  assertEquals(objectItems, [streamOk(objectError)]);
+  assertEquals(objectItems[0]?.ok === true && isOpenAICompletionsErrorEvent(objectItems[0].value), true);
+
+  const stringError = { error: 'rate limit' };
+  const stringItems = await collectAsync(decodeOpenAICompletionsStream(hangingByteChunks(formatSseFrames(
+    sseFrame(JSON.stringify(stringError)),
+  ))));
+  assertEquals(stringItems, [streamOk(stringError)]);
+  assertEquals(stringItems[0]?.ok === true && isOpenAICompletionsErrorEvent(stringItems[0].value), true);
+
+  const narrowedError: OpenAICompletionsStreamEventEx = objectError;
+  assertEquals(openaiCompletionsProtocolFrameToSSEFrame(eventFrame(narrowedError)), sseFrame(JSON.stringify(objectError)));
+  await assertRejects(
+    async () => await reassembleOpenAICompletionsEvents((async function* () {
+      yield narrowedError;
+    })()),
+    Error,
+    'upstream completion failed',
   );
 
-  const hanging = hangingAfterByteStream(payload);
-  expect(await collect(decodeOpenAICompletionsStream(hanging.stream))).toEqual([
-    { ok: true, value: completionChunk },
-  ]);
-  expect(hanging.pulls()).toBe(1);
-  expect(hanging.returned()).toBe(false);
-
-  const rst = errorAfterByteStream(payload, { kind: 'transport' as const, cause: new Error('ECONNRESET') });
-  expect(await collect(decodeOpenAICompletionsStream(rst.stream))).toEqual([
-    { ok: true, value: completionChunk },
-  ]);
-  expect(rst.pulls()).toBe(1);
-  expect(rst.returned()).toBe(false);
+  const nullError = completionChunk('ok', null, { error: null });
+  const emptyError = completionChunk('!', 'stop', { error: '' });
+  assertEquals(
+    await collectAsync(decodeOpenAICompletionsStream(byteChunks(formatSseFrames(
+      sseFrame(JSON.stringify(nullError)),
+      sseFrame(JSON.stringify(emptyError)),
+      sseFrame('[DONE]'),
+    )))),
+    [streamOk(nullError), streamOk(emptyError)],
+  );
 });
 
-test('decodeOpenAICompletionsStream yields terminal Err on EOF without [DONE]', async () => {
-  const items = await collect(decodeOpenAICompletionsStream(sseByteStream(
-    sseFrame(JSON.stringify(completionChunk)),
-  )));
-  expect(items).toHaveLength(2);
-  expect(items[0]).toEqual({ ok: true, value: completionChunk });
-  const err = items[1]!;
-  expect(err.ok).toBe(false);
-  if (!err.ok) {
-    expect(err.error.kind).toBe('protocol');
-    expect((err.error.cause as Error).message).toBe('OpenAI Completions stream ended without a [DONE] sentinel.');
-  }
-});
+test('decodeOpenAICompletionsStream rejects premature EOF without [DONE] and handles malformed JSON, transport Err, and abort-first', async () => {
+  const partial = completionChunk('partial');
 
-test('decodeOpenAICompletionsStream yields wire errors, invalid choices, and transport Err cleanly', async () => {
-  const wireError = { error: { type: 'server_error', code: 'overloaded', message: 'busy' } };
-  const errItems = await collect(decodeOpenAICompletionsStream(sseByteStream(
-    sseFrame(JSON.stringify(wireError), 'error'),
-  )));
-  expect(errItems).toHaveLength(1);
-  const first = errItems[0]!;
-  expect(first.ok).toBe(false);
-  if (!first.ok) {
-    expect(first.error.kind).toBe('protocol');
-    expect(first.error.event).toEqual(wireError);
-    expect(first.error.eventName).toBe('error');
-  }
+  assertEquals(
+    await collectAsync(decodeOpenAICompletionsStream(byteChunks(formatSseFrames(sseFrame(JSON.stringify(partial)))))),
+    [
+      streamOk(partial),
+      streamErr({ kind: 'incomplete', message: 'OpenAI Completions stream ended without a [DONE] sentinel.' }),
+    ],
+  );
 
-  const badChoices = await collect(decodeOpenAICompletionsStream(sseByteStream(
-    sseFrame(JSON.stringify({ id: 'cmpl_bad', choices: [42] })),
-  )));
-  expect(badChoices).toHaveLength(1);
-  expect(badChoices[0]?.ok).toBe(false);
-
-  const transportError = { kind: 'transport' as const, cause: new Error('eof') };
-  expect(await collect(decodeOpenAICompletionsStream(resultByteStream([
-    { ok: false, error: transportError },
-  ])))).toEqual([{ ok: false, error: transportError }]);
-});
-
-test('decodeOpenAICompletionsStream normalizes omitted and null choices on trailing usage chunks while rejecting non-array choices', async () => {
-  const omittedChoices = {
-    id: 'cmpl_usage_1',
-    object: 'text_completion',
-    created: 1,
-    model: 'gpt-test',
-    usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
-  };
-  const nullChoices = {
-    id: 'cmpl_usage_2',
-    object: 'text_completion',
-    created: 1,
-    model: 'gpt-test',
-    choices: null,
-    usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
-  };
-  const items = await collect(decodeOpenAICompletionsStream(sseByteStream(
-    sseFrame(JSON.stringify(completionChunk)),
-    sseFrame(JSON.stringify(omittedChoices)),
-    sseFrame(JSON.stringify(nullChoices)),
+  const malformed = await collectAsync(decodeOpenAICompletionsStream(byteChunks(formatSseFrames(
+    sseFrame(JSON.stringify(partial)),
+    sseFrame('{bad'),
     sseFrame('[DONE]'),
-  )));
-  expect(items).toEqual([
-    { ok: true, value: completionChunk },
-    { ok: true, value: { ...omittedChoices, choices: [] } },
-    { ok: true, value: { ...nullChoices, choices: [] } },
-  ]);
+  ))));
+  assertEquals(malformed.length, 2);
+  assertEquals(malformed[0], streamOk(partial));
+  assertEquals(malformed[1]?.ok === false && malformed[1].error.kind === 'parse', true);
 
-  const invalidChoices = await collect(decodeOpenAICompletionsStream(sseByteStream(
-    sseFrame(JSON.stringify({ id: 'cmpl_bad', choices: 'not-array' })),
-  )));
-  expect(invalidChoices).toHaveLength(1);
-  expect(invalidChoices[0]?.ok).toBe(false);
+  const transportError = new Error('read failed');
+  assertEquals(
+    await collectAsync(decodeOpenAICompletionsStream(byteChunks(
+      formatSseFrames(sseFrame(JSON.stringify(partial))),
+      streamErr(transportError),
+      formatSseFrames(sseFrame('[DONE]')),
+    ))),
+    [streamOk(partial), streamErr({ kind: 'transport', error: transportError })],
+  );
+
+  const abortOnTransport = new AbortController();
+  const abortedTransportSource = (async function* (): AsyncGenerator<StreamResult<Uint8Array, Error>> {
+    yield streamOk(new TextEncoder().encode(formatSseFrames(sseFrame(JSON.stringify(partial)))));
+    abortOnTransport.abort('cancelled');
+    yield streamErr(new Error('socket reset'));
+  })();
+  assertEquals(
+    await collectAsync(decodeOpenAICompletionsStream(abortedTransportSource, { signal: abortOnTransport.signal })),
+    [streamOk(partial), streamErr({ kind: 'aborted', reason: 'cancelled' })],
+  );
+
+  const abortOnPrematureEof = new AbortController();
+  const abortedEofSource = (async function* (): AsyncGenerator<StreamResult<Uint8Array, Error>> {
+    yield streamOk(new TextEncoder().encode(formatSseFrames(sseFrame(JSON.stringify(partial)))));
+    abortOnPrematureEof.abort('stopped');
+  })();
+  assertEquals(
+    await collectAsync(decodeOpenAICompletionsStream(abortedEofSource, { signal: abortOnPrematureEof.signal })),
+    [streamOk(partial), streamErr({ kind: 'aborted', reason: 'stopped' })],
+  );
+
+  const abortAfterDone = new AbortController();
+  const completedSource = (async function* (): AsyncGenerator<StreamResult<Uint8Array, Error>> {
+    yield streamOk(new TextEncoder().encode(formatSseFrames(sseFrame(JSON.stringify(partial)), sseFrame('[DONE]'))));
+    abortAfterDone.abort('late');
+    yield streamErr(new Error('late reset'));
+  })();
+  assertEquals(
+    await collectAsync(decodeOpenAICompletionsStream(completedSource, { signal: abortAfterDone.signal })),
+    [streamOk(partial)],
+  );
 });

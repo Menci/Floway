@@ -1,68 +1,123 @@
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 
-import { mountDataPlaneHttpRoutes } from './http/routes-table.ts';
-import { servePipelineHttp } from './http/serve-pipeline-http.ts';
-import { mountModelsRoutes } from './models/routes.ts';
-import type { LocalWebSearchService } from './pipelines/common/services.ts';
-import { createDataPlanePipelines } from './pipelines/http.ts';
-import { createOpenAIResponsesWebSocketHandler } from './websocket/serve-openai-responses-ws.ts';
+import { mountCodexRoutes } from './codex/routes.ts';
+import { serveGeminiModelInfo } from './models/gemini.ts';
+import { serveModels } from './models/http.ts';
+import type {
+  GatewayServices,
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+  PipelineRuntimeBindings,
+} from './pipelines/common/index.ts';
+import { servePipelineHttp } from './pipelines/common/index.ts';
+import { createDataPlanePipelines } from './pipelines/index.ts';
+import { mountPublicRoute } from './public-route.ts';
 import type { AuthedContext, AuthVars } from '../middleware/auth.ts';
-import type { Repo } from '../repo/types.ts';
-import type { ImageProcessor } from '@floway-dev/platform';
-import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev/protocols/common';
-import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
-
-export interface DataPlaneRuntime {
-  readonly repo: Repo;
-  readonly waitUntil: (work: Promise<unknown>) => void;
-  readonly imageProcessor?: ImageProcessor;
-  readonly localWebSearch?: LocalWebSearchService;
-}
-
-export type ResolveDataPlaneRuntime = (c: AuthedContext) => DataPlaneRuntime;
+import type { Entry } from '@floway-dev/pipeline';
+import { PUBLIC_DATA_PLANE_ROUTES } from '@floway-dev/protocols/common';
+import type { UpstreamPlugin } from '@floway-dev/upstream';
 
 export interface MountDataPlaneOptions {
-  readonly plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>;
-  readonly resolveRuntime: ResolveDataPlaneRuntime;
+  readonly plugins: readonly UpstreamPlugin[];
+  readonly resolvePipelineBindings?: (c: Context) => PipelineRuntimeBindings;
 }
-
-const mountRoute = (
-  app: Hono<{ Variables: AuthVars }>,
-  route: PublicDataPlaneRoute,
-  handler: ReturnType<typeof createOpenAIResponsesWebSocketHandler>,
-): void => {
-  for (const path of route.paths) {
-    app.on(route.method, path, handler);
-  }
-};
 
 export const mountDataPlane = (
   app: Hono<{ Variables: AuthVars }>,
   options: MountDataPlaneOptions,
-): void => {
-  const { plugins, resolveRuntime } = options;
-  const pipelines = createDataPlanePipelines(plugins);
+) => {
+  const pipelines = createDataPlanePipelines(options.plugins);
+  const resolveBindings = options.resolvePipelineBindings;
 
-  mountDataPlaneHttpRoutes(app, (c, route) => {
-    const runtime = resolveRuntime(c);
-    return servePipelineHttp(c, {
-      entry: pipelines.httpEntry,
-      panicResponse: route.panicResponse,
-      plugins,
-      repo: runtime.repo,
-      waitUntil: runtime.waitUntil,
-      ...(runtime.imageProcessor !== undefined ? { imageProcessor: runtime.imageProcessor } : {}),
-      ...(runtime.localWebSearch !== undefined ? { localWebSearch: runtime.localWebSearch } : {}),
-    });
+  const httpRoute = (
+    entry: Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>,
+    panicResponse?: (error: unknown) => Response,
+  ) => (c: AuthedContext) => servePipelineHttp(c, {
+    entry,
+    ...(resolveBindings !== undefined ? { resolveBindings } : {}),
+    ...(panicResponse !== undefined ? { panicResponse } : {}),
   });
 
-  mountModelsRoutes(app);
-
-  const openAIResponsesWsHandler = createOpenAIResponsesWebSocketHandler({
-    entry: pipelines.openaiResponsesWebSocketEntry,
-    plugins,
-    resolveRuntime,
+  const alphaSearchHandler = httpRoute(pipelines.alphaSearch);
+  const openaiResponsesHandler = httpRoute(
+    pipelines.openaiResponses.httpEntry,
+    pipelines.openaiResponses.panicResponse,
+  );
+  const openaiResponsesCompactHandler = httpRoute(
+    pipelines.openaiResponses.compactEntry,
+    pipelines.openaiResponses.panicResponse,
+  );
+  const openaiResponsesWebSocketHandler = pipelines.openaiResponses.createWebSocketHandler({
+    ...(resolveBindings !== undefined ? { resolveBindings } : {}),
   });
-  mountRoute(app, PUBLIC_DATA_PLANE_ROUTES.openaiResponsesWebSocket, openAIResponsesWsHandler);
-  mountRoute(app, PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponsesWebSocket, openAIResponsesWsHandler);
+  const openaiImagesGenerationsHandler = httpRoute(pipelines.openaiImagesGenerations);
+  const openaiImagesEditsHandler = httpRoute(pipelines.openaiImagesEdits);
+
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.alphaSearch, (method, path) => app.on(method, path, alphaSearchHandler));
+
+  mountPublicRoute(
+    PUBLIC_DATA_PLANE_ROUTES.openaiChatCompletions,
+    (method, path) => app.on(
+      method,
+      path,
+      httpRoute(pipelines.openaiChatCompletions.generate, pipelines.openaiChatCompletions.panicResponse),
+    ),
+  );
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiResponses, (method, path) => app.on(method, path, openaiResponsesHandler));
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesCompact, (method, path) => app.on(method, path, openaiResponsesCompactHandler));
+  mountPublicRoute(
+    PUBLIC_DATA_PLANE_ROUTES.anthropicMessages,
+    (method, path) => app.on(
+      method,
+      path,
+      httpRoute(pipelines.anthropicMessages.generate, pipelines.anthropicMessages.panicResponse),
+    ),
+  );
+  mountPublicRoute(
+    PUBLIC_DATA_PLANE_ROUTES.anthropicMessagesCountTokens,
+    (method, path) => app.on(
+      method,
+      path,
+      httpRoute(pipelines.anthropicMessages.countTokens, pipelines.anthropicMessages.panicResponse),
+    ),
+  );
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiResponsesWebSocket, (method, path) => app.on(method, path, openaiResponsesWebSocketHandler));
+  mountPublicRoute(
+    PUBLIC_DATA_PLANE_ROUTES.geminiGenerateContentAction,
+    (method, path) => app.on(
+      method,
+      path,
+      httpRoute(pipelines.geminiGenerateContent.action, pipelines.geminiGenerateContent.panicResponse),
+    ),
+  );
+
+  mountCodexRoutes(app, {
+    alphaSearch: alphaSearchHandler,
+    openaiResponses: openaiResponsesHandler,
+    openaiResponsesCompact: openaiResponsesCompactHandler,
+    openaiResponsesWebSocket: openaiResponsesWebSocketHandler,
+    openaiImagesGenerations: openaiImagesGenerationsHandler,
+    openaiImagesEdits: openaiImagesEditsHandler,
+  });
+
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.models, (method, path) => app.on(method, path, serveModels));
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, (method, path) => app.on(method, path, serveGeminiModelInfo));
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings, (method, path) => app.on(method, path, httpRoute(pipelines.openaiEmbeddings)));
+  mountPublicRoute(
+    PUBLIC_DATA_PLANE_ROUTES.openaiCompletions,
+    (method, path) => app.on(
+      method,
+      path,
+      httpRoute(pipelines.openaiCompletions.generate, pipelines.openaiCompletions.panicResponse),
+    ),
+  );
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiImagesGenerations, (method, path) => app.on(method, path, openaiImagesGenerationsHandler));
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiImagesEdits, (method, path) => app.on(method, path, openaiImagesEditsHandler));
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openaiAudioTranscriptions, (method, path) => app.on(method, path, httpRoute(pipelines.openaiAudioTranscriptions)));
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.cohereV1Rerank, (method, path) => app.on(method, path, httpRoute(pipelines.cohereV1Rerank)));
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.cohereV2Rerank, (method, path) => app.on(method, path, httpRoute(pipelines.cohereV2Rerank)));
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.jinaV1Rerank, (method, path) => app.on(method, path, httpRoute(pipelines.jinaV1Rerank)));
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.voyageV1Rerank, (method, path) => app.on(method, path, httpRoute(pipelines.voyageV1Rerank)));
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.typesafeSystemOne, (method, path) => app.on(method, path, httpRoute(pipelines.typesafeSystemOne)));
+  mountPublicRoute(PUBLIC_DATA_PLANE_ROUTES.openAiDecisions, (method, path) => app.on(method, path, httpRoute(pipelines.openAiDecisions)));
 };

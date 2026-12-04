@@ -1,8 +1,7 @@
 import { isUnsafeObjectKey } from './auth/guards.ts';
 import { findChatGPTAccountIndex, readChatGPTUpstreamState, replaceChatGPTAccount, type ChatGPTQuotaSnapshot, type ChatGPTQuotaSnapshotMap } from './state.ts';
 import { chatgptMetrics } from './upstream-metrics.ts';
-import type { HttpHeaders } from '@floway-dev/http';
-import { readHeaderValue, recordUpstreamMetrics, type UpstreamRuntimeRepo, type UpstreamsRepoSlim } from '@floway-dev/upstream';
+import { recordUpstreamMetrics, type UpstreamRuntimeRepo, type UpstreamsRepoSlim } from '@floway-dev/upstream';
 
 export const CHATGPT_QUOTA_UNKNOWN_ACTIVE_LIMIT = 'unknown';
 
@@ -40,20 +39,18 @@ interface ParseChatGPTQuotaOptions {
   isRateLimited: boolean;
 }
 
-type QuotaHeaderSource = Headers | HttpHeaders;
-
-export const parseChatGPTQuotaHeaders = (headers: QuotaHeaderSource, options: ParseChatGPTQuotaOptions): ChatGPTQuotaSnapshot => {
+export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPTQuotaOptions): ChatGPTQuotaSnapshot => {
   const snapshot: ChatGPTQuotaSnapshot = { observed_at: options.now.toISOString() };
   const assign = snapshot as unknown as Record<string, unknown>;
 
   const setString = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
-    const v = readHeaderValue(headers, header);
+    const v = headers.get(header);
     if (v === null) return;
     const trimmed = v.trim();
     if (trimmed !== '') assign[key] = trimmed;
   };
   const setNumber = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
-    const v = readHeaderValue(headers, header);
+    const v = headers.get(header);
     if (v === null) return;
     // Blank rather than absent is how this backend reports a field that does
     // not apply -- a plan with no secondary window, an account with no credit
@@ -63,7 +60,7 @@ export const parseChatGPTQuotaHeaders = (headers: QuotaHeaderSource, options: Pa
     if (Number.isFinite(n)) assign[key] = n;
   };
   const setBool = (key: keyof ChatGPTQuotaSnapshot, header: string): void => {
-    const v = readHeaderValue(headers, header);
+    const v = headers.get(header);
     if (v === null) return;
     const lower = v.toLowerCase();
     if (lower === 'true') assign[key] = true;
@@ -82,7 +79,7 @@ export const parseChatGPTQuotaHeaders = (headers: QuotaHeaderSource, options: Pa
   // resets now": a capture pairs a blank `-reset-at` with a zero
   // `-reset-after-seconds` on a plan whose secondary window is 0 minutes wide.
   const resetInstant = (prefix: string): string | undefined => {
-    const at = readHeaderValue(headers, `${prefix}-reset-at`)?.trim();
+    const at = headers.get(`${prefix}-reset-at`)?.trim();
     if (at !== undefined && at !== '') {
       const epochSeconds = Number(at);
       // Epoch seconds today; RFC 3339 in builds from the three days after the
@@ -90,7 +87,7 @@ export const parseChatGPTQuotaHeaders = (headers: QuotaHeaderSource, options: Pa
       const instant = Number.isFinite(epochSeconds) ? epochSeconds * 1000 : Date.parse(at);
       if (Number.isFinite(instant) && instant > 0) return new Date(instant).toISOString();
     }
-    const after = readHeaderValue(headers, `${prefix}-reset-after-seconds`)?.trim();
+    const after = headers.get(`${prefix}-reset-after-seconds`)?.trim();
     if (after === undefined || after === '') return undefined;
     const seconds = Number(after);
     if (!Number.isFinite(seconds) || seconds <= 0) return undefined;

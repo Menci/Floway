@@ -1,30 +1,29 @@
 import type {
   CanonicalOpenAIResponsesPayload,
   ClientOpenAIResponsesReasoning,
+  ClientOpenAIResponsesStreamEvent,
   ClientOpenAIResponsesTextField,
   ClientOpenAIResponsesTool,
   ClientOpenAIResponsesUsage,
   ClientResponseResource,
   OpenAIResponsesResultEx,
+  OpenAIResponsesStreamEventEx,
   OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
 
-// Codex reads this header on upgrade and HTTP responses as the signal that
-// server-reported usage accounts for historical encrypted reasoning.
-// https://github.com/openai/codex/blob/a9b0815167c27ab13719dd12d13b63e02b70d221/codex-rs/codex-api/src/endpoint/responses_websocket.rs#L489-L539
-export const OPENAI_RESPONSES_REASONING_INCLUDED_HEADER = 'x-reasoning-included';
-export const OPENAI_RESPONSES_REASONING_INCLUDED_VALUE = 'true';
-
+// A required slot with no `null` alternative: `null` and `undefined` both mean
+// "absent", and the schema gives absence no spelling, so a stated default
+// terminates the chain.
 const stated = <T>(candidates: readonly (T | null | undefined)[], fallback: T): T =>
   candidates.find(value => value !== undefined && value !== null) ?? fallback;
 
+// A required slot with a `null` alternative: `null` is an observation, so only
+// `undefined` continues the chain and the chain's own end is `null`.
 const observed = <T>(candidates: readonly (T | null | undefined)[]): T | null => {
   const hit = candidates.find(value => value !== undefined);
   return hit === undefined ? null : hit;
 };
 
-// Response tool schemas require `description`, `parameters`, and `strict` as
-// nullable fields even when omitted on the request.
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L2141-L2192
 const completeTool = (tool: OpenAIResponsesTool): ClientOpenAIResponsesTool =>
   tool.type !== 'function'
@@ -44,8 +43,12 @@ const completeText = (text: NonNullable<OpenAIResponsesResultEx['text']>): Clien
 const completeReasoning = (
   reasoning: NonNullable<OpenAIResponsesResultEx['reasoning']> | null,
 ): ClientOpenAIResponsesReasoning | null =>
-  reasoning === null ? null : { ...reasoning, effort: reasoning.effort ?? null, summary: reasoning.summary ?? null };
+  reasoning === null
+    ? null
+    : { ...reasoning, effort: reasoning.effort ?? null, summary: reasoning.summary ?? null };
 
+// Both breakdowns are required whenever `usage` itself is an object. Shared
+// with the compaction resource, whose `usage` uses the same `Usage` schema.
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L2384-L2429
 export const completeUsage = (
   usage: NonNullable<OpenAIResponsesResultEx['usage']>,
@@ -66,9 +69,9 @@ export interface ResponseResourceSources {
   readonly stored: boolean;
 }
 
-// Completes every required key on `ResponseResource` at the client-facing egress
-// boundary, preferring upstream-observed values, then request echoes, then the
-// OpenResponses reference defaults.
+// Completes all 31 required `ResponseResource` keys at client egress using
+// upstream values first, request values second, and OpenResponses stated defaults
+// only where the schema forbids omission and `null`.
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L2691-L2778
 export const completeResponseResource = (
   upstream: OpenAIResponsesResultEx,
@@ -78,9 +81,11 @@ export const completeResponseResource = (
   const { request } = sources;
   return {
     ...upstream,
+
     created_at: sources.createdAt,
     completed_at: terminal ? Math.floor(Date.now() / 1000) : null,
     store: sources.stored,
+
     tools: stated<OpenAIResponsesTool[]>([upstream.tools, request.tools], []).map(completeTool),
     tool_choice: stated([upstream.tool_choice, request.tool_choice], 'auto'),
     truncation: stated([upstream.truncation, request.truncation], 'disabled'),
@@ -94,13 +99,34 @@ export const completeResponseResource = (
     background: stated([upstream.background, request.background], false),
     service_tier: stated([upstream.service_tier, request.service_tier], 'default'),
     metadata: stated<Record<string, string>>([upstream.metadata, request.metadata], {}),
+
     previous_response_id: observed([upstream.previous_response_id, request.previous_response_id]),
     instructions: observed([upstream.instructions, request.instructions]),
     max_output_tokens: observed([upstream.max_output_tokens, request.max_output_tokens]),
     max_tool_calls: observed([upstream.max_tool_calls, request.max_tool_calls]),
     safety_identifier: observed([upstream.safety_identifier, request.safety_identifier]),
     prompt_cache_key: observed([upstream.prompt_cache_key, request.prompt_cache_key]),
-    reasoning: completeReasoning(observed<NonNullable<OpenAIResponsesResultEx['reasoning']>>([upstream.reasoning, request.reasoning])),
+    reasoning: completeReasoning(
+      observed<NonNullable<OpenAIResponsesResultEx['reasoning']>>([upstream.reasoning, request.reasoning]),
+    ),
     usage: completeUsageOrNull(observed([upstream.usage])),
   };
+};
+
+export const completeOpenAIResponsesEventResource = (
+  event: OpenAIResponsesStreamEventEx,
+  sources: ResponseResourceSources,
+): ClientOpenAIResponsesStreamEvent => {
+  switch (event.type) {
+  case 'response.queued':
+  case 'response.created':
+  case 'response.in_progress':
+    return { ...event, response: completeResponseResource(event.response, sources, false) };
+  case 'response.completed':
+  case 'response.incomplete':
+  case 'response.failed':
+    return { ...event, response: completeResponseResource(event.response, sources, true) };
+  default:
+    return event;
+  }
 };

@@ -1,98 +1,90 @@
-import { copilotOperationFacts } from '../../../common/facts.ts';
-import { checkWhitespaceOverflow } from '../../../common/lib/whitespace-overflow.ts';
-import { required } from '@floway-dev/pipeline';
-import type { OpenAIResponsesSseFailureEvent, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamOutcome } from '@floway-dev/upstream';
-
-const ABORT_MESSAGE = 'Tool call arguments contained excessive whitespace, indicating a degenerate response.';
-
-const isArgumentsDelta = (
-  event: OpenAIResponsesStreamEventEx,
-): event is OpenAIResponsesStreamEventEx & {
-  type: 'response.function_call_arguments.delta';
-  output_index: number;
-  delta: string;
-} => event.type === 'response.function_call_arguments.delta';
+import { defineCopilotOpFacts } from '../../../dispatch.ts';
+import { checkWhitespaceOverflow } from '../../common/whitespace-overflow.ts';
+import { ok, required } from '@floway-dev/pipeline';
+import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 /**
- * Guard Copilot's OpenAI Responses stream against degenerate function-call
- * argument deltas emitting only consecutive whitespace (`\r`, `\n`, `\t`).
+ * Copilot has been observed to emit only whitespace (`\r`, `\n`, `\t`) inside
+ * `response.function_call_arguments.delta` events until `max_tokens`, never
+ * producing valid JSON arguments. Detect that pattern per function call output
+ * index and abort the upstream stream before the client times out.
  *
- * When local failure is decided on an `Ok` frame, yield the terminal `Err`
- * first and discard the remaining source stream only after `yield` resumes.
- * On a received upstream `Err`, yield it and return normally without calling
- * `discard`.
+ * Behaviour: when any single output index's argument deltas accumulate more
+ * than `MAX_CONSECUTIVE_WHITESPACE` consecutive whitespace characters, emit an
+ * OpenAI Responses `error` event, discard the upstream cursor, and end the
+ * stream. The OpenAI Responses source layer surfaces `error` events as a stream
+ * failure.
+ *
+ * Lives at the Copilot provider boundary so other OpenAI-Responses-capable providers
+ * are not slowed by per-delta whitespace inspection.
  *
  * References:
  * - https://github.com/caozhiyuan/copilot-api/commit/4c0d775e1dc6b8648c7ad5f21fb783fc3246facf
  * - https://github.com/caozhiyuan/copilot-api/commit/3cdc32c0811469da9eebec5ca3892caf068df542
  */
-export const abortOnResponsesToolArgumentWhitespaceStage = copilotOperationFacts<'openaiResponses'>().defineStage({
+const ABORT_MESSAGE = 'Tool call arguments contained excessive whitespace, indicating a degenerate response.';
+
+const isArgumentsDelta = (
+  event: OpenAIResponsesStreamEventEx,
+): event is OpenAIResponsesStreamEventEx & { type: 'response.function_call_arguments.delta'; output_index: number; delta: string } =>
+  event.type === 'response.function_call_arguments.delta';
+
+const errorEvent = (): OpenAIResponsesStreamEventEx =>
+  ({
+    type: 'error',
+    message: ABORT_MESSAGE,
+    code: 'api_error',
+  }) as OpenAIResponsesStreamEventEx;
+
+const space = defineCopilotOpFacts<'openaiResponses'>();
+
+export const abortOnToolArgumentWhitespaceStage = space.defineStage({
   name: 'copilot:openai-responses:abort-on-tool-argument-whitespace',
   through: {
     response: {
-      needs: {
-        outcome: required<UpstreamOutcome<'openaiResponses'>>(),
-      },
-      provides: {
-        outcome: required<UpstreamOutcome<'openaiResponses'>>(),
-      },
+      needs: { outcome: required },
+      provides: { outcome: required },
     },
   },
   execute: async (facts, scope) => {
-    const back = await scope.next(facts);
-    if (back.outcome.kind !== 'stream') return back;
+    const answer = await scope.next(facts);
+    if (answer.outcome.kind !== 'stream') return answer;
 
-    const wrappedStream = scope.wrapStream(
-      back.outcome.stream,
-      async function* (inner, producer) {
-        const cursor = producer.read(inner);
-        const whitespaceByIndex = new Map<number, number>();
-
-        for await (const frame of cursor) {
-          if (!frame.ok) {
-            yield frame;
+    const stream = scope.wrapStream(answer.outcome.stream, (cursor, producer) => (async function* () {
+      const whitespaceByIndex = new Map<number, number>();
+      try {
+        for await (const item of cursor) {
+          if (!item.ok) {
+            yield item;
             return;
           }
-          if (!isArgumentsDelta(frame.value)) {
-            yield frame;
+          const event = item.value;
+          if (!isArgumentsDelta(event)) {
+            yield item;
             continue;
           }
 
-          const current = whitespaceByIndex.get(frame.value.output_index) ?? 0;
-          const { count, exceeded } = checkWhitespaceOverflow(frame.value.delta, current);
-          whitespaceByIndex.set(frame.value.output_index, count);
+          const current = whitespaceByIndex.get(event.output_index) ?? 0;
+          const { count, exceeded } = checkWhitespaceOverflow(event.delta, current);
+          whitespaceByIndex.set(event.output_index, count);
 
           if (exceeded) {
-            producer.log.warn('Copilot: infinite whitespace detected in OpenAI Responses function call arguments, terminating stream');
-            const failureEvent: OpenAIResponsesSseFailureEvent = {
-              notification: {
-                type: 'error',
-                message: ABORT_MESSAGE,
-                code: 'api_error',
-              },
-            };
-            yield {
-              ok: false as const,
-              error: {
-                kind: 'protocol' as const,
-                cause: new Error(ABORT_MESSAGE),
-                event: failureEvent,
-                eventName: 'error',
-              },
-            };
+            producer.log.warn('Copilot: infinite whitespace detected in OpenAI Responses function call arguments, aborting stream');
+            yield ok(errorEvent());
             cursor.discard();
             return;
           }
 
-          yield frame;
+          yield item;
         }
-      },
-    );
+      } finally {
+        cursor.discard();
+      }
+    })());
 
     return {
-      ...back,
-      outcome: { kind: 'stream', stream: wrappedStream },
+      ...answer,
+      outcome: { kind: 'stream', stream },
     };
   },
 });

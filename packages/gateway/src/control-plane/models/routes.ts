@@ -1,7 +1,7 @@
-import { type AddressableIdEntry, listedRealModels, loadAddressableSurfaces } from '../../data-plane/models/addressable.ts';
-import { mergeAliasesIntoModels } from '../../data-plane/models/alias.ts';
-import type { CatalogUpstreamMeta } from '../../data-plane/models/catalog.ts';
 import { toPublicModel } from '../../data-plane/models/load.ts';
+import { type AddressableIdEntry, listedRealModels, loadAddressableSurfaces } from '../../data-plane/shared/listing/addressable.ts';
+import { mergeAliasesIntoModels } from '../../data-plane/shared/listing/alias.ts';
+import type { CatalogUpstreamMeta } from '../../data-plane/upstreams/catalog.ts';
 import { effectiveUpstreamIdsFromContext, userFromContext } from '../../middleware/auth.ts';
 import type { CtxWithQuery } from '../../middleware/zod-validator.ts';
 import { getRepo } from '../../repo/index.ts';

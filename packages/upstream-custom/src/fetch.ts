@@ -1,5 +1,5 @@
 import type { CustomAuthStyle, CustomPathOverrideKey, CustomUpstreamConfig } from './config.ts';
-import { joinBaseAndPath, type Fetcher } from '@floway-dev/upstream';
+import { type FetchInit, type UpstreamFetchOptions, joinBaseAndPath } from '@floway-dev/upstream';
 
 // https://docs.anthropic.com/en/api/versioning
 export const ANTHROPIC_VERSION = '2023-06-01';
@@ -27,40 +27,57 @@ const DEFAULT_CUSTOM_PATHS: Readonly<Record<CustomPathOverrideKey, string>> = {
   '/audio/transcriptions': '/v1/audio/transcriptions',
 };
 
-export const customPathFor = (config: CustomUpstreamConfig, key: CustomPathOverrideKey): string =>
+export const pathOverrideFor = (config: CustomUpstreamConfig, key: CustomPathOverrideKey): string =>
   config.pathOverrides?.[key] ?? DEFAULT_CUSTOM_PATHS[key];
-
-export const customEndpointUrl = (config: CustomUpstreamConfig, key: CustomPathOverrideKey, suffix = ''): string =>
-  joinBaseAndPath(config.baseUrl, `${customPathFor(config, key)}${suffix}`);
 
 // Gemini's native surface puts the model id and the action in the path and
 // selects SSE with a query parameter; the body carries neither. `modelId`
 // arrives already stripped of any `models/` prefix.
 // https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent
-export const customGeminiUrl = (
+export const geminiGenerateContentPath = (
   config: CustomUpstreamConfig,
   modelId: string,
   action: 'streamGenerateContent' | 'countTokens',
 ): string => {
   const query = action === 'streamGenerateContent' ? '?alt=sse' : '';
-  return joinBaseAndPath(
-    config.baseUrl,
-    `${customPathFor(config, '/v1beta/models')}/${encodeURIComponent(modelId)}:${action}${query}`,
-  );
+  return `${pathOverrideFor(config, '/v1beta/models')}/${encodeURIComponent(modelId)}:${action}${query}`;
 };
 
-const plainAuthHeaders = (config: CustomUpstreamConfig, authStyle: CustomAuthStyle): [string, string][] => {
-  if (config.apiKey === '') return [];
-  if (authStyle === 'x-api-key') {
-    return [
-      ['x-api-key', config.apiKey],
-      ['anthropic-version', ANTHROPIC_VERSION],
-    ];
+const hasHeaderLine = (lines: readonly (readonly [string, string])[], name: string): boolean =>
+  lines.some(([candidate]) => candidate.toLowerCase() === name);
+
+const replaceHeaderLine = (lines: [string, string][], name: string, value: string): void => {
+  const kept = lines.filter(([candidate]) => candidate.toLowerCase() !== name.toLowerCase());
+  lines.length = 0;
+  lines.push(...kept, [name, value]);
+};
+
+const fetchWithAuthStyle = async (
+  config: CustomUpstreamConfig,
+  authStyle: CustomAuthStyle,
+  path: string,
+  init: FetchInit,
+  options: UpstreamFetchOptions,
+): Promise<Response> => {
+  const headers: [string, string][] = init.headers ? [...new Headers(init.headers)] : [];
+  if (config.apiKey !== '' && authStyle === 'x-api-key') {
+    replaceHeaderLine(headers, 'x-api-key', config.apiKey);
+    if (!hasHeaderLine(headers, 'anthropic-version')) headers.push(['anthropic-version', ANTHROPIC_VERSION]);
+  } else if (config.apiKey !== '' && authStyle === 'bearer') {
+    replaceHeaderLine(headers, 'Authorization', `Bearer ${config.apiKey}`);
+  } else if (config.apiKey !== '' && authStyle === 'x-goog-api-key') {
+    replaceHeaderLine(headers, 'x-goog-api-key', config.apiKey);
   }
-  if (authStyle === 'x-goog-api-key') {
-    return [['x-goog-api-key', config.apiKey]];
+  if (init.body && !hasHeaderLine(headers, 'content-type') && !(init.body instanceof FormData)) {
+    headers.push(['Content-Type', 'application/json']);
   }
-  return [['Authorization', `Bearer ${config.apiKey}`]];
+  if (options.extraHeaders) {
+    const supplied = new Set(options.extraHeaders.map(([name]) => name.toLowerCase()));
+    const kept = headers.filter(([name]) => !supplied.has(name.toLowerCase()));
+    headers.length = 0;
+    headers.push(...kept, ...options.extraHeaders.map(([name, value]): [string, string] => [name, value]));
+  }
+  return await options.wrapUpstreamCall(() => options.fetcher(joinBaseAndPath(config.baseUrl, path), { ...init, headers }));
 };
 
 // /models lives on its own fetch toggle (see config.modelsFetch), not in
@@ -69,15 +86,16 @@ const plainAuthHeaders = (config: CustomUpstreamConfig, authStyle: CustomAuthSty
 // `pageToken` continues a paginated catalog; only Gemini's listing pages.
 export const customFetchModels = (
   config: CustomUpstreamConfig,
-  fetcher: Fetcher,
+  init: FetchInit,
+  options: UpstreamFetchOptions,
   pageToken?: string,
 ): Promise<Response> => {
-  const basePath = config.modelsFetch.endpoint ?? '/v1/models';
-  const path = pageToken === undefined
-    ? basePath
-    : `${basePath}${basePath.includes('?') ? '&' : '?'}pageToken=${encodeURIComponent(pageToken)}`;
-  return fetcher(joinBaseAndPath(config.baseUrl, path), {
-    method: 'GET',
-    headers: plainAuthHeaders(config, config.modelsFetch.authStyle),
-  });
+  const path = config.modelsFetch.endpoint ?? '/v1/models';
+  return fetchWithAuthStyle(
+    config,
+    config.modelsFetch.authStyle,
+    pageToken === undefined ? path : `${path}${path.includes('?') ? '&' : '?'}pageToken=${encodeURIComponent(pageToken)}`,
+    init,
+    options,
+  );
 };

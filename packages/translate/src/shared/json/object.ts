@@ -18,7 +18,8 @@ export const parseJSONObject = (text: string, parser: (text: string) => unknown 
 export const isCompleteJSONObject = (text: string): boolean => {
   try {
     return isPlainJSONObject(parseJSONWithRawNumbers(text));
-  } catch {
-    return false;
+  } catch (error) {
+    if (error instanceof SyntaxError) return false;
+    throw error;
   }
 };

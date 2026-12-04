@@ -14,7 +14,7 @@ export interface DuplexStream {
 // an explicit `undefined`; `toRequestInit` drops it before a runtime `fetch`,
 // whose own `RequestInit` does not.
 export type FetchInit = Omit<RequestInit, 'body' | 'signal'> & {
-  body?: BodyInit | null | undefined;
+  body?: BodyInit | null;
   signal?: AbortSignal | null | undefined;
 };
 
@@ -52,7 +52,7 @@ export interface HttpRequest {
   path: string;
   headers: HttpHeaderLines;
   /** Optional request body bytes. */
-  body?: Uint8Array | undefined;
+  body?: Uint8Array;
 }
 
 /**

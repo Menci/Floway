@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 
 import { routeOpenAIChatCompletionsViaOpenAIResponses } from '../../src/index.ts';
 import {
@@ -7,9 +7,8 @@ import {
   parseJSONErrorBody,
   unwrapErrorEnvelope,
 } from '../../src/shared/api-error.ts';
-import { isCompleteJSONObject, isPlainJSONObject } from '../../src/shared/json/object.ts';
+import { isPlainJSONObject } from '../../src/shared/json/object.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
-import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 
 const createTrip = async () => {
   const trip = await routeOpenAIChatCompletionsViaOpenAIResponses({
@@ -93,23 +92,4 @@ test('preserves structured error fields when a wire error omits message', () => 
     param: 'model',
     provider_specific_fields: { status: 'RESOURCE_EXHAUSTED', trace: 't1' },
   });
-});
-
-test('non-SyntaxError JSON parse failures and non-TypeError decode failures degrade cleanly instead of throwing', async () => {
-  const deeplyNested = `${'{"a":'.repeat(20_000)}1${'}'.repeat(20_000)}`;
-  expect(() => parseJSONWithRawNumbers(deeplyNested)).toThrow(RangeError);
-  expect(parseJSONErrorBody(new TextEncoder().encode(deeplyNested))).toBeUndefined();
-  expect(isCompleteJSONObject(deeplyNested)).toBe(false);
-
-  const trip = await createTrip();
-  expect(trip.error(500, new Headers(), new TextEncoder().encode(deeplyNested))).toBeUndefined();
-
-  const decodeSpy = vi.spyOn(TextDecoder.prototype, 'decode').mockImplementationOnce(() => {
-    throw new RangeError('decoder failure');
-  });
-  try {
-    expect(parseJSONErrorBody(new TextEncoder().encode('{"error":{"message":"ok"}}'))).toBeUndefined();
-  } finally {
-    decodeSpy.mockRestore();
-  }
 });

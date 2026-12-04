@@ -128,10 +128,32 @@ export type OpenAIChatCompletionsStreamEvent = Omit<OpenWire<Official.ChatComple
   system_fingerprint?: string | null;
 };
 
+export interface OpenAIChatCompletionsErrorPayload {
+  message?: string;
+  type?: string;
+  code?: string | number | null;
+  param?: string | null;
+  provider_specific_fields?: Record<string, unknown>;
+  [field: string]: unknown;
+}
+
+export interface OpenAIChatCompletionsErrorEvent {
+  error: OpenAIChatCompletionsErrorPayload | string;
+}
+
+export type OpenAIChatCompletionsStreamEventEx =
+  | OpenAIChatCompletionsStreamEvent
+  | OpenAIChatCompletionsErrorEvent;
+
 export * from './errors.ts';
-export { decodeOpenAIChatCompletionsStream } from './stream.ts';
+export {
+  decodeOpenAIChatCompletionsStream,
+  parseOpenAIChatCompletionsStream,
+  type DecodeOpenAIChatCompletionsStreamOptions,
+  type ParseOpenAIChatCompletionsStreamOptions,
+} from './stream.ts';
 export { collectOpenAIChatCompletionsProtocolEventsToResult } from './to-result.ts';
-export { createOpenAIChatCompletionsEventAccumulator, reassembleOpenAIChatCompletionsEvents, type OpenAIChatCompletionsEventAccumulator } from './reassemble.ts';
+export { createOpenAIChatCompletionsEventAccumulator, isOpenAIChatCompletionsTerminalFinishReason, reassembleOpenAIChatCompletionsEvents, type OpenAIChatCompletionsEventAccumulator } from './reassemble.ts';
 export { openaiChatCompletionsProtocolFrameToSSEFrame } from './to-sse.ts';
 
 export { toOpenAIChatCompletionsInputAssistantMessage } from './history.ts';

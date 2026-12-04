@@ -1,30 +1,37 @@
 import { expect, test } from 'vitest';
 
-import { directFetcher } from '../src/options.ts';
+import { directFetcher, dispatchUpstreamFetch } from '../src/options.ts';
 import { withMockedFetch } from '@floway-dev/test-utils';
 
-test('directFetcher forwards method, headers, body, and signal through global fetch', async () => {
-  let seenMethod: string | undefined;
-  let seenBody: string | undefined;
-  let seenHeader: string | null = null;
+test('directFetcher forwards FetchInit through fetch and strips explicit undefined signal', async () => {
+  let observedMethod = '';
+  let observedBody = '';
+  let observedHeader = '';
 
-  await withMockedFetch(async request => {
-    seenMethod = request.method;
-    seenHeader = request.headers.get('x-test');
-    seenBody = await request.text();
+  const response = await withMockedFetch(async request => {
+    observedMethod = request.method;
+    observedBody = await request.text();
+    observedHeader = request.headers.get('x-test') ?? '';
     return new Response('ok', { status: 200 });
-  }, async () => {
-    const response = await directFetcher('https://example.com/v1/test', {
-      method: 'POST',
-      headers: [['x-test', 'yes']],
-      body: new TextEncoder().encode('payload'),
-      signal: undefined,
-    });
-    expect(response.status).toBe(200);
-    expect(await response.text()).toBe('ok');
-  });
+  }, async () => await directFetcher('https://example.test/v1/ping', {
+    method: 'POST',
+    headers: [['x-test', 'floway']],
+    body: new TextEncoder().encode('hello'),
+    signal: undefined,
+  }));
 
-  expect(seenMethod).toBe('POST');
-  expect(seenHeader).toBe('yes');
-  expect(seenBody).toBe('payload');
+  expect(response.status).toBe(200);
+  expect(observedMethod).toBe('POST');
+  expect(observedBody).toBe('hello');
+  expect(observedHeader).toBe('floway');
+});
+
+test('dispatchUpstreamFetch rejects a timing wrapper that dispatches twice', async () => {
+  await expect(dispatchUpstreamFetch({
+    fetcher: () => Promise.resolve(new Response('ok')),
+    wrapUpstreamCall: async dispatch => {
+      await dispatch();
+      return await dispatch();
+    },
+  }, 'https://example.com', { method: 'POST', body: 'payload' })).rejects.toThrow();
 });

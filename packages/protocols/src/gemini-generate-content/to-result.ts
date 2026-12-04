@@ -1,13 +1,9 @@
-import type {
-  GeminiGenerateContentErrorResponse,
-  GeminiGenerateContentStreamEvent,
-} from './index.ts';
+import { isGeminiGenerateContentErrorEvent } from './error-event.ts';
+import type { GeminiGenerateContentStreamEvent } from './index.ts';
 import { isGeminiGenerateContentTerminalFinishReason, reassembleGeminiGenerateContentEvents } from './reassemble.ts';
 import type { ProtocolFrame } from '../common/index.ts';
 
 export const GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE = 'Gemini generateContent stream ended without a terminal event.';
-
-export const isGeminiGenerateContentErrorEvent = (event: GeminiGenerateContentStreamEvent): event is GeminiGenerateContentErrorResponse => 'error' in event;
 
 // Protobuf default enum zero values (`BLOCK_REASON_UNSPECIFIED` in REST proto,
 // `BLOCKED_REASON_UNSPECIFIED` in `@google/genai`) and empty strings are non-blocking.

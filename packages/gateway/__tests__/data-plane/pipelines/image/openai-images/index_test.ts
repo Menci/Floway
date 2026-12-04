@@ -1,0 +1,338 @@
+import { Hono } from 'hono';
+import { describe, expect, it } from 'vitest';
+
+import { servePipelineHttp } from '../../../../../src/data-plane/pipelines/common/http-host.ts';
+import {
+  createOpenAIImagesEditsEntry,
+  createOpenAIImagesEditsSubRequestEntry,
+  createOpenAIImagesGenerationsEntry,
+  createOpenAIImagesGenerationsSubRequestEntry,
+} from '../../../../../src/data-plane/pipelines/image/openai-images/index.ts';
+import type { AuthVars } from '../../../../../src/middleware/auth.ts';
+import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
+import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
+import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
+import {
+  createTestPipelineEnv,
+  makeTestApiKey,
+  makeTestUpstreamModel,
+  makeTestUser,
+} from '../../common/test-fixtures.ts';
+import { createHostScope, required } from '@floway-dev/pipeline';
+import { initEnv, initRuntimeKind } from '@floway-dev/platform';
+import {
+  defineUpstreamOpFacts,
+  OPTIONAL_FLAG_IDS,
+  UPSTREAM_PIPELINE_ENTRY,
+  UPSTREAM_PIPELINE_EXIT,
+  type FlagDefaults,
+  type OpenAIImagesEditsRequest,
+  type UpstreamModel,
+  type UpstreamOutcome,
+  type UpstreamPlugin,
+  type UpstreamRecord,
+  type UpstreamRequestPayload,
+} from '@floway-dev/upstream';
+
+const EMPTY_FLAG_DEFAULTS = Object.fromEntries(
+  OPTIONAL_FLAG_IDS.map(id => [id, false]),
+) as FlagDefaults;
+
+const makeUpstreamRecord = (id: string): UpstreamRecord => ({
+  id,
+  kind: 'custom',
+  name: `Image ${id}`,
+  enabled: true,
+  usageRefreshIntervalMinutes: 0,
+  sortOrder: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  flagOverrides: {},
+  disabledPublicModelIds: [],
+  proxyFallbackList: [],
+  modelPrefix: null,
+  hue: 210,
+  config: {},
+  state: null,
+});
+
+const seedImageModel = async (
+  env: ReturnType<typeof createTestPipelineEnv>,
+  model: UpstreamModel,
+  upstreamId = 'up_images',
+): Promise<void> => {
+  await saveUpstreamForTest(env.repo.upstreams, makeUpstreamRecord(upstreamId));
+  const stored = (await env.repo.upstreams.getById(upstreamId))!;
+  await env.repo.upstreams.publishModelsRefresh({
+    id: upstreamId,
+    version: stored.version,
+    revision: MODEL_CATALOG_REVISION,
+    fetchedAt: Date.now(),
+    models: [{ source: 'manual', model }],
+  });
+};
+
+const createMockImagesPlugin = (handlers: {
+  generations?: (payload: UpstreamRequestPayload<'openaiImagesGenerations'>) => {
+    http: { status: number; statusText: string; headers: [string, string][] } | null;
+    outcome: UpstreamOutcome<'openaiImagesGenerations'>;
+  };
+  edits?: (payload: OpenAIImagesEditsRequest) => {
+    http: { status: number; statusText: string; headers: [string, string][] } | null;
+    outcome: UpstreamOutcome<'openaiImagesEdits'>;
+  };
+}): UpstreamPlugin => {
+  const genSpace = defineUpstreamOpFacts<'openaiImagesGenerations'>();
+  const editSpace = defineUpstreamOpFacts<'openaiImagesEdits'>();
+
+  const genPipeline = handlers.generations === undefined
+    ? undefined
+    : genSpace.compose({
+        entry: UPSTREAM_PIPELINE_ENTRY,
+        exit: UPSTREAM_PIPELINE_EXIT,
+        ending: genSpace.defineStage({
+          name: 'mock:images-generations',
+          request: { needs: UPSTREAM_PIPELINE_ENTRY },
+          return: { http: required, outcome: required },
+          execute: async facts => handlers.generations!(facts.payload),
+        }),
+      });
+
+  const editPipeline = handlers.edits === undefined
+    ? undefined
+    : editSpace.compose({
+        entry: UPSTREAM_PIPELINE_ENTRY,
+        exit: UPSTREAM_PIPELINE_EXIT,
+        ending: editSpace.defineStage({
+          name: 'mock:images-edits',
+          request: { needs: UPSTREAM_PIPELINE_ENTRY },
+          return: { http: required, outcome: required },
+          execute: async facts => handlers.edits!(facts.payload),
+        }),
+      });
+
+  return {
+    kind: 'custom',
+    defaultFlags: EMPTY_FLAG_DEFAULTS,
+    pipelines: {
+      ...(genPipeline !== undefined ? { openaiImagesGenerations: genPipeline } : {}),
+      ...(editPipeline !== undefined ? { openaiImagesEdits: editPipeline } : {}),
+    },
+    getModels: async () => [],
+    runScheduledTask: async () => {},
+  };
+};
+
+const mountImagesApp = (
+  env: ReturnType<typeof createTestPipelineEnv>,
+  plugins: readonly UpstreamPlugin[],
+  bg: Promise<unknown>[],
+) => {
+  initRuntimeKind('node');
+  initEnv(() => undefined);
+  const generationsEntry = createOpenAIImagesGenerationsEntry(plugins);
+  const editsEntry = createOpenAIImagesEditsEntry(plugins);
+  const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
+  const app = new Hono<{ Variables: AuthVars }>();
+  app.use('*', async (c, next) => {
+    c.set('apiKey', apiKey);
+    c.set('user', makeTestUser());
+    await next();
+  });
+  app.post('/v1/images/generations', c => servePipelineHttp(c, {
+    entry: generationsEntry,
+    resolveBindings: () => env.bindings,
+    waitUntil: () => p => { bg.push(p); },
+    serviceOverrides: () => ({ externalResourceFetcher: async () => new Response(null, { status: 404 }) }),
+  }));
+  app.post('/v1/images/edits', c => servePipelineHttp(c, {
+    entry: editsEntry,
+    resolveBindings: () => env.bindings,
+    waitUntil: () => p => { bg.push(p); },
+    serviceOverrides: () => ({ externalResourceFetcher: async () => new Response(null, { status: 404 }) }),
+  }));
+  return app;
+};
+
+describe('pipelines/image/openai-images', () => {
+  it('handles HTTP generations and sub-request generations with modality token billing', async () => {
+    const env = createTestPipelineEnv();
+    const bg: Promise<unknown>[] = [];
+    await seedImageModel(env, makeTestUpstreamModel({
+      id: 'gpt-image-2',
+      upstreamModelId: 'gpt-image-2',
+      kind: 'image',
+      endpoints: { openaiImagesGenerations: {} },
+    }));
+
+    const seenPayloads: Record<string, unknown>[] = [];
+    const plugin = createMockImagesPlugin({
+      generations: payload => {
+        seenPayloads.push(payload as Record<string, unknown>);
+        return {
+          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
+          outcome: {
+            kind: 'result',
+            value: {
+              data: [{ b64_json: 'aGVsbG8=' }],
+              usage: {
+                input_tokens: 15,
+                input_tokens_details: { text_tokens: 5, image_tokens: 10 },
+                output_tokens: 40,
+                output_tokens_details: { image_tokens: 40 },
+              },
+            },
+          },
+        };
+      },
+    });
+
+    const app = mountImagesApp(env, [plugin], bg);
+    const res = await app.request('http://localhost/v1/images/generations', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-image-2', prompt: 'shiba in space' }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ data: [{ b64_json: 'aGVsbG8=' }] });
+    expect(seenPayloads[0]).toEqual({ prompt: 'shiba in space' });
+    await Promise.all(bg);
+
+    const [httpUsage] = await env.repo.usage.listAll();
+    expect(tokenCountsFromUsage(httpUsage!)).toMatchObject({
+      input: 5,
+      input_image: 10,
+      output_image: 40,
+    });
+    const [perf] = await env.repo.performance.listAll();
+    expect(perf).toMatchObject({ operation: 'image_generation', requests: 1, errorsNoOutput: 0 });
+
+    // Sub-request entry invoked via host.run with subRequestServices omits parent dump.
+    const subEntry = createOpenAIImagesGenerationsSubRequestEntry([plugin]);
+    const subBg: Promise<unknown>[] = [];
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
+    const call = host.run(subEntry, {
+      'http.headers': [],
+      modelId: 'gpt-image-2',
+      payload: { model: 'gpt-image-2', prompt: 'sub-request prompt' },
+    }, { services: env.services.subRequestServices() });
+    const answer = await call;
+    host.abort(call).discard();
+    host.close();
+    await Promise.all(subBg);
+
+    expect(answer.outcome).toMatchObject({ kind: 'result', value: { data: [{ b64_json: 'aGVsbG8=' }] } });
+    expect((await env.repo.usage.listAll())[0]!.requests).toBe(2);
+  });
+
+  it('parses JSON edits (inline data URL vs reference) and multipart edits into byte-valued UploadedFile facts', async () => {
+    const env = createTestPipelineEnv();
+    const bg: Promise<unknown>[] = [];
+    await seedImageModel(env, makeTestUpstreamModel({
+      id: 'gpt-image-edit',
+      upstreamModelId: 'gpt-image-edit',
+      kind: 'image',
+      endpoints: { openaiImagesEdits: {} },
+    }));
+
+    const seenEdits: OpenAIImagesEditsRequest[] = [];
+    const plugin = createMockImagesPlugin({
+      edits: payload => {
+        seenEdits.push(payload);
+        return {
+          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
+          outcome: {
+            kind: 'result',
+            value: { data: [{ b64_json: 'aGk=' }], usage: { input_tokens: 7, output_tokens: 11 } },
+          },
+        };
+      },
+    });
+
+    const app = mountImagesApp(env, [plugin], bg);
+
+    // 1. JSON mode with inline data URL + external reference + file_id mask.
+    const jsonRes = await app.request('http://localhost/v1/images/edits', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-image-edit',
+        prompt: 'add aurora',
+        images: [
+          { image_url: 'data:image/png;base64,AQID' },
+          { image_url: 'https://example.com/photo.png' },
+        ],
+        mask: { file_id: 'file_mask_1' },
+      }),
+    });
+    expect(jsonRes.status).toBe(200);
+    expect(seenEdits[0]).toEqual({
+      images: [
+        { type: 'inline', reference: { image_url: 'data:image/png;base64,AQID' } },
+        { type: 'reference', reference: { image_url: 'https://example.com/photo.png' } },
+      ],
+      mask: { type: 'reference', reference: { file_id: 'file_mask_1' } },
+      parameters: { prompt: 'add aurora' },
+    });
+
+    // 2. Multipart mode converts every uploaded File into plain byte-valued UploadedFile (zero Blob/File).
+    const form = new FormData();
+    form.append('model', 'gpt-image-edit');
+    form.append('prompt', 'replace sky');
+    form.append('image', new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }), 'photo.png');
+    form.append('mask', new Blob([new Uint8Array([9, 8])], { type: 'image/png' }), 'mask.png');
+
+    const multipartRes = await app.request('http://localhost/v1/images/edits', {
+      method: 'POST',
+      body: form,
+    });
+    expect(multipartRes.status).toBe(200);
+
+    const multipartPayload = seenEdits[1]!;
+    expect(multipartPayload.parameters).toEqual({ prompt: 'replace sky' });
+    expect(multipartPayload.images).toHaveLength(1);
+    const uploadedImg = multipartPayload.images[0]!;
+    expect(uploadedImg.type).toBe('upload');
+    if (uploadedImg.type === 'upload') {
+      expect(uploadedImg.file.name).toBe('photo.png');
+      expect(uploadedImg.file.mediaType).toBe('image/png');
+      expect(uploadedImg.file.bytes).toBeInstanceOf(Uint8Array);
+      expect(uploadedImg.file.bytes).not.toBeInstanceOf(Blob);
+      expect(Array.from(uploadedImg.file.bytes)).toEqual([1, 2, 3]);
+    }
+    expect(multipartPayload.mask?.type).toBe('upload');
+    if (multipartPayload.mask?.type === 'upload') {
+      expect(multipartPayload.mask.file.name).toBe('mask.png');
+      expect(Array.from(multipartPayload.mask.file.bytes)).toEqual([9, 8]);
+    }
+
+    // 3. Invalid content-type & invalid source validation return 400.
+    const badType = await app.request('http://localhost/v1/images/edits', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: 'hello',
+    });
+    expect(badType.status).toBe(400);
+
+    // 4. Sub-request edits entry invoked directly via host.run.
+    const subEntry = createOpenAIImagesEditsSubRequestEntry([plugin]);
+    const subBg: Promise<unknown>[] = [];
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
+    const call = host.run(subEntry, {
+      'http.headers': [],
+      modelId: 'gpt-image-edit',
+      payload: {
+        images: [{ type: 'upload', file: { name: 'in.png', mediaType: 'image/png', bytes: new Uint8Array([4, 5]) } }],
+        parameters: { prompt: 'sub-edit' },
+      },
+    }, { services: env.services.subRequestServices() });
+    const subAnswer = await call;
+    host.abort(call).discard();
+    host.close();
+
+    await Promise.all([...bg, ...subBg]);
+    expect(subAnswer.outcome.kind).toBe('result');
+    const [perf] = await env.repo.performance.listAll();
+    expect(perf).toMatchObject({ operation: 'image_edit', requests: 3, errorsNoOutput: 0 });
+  });
+});

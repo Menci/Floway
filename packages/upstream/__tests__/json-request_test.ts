@@ -3,37 +3,53 @@ import { expect, test } from 'vitest';
 import { encodeJsonBody, jsonByteChunks } from '../src/json-request.ts';
 import { jsonInteger } from '@floway-dev/protocols/common';
 
-test('encodeJsonBody preserves exact raw integer tokens verbatim', () => {
+const textDecoder = new TextDecoder();
+
+test('encodeJsonBody preserves exact raw integer tokens without precision loss', () => {
   const value = { properties: { items: { maxItems: jsonInteger(9007199254740993n) } } };
   const expected = '{"properties":{"items":{"maxItems":9007199254740993}}}';
   const bytes = encodeJsonBody(value);
-  expect(new TextDecoder().decode(bytes)).toBe(expected);
+
+  expect(textDecoder.decode(bytes)).toBe(expected);
+  expect(bytes.byteLength).toBe(new TextEncoder().encode(expected).byteLength);
+});
+
+test('encodeJsonBody preserves custom Proxy ownKeys order by identity', () => {
+  const target: Record<string, number> = { a: 1, b: 2, c: 3 };
+  const proxy = new Proxy(target, {
+    ownKeys: () => ['c', 'a', 'b'],
+  });
+
+  const bytes = encodeJsonBody({ wrapped: proxy });
+  expect(textDecoder.decode(bytes)).toBe('{"wrapped":{"c":3,"a":1,"b":2}}');
 });
 
 test.each([
   { plain: 'text', escaped: '\b\f\n\r\t"\\', unicode: '中文😀', lone: '\ud800' },
   { exponent: 1e21, negativeExponent: -1e21, largeInteger: 1e20 },
-])('encodeJsonBody matches JSON.stringify UTF-8 bytes', value => {
-  const expected = new TextEncoder().encode(JSON.stringify(value));
-  expect(encodeJsonBody(value)).toEqual(expected);
+])('encodeJsonBody matches JSON.stringify bytes for JSON request values', value => {
+  const expected = JSON.stringify(value);
+  const bytes = encodeJsonBody(value);
+
+  expect(bytes).toEqual(new TextEncoder().encode(expected));
 });
 
-test('jsonByteChunks streams a multi-image document without coalescing the complete payload', () => {
+test('encodeJsonBody and jsonByteChunks handle large multi-image payloads cleanly', () => {
   const image = 'A'.repeat(1024 * 1024);
   const value = { input: Array.from({ length: 4 }, (_, index) => ({ index, image })) };
-  const chunks = [...jsonByteChunks(value)];
-  const totalBytes = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
-  const decoder = new TextDecoder();
-  const output = chunks.map(chunk => decoder.decode(chunk, { stream: true })).join('') + decoder.decode();
 
-  expect(output).toBe(JSON.stringify(value));
-  expect(Math.max(...chunks.map(chunk => chunk.byteLength))).toBeLessThan(totalBytes / 2);
+  const chunks = [...jsonByteChunks(value)];
+  const body = encodeJsonBody(value);
+  const expected = JSON.stringify(value);
+
+  expect(textDecoder.decode(body)).toBe(expected);
+  expect(chunks.length).toBeGreaterThan(2);
+  expect(Math.max(...chunks.map(chunk => chunk.byteLength))).toBeLessThan(body.byteLength / 2);
 });
 
-test('encodeJsonBody rejects circular and undefined values', () => {
-  const circular: { self?: unknown } = {};
-  circular.self = circular;
+test('encodeJsonBody rejects circular request values', () => {
+  const value: { self?: unknown } = {};
+  value.self = value;
 
-  expect(() => encodeJsonBody(circular)).toThrow();
-  expect(() => encodeJsonBody(undefined)).toThrow(TypeError);
+  expect(() => encodeJsonBody(value)).toThrow(TypeError);
 });

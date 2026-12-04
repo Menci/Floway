@@ -1,140 +1,110 @@
-import { expect, test } from 'vitest';
+import { test } from 'vitest';
 
-import { decodeAnthropicMessagesStream } from '../../src/anthropic-messages/stream.ts';
-import { ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE } from '../../src/anthropic-messages/to-result.ts';
-import {
-  collect,
-  encodeSseFrames,
-  errorAfterByteStream,
-  hangingAfterByteStream,
-  resultByteStream,
-  sseByteStream,
-  sseFrame,
-} from '../common/test-utils.ts';
+import { decodeAnthropicMessagesStream, parseAnthropicMessagesStream } from '../../src/anthropic-messages/stream.ts';
+import { streamErr, streamOk, type StreamResult } from '../../src/common/decode-stream.ts';
+import type { SseFrame } from '../../src/common/sse.ts';
+import { byteChunks, collectAsync, formatSseFrames, hangingByteChunks, sseFrame, sseFrameBody } from '../common/test-utils.ts';
+import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
-const messageStart = {
-  type: 'message_start',
-  message: {
-    id: 'msg_1',
-    type: 'message',
-    role: 'assistant',
-    model: 'claude-test',
-    content: [],
-    stop_reason: null,
-    stop_details: null,
-    container: null,
-    stop_sequence: null,
-    usage: { input_tokens: 1, output_tokens: 0 },
-  },
+const collect = async <T>(events: AsyncIterable<T>): Promise<T[]> => {
+  const collected: T[] = [];
+  for await (const event of events) collected.push(event);
+  return collected;
 };
 
-const messageStop = { type: 'message_stop' };
-
-test('decodeAnthropicMessagesStream completes immediately on message_stop without waiting for transport EOF or post-completion errors', async () => {
-  const payload = encodeSseFrames(
-    sseFrame(JSON.stringify(messageStart), 'message_start'),
-    sseFrame(JSON.stringify(messageStop), 'message_stop'),
+test('parseAnthropicMessagesStream rejects malformed Anthropic Messages SSE JSON', async () => {
+  await assertRejects(
+    async () => {
+      await collect(parseAnthropicMessagesStream(sseFrameBody(
+        sseFrame('not json', 'message_delta'),
+      )));
+    },
+    Error,
   );
-
-  const hanging = hangingAfterByteStream(payload);
-  expect(await collect(decodeAnthropicMessagesStream(hanging.stream))).toEqual([
-    { ok: true, value: messageStart },
-    { ok: true, value: messageStop },
-  ]);
-  expect(hanging.pulls()).toBe(1);
-  expect(hanging.returned()).toBe(false);
-
-  const rst = errorAfterByteStream(payload, { kind: 'transport' as const, cause: new Error('ECONNRESET') });
-  expect(await collect(decodeAnthropicMessagesStream(rst.stream))).toEqual([
-    { ok: true, value: messageStart },
-    { ok: true, value: messageStop },
-  ]);
-  expect(rst.pulls()).toBe(1);
-  expect(rst.returned()).toBe(false);
 });
 
-test('decodeAnthropicMessagesStream ignores [DONE] and requires message_stop', async () => {
-  const withDoneBeforeStop = await collect(decodeAnthropicMessagesStream(sseByteStream(
-    sseFrame(JSON.stringify(messageStart), 'message_start'),
-    sseFrame('[DONE]'),
-    sseFrame(JSON.stringify(messageStop), 'message_stop'),
-  )));
-  expect(withDoneBeforeStop).toEqual([
-    { ok: true, value: messageStart },
-    { ok: true, value: messageStop },
+test('decodeAnthropicMessagesStream completes immediately on message_stop or [DONE] without waiting for EOF and calls onSseFrame', async () => {
+  const ping = { type: 'ping' as const };
+  const stop = { type: 'message_stop' as const };
+  const observed: SseFrame[] = [];
+
+  const stopItems = await collectAsync(decodeAnthropicMessagesStream(
+    hangingByteChunks(formatSseFrames(
+      sseFrame(JSON.stringify(ping), 'ping'),
+      sseFrame(JSON.stringify(stop), 'message_stop'),
+    )),
+    { onSseFrame: frame => { observed.push(frame); } },
+  ));
+
+  assertEquals(stopItems, [streamOk(ping), streamOk(stop)]);
+  assertEquals(observed, [
+    sseFrame(JSON.stringify(ping), 'ping'),
+    sseFrame(JSON.stringify(stop), 'message_stop'),
   ]);
 
-  const missingStop = await collect(decodeAnthropicMessagesStream(sseByteStream(
-    sseFrame(JSON.stringify(messageStart), 'message_start'),
-    sseFrame('[DONE]'),
-  )));
-  expect(missingStop).toHaveLength(2);
-  expect(missingStop[0]).toEqual({ ok: true, value: messageStart });
-  const err = missingStop[1]!;
-  expect(err.ok).toBe(false);
-  if (!err.ok) {
-    expect(err.error.kind).toBe('protocol');
-    expect((err.error.cause as Error).message).toBe(ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE);
-  }
+  const doneItems = await collectAsync(decodeAnthropicMessagesStream(
+    hangingByteChunks(formatSseFrames(
+      sseFrame(JSON.stringify(ping), 'ping'),
+      sseFrame('[DONE]'),
+    )),
+  ));
+  assertEquals(doneItems, [streamOk(ping)]);
 });
 
-test('decodeAnthropicMessagesStream yields wire error events and malformed JSON as terminal protocol Err', async () => {
-  const wireError = {
-    type: 'error',
+test('decodeAnthropicMessagesStream emits event: error as a typed Ok event without waiting for EOF and allows normal EOF before message_stop', async () => {
+  const errorEvent = {
+    type: 'error' as const,
     error: { type: 'overloaded_error', message: 'Overloaded' },
   };
-  const errorItems = await collect(decodeAnthropicMessagesStream(sseByteStream(
-    sseFrame(JSON.stringify(wireError), 'error'),
-  )));
-  expect(errorItems).toHaveLength(1);
-  const firstError = errorItems[0]!;
-  expect(firstError.ok).toBe(false);
-  if (!firstError.ok) {
-    expect(firstError.error.kind).toBe('protocol');
-    expect(firstError.error.event).toEqual(wireError);
-    expect(firstError.error.eventName).toBe('error');
-    expect((firstError.error.cause as Error).message).toContain('Overloaded');
-  }
+  const errorItems = await collectAsync(decodeAnthropicMessagesStream(
+    hangingByteChunks(formatSseFrames(sseFrame(JSON.stringify(errorEvent), 'error'))),
+  ));
+  assertEquals(errorItems, [streamOk(errorEvent)]);
 
-  const malformedItems = await collect(decodeAnthropicMessagesStream(sseByteStream(
-    sseFrame('not json', 'message_delta'),
-  )));
-  expect(malformedItems).toHaveLength(1);
-  const malformed = malformedItems[0]!;
-  expect(malformed.ok).toBe(false);
-  if (!malformed.ok) {
-    expect(malformed.error.kind).toBe('protocol');
-    expect((malformed.error.cause as Error).message).toContain('message_delta');
-  }
-
-  const invalidFieldItems = await collect(decodeAnthropicMessagesStream(sseByteStream(
-    sseFrame(JSON.stringify({ type: 'message_start', message: 'bad' }), 'message_start'),
-  )));
-  expect(invalidFieldItems).toHaveLength(1);
-  expect(invalidFieldItems[0]?.ok).toBe(false);
+  const ping = { type: 'ping' as const };
+  const eofItems = await collectAsync(decodeAnthropicMessagesStream(
+    byteChunks(formatSseFrames(sseFrame(JSON.stringify(ping), 'ping'))),
+  ));
+  assertEquals(eofItems, [streamOk(ping)]);
 });
 
-test('decodeAnthropicMessagesStream propagates transport Err before message_stop', async () => {
-  const transportError = { kind: 'transport' as const, cause: new Error('read failed') };
-  const items = await collect(decodeAnthropicMessagesStream(resultByteStream([
-    { ok: true, value: encodeSseFrames(sseFrame(JSON.stringify(messageStart), 'message_start')) },
-    { ok: false, error: transportError },
-  ])));
-  expect(items).toEqual([
-    { ok: true, value: messageStart },
-    { ok: false, error: transportError },
-  ]);
-});
-
-test('decodeAnthropicMessagesStream falls back to the SSE event header when data.type is omitted', async () => {
-  const items = await collect(decodeAnthropicMessagesStream(sseByteStream(
-    sseFrame(JSON.stringify(messageStart), 'message_start'),
-    sseFrame('{}', 'ping'),
-    sseFrame('{}', 'message_stop'),
+test('decodeAnthropicMessagesStream emits terminal Err on malformed JSON, transport failure, and abort-first', async () => {
+  const ping = { type: 'ping' as const };
+  const malformed = await collectAsync(decodeAnthropicMessagesStream(byteChunks(
+    formatSseFrames(sseFrame(JSON.stringify(ping), 'ping'), sseFrame('not json', 'message_delta'), sseFrame('{"type":"message_stop"}', 'message_stop')),
   )));
-  expect(items).toEqual([
-    { ok: true, value: messageStart },
-    { ok: true, value: { type: 'ping' } },
-    { ok: true, value: { type: 'message_stop' } },
-  ]);
+  assertEquals(malformed.length, 2);
+  assertEquals(malformed[0], streamOk(ping));
+  assertEquals(malformed[1]?.ok === false && malformed[1].error.kind === 'parse', true);
+
+  const transportError = new Error('reset');
+  assertEquals(
+    await collectAsync(decodeAnthropicMessagesStream(byteChunks(
+      formatSseFrames(sseFrame(JSON.stringify(ping), 'ping')),
+      streamErr(transportError),
+    ))),
+    [streamOk(ping), streamErr({ kind: 'transport', error: transportError })],
+  );
+
+  const abortTransport = new AbortController();
+  const abortedSource = (async function* (): AsyncGenerator<StreamResult<Uint8Array, Error>> {
+    yield streamOk(new TextEncoder().encode(formatSseFrames(sseFrame(JSON.stringify(ping), 'ping'))));
+    abortTransport.abort('cancelled');
+    yield streamErr(new Error('network error'));
+  })();
+  assertEquals(
+    await collectAsync(decodeAnthropicMessagesStream(abortedSource, { signal: abortTransport.signal })),
+    [streamOk(ping), streamErr({ kind: 'aborted', reason: 'cancelled' })],
+  );
+
+  const abortAfterStop = new AbortController();
+  const stop = { type: 'message_stop' as const };
+  const completedBeforeAbort = (async function* (): AsyncGenerator<StreamResult<Uint8Array, Error>> {
+    yield streamOk(new TextEncoder().encode(formatSseFrames(sseFrame(JSON.stringify(stop), 'message_stop'))));
+    abortAfterStop.abort('late');
+  })();
+  assertEquals(
+    await collectAsync(decodeAnthropicMessagesStream(completedBeforeAbort, { signal: abortAfterStop.signal })),
+    [streamOk(stop)],
+  );
 });

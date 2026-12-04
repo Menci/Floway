@@ -12,10 +12,9 @@ import {
   initRepo,
   runScheduledMaintenance,
   SqlRepo,
-  type DataPlaneRuntime,
+  type PipelineRuntimeBindings,
 } from '@floway-dev/gateway';
 import { getEnvOptional } from '@floway-dev/platform';
-import type { UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
 import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
 import { chatgptUpstreamPlugin } from '@floway-dev/upstream-chatgpt';
 import { claudeCodeUpstreamPlugin } from '@floway-dev/upstream-claude-code';
@@ -24,30 +23,18 @@ import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
 import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
 import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
 
-const plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin> = new Map<UpstreamKind, UpstreamPlugin>([
-  ['custom', customUpstreamPlugin],
-  ['azure', azureUpstreamPlugin],
-  ['ollama', ollamaUpstreamPlugin],
-  ['kimi-code', kimiCodeUpstreamPlugin],
-  ['copilot', copilotUpstreamPlugin],
-  ['chatgpt', chatgptUpstreamPlugin],
-  ['claude-code', claudeCodeUpstreamPlugin],
-]);
-
 // In Node we don't have Workers' executionCtx.waitUntil — there's no request
-// lifecycle to attach background work to — so the scheduler fire-and-forgets
+// lifecycle to attach background work to — so the resolver fire-and-forgets
 // the promise. Logging the rejection here is the only signal we get; without
 // it a swallowed background failure would be silent.
-const waitUntil = (promise: Promise<unknown>): void => {
+initBackgroundSchedulerResolver(_c => promise => {
   promise.catch(err => console.error('[background]', err));
-};
-
-initBackgroundSchedulerResolver(_c => waitUntil);
+});
 
 initOpenAIResponsesWebSocketUpgradeResolver((c, events) =>
   upgradeWebSocket(c, events, { onError: err => console.error('[websocket]', err) }));
 
-const { db, imageProcessor } = bootstrapNodePlatform();
+const platform = bootstrapNodePlatform();
 const port = Number(getEnvOptional('PORT', '8788'));
 const scheduledRuntimeLocation = getEnvOptional('RUNTIME_LOCATION', 'LOCAL').toUpperCase() || 'LOCAL';
 const hostname = getEnvOptional('HOST', '127.0.0.1');
@@ -62,20 +49,32 @@ if (process.env.NODE_ENV === 'production' && !process.env.ADMIN_KEY) {
   process.exit(1);
 }
 
-await applyMigrations(db);
-const repo = new SqlRepo(db);
+await applyMigrations(platform.db);
+const repo = new SqlRepo(platform.db, platform.fileStore);
 initRepo(repo);
 
-const runtime: DataPlaneRuntime = {
+const pipelineBindings: PipelineRuntimeBindings = {
   repo,
-  waitUntil,
-  imageProcessor,
+  imageProcessor: platform.imageProcessor,
+  imageCacheStore: platform.imageCacheStore,
+  dumpStore: platform.dumpStore,
+  dumpBroker: platform.dumpBroker,
+  fileStore: platform.fileStore,
 };
 
 const app = createApp({
-  plugins,
-  resolveRuntime: () => runtime,
+  plugins: [
+    azureUpstreamPlugin,
+    chatgptUpstreamPlugin,
+    claudeCodeUpstreamPlugin,
+    copilotUpstreamPlugin,
+    customUpstreamPlugin,
+    kimiCodeUpstreamPlugin,
+    ollamaUpstreamPlugin,
+  ],
+  resolvePipelineBindings: () => pipelineBindings,
 });
+
 const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 
 const scheduleBackground = (promise: Promise<unknown>): void => {

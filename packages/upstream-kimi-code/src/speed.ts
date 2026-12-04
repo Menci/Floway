@@ -1,28 +1,19 @@
-import {
-  decodeAnthropicMessagesStream,
-  type AnthropicMessagesPayload,
-  type AnthropicMessagesStreamEventEx,
-} from '@floway-dev/protocols/anthropic-messages';
-import {
-  decodeOpenAIChatCompletionsStream,
-  type OpenAIChatCompletionsStreamEvent,
-} from '@floway-dev/protocols/openai-chat-completions';
-import {
-  decodeOpenAIResponsesStream,
-  type OpenAIResponsesStreamEventEx,
-} from '@floway-dev/protocols/openai-responses';
+import { ok } from '@floway-dev/pipeline';
+import { decodeAnthropicMessagesStream, type AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import { decodeOpenAIChatCompletionsStream, isOpenAIChatCompletionsErrorEvent, type OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
+import { decodeOpenAIResponsesStream, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import type { UpstreamStreamDecoder } from '@floway-dev/upstream';
 
-const mapStreamDecoder = <Item>(
-  decode: UpstreamStreamDecoder<Item>,
-  map: (event: Item) => Item,
-): UpstreamStreamDecoder<Item> => async function* (body) {
-  for await (const frame of decode(body)) {
-    if (!frame.ok) {
-      yield frame;
+const mapDecoder = <TEvent>(
+  decoder: UpstreamStreamDecoder<TEvent>,
+  map: (event: TEvent) => TEvent,
+): UpstreamStreamDecoder<TEvent> => async function* (bytes, signal) {
+  for await (const item of decoder(bytes, signal)) {
+    if (!item.ok) {
+      yield item;
       return;
     }
-    yield { ok: true, value: map(frame.value) };
+    yield ok(map(item.value));
   }
 };
 
@@ -32,31 +23,34 @@ const mapStreamDecoder = <Item>(
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 // https://developers.openai.com/api/docs/guides/priority-processing
 // https://platform.claude.com/docs/en/build-with-claude/fast-mode
-export const decodeKimiCodeChatSpeedStream = (
+export const kimiCodeChatSpeedDecoder = (
   tier: 'priority' | 'default',
-  options?: { readonly expectedChoices?: number },
-): UpstreamStreamDecoder<OpenAIChatCompletionsStreamEvent> =>
-  mapStreamDecoder(
-    body => decodeOpenAIChatCompletionsStream(body, options),
-    event => ({ ...event, service_tier: tier }),
+  expectedChoices: number,
+): UpstreamStreamDecoder<OpenAIChatCompletionsStreamEventEx> =>
+  mapDecoder(
+    (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices }),
+    event => (isOpenAIChatCompletionsErrorEvent(event) ? event : { ...event, service_tier: tier }),
   );
 
-export const decodeKimiCodeResponsesSpeedStream = (
+export const kimiCodeResponsesSpeedDecoder = (
   tier: 'priority' | 'default',
 ): UpstreamStreamDecoder<OpenAIResponsesStreamEventEx> =>
-  mapStreamDecoder(decodeOpenAIResponsesStream, event =>
-    'response' in event ? { ...event, response: { ...event.response, service_tier: tier } } : event);
+  mapDecoder(
+    (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
+    event => ('response' in event ? { ...event, response: { ...event.response, service_tier: tier } } : event),
+  );
 
-export const decodeKimiCodeMessagesSpeedStream = (
+export const kimiCodeMessagesSpeedDecoder = (
   speed: 'fast' | 'standard',
 ): UpstreamStreamDecoder<AnthropicMessagesStreamEventEx> =>
-  mapStreamDecoder(decodeAnthropicMessagesStream, event => event.type === 'message_start'
-    ? { ...event, message: { ...event.message, usage: { ...event.message.usage, speed } } }
-    : event);
+  mapDecoder(
+    (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
+    event => (event.type === 'message_start'
+      ? { ...event, message: { ...event.message, usage: { ...event.message.usage, speed } } }
+      : event),
+  );
 
-export const kimiCodeMessagesWireBody = (
-  body: AnthropicMessagesPayload,
-): AnthropicMessagesPayload | Omit<AnthropicMessagesPayload, 'speed'> => {
+export const kimiCodeMessagesWireBody = <T extends { readonly speed?: unknown }>(body: T): Omit<T, 'speed'> | T => {
   if (body.speed !== 'fast' && body.speed !== 'standard') return body;
   const { speed: _speed, ...wireBody } = body;
   return wireBody;

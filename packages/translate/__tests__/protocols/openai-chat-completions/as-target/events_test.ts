@@ -7,19 +7,20 @@ import type { RoundTripReader } from '../../../../src/round-trip/reader.ts';
 import { appendEmittedField, collectEmittedFieldPlacements, createEmittedFieldState, createReferenceBuilder } from '../../../../src/round-trip/reference/reference-builder.ts';
 import { referenceAssistantTurn } from '../../../../src/round-trip/reference/reference-selection.ts';
 import { restoreAssistantTurn } from '../../../../src/round-trip/reference/restore.ts';
+import { doneFrame, eventFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 
-const chunk = (choices: OpenAIChatCompletionsStreamEvent['choices']): OpenAIChatCompletionsStreamEvent => ({
+const chunk = (choices: OpenAIChatCompletionsStreamEvent['choices']) => eventFrame<OpenAIChatCompletionsStreamEvent>({
   id: 'chatcmpl', object: 'chat.completion.chunk', created: 1, model: 'model', choices,
 });
 
-const drain = async (events: OpenAIChatCompletionsStreamEvent[]): Promise<Map<number, OpenAIChatCompletionsInputAssistantTurn>> => {
+const drain = async (frames: ReturnType<typeof chunk>[]): Promise<Map<number, OpenAIChatCompletionsInputAssistantTurn>> => {
   const turns = new Map<number, OpenAIChatCompletionsInputAssistantTurn>();
   const roundTrip: RoundTripReader<'openaiChatCompletions'> = {
     builder: createReferenceBuilder(),
     onAssistantTurn: (choice, turn) => { turns.set(choice, turn); },
   };
-  for await (const _record of readOpenAIChatCompletionsEvents((async function* () { yield* events; })(), { roundTrip })) {}
+  for await (const _record of readOpenAIChatCompletionsEvents((async function* () { yield* frames; yield doneFrame(); })(), { roundTrip })) {}
   return turns;
 };
 
@@ -36,7 +37,7 @@ test('finalizes each Chat choice independently while another choice has partial 
   expect(turns.get(1)).toMatchObject({ role: 'assistant', audio: { id: 'audio' } });
 });
 
-const traceTools = async (events: OpenAIChatCompletionsStreamEvent[], options: { prefix?: string; customToolNames?: ReadonlySet<string>; originalToolNames?: ReadonlyMap<string, { readonly namespace: string; readonly name: string }> } = {}) => {
+const traceTools = async (frames: ReturnType<typeof chunk>[], options: { prefix?: string; customToolNames?: ReadonlySet<string>; originalToolNames?: ReadonlyMap<string, { readonly namespace: string; readonly name: string }> } = {}) => {
   const builder = createReferenceBuilder();
   const content = createEmittedFieldState(builder, 'text');
   let text = options.prefix ?? '';
@@ -48,7 +49,7 @@ const traceTools = async (events: OpenAIChatCompletionsStreamEvent[], options: {
     builder,
     onAssistantTurn: (...args) => { captured = args; },
   };
-  for await (const record of readOpenAIChatCompletionsEvents((async function* () { yield* events; })(), {
+  for await (const record of readOpenAIChatCompletionsEvents((async function* () { yield* frames; yield doneFrame(); })(), {
     roundTrip,
     ...(options.customToolNames === undefined ? {} : { customToolNames: options.customToolNames }),
     ...(options.originalToolNames === undefined ? {} : { originalToolNames: options.originalToolNames }),
@@ -136,4 +137,43 @@ test('states the pair again when a grouped call renames after it opened', async 
   expect(result.finalized.targetTurn).toMatchObject({
     tool_calls: [{ function: { name: 'web__fetch', arguments: '{"u":"x"}' } }],
   });
+});
+
+test('keeps choices open across empty-string finish_reason chunks and rejects streams that never emit a terminal finish_reason', async () => {
+  const turns = await drain([
+    chunk([{ index: 0, delta: { role: 'assistant', content: null }, finish_reason: '' }]),
+    chunk([{ index: 0, delta: { content: 'hello ' }, finish_reason: '' }]),
+    chunk([{ index: 0, delta: { content: 'world' }, finish_reason: '' }]),
+    chunk([{ index: 0, delta: {}, finish_reason: 'stop' }]),
+  ]);
+  expect(turns.get(0)).toMatchObject({ role: 'assistant', content: 'hello world' });
+
+  await expect(drain([
+    chunk([{ index: 0, delta: { content: 'truncated' }, finish_reason: '' }]),
+  ])).rejects.toThrow('ChatCompletions choice 0 ended without finish_reason');
+});
+
+test('preserves string-valued SSE error messages and ignores empty or null error fields', async () => {
+  const collectRecords = async (streamFrames: ReturnType<typeof chunk>[]) => {
+    const records: IRRecord[] = [];
+    const roundTrip: RoundTripReader<'openaiChatCompletions'> = {
+      builder: createReferenceBuilder(),
+      onAssistantTurn: () => {},
+    };
+    for await (const record of readOpenAIChatCompletionsEvents((async function* () { yield* streamFrames; yield doneFrame(); })(), { roundTrip })) {
+      records.push(record);
+    }
+    return records;
+  };
+
+  const errorRecords = await collectRecords([
+    eventFrame({ error: 'rate limit' } as unknown as OpenAIChatCompletionsStreamEvent),
+  ]);
+  expect(errorRecords).toEqual([{ type: 'error', error: { message: 'rate limit' } }]);
+
+  const okTurns = await drain([
+    eventFrame({ id: 'chatcmpl', object: 'chat.completion.chunk', created: 1, model: 'model', choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: null }], error: null } as unknown as OpenAIChatCompletionsStreamEvent),
+    eventFrame({ id: 'chatcmpl', object: 'chat.completion.chunk', created: 1, model: 'model', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], error: '' } as unknown as OpenAIChatCompletionsStreamEvent),
+  ]);
+  expect(okTurns.get(0)).toMatchObject({ role: 'assistant', content: 'ok' });
 });

@@ -3,8 +3,7 @@ import tls from 'node:tls';
 
 import { socketToReadable, socketToWritable } from './node-socket-streams.ts';
 import { startNodeTls } from './tls-upgrade.ts';
-import { signalAbortReason } from '@floway-dev/http';
-import { normalizeDialHost, type DialedSocket, type SocketDial } from '@floway-dev/platform';
+import { normalizeDialHost, throwAbort, type DialedSocket, type SocketDial } from '@floway-dev/platform';
 
 // Idle time before the first keepalive probe. Node then follows the OS
 // settings for probe interval and count, so a dead peer is reaped within a
@@ -16,7 +15,7 @@ const KEEPALIVE_INITIAL_DELAY_MS = 60_000;
 // connect socket.destroy() so subsequent reads/writes reject.
 export const nodeSocketDial: SocketDial = {
   async connect(host, port, opts): Promise<DialedSocket> {
-    if (opts?.signal?.aborted) throw signalAbortReason(opts.signal);
+    if (opts?.signal?.aborted) throwAbort(opts.signal);
     const dialHost = normalizeDialHost(host);
     // node:net / node:tls accept `signal` natively; passing it lets the
     // runtime tear down a connect that has not yet fired 'connect' /

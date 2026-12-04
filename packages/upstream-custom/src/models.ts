@@ -1,13 +1,12 @@
 import { assertCustomUpstreamRecord } from './config.ts';
 import { CUSTOM_DEFAULT_FLAGS } from './defaults.ts';
-import { fetchCustomModels, type CustomModelsResponse, type CustomRawModel } from './fetch-models.ts';
+import type { CustomModelsResponse, CustomRawModel } from './fetch-models.ts';
 import { inferEndpointsFromModelId } from './infer-endpoints.ts';
 import { kindForEndpoints, type ModelEndpoints } from '@floway-dev/protocols/common';
 import {
   publicModelId,
   resolveEffectiveFlags,
   type FlagId,
-  type UpstreamGetModelsOptions,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamRecord,
@@ -127,15 +126,4 @@ export const projectCustomModels = (
   // the manual copy is the only one emitted for that id.
   const filtered: CustomModelsResponse = { data: response.data.filter(raw => !overriddenIds.has(raw.id)) };
   return [...effectiveManualModels, ...finalizeCustomModels(filtered, configuredEndpoints, upstreamFlags)];
-};
-
-export const getCustomModels = async (
-  record: UpstreamRecord,
-  options: UpstreamGetModelsOptions,
-): Promise<readonly UpstreamModel[]> => {
-  const { config } = assertCustomUpstreamRecord(record);
-  const manualModels = options.manualModels ?? [];
-  if (!config.modelsFetch.enabled) return projectCustomModels(record, manualModels);
-  const response = await fetchCustomModels(config, options.fetcher);
-  return projectCustomModels(record, manualModels, response);
 };

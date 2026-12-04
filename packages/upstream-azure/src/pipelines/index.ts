@@ -1,255 +1,249 @@
-import { assertAzureUpstreamRecord, type AzureUpstreamConfig } from '../config.ts';
-import { azureAnthropicUrl, azureAudioTranscriptionUrl, azureDecisionUrl, azureOpenAiV1Url } from '../endpoint.ts';
-import { createFillEmptyNamespaceDescriptionsStage } from './common/stages/fill-empty-namespace-descriptions.ts';
-import type { HttpHeaders } from '@floway-dev/http';
-import { secret } from '@floway-dev/pipeline';
+import { parseAzureUpstreamConfig, type AzureUpstreamConfig } from '../config.ts';
+import {
+  azureAnthropicBaseUrl,
+  azureDeploymentScopedOpenAIAudioTranscriptionUrl,
+  azureOpenAiV1Url,
+  azureResourceRootUrl,
+} from '../endpoint.ts';
+import {
+  fillEmptyNamespaceDescriptionsCompactStage,
+  fillEmptyNamespaceDescriptionsStage,
+} from './chat/openai-responses/fill-empty-namespace-descriptions.ts';
+import { secret, type HttpHeaders } from '@floway-dev/pipeline';
+import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
-import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
+import { decodeOpenAIAudioTranscriptionsStream } from '@floway-dev/protocols/openai-audio';
+import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
+import { decodeOpenAICompletionsStream } from '@floway-dev/protocols/openai-completions';
+import { decodeOpenAIImagesStream } from '@floway-dev/protocols/openai-images';
+import { decodeOpenAIResponsesStream, toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
   composeUpstreamPipeline,
-  createHeaderFilterStage,
-  createUpstreamDialStage,
   encodeJsonBody,
-  headersForAnthropicMessagesCall,
-  httpTerminal,
-  serializeModelPathOpenAIAudioTranscriptionBody,
-  serializeOpenAIImagesEditsBody,
-  upstreamEntrySlots,
-  upstreamExitSlots,
-  upstreamOperationFacts,
-  type UpstreamPipelines,
+  joinBaseAndPath,
+  serializeModelPathOpenAIAudioTranscriptionRequest,
+  serializeOpenAIImagesEditsRequest,
+  type UpstreamPipelineMap,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // https://docs.anthropic.com/en/api/versioning
 const ANTHROPIC_VERSION = '2023-06-01';
 
-export const azureOpenAiHeaders = (config: AzureUpstreamConfig, contentType: string): HttpHeaders => [
+// gpt-image-2 (released 2026-04-21) and the gpt-image-1 family are exposed
+// only under Azure's preview lifecycle today. We will drop the query suffix
+// once Azure promotes the image endpoints to the GA default.
+const AZURE_IMAGES_QUERY = 'api-version=preview';
+
+const configFromSnapshot = (upstream: UpstreamSnapshot): AzureUpstreamConfig => {
+  if (upstream.kind !== 'azure') throw new Error(`Expected azure upstream record, got ${upstream.kind}`);
+  return parseAzureUpstreamConfig(upstream.config);
+};
+
+export const openAiHeaders = (config: AzureUpstreamConfig, contentType = 'application/json'): HttpHeaders => [
   ['api-key', secret(config.apiKey)],
-  ['Content-Type', contentType],
+  ['content-type', contentType],
 ];
 
-export const azureAnthropicHeaders = (
-  config: AzureUpstreamConfig,
-  anthropicBeta: readonly string[],
-  contentType: string,
-): HttpHeaders => headersForAnthropicMessagesCall(
-  [
-    ['x-api-key', secret(config.apiKey)],
-    ['anthropic-version', ANTHROPIC_VERSION],
-    ['Content-Type', contentType],
-  ],
-  anthropicBeta,
-);
+export const anthropicHeaders = (config: AzureUpstreamConfig, anthropicBeta: readonly string[]): HttpHeaders => [
+  ['x-api-key', secret(config.apiKey)],
+  ['anthropic-version', ANTHROPIC_VERSION],
+  ['content-type', 'application/json'],
+  ...(anthropicBeta.length > 0 ? [['anthropic-beta', anthropicBeta.join(',')] as [string, string]] : []),
+];
 
-export const azurePipelines: UpstreamPipelines = {
+export const azurePipelines: UpstreamPipelineMap = {
   openaiChatCompletions: composeUpstreamPipeline({
-    name: 'azure:openaiChatCompletions',
     op: 'openaiChatCompletions',
-    allowlist: [],
+    name: 'azure:openaiChatCompletions',
     prepare: ({ upstream, model, payload }) => {
-      const { config } = assertAzureUpstreamRecord(upstream);
+      const config = configFromSnapshot(upstream);
       return {
-        ok: true,
-        value: {
-          url: azureOpenAiV1Url(config, '/chat/completions'),
-          headers: azureOpenAiHeaders(config, 'application/json'),
-          body: encodeJsonBody({ ...payload, stream: true, model: model.upstreamModelId }),
-        },
+        url: azureOpenAiV1Url(config.endpoint, '/chat/completions'),
+        method: 'POST',
+        headers: openAiHeaders(config),
+        body: encodeJsonBody({ ...payload, stream: true, model: model.upstreamModelId }),
       };
+    },
+    response: {
+      mode: 'stream',
+      decode: (bytes, signal, { payload }) =>
+        decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices: payload.n ?? 1 }),
     },
   }),
 
-  openaiResponses: upstreamOperationFacts<'openaiResponses'>().compose('azure:openaiResponses', {
-    entry: upstreamEntrySlots<'openaiResponses'>(),
-    exit: upstreamExitSlots<'openaiResponses'>(),
-    stages: [
-      createHeaderFilterStage([], 'azure:openaiResponses:headers'),
-      createFillEmptyNamespaceDescriptionsStage<'openaiResponses'>(),
-      createUpstreamDialStage<'openaiResponses'>({
-        name: 'azure:openaiResponses:dial',
-        op: 'openaiResponses',
-        prepare: ({ upstream, model, payload }) => {
-          const { config } = assertAzureUpstreamRecord(upstream);
-          return {
-            ok: true,
-            value: {
-              url: azureOpenAiV1Url(config, '/responses'),
-              headers: azureOpenAiHeaders(config, 'application/json'),
-              body: encodeJsonBody({ ...payload, stream: true, model: model.upstreamModelId }),
-            },
-          };
-        },
-      }),
-    ],
-    ending: httpTerminal,
+  openaiResponses: composeUpstreamPipeline({
+    op: 'openaiResponses',
+    name: 'azure:openaiResponses',
+    before: [fillEmptyNamespaceDescriptionsStage],
+    prepare: ({ upstream, model, payload }) => {
+      const config = configFromSnapshot(upstream);
+      return {
+        url: azureOpenAiV1Url(config.endpoint, '/responses'),
+        method: 'POST',
+        headers: openAiHeaders(config),
+        body: encodeJsonBody({ ...payload, stream: true, model: model.upstreamModelId }),
+      };
+    },
+    response: {
+      mode: 'stream',
+      decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
+    },
   }),
 
-  openaiResponsesCompact: upstreamOperationFacts<'openaiResponsesCompact'>().compose('azure:openaiResponsesCompact', {
-    entry: upstreamEntrySlots<'openaiResponsesCompact'>(),
-    exit: upstreamExitSlots<'openaiResponsesCompact'>(),
-    stages: [
-      createHeaderFilterStage([], 'azure:openaiResponsesCompact:headers'),
-      createFillEmptyNamespaceDescriptionsStage<'openaiResponsesCompact'>('azure-fill-empty-namespace-descriptions-compact'),
-      createUpstreamDialStage<'openaiResponsesCompact'>({
-        name: 'azure:openaiResponsesCompact:dial',
-        op: 'openaiResponsesCompact',
-        prepare: ({ upstream, model, payload }) => {
-          const { config } = assertAzureUpstreamRecord(upstream);
-          return {
-            ok: true,
-            value: {
-              url: azureOpenAiV1Url(config, '/responses/compact'),
-              headers: azureOpenAiHeaders(config, 'application/json'),
-              body: encodeJsonBody({ ...toCompactPayloadShape(payload), model: model.upstreamModelId }),
-            },
-          };
-        },
-      }),
-    ],
-    ending: httpTerminal,
+  openaiResponsesCompact: composeUpstreamPipeline({
+    op: 'openaiResponsesCompact',
+    name: 'azure:openaiResponsesCompact',
+    before: [fillEmptyNamespaceDescriptionsCompactStage],
+    prepare: ({ upstream, model, payload }) => {
+      const config = configFromSnapshot(upstream);
+      return {
+        url: azureOpenAiV1Url(config.endpoint, '/responses/compact'),
+        method: 'POST',
+        headers: openAiHeaders(config),
+        body: encodeJsonBody({ ...toCompactPayloadShape(payload), model: model.upstreamModelId }),
+      };
+    },
+    response: { mode: 'json' },
   }),
 
   anthropicMessages: composeUpstreamPipeline({
-    name: 'azure:anthropicMessages',
     op: 'anthropicMessages',
-    allowlist: [],
+    name: 'azure:anthropicMessages',
     prepare: ({ upstream, model, payload }) => {
-      const { config } = assertAzureUpstreamRecord(upstream);
+      const config = configFromSnapshot(upstream);
       return {
-        ok: true,
-        value: {
-          url: azureAnthropicUrl(config, '/v1/messages'),
-          headers: azureAnthropicHeaders(config, payload.anthropicBeta, 'application/json'),
-          body: encodeJsonBody({ ...payload.body, stream: true, model: model.upstreamModelId }),
-        },
+        url: joinBaseAndPath(azureAnthropicBaseUrl(config.endpoint), '/v1/messages'),
+        method: 'POST',
+        headers: anthropicHeaders(config, payload.anthropicBeta),
+        body: encodeJsonBody({ ...payload.body, stream: true, model: model.upstreamModelId }),
       };
+    },
+    response: {
+      mode: 'stream',
+      decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
     },
   }),
 
   anthropicMessagesCountTokens: composeUpstreamPipeline({
-    name: 'azure:anthropicMessagesCountTokens',
     op: 'anthropicMessagesCountTokens',
-    allowlist: [],
+    name: 'azure:anthropicMessagesCountTokens',
     prepare: ({ upstream, model, payload }) => {
-      const { config } = assertAzureUpstreamRecord(upstream);
+      const config = configFromSnapshot(upstream);
       return {
-        ok: true,
-        value: {
-          url: azureAnthropicUrl(config, '/v1/messages/count_tokens'),
-          headers: azureAnthropicHeaders(config, payload.anthropicBeta, 'application/json'),
-          body: encodeJsonBody({ ...payload.body, model: model.upstreamModelId }),
-        },
+        url: joinBaseAndPath(azureAnthropicBaseUrl(config.endpoint), '/v1/messages/count_tokens'),
+        method: 'POST',
+        headers: anthropicHeaders(config, payload.anthropicBeta),
+        body: encodeJsonBody({ ...payload.body, model: model.upstreamModelId }),
       };
     },
+    response: { mode: 'json' },
   }),
 
   openaiCompletions: composeUpstreamPipeline({
-    name: 'azure:openaiCompletions',
     op: 'openaiCompletions',
-    allowlist: [],
+    name: 'azure:openaiCompletions',
     prepare: ({ upstream, model, payload }) => {
-      const { config } = assertAzureUpstreamRecord(upstream);
+      const config = configFromSnapshot(upstream);
       return {
-        ok: true,
-        value: {
-          url: azureOpenAiV1Url(config, '/completions'),
-          headers: azureOpenAiHeaders(config, 'application/json'),
-          body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
-        },
+        url: azureOpenAiV1Url(config.endpoint, '/completions'),
+        method: 'POST',
+        headers: openAiHeaders(config),
+        body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
       };
+    },
+    response: {
+      mode: 'stream-or-json',
+      decode: (bytes, signal) => decodeOpenAICompletionsStream(bytes, { signal }),
     },
   }),
 
   openaiEmbeddings: composeUpstreamPipeline({
-    name: 'azure:openaiEmbeddings',
     op: 'openaiEmbeddings',
-    allowlist: [],
+    name: 'azure:openaiEmbeddings',
     prepare: ({ upstream, model, payload }) => {
-      const { config } = assertAzureUpstreamRecord(upstream);
+      const config = configFromSnapshot(upstream);
       return {
-        ok: true,
-        value: {
-          url: azureOpenAiV1Url(config, '/embeddings'),
-          headers: azureOpenAiHeaders(config, 'application/json'),
-          body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
-        },
+        url: azureOpenAiV1Url(config.endpoint, '/embeddings'),
+        method: 'POST',
+        headers: openAiHeaders(config),
+        body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
       };
     },
+    response: { mode: 'json' },
   }),
 
-  // gpt-image-2 (released 2026-04-21) and the gpt-image-1 family are exposed
-  // only under Azure's preview lifecycle today. We will drop the query suffix
-  // once Azure promotes the image endpoints to the GA default.
   openaiImagesGenerations: composeUpstreamPipeline({
-    name: 'azure:openaiImagesGenerations',
     op: 'openaiImagesGenerations',
-    allowlist: [],
+    name: 'azure:openaiImagesGenerations',
     prepare: ({ upstream, model, payload }) => {
-      const { config } = assertAzureUpstreamRecord(upstream);
+      const config = configFromSnapshot(upstream);
       return {
-        ok: true,
-        value: {
-          url: azureOpenAiV1Url(config, '/images/generations', 'api-version=preview'),
-          headers: azureOpenAiHeaders(config, 'application/json'),
-          body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
-        },
+        url: azureOpenAiV1Url(config.endpoint, '/images/generations', AZURE_IMAGES_QUERY),
+        method: 'POST',
+        headers: openAiHeaders(config),
+        body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
       };
+    },
+    response: {
+      mode: 'stream-or-json',
+      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
     },
   }),
 
   openaiImagesEdits: composeUpstreamPipeline({
-    name: 'azure:openaiImagesEdits',
     op: 'openaiImagesEdits',
-    allowlist: [],
+    name: 'azure:openaiImagesEdits',
     prepare: ({ upstream, model, payload }) => {
-      const { config } = assertAzureUpstreamRecord(upstream);
-      const encoded = serializeOpenAIImagesEditsBody(payload, model.upstreamModelId);
+      const config = configFromSnapshot(upstream);
+      const serialized = serializeOpenAIImagesEditsRequest(payload, model.upstreamModelId);
       return {
-        ok: true,
-        value: {
-          url: azureOpenAiV1Url(config, '/images/edits', 'api-version=preview'),
-          headers: azureOpenAiHeaders(config, encoded.contentType),
-          body: encoded.body,
-        },
+        url: azureOpenAiV1Url(config.endpoint, '/images/edits', AZURE_IMAGES_QUERY),
+        method: 'POST',
+        headers: openAiHeaders(config, serialized.contentType),
+        body: serialized.body,
       };
+    },
+    response: {
+      mode: 'stream-or-json',
+      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
     },
   }),
 
   openaiAudioTranscriptions: composeUpstreamPipeline({
-    name: 'azure:openaiAudioTranscriptions',
     op: 'openaiAudioTranscriptions',
-    allowlist: [],
+    name: 'azure:openaiAudioTranscriptions',
     prepare: ({ upstream, model, payload }) => {
-      const { config } = assertAzureUpstreamRecord(upstream);
-      const encoded = serializeModelPathOpenAIAudioTranscriptionBody(payload);
+      const config = configFromSnapshot(upstream);
+      const serialized = serializeModelPathOpenAIAudioTranscriptionRequest(payload);
       return {
-        ok: true,
-        value: {
-          url: azureAudioTranscriptionUrl(config, model.upstreamModelId),
-          headers: azureOpenAiHeaders(config, encoded.contentType),
-          body: encoded.body,
-        },
+        url: azureDeploymentScopedOpenAIAudioTranscriptionUrl(config.endpoint, model.upstreamModelId),
+        method: 'POST',
+        headers: openAiHeaders(config, serialized.contentType),
+        body: serialized.body,
       };
+    },
+    response: {
+      mode: 'stream-or-bytes',
+      decode: (bytes, signal) => decodeOpenAIAudioTranscriptionsStream(bytes, { signal }),
     },
   }),
 
   decision: composeUpstreamPipeline({
-    name: 'azure:decision',
     op: 'decision',
-    allowlist: [],
+    name: 'azure:decision',
     prepare: ({ upstream, model, payload }) => {
-      const { config } = assertAzureUpstreamRecord(upstream);
+      const config = configFromSnapshot(upstream);
       const target = model.decisionTarget;
       if (target === undefined) throw new Error(`Decision model ${model.id} has no outbound target`);
-      const body = serializeDecisionRequest(target.protocol, model.upstreamModelId, payload);
+      const path = target.path ?? DEFAULT_DECISION_PATHS[target.protocol];
       return {
-        ok: true,
-        value: {
-          url: azureDecisionUrl(config, target.path ?? DEFAULT_DECISION_PATHS[target.protocol]),
-          headers: azureOpenAiHeaders(config, 'application/json'),
-          body: encodeJsonBody(body),
-        },
+        url: joinBaseAndPath(azureResourceRootUrl(config.endpoint), path),
+        method: 'POST',
+        headers: openAiHeaders(config),
+        body: encodeJsonBody(serializeDecisionRequest(target.protocol, model.upstreamModelId, payload)),
       };
     },
+    response: { mode: 'bytes' },
   }),
 };

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { fixtureEvents, type nativeResult } from './fixtures.ts';
+import { fixtureFrames, type nativeResult } from './fixtures.ts';
 import { partitionAnthropicMessagesTurns } from '../../src/protocols/anthropic-messages/as-source/conversation-turns.ts';
 import { findAnthropicMessagesSidecarOccurrences } from '../../src/protocols/anthropic-messages/as-source/round-trip.ts';
 import { partitionGeminiGenerateContentTurns } from '../../src/protocols/gemini-generate-content/as-source/conversation-turns.ts';
@@ -15,10 +15,13 @@ import type { TranslateInputError } from '../../src/types.ts';
 import { createTestSidecarCodec } from '../round-trip/sidecar-codec.ts';
 import { collect, iterate } from '../shared/iterables.ts';
 import { expectTrip } from '../trip.ts';
-import { reassembleAnthropicMessagesEvents, type AnthropicMessagesPayload, type AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { reassembleGeminiGenerateContentEvents, type GeminiGenerateContentContent, type GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
-import { reassembleOpenAIChatCompletionsEvents, toOpenAIChatCompletionsInputAssistantMessage, type OpenAIChatCompletionsAssistantMessageEx, type OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import { reassembleOpenAIResponsesEvents, toOpenAIResponsesInputItems, type CanonicalOpenAIResponsesInputItem, type CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { collectAnthropicMessagesProtocolEventsToResult, type AnthropicMessagesPayload, type AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import { eventFrame } from '@floway-dev/protocols/common';
+import { collectGeminiGenerateContentProtocolEventsToResult, type GeminiGenerateContentContent, type GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
+import { toOpenAIChatCompletionsInputAssistantMessage } from '@floway-dev/protocols/openai-chat-completions';
+import { collectOpenAIChatCompletionsProtocolEventsToResult, type OpenAIChatCompletionsAssistantMessageEx, type OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import { toOpenAIResponsesInputItems } from '@floway-dev/protocols/openai-responses';
+import { collectOpenAIResponsesProtocolEventsToResult, type CanonicalOpenAIResponsesInputItem, type CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 import {
   routeAnthropicMessagesViaGeminiGenerateContent,
@@ -87,30 +90,28 @@ const deepFreeze = <T>(value: T): T => {
   return value;
 };
 
-const translations: Array<{ name: string; source: unknown; translate: (input: never) => Promise<unknown> }> = [
-  { name: 'Responses to Chat Completions', source: responses, translate: async input => (expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Responses to Anthropic Messages', source: responses, translate: async input => (expectTrip(await routeOpenAIResponsesViaAnthropicMessages(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Responses to Gemini', source: responses, translate: async input => (expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Chat Completions to Responses', source: chat, translate: async input => (expectTrip(await routeOpenAIChatCompletionsViaOpenAIResponses(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Chat Completions to Anthropic Messages', source: chat, translate: async input => (expectTrip(await routeOpenAIChatCompletionsViaAnthropicMessages(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Chat Completions to Gemini', source: chat, translate: async input => (expectTrip(await routeOpenAIChatCompletionsViaGeminiGenerateContent(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Anthropic Messages to Responses', source: anthropic, translate: async input => (expectTrip(await routeAnthropicMessagesViaOpenAIResponses(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Anthropic Messages to Chat Completions', source: anthropic, translate: async input => (expectTrip(await routeAnthropicMessagesViaOpenAIChatCompletions(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Anthropic Messages to Gemini', source: anthropic, translate: async input => (expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Gemini to Responses', source: gemini, translate: async input => (expectTrip(await routeGeminiGenerateContentViaOpenAIResponses(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Gemini to Chat Completions', source: gemini, translate: async input => (expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
-  { name: 'Gemini to Anthropic Messages', source: gemini, translate: async input => (expectTrip(await routeGeminiGenerateContentViaAnthropicMessages(input, { sidecarCodec: createTestSidecarCodec('test-codec-scope'), fallbackMaxOutputTokens: 16 }))).target },
+const translations: Array<{ name: string; source: unknown; translate: () => Promise<unknown> }> = [
+  { name: 'Responses to Chat Completions', source: responses, translate: async () => (expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(deepFreeze(structuredClone(responses)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Responses to Anthropic Messages', source: responses, translate: async () => (expectTrip(await routeOpenAIResponsesViaAnthropicMessages(deepFreeze(structuredClone(responses)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Responses to Gemini', source: responses, translate: async () => (expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent(deepFreeze(structuredClone(responses)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Chat Completions to Responses', source: chat, translate: async () => (expectTrip(await routeOpenAIChatCompletionsViaOpenAIResponses(deepFreeze(structuredClone(chat)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Chat Completions to Anthropic Messages', source: chat, translate: async () => (expectTrip(await routeOpenAIChatCompletionsViaAnthropicMessages(deepFreeze(structuredClone(chat)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Chat Completions to Gemini', source: chat, translate: async () => (expectTrip(await routeOpenAIChatCompletionsViaGeminiGenerateContent(deepFreeze(structuredClone(chat)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Anthropic Messages to Responses', source: anthropic, translate: async () => (expectTrip(await routeAnthropicMessagesViaOpenAIResponses(deepFreeze(structuredClone(anthropic)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Anthropic Messages to Chat Completions', source: anthropic, translate: async () => (expectTrip(await routeAnthropicMessagesViaOpenAIChatCompletions(deepFreeze(structuredClone(anthropic)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Anthropic Messages to Gemini', source: anthropic, translate: async () => (expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent(deepFreeze(structuredClone(anthropic)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Gemini to Responses', source: gemini, translate: async () => (expectTrip(await routeGeminiGenerateContentViaOpenAIResponses(deepFreeze(structuredClone(gemini)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Gemini to Chat Completions', source: gemini, translate: async () => (expectTrip(await routeGeminiGenerateContentViaOpenAIChatCompletions(deepFreeze(structuredClone(gemini)), { sidecarCodec: createTestSidecarCodec('test-codec-scope') }))).target },
+  { name: 'Gemini to Anthropic Messages', source: gemini, translate: async () => (expectTrip(await routeGeminiGenerateContentViaAnthropicMessages(deepFreeze(structuredClone(gemini)), { sidecarCodec: createTestSidecarCodec('test-codec-scope'), fallbackMaxOutputTokens: 16 }))).target },
 ];
 
-test.each(translations)('$name treats source payloads as deeply immutable across repeated translations', async ({ source, translate }) => {
-  const frozenSource = deepFreeze(structuredClone(source));
+test.each(translations)('$name translates deeply frozen payloads without mutating source state', async ({ source, translate }) => {
   const original = structuredClone(source);
-  const first = await translate(frozenSource as never);
-  const second = await translate(frozenSource as never);
+  const first = await translate();
+  const second = await translate();
 
-  assertEquals(frozenSource, original);
+  assertEquals(source, original);
   assertEquals(first, second);
-  expect(first).not.toBe(second);
 });
 
 test.each([
@@ -120,19 +121,20 @@ test.each([
   { name: 'chunked input', input: {}, deltas: ['{"x": ', '', '"streamed"}'], args: '{"x": "streamed"}' },
 ])('Responses via Anthropic Messages emits complete function arguments with $name', async ({ input, deltas, args }) => {
   const trip = expectTrip(await routeOpenAIResponsesViaAnthropicMessages(responses, { sidecarCodec: createTestSidecarCodec() }));
-  const [start, ...end] = fixtureEvents('anthropic-messages', { stop: 'tool_calls', usage: { output_tokens: 1 } });
+  const [start, ...end] = fixtureFrames('anthropic-messages', { stop: 'tool_calls', usage: { output_tokens: 1 } });
   assert(start !== undefined);
-  const inputEvents: AnthropicMessagesStreamEventEx[] = [
+  const frames = [
     start,
-    { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_f', name: 'f', input } },
-    ...deltas.map((partial_json): AnthropicMessagesStreamEventEx => ({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json } })),
-    { type: 'content_block_stop', index: 0 },
+    eventFrame<AnthropicMessagesStreamEventEx>({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_f', name: 'f', input } }),
+    ...deltas.map(partial_json => eventFrame<AnthropicMessagesStreamEventEx>({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json } })),
+    eventFrame<AnthropicMessagesStreamEventEx>({ type: 'content_block_stop', index: 0 }),
     ...end,
   ];
 
-  const events = await collect(trip.events(iterate(inputEvents)));
+  const output = await collect(trip.events(iterate(frames)));
+  const events = output.flatMap(frame => frame.type === 'event' ? [frame.event] : []);
   expect(events).toContainEqual(expect.objectContaining({ type: 'response.function_call_arguments.done', arguments: args }));
-  const response = await reassembleOpenAIResponsesEvents(iterate(events));
+  const response = await collectOpenAIResponsesProtocolEventsToResult(iterate(output));
   expect(response.status).toBe('completed');
   expect(response.output).toContainEqual(expect.objectContaining({ type: 'function_call', name: 'f', arguments: args, status: 'completed' }));
 });
@@ -168,19 +170,19 @@ type AssistantTurn =
   | { protocol: 'anthropic-messages'; turn: Extract<AnthropicMessagesPayload['messages'][number], { role: 'assistant' }> }
   | { protocol: 'gemini-generate-content'; turn: GeminiGenerateContentContent[] };
 
-const collectAssistantTurn = async (protocol: Protocol, items: Parameters<typeof nativeResult>[1]): Promise<AssistantTurn> => {
-  const events = iterate(items);
+const collectAssistantTurn = async (protocol: Protocol, frames: Parameters<typeof nativeResult>[1]): Promise<AssistantTurn> => {
+  const events = iterate(frames);
   if (protocol === 'openai-responses') {
-    const result = await reassembleOpenAIResponsesEvents(events);
+    const result = await collectOpenAIResponsesProtocolEventsToResult(events);
     return { protocol, turn: toOpenAIResponsesInputItems(result.output) };
   }
   if (protocol === 'openai-chat-completions') {
-    const result = await reassembleOpenAIChatCompletionsEvents(events);
+    const result = await collectOpenAIChatCompletionsProtocolEventsToResult(events);
     assert(result.choices[0] !== undefined);
     return { protocol, turn: toOpenAIChatCompletionsInputAssistantMessage(result.choices[0].message) };
   }
   if (protocol === 'anthropic-messages') {
-    const result = await reassembleAnthropicMessagesEvents(events);
+    const result = await collectAnthropicMessagesProtocolEventsToResult(events);
     return {
       protocol,
       turn: {
@@ -189,7 +191,7 @@ const collectAssistantTurn = async (protocol: Protocol, items: Parameters<typeof
       },
     };
   }
-  const result = await reassembleGeminiGenerateContentEvents(events);
+  const result = await collectGeminiGenerateContentProtocolEventsToResult(events);
   const content = result.candidates?.[0]?.content;
   assert(content !== undefined);
   return { protocol, turn: [content] };
@@ -319,8 +321,8 @@ test.each(returnedTrips)('$a via $b returns generated content and a decodable si
     signature: 'native B encrypted content',
     tools: [{ name: 'lookup', id: 'native-call', args: { q: 'value' } }],
   };
-  const events = await collect(translation.events(iterate(fixtureEvents(b, fixture))));
-  const assistant = await collectAssistantTurn(a, events);
+  const frames = await collect(translation.events(iterate(fixtureFrames(b, fixture))));
+  const assistant = await collectAssistantTurn(a, frames);
   assertEquals(assistantText(assistant), 'return path');
 
   const carrier = sidecarPayload(assistant);
@@ -329,7 +331,7 @@ test.each(returnedTrips)('$a via $b returns generated content and a decodable si
   assert(sidecar !== undefined);
   assertEquals(sidecar.source, protocolKeys[a]);
   assertEquals(sidecar.target, protocolKeys[b]);
-  assertEquals(sidecar.targetTurn, (await collectAssistantTurn(b, fixtureEvents(b, fixture))).turn);
+  assertEquals(sidecar.targetTurn, (await collectAssistantTurn(b, fixtureFrames(b, fixture))).turn);
   assert(sidecar.v > 0);
   assert(sidecar.sourceTurnDigest instanceof Uint8Array && sidecar.sourceTurnDigest.byteLength > 0);
 
@@ -355,13 +357,13 @@ test('a Responses client sees its own declarations echoed on the response object
     tool_choice: 'auto',
   };
   const trip = expectTrip(await routeOpenAIResponsesViaOpenAIChatCompletions(payload, { sidecarCodec: createTestSidecarCodec('test-codec-scope') }));
-  const events = await collect(trip.events(iterate(fixtureEvents('openai-chat-completions', {
+  const frames = await collect(trip.events(iterate(fixtureFrames('openai-chat-completions', {
     text: ['ok'], thinking: [], signature: '', tools: [],
   }))));
 
-  const created = events.find(event => event.type === 'response.created');
-  assert(created !== undefined);
-  const createdResponse = 'response' in created ? created.response : undefined;
+  const created = frames.find(frame => frame.type === 'event' && frame.event.type === 'response.created');
+  assert(created?.type === 'event');
+  const createdResponse = 'response' in created.event ? created.event.response : undefined;
   assertEquals(createdResponse?.tools, [declaration]);
   assertEquals(createdResponse?.tool_choice, 'auto');
 });

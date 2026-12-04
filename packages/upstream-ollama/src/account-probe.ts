@@ -21,20 +21,15 @@
 // operator's browser fetch an image from ollama.com on every dashboard visit,
 // and the Copilot card next to this one names its account without one.
 
-import type { OllamaUpstreamConfig } from './config.ts';
+import { type OllamaUpstreamConfig } from './config.ts';
 import { ollamaFetchMe } from './fetch.ts';
-import { readOllamaUpstreamState, type OllamaAccountEntry, type OllamaUpstreamState } from './state.ts';
-import { encodeJsonBody, type Fetcher, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { type OllamaAccountEntry, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
+import { type Fetcher, identityWrapUpstreamCall, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // A subscription changes on a billing boundary at most, so this refreshes on a
 // wholly different cadence from the usage windows beside it: an upstream
 // serving traffic re-reads its account once a day.
 export const OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
-
-export const isOllamaAccountProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
-  const account = state.account;
-  return account === null || now - account.fetchedAt >= OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS;
-};
 
 const optionalString = (value: unknown): string | null =>
   typeof value === 'string' && value !== '' ? value : null;
@@ -45,8 +40,8 @@ export const fetchOllamaAccount = async (
 ): Promise<OllamaAccountEntry> => {
   const response = await ollamaFetchMe(
     config,
-    { method: 'POST', headers: new Headers({ accept: 'application/json' }), body: encodeJsonBody({}) },
-    fetcher,
+    { method: 'POST', headers: new Headers({ accept: 'application/json' }), body: '{}' },
+    { fetcher, wrapUpstreamCall: identityWrapUpstreamCall },
   );
   const rawText = await response.text();
   if (!response.ok) {
@@ -70,11 +65,7 @@ export const fetchOllamaAccount = async (
   };
 };
 
-const persistAccountEntry = async (
-  repo: UpstreamRuntimeRepo,
-  upstreamId: string,
-  entry: OllamaAccountEntry,
-): Promise<void> => {
+const persistAccountEntry = async (repo: UpstreamRuntimeRepo, upstreamId: string, entry: OllamaAccountEntry): Promise<void> => {
   await repo.upstreams.saveState(upstreamId, current => {
     const state = readOllamaUpstreamState(current);
     // Races resolve by read time rather than by write order, as the usage slot
@@ -94,4 +85,9 @@ export const refreshOllamaAccount = async (
   const entry = await fetchOllamaAccount(config, fetcher);
   await persistAccountEntry(repo, upstreamId, entry);
   return entry;
+};
+
+export const isOllamaAccountProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
+  const account = state.account;
+  return account === null || now - account.fetchedAt >= OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS;
 };

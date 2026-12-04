@@ -4,7 +4,6 @@ import { kindForEndpoints } from '@floway-dev/protocols/common';
 import {
   publicModelId,
   resolveEffectiveFlags,
-  type UpstreamGetModelsOptions,
   type UpstreamModel,
   type UpstreamModelConfig,
   type UpstreamRecord,
@@ -16,7 +15,7 @@ export const projectAzureModels = (
 ): UpstreamModel[] => {
   const azure = assertAzureUpstreamRecord(record);
   return manualModels.map(model => {
-    const effective = resolveEffectiveFlags([AZURE_DEFAULT_FLAGS, azure.flagOverrides, model.flagOverrides]);
+    const enabledFlags = resolveEffectiveFlags([AZURE_DEFAULT_FLAGS, azure.flagOverrides, model.flagOverrides]);
     const endpoints = model.endpoints;
     const kind = kindForEndpoints(endpoints);
     return {
@@ -29,7 +28,7 @@ export const projectAzureModels = (
       kind,
       endpoints,
       upstreamData: { upstreamModelId: model.upstreamModelId },
-      enabledFlags: effective,
+      enabledFlags,
       opaqueBlobCompatibilityScope: model.opaqueBlobCompatibilityScope ?? { bindToUpstream: true },
       // A Foundry decision deployment answers the System One contract; the
       // dialect is not the operator's to choose.
@@ -37,9 +36,3 @@ export const projectAzureModels = (
     };
   });
 };
-
-export const getAzureModels = async (
-  record: UpstreamRecord,
-  options: UpstreamGetModelsOptions,
-): Promise<readonly UpstreamModel[]> =>
-  projectAzureModels(record, options.manualModels ?? []);

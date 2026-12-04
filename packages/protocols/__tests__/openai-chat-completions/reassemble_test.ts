@@ -2,7 +2,7 @@ import { test } from 'vitest';
 
 import type { OpenAIChatCompletionsAssistantOutputMessageEx, OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsResult, OpenAIChatCompletionsAssistantDeltaEx } from '../../src/openai-chat-completions/index.ts';
 import { reassembleOpenAIChatCompletionsEvents } from '../../src/openai-chat-completions/reassemble.ts';
-import { assertEquals } from '@floway-dev/test-utils';
+import { assertEquals, assertRejects } from '@floway-dev/test-utils';
 
 function makeEvents<T = OpenAIChatCompletionsStreamEvent>(chunks: Array<{ event?: string; data: unknown }>): AsyncIterable<T> {
   return (async function* () {
@@ -186,4 +186,22 @@ test('collects known tool metadata by dialect without concatenating opaque value
     extra_content: { google: { thought_signature: 'first', other: 2 } },
     provider_specific_fields: { thought_signature: 'sig', first: 1, second: 2 },
   });
+});
+
+test('ignores empty-string finish_reason chunks and rejects string-valued SSE errors', async () => {
+  const result = await reassembleOpenAIChatCompletionsEvents(makeEvents([
+    { data: { id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: '' }] } },
+    { data: { id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: {}, finish_reason: 'length' }] } },
+    { data: { id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: {}, finish_reason: '' }] } },
+  ]));
+  assertEquals(result.choices[0].message.content, 'hi');
+  assertEquals(result.choices[0].finish_reason, 'length');
+
+  await assertRejects(
+    async () => {
+      await reassembleOpenAIChatCompletionsEvents(makeEvents([{ data: { error: 'rate limit' } }]));
+    },
+    Error,
+    'rate limit',
+  );
 });

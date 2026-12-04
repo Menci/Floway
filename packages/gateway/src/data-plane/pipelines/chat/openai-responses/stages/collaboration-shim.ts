@@ -1,16 +1,21 @@
-import type { ModelCandidate } from '../../../../models/resolution.ts';
-import { chatOperationFacts } from '../../common/facts.ts';
-import { required } from '@floway-dev/pipeline';
+import { openaiResponsesBodySpace, openaiResponsesInputProtocolError } from '../facts.ts';
+import { ok, required, type Result } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
+  OpenAIResponsesCompactionResultEx,
   OpenAIResponsesOutputItemEx,
   OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
   OpenAIResponsesTool,
   OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamOutcome } from '@floway-dev/upstream';
+import {
+  hasFlag,
+  type ProtocolError,
+  type UpstreamModel,
+  type UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 const CLIENT_NAMESPACE = 'collaboration';
 // Shared ordinary namespace spelling used by deployed Codex gateways.
@@ -31,7 +36,7 @@ const toolInventories = (
     item.type === 'additional_tools' || item.type === 'tool_search_output' ? [item.tools] : []),
 ];
 
-const hasCollaborationNamespace = (payload: CanonicalOpenAIResponsesPayload): boolean =>
+export const hasCollaborationNamespace = (payload: CanonicalOpenAIResponsesPayload): boolean =>
   toolInventories(payload).some(tools =>
     (tools ?? []).some(tool => tool.type === 'namespace' && tool.name === CLIENT_NAMESPACE))
   || payload.input.some(item =>
@@ -39,12 +44,13 @@ const hasCollaborationNamespace = (payload: CanonicalOpenAIResponsesPayload): bo
 
 const namespaceNames = (payload: CanonicalOpenAIResponsesPayload): Set<string> => {
   const names = new Set<string>();
-  const reserve = (value: object) => {
+  const reserve = (value: object): void => {
     const { name, namespace } = value as { name?: unknown; namespace?: unknown };
     if (typeof namespace === 'string') names.add(namespace);
     if (typeof name === 'string') {
       names.add(name);
-      names.add(name.split(/[.]|__/)[0]!);
+      const prefix = name.split(/[.]|__/)[0];
+      if (prefix !== undefined) names.add(prefix);
     }
   };
   for (const tools of toolInventories(payload)) {
@@ -76,8 +82,7 @@ const stripMessageEncryption = <T extends OpenAIResponsesTool>(tool: T): T => {
   if (tool.type !== 'function' || !MESSAGE_ACTIONS.has(tool.name) || !isRecord(tool.parameters)) return tool;
   const properties = tool.parameters.properties;
   if (!isRecord(properties) || !isRecord(properties.message)) return tool;
-  const message = { ...properties.message };
-  delete message.encrypted;
+  const { encrypted: _encrypted, ...message } = properties.message;
   return {
     ...tool,
     parameters: {
@@ -91,15 +96,14 @@ const rewriteTools = (
   tools: readonly OpenAIResponsesTool[],
   fromNamespace: string,
   toNamespace: string,
-): OpenAIResponsesTool[] =>
-  tools.map(tool => {
-    if (tool.type !== 'namespace' || tool.name !== fromNamespace) return tool;
-    return {
-      ...tool,
-      name: toNamespace,
-      ...(fromNamespace === CLIENT_NAMESPACE ? { tools: tool.tools.map(stripMessageEncryption) } : {}),
-    };
-  });
+): OpenAIResponsesTool[] => tools.map(tool => {
+  if (tool.type !== 'namespace' || tool.name !== fromNamespace) return tool;
+  return {
+    ...tool,
+    name: toNamespace,
+    ...(fromNamespace === CLIENT_NAMESPACE ? { tools: tool.tools.map(stripMessageEncryption) } : {}),
+  };
+});
 
 const rewriteIdentity = <T extends { namespace?: unknown; name?: unknown }>(
   value: T,
@@ -144,40 +148,49 @@ const rewriteToolChoice = (
   };
   const rewritten = rewrite(toolChoice);
   return (Array.isArray(rewritten.tools)
-    ? { ...rewritten, tools: rewritten.tools.map(tool => isRecord(tool) ? rewrite(tool) : tool) }
+    ? { ...rewritten, tools: rewritten.tools.map(tool => (isRecord(tool) ? rewrite(tool) : tool)) }
     : rewritten) as OpenAIResponsesToolChoice;
 };
 
-const requestItem = (
+type ProjectRequestItemResult =
+  | { readonly ok: true; readonly item: CanonicalOpenAIResponsesInputItem }
+  | { readonly ok: false; readonly message: string };
+
+const projectRequestItem = (
   item: CanonicalOpenAIResponsesInputItem,
   targetNamespace: string,
   names: ReadonlySet<string>,
   flatNames: ReadonlySet<string>,
-): CanonicalOpenAIResponsesInputItem => {
+): ProjectRequestItemResult => {
   if (item.type === 'additional_tools' || item.type === 'tool_search_output') {
     return {
-      ...item,
-      tools: rewriteTools(item.tools, CLIENT_NAMESPACE, targetNamespace),
+      ok: true,
+      item: {
+        ...item,
+        tools: rewriteTools(item.tools, CLIENT_NAMESPACE, targetNamespace),
+      },
     };
   }
-  if (item.type !== 'function_call' && item.type !== 'custom_tool_call') return item;
+  if (item.type !== 'function_call' && item.type !== 'custom_tool_call') return { ok: true, item };
   const projected = rewriteIdentity(item, CLIENT_NAMESPACE, targetNamespace, names, flatNames);
-  if (projected === item) return item;
-  if (projected.type === 'custom_tool_call') return projected;
-  const callItem = projected;
-  if (!MESSAGE_ACTIONS.has(callItem.name)) return callItem;
+  if (projected === item) return { ok: true, item };
+  if (projected.type === 'custom_tool_call') return { ok: true, item: projected };
+  if (!MESSAGE_ACTIONS.has(projected.name)) return { ok: true, item: projected };
   // Codex removes this marker from replay for providers not named exactly
-  // `OpenAI`, including Floway. Absence must therefore remain the plaintext
-  // replay form; explicit null/non-empty values still prove encrypted mode.
+  // `OpenAI`, including Floway. Absence remains the plaintext replay form;
+  // explicit null/non-empty values prove encrypted mode and reject fail-closed.
   // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/client.rs#L848-L860
   if (
-    callItem.encrypted_function_args !== undefined
-    && (!Array.isArray(callItem.encrypted_function_args) || callItem.encrypted_function_args.length > 0)
+    projected.encrypted_function_args !== undefined
+    && (!Array.isArray(projected.encrypted_function_args) || projected.encrypted_function_args.length > 0)
   ) {
-    throw new TypeError(`Cannot project encrypted collaboration history '${callItem.name}' onto a plaintext upstream`);
+    return {
+      ok: false,
+      message: `Cannot project encrypted collaboration history '${projected.name}' onto a plaintext upstream`,
+    };
   }
-  const { encrypted_function_args: _plaintextMarker, ...rest } = callItem;
-  return { ...rest, namespace: targetNamespace };
+  const { encrypted_function_args: _plaintextMarker, ...rest } = projected;
+  return { ok: true, item: { ...rest, namespace: targetNamespace } };
 };
 
 const clientItem = (
@@ -195,18 +208,17 @@ const clientItem = (
   const projected = rewriteIdentity(item, targetNamespace, CLIENT_NAMESPACE, names, new Set());
   if (projected === item) return item;
   if (projected.type === 'custom_tool_call') return projected;
-  const callItem = projected;
   if (
-    MESSAGE_ACTIONS.has(callItem.name)
-    && callItem.encrypted_function_args !== undefined
-    && (!Array.isArray(callItem.encrypted_function_args) || callItem.encrypted_function_args.length > 0)
+    MESSAGE_ACTIONS.has(projected.name)
+    && projected.encrypted_function_args !== undefined
+    && (!Array.isArray(projected.encrypted_function_args) || projected.encrypted_function_args.length > 0)
   ) {
-    throw new TypeError(`Plaintext collaboration upstream returned encrypted arguments for '${callItem.name}'`);
+    throw new TypeError(`Plaintext collaboration upstream returned encrypted arguments for '${projected.name}'`);
   }
   return {
-    ...callItem,
+    ...projected,
     namespace: CLIENT_NAMESPACE,
-    ...(MESSAGE_ACTIONS.has(callItem.name) ? { encrypted_function_args: [] } : {}),
+    ...(MESSAGE_ACTIONS.has(projected.name) ? { encrypted_function_args: [] } : {}),
   };
 };
 
@@ -228,9 +240,6 @@ const clientResponse = (
   } as OpenAIResponsesResultEx;
 };
 
-// Sparse events identify a call through any of these coordinates. Binding all
-// coordinates prevents later snapshots or argument completion from changing
-// the dispatch identity established by output_item.added.
 // https://github.com/lidge-jun/opencodex/blob/e45692f8d8e4dedfb4e9b0217fc245080fb2fba8/src/responses/plaintext-v2-agent-messages.ts#L827-L902
 const createClientEventRestorer = (targetNamespace: string, names: ReadonlySet<string>) => {
   type Binding = { name?: string; namespace?: string; encrypted: boolean; keys: Set<string> };
@@ -248,28 +257,26 @@ const createClientEventRestorer = (targetNamespace: string, names: ReadonlySet<s
     return identity;
   };
 
-  const bind = (rawValue: Record<string, unknown>, outputIndex?: number): Record<string, unknown> => {
-    const value = rewriteIdentity(rawValue, targetNamespace, targetNamespace, names, new Set());
+  const bind = (value: Record<string, unknown>, outputIndex?: number): Record<string, unknown> => {
+    const rewritten = rewriteIdentity(value, targetNamespace, targetNamespace, names, new Set());
     const keys = [
-      typeof value.id === 'string' ? `id:${value.id}` : undefined,
-      typeof value.item_id === 'string' ? `id:${value.item_id}` : undefined,
-      typeof value.call_id === 'string' ? `call:${value.call_id}` : undefined,
+      typeof rewritten.id === 'string' ? `id:${rewritten.id}` : undefined,
+      typeof rewritten.item_id === 'string' ? `id:${rewritten.item_id}` : undefined,
+      typeof rewritten.call_id === 'string' ? `call:${rewritten.call_id}` : undefined,
       outputIndex === undefined ? undefined : `index:${outputIndex}`,
     ].filter((key): key is string => key !== undefined);
-
     const groups = [...new Set(keys.flatMap(key => {
       const prior = bindings.get(key);
       return prior === undefined ? [] : [prior];
     }))];
-    const marker = value.encrypted_function_args;
+    const marker = rewritten.encrypted_function_args;
     const binding: Binding = {
       keys: new Set(keys),
       encrypted: (marker !== undefined && (!Array.isArray(marker) || marker.length > 0))
         || groups.some(group => group.encrypted),
     };
-    const isIdentityCarrier = typeof value.type === 'string' && IDENTITY_TYPES.has(value.type);
-
-    for (const identity of [...groups, ...(isIdentityCarrier ? [value] : [])]) {
+    const isIdentityCarrier = typeof rewritten.type === 'string' && IDENTITY_TYPES.has(rewritten.type);
+    for (const identity of [...groups, ...(isIdentityCarrier ? [rewritten] : [])]) {
       const candidate = normalize(identity);
       for (const field of ['namespace', 'name'] as const) {
         const next = candidate[field];
@@ -282,22 +289,21 @@ const createClientEventRestorer = (targetNamespace: string, names: ReadonlySet<s
     }
     for (const group of groups) for (const key of group.keys) binding.keys.add(key);
     for (const key of binding.keys) bindings.set(key, binding);
-
-    if (binding.namespace !== targetNamespace) return value;
+    if (binding.namespace !== targetNamespace) return rewritten;
     if (binding.name !== undefined && MESSAGE_ACTIONS.has(binding.name) && binding.encrypted) {
       throw new TypeError(`Plaintext collaboration upstream returned encrypted arguments for '${binding.name}'`);
     }
     return {
-      ...value,
-      ...(value.namespace !== undefined ? { namespace: targetNamespace } : {}),
-      ...(value.type === 'function_call' ? { namespace: targetNamespace, name: binding.name } : {}),
+      ...rewritten,
+      ...(rewritten.namespace !== undefined ? { namespace: targetNamespace } : {}),
+      ...(rewritten.type === 'function_call' ? { namespace: targetNamespace, name: binding.name } : {}),
     };
   };
 
   return (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => {
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
       const item = event.item.type === 'function_call'
-        ? bind(event.item as unknown as Record<string, unknown>, event.output_index) as unknown as OpenAIResponsesOutputItemEx
+        ? (bind(event.item as unknown as Record<string, unknown>, event.output_index) as unknown as OpenAIResponsesOutputItemEx)
         : event.item;
       return { ...event, item: clientItem(item, targetNamespace, names) };
     }
@@ -309,7 +315,9 @@ const createClientEventRestorer = (targetNamespace: string, names: ReadonlySet<s
       return {
         ...bound,
         ...(bound.namespace !== undefined ? { namespace: CLIENT_NAMESPACE } : {}),
-        ...(event.type === 'response.function_call_arguments.done' && identity.name !== undefined && MESSAGE_ACTIONS.has(identity.name)
+        ...(event.type === 'response.function_call_arguments.done'
+          && identity.name !== undefined
+          && MESSAGE_ACTIONS.has(identity.name)
           ? { encrypted_function_args: [] }
           : {}),
       } as unknown as OpenAIResponsesStreamEventEx;
@@ -324,9 +332,9 @@ const createClientEventRestorer = (targetNamespace: string, names: ReadonlySet<s
     ) {
       const response = {
         ...event.response,
-        output: event.response.output.map((item, index) => item.type === 'function_call'
-          ? bind(item as unknown as Record<string, unknown>, index) as unknown as OpenAIResponsesOutputItemEx
-          : item),
+        output: event.response.output.map((item, index) => (item.type === 'function_call'
+          ? (bind(item as unknown as Record<string, unknown>, index) as unknown as OpenAIResponsesOutputItemEx)
+          : item)),
       };
       return { ...event, response: clientResponse(response, targetNamespace, names) };
     }
@@ -334,90 +342,160 @@ const createClientEventRestorer = (targetNamespace: string, names: ReadonlySet<s
   };
 };
 
-// Copilot reserves the exact `collaboration` namespace schema used by Codex,
-// while Codex supports plaintext collaboration calls marked by an empty
-// `encrypted_function_args` list. Rewriting to an ordinary namespace lets
-// upstream produce plaintext; client egress restores the reserved identity.
+export type CollaborationShimPayloadRewrite =
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'error'; readonly error: ProtocolError }
+  | {
+    readonly kind: 'rewritten';
+    readonly payload: CanonicalOpenAIResponsesPayload;
+    readonly targetNamespace: string;
+    readonly names: ReadonlySet<string>;
+  };
+
+export const rewriteCollaborationShimPayload = (
+  payload: CanonicalOpenAIResponsesPayload,
+  model: Pick<UpstreamModel, 'enabledFlags'>,
+): CollaborationShimPayloadRewrite => {
+  if (!hasFlag(model, 'openai-responses-collaboration-shim')) {
+    return { kind: 'unchanged' };
+  }
+  if (!hasCollaborationNamespace(payload)) {
+    return { kind: 'unchanged' };
+  }
+
+  const toolLists = toolInventories(payload);
+  const names = new Set<string>();
+  const flatNames = new Set<string>();
+  for (const tools of toolLists) {
+    for (const tool of tools ?? []) {
+      if (tool.type === 'namespace' && tool.name === CLIENT_NAMESPACE) {
+        for (const child of tool.tools) names.add(child.name);
+      } else if (tool.type === 'function' || tool.type === 'custom') {
+        flatNames.add(tool.name);
+      }
+    }
+  }
+  for (const item of payload.input) {
+    if ((item.type === 'function_call' || item.type === 'custom_tool_call') && item.namespace === CLIENT_NAMESPACE) {
+      names.add(item.name);
+    }
+  }
+
+  const targetNamespace = upstreamNamespace(namespaceNames(payload));
+  const projectedInput: CanonicalOpenAIResponsesInputItem[] = [];
+  for (const item of payload.input) {
+    const projected = projectRequestItem(item, targetNamespace, names, flatNames);
+    if (!projected.ok) {
+      return {
+        kind: 'error',
+        error: openaiResponsesInputProtocolError({
+          message: projected.message,
+          param: 'input',
+          code: 'encrypted_collaboration_history_unsupported',
+        }),
+      };
+    }
+    projectedInput.push(projected.item);
+  }
+
+  const { tools, tool_choice: toolChoice } = payload;
+  const rewrittenPayload: CanonicalOpenAIResponsesPayload = {
+    ...payload,
+    ...(tools == null ? {} : { tools: rewriteTools(tools, CLIENT_NAMESPACE, targetNamespace) }),
+    ...(toolChoice === undefined
+      ? {}
+      : { tool_choice: rewriteToolChoice(toolChoice, CLIENT_NAMESPACE, targetNamespace, names, flatNames) }),
+    input: projectedInput,
+  };
+
+  return { kind: 'rewritten', payload: rewrittenPayload, targetNamespace, names };
+};
+
+export const restoreCollaborationCompactionOutput = (
+  result: OpenAIResponsesCompactionResultEx,
+  targetNamespace: string,
+  names: ReadonlySet<string>,
+): OpenAIResponsesCompactionResultEx => {
+  if (!Array.isArray(result.output)) return result;
+  let changed = false;
+  const output = result.output.map(item => {
+    const restored = clientItem(item as OpenAIResponsesOutputItemEx, targetNamespace, names);
+    if (restored !== item) changed = true;
+    return restored;
+  });
+  return changed ? { ...result, output } : result;
+};
+
+// Rewrites the reserved `collaboration` namespace to an ordinary upstream
+// namespace for plaintext execution and restores client identities on egress.
+// Encrypted collaboration history rejects fail-closed on ingress with a
+// failover-eligible 400 error so failover can try a non-shimmed candidate or
+// return HTTP 400 when all candidates reject.
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
-export const collaborationShimStage = chatOperationFacts('openaiResponses').defineStage({
+export const collaborationShimStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:collaboration-shim',
   through: {
     request: {
       needs: {
-        candidate: required<ModelCandidate>(),
-        payload: required<CanonicalOpenAIResponsesPayload>(),
+        model: required,
+        payload: required,
       },
       provides: {
-        payload: required<CanonicalOpenAIResponsesPayload>(),
+        payload: required,
       },
     },
     response: {
       needs: {
-        outcome: required<UpstreamOutcome<'openaiResponses'>>(),
+        outcome: required,
       },
       provides: {
-        outcome: required<UpstreamOutcome<'openaiResponses'>>(),
+        outcome: required,
       },
     },
   },
+  return: {
+    http: required,
+    outcome: required,
+  },
   execute: async (facts, scope) => {
-    if (!facts.candidate.model.enabledFlags.includes('openai-responses-collaboration-shim')) {
-      return await scope.next(facts);
-    }
-    if (!hasCollaborationNamespace(facts.payload)) {
-      return await scope.next(facts);
-    }
-
-    const names = new Set<string>();
-    const flatNames = new Set<string>();
-    for (const tools of toolInventories(facts.payload)) {
-      for (const tool of tools ?? []) {
-        if (tool.type === 'namespace' && tool.name === CLIENT_NAMESPACE) {
-          for (const child of tool.tools) names.add(child.name);
-        } else if (tool.type === 'function' || tool.type === 'custom') {
-          flatNames.add(tool.name);
-        }
-      }
-    }
-    for (const item of facts.payload.input) {
-      if ((item.type === 'function_call' || item.type === 'custom_tool_call') && item.namespace === CLIENT_NAMESPACE) {
-        names.add(item.name);
-      }
+    const rewritten = rewriteCollaborationShimPayload(facts.payload, facts.model);
+    if (rewritten.kind === 'unchanged') return await scope.next(facts);
+    if (rewritten.kind === 'error') {
+      return {
+        http: null,
+        outcome: { kind: 'error', error: rewritten.error },
+      };
     }
 
-    const targetNamespace = upstreamNamespace(namespaceNames(facts.payload));
-    const { tools, tool_choice: toolChoice } = facts.payload;
-    const rewrittenPayload: CanonicalOpenAIResponsesPayload = {
-      ...facts.payload,
-      ...(tools == null ? {} : { tools: rewriteTools(tools, CLIENT_NAMESPACE, targetNamespace) }),
-      ...(toolChoice === undefined
-        ? {}
-        : { tool_choice: rewriteToolChoice(toolChoice, CLIENT_NAMESPACE, targetNamespace, names, flatNames) }),
-      input: facts.payload.input.map(item => requestItem(item, targetNamespace, names, flatNames)),
-    };
-
-    const restoreEvent = createClientEventRestorer(targetNamespace, names);
-    const back = await scope.next({ ...facts, payload: rewrittenPayload });
-    if (back.outcome.kind !== 'stream') return back;
-
-    const stream = scope.wrapStream(back.outcome.stream, async function* (inner, producer) {
-      const cursor = producer.read(inner);
-      try {
-        for await (const item of cursor) {
-          if (!item.ok) {
-            yield item;
-            return;
-          }
-          yield { ok: true, value: restoreEvent(item.value) };
-        }
-      } finally {
-        cursor.discard();
-      }
+    const answer = await scope.next({
+      ...facts,
+      payload: rewritten.payload,
     });
+    if (answer.outcome.kind !== 'stream') return answer;
+
+    const restoreEvent = createClientEventRestorer(rewritten.targetNamespace, rewritten.names);
+    const wrappedStream = scope.wrapStream(answer.outcome.stream, cursor =>
+      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
+        try {
+          for await (const item of cursor) {
+            if (!item.ok) {
+              yield item;
+              while (!(await cursor.next()).done) {
+                // Drain to native EOF so egress metering/performance settle cleanly.
+              }
+              return;
+            }
+            const restored = restoreEvent(item.value);
+            yield restored === item.value ? item : ok(restored);
+          }
+        } finally {
+          cursor.discard();
+        }
+      })());
 
     return {
-      ...back,
-      outcome: { kind: 'stream', stream },
+      ...answer,
+      outcome: { kind: 'stream', stream: wrappedStream },
     };
   },
 });

@@ -1,12 +1,65 @@
-import { createCloudflareWorker } from './src/worker.ts';
+import type { ExecutionContext } from 'hono';
+
+import { bootstrapCloudflarePlatform, type CloudflareEnv } from './src/bootstrap.ts';
+import {
+  createApp,
+  initBackgroundSchedulerResolver,
+  initRepo,
+  runScheduledMaintenance,
+  SqlRepo,
+  type PipelineRuntimeBindings,
+} from '@floway-dev/gateway';
+import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
+import { chatgptUpstreamPlugin } from '@floway-dev/upstream-chatgpt';
+import { claudeCodeUpstreamPlugin } from '@floway-dev/upstream-claude-code';
+import { copilotUpstreamPlugin } from '@floway-dev/upstream-copilot';
+import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
+import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
+import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
 
 // Re-exported here because the current binding and the rename migration's
 // target resolve the class by its Worker-module export name.
 export { ExecutionDO } from './src/execution-do.ts';
 
-const worker = createCloudflareWorker();
+initBackgroundSchedulerResolver(c => promise => c.executionCtx.waitUntil(promise));
+
+const requestPipelineBindings = new WeakMap<Request, PipelineRuntimeBindings>();
+
+const app = createApp({
+  plugins: [
+    azureUpstreamPlugin,
+    chatgptUpstreamPlugin,
+    claudeCodeUpstreamPlugin,
+    copilotUpstreamPlugin,
+    customUpstreamPlugin,
+    kimiCodeUpstreamPlugin,
+    ollamaUpstreamPlugin,
+  ],
+  resolvePipelineBindings: c => {
+    const bindings = requestPipelineBindings.get(c.req.raw);
+    if (bindings === undefined) throw new Error('Missing Cloudflare per-request pipeline bindings');
+    return bindings;
+  },
+});
 
 export default {
-  fetch: worker.fetch,
-  scheduled: worker.scheduled,
+  fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {
+    const platform = bootstrapCloudflarePlatform(env);
+    const repo = new SqlRepo(platform.db, platform.fileStore);
+    initRepo(repo);
+    requestPipelineBindings.set(req, {
+      repo,
+      imageProcessor: platform.imageProcessor,
+      imageCacheStore: platform.imageCacheStore,
+      dumpStore: platform.dumpStore,
+      dumpBroker: platform.dumpBroker,
+      fileStore: platform.fileStore,
+    });
+    return app.fetch(req, env, ctx);
+  },
+  scheduled(_controller: unknown, env: CloudflareEnv, ctx: ExecutionContext) {
+    const { db, fileStore } = bootstrapCloudflarePlatform(env);
+    initRepo(new SqlRepo(db, fileStore));
+    ctx.waitUntil(runScheduledMaintenance(null, promise => ctx.waitUntil(promise)));
+  },
 };

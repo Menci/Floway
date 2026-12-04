@@ -13,10 +13,7 @@ import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '
 //
 // `cch=00000` is a literal placeholder, not a client-computed hash.
 // Anthropic's CC 2.x native binary emits `x-anthropic-billing-header:
-// cc_version=…; cc_entrypoint=cli; cch=00000;` verbatim (confirmed via
-// `strings` extraction of @anthropic-ai/claude-code-darwin-arm64@2.1.185's
-// `package/claude`; the older 1.0.x JS bundle did not carry this header,
-// which is why earlier audits searching cli.js missed it). sub2api's
+// cc_version=…; cc_entrypoint=cli; cch=00000;` verbatim. sub2api's
 // optional xxhash-based signer
 // (https://github.com/Wei-Shaw/sub2api/commit/e51c9e50b5376cb486a0b7123e5f1ec026d5c526)
 // defaults its `enable_cch_signing` toggle to OFF, and predecessor
@@ -55,8 +52,8 @@ IMPORTANT: You must NEVER generate or guess URLs for the user unless you are con
 };
 
 // 12-char ASCII salt, NOT hex-decoded. Ported from sub2api's
-// `backend/internal/service/gateway_billing_block.go` (permalink:
-// https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_billing_block.go#L13).
+// `backend/internal/service/gateway_billing_block.go`:
+// https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/gateway_billing_block.go#L13
 const FINGERPRINT_SALT_ASCII = '59cf53e54c78';
 
 // Byte indices into the first user-role text; see FINGERPRINT_SALT_ASCII source.
@@ -96,6 +93,8 @@ export const computeCcVersionFingerprint = (version: string, body: AnthropicMess
 };
 
 // Billing-attribution block we drop at `system[0]` on the re-mimicry path.
+// Sits BEFORE the cache breakpoint on `system[2]` so the per-request
+// fingerprint bytes don't invalidate the cached identity+template prefix.
 export const buildBillingBlock = (version: string, fingerprint: string): AnthropicMessagesTextBlockParam => ({
   type: 'text',
   text: `x-anthropic-billing-header: cc_version=${version}.${fingerprint}; cc_entrypoint=cli; cch=00000;`,

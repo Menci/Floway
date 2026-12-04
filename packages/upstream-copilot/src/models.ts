@@ -4,7 +4,7 @@ import { COPILOT_DEFAULT_FLAGS, defaultFlagsForCopilotModel } from './defaults.t
 import { fetchCopilotModels } from './fetch-models.ts';
 import { emptyKnownModels, mergeKnownModels, projectKnownModels } from './known-models.ts';
 import { mergeCopilotVariants } from './merge-variants.ts';
-import { resolveCopilotRawModel, type ModelSelectionHints } from './model-selection.ts';
+import { type ModelSelectionHints, resolveCopilotRawModel } from './model-selection.ts';
 import { copilotVariantIndex } from './model-variants.ts';
 import { pricingForCopilotPublicModelId } from './pricing.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
@@ -25,7 +25,7 @@ import {
 } from '@floway-dev/upstream';
 
 export interface CopilotUpstreamData {
-  readonly rawModels: readonly CopilotRawModel[];
+  rawModels: CopilotRawModel[];
 }
 
 // Project Copilot's raw `/models` shape into the slim provider-neutral fields.
@@ -57,6 +57,8 @@ const copilotRawToUpstreamModel = (
 
 // Copilot's `/models` reports each model's served endpoints as public paths; map
 // one onto our structured endpoint key. Both `/x` and `/v1/x` spellings appear.
+// Copilot is the only upstream whose catalog speaks paths — operator config and
+// our own constants are structured — so this lives here, not in a shared helper.
 const copilotPathToModelEndpoint = (path: string): ModelEndpointKey | undefined => {
   switch (path) {
   case '/chat/completions':
@@ -110,7 +112,7 @@ const copilotDecisionTarget = (variants: readonly CopilotRawModel[]): DecisionTa
   return { protocol: protocols[0] };
 };
 
-export const rawModelSupportsEndpoint = (model: CopilotRawModel, endpoint: ModelEndpointKey): boolean => {
+const rawModelSupportsEndpoint = (model: CopilotRawModel, endpoint: ModelEndpointKey): boolean => {
   if ((model.supported_endpoints ?? []).some(path => copilotPathToModelEndpoint(path) === endpoint)) return true;
   // Copilot's Anthropic-family entries have historically under-reported their
   // native Anthropic Messages path, so treat claude-* as Anthropic-Messages-capable.
@@ -119,8 +121,12 @@ export const rawModelSupportsEndpoint = (model: CopilotRawModel, endpoint: Model
     return model.supported_endpoints === undefined && model.capabilities?.type === 'chat';
   }
   if (endpoint === 'openaiEmbeddings') return model.supported_endpoints === undefined && model.capabilities?.type === 'embeddings';
-  // A decision model declares `capabilities.type: "decisions"`. The declared
-  // type is authoritative even if supported_endpoints omits or introduces paths.
+  // A decision model declares `capabilities.type: "decisions"`. The advertised
+  // path alone cannot decide this: the same family is reached over
+  // `/v1/systemone` and `/v1/decisions`, and a catalog that omits
+  // `supported_endpoints` (or lists a path this map does not know yet) would
+  // otherwise fall through to the chat fallback and be routed to
+  // /v1/chat/completions. The declared type is the authority.
   if (endpoint === 'decision') return model.capabilities?.type === 'decisions';
   return false;
 };
@@ -139,20 +145,21 @@ const copilotModelEndpoints = (rawModels: readonly CopilotRawModel[]): ModelEndp
   }
 
   if (rawModels.some(model => rawModelSupportsEndpoint(model, 'openaiEmbeddings'))) return { openaiEmbeddings: {} };
-
-  // Image models advertise `/v1/images/generations` and `/v1/images/edits` as
-  // independently routable surfaces, so a model declaring both carries both keys.
+  // Image models are their own family too, but unlike the chat collapse above
+  // they advertise two independently routable surfaces: the gateway serves
+  // `/v1/images/generations` and `/v1/images/edits` as separate inbound routes,
+  // so a model that declares both must carry both keys. Copilot's live
+  // `gpt-image-2.5-flare` entry lists both paths and serves real requests on
+  // each, and declaring only one would make the other route reject the model.
   const imageEndpoints: ModelEndpoints = {
     ...(rawModels.some(model => rawModelSupportsEndpoint(model, 'openaiImagesGenerations')) ? { openaiImagesGenerations: {} } : {}),
     ...(rawModels.some(model => rawModelSupportsEndpoint(model, 'openaiImagesEdits')) ? { openaiImagesEdits: {} } : {}),
   };
   if (Object.keys(imageEndpoints).length > 0) return imageEndpoints;
-
+  // A decision model is a family of one: no other endpoint family shares its
+  // row, so this branch never competes with the chat/embeddings collapse above.
   return rawModels.some(model => rawModelSupportsEndpoint(model, 'decision')) ? { decision: {} } : {};
 };
-
-export const copilotRawModelsOf = (model: UpstreamModel): readonly CopilotRawModel[] =>
-  (model.upstreamData as CopilotUpstreamData).rawModels;
 
 export const rawModelFor = (
   model: UpstreamModel,
@@ -162,7 +169,7 @@ export const rawModelFor = (
   // Copilot exposes one canonical public Claude model id per family. Raw
   // variant selection is derived from request body fields and parsed Anthropic Messages
   // beta intent, not from the client's original model alias string.
-  const rawModels = copilotRawModelsOf(model).filter(rawModel => rawModelSupportsEndpoint(rawModel, endpoint));
+  const rawModels = (model.upstreamData as CopilotUpstreamData).rawModels.filter(rawModel => rawModelSupportsEndpoint(rawModel, endpoint));
   if (rawModels.length === 0) {
     throw new Error(`Copilot upstream exposed ${endpoint} for ${model.id}, but no raw variant supports that endpoint`);
   }
@@ -198,9 +205,13 @@ const finalizeCopilotModels = (
         : {}),
     };
     // Layer order: provider upstream default → operator upstream override
-    // → per-model provider default. Placing the per-model layer last keeps
-    // provider-enforced technical necessities (Vertex rejects inline
-    // `role:'system'` for Claude < 4.8) authoritative over upstream-wide toggles.
+    // → per-model provider default. Placing the per-model layer last
+    // keeps a technical necessity the provider knows about (Vertex
+    // rejects inline `role:'system'` for Claude < 4.8; see
+    // `defaultFlagsForCopilotModel`) from being silently undone by the
+    // operator's upstream toggle. The same per-model overlay is surfaced
+    // on `flagOverrides` so the dashboard can show which flags the
+    // provider forces on this specific model.
     const flagOverrides = defaultFlagsForCopilotModel(draft);
     const enabledFlags = resolveEffectiveFlags([COPILOT_DEFAULT_FLAGS, upstreamOverrides, flagOverrides]);
     models.push({
@@ -214,26 +225,28 @@ const finalizeCopilotModels = (
 
 export const getCopilotModels = async (
   record: UpstreamRecord,
-  options: UpstreamGetModelsOptions,
-): Promise<readonly UpstreamModel[]> => {
+  { fetcher, repo }: UpstreamGetModelsOptions,
+): Promise<UpstreamModel[]> => {
   const copilot = assertCopilotUpstreamRecord(record);
-  const auth = {
+  const upstreamConfig = {
     id: copilot.id,
     githubHost: copilot.config.githubHost,
     githubToken: copilot.config.githubToken,
   };
-  const fresh = await options.repo.upstreams.getById(copilot.id);
+  const fresh = await repo.upstreams.getById(copilot.id);
   if (!fresh) throw new Error(`Copilot upstream ${copilot.id} disappeared mid-request`);
   const known = readCopilotUpstreamState(fresh.state).knownModels ?? emptyKnownModels();
-  const response = await fetchCopilotModels(auth, options.fetcher, options.repo);
+  const response = await fetchCopilotModels(upstreamConfig, fetcher, repo);
   const now = Date.now();
   const merged = mergeKnownModels(known, response, now);
   // The accumulator merges into whatever is stored at write time, not into
   // the snapshot read before the fetch — fetchCopilotModels may have minted
   // a token and written this same row on the way through. Persistence stays
-  // best-effort so a storage failure does not cost the live catalog read.
+  // best-effort: the fetched catalog is what the caller is about to serve,
+  // and a storage failure only costs the next call the entries this one
+  // would have added.
   try {
-    await options.repo.upstreams.saveState(copilot.id, current => {
+    await repo.upstreams.saveState(copilot.id, current => {
       const state = readCopilotUpstreamState(current);
       return {
         ...state,

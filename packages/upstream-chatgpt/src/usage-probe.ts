@@ -1,8 +1,9 @@
-import { ensureChatGPTAccessToken } from './access-token.ts';
+import { ensureChatGPTAccessToken, mintChatGPTAccessToken } from './access-token.ts';
+import { ChatGPTOAuthSessionTerminatedError } from './auth/oauth.ts';
 import { assertChatGPTUpstreamRecord } from './config.ts';
 import { CHATGPT_BACKEND_BASE, CHATGPT_USER_AGENT } from './constants.ts';
 import { putChatGPTQuota } from './quota.ts';
-import { readChatGPTUpstreamState, type ChatGPTQuotaSnapshot } from './state.ts';
+import { readChatGPTUpstreamState, persistChatGPTRefreshTokenRotation, persistChatGPTTerminalState, type ChatGPTQuotaSnapshot } from './state.ts';
 import { runScheduledUsageRefresh, type UpstreamScheduledOptions, type UpstreamRecord } from '@floway-dev/upstream';
 
 // https://github.com/openai/codex/blob/1badea29abf49e56530a778ac3bb2d3da3bc4d5e/codex-rs/backend-client/src/client/rate_limit_resets.rs#L148-L153
@@ -71,12 +72,14 @@ export const runChatGPTScheduledTask = async (record: UpstreamRecord, options: U
   await runScheduledUsageRefresh(record, options, observations.length === 0 ? null : Math.min(...observations), async (fresh, fetcher, repo) => {
     assertChatGPTUpstreamRecord(fresh);
     const accountId = fresh.config.accounts[0].chatgptAccountId;
-    const access = await ensureChatGPTAccessToken({
-      upstreamId: fresh.id,
-      accountId,
-      repo: repo.upstreams,
-      fetcher,
-    });
+    let access;
+    try {
+      access = await ensureChatGPTAccessToken(repo.upstreams, fresh.id, accountId, (refreshToken, signal) => mintChatGPTAccessToken(refreshToken, fetcher,
+        token => persistChatGPTRefreshTokenRotation(repo.upstreams, fresh.id, accountId, token), signal));
+    } catch (error) {
+      if (error instanceof ChatGPTOAuthSessionTerminatedError) await persistChatGPTTerminalState(repo.upstreams, fresh.id, accountId, 'refresh_failed', error.upstreamMessage, { onMissing: 'throw' });
+      throw error;
+    }
     const response = await fetcher(`${CHATGPT_BACKEND_BASE}${CHATGPT_USAGE_PATH}`, {
       method: 'GET',
       headers: {

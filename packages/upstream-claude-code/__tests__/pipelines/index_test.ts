@@ -1,0 +1,349 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { claudeCodePipelines } from '../../src/pipelines/index.ts';
+import type {
+  ClaudeCodeAccessTokenEntry,
+  ClaudeCodeAccountCredential,
+  ClaudeCodeQuotaSnapshotEntry,
+  ClaudeCodeUpstreamState,
+} from '../../src/state.ts';
+import { asEntry, createHostScope, getHeader, unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
+import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
+import { readJsonRequest, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import {
+  toUpstreamSnapshot,
+  type UpstreamModel,
+  type UpstreamPipelineExitFacts,
+  type UpstreamRecord,
+  type UpstreamRuntimeRepo,
+} from '@floway-dev/upstream';
+
+const upstreamId = 'up_cc_e2e';
+
+const sonnetModel = stubUpstreamModel({
+  id: 'claude-sonnet-4-5',
+  upstreamModelId: 'claude-sonnet-4-5-20250929',
+  display_name: 'Sonnet',
+  endpoints: { anthropicMessages: {} },
+  upstreamData: { upstreamModelId: 'claude-sonnet-4-5-20250929' },
+});
+
+const freshAccessTokenEntry: ClaudeCodeAccessTokenEntry = {
+  token: 'at_cached',
+  expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+  refreshedAt: new Date(Date.now() - 60 * 1000).toISOString(),
+};
+
+const activeAccount: ClaudeCodeAccountCredential = {
+  accountUuid: 'acc-1',
+  tokenKind: 'oauth',
+  refreshToken: 'rt_v1',
+  state: 'active',
+  stateUpdatedAt: '2026-01-01T00:00:00Z',
+  accessToken: freshAccessTokenEntry,
+  quotaSnapshot: null,
+  usageProbeSnapshot: null,
+};
+
+const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord => ({
+  id: upstreamId,
+  kind: 'claude-code',
+  name: 'CC',
+  enabled: true,
+  usageRefreshIntervalMinutes: 0,
+  sortOrder: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  config: { accounts: [{ email: 'a@b.com', accountUuid: 'acc-1', organizationUuid: null, subscriptionType: 'max', rateLimitTier: 'default_claude_max_5x' }] },
+  state,
+  flagOverrides: {},
+  disabledPublicModelIds: [],
+  proxyFallbackList: [],
+  modelPrefix: null,
+  hue: 210,
+});
+
+let currentRecord: UpstreamRecord;
+let runtimeRepo: UpstreamRuntimeRepo;
+
+const currentState = (): ClaudeCodeUpstreamState => currentRecord.state as ClaudeCodeUpstreamState;
+const readQuotaEntry = (): ClaudeCodeQuotaSnapshotEntry | null => currentState().accounts[0].quotaSnapshot;
+
+const seedAccount = (overrides: Partial<ClaudeCodeAccountCredential> = {}): void => {
+  const account = { ...activeAccount, ...overrides } as ClaudeCodeAccountCredential;
+  currentRecord = makeRecord({ accounts: [account] });
+};
+
+beforeEach(() => {
+  vi.useRealTimers();
+  seedAccount();
+  runtimeRepo = {
+    recordUpstreamMetric: async () => {},
+    upstreams: {
+      getById: async () => ({ ...currentRecord, version: 1 }),
+      saveState: async (_id, mutate) => {
+        currentRecord = { ...currentRecord, state: mutate(currentRecord.state, 1) };
+      },
+    },
+  };
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+const sseResponse = (status = 200, extraHeaders: Record<string, string> = {}): Response => new Response(
+  new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode('event: message_start\ndata: {"type":"message_start","message":{"id":"x","type":"message","role":"assistant","content":[],"model":"claude-sonnet-4-5-20250929","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}\n\n'));
+      c.enqueue(new TextEncoder().encode('event: message_stop\ndata: {"type":"message_stop"}\n\n'));
+      c.close();
+    },
+  }),
+  {
+    status,
+    headers: {
+      'content-type': 'text/event-stream',
+      'anthropic-ratelimit-unified-status': 'allowed',
+      'anthropic-ratelimit-unified-5h-status': 'allowed',
+      'anthropic-ratelimit-unified-5h-reset': '1781805000',
+      'anthropic-ratelimit-unified-5h-utilization': '0.0',
+      ...extraHeaders,
+    },
+  },
+);
+
+const errorJson = (status: number, body: unknown, extraHeaders: Record<string, string> = {}): Response =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...extraHeaders } });
+
+const runMessages = async (args: {
+  readonly model?: UpstreamModel;
+  readonly headers?: HttpHeaders;
+  readonly body?: Partial<AnthropicMessagesPayload>;
+  readonly anthropicBeta?: readonly string[];
+} = {}): Promise<{
+  readonly answer: UpstreamPipelineExitFacts<'anthropicMessages'>;
+  readonly events: AnthropicMessagesStreamEventEx[];
+  readonly background: readonly PromiseSettledResult<unknown>[];
+}> => {
+  const entry = asEntry(claudeCodePipelines.anthropicMessages!);
+  const bg: Promise<unknown>[] = [];
+  const host = createHostScope({
+    signal: new AbortController().signal,
+    waitUntil: p => { bg.push(p); },
+  });
+  const model = args.model ?? sonnetModel;
+  const body: AnthropicMessagesPayload = {
+    model: model.id,
+    max_tokens: 16,
+    messages: [{ role: 'user', content: 'hi' }],
+    ...args.body,
+  };
+
+  const events: AnthropicMessagesStreamEventEx[] = [];
+  const call = host.run(entry, {
+    'http.headers': args.headers ?? [],
+    upstream: toUpstreamSnapshot(currentRecord),
+    model,
+    payload: { body, anthropicBeta: args.anthropicBeta ?? [] },
+  }, { services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }) });
+
+  let answer!: UpstreamPipelineExitFacts<'anthropicMessages'>;
+  try {
+    answer = await call;
+    if (answer.outcome.kind === 'stream') {
+      for await (const item of host.read(answer.outcome.stream)) {
+        if (!item.ok) throw new Error(`Stream error: ${JSON.stringify(item.error)}`);
+        events.push(item.value);
+      }
+    }
+  } finally {
+    host.abort(call).discard();
+    host.close();
+  }
+  const background = await Promise.allSettled(bg);
+  return { answer, events, background };
+};
+
+describe('Claude Code composed anthropicMessages pipeline', () => {
+  test('forces stream:true and stamps dated upstreamModelId on the wire', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
+    const { answer, events } = await runMessages({ body: { stream: false } });
+
+    expect(answer.outcome.kind).toBe('stream');
+    expect(events.map(e => e.type)).toEqual(['message_start', 'message_stop']);
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(url).toBe('https://api.anthropic.com/v1/messages?beta=true');
+    const wireBody = await readJsonRequest(init as RequestInit) as AnthropicMessagesPayload;
+    expect(wireBody.stream).toBe(true);
+    expect(wireBody.model).toBe('claude-sonnet-4-5-20250929');
+    expect(readQuotaEntry()?.data.status).toBe('allowed');
+  });
+
+  test('shaped request filters inbound headers via allowlist and forwards genuine CC fingerprint', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(sseResponse());
+    const userId = JSON.stringify({ device_id: 'd'.repeat(32), account_uuid: '', session_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+
+    await runMessages({
+      headers: [
+        ['user-agent', 'claude-cli/2.1.280 (external, cli)'],
+        ['x-app', 'cli'],
+        ['anthropic-version', '2023-06-01'],
+        ['x-stainless-package-version', '0.112.1'],
+        ['x-claude-code-session-id', 'sess-abc'],
+        ['x-client-request-id', 'req-xyz'],
+        ['x-forwarded-for', '198.51.100.1'],
+        ['x-custom-drop', 'secret'],
+      ],
+      anthropicBeta: ['oauth-2025-04-20', 'claude-code-20250219'],
+      body: {
+        system: [{ type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude." }],
+        metadata: { user_id: userId },
+      },
+    });
+
+    const wireHeaders = new Headers((fetchSpy.mock.calls[0]![1] as RequestInit).headers);
+    expect(wireHeaders.get('authorization')).toBe('Bearer at_cached');
+    expect(wireHeaders.get('user-agent')).toBe('claude-cli/2.1.280 (external, cli)');
+    expect(wireHeaders.get('x-app')).toBe('cli');
+    expect(wireHeaders.get('anthropic-version')).toBe('2023-06-01');
+    expect(wireHeaders.get('anthropic-beta')).toBe('oauth-2025-04-20,claude-code-20250219');
+    expect(wireHeaders.get('x-stainless-package-version')).toBe('0.112.1');
+    expect(wireHeaders.get('x-claude-code-session-id')).toBe('sess-abc');
+    expect(wireHeaders.get('x-client-request-id')).toBe('req-xyz');
+    expect(wireHeaders.get('content-type')).toBe('application/json');
+    expect(wireHeaders.get('x-forwarded-for')).toBeNull();
+    expect(wireHeaders.get('x-custom-drop')).toBeNull();
+  });
+
+  test('Fable per-model 429 blocks only Fable while sibling models keep dispatching', async () => {
+    const resetSeconds = Math.floor(Date.now() / 1000) + 6 * 24 * 60 * 60;
+    const quotaHeaders = {
+      'anthropic-ratelimit-unified-status': 'rejected',
+      'anthropic-ratelimit-unified-representative-claim': 'seven_day_overage_included',
+      'anthropic-ratelimit-unified-reset': String(resetSeconds),
+      'anthropic-ratelimit-unified-7d-status': 'allowed',
+      'anthropic-ratelimit-unified-7d-utilization': '0.62',
+      'anthropic-ratelimit-unified-7d-reset': String(resetSeconds),
+      'anthropic-ratelimit-unified-7d_oi-status': 'rejected',
+      'anthropic-ratelimit-unified-7d_oi-utilization': '1.0',
+      'anthropic-ratelimit-unified-7d_oi-reset': String(resetSeconds),
+      'anthropic-ratelimit-unified-overage-status': 'rejected',
+      'anthropic-ratelimit-unified-overage-disabled-reason': 'out_of_credits',
+      'retry-after': String(6 * 24 * 60 * 60),
+    };
+    const fableModel = stubUpstreamModel({
+      ...sonnetModel,
+      id: 'public-fable-alias',
+      upstreamModelId: 'claude-fable-5-1',
+      upstreamData: { upstreamModelId: 'claude-fable-5-1' },
+    });
+    const upstreamBody = { error: { type: 'rate_limit_error', message: 'Fable weekly allowance exhausted' } };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(429, upstreamBody, quotaHeaders));
+
+    const first = await runMessages({ model: fableModel });
+    expect(first.answer.http?.status).toBe(429);
+    expect(first.answer.outcome.kind).toBe('error');
+    if (first.answer.outcome.kind === 'error') {
+      expect(unwrapSecret(getHeader(first.answer.outcome.error.headers ?? [], 'retry-after')!)).toBe(quotaHeaders['retry-after']);
+      expect(JSON.parse(new TextDecoder().decode(first.answer.outcome.error.body!))).toEqual(upstreamBody);
+    }
+    expect(readQuotaEntry()).toMatchObject({
+      modelId: 'claude-fable-5-1',
+      data: { status: 'rejected', representativeClaim: 'seven_day_overage_included' },
+    });
+
+    const again = await runMessages({ model: fableModel });
+    expect(again.answer.http).toBeNull();
+    expect(again.answer.outcome.kind).toBe('error');
+    if (again.answer.outcome.kind === 'error') expect(again.answer.outcome.error.status).toBe(429);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    for (const modelId of ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5']) {
+      fetchSpy.mockResolvedValueOnce(sseResponse(200, {}));
+      const sibling = stubUpstreamModel({
+        ...sonnetModel,
+        id: modelId,
+        upstreamModelId: modelId,
+        upstreamData: { upstreamModelId: modelId },
+      });
+      const res = await runMessages({ model: sibling });
+      expect(res.answer.outcome.kind).toBe('stream');
+      const wireBody = await readJsonRequest(fetchSpy.mock.calls.at(-1)![1] as RequestInit) as AnthropicMessagesPayload;
+      expect(wireBody.model).toBe(modelId);
+    }
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+  });
+
+  test('cached-token 401 refreshes token and retries end-to-end', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(errorJson(401, { error: { type: 'authentication_error', message: 'expired' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        access_token: 'at_new',
+        refresh_token: 'rt_v2',
+        expires_in: 600,
+        scope: 'user:inference',
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(sseResponse());
+
+    const { answer } = await runMessages();
+    expect(answer.outcome.kind).toBe('stream');
+    expect(currentState().accounts[0].accessToken?.token).toBe('at_new');
+    expect(currentState().accounts[0].refreshToken).toBe('rt_v2');
+  });
+
+  test('400 organization disabled sentinel surfaces verbatim AND flips state via detach', async () => {
+    const upstreamBody = { error: { type: 'invalid_request_error', message: 'organization has been disabled' } };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(400, upstreamBody));
+
+    const { answer } = await runMessages();
+    expect(answer.http?.status).toBe(400);
+    expect(answer.outcome.kind).toBe('error');
+    if (answer.outcome.kind === 'error') {
+      expect(JSON.parse(new TextDecoder().decode(answer.outcome.error.body!))).toEqual(upstreamBody);
+    }
+    const account = currentState().accounts[0];
+    expect(account.state).toBe('refresh_failed');
+    expect(account.stateMessage).toMatch(/organization has been disabled/);
+    expect(account.accessToken).toBeNull();
+  });
+
+  test('OAuth /v1/oauth/token 429 + Retry-After returns failover-eligible ProtocolError end-to-end', async () => {
+    seedAccount({ accessToken: null });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(errorJson(429, { error: 'rate_limit_error' }, { 'retry-after': '120' }));
+
+    const { answer } = await runMessages();
+    expect(answer.http).toBeNull();
+    expect(answer.outcome.kind).toBe('error');
+    if (answer.outcome.kind === 'error') {
+      expect(answer.outcome.error.status).toBe(429);
+      expect(answer.outcome.error.source).toBe('upstream');
+      expect(unwrapSecret(getHeader(answer.outcome.error.headers ?? [], 'retry-after')!)).toBe('120');
+    }
+    expect(currentState().accounts[0].state).toBe('active');
+  });
+
+  test('incomplete stream logs request_id, cf_ray, and trace_response from upstream response headers', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const truncatedSse = 'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_trunc","type":"message","role":"assistant","content":[],"model":"claude-sonnet-5-5","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":0}}}\n\n';
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(truncatedSse, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream',
+        'request-id': 'req_diag_123',
+        'cf-ray': '8abc123-SJC',
+        traceresponse: '00-traceid-spanid-01',
+      },
+    }));
+
+    const { answer, events } = await runMessages();
+    expect(answer.outcome.kind).toBe('stream');
+    expect(events.map(event => event.type)).toEqual(['message_start']);
+
+    const incompleteLog = warnSpy.mock.calls
+      .map(call => String(call[0]))
+      .find(line => line.startsWith('claude_code_messages_stream_incomplete '));
+    expect(incompleteLog).toBeDefined();
+    expect(incompleteLog).toContain('request_id=req_diag_123');
+    expect(incompleteLog).toContain('cf_ray=8abc123-SJC');
+    expect(incompleteLog).toContain('trace_response=00-traceid-spanid-01');
+  });
+});

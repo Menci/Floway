@@ -95,6 +95,13 @@ export const resetSocketDialForTesting = (): void => {
   current = null;
 };
 
+/** Throws using the same policy described on SocketDialOptions.signal. */
+export const throwAbort = (signal: AbortSignal): never => {
+  const reason = signal.reason;
+  if (reason instanceof Error) throw reason;
+  throw new DOMException(String(reason ?? 'aborted'), 'AbortError');
+};
+
 /**
  * WHATWG `URL.hostname` keeps the `[...]` envelope around IPv6 literals,
  * but runtime TCP APIs reject bracketed literals as ENOTFOUND.

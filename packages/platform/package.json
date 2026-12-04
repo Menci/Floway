@@ -13,5 +13,8 @@
     "@floway-dev/http": "workspace:*",
     "@scure/base": "^2.2.0",
     "image-size": "^2.0.2"
+  },
+  "devDependencies": {
+    "@floway-dev/test-utils": "workspace:*"
   }
 }

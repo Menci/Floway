@@ -14,7 +14,7 @@ export const decodeUpstreamModel = (raw: string, upstreamId: string): UpstreamMo
 export const encodeUpstreamModel = (model: UpstreamModel): string =>
   JSON.stringify(canonicalizeStoredJson({
     ...model,
-    enabledFlags: [...new Set(model.enabledFlags)].sort(),
+    enabledFlags: [...new Set(model.enabledFlags)].toSorted(),
   }));
 
 export const decodeUpstreamManualModel = (raw: string, upstreamId: string): UpstreamModelConfig =>

@@ -1,72 +1,129 @@
-import type { MultipartFile } from '@floway-dev/protocols/common';
-
-export interface MultipartFormField {
-  readonly name: string;
-  readonly value: string | MultipartFile;
-}
-
-export interface EncodedHttpBody {
-  readonly contentType: string;
-  readonly body: Uint8Array;
-}
+// Pure Uint8Array RFC 7578 multipart/form-data serializer and immutable
+// byte-valued upload carrier. Avoids Blob and FormData allocation so uploaded
+// files remain plain immutable bytes across retries and pipeline handoffs.
+// https://www.rfc-editor.org/rfc/rfc7578
+// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
 
 const textEncoder = new TextEncoder();
 const CRLF = textEncoder.encode('\r\n');
 
-// WHATWG HTML multipart/form-data escaping for field names and filenames:
-// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
-const escapeDispositionParam = (value: string): string =>
-  value.replaceAll('\r', '%0D').replaceAll('\n', '%0A').replaceAll('"', '%22');
+export interface UploadedFile {
+  readonly name: string;
+  readonly mediaType: string;
+  readonly bytes: Uint8Array;
+}
 
-const defaultBoundary = (): string => `----FlowayBoundary${crypto.randomUUID().replaceAll('-', '')}`;
+export interface SerializedHttpBody {
+  readonly body: Uint8Array;
+  readonly contentType: string;
+}
 
-const concatSegments = (segments: readonly Uint8Array[], totalBytes: number): Uint8Array => {
-  const output = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const segment of segments) {
-    output.set(segment, offset);
-    offset += segment.byteLength;
+export interface MultipartFormEntry {
+  readonly name: string;
+  readonly value: string | UploadedFile;
+}
+
+const escapeQuotedParameter = (value: string): string =>
+  value.replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22');
+
+const validateMediaType = (mediaType: string): string => {
+  if (mediaType === '') return 'application/octet-stream';
+  if (/[\r\n]/.test(mediaType)) {
+    throw new TypeError(`Invalid multipart Content-Type value: ${JSON.stringify(mediaType)}`);
   }
-  return output;
+  return mediaType;
 };
 
-// RFC 7578 synchronous byte-valued multipart/form-data encoder:
-// https://www.rfc-editor.org/rfc/rfc7578
-export const encodeMultipartFormData = (
-  fields: readonly MultipartFormField[],
-): EncodedHttpBody => {
-  const boundary = defaultBoundary();
-  const segments: Uint8Array[] = [];
-  let totalBytes = 0;
-  const push = (bytes: Uint8Array): void => {
-    segments.push(bytes);
-    totalBytes += bytes.byteLength;
-  };
-
-  for (const field of fields) {
-    const escapedName = escapeDispositionParam(field.name);
-    if (typeof field.value === 'string') {
-      push(textEncoder.encode(
-        `--${boundary}\r\nContent-Disposition: form-data; name="${escapedName}"\r\n\r\n${field.value}\r\n`,
-      ));
-    } else {
-      const mediaType = field.value.mediaType.length > 0 ? field.value.mediaType : 'application/octet-stream';
-      if (/[\r\n]/.test(mediaType)) {
-        throw new TypeError(`Invalid multipart file mediaType: ${JSON.stringify(field.value.mediaType)}`);
+const containsBytes = (haystack: Uint8Array, needle: Uint8Array): boolean => {
+  if (needle.byteLength === 0 || haystack.byteLength < needle.byteLength) return false;
+  const first = needle[0]!;
+  const limit = haystack.byteLength - needle.byteLength;
+  for (let i = 0; i <= limit; i += 1) {
+    if (haystack[i] !== first) continue;
+    let matched = true;
+    for (let j = 1; j < needle.byteLength; j += 1) {
+      if (haystack[i + j] !== needle[j]) {
+        matched = false;
+        break;
       }
-      const escapedFilename = escapeDispositionParam(field.value.name);
-      push(textEncoder.encode(
-        `--${boundary}\r\nContent-Disposition: form-data; name="${escapedName}"; filename="${escapedFilename}"\r\nContent-Type: ${mediaType}\r\n\r\n`,
-      ));
-      push(field.value.bytes);
-      push(CRLF);
+    }
+    if (matched) return true;
+  }
+  return false;
+};
+
+const randomBoundary = (): string => {
+  const random = new Uint8Array(16);
+  crypto.getRandomValues(random);
+  let hex = '';
+  for (const byte of random) hex += byte.toString(16).padStart(2, '0');
+  return `----FlowayFormBoundary${hex}`;
+};
+
+const pickSafeBoundary = (payloads: readonly Uint8Array[]): string => {
+  while (true) {
+    const boundary = randomBoundary();
+    const delimiter = textEncoder.encode(`--${boundary}`);
+    if (!payloads.some(payload => containsBytes(payload, delimiter))) {
+      return boundary;
+    }
+  }
+};
+
+export const encodeMultipartFormData = (
+  entries: readonly MultipartFormEntry[],
+): SerializedHttpBody => {
+  const encodedParts: { readonly header: Uint8Array; readonly payload: Uint8Array }[] = [];
+  const payloads: Uint8Array[] = [];
+
+  for (const entry of entries) {
+    const escapedName = escapeQuotedParameter(entry.name);
+    if (typeof entry.value === 'string') {
+      const header = textEncoder.encode(
+        `Content-Disposition: form-data; name="${escapedName}"\r\n\r\n`,
+      );
+      const payload = textEncoder.encode(entry.value);
+      encodedParts.push({ header, payload });
+      payloads.push(payload);
+    } else {
+      const escapedFilename = escapeQuotedParameter(entry.value.name);
+      const mediaType = validateMediaType(entry.value.mediaType);
+      const header = textEncoder.encode(
+        `Content-Disposition: form-data; name="${escapedName}"; filename="${escapedFilename}"\r\nContent-Type: ${mediaType}\r\n\r\n`,
+      );
+      encodedParts.push({ header, payload: entry.value.bytes });
+      payloads.push(entry.value.bytes);
     }
   }
 
-  push(textEncoder.encode(`--${boundary}--\r\n`));
+  const boundary = pickSafeBoundary(payloads);
+  const openingDelimiter = textEncoder.encode(`--${boundary}\r\n`);
+  const closingDelimiter = textEncoder.encode(`--${boundary}--\r\n`);
+
+  let totalLength = closingDelimiter.byteLength;
+  for (const part of encodedParts) {
+    totalLength += openingDelimiter.byteLength
+      + part.header.byteLength
+      + part.payload.byteLength
+      + CRLF.byteLength;
+  }
+
+  const body = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const part of encodedParts) {
+    body.set(openingDelimiter, offset);
+    offset += openingDelimiter.byteLength;
+    body.set(part.header, offset);
+    offset += part.header.byteLength;
+    body.set(part.payload, offset);
+    offset += part.payload.byteLength;
+    body.set(CRLF, offset);
+    offset += CRLF.byteLength;
+  }
+  body.set(closingDelimiter, offset);
 
   return {
+    body,
     contentType: `multipart/form-data; boundary=${boundary}`,
-    body: concatSegments(segments, totalBytes),
   };
 };

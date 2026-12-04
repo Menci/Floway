@@ -1,19 +1,12 @@
 import { azureEndpointField } from './endpoint.ts';
-import {
-  isRecord,
-  modelsField,
-  nonEmptyStringField,
-  type UpstreamModelConfig,
-  type UpstreamRecord,
-  type UpstreamSnapshot,
-} from '@floway-dev/upstream';
+import { type UpstreamModelConfig, type UpstreamRecord, isRecord, modelsField, nonEmptyStringField } from '@floway-dev/upstream';
 
 export interface AzureUpstreamConfig {
   endpoint: string;
   apiKey: string;
 }
 
-export type AzureUpstreamRecord<T extends UpstreamSnapshot = UpstreamRecord> = T & {
+export type AzureUpstreamRecord = UpstreamRecord & {
   kind: 'azure';
   config: AzureUpstreamConfig;
 };
@@ -32,18 +25,20 @@ export const validateAzureManualModels = (value: unknown): UpstreamModelConfig[]
   return models;
 };
 
-export const assertAzureUpstreamRecord = <T extends UpstreamSnapshot>(record: T): AzureUpstreamRecord<T> => {
-  if (record.kind !== 'azure') throw new Error(`Expected azure upstream record, got ${record.kind}`);
-  if (!isRecord(record.config)) throw new Error('Malformed azure upstream config: config must be an object');
-
-  const config: AzureUpstreamConfig = {
-    endpoint: azureEndpointField(record.config.endpoint, 'azure upstream config: endpoint'),
-    apiKey: nonEmptyStringField(record.config.apiKey, 'azure upstream config: apiKey'),
+export const parseAzureUpstreamConfig = (config: unknown): AzureUpstreamConfig => {
+  if (!isRecord(config)) throw new Error('Malformed azure upstream config: config must be an object');
+  return {
+    endpoint: azureEndpointField(config.endpoint, 'azure upstream config: endpoint'),
+    apiKey: nonEmptyStringField(config.apiKey, 'azure upstream config: apiKey'),
   };
+};
+
+export const assertAzureUpstreamRecord = (record: UpstreamRecord): AzureUpstreamRecord => {
+  if (record.kind !== 'azure') throw new Error(`Expected azure upstream record, got ${record.kind}`);
 
   return {
     ...record,
     kind: 'azure',
-    config,
+    config: parseAzureUpstreamConfig(record.config),
   };
 };

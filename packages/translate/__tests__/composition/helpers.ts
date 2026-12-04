@@ -16,6 +16,7 @@ import { roundTripAssistantTurn, type SidecarRecognition } from '../../src/round
 import type { SourceAssistantTurnFor } from '../../src/round-trip/source-assistant-turn.ts';
 import type { TranslateOptions } from '../../src/types.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
+import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
@@ -83,14 +84,14 @@ export const buildSourceEventsFor = <
   target: TargetProtocol<TgtName, TgtPayload, TgtEvent, Context>,
   payload: SrcPayload,
   options: TranslateOptions,
-  events: AsyncIterable<TgtEvent>,
-): AsyncIterable<SrcEvent> => {
+  frames: AsyncIterable<ProtocolFrame<TgtEvent>>,
+): AsyncIterable<ProtocolFrame<SrcEvent>> => {
   const reading = source.read(payload);
   const coordinator = createRoundTripCoordinator(source.name, target.name, options.sidecarCodec);
   // Stating the answer needs what writing the request recorded, so this walks
   // the same writing step the composed trip does.
   return (async function* () {
     const { context } = target.write(reading.request, await resolveReadingTurns(source, target, reading, options), options);
-    yield* source.writeEvents(payload, target.readEvents(events, context, coordinator.reader), coordinator.writer);
+    yield* source.writeEvents(payload, target.readEvents(frames, context, coordinator.reader), coordinator.writer);
   })();
 };

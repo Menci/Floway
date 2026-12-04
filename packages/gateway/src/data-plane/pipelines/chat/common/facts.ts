@@ -1,199 +1,113 @@
-import type { ModelCandidate } from '../../../models/resolution.ts';
+import type { ChatTargetApi } from './target-picker.ts';
 import {
-  gatewayBaseFacts,
-  type ChatTargetApi,
-  type GatewayBaseRequestFacts,
-  type GatewayBaseResponseFacts,
-  type SelectedCandidate,
-  type UsageEntry,
+  defineGatewayOpFacts,
+  type AttemptTarget,
+  type EmptyRecord,
+  type GatewayOpRequestFacts,
+  type GatewayOpResponseFacts,
+  type GatewayServices,
+  type MergeSpace,
 } from '../../common/facts.ts';
-import type { GatewayServices } from '../../common/services.ts';
-import type { HttpHeaders, HttpResponseFact } from '@floway-dev/http';
-import type { Deferred, FactSpace, Pipeline } from '@floway-dev/pipeline';
-import type { UpstreamOutcome, UpstreamPayload } from '@floway-dev/upstream';
+import {
+  required,
+  type FactSpace,
+  type FactSpaceOptions,
+  type FactsFromSpec,
+  type Pipeline,
+} from '@floway-dev/pipeline';
+import type { UpstreamOp, UpstreamRequestPayload } from '@floway-dev/upstream';
 
-export type ChatOperation =
-  | 'openaiChatCompletions'
-  | 'openaiResponses'
-  | 'openaiResponsesCompact'
-  | 'anthropicMessages'
-  | 'anthropicMessagesCountTokens'
-  | 'geminiGenerateContent'
-  | 'geminiGenerateContentCountTokens'
-  | 'openaiCompletions';
+export type { ChatTargetApi };
 
-export interface OpenAIChatCompletionsDelivery {
-  readonly stream: boolean;
-  readonly includeUsageChunk: boolean;
-}
+export const CHAT_BODY_ENTRY = {
+  'http.headers': required,
+  candidate: required,
+  upstream: required,
+  model: required,
+  payload: required,
+} as const;
 
-export interface OpenAIResponsesHttpDelivery {
-  readonly stream: boolean;
-  readonly createdAt: number;
-}
+export const CHAT_BODY_EXIT = {
+  http: required,
+  outcome: required,
+} as const;
 
-export interface OpenAIResponsesWebSocketDelivery {
-  readonly createdAt: number;
-}
+export type ChatBodyEntryFacts<Op extends ChatTargetApi> = FactsFromSpec<
+  GatewayOpRequestFacts<Op>,
+  typeof CHAT_BODY_ENTRY
+>;
 
-export interface OpenAIResponsesCompactDelivery {
-  readonly createdAt: number;
-}
-
-export interface AnthropicMessagesDelivery {
-  readonly stream: boolean;
-}
-
-export interface GeminiGenerateContentDelivery {
-  readonly stream: boolean;
-}
-
-export interface OpenAICompletionsDelivery {
-  readonly stream: boolean;
-  readonly includeUsageChunk: boolean;
-}
-
-export interface ChatBaseExtraRequestFacts {
-  readonly 'ws.responseId': string;
-  readonly targetApi: ChatTargetApi;
-}
-
-export type ChatBaseRequestFacts = GatewayBaseRequestFacts & ChatBaseExtraRequestFacts;
-export type ChatBaseResponseFacts = GatewayBaseResponseFacts;
-
-export const chatBaseFacts: FactSpace<
-  ChatBaseRequestFacts,
-  ChatBaseResponseFacts,
-  GatewayServices
-> = gatewayBaseFacts.extend<
-  ChatBaseExtraRequestFacts,
-  object,
-  GatewayServices
->();
-
-export type ChatRequestFacts<Op extends ChatOperation> = ChatBaseRequestFacts & {
-  readonly payload: UpstreamPayload<Op>;
-};
-
-export type ChatDeliveryRequestFacts<Op extends ChatOperation, Delivery> = ChatRequestFacts<Op> & {
-  readonly delivery: Delivery;
-};
-
-export type ChatResponseFacts<Op extends ChatOperation> = ChatBaseResponseFacts & {
-  readonly outcome: UpstreamOutcome<Op>;
-};
-
-const makeChatOpSpace = <Op extends ChatOperation>(): FactSpace<
-  ChatRequestFacts<Op>,
-  ChatResponseFacts<Op>,
-  GatewayServices
-> =>
-  chatBaseFacts.extend<
-    { readonly payload: UpstreamPayload<Op> },
-    { readonly outcome: UpstreamOutcome<Op> }
-  >({
-    handles: {
-      response: {
-        outcome: { stream: true },
-      },
-    },
-  });
-
-export type ChatOperationSpaceMap = {
-  readonly [Op in ChatOperation]: FactSpace<
-    ChatRequestFacts<Op>,
-    ChatResponseFacts<Op>,
-    GatewayServices
-  >;
-};
-
-// Singleton per-operation spaces extending `chatBaseFacts` so `http`, `websocket`,
-// `body`, `egress`, and pairwise `translate` edges share exact lineage across
-// cross-`into` whole-graph reachability checks without any type casts.
-export const chatOperationSpaces: ChatOperationSpaceMap = {
-  openaiChatCompletions: makeChatOpSpace<'openaiChatCompletions'>(),
-  openaiResponses: makeChatOpSpace<'openaiResponses'>(),
-  openaiResponsesCompact: makeChatOpSpace<'openaiResponsesCompact'>(),
-  anthropicMessages: makeChatOpSpace<'anthropicMessages'>(),
-  anthropicMessagesCountTokens: makeChatOpSpace<'anthropicMessagesCountTokens'>(),
-  geminiGenerateContent: makeChatOpSpace<'geminiGenerateContent'>(),
-  geminiGenerateContentCountTokens: makeChatOpSpace<'geminiGenerateContentCountTokens'>(),
-  openaiCompletions: makeChatOpSpace<'openaiCompletions'>(),
-};
-
-export const chatOperationFacts = <Op extends ChatOperation>(
-  op: Op,
-): FactSpace<ChatRequestFacts<Op>, ChatResponseFacts<Op>, GatewayServices> =>
-  chatOperationSpaces[op];
-
-export const chatDeliveryFacts = <Op extends ChatOperation, Delivery>(
-  op: Op,
-): FactSpace<ChatDeliveryRequestFacts<Op, Delivery>, ChatResponseFacts<Op>, GatewayServices> =>
-  chatOperationSpaces[op].extend<{ readonly delivery: Delivery }>();
-
-export const openaiChatCompletionsHttpFacts = chatDeliveryFacts<'openaiChatCompletions', OpenAIChatCompletionsDelivery>('openaiChatCompletions');
-export const openaiResponsesHttpFacts = chatDeliveryFacts<'openaiResponses', OpenAIResponsesHttpDelivery>('openaiResponses');
-export const openaiResponsesWebSocketFacts = chatDeliveryFacts<'openaiResponses', OpenAIResponsesWebSocketDelivery>('openaiResponses');
-export const openaiResponsesCompactHttpFacts = chatDeliveryFacts<'openaiResponsesCompact', OpenAIResponsesCompactDelivery>('openaiResponsesCompact');
-export const anthropicMessagesHttpFacts = chatDeliveryFacts<'anthropicMessages', AnthropicMessagesDelivery>('anthropicMessages');
-export const geminiGenerateContentHttpFacts = chatDeliveryFacts<'geminiGenerateContent', GeminiGenerateContentDelivery>('geminiGenerateContent');
-export const openaiCompletionsHttpFacts = chatDeliveryFacts<'openaiCompletions', OpenAICompletionsDelivery>('openaiCompletions');
-
-export interface ChatBodyEntry<Op extends ChatTargetApi> {
-  readonly 'http.headers': HttpHeaders;
-  readonly requestedModel: string;
-  readonly candidate: ModelCandidate;
-  readonly payload: UpstreamPayload<Op>;
-  readonly targetApi?: ChatTargetApi;
-}
-
-export interface ChatBodyExit<Op extends ChatTargetApi> {
-  readonly http: HttpResponseFact | null;
-  readonly outcome: UpstreamOutcome<Op>;
-  readonly selectedCandidate?: SelectedCandidate;
-  readonly usage?: Deferred<readonly UsageEntry[]>;
-}
+export type ChatBodyExitFacts<Op extends ChatTargetApi> = FactsFromSpec<
+  GatewayOpResponseFacts<Op>,
+  typeof CHAT_BODY_EXIT
+>;
 
 export type ChatBodyPipeline<Op extends ChatTargetApi> = Pipeline<
-  ChatBodyEntry<Op>,
-  ChatBodyExit<Op>,
-  GatewayServices,
-  keyof ChatBodyEntry<Op>,
-  keyof ChatBodyExit<Op>
+  ChatBodyEntryFacts<Op>,
+  ChatBodyExitFacts<Op>,
+  GatewayServices
 >;
 
-export interface ChatBodyTargets {
-  readonly openaiChatCompletions: () => ChatBodyPipeline<'openaiChatCompletions'>;
-  readonly openaiResponses: () => ChatBodyPipeline<'openaiResponses'>;
+export interface ChatPeerBodies {
   readonly anthropicMessages: () => ChatBodyPipeline<'anthropicMessages'>;
   readonly geminiGenerateContent: () => ChatBodyPipeline<'geminiGenerateContent'>;
+  readonly openaiChatCompletions: () => ChatBodyPipeline<'openaiChatCompletions'>;
+  readonly openaiResponses: () => ChatBodyPipeline<'openaiResponses'>;
 }
 
-export type ChatCountTokensOp = 'anthropicMessagesCountTokens' | 'geminiGenerateContentCountTokens';
+type DeliverySlot<Delivery> = [Delivery] extends [never]
+  ? EmptyRecord
+  : { delivery: Delivery };
 
-export interface ChatCountTokensBodyEntry<Op extends ChatCountTokensOp> {
-  readonly 'http.headers': HttpHeaders;
-  readonly requestedModel: string;
-  readonly candidate: ModelCandidate;
-  readonly payload: UpstreamPayload<Op>;
-  readonly targetApi?: ChatTargetApi;
-}
-
-export interface ChatCountTokensBodyExit<Op extends ChatCountTokensOp> {
-  readonly http: HttpResponseFact | null;
-  readonly outcome: UpstreamOutcome<Op>;
-  readonly selectedCandidate?: SelectedCandidate;
-}
-
-export type ChatCountTokensBodyPipeline<Op extends ChatCountTokensOp> = Pipeline<
-  ChatCountTokensBodyEntry<Op>,
-  ChatCountTokensBodyExit<Op>,
-  GatewayServices,
-  keyof ChatCountTokensBodyEntry<Op>,
-  keyof ChatCountTokensBodyExit<Op>
+type ChatOpExtraRequestFacts<
+  Op extends UpstreamOp,
+  Delivery = never,
+  TExtraRq = EmptyRecord,
+> = MergeSpace<
+  {
+    attemptTargets: readonly AttemptTarget<UpstreamRequestPayload<Op>>[];
+    attemptTarget: AttemptTarget<UpstreamRequestPayload<Op>>;
+  } & DeliverySlot<Delivery>,
+  TExtraRq
 >;
 
-export interface ChatCountTokensBodyTargets {
-  readonly anthropicMessagesCountTokens: () => ChatCountTokensBodyPipeline<'anthropicMessagesCountTokens'>;
-  readonly geminiGenerateContentCountTokens: () => ChatCountTokensBodyPipeline<'geminiGenerateContentCountTokens'>;
-}
+export type ChatOpRequestFacts<
+  Op extends UpstreamOp,
+  Delivery = never,
+  TExtraRq = EmptyRecord,
+> = GatewayOpRequestFacts<Op, ChatOpExtraRequestFacts<Op, Delivery, TExtraRq>>;
+
+export type ChatOpResponseFacts<
+  Op extends UpstreamOp,
+  TExtraRs = EmptyRecord,
+> = GatewayOpResponseFacts<Op, TExtraRs>;
+
+export type ChatOpFactSpace<
+  Op extends UpstreamOp,
+  Delivery = never,
+  TExtraRq = EmptyRecord,
+  TExtraRs = EmptyRecord,
+> = FactSpace<
+  ChatOpRequestFacts<Op, Delivery, TExtraRq>,
+  ChatOpResponseFacts<Op, TExtraRs>,
+  GatewayServices
+>;
+
+// Parameterized chat operation fact space derived directly from gatewayBaseFacts
+// via defineGatewayOpFacts.
+export const defineChatOpFacts = <
+  Op extends UpstreamOp,
+  Delivery = never,
+  TExtraRq = EmptyRecord,
+  TExtraRs = EmptyRecord,
+>(
+  options?: FactSpaceOptions<
+    ChatOpRequestFacts<Op, Delivery, TExtraRq>,
+    ChatOpResponseFacts<Op, TExtraRs>
+  >,
+): ChatOpFactSpace<Op, Delivery, TExtraRq, TExtraRs> =>
+  defineGatewayOpFacts<
+    Op,
+    ChatOpExtraRequestFacts<Op, Delivery, TExtraRq>,
+    TExtraRs
+  >(options);

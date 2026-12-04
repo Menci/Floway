@@ -1,6 +1,7 @@
 import type { PlaygroundApi, PlaygroundAssistantOutput, PlaygroundMessage } from './request';
 import { errorMessageFromPayload } from '../../lib/error-payload';
 import {
+  isGeminiGenerateContentErrorEvent,
   type GeminiGenerateContentPart,
   reassembleGeminiGenerateContentEvents,
   type GeminiGenerateContentStreamEvent,
@@ -140,7 +141,7 @@ const assistantOutputFrom = async (
 const textDelta = (api: PlaygroundApi, event: unknown): string => {
   if (api === 'geminiGenerateContent') {
     const chunk = event as GeminiGenerateContentStreamEvent;
-    if ('error' in chunk) return '';
+    if (isGeminiGenerateContentErrorEvent(chunk)) return '';
     // Thought parts are model output too, but the playground renders
     // the answer; thought summaries would otherwise interleave with it.
     return (chunk.candidates?.[0]?.content?.parts ?? [])

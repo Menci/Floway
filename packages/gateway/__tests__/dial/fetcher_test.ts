@@ -7,10 +7,10 @@ import { saveUpstreamForTest } from '../repo/upstreams.ts';
 import { ProxyDialError, type ProxyConfig, type SocketDial } from '@floway-dev/proxy';
 import type { UpstreamRecord } from '@floway-dev/upstream';
 
-const buildCustomUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
-  id: 'up_custom',
+const customUpstreamRecord = (id: string): UpstreamRecord => ({
+  id,
   kind: 'custom',
-  name: 'Custom',
+  name: id,
   enabled: true,
   usageRefreshIntervalMinutes: 0,
   sortOrder: 0,
@@ -21,9 +21,14 @@ const buildCustomUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): Ups
   proxyFallbackList: [],
   modelPrefix: null,
   hue: 210,
-  config: { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test' },
+  config: {
+    baseUrl: 'https://custom.example.com',
+    apiKey: 'sk-test',
+    endpoints: { openaiChatCompletions: {} },
+    ingressHeadersRules: [],
+    modelsFetch: { enabled: false, authStyle: 'bearer' },
+  },
   state: null,
-  ...overrides,
 });
 
 const stubSocketDial: SocketDial = {
@@ -40,7 +45,7 @@ const stubSocketDial: SocketDial = {
 const seededRepo = async (): Promise<InMemoryRepo> => {
   const repo = new InMemoryRepo();
   for (const id of ['a', 'b']) await repo.proxies.insert({ id, name: id, url: `socks5://${id}:1`, dialTimeoutSeconds: null });
-  await saveUpstreamForTest(repo.upstreams, buildCustomUpstreamRecord({ id: 'u' }));
+  await saveUpstreamForTest(repo.upstreams, customUpstreamRecord('u'));
   return repo;
 };
 
@@ -189,7 +194,6 @@ describe('createFetcher', () => {
   it('rethrows AbortError without continuing the chain', async () => {
     const repo = await seededRepo();
     const calls: string[] = [];
-    const abort = new AbortController();
     const fetcher = createFetcher({
       repo,
       upstreamId: 'u',
@@ -202,20 +206,19 @@ describe('createFetcher', () => {
       },
       runDirectFetch: async () => {
         calls.push('direct');
-        abort.abort();
         throw new DOMException('client gone', 'AbortError');
       },
       runDirectConnect: async () => new Response('direct connect'),
       socketDial: () => stubSocketDial,
     });
-    await expect(fetcher('https://api.openai.com', { method: 'GET', signal: abort.signal }))
+    await expect(fetcher('https://api.openai.com', { method: 'GET' }))
       .rejects.toMatchObject({ name: 'AbortError' });
     expect(calls).toEqual(['direct']);
     // No proxy was attempted, so backoff stays empty.
     expect(await repo.proxyBackoffs.listForUpstream('u')).toEqual([]);
   });
 
-  it('replays a buffered Uint8Array body cleanly across fallback attempts', async () => {
+  it('replays a buffered byte body cleanly across fallback attempts', async () => {
     const repo = await seededRepo();
     const observed: string[] = [];
     const body = new TextEncoder().encode('request body');

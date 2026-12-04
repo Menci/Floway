@@ -3,8 +3,8 @@ import { Duplex } from 'node:stream';
 import tls from 'node:tls';
 
 import { socketToReadable, socketToWritable } from './node-socket-streams.ts';
-import { signalAbortReason, type DuplexStream } from '@floway-dev/http';
-import { normalizeDialHost, type TlsUpgradeOptions } from '@floway-dev/platform';
+import type { DuplexStream } from '@floway-dev/http';
+import { normalizeDialHost, throwAbort, type TlsUpgradeOptions } from '@floway-dev/platform';
 
 // Serialize the transport's Web-Streams duplex as a Node duplex so
 // `tls.connect()` can wrap it. A TLSSocket is itself a Duplex, so an inner
@@ -38,7 +38,7 @@ export const startNodeTls = async (
   transport: DuplexStream,
   opts: TlsUpgradeOptions,
 ): Promise<DuplexStream> => {
-  if (opts.signal?.aborted) throw signalAbortReason(opts.signal);
+  if (opts.signal?.aborted) throwAbort(opts.signal);
   const servername = normalizeDialHost(opts.host);
   const identity = normalizeDialHost(opts.verifyHost ?? opts.host);
   const signal = opts.signal;

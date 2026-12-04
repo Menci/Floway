@@ -1,13 +1,7 @@
 import { expect, test } from 'vitest';
 
-import { routeGeminiGenerateContentViaOpenAIResponses } from '../../../../src/index.ts';
-import { readGeminiGenerateContentRequest } from '../../../../src/protocols/gemini-generate-content/as-source/input-to.ts';
 import { geminiFunctionParameters, geminiResponseSchema, geminiSchemaToJsonSchema } from '../../../../src/protocols/gemini-generate-content/as-source/schema.ts';
-import { TranslateInputException } from '../../../../src/shared/input-error.ts';
-import { createTestSidecarCodec } from '../../../round-trip/sidecar-codec.ts';
-import { expectTrip } from '../../../trip.ts';
-import { isRawNumber, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
-import type { GeminiGenerateContentFunctionDeclaration, GeminiGenerateContentGenerationConfig, GeminiGenerateContentRequest } from '@floway-dev/protocols/gemini-generate-content';
+import { rawJSON } from '../../../../src/shared/json/raw-json.ts';
 
 test('converts Google Schema validation keywords while preserving literal data', () => {
   const source = {
@@ -34,8 +28,8 @@ test('converts Google Schema validation keywords while preserving literal data',
 
 test('preserves explicitly supplied JSON Schema and unknown Google type values', () => {
   const schema = { type: 'object', properties: {} };
-  expect(geminiFunctionParameters({ name: 'lookup', parametersJsonSchema: schema })).toBe(schema);
-  expect(geminiResponseSchema({ responseJsonSchema: schema })).toBe(schema);
+  expect(geminiFunctionParameters({ name: 'lookup', parametersJsonSchema: schema })).toEqual(schema);
+  expect(geminiResponseSchema({ responseJsonSchema: schema })).toEqual(schema);
   expect(geminiSchemaToJsonSchema({ type: 'FUTURE_TYPE' })).toEqual({ type: 'FUTURE_TYPE' });
 });
 
@@ -44,95 +38,46 @@ test('rejects mutually exclusive Gemini schema fields', () => {
   expect(() => geminiResponseSchema({ responseSchema: { type: 'OBJECT' }, responseJsonSchema: {} })).toThrow();
 });
 
-test('rejects JSON.rawJSON numeric leaves passed as parametersJsonSchema or responseJsonSchema', () => {
-  const rawParamsDecl = parseJSONWithRawNumbers('{"name":"lookup","parametersJsonSchema":9007199254740993}') as GeminiGenerateContentFunctionDeclaration;
-  expect(isRawNumber(rawParamsDecl.parametersJsonSchema)).toBe(true);
-  expect(() => geminiFunctionParameters(rawParamsDecl)).toThrow(TranslateInputException);
+test('raw JSON Schema outputs share immutable subtrees by identity, preserving own __proto__, rawJSON, and Proxy key order', () => {
+  const rawLimit = rawJSON.rawJSON('9007199254740993');
+  const orderedTarget = Object.freeze({ 1: { type: 'string' }, 2: { type: 'number', maximum: rawLimit } });
+  const orderedProps = new Proxy(orderedTarget, {
+    ownKeys: () => ['2', '1'],
+  });
+  const schema = JSON.parse('{"type":"object","__proto__":{"preserved":[2]}}') as Record<string, unknown>;
+  schema.properties = orderedProps;
+  Object.freeze(schema);
 
-  const rawResponseConfig = parseJSONWithRawNumbers('{"responseJsonSchema":9007199254740993}') as GeminiGenerateContentGenerationConfig;
-  expect(isRawNumber(rawResponseConfig.responseJsonSchema)).toBe(true);
-  expect(() => geminiResponseSchema(rawResponseConfig)).toThrow(TranslateInputException);
+  const response = geminiResponseSchema({ responseJsonSchema: schema })!;
+  const parameters = geminiFunctionParameters({ name: 'lookup', parametersJsonSchema: schema })!;
+
+  expect(Object.is(response, schema)).toBe(true);
+  expect(Object.is(parameters, schema)).toBe(true);
+  expect(Object.is(response.properties, orderedProps)).toBe(true);
+  expect(Object.is((response.properties as Record<string, Record<string, unknown>>)['2'].maximum, rawLimit)).toBe(true);
+  expect(Object.hasOwn(response, '__proto__')).toBe(true);
+  expect(Object.getPrototypeOf(response)).toBe(Object.prototype);
+  expect(JSON.stringify(response)).toContain('"properties":{"2":{"type":"number","maximum":9007199254740993},"1":{"type":"string"}}');
 });
 
-test('shares immutable JSON Schema subtrees directly by identity, preserving JSON.rawJSON leaves, own __proto__, and integer-named propertyOrdering', async () => {
-  const rawSchema = parseJSONWithRawNumbers(
-    '{"type":"object","properties":{"big":{"const":900719925474099312345,"default":1.0}},"__proto__":{"preserved":[2]}}',
-  ) as Record<string, unknown>;
-  const responseSchema = geminiResponseSchema({ responseJsonSchema: rawSchema })!;
-  const paramSchema = geminiFunctionParameters({ name: 'lookup', parametersJsonSchema: rawSchema })!;
+test('frozen Google Schema translates without mutation while preserving rawJSON and Proxy fields by identity', () => {
+  const rawExample = rawJSON.rawJSON('1e400');
+  const exampleTarget = Object.freeze({ 1: 'first', 2: rawExample });
+  const exampleProxy = new Proxy(exampleTarget, { ownKeys: () => ['2', '1'] });
+  const propertyOrdering = ['2', '1'];
+  Object.freeze(propertyOrdering);
+  const source = Object.freeze({
+    type: 'OBJECT',
+    propertyOrdering,
+    properties: Object.freeze({
+      1: Object.freeze({ type: 'STRING' }),
+      2: Object.freeze({ type: 'ARRAY', minItems: '9007199254740993', example: exampleProxy }),
+    }),
+  });
 
-  expect(responseSchema).toBe(rawSchema);
-  expect(paramSchema).toBe(rawSchema);
-  expect(Object.hasOwn(responseSchema, '__proto__')).toBe(true);
-  expect(Object.getPrototypeOf(responseSchema)).toBe(Object.prototype);
-  expect(JSON.stringify(responseSchema)).toBe(
-    '{"type":"object","properties":{"big":{"const":900719925474099312345,"default":1.0}},"__proto__":{"preserved":[2]}}',
-  );
-
-  const rawDefault = parseJSONWithRawNumbers('900719925474099312345');
-  const geminiRequest: GeminiGenerateContentRequest = {
-    model: 'gemini-2.5-pro',
-    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-    tools: [{
-      functionDeclarations: [{
-        name: 'lookup',
-        parametersJsonSchema: rawSchema,
-      }],
-    }],
-    generationConfig: {
-      responseSchema: {
-        type: 'OBJECT',
-        propertyOrdering: ['second', '2', '1'],
-        properties: {
-          '1': { type: 'STRING', default: rawDefault },
-          '2': { type: 'STRING' },
-          second: { type: 'STRING' },
-        },
-      },
-    },
-  };
-
-  const reading = readGeminiGenerateContentRequest(geminiRequest);
-  const readOutputSchema = reading.request.settings.output_format?.type === 'json_schema'
-    ? reading.request.settings.output_format.schema
-    : undefined;
-  const readProps = readOutputSchema && typeof readOutputSchema === 'object'
-    ? (readOutputSchema as { properties?: Record<string, { default?: unknown }> }).properties
-    : undefined;
-  expect(readProps).toBeDefined();
-  expect(Object.keys(readProps!)).toEqual(['second', '2', '1']);
-  expect(readProps!['1']?.default).toBe(rawDefault);
-  expect(isRawNumber(readProps!['1']?.default)).toBe(true);
-  expect(JSON.stringify(readProps)).toBe(
-    '{"second":{"type":"string"},"2":{"type":"string"},"1":{"default":900719925474099312345,"type":"string"}}',
-  );
-
-  const trip = expectTrip(await routeGeminiGenerateContentViaOpenAIResponses(geminiRequest, {
-    sidecarCodec: createTestSidecarCodec('schema-identity'),
-  }));
-  const targetFormat = trip.target.text?.format;
-  const targetSchema = targetFormat && 'schema' in targetFormat ? targetFormat.schema as { properties?: Record<string, { default?: unknown }> } : undefined;
-  expect(targetSchema).toBeDefined();
-  expect(Object.keys(targetSchema!.properties!)).toEqual(['second', '2', '1']);
-  expect(targetSchema!.properties!['1']?.default).toBe(rawDefault);
-  expect(JSON.stringify(targetSchema!.properties)).toBe(
-    '{"second":{"type":"string"},"2":{"type":"string"},"1":{"default":900719925474099312345,"type":"string"}}',
-  );
-  const targetTool = trip.target.tools?.[0];
-  expect(targetTool && 'parameters' in targetTool ? targetTool.parameters : undefined).toEqual(rawSchema);
-  expect(
-    targetTool && 'parameters' in targetTool
-      ? (targetTool.parameters as { properties?: unknown }).properties
-      : undefined,
-  ).toBe(rawSchema.properties);
-
-  const jsonSchemaTrip = expectTrip(await routeGeminiGenerateContentViaOpenAIResponses({
-    model: 'gemini-2.5-pro',
-    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-    generationConfig: { responseJsonSchema: rawSchema },
-  }, {
-    sidecarCodec: createTestSidecarCodec('json-schema-identity'),
-  }));
-  const jsonTargetFormat = jsonSchemaTrip.target.text?.format;
-  expect(jsonTargetFormat && 'schema' in jsonTargetFormat ? jsonTargetFormat.schema : undefined).toBe(rawSchema);
+  const converted = geminiSchemaToJsonSchema(source);
+  expect('propertyOrdering' in converted).toBe(false);
+  const props = converted.properties as Record<string, Record<string, unknown>>;
+  expect(Object.is(props['2'].example, exampleProxy)).toBe(true);
+  expect(JSON.stringify(converted)).toBe('{"type":"object","properties":{"2":{"minItems":9007199254740993,"example":{"2":1e400,"1":"first"},"type":"array"},"1":{"type":"string"}}}');
 });

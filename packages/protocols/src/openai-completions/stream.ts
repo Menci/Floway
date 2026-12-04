@@ -1,42 +1,57 @@
-import type { OpenAICompletionsStreamEvent } from './index.ts';
+import type { OpenAICompletionsErrorEvent, OpenAICompletionsStreamEventEx } from './index.ts';
 import {
-  decodeOpenAISseWireEvents,
-  protocolDecodeError,
-  type ProtocolByteStream,
-  type ProtocolEventStream,
-} from '../common/decode-sse-events.ts';
-import { isJsonObject, type JsonObject } from '../common/json.ts';
+  abortedProtocolStreamError,
+  decodeSSEFrames,
+  decodeTargetStreamFrames,
+  type ProtocolStreamError,
+  streamErr,
+  streamOk,
+  type StreamResult,
+} from '../common/decode-stream.ts';
+import { openaiErrorPayloadMessage } from '../common/openai-stream.ts';
 
-export const decodeOpenAICompletionsStream = async function* <TransportError = unknown>(
-  body: ProtocolByteStream<TransportError>,
-): ProtocolEventStream<OpenAICompletionsStreamEvent, TransportError> {
-  for await (const item of decodeOpenAISseWireEvents<OpenAICompletionsStreamEvent & JsonObject, TransportError>(
-    body,
-    'OpenAI Completions',
+export const openaiCompletionsErrorPayloadMessage = (value: unknown): string | null =>
+  openaiErrorPayloadMessage(value);
+
+export const isOpenAICompletionsErrorEvent = (
+  event: unknown,
+): event is OpenAICompletionsErrorEvent =>
+  openaiCompletionsErrorPayloadMessage(event) !== null;
+
+export interface DecodeOpenAICompletionsStreamOptions {
+  signal?: AbortSignal | undefined;
+}
+
+export const decodeOpenAICompletionsStream = async function* <TTransport = unknown>(
+  bytes: AsyncIterable<StreamResult<Uint8Array, TTransport>>,
+  options: DecodeOpenAICompletionsStreamOptions = {},
+): AsyncGenerator<StreamResult<OpenAICompletionsStreamEventEx, ProtocolStreamError<TTransport>>, void, void> {
+  const { signal } = options;
+
+  for await (const frame of decodeTargetStreamFrames<OpenAICompletionsStreamEventEx, TTransport>(
+    decodeSSEFrames(bytes, { signal }),
     {
-      doneSentinel: true,
-      missingTerminalMessage: 'OpenAI Completions stream ended without a [DONE] sentinel.',
+      protocol: 'OpenAI Completions',
+      signal,
     },
   )) {
-    if (!item.ok) {
-      yield item;
+    if (!frame.ok) {
+      yield frame;
       return;
     }
-    const { data, eventName } = item.value;
-    if (data.choices == null) {
-      yield { ok: true, value: { ...data, choices: [] } };
-      continue;
-    }
-    if (!Array.isArray(data.choices)) {
-      yield protocolDecodeError('Expected OpenAI Completions SSE choices to be an array', data.choices, data, eventName);
-      return;
-    }
-    for (const [index, choice] of data.choices.entries()) {
-      if (!isJsonObject(choice)) {
-        yield protocolDecodeError(`Expected OpenAI Completions SSE choices[${index}] to be an object`, choice, data, eventName);
-        return;
-      }
-    }
-    yield { ok: true, value: data };
+    if (frame.value.type === 'done') return;
+
+    const event = frame.value.data;
+    yield streamOk(event);
+    if (isOpenAICompletionsErrorEvent(event)) return;
   }
+
+  if (signal?.aborted) {
+    yield streamErr(abortedProtocolStreamError(signal));
+    return;
+  }
+  yield streamErr({
+    kind: 'incomplete',
+    message: 'OpenAI Completions stream ended without a [DONE] sentinel.',
+  });
 };

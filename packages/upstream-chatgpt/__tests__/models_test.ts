@@ -92,6 +92,7 @@ describe('fetchChatGPTCatalog', () => {
     }));
     await expect(fetchChatGPTCatalog({ accessToken: 'at', accountId: 'acc', fetcher: directFetcher })).rejects.toThrow();
   });
+
 });
 
 describe('chatgptRawToUpstreamModel', () => {

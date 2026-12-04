@@ -2,22 +2,24 @@ import { test } from 'vitest';
 
 import { buildSourceEventsFor, emptyPayload, pairs } from '../../composition/helpers.ts';
 import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
+import type { ProtocolFrame } from '@floway-dev/protocols/common';
+import { eventFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 
 const codec = createTestSidecarCodec();
-const translate = (events: AsyncIterable<OpenAIChatCompletionsStreamEvent>) => buildSourceEventsFor(
-  pairs.messagesToChat[0], pairs.messagesToChat[1], emptyPayload.messages, { sidecarCodec: codec }, events,
+const translate = (frames: AsyncIterable<ProtocolFrame<OpenAIChatCompletionsStreamEvent>>) => buildSourceEventsFor(
+  pairs.messagesToChat[0], pairs.messagesToChat[1], emptyPayload.messages, { sidecarCodec: codec }, frames,
 );
 
-const drain = async <T>(events: AsyncIterable<T>): Promise<void> => {
-  for await (const _event of events) {
+const drain = async <T>(frames: AsyncIterable<T>): Promise<void> => {
+  for await (const _frame of frames) {
     // Exhaust the stream so async translator errors surface to the caller.
   }
 };
 
-test('translateToSourceEvents accepts OpenAI Chat Completions streams ending at EOF', async () => {
+test('translateToSourceEvents accepts OpenAI Chat Completions streams without DONE', async () => {
   async function* stream() {
-    yield {
+    yield eventFrame({
       id: 'chatcmpl_truncated',
       object: 'chat.completion.chunk',
       created: 123,
@@ -29,7 +31,7 @@ test('translateToSourceEvents accepts OpenAI Chat Completions streams ending at 
           finish_reason: 'stop',
         },
       ],
-    } satisfies OpenAIChatCompletionsStreamEvent;
+    } satisfies OpenAIChatCompletionsStreamEvent);
   }
 
   await drain(translate(stream()));

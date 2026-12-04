@@ -18,7 +18,7 @@ import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../sha
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
 import { generateContentServiceTierFromIR } from '../service-tier.ts';
-import { finiteJsonNumberValue, parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
+import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentBlob,
   GeminiGenerateContentContent,
@@ -88,14 +88,14 @@ const documentParts = (document: IRInputDocument): GeminiGenerateContentPart[] =
 
 const parseFunctionCallArguments = (argumentsJson: string): Record<string, unknown> => {
   if (argumentsJson.trim() === '') return {};
-  let parsed: unknown;
   try {
-    parsed = parseJSONWithRawNumbers(argumentsJson);
-  } catch {
+    const parsed = parseJSONWithRawNumbers(argumentsJson);
+    if (parsed === null) return {};
+    return isPlainJSONObject(parsed) ? parsed : { raw_arguments: argumentsJson };
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     return { raw_arguments: argumentsJson };
   }
-  if (parsed === null) return {};
-  return isPlainJSONObject(parsed) ? parsed : { raw_arguments: argumentsJson };
 };
 
 // GenerateContent `FunctionResponse.response` must be a JSON object (`google.protobuf.Struct`).
@@ -104,15 +104,14 @@ const parseFunctionCallArguments = (argumentsJson: string): Record<string, unkno
 // error flags use Google's documented `output` / `error` keys.
 // https://ai.google.dev/api/caching#FunctionResponse
 const wrapFunctionResponseText = (text: string, isError: boolean): Record<string, unknown> => {
-  let parsed: unknown;
   try {
-    parsed = parseJSONWithRawNumbers(text);
-  } catch {
-    return isError ? { error: text } : { output: text };
-  }
-  if (isPlainJSONObject(parsed)) {
-    if (!isError) return parsed;
-    return 'error' in parsed ? parsed : { error: parsed };
+    const parsed = parseJSONWithRawNumbers(text);
+    if (isPlainJSONObject(parsed)) {
+      if (!isError) return parsed;
+      return 'error' in parsed ? parsed : { error: parsed };
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
   }
   return isError ? { error: text } : { output: text };
 };
@@ -440,7 +439,7 @@ const thinkingLevelFromEffort = (effort: string): string => {
 const thinkingConfigFromSettings = (settings: IRInputSettings): GeminiGenerateContentThinkingConfig | undefined => {
   const includeThoughts = settings.reasoning_summary === undefined ? undefined : settings.reasoning_summary !== 'omitted';
   if (settings.reasoning_budget !== undefined) {
-    return finiteJsonNumberValue(settings.reasoning_budget) === 0
+    return settings.reasoning_budget === 0
       ? { thinkingBudget: 0 }
       : { thinkingBudget: settings.reasoning_budget, includeThoughts: includeThoughts ?? true };
   }

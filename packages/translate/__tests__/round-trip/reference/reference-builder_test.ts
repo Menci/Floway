@@ -21,7 +21,6 @@ import { referenceAssistantTurn } from '../../../src/round-trip/reference/refere
 import { restoreAssistantTurn } from '../../../src/round-trip/reference/restore.ts';
 import { ContentReference } from '../../../src/round-trip/reference/types.ts';
 import { parseJSONObject } from '../../../src/shared/json/object.ts';
-import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 
 describe('ReferenceBuilder', () => {
 
@@ -203,19 +202,4 @@ it('round-trips raw JSON numbers and keeps changed key order literal', async () 
   const reorderedFinalizer = createFieldReferencer(builder, collectEmittedFieldPlacements('{"a":1,"b":2}', reorderedContent));
   const reorderedOriginal: IRJSONObject = { b: 2, a: 1 };
   expect(await reorderedFinalizer.referenceField(reorderedOriginal, reorderedField)).toBe(reorderedOriginal);
-});
-
-it('keeps the original JSON object literal when restoring deeply nested field text throws RangeError', async () => {
-  const deeplyNested = `${'{"a":'.repeat(20_000)}1${'}'.repeat(20_000)}`;
-  expect(() => parseJSONWithRawNumbers(deeplyNested)).toThrow(RangeError);
-
-  const builder = createReferenceBuilder();
-  const field = createReadFieldState('json');
-  const partId = appendReadField(builder, field, deeplyNested);
-  const content = createEmittedFieldState(builder, 'text');
-  appendEmittedField(builder, content, deeplyNested, [partId]);
-  const finalizer = createFieldReferencer(builder, collectEmittedFieldPlacements(deeplyNested, content));
-  const original: IRJSONObject = { ok: true };
-  expect(await finalizer.referenceField(original, field)).toBe(original);
-  expect(finalizer.referencedContentHashes).toEqual([]);
 });

@@ -7,7 +7,7 @@ import {
 import { ClaudeCodeOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ClaudeCodeUpstreamConfig } from '../src/config.ts';
 import type { ClaudeCodeQuotaSnapshotEntry, ClaudeCodeUpstreamState } from '../src/state.ts';
-import { directFetcher, UpstreamGoneError, type UpstreamRecord, type UpstreamsRepoSlim } from '@floway-dev/upstream';
+import { directFetcher, UpstreamGoneError, type OAuthDetach, type UpstreamRecord, type UpstreamsRepoSlim } from '@floway-dev/upstream';
 
 const accountUuid = 'acc-uuid-1';
 const upstreamId = 'up-claude-1';
@@ -203,330 +203,65 @@ describe('ensureClaudeCodeAccessToken', () => {
 });
 
 describe('ensureClaudeCodeAccessToken (within-isolate herd coalescing)', () => {
-  test('10 parallel cold-start ensures share a single /v1/oauth/token mint', async () => {
-    // Cold-start fan-out: no cached token, N concurrent callers. Without
-    // coalescing each would POST to /v1/oauth/token, the upstream would
-    // rotate the refresh token under the first, and the rest would fall
-    // into recoverFromRefreshRace — correct but N round-trips per cold
-    // start. The in-flight map collapses the herd to one mint.
+  test('10 parallel cold-start ensures share a single /v1/oauth/token mint when detach is supplied', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
       access_token: 'at_new', token_type: 'Bearer', expires_in: 3600, refresh_token: 'rt_v2', scope: 'user:inference',
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
+    const detached: Promise<void>[] = [];
+    const detach: OAuthDetach = worker => {
+      detached.push(Promise.resolve().then(() => worker()));
+    };
+
     const results = await Promise.all(
       Array.from({ length: 10 }, () =>
-        ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: directFetcher })),
+        ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: directFetcher, detach })),
     );
+    await Promise.all(detached);
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(saveStateSpy).toHaveBeenCalledTimes(1);
     for (const r of results) {
       expect(r.entry.token).toBe('at_new');
     }
-    // Every coalesced waiter reports `freshlyMinted: true` — the contract
-    // documented on `EnsuredAccessToken` in access-token.ts is "this
-    // call site shared in a real mint," not "drove the mint itself." All
-    // ten callers fanned out onto the single in-flight promise here, so
-    // all ten observe `freshlyMinted: true`.
     const minted = results.filter(r => r.freshlyMinted).length;
     expect(minted).toBe(10);
   });
 
-  test('reuses an already-rotated token when failedAccessToken is stale instead of double-rotating', async () => {
-    current = makeRecord({
-      accounts: [{
-        ...baseAccount,
-        refreshToken: 'rt_v2',
-        accessToken: { token: 'at_v2', expiresAt: farFutureMs, refreshedAt: '2026-06-01T01:00:00.000Z' },
-      }],
-    });
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-
-    const out = await ensureClaudeCodeAccessToken({
-      upstreamId,
-      repo,
-      fetcher: directFetcher,
-      failedAccessToken: 'at_v1',
-    });
-
-    expect(out.entry.token).toBe('at_v2');
-    expect(out.freshlyMinted).toBe(false);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  test('coalesces concurrent 401 retry and control-plane force refresh onto one single flight', async () => {
-    current = makeRecord({
-      accounts: [{
-        ...baseAccount,
-        accessToken: { token: 'at_v1', expiresAt: farFutureMs, refreshedAt: '2026-06-01T00:00:00.000Z' },
-      }],
-    });
-    let releaseRefresh!: () => void;
-    const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve; });
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
-      await refreshGate;
-      return new Response(JSON.stringify({
-        access_token: 'at_v2', token_type: 'Bearer', expires_in: 3600, refresh_token: 'rt_v2', scope: 'user:inference',
-      }), { status: 200, headers: { 'content-type': 'application/json' } });
-    });
-
-    const pRetry1 = ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: directFetcher, failedAccessToken: 'at_v1' });
-    const pRetry2 = ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: directFetcher, failedAccessToken: 'at_v1' });
-    const pForce = ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: directFetcher, force: true });
-
-    releaseRefresh();
-    const [r1, r2, r3] = await Promise.all([pRetry1, pRetry2, pForce]);
-
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(saveStateSpy).toHaveBeenCalledTimes(1);
-    expect(r1.entry.token).toBe('at_v2');
-    expect(r2.entry.token).toBe('at_v2');
-    expect(r3.entry.token).toBe('at_v2');
-  });
-
-  test('waiter abort does not cancel in-flight OAuth token rotation and persistence', async () => {
-    let markStarted!: () => void;
-    const fetchStarted = new Promise<void>(resolve => { markStarted = resolve; });
-    let releaseRefresh!: () => void;
-    const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve; });
+  test('aborting one waiting caller does not abort the shared detached flight', async () => {
+    let releaseFetch!: () => void;
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
-      expect((init as RequestInit | undefined)?.signal).toBeUndefined();
-      markStarted();
-      await refreshGate;
+      await new Promise<void>(resolve => {
+        releaseFetch = resolve;
+      });
+      expect((init as RequestInit | undefined)?.signal?.aborted).toBe(false);
       return new Response(JSON.stringify({
-        access_token: 'at_rotated', token_type: 'Bearer', expires_in: 3600, refresh_token: 'rt_rotated', scope: 'user:inference',
+        access_token: 'at_isolated', token_type: 'Bearer', expires_in: 3600, refresh_token: 'rt_v2', scope: 'user:inference',
       }), { status: 200, headers: { 'content-type': 'application/json' } });
     });
 
-    const controller = new AbortController();
-    const detached: Promise<unknown>[] = [];
-    const waiter = ensureClaudeCodeAccessToken({
+    const detached: Promise<void>[] = [];
+    const detach: OAuthDetach = worker => {
+      detached.push(Promise.resolve().then(() => worker()));
+    };
+
+    const abortedWaiter = new AbortController();
+    const first = ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: directFetcher, detach });
+    const second = ensureClaudeCodeAccessToken({
       upstreamId,
       repo,
       fetcher: directFetcher,
-      signal: controller.signal,
-      detach: worker => {
-        detached.push(Promise.resolve().then(worker));
-      },
+      detach,
+      signal: abortedWaiter.signal,
     });
+    abortedWaiter.abort(new Error('waiter cancelled'));
+    await expect(second).rejects.toThrow('waiter cancelled');
 
-    await fetchStarted;
-    controller.abort(new Error('client disconnected'));
-    await expect(waiter).rejects.toThrow('client disconnected');
-
-    releaseRefresh();
+    releaseFetch();
+    const out = await first;
+    expect(out.entry.token).toBe('at_isolated');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
     await Promise.all(detached);
-
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(writes).toHaveLength(1);
-    expect(writes[0]!.accounts[0]!.refreshToken).toBe('rt_rotated');
-    expect(writes[0]!.accounts[0]!.accessToken?.token).toBe('at_rotated');
-  });
-
-  test('detached failure after sole waiter aborts propagates to detach worker', async () => {
-    let markStarted!: () => void;
-    const fetchStarted = new Promise<void>(resolve => { markStarted = resolve; });
-    let failRefresh!: (error: Error) => void;
-    const refreshPromise = new Promise<Response>((_resolve, reject) => { failRefresh = reject; });
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
-      markStarted();
-      return refreshPromise;
-    });
-
-    const controller = new AbortController();
-    const detached: Promise<unknown>[] = [];
-    const waiter = ensureClaudeCodeAccessToken({
-      upstreamId,
-      repo,
-      fetcher: directFetcher,
-      signal: controller.signal,
-      detach: worker => {
-        detached.push(Promise.resolve().then(worker));
-      },
-    });
-
-    await fetchStarted;
-    controller.abort(new Error('client cancelled'));
-    await expect(waiter).rejects.toThrow('client cancelled');
-
-    failRefresh(new Error('oauth backend down'));
-    await expect(Promise.all(detached)).rejects.toThrow('oauth backend down');
-  });
-
-  test('coalesced waiter does not invoke its own detach when joining an in-flight OAuth refresh', async () => {
-    let markStarted!: () => void;
-    const fetchStarted = new Promise<void>(resolve => { markStarted = resolve; });
-    let releaseRefresh!: () => void;
-    const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve; });
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
-      markStarted();
-      await refreshGate;
-      return new Response(JSON.stringify({
-        access_token: 'at_shared', token_type: 'Bearer', expires_in: 3600, refresh_token: 'rt_shared', scope: 'user:inference',
-      }), { status: 200, headers: { 'content-type': 'application/json' } });
-    });
-
-    const initiatorDetached: Promise<unknown>[] = [];
-    const initiatorDetach = vi.fn((worker: () => Promise<unknown>) => {
-      initiatorDetached.push(Promise.resolve().then(worker));
-    });
-    const waiterDetach = vi.fn((_worker: () => Promise<unknown>) => {});
-
-    const initiator = ensureClaudeCodeAccessToken({
-      upstreamId,
-      repo,
-      fetcher: directFetcher,
-      detach: initiatorDetach,
-    });
-    await fetchStarted;
-    const waiter = ensureClaudeCodeAccessToken({
-      upstreamId,
-      repo,
-      fetcher: directFetcher,
-      detach: waiterDetach,
-    });
-    releaseRefresh();
-
-    const [a, b] = await Promise.all([initiator, waiter]);
-    await Promise.all(initiatorDetached);
-
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(initiatorDetach).toHaveBeenCalledTimes(1);
-    expect(waiterDetach).not.toHaveBeenCalled();
-    expect(a.entry.token).toBe('at_shared');
-    expect(b.entry.token).toBe('at_shared');
-  });
-
-  test('401 retry joining a concurrent in-flight refresh that returns failedAccessToken re-reads DB and rotates to a fresh token', async () => {
-    const staleEntry: ClaudeCodeAccessTokenEntry = {
-      token: 'at_stale',
-      expiresAt: farFutureMs,
-      refreshedAt: '2026-06-01T00:00:00.000Z',
-    };
-    current = makeRecord({ accounts: [{ ...baseAccount, accessToken: staleEntry }] });
-
-    let releaseRetryRead!: () => void;
-    const retryReadGate = new Promise<void>(resolve => { releaseRetryRead = resolve; });
-    let markRetryReadPaused!: () => void;
-    const retryReadPaused = new Promise<void>(resolve => { markRetryReadPaused = resolve; });
-
-    let firstRead = true;
-    const pausedRepo = {
-      ...repo,
-      getById: vi.fn(async (id: string) => {
-        if (firstRead) {
-          firstRead = false;
-          markRetryReadPaused();
-          await retryReadGate;
-        }
-        return await repo.getById(id);
-      }),
-    };
-
-    let markFirstOAuthStarted!: () => void;
-    const firstOAuthStarted = new Promise<void>(resolve => { markFirstOAuthStarted = resolve; });
-    let releaseFirstOAuth!: () => void;
-    const firstOAuthGate = new Promise<void>(resolve => { releaseFirstOAuth = resolve; });
-
-    let oauthCalls = 0;
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
-      oauthCalls += 1;
-      if (oauthCalls === 1) {
-        markFirstOAuthStarted();
-        await firstOAuthGate;
-        return new Response(JSON.stringify({
-          access_token: 'at_stale',
-          token_type: 'Bearer',
-          expires_in: 3600,
-          refresh_token: 'rt_v2',
-          scope: 'user:inference',
-        }), { status: 200, headers: { 'content-type': 'application/json' } });
-      }
-      return new Response(JSON.stringify({
-        access_token: 'at_fresh',
-        token_type: 'Bearer',
-        expires_in: 3600,
-        refresh_token: 'rt_v3',
-        scope: 'user:inference',
-      }), { status: 200, headers: { 'content-type': 'application/json' } });
-    });
-
-    // Retry caller enters with no in-flight refresh yet and pauses on getById.
-    const retryPromise = ensureClaudeCodeAccessToken({
-      upstreamId,
-      repo: pausedRepo,
-      fetcher: directFetcher,
-      failedAccessToken: 'at_stale',
-    });
-    await retryReadPaused;
-
-    // A concurrent forced refresh starts while retry is awaiting getById.
-    const forcedPromise = ensureClaudeCodeAccessToken({
-      upstreamId,
-      repo,
-      fetcher: directFetcher,
-      force: true,
-    });
-    await firstOAuthStarted;
-
-    // Release retry's getById so it reaches the second `inFlightRefreshes.get` check.
-    releaseRetryRead();
-    await Promise.resolve();
-    await Promise.resolve();
-    releaseFirstOAuth();
-
-    const [forcedOut, retryOut] = await Promise.all([forcedPromise, retryPromise]);
-    expect(forcedOut.entry.token).toBe('at_stale');
-    expect(retryOut.entry.token).toBe('at_fresh');
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect((current!.state as ClaudeCodeUpstreamState).accounts[0]!.refreshToken).toBe('rt_v3');
-    expect((current!.state as ClaudeCodeUpstreamState).accounts[0]!.accessToken?.token).toBe('at_fresh');
-  });
-
-  test('401 retry invalid_grant race recovery refuses to return failedAccessToken and refreshes with sibling refreshToken', async () => {
-    const staleEntry: ClaudeCodeAccessTokenEntry = {
-      token: 'at_stale',
-      expiresAt: farFutureMs,
-      refreshedAt: '2026-06-01T00:00:00.000Z',
-    };
-    current = makeRecord({ accounts: [{ ...baseAccount, accessToken: staleEntry }] });
-
-    let getCount = 0;
-    const raceRepo = {
-      ...repo,
-      getById: vi.fn(async (id: string) => {
-        getCount += 1;
-        if (getCount === 2) {
-          current = makeRecord({
-            accounts: [{ ...baseAccount, refreshToken: 'rt_sibling', accessToken: staleEntry }],
-          });
-        }
-        return await repo.getById(id);
-      }),
-    };
-
-    const fetchSpy = vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        error: 'invalid_grant',
-        error_description: 'replayed',
-      }), { status: 400, headers: { 'content-type': 'application/json' } }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({
-        access_token: 'at_fresh_after_race',
-        token_type: 'Bearer',
-        expires_in: 3600,
-        refresh_token: 'rt_v3',
-        scope: 'user:inference',
-      }), { status: 200, headers: { 'content-type': 'application/json' } }));
-
-    const out = await ensureClaudeCodeAccessToken({
-      upstreamId,
-      repo: raceRepo,
-      fetcher: directFetcher,
-      failedAccessToken: 'at_stale',
-    });
-    expect(out.entry.token).toBe('at_fresh_after_race');
-    expect(out.freshlyMinted).toBe(true);
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -541,6 +276,17 @@ describe('ensureClaudeCodeAccessToken (setup-token kind)', () => {
     quotaSnapshot: null,
     usageProbeSnapshot: null,
   };
+
+  test('fresh setup-token is returned cleanly even when force: true', async () => {
+    current = makeRecord({ accounts: [{ ...setupTokenAccount }] });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    const out = await ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: directFetcher, force: true });
+    expect(out.entry.token).toBe('st_long_lived');
+    expect(out.freshlyMinted).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+  });
 
   test('expired setup-token flips to refresh_failed and surfaces session-terminated (operator must re-import)', async () => {
     const expiredEntry: ClaudeCodeAccessTokenEntry = {

@@ -304,4 +304,24 @@ describe('Gemini generateContent playground', () => {
 
     expect(seenBody.contents).toEqual([{ role: 'user', parts: [{ text: 'what is this' }, part] }]);
   });
+
+  it('reads text deltas and assistant output when chunks carry a null error field', async () => {
+    vi.stubGlobal('fetch', async () => new Response(sseBody([
+      { error: null, candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] },
+    ]), { status: 200, headers: { 'content-type': 'text/event-stream' } }));
+
+    const result = await collectWithOutput(streamPlaygroundText({
+      api: 'geminiGenerateContent',
+      apiKey: 'secret',
+      model: 'gemini-4-argon',
+      system: '',
+      messages: [{ id: 'u1', role: 'user', text: 'hello' }],
+      options: {},
+      signal: new AbortController().signal,
+      fetchImpl: fetch,
+    }));
+
+    expect(result.text).toBe('ok');
+    expect(result.output).toEqual({ api: 'geminiGenerateContent', parts: [{ text: 'ok' }] });
+  });
 });

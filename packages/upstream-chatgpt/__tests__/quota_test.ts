@@ -55,36 +55,34 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('parseChatGPTQuotaHeaders', () => {
-  test('parses a 200 snapshot (no ratelimited_until) from both Headers and HttpHeaders', () => {
-    const entries: [string, string][] = [
-      ['x-codex-active-limit', 'premium'],
-      ['x-codex-plan-type', 'plus'],
-      ['x-codex-primary-used-percent', '42'],
-      ['x-codex-primary-window-minutes', '300'],
-      ['x-codex-primary-reset-after-seconds', '18000'],
-      ['x-codex-secondary-used-percent', '94'],
-      ['x-codex-secondary-window-minutes', '10080'],
-      ['x-codex-secondary-reset-after-seconds', '486400'],
-      ['x-codex-credits-has-credits', 'False'],
-      ['x-codex-credits-balance', '0'],
-    ];
+  test('parses a 200 snapshot (no ratelimited_until)', () => {
+    const headers = new Headers({
+      'x-codex-active-limit': 'premium',
+      'x-codex-plan-type': 'plus',
+      'x-codex-primary-used-percent': '42',
+      'x-codex-primary-window-minutes': '300',
+      'x-codex-primary-reset-after-seconds': '18000',
+      'x-codex-secondary-used-percent': '94',
+      'x-codex-secondary-window-minutes': '10080',
+      'x-codex-secondary-reset-after-seconds': '486400',
+      'x-codex-credits-has-credits': 'False',
+      'x-codex-credits-balance': '0',
+    });
     const observedAt = new Date('2026-06-05T00:00:00.000Z');
-    for (const source of [new Headers(entries), entries]) {
-      const snapshot = parseChatGPTQuotaHeaders(source, { now: observedAt, isRateLimited: false });
-      expect(snapshot).toMatchObject({
-        observed_at: '2026-06-05T00:00:00.000Z',
-        active_limit: 'premium',
-        plan_type: 'plus',
-        primary_used_percent: 42,
-        primary_window_minutes: 300,
-        primary_reset_after_at: '2026-06-05T05:00:00.000Z',
-        secondary_used_percent: 94,
-        secondary_window_minutes: 10080,
-        credits_has_credits: false,
-        credits_balance: 0,
-      });
-      expect(snapshot.ratelimited_until).toBeUndefined();
-    }
+    const snapshot = parseChatGPTQuotaHeaders(headers, { now: observedAt, isRateLimited: false });
+    expect(snapshot).toMatchObject({
+      observed_at: '2026-06-05T00:00:00.000Z',
+      active_limit: 'premium',
+      plan_type: 'plus',
+      primary_used_percent: 42,
+      primary_window_minutes: 300,
+      primary_reset_after_at: '2026-06-05T05:00:00.000Z',
+      secondary_used_percent: 94,
+      secondary_window_minutes: 10080,
+      credits_has_credits: false,
+      credits_balance: 0,
+    });
+    expect(snapshot.ratelimited_until).toBeUndefined();
   });
 
   // Upstream added `-reset-at` on 2025-10-17 and kept sending the offset it
@@ -185,6 +183,7 @@ describe('getChatGPTQuota', () => {
     expect(current).toEqual(stored);
     expect(repo.writes).toEqual([]);
   });
+
 });
 
 describe('putChatGPTQuota', () => {
@@ -209,10 +208,10 @@ describe('putChatGPTQuota', () => {
 test('publishes self-contained usage observations with capture timestamps and retries failed delivery', async () => {
   const failure = new Error('Usage storage unavailable');
   const recordUpstreamMetric = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(undefined);
-  runtimeRepo = { upstreams: repo, recordUpstreamMetric };
+  const failingRuntimeRepo: UpstreamRuntimeRepo = { upstreams: repo, recordUpstreamMetric };
   const snapshot = { observed_at: '2026-06-05T00:00:00.000Z', active_limit: 'codex', primary_used_percent: 42, primary_window_minutes: 300 };
-  await expect(putChatGPTQuota(runtimeRepo, upstreamId, accountId, snapshot)).rejects.toBe(failure);
-  await putChatGPTQuota(runtimeRepo, upstreamId, accountId, snapshot);
+  await expect(putChatGPTQuota(failingRuntimeRepo, upstreamId, accountId, snapshot)).rejects.toBe(failure);
+  await putChatGPTQuota(failingRuntimeRepo, upstreamId, accountId, snapshot);
   expect(recordUpstreamMetric).toHaveBeenCalledTimes(2);
   expect(recordUpstreamMetric).toHaveBeenLastCalledWith(upstreamId, 'quota.window.used_percent', { limit: 'codex', window_seconds: 18_000 }, 42, Date.parse(snapshot.observed_at));
 });

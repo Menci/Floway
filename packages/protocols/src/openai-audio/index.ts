@@ -1,31 +1,80 @@
-import type { SseWireEvent } from '../common/decode-sse-events.ts';
-import { isJsonObject } from '../common/json.ts';
-import type { MultipartFile } from '../common/multipart.ts';
-
-export interface OpenAIAudioTranscriptionsPayload {
-  readonly entries: readonly { readonly name: string; readonly value: string | MultipartFile }[];
-}
-
 // OpenAI-compatible audio transcription stream terminal. The wire remains open
 // so provider additions pass through unchanged while the gateway observes only
 // the terminal event it needs.
 // https://github.com/openai/openai-openapi/blob/db3e53198a66732cfe161339ea63bf36fc0137ad/openapi.yaml#L61780-L61924
 
+import {
+  decodeSSEFrames,
+  decodeTargetStreamFrames,
+  openaiErrorPayloadMessage,
+  type ProtocolStreamError,
+  type SseFrame,
+  type StreamResult,
+} from '../common/index.ts';
+
 export interface OpenAIAudioTranscriptionStreamEvent {
-  type?: string;
+  type: string;
   [key: string]: unknown;
 }
-
-export type OpenAIAudioTranscriptionStreamItem = SseWireEvent<OpenAIAudioTranscriptionStreamEvent>;
 
 export interface OpenAIAudioTranscriptionDoneEvent extends OpenAIAudioTranscriptionStreamEvent {
   type: 'transcript.text.done';
   text: string;
 }
 
-export const isOpenAIAudioTranscriptionDoneEvent = (event: unknown): event is OpenAIAudioTranscriptionDoneEvent =>
-  isJsonObject(event)
-  && event.type === 'transcript.text.done'
-  && typeof event.text === 'string';
+export interface OpenAIAudioTranscriptionStreamItem {
+  readonly frame: SseFrame;
+  readonly event: OpenAIAudioTranscriptionStreamEvent;
+}
 
-export { decodeOpenAIAudioTranscriptionsStream } from './stream.ts';
+export const isOpenAIAudioTranscriptionDoneEvent = (event: unknown): event is OpenAIAudioTranscriptionDoneEvent =>
+  typeof event === 'object'
+  && event !== null
+  && (event as { type?: unknown }).type === 'transcript.text.done'
+  && typeof (event as { text?: unknown }).text === 'string';
+
+export interface DecodeOpenAIAudioTranscriptionsStreamOptions {
+  readonly signal?: AbortSignal;
+}
+
+export const decodeOpenAIAudioTranscriptionsStream = async function* <TTransportError>(
+  bytes: AsyncIterable<StreamResult<Uint8Array, TTransportError>>,
+  options: DecodeOpenAIAudioTranscriptionsStreamOptions = {},
+): AsyncGenerator<StreamResult<OpenAIAudioTranscriptionStreamItem, ProtocolStreamError<TTransportError>>, void, void> {
+  const { signal } = options;
+  for await (const frame of decodeTargetStreamFrames<OpenAIAudioTranscriptionStreamEvent, TTransportError>(
+    decodeSSEFrames(bytes, signal === undefined ? {} : { signal }),
+    {
+      protocol: 'OpenAI Audio Transcriptions',
+      ...(signal === undefined ? {} : { signal }),
+    },
+  )) {
+    if (!frame.ok) {
+      yield frame;
+      return;
+    }
+    if (frame.value.type === 'done') break;
+    if (frame.value.type !== 'sse-json') continue;
+
+    const event = frame.value.data;
+    yield { ok: true, value: { frame: frame.value.frame, event } };
+    if (openaiErrorPayloadMessage(event) !== null || isOpenAIAudioTranscriptionDoneEvent(event)) {
+      return;
+    }
+  }
+
+  if (signal?.aborted) {
+    yield {
+      ok: false,
+      error: signal.reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason: signal.reason },
+    };
+    return;
+  }
+  yield {
+    ok: false,
+    error: {
+      kind: 'incomplete',
+      message: 'OpenAI Transcriptions stream ended without a transcript.text.done event.',
+    },
+  };
+};

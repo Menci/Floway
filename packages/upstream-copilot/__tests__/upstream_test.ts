@@ -1,65 +1,37 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { clearInProcessCopilotTokenCache } from '../src/auth.ts';
+import { copilotUpstreamPlugin } from '../src/index.ts';
 import { emptyKnownModels, mergeKnownModels } from '../src/known-models.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from '../src/state.ts';
-import { copilotUpstreamPlugin } from '../src/upstream.ts';
-import { getHeader } from '@floway-dev/http';
-import { asEntry, type Entry } from '@floway-dev/pipeline';
-import { createInMemoryImageProcessor, type ImageProcessor } from '@floway-dev/platform';
+import { asEntry, createHostScope, getHeader, type HttpHeaders, type ManagedStream, type Result } from '@floway-dev/pipeline';
+import { createInMemoryImageProcessor } from '@floway-dev/platform';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import {
   assertEquals,
   assertRejects,
-  collectManagedStream,
-  createTestHostScope,
   jsonResponse,
   sseResponse,
   stubUpstreamRuntimeRepo,
+  stubUpstreamServices,
+  withMockedFetch,
 } from '@floway-dev/test-utils';
 import {
+  directFetcher,
+  hasFlag,
   toUpstreamSnapshot,
-  upstreamEntrySlots,
-  upstreamExitSlots,
-  upstreamOperationFacts,
-  type Fetcher,
-  type FetchInit,
   type UpstreamModel,
-  type UpstreamOperation,
-  type UpstreamPayload,
-  type UpstreamPipeline,
+  type UpstreamOp,
+  type UpstreamPipelineExitFacts,
   type UpstreamRecord,
-  type UpstreamRequestEntry,
-  type UpstreamResponseExit,
+  type UpstreamRequestPayload,
   type UpstreamRuntimeRepo,
-  type UpstreamServices,
+  type UpstreamStreamError,
+  type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
-const entryForUpstreamPipeline = <Op extends UpstreamOperation>(
-  op: Op,
-  pipeline: UpstreamPipeline<Op>,
-): Entry<UpstreamRequestEntry<Op>, UpstreamResponseExit<Op>, UpstreamServices> => {
-  const space = upstreamOperationFacts<Op>();
-  const dispatch = space.defineStage({
-    name: `test:dispatch:${op}`,
-    request: { needs: upstreamEntrySlots<Op>() },
-    into: {
-      target: {
-        request: {},
-        response: { needs: upstreamExitSlots<Op>() },
-      },
-    },
-    execute: async (facts, scope) => await scope.into.target(facts),
-  });
-  return asEntry(space.compose(`test:entry:${op}`, {
-    entry: upstreamEntrySlots<Op>(),
-    exit: upstreamExitSlots<Op>(),
-    stages: [],
-    ending: dispatch,
-    targets: { target: pipeline },
-  }));
-};
+const textDecoder = new TextDecoder();
 
 const buildCopilotUpstream = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => {
   const { config: overrideConfig, ...rest } = overrides;
@@ -87,89 +59,80 @@ const buildCopilotUpstream = (overrides: Partial<UpstreamRecord> = {}): Upstream
   };
 };
 
-interface CopilotTestHarness {
-  readonly record: UpstreamRecord;
-  readonly repo: UpstreamRuntimeRepo;
-  readonly imageProcessor: ImageProcessor;
-  readonly setUpstreamState: (state: unknown) => void;
-  readonly getCurrentState: () => unknown;
+interface CopilotTestRepo {
+  copilotUpstream: UpstreamRecord;
+  repo: UpstreamRuntimeRepo;
+  setUpstreamState: (state: unknown) => void;
+  getCurrentState: () => unknown;
+  overrideSaveState: (impl: (id: string, mutate: (current: unknown) => unknown) => Promise<void>) => void;
 }
 
-const setupCopilotTest = (recordOverrides: Partial<UpstreamRecord> = {}): CopilotTestHarness => {
+const setupCopilotTest = async (recordOverrides: Partial<UpstreamRecord> = {}): Promise<CopilotTestRepo> => {
   let upstream = buildCopilotUpstream(recordOverrides);
+  let saveStateImpl: (id: string, mutate: (current: unknown) => unknown) => Promise<void> = async (_id, mutate) => {
+    const next = mutate(upstream.state);
+    upstream = { ...upstream, state: next };
+  };
   const repo = stubUpstreamRuntimeRepo({
     upstreams: {
       getById: async () => ({ ...upstream, version: 1 }),
-      saveState: async (_id, mutate) => {
-        upstream = { ...upstream, state: mutate(upstream.state, 1) };
-      },
+      saveState: (id, mutate) => saveStateImpl(id, current => mutate(current, 1)),
     },
   });
   clearInProcessCopilotTokenCache();
   return {
-    record: upstream,
+    copilotUpstream: upstream,
     repo,
-    imageProcessor: createInMemoryImageProcessor(),
     setUpstreamState: state => { upstream = { ...upstream, state }; },
     getCurrentState: () => upstream.state,
+    overrideSaveState: impl => { saveStateImpl = impl; },
   };
 };
 
-const runCopilotOp = async <Op extends UpstreamOperation>(
+const runCopilotPipeline = async <Op extends UpstreamOp>(
   op: Op,
-  harness: CopilotTestHarness,
+  upstreamRecord: UpstreamRecord,
+  repo: UpstreamRuntimeRepo,
   model: UpstreamModel,
-  payload: UpstreamPayload<Op>,
-  fetcher: Fetcher,
-  options?: {
-    readonly consumeStream?: boolean;
-    readonly headers?: ReadonlyArray<readonly [string, string]>;
-    readonly imageProcessor?: ImageProcessor | undefined;
-  },
+  payload: UpstreamRequestPayload<Op>,
+  options: { readonly headers?: HttpHeaders } = {},
 ): Promise<{
-  readonly result: UpstreamResponseExit<Op>;
-  readonly errors: readonly unknown[];
-  readonly streamItems?: readonly unknown[];
+  readonly exit: UpstreamPipelineExitFacts<Op>;
+  readonly events: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[];
 }> => {
   const pipeline = copilotUpstreamPlugin.pipelines[op];
-  if (!pipeline) throw new Error(`Missing Copilot pipeline for ${op}`);
-
-  const entry = entryForUpstreamPipeline(op, pipeline);
-  const testHost = createTestHostScope();
-  const services = {
-    fetcher: async () => fetcher,
-    repo: harness.repo,
-    ...((options && 'imageProcessor' in options)
-      ? (options.imageProcessor === undefined ? {} : { imageProcessor: options.imageProcessor })
-      : { imageProcessor: harness.imageProcessor }),
-  };
-
-  const call = testHost.host.run(
-    entry,
-    {
-      'http.headers': options?.headers ?? [],
-      upstream: toUpstreamSnapshot(harness.record),
-      model,
-      payload,
-    },
-    { services },
-  );
-
-  const result = await call;
-  let streamItems: readonly unknown[] | undefined;
-  if (result.outcome.kind === 'stream') {
-    if (options?.consumeStream === true) {
-      const collected = await collectManagedStream(testHost.host, result.outcome.stream);
-      streamItems = collected.items;
-    } else {
-      testHost.host.discard(result.outcome.stream);
+  if (pipeline === undefined) throw new Error(`Missing Copilot pipeline for ${op}`);
+  const entry = asEntry(pipeline);
+  const bgTasks: Promise<unknown>[] = [];
+  const host = createHostScope({
+    signal: new AbortController().signal,
+    waitUntil: promise => { bgTasks.push(promise); },
+  });
+  const services = stubUpstreamServices({
+    fetcher: () => directFetcher,
+    repo,
+    imageProcessor: createInMemoryImageProcessor(),
+  });
+  const call = host.run(entry, {
+    'http.headers': options.headers ?? [],
+    upstream: toUpstreamSnapshot(upstreamRecord),
+    model,
+    payload,
+  }, { services });
+  const events: Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[] = [];
+  let exit!: UpstreamPipelineExitFacts<Op>;
+  try {
+    exit = await call;
+    if (exit.outcome.kind === 'stream') {
+      const stream = exit.outcome.stream as ManagedStream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+      for await (const item of host.read(stream)) events.push(item);
     }
+  } finally {
+    host.abort(call).discard();
+    host.close();
   }
-  testHost.host.discard(call);
-  testHost.host.close();
-  await testHost.settle();
-
-  return { result, errors: testHost.errors, ...(streamItems === undefined ? {} : { streamItems }) };
+  await Promise.allSettled(bgTasks);
+  return { exit, events };
 };
 
 interface CopilotModelFixture {
@@ -203,12 +166,14 @@ const copilotModels = (models: CopilotModelFixture[]) => ({
   })),
 });
 
-const tokenJson = () => jsonResponse({
-  token: 'copilot-access-token',
-  expires_at: 4_102_444_800,
-  refresh_in: 3600,
-  endpoints: { api: 'https://api.individual.githubcopilot.com' },
-});
+const copilotPreflight = (request: Request): Response | null => {
+  const url = new URL(request.url);
+  if (url.hostname === 'update.code.visualstudio.com') return jsonResponse(['1.110.1']);
+  if (url.pathname === '/copilot_internal/v2/token') {
+    return jsonResponse({ token: 'copilot-access-token', expires_at: 4102444800, refresh_in: 3600, endpoints: { api: 'https://api.individual.githubcopilot.com' } });
+  }
+  return null;
+};
 
 const sseEvent = (name: string, data: unknown): string => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 const sseDone = (): string => 'data: [DONE]\n\n';
@@ -217,9 +182,7 @@ const anthropicMessagesSseBody = (): string =>
   sseEvent('message_start', {
     type: 'message_start',
     message: {
-      container: null,
-      diagnostics: null,
-      stop_details: null,
+      container: null, diagnostics: null, stop_details: null,
       id: 'msg_1',
       type: 'message',
       role: 'assistant',
@@ -227,191 +190,99 @@ const anthropicMessagesSseBody = (): string =>
       model: 'claude-opus-4.6-fast',
       stop_reason: null,
       stop_sequence: null,
-      usage: {
-        cache_creation: null,
-        cache_creation_input_tokens: null,
-        cache_read_input_tokens: null,
-        inference_geo: null,
-        output_tokens_details: null,
-        server_tool_use: null,
-        service_tier: null,
-        input_tokens: 5,
-        output_tokens: 0,
-      },
+      usage: { cache_creation: null, cache_creation_input_tokens: null, cache_read_input_tokens: null, inference_geo: null, output_tokens_details: null, server_tool_use: null, service_tier: null, input_tokens: 5, output_tokens: 0 },
     },
   })
   + sseEvent('message_delta', {
     type: 'message_delta',
     delta: { container: null, stop_details: null, stop_reason: 'end_turn', stop_sequence: null },
-    usage: {
-      input_tokens: null,
-      cache_creation_input_tokens: null,
-      cache_read_input_tokens: null,
-      output_tokens_details: null,
-      server_tool_use: null,
-      output_tokens: 7,
-    },
+    usage: { input_tokens: null, cache_creation_input_tokens: null, cache_read_input_tokens: null, output_tokens_details: null, server_tool_use: null, output_tokens: 7 },
   })
   + sseEvent('message_stop', { type: 'message_stop' })
   + sseDone();
 
-const responsesSseBody = (): string =>
-  sseEvent('response.completed', {
-    type: 'response.completed',
-    response: {
-      id: 'resp_1',
-      object: 'response',
-      model: 'gpt-resp',
-      status: 'completed',
-      output: [],
-      incomplete_details: null,
-      error: null,
-    },
-  });
-
-const readRequestJson = (init?: FetchInit): Record<string, unknown> => {
-  const raw = init?.body;
-  if (raw instanceof Uint8Array) return JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
-  if (typeof raw === 'string') return JSON.parse(raw) as Record<string, unknown>;
-  throw new Error('Expected JSON request body');
-};
-
 test('Copilot plugin exposes the highest-priority non-Claude endpoint', async () => {
-  const harness = setupCopilotTest();
-  const fetcher: Fetcher = async url => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{
-        id: 'gpt-dual',
-        supported_endpoints: ['/responses', '/chat/completions', '/v1/messages'],
-      }]));
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
+  const { copilotUpstream, repo } = await setupCopilotTest();
 
-  const models = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-
-  assertEquals(models.map(model => model.id), ['gpt-dual']);
-  assertEquals(models[0].endpoints, { openaiResponses: {} });
+  await withMockedFetch(
+    request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(copilotModels([{ id: 'gpt-dual', supported_endpoints: ['/responses', '/chat/completions', '/v1/messages'] }]));
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const models = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      assertEquals(models.map(model => model.id), ['gpt-dual']);
+      assertEquals(models[0].endpoints, { openaiResponses: {} });
+    },
+  );
 });
 
 test('Copilot plugin owns the claude-* Anthropic Messages capability workaround', async () => {
-  const harness = setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   let upstreamBody: Record<string, unknown> | undefined;
-  const fetcher: Fetcher = async (url, init) => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{ id: 'claude-haiku-chat-listed', supported_endpoints: ['/chat/completions'] }]));
-    }
-    if (pathname === '/v1/messages') {
-      upstreamBody = readRequestJson(init);
-      return sseResponse(anthropicMessagesSseBody());
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
 
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  assertEquals(model.id, 'claude-haiku-chat-listed');
-  assertEquals(model.endpoints, { anthropicMessages: {} });
+  await withMockedFetch(
+    async request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(copilotModels([{ id: 'claude-haiku-chat-listed', supported_endpoints: ['/chat/completions'] }]));
+      }
+      if (url.pathname === '/v1/messages') {
+        upstreamBody = (await request.json()) as Record<string, unknown>;
+        return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      assertEquals(upstreamModel.id, 'claude-haiku-chat-listed');
+      assertEquals(upstreamModel.endpoints, { anthropicMessages: {} });
 
-  const { result } = await runCopilotOp(
-    'anthropicMessages',
-    harness,
-    model,
-    { body: { model: model.id, max_tokens: 100, messages: [{ role: 'user', content: 'hello' }] }, anthropicBeta: [] },
-    fetcher,
+      await runCopilotPipeline('anthropicMessages', copilotUpstream, repo, upstreamModel, {
+        body: { model: upstreamModel.id, max_tokens: 100, messages: [{ role: 'user', content: 'hello' }] },
+        anthropicBeta: [],
+      });
+    },
   );
-  assertEquals(result.outcome.kind, 'stream');
+
   assertEquals(upstreamBody?.model, 'claude-haiku-chat-listed');
-  assertEquals('usageModelKey' in result, false);
 });
 
 test('Copilot plugin selects raw variants that support the target endpoint', async () => {
-  const harness = setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   let openaiResponsesBody: Record<string, unknown> | undefined;
-  const fetcher: Fetcher = async (url, init) => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([
-        { id: 'claude-opus-4.7', supported_endpoints: ['/responses'], reasoningEfforts: ['medium'] },
-        { id: 'claude-opus-4.7-xhigh', supported_endpoints: ['/v1/messages'], reasoningEfforts: ['xhigh'] },
-      ]));
-    }
-    if (pathname === '/responses') {
-      openaiResponsesBody = readRequestJson(init);
-      return sseResponse(responsesSseBody());
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
 
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  await runCopilotOp(
-    'openaiResponses',
-    harness,
-    model,
-    {
-      model: model.id,
-      input: [{
-        type: 'additional_tools',
-        role: 'developer',
-        tools: [{
-          type: 'namespace',
-          name: 'functions',
-          description: '',
-          tools: [{ type: 'function', name: 'lookup', description: 'Look up a record.', parameters: { type: 'object', properties: {} } }],
-        }],
-      }],
-      reasoning: { effort: 'xhigh' },
+  await withMockedFetch(
+    async request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(
+          copilotModels([
+            { id: 'claude-opus-4.7', supported_endpoints: ['/responses'], reasoningEfforts: ['medium'] },
+            { id: 'claude-opus-4.7-xhigh', supported_endpoints: ['/v1/messages'], reasoningEfforts: ['xhigh'] },
+          ]),
+        );
+      }
+      if (url.pathname === '/responses') {
+        openaiResponsesBody = (await request.json()) as Record<string, unknown>;
+        return sseResponse();
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
     },
-    fetcher,
-  );
-
-  assertEquals(openaiResponsesBody?.model, 'claude-opus-4.7');
-});
-
-test('Copilot openaiResponsesCompact runs shaping, headers, trigger, compaction synthesis, and item-id membrane', async () => {
-  const harness = setupCopilotTest();
-  let openaiResponsesBody: Record<string, unknown> | undefined;
-  let visionHeader: string | null = null;
-  let initiatorHeader: string | null = null;
-  const fetcher: Fetcher = async (url, init) => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{ id: 'gpt-resp', supported_endpoints: ['/responses'] }]));
-    }
-    if (pathname === '/responses') {
-      openaiResponsesBody = readRequestJson(init);
-      const headers = new Headers(init?.headers);
-      visionHeader = headers.get('copilot-vision-request');
-      initiatorHeader = headers.get('x-initiator');
-      return jsonResponse({
-        id: 'resp_test',
-        object: 'response',
-        model: 'gpt-resp',
-        status: 'completed',
-        output: [{ type: 'compaction', id: 'cmp_raw', encrypted_content: 'compacted state' }],
-        incomplete_details: null,
-        error: null,
-      });
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
-
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const { result } = await runCopilotOp(
-    'openaiResponsesCompact',
-    harness,
-    model,
-    {
-      model: model.id,
-      store: false,
-      service_tier: 'priority',
-      input: [
-        {
+    async () => {
+      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      await runCopilotPipeline('openaiResponses', copilotUpstream, repo, upstreamModel, {
+        model: upstreamModel.id,
+        input: [{
           type: 'additional_tools',
           role: 'developer',
           tools: [{
@@ -420,225 +291,174 @@ test('Copilot openaiResponsesCompact runs shaping, headers, trigger, compaction 
             description: '',
             tools: [{ type: 'function', name: 'lookup', description: 'Look up a record.', parameters: { type: 'object', properties: {} } }],
           }],
-        },
-        {
-          type: 'message',
-          role: 'user',
-          content: [
-            { type: 'input_text', text: 'compact me' },
-            { type: 'input_image', image_url: 'https://example.com/x.png', detail: 'auto' },
-          ],
-        },
-      ],
+        }],
+        reasoning: { effort: 'xhigh' },
+      });
     },
-    fetcher,
   );
 
-  if (result.outcome.kind !== 'result') throw new Error('expected result outcome');
-  assertEquals(result.outcome.value.object, 'response.compaction');
-  const compactionItem = result.outcome.value.output.at(-1);
-  expect(compactionItem && 'id' in compactionItem ? compactionItem.id : undefined).toMatch(/^cmp_[0-9a-f]{32}$/);
+  assertEquals(openaiResponsesBody?.model, 'claude-opus-4.7');
+});
+
+test('Copilot plugin runs the OpenAI Responses stages on the compact path', async () => {
+  const { copilotUpstream, repo } = await setupCopilotTest();
+  let openaiResponsesBody: Record<string, unknown> | undefined;
+  let visionHeader: string | null = null;
+  let initiatorHeader: string | null = null;
+
+  await withMockedFetch(
+    async request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(copilotModels([{ id: 'gpt-resp', supported_endpoints: ['/responses'] }]));
+      }
+      if (url.pathname === '/responses') {
+        openaiResponsesBody = (await request.json()) as Record<string, unknown>;
+        visionHeader = request.headers.get('copilot-vision-request');
+        initiatorHeader = request.headers.get('x-initiator');
+        return jsonResponse({
+          id: 'resp_test',
+          object: 'response',
+          model: 'gpt-resp',
+          status: 'completed',
+          output: [{ type: 'compaction', id: 'cmp_raw', encrypted_content: 'compacted state' }],
+          incomplete_details: null,
+          error: null,
+        });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const { exit } = await runCopilotPipeline('openaiResponsesCompact', copilotUpstream, repo, upstreamModel, {
+        model: upstreamModel.id,
+        input: [
+          {
+            type: 'additional_tools',
+            role: 'developer',
+            tools: [{
+              type: 'namespace',
+              name: 'functions',
+              description: '',
+              tools: [{ type: 'function', name: 'lookup', description: 'Look up a record.', parameters: { type: 'object', properties: {} } }],
+            }],
+          },
+          {
+            type: 'message',
+            role: 'user',
+            content: [
+              { type: 'input_text', text: 'compact me' },
+              { type: 'input_image', image_url: 'https://example.com/x.png', detail: 'auto' },
+            ],
+          },
+        ],
+        service_tier: 'priority',
+      });
+
+      if (exit.outcome.kind !== 'result') throw new Error(`expected compaction result, got ${exit.outcome.kind}`);
+      assertEquals(exit.outcome.value.object, 'response.compaction');
+    },
+  );
 
   if (!openaiResponsesBody) throw new Error('expected /responses to be hit');
   assertEquals('store' in openaiResponsesBody, false);
   assertEquals('service_tier' in openaiResponsesBody, false);
-  const wireInput = openaiResponsesBody.input as Array<{ type: string }>;
+  const wireInput = openaiResponsesBody.input as Array<{ type: string; tools?: Array<{ description?: string }> }>;
   assertEquals(wireInput[0]?.type, 'additional_tools');
+  assertEquals(wireInput[0]?.tools?.[0]?.description, 'Tools in the functions namespace.');
   assertEquals(wireInput.at(-1)?.type, 'compaction_trigger');
   assertEquals(visionHeader, 'true');
   assertEquals(initiatorHeader, 'user');
 });
 
-test('Copilot openaiResponsesCompact turns missing compaction output item into an ordinary 502 error instead of panicking', async () => {
-  const harness = setupCopilotTest();
-  const fetcher: Fetcher = async url => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{ id: 'gpt-resp', supported_endpoints: ['/responses'] }]));
-    }
-    if (pathname === '/responses') {
-      return jsonResponse({
-        id: 'resp_test',
-        object: 'response',
-        model: 'gpt-resp',
-        status: 'completed',
-        output: [{ type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', content: [] }],
-        incomplete_details: null,
-        error: null,
-      });
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
-
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const { result } = await runCopilotOp(
-    'openaiResponsesCompact',
-    harness,
-    model,
-    { model: model.id, input: [{ type: 'message', role: 'user', content: 'compact' }] },
-    fetcher,
-  );
-
-  expect(result.outcome.kind).toBe('error');
-  if (result.outcome.kind !== 'error') throw new Error('expected error');
-  expect(result.outcome.error.source).toBe('upstream');
-  expect(result.outcome.error.status).toBe(502);
-  expect('usageModelKey' in result).toBe(false);
-});
-
-test.each([
-  ['malformed output element [null, compaction]', {
-    id: 'resp_test',
-    object: 'response',
-    output: [null, { type: 'compaction', id: 'cmp_raw', encrypted_content: 'blob' }],
-  }],
-  ['missing id', {
-    object: 'response',
-    output: [{ type: 'compaction', id: 'cmp_raw', encrypted_content: 'blob' }],
-  }],
-  ['non-object usage', {
-    id: 'resp_test',
-    object: 'response',
-    output: [{ type: 'compaction', id: 'cmp_raw', encrypted_content: 'blob' }],
-    usage: 'invalid',
-  }],
-])('Copilot openaiResponsesCompact turns %s into an ordinary 502 error instead of panicking', async (_label, body) => {
-  const harness = setupCopilotTest();
-  const fetcher: Fetcher = async url => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{ id: 'gpt-resp', supported_endpoints: ['/responses'] }]));
-    }
-    if (pathname === '/responses') return jsonResponse(body);
-    throw new Error(`Unhandled fetch ${url}`);
-  };
-
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const { result, errors } = await runCopilotOp(
-    'openaiResponsesCompact',
-    harness,
-    model,
-    { model: model.id, input: [{ type: 'message', role: 'user', content: 'compact' }] },
-    fetcher,
-  );
-
-  expect(errors).toEqual([]);
-  expect(result.outcome.kind).toBe('error');
-  if (result.outcome.kind !== 'error') throw new Error('expected error');
-  expect(result.outcome.error.source).toBe('upstream');
-  expect(result.outcome.error.status).toBe(502);
-  expect('usageModelKey' in result).toBe(false);
-});
-
-test('Copilot openaiResponsesCompact normalizes JSON.rawJSON numeric created_at and usage fields to JS numbers', async () => {
-  const harness = setupCopilotTest();
-  const rawBody = JSON.stringify({
-    id: 'resp_num',
-    object: 'response',
-    created_at: 1_770_000_000,
-    output: [{ type: 'compaction', id: 'cmp_raw', encrypted_content: 'blob' }],
-    usage: {
-      input_tokens: 120,
-      output_tokens: 30,
-      total_tokens: 150,
-      input_tokens_details: { cached_tokens: 40 },
-      output_tokens_details: { reasoning_tokens: 10 },
-    },
-  });
-  const fetcher: Fetcher = async url => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{ id: 'gpt-resp', supported_endpoints: ['/responses'] }]));
-    }
-    if (pathname === '/responses') {
-      return new Response(rawBody, { status: 200, headers: { 'content-type': 'application/json' } });
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
-
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const { result } = await runCopilotOp(
-    'openaiResponsesCompact',
-    harness,
-    model,
-    { model: model.id, input: [{ type: 'message', role: 'user', content: 'compact' }] },
-    fetcher,
-  );
-
-  expect(result.outcome.kind).toBe('result');
-  if (result.outcome.kind !== 'result') throw new Error('expected result');
-  expect(typeof result.outcome.value.created_at).toBe('number');
-  expect(result.outcome.value.created_at).toBe(1_770_000_000);
-  expect(typeof result.outcome.value.usage?.input_tokens).toBe('number');
-  expect(result.outcome.value.usage?.input_tokens).toBe(120);
-  expect(result.outcome.value.usage?.output_tokens).toBe(30);
-  expect(result.outcome.value.usage?.total_tokens).toBe(150);
-  expect(result.outcome.value.usage?.input_tokens_details?.cached_tokens).toBe(40);
-  expect(result.outcome.value.usage?.output_tokens_details?.reasoning_tokens).toBe(10);
-});
-
-test('per-model provider default beats operator upstream override — Claude < 4.8 keeps the system rewrite even when the upstream flag is off', async () => {
-  const harness = setupCopilotTest({
+test('per-model provider default beats operator upstream override — Claude < 4.8 keeps the system rewrite', async () => {
+  const { copilotUpstream, repo } = await setupCopilotTest({
     flagOverrides: { 'rewrite-mid-conv-system-to-user': false },
   });
-  const fetcher: Fetcher = async url => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([
-        { id: 'claude-opus-4.6', supported_endpoints: ['/chat/completions'] },
-        { id: 'claude-opus-4.8', supported_endpoints: ['/chat/completions'] },
-        { id: 'gpt-test', supported_endpoints: ['/chat/completions'] },
-      ]));
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
 
-  const models = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const claude46 = models.find(m => m.id === 'claude-opus-4-6');
-  const claude48 = models.find(m => m.id === 'claude-opus-4-8');
-  const gpt = models.find(m => m.id === 'gpt-test');
-  if (!claude46 || !claude48 || !gpt) throw new Error('expected all three models in the emitted catalog');
-
-  assertEquals(claude46.enabledFlags.includes('rewrite-mid-conv-system-to-user'), true);
-  assertEquals(claude48.enabledFlags.includes('rewrite-mid-conv-system-to-user'), false);
-  assertEquals(gpt.enabledFlags.includes('rewrite-mid-conv-system-to-user'), false);
+  await withMockedFetch(
+    request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(copilotModels([
+          { id: 'claude-opus-4.6', supported_endpoints: ['/chat/completions'] },
+          { id: 'claude-opus-4.8', supported_endpoints: ['/chat/completions'] },
+          { id: 'gpt-test', supported_endpoints: ['/chat/completions'] },
+        ]));
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const models = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const claude46 = models.find(m => m.id === 'claude-opus-4-6');
+      const claude48 = models.find(m => m.id === 'claude-opus-4-8');
+      const gpt = models.find(m => m.id === 'gpt-test');
+      if (!claude46 || !claude48 || !gpt) throw new Error('expected all three models');
+      assertEquals(hasFlag(claude46, 'rewrite-mid-conv-system-to-user'), true);
+      assertEquals(hasFlag(claude48, 'rewrite-mid-conv-system-to-user'), false);
+      assertEquals(hasFlag(gpt, 'rewrite-mid-conv-system-to-user'), false);
+    },
+  );
 });
 
 test('Copilot plugin forces stream=true for streaming endpoints and leaves count-tokens/embeddings alone', async () => {
-  const harness = setupCopilotTest();
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const bodies: Record<string, Record<string, unknown>> = {};
-  const fetcher: Fetcher = async (url, init) => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([
-        { id: 'gpt-chat', supported_endpoints: ['/chat/completions'] },
-        { id: 'gpt-resp', supported_endpoints: ['/responses'] },
-        { id: 'claude-msg', supported_endpoints: ['/v1/messages'] },
-        { id: 'emb-mini', supported_endpoints: ['/embeddings'] },
-      ]));
-    }
-    bodies[pathname] = readRequestJson(init);
-    if (pathname === '/chat/completions') return sseResponse('data: [DONE]\n\n');
-    if (pathname === '/responses') return sseResponse(responsesSseBody());
-    if (pathname === '/v1/messages') return sseResponse(anthropicMessagesSseBody());
-    if (pathname === '/v1/messages/count_tokens') return jsonResponse({ input_tokens: 1 });
-    if (pathname === '/embeddings') return jsonResponse({ object: 'list', data: [], model: 'emb-mini' });
-    throw new Error(`Unhandled fetch ${url}`);
-  };
 
-  const models = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const byId = new Map(models.map(model => [model.id, model]));
+  await withMockedFetch(
+    async request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(
+          copilotModels([
+            { id: 'gpt-chat', supported_endpoints: ['/chat/completions'] },
+            { id: 'gpt-resp', supported_endpoints: ['/responses'] },
+            { id: 'claude-msg', supported_endpoints: ['/v1/messages'] },
+            { id: 'emb-mini', supported_endpoints: ['/embeddings'] },
+          ]),
+        );
+      }
+      const path = url.pathname;
+      bodies[path] = (await request.json()) as Record<string, unknown>;
+      if (path === '/chat/completions') return sseResponse('data: [DONE]\n\n');
+      if (path === '/responses') return sseResponse();
+      if (path === '/v1/messages') return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+      if (path === '/v1/messages/count_tokens') return jsonResponse({ input_tokens: 1 });
+      if (path === '/embeddings') return jsonResponse({ object: 'list', data: [], model: 'emb-mini' });
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const models = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const byId = new Map(models.map(model => [model.id, model]));
 
-  await runCopilotOp('openaiChatCompletions', harness, byId.get('gpt-chat')!, { model: 'gpt-chat', messages: [{ role: 'user', content: 'hi' }] }, fetcher);
-  await runCopilotOp('openaiResponses', harness, byId.get('gpt-resp')!, { model: 'gpt-resp', input: [] }, fetcher);
-  await runCopilotOp('anthropicMessages', harness, byId.get('claude-msg')!, { body: { model: 'claude-msg', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] }, fetcher);
-  await runCopilotOp('anthropicMessagesCountTokens', harness, byId.get('claude-msg')!, { body: { model: 'claude-msg', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] }, fetcher);
-  await runCopilotOp('openaiEmbeddings', harness, byId.get('emb-mini')!, { model: 'emb-mini', input: 'hi' }, fetcher);
+      await runCopilotPipeline('openaiChatCompletions', copilotUpstream, repo, byId.get('gpt-chat')!, {
+        model: 'gpt-chat',
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+      await runCopilotPipeline('openaiResponses', copilotUpstream, repo, byId.get('gpt-resp')!, {
+        model: 'gpt-resp',
+        input: [],
+      });
+      await runCopilotPipeline('anthropicMessages', copilotUpstream, repo, byId.get('claude-msg')!, {
+        body: { model: 'claude-msg', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
+      });
+      await runCopilotPipeline('anthropicMessagesCountTokens', copilotUpstream, repo, byId.get('claude-msg')!, {
+        body: { model: 'claude-msg', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
+      });
+      await runCopilotPipeline('openaiEmbeddings', copilotUpstream, repo, byId.get('emb-mini')!, {
+        model: 'emb-mini',
+        input: 'hi',
+      });
+    },
+  );
 
   assertEquals(bodies['/chat/completions'].stream, true);
   assertEquals(bodies['/responses'].stream, true);
@@ -649,22 +469,27 @@ test('Copilot plugin forces stream=true for streaming endpoints and leaves count
 });
 
 test('Copilot plugin merges known-models into the row as it stands after the fetch, not into the pre-fetch snapshot', async () => {
-  const harness = setupCopilotTest();
-  const fetcher: Fetcher = async url => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      const current = readCopilotUpstreamState(harness.getCurrentState());
-      harness.setUpstreamState({
-        ...current,
-        quotaSnapshot: { fetchedAt: 1, data: { observed_at: '2026-08-01T00:00:00.000Z', reset_at: null, quotas: {} } },
-      } satisfies CopilotUpstreamState);
-      return jsonResponse({ object: 'list', data: [{ id: 'm1', supported_endpoints: ['/v1/messages'] }] });
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
+  const harness = await setupCopilotTest();
 
-  await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
+  await withMockedFetch(
+    request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        const current = readCopilotUpstreamState(harness.getCurrentState());
+        harness.setUpstreamState({
+          ...current,
+          quotaSnapshot: { fetchedAt: 1, data: { observed_at: '2026-08-01T00:00:00.000Z', reset_at: null, quotas: {} } },
+        } satisfies CopilotUpstreamState);
+        return jsonResponse({ object: 'list', data: [{ id: 'm1', supported_endpoints: ['/v1/messages'] }] });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      await copilotUpstreamPlugin.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo });
+    },
+  );
 
   const final = readCopilotUpstreamState(harness.getCurrentState());
   if (!final.knownModels) throw new Error('expected knownModels to be persisted');
@@ -674,7 +499,7 @@ test('Copilot plugin merges known-models into the row as it stands after the fet
 });
 
 test('Copilot plugin throws when the upstream fetch fails — no in-provider fallback to stored projection', async () => {
-  const harness = setupCopilotTest();
+  const harness = await setupCopilotTest();
   const seeded = mergeKnownModels(
     emptyKnownModels(),
     { object: 'list', data: [{ id: 'm-prior', name: 'm-prior', version: '1', supported_endpoints: ['/v1/messages'], capabilities: { type: 'chat', limits: {} } }] },
@@ -682,422 +507,500 @@ test('Copilot plugin throws when the upstream fetch fails — no in-provider fal
   );
   harness.setUpstreamState({ knownModels: seeded, copilotToken: null });
 
-  const fetcher: Fetcher = async url => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') return new Response('unavailable', { status: 503 });
-    throw new Error(`Unhandled fetch ${url}`);
-  };
-
-  await assertRejects(() => copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo }));
-});
-
-test('Copilot consumes Anthropic Messages beta intent before serializing its supported wire subset, and omits usageModelKey on count_tokens', async () => {
-  const harness = setupCopilotTest();
-  let upstreamModel: unknown;
-  let upstreamBeta: string | null = null;
-  const betaIntent = ['context-1m-2025-08-07', 'advanced-tool-use-2025-11-20', 'unknown-beta'];
-
-  const fetcher: Fetcher = async (url, init) => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([
-        { id: 'claude-opus-4.6', supported_endpoints: ['/v1/messages'], maxContextWindowTokens: 200_000 },
-        { id: 'claude-opus-4.6-1m', supported_endpoints: ['/v1/messages'], maxContextWindowTokens: 1_000_000 },
-      ]));
-    }
-    if (pathname === '/v1/messages') {
-      upstreamModel = readRequestJson(init).model;
-      upstreamBeta = new Headers(init?.headers).get('anthropic-beta');
-      return sseResponse(anthropicMessagesSseBody());
-    }
-    if (pathname === '/v1/messages/count_tokens') {
-      return jsonResponse({ input_tokens: 42 });
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
-
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const { result } = await runCopilotOp(
-    'anthropicMessages',
-    harness,
-    model,
-    { body: { model: model.id, max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: betaIntent },
-    fetcher,
-  );
-  assertEquals(result.usageModelKey, 'claude-opus-4.6-1m');
-  assertEquals(upstreamModel, 'claude-opus-4.6-1m');
-  assertEquals(upstreamBeta, 'advanced-tool-use-2025-11-20');
-
-  const countTokens = await runCopilotOp(
-    'anthropicMessagesCountTokens',
-    harness,
-    model,
-    { body: { model: model.id, max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: betaIntent },
-    fetcher,
-  );
-  assertEquals(countTokens.result.outcome.kind, 'result');
-  assertEquals('usageModelKey' in countTokens.result, false);
-});
-
-test('Copilot routes speed=fast to the -fast raw variant, stamps usage.speed on message_start, and emits usageModelKey', async () => {
-  const harness = setupCopilotTest();
-  let upstreamBody: Record<string, unknown> | undefined;
-  const fetcher: Fetcher = async (url, init) => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([
-        { id: 'claude-opus-4.6', display_name: 'Claude Opus 4.6', supported_endpoints: ['/v1/messages'] },
-        { id: 'claude-opus-4.6-fast', display_name: 'Claude Opus 4.6 (fast)', supported_endpoints: ['/v1/messages'] },
-      ]));
-    }
-    if (pathname === '/v1/messages') {
-      upstreamBody = readRequestJson(init);
-      return sseResponse(anthropicMessagesSseBody());
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
-
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  assertEquals(model.id, 'claude-opus-4-6');
-
-  const { result, streamItems } = await runCopilotOp(
-    'anthropicMessages',
-    harness,
-    model,
-    { body: { model: model.id, max_tokens: 16, messages: [{ role: 'user', content: 'hi' }], speed: 'fast' }, anthropicBeta: [] },
-    fetcher,
-    { consumeStream: true },
-  );
-
-  assertEquals(result.outcome.kind, 'stream');
-  assertEquals(result.usageModelKey, 'claude-opus-4.6-fast');
-  assertEquals(upstreamBody?.model, 'claude-opus-4.6-fast');
-  assertEquals(upstreamBody !== undefined && 'speed' in upstreamBody, false);
-
-  const events = streamItems as Array<{ type: string; message?: { usage: Record<string, unknown> }; usage?: Record<string, unknown> }>;
-  const messageStart = events.find(e => e.type === 'message_start');
-  assertEquals(messageStart?.message?.usage.speed, 'fast');
-  const messageDelta = events.find(e => e.type === 'message_delta');
-  assertEquals(messageDelta?.usage !== undefined && 'speed' in messageDelta.usage, false);
-});
-
-test('Copilot rewrites upstream context-window failures and omits usageModelKey on error outcomes', async () => {
-  const harness = setupCopilotTest();
-  const fetcher: Fetcher = async url => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{ id: 'claude-haiku-4.5', supported_endpoints: ['/v1/messages'] }]));
-    }
-    if (pathname === '/v1/messages') {
-      return new Response('Request body is too large for model context window', { status: 413 });
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
-
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const { result } = await runCopilotOp(
-    'anthropicMessages',
-    harness,
-    model,
-    { body: { model: model.id, max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] },
-    fetcher,
-  );
-
-  if (result.outcome.kind !== 'error') throw new Error('expected rewritten context-window error');
-  assertEquals(result.outcome.error.status, 400);
-  assertEquals(result.outcome.error.headers !== undefined ? getHeader(result.outcome.error.headers, 'content-type') : undefined, 'application/json');
-  assertEquals(result.outcome.error.body, {
-    type: 'error',
-    error: {
-      type: 'invalid_request_error',
-      message: PROMPT_TOO_LONG_MESSAGE,
+  await withMockedFetch(
+    request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') return new Response('unavailable', { status: 503 });
+      throw new Error(`Unhandled fetch ${request.url}`);
     },
-  });
-  assertEquals('usageModelKey' in result, false);
+    async () => {
+      await assertRejects(() => copilotUpstreamPlugin.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo }));
+    },
+  );
 });
 
-test('Copilot returns local 400 invalid_request_error when speed=fast hits a model without a -fast variant without calling upstream', async () => {
-  const harness = setupCopilotTest();
-  let anthropicMessagesHit = false;
-  const fetcher: Fetcher = async url => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{ id: 'claude-haiku-4.5', supported_endpoints: ['/v1/messages'] }]));
-    }
-    if (pathname === '/v1/messages') {
-      anthropicMessagesHit = true;
-      return sseResponse(anthropicMessagesSseBody());
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
+const fastModelCatalog = () =>
+  copilotModels([
+    { id: 'claude-opus-4.6', display_name: 'Claude Opus 4.6', supported_endpoints: ['/v1/messages'] },
+    { id: 'claude-opus-4.6-fast', display_name: 'Claude Opus 4.6 (fast)', supported_endpoints: ['/v1/messages'] },
+  ]);
 
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const { result } = await runCopilotOp(
-    'anthropicMessages',
-    harness,
-    model,
-    { body: { model: model.id, max_tokens: 16, messages: [{ role: 'user', content: 'hi' }], speed: 'fast' }, anthropicBeta: [] },
-    fetcher,
+const betaModelCatalog = () => copilotModels([
+  { id: 'claude-opus-4.6', supported_endpoints: ['/v1/messages'], maxContextWindowTokens: 200_000 },
+  { id: 'claude-opus-4.6-1m', supported_endpoints: ['/v1/messages'], maxContextWindowTokens: 1_000_000 },
+]);
+
+const betaIntent = ['context-1m-2025-08-07', 'advanced-tool-use-2025-11-20', 'unknown-beta'];
+
+test('Copilot consumes Anthropic Messages beta intent before serializing its supported wire subset, emits usageModelKey on messages, and omits it on count_tokens', async () => {
+  const { copilotUpstream, repo } = await setupCopilotTest();
+  let upstreamMessagesModel: unknown;
+  let upstreamCountTokensModel: unknown;
+  let upstreamBeta: string | null = null;
+
+  await withMockedFetch(
+    async request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') return jsonResponse(betaModelCatalog());
+      if (url.pathname === '/v1/messages') {
+        upstreamMessagesModel = ((await request.json()) as Record<string, unknown>).model;
+        upstreamBeta = request.headers.get('anthropic-beta');
+        return sseResponse(anthropicMessagesSseBody());
+      }
+      if (url.pathname === '/v1/messages/count_tokens') {
+        upstreamCountTokensModel = ((await request.json()) as Record<string, unknown>).model;
+        return jsonResponse({ input_tokens: 42 });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const msgRun = await runCopilotPipeline('anthropicMessages', copilotUpstream, repo, upstreamModel, {
+        body: { model: upstreamModel.id, max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: betaIntent,
+      });
+      assertEquals(msgRun.exit.usageModelKey, 'claude-opus-4.6-1m');
+
+      const countRun = await runCopilotPipeline('anthropicMessagesCountTokens', copilotUpstream, repo, upstreamModel, {
+        body: { model: upstreamModel.id, max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: betaIntent,
+      });
+      // Non-billable count_tokens MUST omit usageModelKey even when a variant id was dispatched.
+      assertEquals(countRun.exit.usageModelKey, undefined);
+      assertEquals(countRun.exit.outcome, { kind: 'result', value: { input_tokens: 42 } });
+    },
+  );
+
+  assertEquals(upstreamMessagesModel, 'claude-opus-4.6-1m');
+  assertEquals(upstreamCountTokensModel, 'claude-opus-4.6-1m');
+  assertEquals(upstreamBeta, 'advanced-tool-use-2025-11-20');
+});
+
+test('Copilot plugin routes speed=fast to the -fast raw variant, emits usageModelKey, and stamps usage.speed on the way out', async () => {
+  const { copilotUpstream, repo } = await setupCopilotTest();
+  let upstreamBody: Record<string, unknown> | undefined;
+
+  await withMockedFetch(
+    async request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') return jsonResponse(fastModelCatalog());
+      if (url.pathname === '/v1/messages') {
+        upstreamBody = (await request.json()) as Record<string, unknown>;
+        return sseResponse(anthropicMessagesSseBody());
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      assertEquals(upstreamModel.id, 'claude-opus-4-6');
+
+      const { exit, events } = await runCopilotPipeline('anthropicMessages', copilotUpstream, repo, upstreamModel, {
+        body: { model: upstreamModel.id, max_tokens: 16, messages: [{ role: 'user', content: 'hi' }], speed: 'fast' },
+        anthropicBeta: [],
+      });
+
+      assertEquals(exit.outcome.kind, 'stream');
+      assertEquals(exit.usageModelKey, 'claude-opus-4.6-fast');
+
+      const okVals = events.flatMap(item => (item.ok ? [item.value] : []));
+      const messageStart = okVals.find(e => e.type === 'message_start');
+      if (messageStart?.type !== 'message_start') throw new Error('expected message_start');
+      assertEquals(messageStart.message.usage.speed, 'fast');
+
+      const messageDelta = okVals.find(e => e.type === 'message_delta');
+      if (messageDelta?.type !== 'message_delta') throw new Error('expected message_delta');
+      assertEquals('speed' in messageDelta.usage, false);
+    },
+  );
+
+  assertEquals(upstreamBody?.model, 'claude-opus-4.6-fast');
+  if (!upstreamBody) throw new Error('expected /v1/messages to be hit');
+  assertEquals('speed' in upstreamBody, false);
+});
+
+test('Copilot plugin carries the rewritten context-window failure status and headers and omits usageModelKey on error', async () => {
+  const { copilotUpstream, repo } = await setupCopilotTest();
+
+  await withMockedFetch(
+    request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(copilotModels([{ id: 'claude-haiku-4.5', supported_endpoints: ['/v1/messages'] }]));
+      }
+      if (url.pathname === '/v1/messages') {
+        return new Response('Request body is too large for model context window', { status: 413 });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const [model] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const { exit } = await runCopilotPipeline('anthropicMessages', copilotUpstream, repo, model, {
+        body: { model: model.id, max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        anthropicBeta: [],
+      });
+
+      if (exit.outcome.kind !== 'error') throw new Error('expected rewritten context-window error');
+      assertEquals(exit.usageModelKey, undefined);
+      assertEquals(exit.outcome.error.status, 400);
+      assertEquals(getHeader(exit.outcome.error.headers ?? [], 'content-type'), 'application/json');
+      const body = JSON.parse(textDecoder.decode(exit.outcome.error.body ?? new Uint8Array(0))) as { error: { message: string } };
+      assertEquals(body.error.message, PROMPT_TOO_LONG_MESSAGE);
+    },
+  );
+});
+
+test('Copilot plugin returns HTTP 400 invalid_request_error with http: null when speed=fast hits a model without a -fast variant', async () => {
+  const { copilotUpstream, repo } = await setupCopilotTest();
+  let anthropicMessagesHit = false;
+
+  await withMockedFetch(
+    request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(copilotModels([{ id: 'claude-haiku-4.5', supported_endpoints: ['/v1/messages'] }]));
+      }
+      if (url.pathname === '/v1/messages') {
+        anthropicMessagesHit = true;
+        return sseResponse();
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const [upstreamModel] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const { exit } = await runCopilotPipeline('anthropicMessages', copilotUpstream, repo, upstreamModel, {
+        body: { model: upstreamModel.id, max_tokens: 16, messages: [{ role: 'user', content: 'hi' }], speed: 'fast' },
+        anthropicBeta: [],
+      });
+
+      assertEquals(exit.http, null);
+      assertEquals(exit.usageModelKey, undefined);
+      if (exit.outcome.kind !== 'error') throw new Error('expected 400 error');
+      assertEquals(exit.outcome.error.source, 'local');
+      assertEquals(exit.outcome.error.status, 400);
+      const body = JSON.parse(textDecoder.decode(exit.outcome.error.body ?? new Uint8Array(0))) as {
+        type: string;
+        error: { type: string; message: string };
+      };
+      assertEquals(body.type, 'error');
+      assertEquals(body.error.type, 'invalid_request_error');
+      assertEquals(body.error.message, "'claude-haiku-4-5' does not support the `speed` parameter.");
+    },
   );
 
   assertEquals(anthropicMessagesHit, false);
-  assertEquals(result.http, null);
-  assertEquals('usageModelKey' in result, false);
-  if (result.outcome.kind !== 'error') throw new Error('expected error outcome');
-  assertEquals(result.outcome.error.source, 'local');
-  assertEquals(result.outcome.error.status, 400);
-  assertEquals(result.outcome.error.body, {
-    type: 'error',
-    error: {
-      type: 'invalid_request_error',
-      message: "'claude-haiku-4-5' does not support the `speed` parameter.",
-    },
-  });
 });
 
-test('Copilot image edits keeps multipart uploads free of a JSON content-type', async () => {
-  const harness = setupCopilotTest();
+test('Copilot image edits keeps multipart uploads with pure Uint8Array serialization and multipart boundary', async () => {
+  const { copilotUpstream, repo } = await setupCopilotTest();
   let captured: { path: string; contentType: string | null; body: string } | undefined;
-  const fetcher: Fetcher = async (url, init) => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{
-        id: 'gpt-image-2.5-flare',
-        capabilitiesType: 'image',
-        supported_endpoints: ['/v1/images/generations', '/v1/images/edits'],
-      }]));
-    }
-    const rawBody = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : String(init?.body ?? '');
-    captured = {
-      path: pathname,
-      contentType: new Headers(init?.headers).get('content-type'),
-      body: rawBody,
-    };
-    return jsonResponse({ created: 1, data: [{ b64_json: 'AAAA' }] });
-  };
 
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const { result } = await runCopilotOp(
-    'openaiImagesEdits',
-    harness,
-    model,
-    {
-      images: [{ type: 'upload', file: { name: 'in.png', mediaType: 'image/png', bytes: new Uint8Array([0x89, 0x50, 0x4E, 0x47]) } }],
-      parameters: { prompt: 'make it blue' },
+  await withMockedFetch(
+    async request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse({
+          object: 'list',
+          data: [{
+            id: 'gpt-image-2.5-flare',
+            name: 'gpt-image-2.5-flare',
+            version: '1',
+            supported_endpoints: ['/v1/images/generations', '/v1/images/edits'],
+            capabilities: { type: 'image', limits: {} },
+          }],
+        });
+      }
+      captured = {
+        path: url.pathname,
+        contentType: request.headers.get('content-type'),
+        body: await request.text(),
+      };
+      return jsonResponse({ created: 1, data: [{ b64_json: 'AAAA' }] });
     },
-    fetcher,
+    async () => {
+      const [model] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const { exit } = await runCopilotPipeline('openaiImagesEdits', copilotUpstream, repo, model, {
+        images: [{
+          type: 'upload',
+          file: { name: 'in.png', mediaType: 'image/png', bytes: new Uint8Array([0x89, 0x50, 0x4E, 0x47]) },
+        }],
+        parameters: { prompt: 'make it blue' },
+      });
+      assertEquals(exit.http?.status, 200);
+      assertEquals(exit.outcome, { kind: 'result', value: { created: 1, data: [{ b64_json: 'AAAA' }] } });
+    },
   );
 
-  assertEquals(result.outcome.kind, 'result');
-  assertEquals(result.http?.status, 200);
   assertEquals(captured?.path, '/v1/images/edits');
   assertEquals(captured?.contentType?.startsWith('multipart/form-data; boundary='), true);
   assertEquals(captured?.body.includes('name="image"'), true);
   assertEquals(captured?.body.includes('name="prompt"'), true);
 });
 
-test('Copilot persists the quota snapshot a data-plane response carries via detached worker', async () => {
-  const harness = setupCopilotTest();
-  const fetcher: Fetcher = async url => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{ id: 'gpt-chat', supported_endpoints: ['/chat/completions'] }]));
-    }
-    if (pathname === '/chat/completions') {
-      return sseResponse('data: [DONE]\n\n', 200, {
-        'x-quota-snapshot-chat': 'ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2026-09-01T00%3A00%3A00Z&totRem=-1',
-        'x-quota-snapshot-premium_interactions': 'ent=300&ov=0.0&ovPerm=false&rem=90.0&rst=2026-09-01T00%3A00%3A00Z&totRem=270',
-      });
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
+test('Copilot plugin persists the quota snapshot a data-plane response carries via scope.detach', async () => {
+  const harness = await setupCopilotTest();
 
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const { errors } = await runCopilotOp(
-    'openaiChatCompletions',
-    harness,
-    model,
-    { model: model.id, messages: [{ role: 'user', content: 'hi' }] },
-    fetcher,
+  await withMockedFetch(
+    request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(copilotModels([{ id: 'gpt-chat', supported_endpoints: ['/chat/completions'] }]));
+      }
+      if (url.pathname === '/chat/completions') {
+        return sseResponse('data: [DONE]\n\n', 200, {
+          'x-quota-snapshot-chat': 'ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2026-09-01T00%3A00%3A00Z&totRem=-1',
+          'x-quota-snapshot-premium_interactions': 'ent=300&ov=0.0&ovPerm=false&rem=90.0&rst=2026-09-01T00%3A00%3A00Z&totRem=270',
+        });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const [model] = await copilotUpstreamPlugin.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo });
+      await runCopilotPipeline('openaiChatCompletions', harness.copilotUpstream, harness.repo, model, {
+        model: model.id,
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+    },
   );
 
-  assertEquals(errors, []);
   const snapshot = readCopilotUpstreamState(harness.getCurrentState()).quotaSnapshot;
   assertEquals(snapshot?.data.quotas.premium_interactions.quota_remaining, 270);
   assertEquals(snapshot?.data.quotas.chat.unlimited, true);
   assertEquals(snapshot?.data.reset_at, '2026-09-01T00:00:00Z');
 });
 
-test('Copilot returns the upstream response when passive quota headers are malformed', async () => {
-  const harness = setupCopilotTest();
-  const fetcher: Fetcher = async url => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{ id: 'gpt-chat', supported_endpoints: ['/chat/completions'] }]));
-    }
-    if (pathname === '/chat/completions') {
-      return sseResponse('data: [DONE]\n\n', 200, {
-        'x-quota-snapshot-premium_interactions': 'ent=-2&ov=0.0&ovPerm=false&rem=0.0&rst=2026-09-01T00%3A00%3A00Z&totRem=0',
-      });
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
+test('Copilot plugin returns the upstream response when passive quota headers are malformed', async () => {
+  const harness = await setupCopilotTest();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const { result, errors } = await runCopilotOp(
-    'openaiChatCompletions',
-    harness,
-    model,
-    { model: model.id, messages: [{ role: 'user', content: 'hi' }] },
-    fetcher,
+  await withMockedFetch(
+    request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(copilotModels([{ id: 'gpt-chat', supported_endpoints: ['/chat/completions'] }]));
+      }
+      if (url.pathname === '/chat/completions') {
+        return sseResponse('data: [DONE]\n\n', 200, {
+          'x-quota-snapshot-premium_interactions': 'ent=-2&ov=0.0&ovPerm=false&rem=0.0&rst=2026-09-01T00%3A00%3A00Z&totRem=0',
+        });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const [model] = await copilotUpstreamPlugin.getModels(harness.copilotUpstream, { fetcher: directFetcher, repo: harness.repo });
+      const { exit } = await runCopilotPipeline('openaiChatCompletions', harness.copilotUpstream, harness.repo, model, {
+        model: model.id,
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+      assertEquals(exit.outcome.kind, 'stream');
+    },
   );
 
-  assertEquals(result.outcome.kind, 'stream');
-  assertEquals(errors, []);
   assertEquals(readCopilotUpstreamState(harness.getCurrentState()).quotaSnapshot, null);
+  warn.mockRestore();
 });
 
-test('Copilot merges the -fast raw variant, reaches it through service_tier, and emits usageModelKey only when remapped', async () => {
-  const harness = setupCopilotTest();
+test('Copilot plugin merges the -fast raw variant and reaches it through service_tier with usageModelKey', async () => {
+  const { copilotUpstream, repo } = await setupCopilotTest();
   const sent: Record<string, unknown>[] = [];
-  const fetcher: Fetcher = async (url, init) => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([
-        { id: 'gpt-5.6-sol', supported_endpoints: ['/responses'] },
-        { id: 'gpt-5.6-sol-fast', supported_endpoints: ['/responses'] },
-        { id: 'grok-code-fast', supported_endpoints: ['/responses'] },
-      ]));
-    }
-    if (pathname === '/responses') {
-      sent.push(readRequestJson(init));
-      return sseResponse(responsesSseBody());
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
+  const usageKeys: (string | undefined)[] = [];
+  let listed: string[] = [];
 
-  const models = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  assertEquals(models.map(m => m.id), ['gpt-5.6-sol', 'grok-code-fast']);
-  const sol = models.find(m => m.id === 'gpt-5.6-sol')!;
+  await withMockedFetch(
+    async request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(
+          copilotModels([
+            { id: 'gpt-5.6-sol', supported_endpoints: ['/responses'] },
+            { id: 'gpt-5.6-sol-fast', supported_endpoints: ['/responses'] },
+            { id: 'grok-code-fast', supported_endpoints: ['/responses'] },
+          ]),
+        );
+      }
+      if (url.pathname === '/responses') {
+        sent.push((await request.json()) as Record<string, unknown>);
+        return sseResponse();
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const models = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      listed = models.map(model => model.id);
+      const sol = models.find(model => model.id === 'gpt-5.6-sol')!;
 
-  const base = await runCopilotOp('openaiResponses', harness, sol, { model: sol.id, input: [] }, fetcher);
-  const priority = await runCopilotOp('openaiResponses', harness, sol, { model: sol.id, input: [], service_tier: 'priority' }, fetcher);
-  const fast = await runCopilotOp('openaiResponses', harness, sol, { model: sol.id, input: [], service_tier: 'fast' }, fetcher);
-  const flex = await runCopilotOp('openaiResponses', harness, sol, { model: sol.id, input: [], service_tier: 'flex' }, fetcher);
+      for (const tier of [undefined, 'priority', 'fast', 'flex'] as const) {
+        const { exit } = await runCopilotPipeline('openaiResponses', copilotUpstream, repo, sol, {
+          model: sol.id,
+          input: [],
+          ...(tier !== undefined ? { service_tier: tier } : {}),
+        });
+        usageKeys.push(exit.usageModelKey);
+      }
+    },
+  );
 
+  assertEquals(listed, ['gpt-5.6-sol', 'grok-code-fast']);
   assertEquals(sent.map(body => body.model), ['gpt-5.6-sol', 'gpt-5.6-sol-fast', 'gpt-5.6-sol-fast', 'gpt-5.6-sol']);
   assertEquals(sent.every(body => !('service_tier' in body)), true);
-  assertEquals('usageModelKey' in base.result, false);
-  assertEquals(priority.result.usageModelKey, 'gpt-5.6-sol-fast');
-  assertEquals(fast.result.usageModelKey, 'gpt-5.6-sol-fast');
-  assertEquals('usageModelKey' in flex.result, false);
+  assertEquals(usageKeys, [undefined, 'gpt-5.6-sol-fast', 'gpt-5.6-sol-fast', undefined]);
 });
 
-test('Copilot derives decision endpoints and forwards System One and OpenAI Decisions bodies', async () => {
-  const harness = setupCopilotTest();
-  const sent: Array<{ path: string; body: Record<string, unknown> }> = [];
-  const fetcher: Fetcher = async (url, init) => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([
-        { id: 'microsoft-decision-1', supported_endpoints: ['/v1/systemone'] },
-        { id: 'gpt-6-luna-decisions', capabilitiesType: 'decisions', supported_endpoints: ['/v1/decisions'] },
-      ]));
-    }
-    if (pathname === '/v1/systemone') {
-      sent.push({ path: pathname, body: readRequestJson(init) });
-      return jsonResponse({
+test('Copilot plugin derives decision endpoints and returns raw Uint8Array bytes for System One and OpenAI Decisions', async () => {
+  const { copilotUpstream, repo } = await setupCopilotTest();
+  const sent: { path: string; body: Record<string, unknown> }[] = [];
+
+  await withMockedFetch(
+    async request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(
+          copilotModels([
+            { id: 'microsoft-decision-1', supported_endpoints: ['/v1/systemone'] },
+            { id: 'gpt-6-luna-decisions', capabilitiesType: 'decisions', supported_endpoints: ['/v1/decisions'] },
+          ]),
+        );
+      }
+      if (url.pathname === '/v1/systemone') {
+        sent.push({ path: url.pathname, body: (await request.json()) as Record<string, unknown> });
+        return jsonResponse({
+          model: 'microsoft-decision-1',
+          answers: { team: { type: 'choice', choice: 'engineering', confidence: 0.99, probabilities: { engineering: 0.99, billing: 0.01 } } },
+          usage: { input_tokens: 56, output_tokens: 1 },
+        });
+      }
+      if (url.pathname === '/v1/decisions') {
+        sent.push({ path: url.pathname, body: (await request.json()) as Record<string, unknown> });
+        return jsonResponse({
+          model: 'gpt-6-luna',
+          answers: [{ type: 'predicate', name: 'p', probability: 1 }],
+          usage: { input_tokens: 158, output_tokens: 0 },
+        });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const models = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const systemOne = models.find(model => model.id === 'microsoft-decision-1')!;
+      assertEquals(systemOne.kind, 'decision');
+      assertEquals(systemOne.endpoints, { decision: {} });
+      assertEquals(systemOne.decisionTarget, { protocol: 'typesafe-systemone' });
+
+      const parsedSysOne = parseDecisionRequest('typesafe-systemone', {
         model: 'microsoft-decision-1',
-        answers: { team: { type: 'choice', choice: 'engineering', confidence: 0.99, probabilities: { engineering: 0.99, billing: 0.01 } } },
-        usage: { input_tokens: 56, output_tokens: 1 },
+        state: 'The API returns 500 on every call.',
+        questions: { team: { type: 'choice', instructions: 'Which team?', criteria: { billing: 'Charges', engineering: 'Bugs' } } },
       });
-    }
-    if (pathname === '/v1/decisions') {
-      sent.push({ path: pathname, body: readRequestJson(init) });
-      return jsonResponse({
-        model: 'gpt-6-luna',
-        answers: [{ type: 'predicate', name: 'p', probability: 1 }],
-        usage: { input_tokens: 158, output_tokens: 0 },
+      const sysOneRun = await runCopilotPipeline('decision', copilotUpstream, repo, systemOne, parsedSysOne.request);
+      assertEquals(sysOneRun.exit.http?.status, 200);
+      if (sysOneRun.exit.outcome.kind !== 'result') throw new Error('expected bytes result');
+      expect(sysOneRun.exit.outcome.value).toBeInstanceOf(Uint8Array);
+      expect(JSON.parse(textDecoder.decode(sysOneRun.exit.outcome.value))).toMatchObject({ model: 'microsoft-decision-1' });
+
+      const openaiDec = models.find(model => model.id === 'gpt-6-luna-decisions')!;
+      assertEquals(openaiDec.decisionTarget, { protocol: 'openai-decisions' });
+      const parsedOpenAI = parseDecisionRequest('openai-decisions', {
+        model: 'gpt-6-luna-decisions',
+        input: 'The API returns 500 on every call.',
+        questions: [{ type: 'predicate', name: 'p', instructions: 'Is this a bug?' }],
       });
-    }
-    throw new Error(`Unhandled fetch ${url}`);
-  };
-
-  const models = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const sysOne = models.find(m => m.id === 'microsoft-decision-1')!;
-  const openaiDec = models.find(m => m.id === 'gpt-6-luna-decisions')!;
-
-  assertEquals(sysOne.kind, 'decision');
-  assertEquals(sysOne.endpoints, { decision: {} });
-  assertEquals(sysOne.decisionTarget, { protocol: 'typesafe-systemone' });
-  assertEquals(openaiDec.decisionTarget, { protocol: 'openai-decisions' });
-
-  const parsedSysOne = parseDecisionRequest('typesafe-systemone', {
-    model: 'microsoft-decision-1',
-    state: 'The API returns 500 on every call.',
-    questions: { team: { type: 'choice', instructions: 'Which team?', criteria: { billing: 'Charges', engineering: 'Bugs' } } },
-  });
-  const sysOneRes = await runCopilotOp('decision', harness, sysOne, parsedSysOne.request, fetcher);
-  assertEquals(sysOneRes.result.outcome.kind, 'result');
-  assertEquals(sysOneRes.result.http?.status, 200);
-
-  const parsedOpenAI = parseDecisionRequest('openai-decisions', {
-    model: 'gpt-6-luna-decisions',
-    input: 'The API returns 500 on every call.',
-    questions: [{ type: 'predicate', name: 'p', instructions: 'Is this a bug?' }],
-  });
-  const openaiRes = await runCopilotOp('decision', harness, openaiDec, parsedOpenAI.request, fetcher);
-  assertEquals(openaiRes.result.outcome.kind, 'result');
-  assertEquals(openaiRes.result.http?.status, 200);
-
-  assertEquals(sent[0].path, '/v1/systemone');
-  assertEquals(sent[0].body.model, 'microsoft-decision-1');
-  assertEquals(sent[0].body.state, 'The API returns 500 on every call.');
-  assertEquals(sent[1].path, '/v1/decisions');
-  assertEquals(sent[1].body.model, 'gpt-6-luna-decisions');
-  assertEquals(sent[1].body.input, 'The API returns 500 on every call.');
-});
-
-test('Copilot openaiImagesGenerations sends JSON body to /v1/images/generations', async () => {
-  const harness = setupCopilotTest();
-  let capturedPath = '';
-  let capturedBody: Record<string, unknown> | undefined;
-  const fetcher: Fetcher = async (url, init) => {
-    const pathname = new URL(url).pathname;
-    if (pathname === '/copilot_internal/v2/token') return tokenJson();
-    if (pathname === '/models') {
-      return jsonResponse(copilotModels([{
-        id: 'gpt-image-2.5-flare',
-        capabilitiesType: 'image',
-        supported_endpoints: ['/v1/images/generations'],
-      }]));
-    }
-    capturedPath = pathname;
-    capturedBody = readRequestJson(init);
-    return jsonResponse({ created: 1, data: [{ b64_json: 'AAAA' }] });
-  };
-
-  const [model] = await copilotUpstreamPlugin.getModels(harness.record, { fetcher, repo: harness.repo });
-  const { result } = await runCopilotOp(
-    'openaiImagesGenerations',
-    harness,
-    model,
-    { model: model.id, prompt: 'a mountain sunrise' },
-    fetcher,
+      const openaiRun = await runCopilotPipeline('decision', copilotUpstream, repo, openaiDec, parsedOpenAI.request);
+      assertEquals(openaiRun.exit.http?.status, 200);
+      if (openaiRun.exit.outcome.kind !== 'result') throw new Error('expected bytes result');
+      expect(openaiRun.exit.outcome.value).toBeInstanceOf(Uint8Array);
+      expect(JSON.parse(textDecoder.decode(openaiRun.exit.outcome.value))).toMatchObject({ model: 'gpt-6-luna' });
+    },
   );
 
-  assertEquals(result.outcome.kind, 'result');
-  assertEquals(capturedPath, '/v1/images/generations');
-  assertEquals(capturedBody?.model, 'gpt-image-2.5-flare');
-  assertEquals(capturedBody?.prompt, 'a mountain sunrise');
+  assertEquals(sent.map(entry => entry.path), ['/v1/systemone', '/v1/decisions']);
+  assertEquals(sent[0].body.model, 'microsoft-decision-1');
+  assertEquals(sent[1].body.model, 'gpt-6-luna-decisions');
+});
+
+test('Copilot Chat Completions honors payload.n expectedChoices stream completeness', async () => {
+  const { copilotUpstream, repo } = await setupCopilotTest();
+  const incompleteForTwo = 'data: {"id":"turn","object":"chat.completion.chunk","created":1,"model":"gpt-chat","choices":[{"index":0,"delta":{"content":"a"},"finish_reason":"stop"}]}\n\n';
+
+  await withMockedFetch(
+    request => {
+      const pre = copilotPreflight(request);
+      if (pre) return pre;
+      const url = new URL(request.url);
+      if (url.pathname === '/models') {
+        return jsonResponse(copilotModels([{ id: 'gpt-chat', supported_endpoints: ['/chat/completions'] }]));
+      }
+      if (url.pathname === '/chat/completions') {
+        return sseResponse(incompleteForTwo);
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const [model] = await copilotUpstreamPlugin.getModels(copilotUpstream, { fetcher: directFetcher, repo });
+      const { events } = await runCopilotPipeline('openaiChatCompletions', copilotUpstream, repo, model, {
+        model: model.id,
+        messages: [{ role: 'user', content: 'hi' }],
+        n: 2,
+      });
+      const last = events.at(-1);
+      expect(last?.ok).toBe(false);
+      if (last && !last.ok) expect(last.error.kind).toBe('incomplete');
+    },
+  );
+});
+
+test('Copilot token endpoint 429 + Retry-After surfaces as failover-eligible ProtocolError with http: null', async () => {
+  const { copilotUpstream, repo } = await setupCopilotTest();
+  const model: UpstreamModel = {
+    id: 'gpt-chat',
+    upstreamModelId: 'gpt-chat',
+    limits: {},
+    kind: 'chat',
+    endpoints: { openaiChatCompletions: {} },
+    opaqueBlobCompatibilityScope: { bindToUpstream: true },
+    enabledFlags: [],
+    upstreamData: { rawModels: [{ id: 'gpt-chat', supported_endpoints: ['/chat/completions'] }] },
+  };
+
+  await withMockedFetch(
+    request => {
+      const url = new URL(request.url);
+      if (url.pathname === '/copilot_internal/v2/token') {
+        return new Response('rate limit exceeded', {
+          status: 429,
+          headers: { 'retry-after': '17' },
+        });
+      }
+      throw new Error(`Unhandled fetch ${request.url}`);
+    },
+    async () => {
+      const { exit } = await runCopilotPipeline('openaiChatCompletions', copilotUpstream, repo, model, {
+        model: model.id,
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+      assertEquals(exit.http, null);
+      if (exit.outcome.kind !== 'error') throw new Error('expected 429 ProtocolError');
+      assertEquals(exit.outcome.error.source, 'upstream');
+      assertEquals(exit.outcome.error.status, 429);
+      assertEquals(getHeader(exit.outcome.error.headers ?? [], 'retry-after'), '17');
+    },
+  );
 });

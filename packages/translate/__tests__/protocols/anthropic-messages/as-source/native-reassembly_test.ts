@@ -25,8 +25,8 @@ test.each(['complete', 'truncated'] as const)('reads only the current native blo
   const trip = expectTrip(await routeAnthropicMessagesViaOpenAIResponses({
     model: 'source', max_tokens: 4096, stream: true, messages: [{ role: 'user', content: 'question' }],
   }, { sidecarCodec: codec }));
-  const upstream = async function* () {
-    for (const frame of openaiResponsesResultToEvents({
+  const frames = async function* () {
+    yield* openaiResponsesResultToEvents({
       id: 'response', object: 'response', model: 'target',
       status: mode === 'complete' ? 'completed' : 'incomplete',
       output: Array.from({ length: count }, (_, index) => ({
@@ -36,9 +36,12 @@ test.each(['complete', 'truncated'] as const)('reads only the current native blo
       })),
       error: null, incomplete_details: mode === 'complete' ? null : { reason: 'max_output_tokens' },
       usage: { input_tokens: 1, output_tokens: count, total_tokens: count + 1 },
-    })) yield frame.event;
+    });
   };
-  const result = await reassembleAnthropicMessagesEvents(trip.events(upstream()));
+  const events = async function* () {
+    for await (const frame of trip.events(frames())) if (frame.type === 'event') yield frame.event;
+  };
+  const result = await reassembleAnthropicMessagesEvents(events());
   const tools = Array.from({ length: count }, (_, index) => ({
     type: 'tool_use' as const, id: `call_${index}`, name: 'lookup', input: { index },
   }));

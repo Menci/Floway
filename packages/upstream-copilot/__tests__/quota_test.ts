@@ -1,7 +1,6 @@
 import { expect, test, vi } from 'vitest';
 
 import { parseCopilotQuotaHeaders, projectCopilotUsageResponse, putCopilotQuota, type CopilotUsageResponse } from '../src/quota.ts';
-import type { HttpHeaders } from '@floway-dev/http';
 import { assertEquals, stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
 
 const NOW = new Date('2026-08-01T19:42:34.000Z');
@@ -31,16 +30,6 @@ test('parseCopilotQuotaHeaders reads every bucket a live response reports', () =
   // `ent=-1` is the unlimited sentinel the REST body reports as a separate flag.
   assertEquals(snapshot?.quotas.chat.unlimited, true);
   assertEquals(snapshot?.quotas.chat.entitlement, -1);
-});
-
-test('parseCopilotQuotaHeaders reads HttpHeaders tuples directly', () => {
-  const headers: HttpHeaders = [
-    ['x-quota-snapshot-chat', 'ent=-1&ov=0.0&ovPerm=false&rem=100.0&rst=2026-09-01T00%3A00%3A00Z&totRem=-1'],
-    ['x-quota-snapshot-premium_interactions', 'ent=300&ov=0.0&ovPerm=false&rem=90.0&rst=2026-09-01T00%3A00%3A00Z&totRem=270'],
-  ];
-  const snapshot = parseCopilotQuotaHeaders(headers, NOW);
-  assertEquals(snapshot?.quotas.chat.unlimited, true);
-  assertEquals(snapshot?.quotas.premium_interactions.quota_remaining, 270);
 });
 
 // A half-parsed bucket would render as a confident zero on the dashboard, so

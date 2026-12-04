@@ -1,6 +1,11 @@
-import type { SseWireEvent } from '../common/decode-sse-events.ts';
-import type { JsonObject } from '../common/json.ts';
-import type { MultipartFile } from '../common/multipart.ts';
+import {
+  decodeSSEFrames,
+  decodeTargetStreamFrames,
+  openaiErrorPayloadMessage,
+  type ProtocolStreamError,
+  type SseFrame,
+  type StreamResult,
+} from '../common/index.ts';
 
 // JSON payload accepted by POST /v1/images/generations. Field set follows
 // OpenAI's reference for gpt-image-* and legacy dall-e-* (dall-e is
@@ -34,23 +39,83 @@ export type OpenAIImageEditReference =
   | { image_url: string; file_id?: never; [key: string]: unknown }
   | { file_id: string; image_url?: never; [key: string]: unknown };
 
-export type OpenAIImagesEditsInput =
-  | { type: 'upload'; file: MultipartFile }
-  | { type: 'inline'; reference: OpenAIImageEditReference & { image_url: string } }
-  | { type: 'reference'; reference: OpenAIImageEditReference };
-
-export interface OpenAIImagesEditsPayload {
-  readonly images: readonly OpenAIImagesEditsInput[];
-  readonly mask?: OpenAIImagesEditsInput;
-  readonly parameters: JsonObject;
-}
-
-// https://developers.openai.com/api/reference/resources/images
+// Streaming SSE events emitted by POST /v1/images/generations and
+// POST /v1/images/edits when `stream: true`. Generations and edits use
+// distinct event prefixes (`image_generation.*` vs `image_edit.*`), so
+// suffix predicates keep both endpoints on one open wire shape.
+// https://developers.openai.com/api/reference/resources/images/methods/generate
 export interface OpenAIImagesStreamEvent {
   type?: string;
   [key: string]: unknown;
 }
 
-export type OpenAIImagesStreamItem = SseWireEvent<OpenAIImagesStreamEvent>;
+export interface OpenAIImagesStreamItem {
+  readonly frame: SseFrame;
+  readonly event: OpenAIImagesStreamEvent;
+}
 
-export { decodeOpenAIImagesStream } from './stream.ts';
+export const isOpenAIImagesPartialImageEvent = (event: unknown): boolean =>
+  typeof event === 'object'
+  && event !== null
+  && typeof (event as { type?: unknown }).type === 'string'
+  && ((event as { type: string }).type).endsWith('.partial_image');
+
+export const isOpenAIImagesCompletedEvent = (event: unknown): boolean =>
+  typeof event === 'object'
+  && event !== null
+  && typeof (event as { type?: unknown }).type === 'string'
+  && ((event as { type: string }).type).endsWith('.completed');
+
+export const isOpenAIImagesErrorEvent = (event: unknown): boolean =>
+  typeof event === 'object'
+  && event !== null
+  && (
+    (event as { type?: unknown }).type === 'error'
+    || openaiErrorPayloadMessage(event) !== null
+  );
+
+export interface DecodeOpenAIImagesStreamOptions {
+  readonly signal?: AbortSignal;
+}
+
+export const decodeOpenAIImagesStream = async function* <TTransportError>(
+  bytes: AsyncIterable<StreamResult<Uint8Array, TTransportError>>,
+  options: DecodeOpenAIImagesStreamOptions = {},
+): AsyncGenerator<StreamResult<OpenAIImagesStreamItem, ProtocolStreamError<TTransportError>>, void, void> {
+  const { signal } = options;
+  for await (const frame of decodeTargetStreamFrames<OpenAIImagesStreamEvent, TTransportError>(
+    decodeSSEFrames(bytes, signal === undefined ? {} : { signal }),
+    {
+      protocol: 'OpenAI Images',
+      ...(signal === undefined ? {} : { signal }),
+    },
+  )) {
+    if (!frame.ok) {
+      yield frame;
+      return;
+    }
+    if (frame.value.type === 'done') break;
+    if (frame.value.type !== 'sse-json') continue;
+
+    const event = frame.value.data;
+    yield { ok: true, value: { frame: frame.value.frame, event } };
+    if (isOpenAIImagesErrorEvent(event) || isOpenAIImagesCompletedEvent(event)) {
+      return;
+    }
+  }
+
+  if (signal?.aborted) {
+    yield {
+      ok: false,
+      error: signal.reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason: signal.reason },
+    };
+    return;
+  }
+  yield {
+    ok: false,
+    error: {
+      kind: 'incomplete',
+      message: 'Image backend stream ended without a completed image.',
+    },
+  };
+};

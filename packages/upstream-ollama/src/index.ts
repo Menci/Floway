@@ -12,8 +12,15 @@ export const ollamaUpstreamPlugin: UpstreamPlugin = {
   runScheduledTask: runOllamaScheduledTask,
 };
 
+export { OLLAMA_DEFAULT_FLAGS } from './defaults.ts';
 export { projectOllamaManualModels } from './models.ts';
-export { assertOllamaUpstreamRecord, parseOllamaUpstreamConfig, validateOllamaManualModels, type OllamaUpstreamConfig, type OllamaUpstreamRecord } from './config.ts';
+export {
+  assertOllamaUpstreamRecord,
+  parseOllamaUpstreamConfig,
+  validateOllamaManualModels,
+  type OllamaUpstreamConfig,
+  type OllamaUpstreamRecord,
+} from './config.ts';
 export { pricingForOllamaModelKey } from './pricing.ts';
 export { readOllamaUpstreamState, type OllamaAccountEntry, type OllamaUpstreamState } from './state.ts';
 export { isOllamaUsageEnabled, refreshOllamaUsageProbe } from './usage-probe.ts';

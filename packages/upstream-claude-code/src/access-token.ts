@@ -1,7 +1,7 @@
 import {
-  ClaudeCodeOAuthRequestError,
   ClaudeCodeOAuthSessionTerminatedError,
   refreshClaudeCodeAccessToken,
+  type ClaudeCodeOAuthTokenResponse,
 } from './auth/oauth.ts';
 import { logInfo, logWarn } from './log.ts';
 import {
@@ -11,19 +11,22 @@ import {
   type ClaudeCodeAccountCredential,
 } from './state.ts';
 import {
-  raceFlightWithSignal,
-  startOAuthRefreshFlight,
-  type DetachOAuthFlight,
+  resolveOAuthAccessToken,
   type Fetcher,
-  type InFlightOAuthRefresh,
-  type ResolvedOAuthFlight,
+  type OAuthAccountState,
+  type OAuthDetach,
   type UpstreamsRepoSlim,
 } from '@floway-dev/upstream';
 
 export type { ClaudeCodeAccessTokenEntry };
 
-// `freshlyMinted` is true when this call drove or coalesced onto an actual
-// /v1/oauth/token round-trip and false when a cached entry was returned.
+// Result of `ensureClaudeCodeAccessToken`. `freshlyMinted` is true when
+// this call shared in a real /v1/oauth/token round-trip (either drove the
+// mint itself, or coalesced onto an in-flight mint kicked off by a
+// concurrent caller) and false when a cached entry was returned. The
+// 401-retry path uses this to decide whether a 401 means the cached token
+// is stale (invalidate + retry) or that the credential itself is dead
+// (surface the 401 verbatim).
 export interface EnsuredAccessToken {
   entry: ClaudeCodeAccessTokenEntry;
   freshlyMinted: boolean;
@@ -31,214 +34,163 @@ export interface EnsuredAccessToken {
 
 // Refresh window: a cached token within this much of expiry counts as
 // already-expired so the next call mints a fresh one rather than racing the
-// upstream clock.
+// upstream clock. Matches Codex's pre-call freshness gate.
 const REFRESH_SKEW_MS = 5 * 60 * 1000;
 
-export const isClaudeCodeAccessTokenFresh = (entry: ClaudeCodeAccessTokenEntry): boolean =>
+const isAccessTokenFresh = (entry: ClaudeCodeAccessTokenEntry): boolean =>
   entry.expiresAt > Date.now() + REFRESH_SKEW_MS;
 
 export interface EnsureClaudeCodeAccessTokenArgs {
-  readonly upstreamId: string;
-  readonly repo: UpstreamsRepoSlim;
-  readonly fetcher: Fetcher;
-  readonly force?: boolean;
-  readonly failedAccessToken?: string;
-  readonly signal?: AbortSignal;
-  readonly detach?: DetachOAuthFlight;
+  upstreamId: string;
+  repo: UpstreamsRepoSlim;
+  fetcher: Fetcher;
+  // When true, skip the "cached access_token is still fresh" fast-path and
+  // always call the OAuth refresh endpoint. Dashboard's Refresh button sets
+  // this so the operator sees the row's tokens actually rotate; the data plane
+  // leaves it false so a live request served from cache stays cheap.
+  force?: boolean;
+  signal?: AbortSignal;
+  detach?: OAuthDetach;
+  timeoutMs?: number;
 }
 
-interface ResolveClaudeCodeAccessTokenArgs {
-  readonly upstreamId: string;
-  readonly repo: UpstreamsRepoSlim;
-  readonly resolveFetcher: () => Promise<Fetcher>;
-  readonly preloadedAccount?: ClaudeCodeAccountCredential;
-  readonly force?: boolean;
-  readonly failedAccessToken?: string;
-  readonly signal?: AbortSignal;
-  readonly detach?: DetachOAuthFlight;
+interface MintedClaudeCodeTokens extends ClaudeCodeOAuthTokenResponse {
+  readonly refresh_token: string;
 }
 
-export type ResolvedClaudeCodeAccessToken = ResolvedOAuthFlight<EnsuredAccessToken>;
+const toOAuthAccountState = (
+  account: ClaudeCodeAccountCredential,
+): OAuthAccountState<ClaudeCodeAccessTokenEntry, ClaudeCodeAccountCredential> => ({
+  account,
+  active: account.state === 'active',
+  refreshToken: account.tokenKind === 'oauth' ? account.refreshToken : null,
+  accessToken: account.accessToken,
+  accessTokenUsable: account.accessToken !== null && isAccessTokenFresh(account.accessToken),
+});
 
-// Per-isolate single-flight refresh map keyed solely by upstreamId so concurrent
-// data-plane cold starts, 401 retries, and control-plane forced refreshes share
-// one OAuth refresh-token rotation instead of racing single-use tokens.
-const inFlightRefreshes = new Map<string, InFlightOAuthRefresh<EnsuredAccessToken>>();
-
-const startClaudeCodeRefreshFlight = (
-  upstreamId: string,
-  repo: UpstreamsRepoSlim,
-  account: ClaudeCodeAccountCredential & { tokenKind: 'oauth' },
-  failedAccessToken: string | undefined,
-  resolveFetcher: () => Promise<Fetcher>,
-  detach?: DetachOAuthFlight,
-): InFlightOAuthRefresh<EnsuredAccessToken> => startOAuthRefreshFlight(
-  inFlightRefreshes,
-  upstreamId,
-  () => performOAuthRefreshAndPersist(upstreamId, repo, account, failedAccessToken, resolveFetcher, true),
-  detach === undefined ? undefined : { detach },
-);
-
-export const resolveClaudeCodeAccessToken = async (
-  args: ResolveClaudeCodeAccessTokenArgs,
-): Promise<ResolvedClaudeCodeAccessToken> => {
-  if (args.signal?.aborted) {
-    return { ok: false, aborted: true };
-  }
-
-  let joinedPriorFlight = false;
-  const existing = inFlightRefreshes.get(args.upstreamId);
-  if (existing !== undefined) {
-    joinedPriorFlight = true;
-    const joined = await raceFlightWithSignal(existing, args.signal);
-    if (!joined.ok) return joined;
-    if (args.failedAccessToken === undefined || joined.value.entry.token !== args.failedAccessToken) {
-      return joined;
-    }
-  }
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let account = !joinedPriorFlight && attempt === 0 ? args.preloadedAccount : undefined;
-    if (account === undefined) {
+// Reads, refreshes, and persists via the shared OAuth single-flight loop.
+// Single-flight publication into the in-isolate registry is gated on `detach`
+// (`waitUntil`) so a short-lived request context without a background anchor
+// never publishes a flight that sibling callers could join. Cross-isolate
+// siblings still race and recover via `invalid_grant` state re-read. Mirrors
+// sub2api `oauth_refresh_api.go:tryRecoverFromRefreshRace` (lines 173-193).
+// All other terminal codes (`app_session_terminated`, `invalid_refresh_token`,
+// `invalid_client`, `unauthorized_client`, `access_denied`) signal credential
+// death under any race scenario and flip to terminal without recovery.
+export const ensureClaudeCodeAccessToken = async (
+  args: EnsureClaudeCodeAccessTokenArgs,
+): Promise<EnsuredAccessToken> => {
+  const result = await resolveOAuthAccessToken<
+    ClaudeCodeAccessTokenEntry,
+    MintedClaudeCodeTokens,
+    ClaudeCodeAccountCredential
+  >({
+    key: JSON.stringify(['claude-code', args.upstreamId]),
+    force: args.force === true,
+    ...(args.signal === undefined ? {} : { signal: args.signal }),
+    ...(args.detach === undefined ? {} : { detach: args.detach }),
+    ...(args.timeoutMs === undefined ? {} : { timeoutMs: args.timeoutMs }),
+    loadAccount: async () => {
       const fresh = await args.repo.getById(args.upstreamId);
       if (!fresh) throw new Error(`Claude Code upstream ${args.upstreamId} not found`);
-      account = readClaudeCodeUpstreamState(fresh.state).accounts[0];
-    }
-
-    if (account.state !== 'active') {
-      throw new ClaudeCodeOAuthSessionTerminatedError({ code: account.state, message: account.stateMessage });
-    }
-
-    if (account.tokenKind === 'setup-token') {
-      const reusable = account.accessToken !== null
-        && isClaudeCodeAccessTokenFresh(account.accessToken)
-        && (args.failedAccessToken === undefined || account.accessToken.token !== args.failedAccessToken);
-      if (reusable) {
-        return { ok: true, value: { entry: account.accessToken!, freshlyMinted: false } };
+      const state = readClaudeCodeUpstreamState(fresh.state);
+      const account = state.accounts[0];
+      if (account.state !== 'active') {
+        // Surface the stored health state as `code` so callers distinguish the
+        // persisted reason rather than a synthetic OAuth code.
+        throw new ClaudeCodeOAuthSessionTerminatedError({ code: account.state, message: account.stateMessage });
+      }
+      return toOAuthAccountState(account);
+    },
+    loadForRecovery: async () => {
+      const reread = await args.repo.getById(args.upstreamId);
+      if (!reread) return null;
+      const rereadState = readClaudeCodeUpstreamState(reread.state);
+      const rereadAccount = rereadState.accounts[0];
+      if (rereadAccount.state !== 'active') return null;
+      // Setup-token credentials cannot participate in refresh-race recovery;
+      // if a concurrent re-import flipped the credential class, let the
+      // original error surface.
+      if (rereadAccount.tokenKind === 'setup-token') return null;
+      return toOAuthAccountState(rereadAccount);
+    },
+    onUnrefreshable: async state => {
+      // Setup-token: the cached access token IS the credential — there is no
+      // refresh counterpart to rotate. When still fresh, return it even on
+      // `force: true`. When expired or absent, flip to terminal so the
+      // operator re-imports.
+      if (state.accessToken !== null && state.accessTokenUsable) {
+        return { entry: state.accessToken, freshlyMinted: false };
       }
       const message = 'Setup token expired or absent; re-import to recover';
-      await persistTerminalState(args.repo, args.upstreamId, account, {
+      await persistTerminalState(args.repo, args.upstreamId, state.account, {
         reason: 'setup_token_expired',
         message,
         oauthCode: null,
       });
       throw new ClaudeCodeOAuthSessionTerminatedError({ code: 'setup_token_expired', message });
-    }
-
-    const tokenMatchesFailed = args.failedAccessToken !== undefined
-      && account.accessToken?.token === args.failedAccessToken;
-    if (!args.force && !tokenMatchesFailed && account.accessToken !== null && isClaudeCodeAccessTokenFresh(account.accessToken)) {
-      return { ok: true, value: { entry: account.accessToken, freshlyMinted: false } };
-    }
-
-    if (args.signal?.aborted) {
-      return { ok: false, aborted: true };
-    }
-
-    const concurrent = inFlightRefreshes.get(args.upstreamId);
-    if (concurrent !== undefined) {
-      const joined = await raceFlightWithSignal(concurrent, args.signal);
-      if (!joined.ok) return joined;
-      if (args.failedAccessToken === undefined || joined.value.entry.token !== args.failedAccessToken || attempt === 1) {
-        return joined;
+    },
+    mint: async (refreshToken, _state, flightSignal) => {
+      const refreshed = await refreshClaudeCodeAccessToken(refreshToken, args.fetcher, flightSignal);
+      const rotatedRefreshToken = refreshed.refresh_token;
+      if (typeof rotatedRefreshToken !== 'string' || rotatedRefreshToken === '') {
+        throw new Error('Claude Code refresh response missing refresh_token');
       }
-      continue;
-    }
-
-    const flight = startClaudeCodeRefreshFlight(
-      args.upstreamId,
-      args.repo,
-      account,
-      args.failedAccessToken,
-      args.resolveFetcher,
-      args.detach,
-    );
-    return await raceFlightWithSignal(flight, args.signal);
-  }
-
-  throw new Error(`Claude Code access token resolution exhausted retries for upstream ${args.upstreamId}`);
-};
-
-export const ensureClaudeCodeAccessToken = async (
-  args: EnsureClaudeCodeAccessTokenArgs,
-): Promise<EnsuredAccessToken> => {
-  const result = await resolveClaudeCodeAccessToken({
-    upstreamId: args.upstreamId,
-    repo: args.repo,
-    resolveFetcher: async () => args.fetcher,
-    ...(args.force === undefined ? {} : { force: args.force }),
-    ...(args.failedAccessToken === undefined ? {} : { failedAccessToken: args.failedAccessToken }),
-    ...(args.signal === undefined ? {} : { signal: args.signal }),
-    ...(args.detach === undefined ? {} : { detach: args.detach }),
-  });
-  if (!result.ok) {
-    throw args.signal?.reason ?? new Error('Claude Code access token refresh wait aborted');
-  }
-  return result.value;
-};
-
-const performOAuthRefreshAndPersist = async (
-  upstreamId: string,
-  repo: UpstreamsRepoSlim,
-  account: ClaudeCodeAccountCredential & { tokenKind: 'oauth' },
-  failedAccessToken: string | undefined,
-  resolveFetcher: () => Promise<Fetcher>,
-  recoveryAllowed: boolean,
-): Promise<EnsuredAccessToken> => {
-  const fetcher = await resolveFetcher();
-  let refreshed;
-  try {
-    refreshed = await refreshClaudeCodeAccessToken(account.refreshToken, fetcher);
-  } catch (error) {
-    if (error instanceof ClaudeCodeOAuthSessionTerminatedError) {
-      if (error.code === 'invalid_grant' && recoveryAllowed) {
-        const recovered = await recoverFromRefreshRace(
-          upstreamId,
-          repo,
-          account.refreshToken,
-          failedAccessToken,
-          resolveFetcher,
-        );
-        if (recovered !== null) return recovered;
-      }
-      await persistTerminalState(repo, upstreamId, account, {
-        reason: 'oauth_refresh_failed',
-        message: error.upstreamMessage,
-        oauthCode: error.code,
+      return { ...refreshed, refresh_token: rotatedRefreshToken };
+    },
+    persist: async (refreshed, state) => {
+      const now = new Date().toISOString();
+      const newAccessTokenEntry: ClaudeCodeAccessTokenEntry = {
+        token: refreshed.access_token,
+        expiresAt: Date.now() + refreshed.expires_in * 1000,
+        refreshedAt: now,
+      };
+      // Commit the rotated refresh token and new access token in one state
+      // transition so concurrent quota writes survive. A re-import that
+      // swapped the credential class in the meantime leaves the account
+      // untouched.
+      await args.repo.saveState(args.upstreamId, current =>
+        replaceSoleAccount(readClaudeCodeUpstreamState(current), stored => (
+          stored.tokenKind === 'oauth'
+            ? { ...stored, refreshToken: refreshed.refresh_token, accessToken: newAccessTokenEntry }
+            : stored
+        )));
+      logInfo('claude_code_refresh_token_rotated', {
+        upstream_id: args.upstreamId,
+        account_uuid: state.account.accountUuid,
+        expires_in_seconds: refreshed.expires_in,
+        refreshed_at: now,
       });
-    }
-    throw error;
-  }
-
-  const rotatedRefreshToken = refreshed.refresh_token;
-  if (typeof rotatedRefreshToken !== 'string' || rotatedRefreshToken === '') {
-    throw new ClaudeCodeOAuthRequestError('Claude Code refresh response missing refresh_token');
-  }
-
-  const now = new Date().toISOString();
-  const newAccessTokenEntry: ClaudeCodeAccessTokenEntry = {
-    token: refreshed.access_token,
-    expiresAt: Date.now() + refreshed.expires_in * 1000,
-    refreshedAt: now,
-  };
-
-  // Commit the rotated refresh token and fresh access token in one CAS write so
-  // concurrent quota writes survive and a re-import to setup-token stays untouched.
-  await repo.saveState(upstreamId, current =>
-    replaceSoleAccount(readClaudeCodeUpstreamState(current), stored => (
-      stored.tokenKind === 'oauth'
-        ? { ...stored, refreshToken: rotatedRefreshToken, accessToken: newAccessTokenEntry }
-        : stored
-    )));
-  logInfo('claude_code_refresh_token_rotated', {
-    upstream_id: upstreamId,
-    account_uuid: account.accountUuid,
-    expires_in_seconds: refreshed.expires_in,
-    refreshed_at: now,
+      return newAccessTokenEntry;
+    },
+    isRefreshRaceError: error =>
+      error instanceof ClaudeCodeOAuthSessionTerminatedError && error.code === 'invalid_grant',
+    onRefreshRaceRecovered: reread => {
+      if (reread.refreshToken !== null) {
+        logInfo('claude_code_refresh_race_recovered', {
+          upstream_id: args.upstreamId,
+          account_uuid: reread.account.accountUuid,
+          rotated_refresh_token_prefix: reread.refreshToken.slice(0, 6),
+        });
+      }
+    },
+    onRefreshError: async (error, state) => {
+      if (error instanceof ClaudeCodeOAuthSessionTerminatedError) {
+        await persistTerminalState(args.repo, args.upstreamId, state.account, {
+          reason: 'oauth_refresh_failed',
+          message: error.upstreamMessage,
+          oauthCode: error.code,
+        });
+      }
+    },
   });
-  return { entry: newAccessTokenEntry, freshlyMinted: true };
+
+  return { entry: result.entry, freshlyMinted: result.freshlyMinted };
 };
 
+// Terminal flip from the oauth-error path. The caller already read the active
+// account and supplies the triggering OAuth protocol code (or `null` for
+// internal flips such as setup-token expiry).
 const persistTerminalState = async (
   repo: UpstreamsRepoSlim,
   upstreamId: string,
@@ -249,6 +201,8 @@ const persistTerminalState = async (
     oauthCode: string | null;
   },
 ): Promise<void> => {
+  // Stamped before the write: the mutator is replayed on a lost race and must
+  // return the same document each time.
   const flippedAt = new Date().toISOString();
   await repo.saveState(upstreamId, current =>
     replaceSoleAccount(readClaudeCodeUpstreamState(current), account => ({
@@ -269,33 +223,16 @@ const persistTerminalState = async (
   });
 };
 
-// `invalid_grant` can mean either a revoked refresh token or a sibling isolate
-// winning the rotation race. Mirrors sub2api `oauth_refresh_api.go:tryRecoverFromRefreshRace`
-// https://github.com/Wei-Shaw/sub2api/blob/4a5665da5b2c6b83c4597844ea6e573746c821b1/backend/internal/service/oauth_refresh_api.go#L173-L193
-const recoverFromRefreshRace = async (
-  upstreamId: string,
-  repo: UpstreamsRepoSlim,
-  usedRefreshToken: string,
-  failedAccessToken: string | undefined,
-  resolveFetcher: () => Promise<Fetcher>,
-): Promise<EnsuredAccessToken | null> => {
-  const reread = await repo.getById(upstreamId);
-  if (!reread) return null;
-  const rereadAccount = readClaudeCodeUpstreamState(reread.state).accounts[0];
-  if (rereadAccount.state !== 'active') return null;
-  if (rereadAccount.tokenKind === 'setup-token') return null;
-  if (rereadAccount.refreshToken === usedRefreshToken) return null;
-
-  logInfo('claude_code_refresh_race_recovered', {
-    upstream_id: upstreamId,
-    account_uuid: rereadAccount.accountUuid,
+// Used in 401-retry: clear the cached access token without touching the
+// refresh token, so the next call mints a fresh one. An account whose slot is
+// already empty is returned untouched, which the repo reads as "nothing to do".
+export const invalidateClaudeCodeAccessToken = async (args: {
+  upstreamId: string;
+  repo: UpstreamsRepoSlim;
+}): Promise<void> => {
+  await args.repo.saveState(args.upstreamId, current => {
+    const state = readClaudeCodeUpstreamState(current);
+    if (state.accounts[0].accessToken === null) return state;
+    return replaceSoleAccount(state, account => ({ ...account, accessToken: null }));
   });
-  if (
-    rereadAccount.accessToken !== null
-    && rereadAccount.accessToken.token !== failedAccessToken
-    && isClaudeCodeAccessTokenFresh(rereadAccount.accessToken)
-  ) {
-    return { entry: rereadAccount.accessToken, freshlyMinted: false };
-  }
-  return await performOAuthRefreshAndPersist(upstreamId, repo, rereadAccount, failedAccessToken, resolveFetcher, false);
 };

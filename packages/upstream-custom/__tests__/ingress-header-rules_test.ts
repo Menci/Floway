@@ -1,34 +1,36 @@
-import { test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 
-import type { CustomIngressHeaderRule } from '../src/config.ts';
+import { parseCustomUpstreamConfig, type CustomIngressHeaderRule } from '../src/config.ts';
 import { customUpstreamPlugin } from '../src/index.ts';
-import type { HttpHeaders } from '@floway-dev/http';
-import { asEntry } from '@floway-dev/pipeline';
+import { filterCustomIngressHeadersStage, resolveCustomHeaders } from '../src/pipelines/index.ts';
+import {
+  asEntry,
+  createHostScope,
+  getHeader,
+  isSecret,
+  required,
+  unwrapSecret,
+  type HostScope,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
 import {
-  assertEquals,
-  assertExists,
-  collectManagedStream,
-  createTestHostScope,
   jsonResponse,
+  runThroughStageContract,
   sseResponse,
   stubUpstreamRuntimeRepo,
   stubUpstreamServices,
-  withMockedFetch,
 } from '@floway-dev/test-utils';
 import {
   directFetcher,
   toUpstreamSnapshot,
-  upstreamEntrySlots,
-  upstreamExitSlots,
-  upstreamOperationFacts,
+  upstreamBaseFacts,
   type Fetcher,
-  type UpstreamModel,
   type UpstreamModelConfig,
-  type UpstreamOperation,
-  type UpstreamPayload,
-  type UpstreamPipeline,
+  type UpstreamOp,
+  type UpstreamPipelineEntryFacts,
+  type UpstreamPipelineExitFacts,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -60,55 +62,6 @@ const buildCustomUpstream = (ingressHeadersRules: CustomIngressHeaderRule[]): Up
 
 const CHAT_MODEL: UpstreamModelConfig[] = [{ upstreamModelId: 'chat', kind: 'chat', endpoints: { openaiChatCompletions: {} } }];
 
-const mountUpstreamEntry = <Op extends UpstreamOperation>(op: Op, pipeline: UpstreamPipeline<Op>) => {
-  const space = upstreamOperationFacts<Op>();
-  const dispatch = space.defineStage({
-    name: `test-mount:${op}`,
-    request: { needs: upstreamEntrySlots<Op>() },
-    into: { upstream: { response: { needs: upstreamExitSlots<Op>() } } },
-    execute: async (facts, scope) => await scope.into.upstream(facts),
-  });
-  return asEntry(space.compose(`test-entry:${op}`, {
-    entry: upstreamEntrySlots<Op>(),
-    exit: upstreamExitSlots<Op>(),
-    stages: [],
-    ending: dispatch,
-    targets: { upstream: pipeline },
-  }));
-};
-
-const runOp = async <Op extends UpstreamOperation>(
-  op: Op,
-  record: UpstreamRecord,
-  model: UpstreamModel,
-  payload: UpstreamPayload<Op>,
-  headers: HttpHeaders,
-  fetcher: Fetcher = directFetcher,
-) => {
-  const pipeline = customUpstreamPlugin.pipelines[op];
-  assertExists(pipeline);
-  const entry = mountUpstreamEntry(op, pipeline);
-  const { host, settle } = createTestHostScope();
-  const call = host.run(entry, {
-    'http.headers': headers,
-    upstream: toUpstreamSnapshot(record),
-    model,
-    payload,
-  }, {
-    services: stubUpstreamServices({ fetcher: async () => fetcher }),
-  });
-  const result = await call;
-  if (result.outcome.kind === 'stream') {
-    await collectManagedStream(host, result.outcome.stream);
-  }
-  host.abort(call).discard();
-  host.close();
-  await settle();
-  return result;
-};
-
-// What the operator configures for one header name. `null` is the passthrough
-// preset, `''` the empty preset, anything else a typed value.
 const RULES: Record<string, CustomIngressHeaderRule[]> = {
   passthrough: [{ key: HEADER, value: null }],
   'passthrough after a value': [{ key: HEADER, value: 'one' }, { key: HEADER, value: null }],
@@ -116,12 +69,10 @@ const RULES: Record<string, CustomIngressHeaderRule[]> = {
 };
 
 const INBOUND: Record<string, HttpHeaders> = {
-  'client sends nothing': [['x-unlisted', 'dropped']],
-  'client sends two values': [['x-unlisted', 'dropped'], [HEADER, 'client-a'], [HEADER, 'client-b']],
+  'client sends nothing': [['x-blocked', 'drop-me']],
+  'client sends two values': [[HEADER, 'client-a'], [HEADER, 'client-b'], ['x-blocked', 'drop-me']],
 };
 
-// The upstream's `x-route` field lines for each pair, stated from the rule
-// contract rather than read back from the resolver.
 const EXPECTED: Record<string, Record<string, string[]>> = {
   passthrough: {
     'client sends nothing': [],
@@ -137,176 +88,262 @@ const EXPECTED: Record<string, Record<string, string[]>> = {
   },
 };
 
-// The provider hands the transport field lines, so the lines themselves are
-// what these cases read — a `Request`'s `Headers` would merge a repeated name
-// back into one value and hide exactly what is under test.
+const runCustomPipeline = async <Op extends UpstreamOp>(
+  op: Op,
+  facts: UpstreamPipelineEntryFacts<Op>,
+  fetcher: Fetcher,
+  onAnswer?: (answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => void | Promise<void>,
+): Promise<UpstreamPipelineExitFacts<Op>> => {
+  const entry = asEntry(customUpstreamPlugin.pipelines[op]!);
+  const bgTasks: Promise<unknown>[] = [];
+  const host = createHostScope({
+    signal: new AbortController().signal,
+    waitUntil: promise => {
+      bgTasks.push(promise);
+    },
+  });
+  let call: Promise<UpstreamPipelineExitFacts<Op>> | null = null;
+  let answer!: UpstreamPipelineExitFacts<Op>;
+  let completed = false;
+  try {
+    call = host.run(entry, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
+    answer = await call;
+    if (onAnswer !== undefined) await onAnswer(answer, host);
+    completed = true;
+  } finally {
+    if (call !== null) host.abort(call).discard();
+    if (completed) host.close();
+    else {
+      try {
+        host.close();
+      } catch {
+        // Preserve original failure.
+      }
+    }
+  }
+  await Promise.allSettled(bgTasks);
+  return answer;
+};
+
 const upstreamLines = async (rules: CustomIngressHeaderRule[], inbound: HttpHeaders): Promise<[string, string][]> => {
   const record = buildCustomUpstream(rules);
-  let observed: [string, string][] | undefined;
-  const fetcher: Fetcher = (_url, init) => {
-    observed = init.headers as [string, string][];
-    return Promise.resolve(sseResponse());
-  };
-
   const [model] = await customUpstreamPlugin.getModels(record, {
     fetcher: directFetcher,
     repo: stubUpstreamRuntimeRepo(),
     manualModels: CHAT_MODEL,
   });
-  assertExists(model);
-  await runOp('openaiChatCompletions', record, model, { model: 'chat', messages: [] }, inbound, fetcher);
+  let observed: [string, string][] | undefined;
 
-  assertExists(observed);
-  return observed;
+  await runCustomPipeline(
+    'openaiChatCompletions',
+    {
+      'http.headers': inbound,
+      upstream: toUpstreamSnapshot(record),
+      model: model!,
+      payload: { model: 'chat', messages: [] },
+    },
+    async (_url, init) => {
+      observed = init.headers as [string, string][];
+      return sseResponse('data: [DONE]\n\n');
+    },
+    async (answer, host) => {
+      if (answer.outcome.kind === 'stream') {
+        for await (const _item of host.read(answer.outcome.stream)) { /* drain */ }
+      }
+    },
+  );
+
+  expect(observed).toBeDefined();
+  return observed!;
 };
 
 const valuesFor = (lines: readonly (readonly [string, string])[], name: string): string[] =>
   lines.flatMap(([candidate, value]) => candidate.toLowerCase() === name ? [value] : []);
 
-for (const [ruleName, rules] of Object.entries(RULES)) {
-  for (const [clientName, inbound] of Object.entries(INBOUND)) {
-    test(`${ruleName}: ${clientName}`, async () => {
-      const lines = await upstreamLines(rules, inbound);
+describe('custom ingress header rules', () => {
+  for (const [ruleName, rules] of Object.entries(RULES)) {
+    for (const [clientName, inbound] of Object.entries(INBOUND)) {
+      test(`${ruleName}: ${clientName}`, async () => {
+        const lines = await upstreamLines(rules, inbound);
 
-      assertEquals(valuesFor(lines, HEADER), EXPECTED[ruleName]![clientName]);
-      assertEquals(valuesFor(lines, 'x-unlisted'), []);
-    });
+        expect(valuesFor(lines, HEADER)).toEqual(EXPECTED[ruleName]![clientName]);
+        expect(valuesFor(lines, 'x-blocked')).toEqual([]);
+      });
+    }
   }
-}
 
-test('configured-only headers ignore client values while passthrough replays client values in rule order', async () => {
-  const lines = await upstreamLines(
-    [
+  test('filterCustomIngressHeadersStage admits only passthrough rules and drops configured-only and unconfigured headers', async () => {
+    const record = buildCustomUpstream([
       { key: HEADER, value: null },
       { key: HEADER, value: 'one' },
       { key: 'x-configured', value: 'two' },
       { key: 'x-configured', value: 'three' },
-    ],
-    [
-      [HEADER, 'client-x'],
-      ['x-configured', 'client-ignored'],
-    ],
-  );
+    ]);
+    let forwardedHeaders: HttpHeaders = [];
 
-  assertEquals(valuesFor(lines, HEADER), ['client-x', 'one']);
-  assertEquals(valuesFor(lines, 'x-configured'), ['two', 'three']);
-});
-
-test('every endpoint resolves the same rules', async () => {
-  const rules: CustomIngressHeaderRule[] = [
-    { key: HEADER, value: null },
-    { key: HEADER, value: 'appended' },
-  ];
-  const allEndpointModels: UpstreamModelConfig[] = [
-    {
-      upstreamModelId: 'chat', kind: 'chat', endpoints: {
-        openaiAudioTranscriptions: {},
-        openaiChatCompletions: {},
-        openaiCompletions: {},
-        openaiEmbeddings: {},
-        openaiImagesEdits: {},
-        openaiImagesGenerations: {},
-        anthropicMessages: {},
-        openaiResponses: {},
-        geminiGenerateContent: {},
+    await runThroughStageContract({
+      space: upstreamBaseFacts,
+      stage: filterCustomIngressHeadersStage,
+      entry: { 'http.headers': required, upstream: required },
+      exit: { http: required },
+      childNeeds: { 'http.headers': required },
+      childReturns: { http: required },
+      facts: {
+        'http.headers': [
+          ['X-Route', 'from-client'],
+          ['x-configured', 'client-spoof'],
+          ['x-other', 'drop'],
+        ],
+        upstream: toUpstreamSnapshot(record),
       },
-    },
-    { upstreamModelId: 'reranker', kind: 'rerank', endpoints: { rerank: {} }, rerankTarget: { protocol: 'cohere-v2' } },
-    { upstreamModelId: 'decider', kind: 'decision', endpoints: { decision: {} }, decisionTarget: { protocol: 'typesafe-systemone' } },
-  ];
-  const record = buildCustomUpstream(rules);
-  const observed: Record<string, string | null> = {};
+      services: stubUpstreamServices(),
+      next: async facts => {
+        forwardedHeaders = facts['http.headers'];
+        return { http: null };
+      },
+    });
 
-  await withMockedFetch(
-    request => {
-      const { pathname } = new URL(request.url);
-      observed[pathname] = request.headers.get(HEADER);
-      if (
-        pathname === '/v1/chat/completions'
-        || pathname === '/v1/responses'
-        || pathname === '/v1/messages'
-        || pathname.endsWith(':streamGenerateContent')
-      ) {
-        return sseResponse();
-      }
-      if (pathname === '/v1/messages/count_tokens') return jsonResponse({ input_tokens: 1 });
-      if (pathname.endsWith(':countTokens')) return jsonResponse({ totalTokens: 1 });
-      if (pathname === '/v1/responses/compact') return jsonResponse({ id: 'cmp_1', object: 'response.compaction', output: [] });
-      if (pathname === '/v1/completions') return jsonResponse({ id: 'cmpl_1', object: 'text_completion', created: 1, model: 'chat', choices: [] });
+    expect(forwardedHeaders).toEqual([['X-Route', 'from-client']]);
+  });
+
+  test('wraps apiKey in Secret while keeping operator-configured custom header values plain', () => {
+    const config = parseCustomUpstreamConfig({
+      baseUrl: 'https://custom.example.com',
+      apiKey: 'sk-secret-key',
+      endpoints: { openaiChatCompletions: {} },
+      ingressHeadersRules: [{ key: 'x-operator-tag', value: 'plain-value' }],
+    });
+
+    const bearerHeaders = resolveCustomHeaders(config, 'bearer', []);
+    const authValue = getHeader(bearerHeaders, 'authorization');
+    const customValue = getHeader(bearerHeaders, 'x-operator-tag');
+    expect(isSecret(authValue)).toBe(true);
+    expect(unwrapSecret(authValue!)).toBe('Bearer sk-secret-key');
+    expect(isSecret(customValue)).toBe(false);
+    expect(customValue).toBe('plain-value');
+
+    const anthropicHeaders = resolveCustomHeaders(config, 'x-api-key', []);
+    expect(isSecret(getHeader(anthropicHeaders, 'x-api-key'))).toBe(true);
+
+    const geminiHeaders = resolveCustomHeaders(config, 'x-goog-api-key', []);
+    expect(isSecret(getHeader(geminiHeaders, 'x-goog-api-key'))).toBe(true);
+  });
+
+  test('every custom endpoint resolves the same ingress header rules', async () => {
+    const rules: CustomIngressHeaderRule[] = [
+      { key: HEADER, value: null },
+      { key: HEADER, value: 'appended' },
+    ];
+    const record = buildCustomUpstream(rules);
+    const snapshot = toUpstreamSnapshot(record);
+    const allEndpointModels: UpstreamModelConfig[] = [
+      {
+        upstreamModelId: 'chat',
+        kind: 'chat',
+        endpoints: {
+          openaiAudioTranscriptions: {},
+          openaiChatCompletions: {},
+          openaiCompletions: {},
+          openaiEmbeddings: {},
+          openaiImagesEdits: {},
+          openaiImagesGenerations: {},
+          anthropicMessages: {},
+          openaiResponses: {},
+          geminiGenerateContent: {},
+        },
+      },
+      { upstreamModelId: 'reranker', kind: 'rerank', endpoints: { rerank: {} }, rerankTarget: { protocol: 'cohere-v2' } },
+      { upstreamModelId: 'decider', kind: 'decision', endpoints: { decision: {} }, decisionTarget: { protocol: 'typesafe-systemone' } },
+    ];
+    const models = await customUpstreamPlugin.getModels(record, {
+      fetcher: directFetcher,
+      repo: stubUpstreamRuntimeRepo(),
+      manualModels: allEndpointModels,
+    });
+    const model = models.find(candidate => candidate.upstreamModelId === 'chat')!;
+    const rerankModel = models.find(candidate => candidate.kind === 'rerank')!;
+    const decisionModel = models.find(candidate => candidate.kind === 'decision')!;
+
+    const observed: Record<string, string | null> = {};
+    const fetcher: Fetcher = async (url, init) => {
+      const { pathname } = new URL(url);
+      observed[pathname] = new Headers(init.headers).get(HEADER);
+      if (pathname === '/v1/chat/completions') return sseResponse('data: [DONE]\n\n');
+      if (pathname === '/v1/responses') return sseResponse('event: response.completed\ndata: {"type":"response.completed","sequence_number":0,"response":{"id":"r","object":"response","created_at":1,"status":"completed","model":"chat","output":[]}}\n\n');
+      if (pathname === '/v1/messages') return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+      if (pathname.endsWith(':streamGenerateContent')) return sseResponse('data: {"candidates":[{"finishReason":"STOP"}]}\n\n');
       return jsonResponse({});
-    },
-    async () => {
-      const models = await customUpstreamPlugin.getModels(record, {
-        fetcher: directFetcher,
-        repo: stubUpstreamRuntimeRepo(),
-        manualModels: allEndpointModels,
-      });
-      const model = models.find(candidate => candidate.upstreamModelId === 'chat');
-      const rerankModel = models.find(candidate => candidate.kind === 'rerank');
-      const decisionModel = models.find(candidate => candidate.kind === 'decision');
-      assertExists(model);
-      assertExists(rerankModel);
-      assertExists(decisionModel);
-      const inbound: HttpHeaders = [[HEADER, 'client-a'], ['x-unlisted', 'dropped']];
-      const messagesPayload = {
-        body: { model: 'chat', max_tokens: 10, messages: [{ role: 'user' as const, content: 'hi' }] },
-        anthropicBeta: [] as readonly string[],
-      };
+    };
 
-      await runOp('alphaSearch', record, model, { query: 'hi' }, inbound);
-      await runOp('openaiChatCompletions', record, model, { model: 'chat', messages: [] }, inbound);
-      await runOp('openaiCompletions', record, model, { model: 'chat', prompt: 'hi' }, inbound);
-      await runOp('openaiResponses', record, model, { model: 'chat', input: [] }, inbound);
-      await runOp('openaiResponsesCompact', record, model, { model: 'chat', input: [] }, inbound);
-      await runOp('anthropicMessages', record, model, messagesPayload, inbound);
-      await runOp('anthropicMessagesCountTokens', record, model, messagesPayload, inbound);
-      await runOp('geminiGenerateContent', record, model, { contents: [] }, inbound);
-      await runOp('geminiGenerateContentCountTokens', record, model, { contents: [] }, inbound);
-      await runOp('openaiEmbeddings', record, model, { model: 'chat', input: 'hi' }, inbound);
-      await runOp('openaiImagesGenerations', record, model, { model: 'chat', prompt: 'hi' }, inbound);
-      await runOp('openaiImagesEdits', record, model, {
+    const inbound: HttpHeaders = [[HEADER, 'client-a'], ['x-unconfigured', 'drop']];
+    const drain = async <Op extends UpstreamOp>(answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => {
+      if (answer.outcome.kind === 'stream') {
+        for await (const _item of host.read(answer.outcome.stream)) { /* drain */ }
+      }
+    };
+    const messagesPayload = { body: { model: 'chat', max_tokens: 10, messages: [{ role: 'user' as const, content: 'hi' }] }, anthropicBeta: [] };
+
+    await runCustomPipeline('alphaSearch', { 'http.headers': inbound, upstream: snapshot, model, payload: { query: 'hi' } }, fetcher);
+    await runCustomPipeline('openaiChatCompletions', { 'http.headers': inbound, upstream: snapshot, model, payload: { model: 'chat', messages: [] } }, fetcher, drain);
+    await runCustomPipeline('openaiCompletions', { 'http.headers': inbound, upstream: snapshot, model, payload: { model: 'chat', prompt: 'hi' } }, fetcher);
+    await runCustomPipeline('openaiResponses', { 'http.headers': inbound, upstream: snapshot, model, payload: { model: 'chat', input: [] } }, fetcher, drain);
+    await runCustomPipeline('openaiResponsesCompact', { 'http.headers': inbound, upstream: snapshot, model, payload: { model: 'chat', input: [] } }, fetcher);
+    await runCustomPipeline('anthropicMessages', { 'http.headers': inbound, upstream: snapshot, model, payload: messagesPayload }, fetcher, drain);
+    await runCustomPipeline('anthropicMessagesCountTokens', { 'http.headers': inbound, upstream: snapshot, model, payload: messagesPayload }, fetcher);
+    await runCustomPipeline('geminiGenerateContent', { 'http.headers': inbound, upstream: snapshot, model, payload: { contents: [] } }, fetcher, drain);
+    await runCustomPipeline('geminiGenerateContentCountTokens', { 'http.headers': inbound, upstream: snapshot, model, payload: { contents: [] } }, fetcher);
+    await runCustomPipeline('openaiEmbeddings', { 'http.headers': inbound, upstream: snapshot, model, payload: { model: 'chat', input: 'hi' } }, fetcher);
+    await runCustomPipeline('openaiImagesGenerations', { 'http.headers': inbound, upstream: snapshot, model, payload: { model: 'chat', prompt: 'hi' } }, fetcher);
+    await runCustomPipeline('openaiImagesEdits', {
+      'http.headers': inbound,
+      upstream: snapshot,
+      model,
+      payload: {
         parameters: { prompt: 'hi' },
         images: [{ type: 'upload', file: { name: 'photo.png', mediaType: 'image/png', bytes: new Uint8Array([1]) } }],
-      }, inbound);
-      await runOp('openaiAudioTranscriptions', record, model, {
+      },
+    }, fetcher);
+    await runCustomPipeline('openaiAudioTranscriptions', {
+      'http.headers': inbound,
+      upstream: snapshot,
+      model,
+      payload: {
         entries: [{ name: 'file', value: { name: 'voice.ogg', mediaType: 'audio/ogg', bytes: new Uint8Array([1]) } }],
-      }, inbound);
-      await runOp(
-        'rerank',
-        record,
-        rerankModel,
-        parseRerankRequest('cohere-v1', { model: 'reranker', query: 'query', documents: ['one'] }).request,
-        inbound,
-      );
-      await runOp(
-        'decision',
-        record,
-        decisionModel,
-        parseDecisionRequest('typesafe-systemone', {
-          model: 'decider',
-          state: 'test',
-          questions: { ok: { type: 'noul', instructions: 'is ok?' } },
-        }).request,
-        inbound,
-      );
-    },
-  );
+      },
+    }, fetcher);
+    await runCustomPipeline('rerank', {
+      'http.headers': inbound,
+      upstream: snapshot,
+      model: rerankModel,
+      payload: parseRerankRequest('cohere-v1', { model: 'reranker', query: 'query', documents: ['one'] }).request,
+    }, fetcher);
+    await runCustomPipeline('decision', {
+      'http.headers': inbound,
+      upstream: snapshot,
+      model: decisionModel,
+      payload: parseDecisionRequest('typesafe-systemone', {
+        model: 'decider',
+        state: 'evidence',
+        questions: { ok: { type: 'noul', instructions: 'ok?' } },
+      }).request,
+    }, fetcher);
 
-  assertEquals(observed, {
-    '/v1/alpha/search': 'client-a, appended',
-    '/v1/audio/transcriptions': 'client-a, appended',
-    '/v1/chat/completions': 'client-a, appended',
-    '/v1/completions': 'client-a, appended',
-    '/v1/embeddings': 'client-a, appended',
-    '/v1/images/edits': 'client-a, appended',
-    '/v1/images/generations': 'client-a, appended',
-    '/v1/messages': 'client-a, appended',
-    '/v1/messages/count_tokens': 'client-a, appended',
-    '/v1/responses': 'client-a, appended',
-    '/v1/responses/compact': 'client-a, appended',
-    '/v1/systemone': 'client-a, appended',
-    '/v1beta/models/chat:countTokens': 'client-a, appended',
-    '/v1beta/models/chat:streamGenerateContent': 'client-a, appended',
-    '/v2/rerank': 'client-a, appended',
+    expect(observed).toEqual({
+      '/v1/alpha/search': 'client-a, appended',
+      '/v1/audio/transcriptions': 'client-a, appended',
+      '/v1/chat/completions': 'client-a, appended',
+      '/v1/completions': 'client-a, appended',
+      '/v1/embeddings': 'client-a, appended',
+      '/v1/images/edits': 'client-a, appended',
+      '/v1/images/generations': 'client-a, appended',
+      '/v1/messages': 'client-a, appended',
+      '/v1/messages/count_tokens': 'client-a, appended',
+      '/v1/responses': 'client-a, appended',
+      '/v1/responses/compact': 'client-a, appended',
+      '/v1beta/models/chat:streamGenerateContent': 'client-a, appended',
+      '/v1beta/models/chat:countTokens': 'client-a, appended',
+      '/v2/rerank': 'client-a, appended',
+      '/v1/systemone': 'client-a, appended',
+    });
   });
 });

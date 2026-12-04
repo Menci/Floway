@@ -1,334 +1,413 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import { createOpenAICompletionsHttpPipeline } from '../../../../../src/data-plane/pipelines/chat/openai-completions/http.ts';
+import { createOpenAICompletionsEntries } from '../../../../../src/data-plane/pipelines/chat/openai-completions/index.ts';
+import type {
+  HttpPipelineEntryInput,
+  HttpPipelineEntryOutput,
+} from '../../../../../src/data-plane/pipelines/common/index.ts';
+import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
+import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
+import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
+import type { InMemoryRepo } from '../../../../repo/memory.ts';
+import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
 import {
-  createGatewayServices,
-  type GatewayRequestAuth,
-  type GatewayServices,
-} from '../../../../../src/data-plane/pipelines/common/services.ts';
-import type { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
-import { InMemoryRepo } from '../../../../repo/memory.ts';
-import type { HttpResponseFact, HttpStreamError } from '@floway-dev/http';
+  createTestPipelineEnv,
+  makeTestApiKey,
+  makeTestUpstreamModel,
+  type makeTestUpstreamSnapshot,
+} from '../../common/test-fixtures.ts';
 import {
-  asEntry,
-  optional,
-  required,
-  type ManagedStream,
-  type ProducerScope,
+  createHostScope,
+  err,
+  isManagedStream,
+  ok,
+  type Entry,
+  type HttpHeaders,
+  type LogEntry,
 } from '@floway-dev/pipeline';
-import type { ProtocolStreamError } from '@floway-dev/protocols/common';
-import type { OpenAICompletionsStreamEvent } from '@floway-dev/protocols/openai-completions';
+import type {
+  OpenAICompletionsPayload,
+  OpenAICompletionsStreamEventEx,
+} from '@floway-dev/protocols/openai-completions';
 import {
-  collectManagedStream,
-  createTestHostScope,
-  stubUpstreamModel,
-} from '@floway-dev/test-utils';
-import {
+  defineUpstreamOpFacts,
+  encodeJsonBody,
   OPTIONAL_FLAG_IDS,
-  upstreamEntrySlots,
-  upstreamExitSlots,
-  upstreamOperationFacts,
+  UPSTREAM_PIPELINE_ENTRY,
+  UPSTREAM_PIPELINE_EXIT,
   type FlagDefaults,
-  type UpstreamKind,
   type UpstreamOutcome,
   type UpstreamPlugin,
   type UpstreamRecord,
-  type UpstreamRequestEntry,
   type UpstreamServices,
+  type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+const textDecoder = new TextDecoder();
+const textEncoder = new TextEncoder();
 
-const emptyDefaultFlags = Object.fromEntries(
-  OPTIONAL_FLAG_IDS.map(id => [id, false]),
-) as FlagDefaults;
-
-const makeUpstreamRecord = (id: string): UpstreamRecord => ({
-  id,
+const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
+  id: 'up_cmpl_1',
   kind: 'custom',
-  name: id,
+  name: 'Completions Test Upstream',
   enabled: true,
   usageRefreshIntervalMinutes: 0,
   sortOrder: 0,
-  createdAt: '2026-01-01T00:00:00.000Z',
-  updatedAt: '2026-01-01T00:00:00.000Z',
   config: {},
   state: null,
   flagOverrides: {},
   disabledPublicModelIds: [],
-  proxyFallbackList: [],
+  proxyFallbackList: [{ id: 'direct_fetch' }],
   modelPrefix: null,
-  hue: 0,
+  hue: 40,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  ...overrides,
 });
 
-const testAuth: GatewayRequestAuth = {
-  apiKey: {
-    id: 'key_completions',
-    userId: 1,
-    name: 'completions-key',
-    upstreamIds: null,
-    randomizeUpstreams: false,
-    dumpRetentionSeconds: null,
-    openaiResponsesRetentionSeconds: 0,
-  },
-  user: { id: 1, username: 'tester', isAdmin: true },
-};
-
-const seedModel = async (repo: InMemoryRepo): Promise<void> => {
-  await repo.upstreams.insertAtEnd({
-    upstream: makeUpstreamRecord('up_cmpl'),
-    modelsWrite: {
-      models: [{
-        source: 'auto',
-        model: stubUpstreamModel({
-          id: 'gpt-3.5-turbo-instruct',
-          upstreamModelId: 'gpt-3.5-turbo-instruct',
-          kind: 'chat',
-          endpoints: { openaiCompletions: {} },
-        }),
-      }],
-      cacheAction: { kind: 'set-fresh', revision: 1, fetchedAt: Date.now() },
-    },
+const seedUpstream = async (
+  repo: InMemoryRepo,
+  record: UpstreamRecord,
+  models: readonly ReturnType<typeof makeTestUpstreamModel>[],
+): Promise<void> => {
+  await saveUpstreamForTest(repo.upstreams, record);
+  const stored = (await repo.upstreams.getById(record.id))!;
+  await repo.upstreams.publishModelsRefresh({
+    id: record.id,
+    version: stored.version,
+    revision: MODEL_CATALOG_REVISION,
+    fetchedAt: Date.now(),
+    models: models.map(model => ({ source: 'auto' as const, model })),
   });
 };
+
+const EMPTY_DEFAULT_FLAGS = Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults;
 
 const makeCompletionsPlugin = (
   handler: (
-    facts: UpstreamRequestEntry<'openaiCompletions'>,
-    scope: ProducerScope<UpstreamServices>,
-  ) => {
-    readonly http: HttpResponseFact | null;
+    facts: {
+      readonly 'http.headers': HttpHeaders;
+      readonly upstream: ReturnType<typeof makeTestUpstreamSnapshot>;
+      readonly model: ReturnType<typeof makeTestUpstreamModel>;
+      readonly payload: OpenAICompletionsPayload;
+    },
+    scope: {
+      readonly services: UpstreamServices;
+      readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').ManagedStream<T, E>;
+    },
+  ) => Promise<{
+    readonly http: import('@floway-dev/upstream').HttpResponseFact | null;
     readonly outcome: UpstreamOutcome<'openaiCompletions'>;
     readonly usageModelKey?: string;
-  },
+  }>,
 ): UpstreamPlugin => {
-  const space = upstreamOperationFacts<'openaiCompletions'>();
-  const stage = space.defineStage({
-    name: 'fake:custom:completions',
-    request: { needs: upstreamEntrySlots<'openaiCompletions'>() },
-    return: {
-      provides: {
-        http: required<HttpResponseFact | null>(),
-        outcome: required<UpstreamOutcome<'openaiCompletions'>>(),
-        usageModelKey: optional<string>(),
-      },
-    },
-    execute: async (facts, scope) => handler(facts, scope),
-  });
+  const space = defineUpstreamOpFacts<'openaiCompletions'>();
   return {
     kind: 'custom',
-    defaultFlags: emptyDefaultFlags,
+    defaultFlags: EMPTY_DEFAULT_FLAGS,
     pipelines: {
-      openaiCompletions: space.compose('fake:custom:openaiCompletions', {
-        entry: upstreamEntrySlots<'openaiCompletions'>(),
-        exit: upstreamExitSlots<'openaiCompletions'>(),
-        stages: [],
-        ending: stage,
+      openaiCompletions: space.compose({
+        entry: UPSTREAM_PIPELINE_ENTRY,
+        exit: UPSTREAM_PIPELINE_EXIT,
+        ending: space.defineStage({
+          name: 'test:upstream:openaiCompletions',
+          request: { needs: UPSTREAM_PIPELINE_ENTRY },
+          return: UPSTREAM_PIPELINE_EXIT,
+          execute: async (facts, scope) => await handler(facts as never, scope as never),
+        }),
       }),
     },
     getModels: async () => [],
+    runScheduledTask: async () => {},
   };
 };
 
-const makeDumpSpy = () => {
-  const failedReasons: unknown[] = [];
-  const dump = {
-    http: { exchanges: [], markComplete: () => undefined },
-    setWantsStream: () => undefined,
-    requestedModel: () => undefined,
-    setTtftMs: () => undefined,
-    clientFrame: () => undefined,
-    error: () => undefined,
-    failed: (reason: unknown) => { failedReasons.push(reason); },
-  } as unknown as DumpAccumulator;
-  return { dump, failedReasons };
+const runHttpEntry = async (
+  entry: Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
+  services: import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices,
+  request: {
+    readonly headers?: HttpHeaders;
+    readonly body: Uint8Array | null;
+  },
+  options: { readonly logs?: LogEntry[] } = {},
+) => {
+  const bg: Promise<unknown>[] = [];
+  const host = createHostScope({
+    signal: new AbortController().signal,
+    waitUntil: p => { bg.push(p); },
+    ...(options.logs !== undefined ? { log: entryLog => { options.logs!.push(entryLog); } } : {}),
+  });
+  const call = host.run(entry, {
+    'http.url': 'http://localhost/v1/completions',
+    'http.method': 'POST',
+    'http.headers': request.headers ?? [['content-type', 'application/json']],
+    'http.body': request.body,
+  }, { services });
+
+  const answer = await call;
+  let bodyBytes: Uint8Array;
+  if (isManagedStream(answer['http.body'])) {
+    const chunks: Uint8Array[] = [];
+    for await (const item of host.read(answer['http.body'])) {
+      if (item.ok) chunks.push(item.value);
+    }
+    const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+    bodyBytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bodyBytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+  } else {
+    bodyBytes = answer['http.body'] ?? new Uint8Array(0);
+  }
+  host.abort(call).discard();
+  host.close();
+  await Promise.allSettled(bg);
+  return {
+    status: answer['http.status'],
+    headers: answer['http.headers'],
+    bodyText: textDecoder.decode(bodyBytes),
+  };
 };
 
-const makeServices = (
-  repo: InMemoryRepo,
-  plugins: ReadonlyMap<UpstreamKind, UpstreamPlugin>,
-  dump?: DumpAccumulator,
-): GatewayServices => createGatewayServices({
-  auth: testAuth,
-  repo,
-  runtimeLocation: 'TEST',
-  plugins,
-  serverSecret: '00'.repeat(32),
-  ...(dump !== undefined ? { dump } : {}),
-});
-
-describe('openaiCompletions pipeline', () => {
-  test('collects non-streaming JSON response and records usage via shared compute-usage stage', async () => {
-    const repo = new InMemoryRepo();
-    await seedModel(repo);
-    const plugins = new Map<UpstreamKind, UpstreamPlugin>([
-      ['custom', makeCompletionsPlugin((_facts, scope) => ({
-        http: { status: 200, headers: [], body: null, startedAt: 10 },
-        usageModelKey: 'gpt-3.5-billed',
-        outcome: {
-          kind: 'stream',
-          stream: scope.createStream<OpenAICompletionsStreamEvent, ProtocolStreamError<HttpStreamError>>(async function* () {
-            yield {
-              ok: true,
-              value: {
-                id: 'cmpl_1',
-                object: 'text_completion',
-                created: 1,
-                model: 'gpt-3.5-turbo-instruct',
-                choices: [{ index: 0, text: 'hello ', finish_reason: null }],
-              },
-            };
-            yield {
-              ok: true,
-              value: {
-                id: 'cmpl_1',
-                object: 'text_completion',
-                created: 1,
-                model: 'gpt-3.5-turbo-instruct',
-                choices: [{ index: 0, text: 'world', finish_reason: 'stop' }],
-                usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
-              },
-            };
-          }),
-        },
-      }))],
+describe('chat/openai-completions flat pipeline', () => {
+  it('validates requests (400), handles missing/unsupported models (404/400), and serves non-streaming JSON with billing & text_completion perf', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'davinci-002', endpoints: { openaiCompletions: {} } }),
+      makeTestUpstreamModel({ id: 'chat-only', endpoints: { openaiChatCompletions: {} } }),
     ]);
 
-    const entry = asEntry(createOpenAICompletionsHttpPipeline({ plugins }));
-    const { host, settle, errors } = createTestHostScope();
+    const plugin = makeCompletionsPlugin(async () => ({
+      http: { status: 200, statusText: 'OK', headers: [['x-cmpl', 'yes']] },
+      outcome: {
+        kind: 'result',
+        value: {
+          id: 'cmpl_json_1',
+          object: 'text_completion',
+          created: 1,
+          model: 'davinci-002',
+          choices: [{ index: 0, text: 'hello world', finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13, prompt_tokens_details: { cached_tokens: 4 } },
+        },
+      },
+    }));
 
-    const call = host.run(entry, {
-      'http.url': 'https://gateway.local/v1/completions',
-      'http.method': 'POST',
-      'http.headers': [['content-type', 'application/json']],
-      'http.body': encoder.encode(JSON.stringify({ model: 'gpt-3.5-turbo-instruct', prompt: 'hi' })),
-      'serve.startedAt': 100,
-    }, { services: makeServices(repo, plugins) });
-    const answer = await call;
+    const entries = createOpenAICompletionsEntries({ plugins: [plugin] });
 
-    expect(answer.http?.status).toBe(200);
-    const body = JSON.parse(decoder.decode(answer.http!.body as Uint8Array)) as {
-      choices: Array<{ text: string; finish_reason: string }>;
-      usage: { prompt_tokens: number; completion_tokens: number };
-    };
-    expect(body.choices[0]?.text).toBe('hello world');
-    expect(body.choices[0]?.finish_reason).toBe('stop');
-
-    const usageEntries = await host.read(answer.usage!);
-    expect(usageEntries).toHaveLength(1);
-    expect(usageEntries[0]?.modelIdentity.modelKey).toBe('gpt-3.5-billed');
-    expect(usageEntries[0]?.billableUsage).toEqual({
-      input: 10,
-      cacheRead: 0,
-      cacheWrite: 0,
-      cacheWrite1h: 0,
-      output: 4,
+    const invalidJson = await runHttpEntry(entries.generate, env.services, {
+      body: textEncoder.encode('not-json'),
     });
+    expect(invalidJson.status).toBe(400);
 
-    host.abort(call).discard();
-    host.close();
-    await settle();
-    expect(errors).toEqual([]);
+    const missingModel = await runHttpEntry(entries.generate, env.services, {
+      body: encodeJsonBody({ model: 'does-not-exist', prompt: 'hi' }),
+    });
+    expect(missingModel.status).toBe(404);
+
+    const unsupported = await runHttpEntry(entries.generate, env.services, {
+      body: encodeJsonBody({ model: 'chat-only', prompt: 'hi' }),
+    });
+    expect(unsupported.status).toBe(400);
+
+    const okRes = await runHttpEntry(entries.generate, env.services, {
+      body: encodeJsonBody({ model: 'davinci-002', prompt: 'hi' }),
+    });
+    expect(okRes.status).toBe(200);
+    expect(JSON.parse(okRes.bodyText)).toMatchObject({ id: 'cmpl_json_1' });
+
+    const usage = await env.repo.usage.listAll();
+    expect(usage).toHaveLength(1);
+    expect(tokenCountsFromUsage(usage[0]!)).toEqual({ input: 6, input_cache_read: 4, output: 3 });
+
+    const perf = await env.repo.performance.listAll();
+    expect(perf).toHaveLength(1);
+    expect(perf[0]?.operation).toBe('text_completion');
+    expect(perf[0]?.errorsNoOutput).toBe(0);
   });
 
-  test('streaming encode catches unaborted mid-stream panic with dump.failed and rethrows when aborted', async () => {
-    const repo = new InMemoryRepo();
-    await seedModel(repo);
-
-    // 1) Unaborted mid-stream panic emits SSE error frame and notifies dump.failed.
-    const { dump, failedReasons } = makeDumpSpy();
-    const plugins = new Map<UpstreamKind, UpstreamPlugin>([
-      ['custom', makeCompletionsPlugin((_facts, scope) => ({
-        http: { status: 200, headers: [], body: null, startedAt: 10 },
-        outcome: {
-          kind: 'stream',
-          stream: scope.createStream<OpenAICompletionsStreamEvent, ProtocolStreamError<HttpStreamError>>(async function* () {
-            yield {
-              ok: true,
-              value: {
-                id: 'cmpl_2',
-                object: 'text_completion',
-                created: 1,
-                model: 'gpt-3.5-turbo-instruct',
-                choices: [{ index: 0, text: 'part', finish_reason: null }],
-              },
-            };
-            throw new Error('completions mid-stream boom');
-          }),
-        },
-      }))],
+  it('forces include_usage upstream on streaming SSE, strips unrequested usage chunk while keeping dump frames, and tracks service_tier across chunks', async () => {
+    const bg: Promise<unknown>[] = [];
+    const baseEnv = createTestPipelineEnv();
+    const dump = new DumpAccumulator(
+      makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+      { method: 'POST', path: '/v1/completions', headers: [], bodyByteLength: 2, streamError: null },
+      new Uint8Array([123, 125]),
+      Date.now(),
+      p => { bg.push(p); },
+      true,
+      undefined,
+      { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
+    );
+    const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({ id: 'davinci-002', endpoints: { openaiCompletions: {} } }),
     ]);
 
-    const entry = asEntry(createOpenAICompletionsHttpPipeline({ plugins }));
-    const liveHost = createTestHostScope();
-    const call = liveHost.host.run(entry, {
-      'http.url': 'https://gateway.local/v1/completions',
-      'http.method': 'POST',
-      'http.headers': [['content-type', 'application/json']],
-      'http.body': encoder.encode(JSON.stringify({ model: 'gpt-3.5-turbo-instruct', prompt: 'hi', stream: true })),
-      'serve.startedAt': 100,
-    }, { services: makeServices(repo, plugins, dump) });
-    const answer = await call;
+    const observedPayloads: OpenAICompletionsPayload[] = [];
+    const plugin = makeCompletionsPlugin(async (facts, scope) => {
+      observedPayloads.push(facts.payload);
+      const stream = scope.createStream<OpenAICompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        yield ok({
+          id: 'cmpl_sse_1',
+          object: 'text_completion' as const,
+          created: 1,
+          model: 'davinci-002',
+          service_tier: 'priority',
+          choices: [{ index: 0, text: 'hello' }],
+        } as OpenAICompletionsStreamEventEx);
+        yield ok({
+          id: 'cmpl_sse_1',
+          object: 'text_completion' as const,
+          created: 1,
+          model: 'davinci-002',
+          choices: [{ index: 0, text: ' world', finish_reason: 'stop' }],
+        });
+        yield ok({
+          id: 'cmpl_sse_1',
+          object: 'text_completion' as const,
+          created: 1,
+          model: 'davinci-002',
+          choices: [],
+          usage: { prompt_tokens: 7, completion_tokens: 2, total_tokens: 9 },
+        });
+      })());
+      return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+    });
 
-    const collected = await collectManagedStream(
-      liveHost.host,
-      answer.http!.body as ManagedStream<Uint8Array, HttpStreamError>,
-    );
-    expect(collected.ok).toBe(true);
-    const wire = collected.items.map(chunk => decoder.decode(chunk)).join('');
-    expect(wire).toContain('part');
-    expect(wire).toContain('completions mid-stream boom');
-    expect(failedReasons).toHaveLength(1);
+    const entries = createOpenAICompletionsEntries({ plugins: [plugin] });
 
-    liveHost.host.abort(call).discard();
-    liveHost.host.close();
-    await liveHost.settle();
+    // Client omits stream_options.include_usage -> stripped from client SSE, preserved in dump & billing.
+    const res = await runHttpEntry(entries.generate, env.services, {
+      body: encodeJsonBody({ model: 'davinci-002', prompt: 'hi', stream: true }),
+    });
+    expect(res.status).toBe(200);
+    expect((observedPayloads[0]?.stream_options as { include_usage?: boolean }).include_usage).toBe(true);
+    expect(res.bodyText).toContain('hello');
+    expect(res.bodyText).not.toContain('"usage"');
+    expect(res.bodyText).toContain('data: [DONE]');
 
-    // 2) Aborted mid-stream panic does NOT render a panic frame and preserves original error.
-    const abortHost = createTestHostScope();
-    const abortPlugins = new Map<UpstreamKind, UpstreamPlugin>([
-      ['custom', makeCompletionsPlugin((_facts, scope) => ({
-        http: { status: 200, headers: [], body: null, startedAt: 10 },
-        outcome: {
-          kind: 'stream',
-          stream: scope.createStream<OpenAICompletionsStreamEvent, ProtocolStreamError<HttpStreamError>>(async function* () {
-            yield {
-              ok: true,
-              value: {
-                id: 'cmpl_3',
-                object: 'text_completion',
-                created: 1,
-                model: 'gpt-3.5-turbo-instruct',
-                choices: [{ index: 0, text: 'part', finish_reason: null }],
-              },
-            };
-            abortHost.abort('client disconnected');
-            throw new Error('completions post-abort panic');
-          }),
-        },
-      }))],
+    await dump.writeCaptured({
+      status: 200,
+      headers: [['content-type', 'text/event-stream']],
+      rawCaptured: true,
+      bytes: new Uint8Array(),
+      payloadBytes: 0,
+      streamError: null,
+    });
+    await Promise.allSettled(bg);
+
+    const usage = await env.repo.usage.listAll();
+    expect(usage).toHaveLength(1);
+    expect(tokenCountsFromUsage(usage[0]!)).toEqual({ input: 7, output: 2 });
+
+    expect(baseEnv.dumpStubs.stored).toHaveLength(1);
+    const storedBody = baseEnv.dumpStubs.stored[0]!.record.response.body;
+    expect(storedBody.type).toBe('stream');
+    if (storedBody.type === 'stream') {
+      // Usage frame is retained in the dump even though stripped from client wire.
+      expect(storedBody.events.some(e => e.frame.type === 'event' && 'usage' in (e.frame.event as Record<string, unknown>))).toBe(true);
+    }
+
+    // Client opts in -> usage chunk is forwarded.
+    const optedInEnv = createTestPipelineEnv({ repo: baseEnv.repo });
+    const withUsage = await runHttpEntry(entries.generate, optedInEnv.services, {
+      body: encodeJsonBody({ model: 'davinci-002', prompt: 'hi', stream: true, stream_options: { include_usage: true } }),
+    });
+    expect(withUsage.bodyText).toContain('"prompt_tokens":7');
+  });
+
+  it('enforces foldsExclusiveCacheTokens fail-loud RangeError on both JSON and SSE paths and handles stream Err/error events', async () => {
+    const env = createTestPipelineEnv();
+    await seedUpstream(env.repo, makeUpstreamRecord(), [
+      makeTestUpstreamModel({
+        id: 'davinci-exclusive',
+        endpoints: { openaiCompletions: {} },
+        enabledFlags: ['usage-exclusive-cached-tokens'],
+      }),
     ]);
 
-    const abortEntry = asEntry(createOpenAICompletionsHttpPipeline({ plugins: abortPlugins }));
-    const abortCall = abortHost.host.run(abortEntry, {
-      'http.url': 'https://gateway.local/v1/completions',
-      'http.method': 'POST',
-      'http.headers': [['content-type', 'application/json']],
-      'http.body': encoder.encode(JSON.stringify({ model: 'gpt-3.5-turbo-instruct', prompt: 'hi', stream: true })),
-      'serve.startedAt': 100,
-    }, { services: makeServices(repo, abortPlugins) });
-    const abortAnswer = await abortCall;
+    let mode: 'json-bad-flag' | 'sse-bad-flag' | 'sse-incomplete' | 'sse-native-error' = 'json-bad-flag';
+    const plugin = makeCompletionsPlugin(async (_facts, scope) => {
+      if (mode === 'json-bad-flag') {
+        return {
+          http: { status: 200, statusText: 'OK', headers: [] },
+          outcome: {
+            kind: 'result',
+            value: {
+              id: 'cmpl_bad',
+              object: 'text_completion',
+              created: 1,
+              model: 'davinci-exclusive',
+              choices: [{ index: 0, text: 'ok', finish_reason: 'stop' }],
+              usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, prompt_tokens_details: { cached_tokens: 20 } },
+            },
+          },
+        };
+      }
+      const stream = scope.createStream<OpenAICompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        yield ok({
+          id: 'cmpl_s',
+          object: 'text_completion' as const,
+          created: 1,
+          model: 'davinci-exclusive',
+          choices: [{ index: 0, text: 'part' }],
+        });
+        if (mode === 'sse-incomplete') {
+          yield err({ kind: 'incomplete', message: 'OpenAI Completions stream ended without a [DONE] sentinel.' });
+          return;
+        }
+        if (mode === 'sse-native-error') {
+          yield ok({ error: { code: 'vendor_failure', message: 'upstream failed' } });
+          return;
+        }
+        yield ok({
+          id: 'cmpl_s',
+          object: 'text_completion' as const,
+          created: 1,
+          model: 'davinci-exclusive',
+          choices: [],
+          usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, prompt_tokens_details: { cached_tokens: 20 } },
+        });
+      })());
+      return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+    });
 
-    const abortCollected = await collectManagedStream(
-      abortHost.host,
-      abortAnswer.http!.body as ManagedStream<Uint8Array, HttpStreamError>,
-    );
-    expect(abortCollected.items.map(chunk => decoder.decode(chunk)).join('')).not.toContain('completions post-abort panic');
+    const entries = createOpenAICompletionsEntries({ plugins: [plugin] });
 
-    abortHost.host.abort(abortCall).discard();
-    abortHost.host.close();
-    await abortHost.settle();
-    expect(abortHost.errors.some(err => err instanceof Error && err.message === 'completions post-abort panic')).toBe(true);
+    // Non-streaming: RangeError propagates out of computeUsage synchronously.
+    await expect(runHttpEntry(entries.generate, env.services, {
+      body: encodeJsonBody({ model: 'davinci-exclusive', prompt: 'hi' }),
+    })).rejects.toThrow(RangeError);
+
+    // Streaming: RangeError in finish() panics stream -> caught by encode-http, logged, SSE error emitted.
+    mode = 'sse-bad-flag';
+    const logs: LogEntry[] = [];
+    const ssePanic = await runHttpEntry(entries.generate, env.services, {
+      body: encodeJsonBody({ model: 'davinci-exclusive', prompt: 'hi', stream: true }),
+    }, { logs });
+    expect(ssePanic.status).toBe(200);
+    expect(ssePanic.bodyText).toContain('usage-exclusive-cached-tokens is enabled');
+    expect(logs.some(entry => entry.level === 'error')).toBe(true);
+
+    // Premature EOF Err -> emits OpenAI SSE error frame without [DONE].
+    mode = 'sse-incomplete';
+    const incomplete = await runHttpEntry(entries.generate, env.services, {
+      body: encodeJsonBody({ model: 'davinci-exclusive', prompt: 'hi', stream: true }),
+    });
+    expect(incomplete.bodyText).toContain('without a [DONE] sentinel');
+    expect(incomplete.bodyText).not.toContain('data: [DONE]');
+
+    // Native in-band error event -> forwarded verbatim without [DONE].
+    mode = 'sse-native-error';
+    const nativeErr = await runHttpEntry(entries.generate, env.services, {
+      body: encodeJsonBody({ model: 'davinci-exclusive', prompt: 'hi', stream: true }),
+    });
+    expect(nativeErr.bodyText).toContain('"vendor_failure"');
+    expect(nativeErr.bodyText).not.toContain('data: [DONE]');
+
+    const panicResp = entries.panicResponse(new Error('completions panic'));
+    expect(panicResp.status).toBe(502);
   });
 });

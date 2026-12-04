@@ -1,20 +1,13 @@
-import { upstreamPluginsByKind } from './plugins.ts';
+import { getUpstreamPlugin } from '../data-plane/upstreams/registry.ts';
 import { createPerRequestFetcher, createValidatedPerRequestFetcher, InvalidProxyConfigurationError } from '../dial/per-request.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '../repo/index.ts';
 import { isModelsCacheDue, MODEL_CATALOG_REVISION } from '../repo/models-cache-contract.ts';
 import { modelsRefreshRetryAt } from '../repo/models-refresh-backoff.ts';
 import type { StoredUpstreamRecord, UpstreamModelEntry } from '../repo/types.ts';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import {
-  UpstreamModelsUnavailableError,
-  type Fetcher,
-  type UpstreamKind,
-  type UpstreamModel,
-  type UpstreamModelConfig,
-  type UpstreamPlugin,
-  type UpstreamRecord,
-  type UpstreamRuntimeRepo,
-} from '@floway-dev/upstream';
+import { UpstreamModelsUnavailableError, type Fetcher, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { projectAzureModels } from '@floway-dev/upstream-azure';
+import { assertCustomUpstreamRecord, fetchCustomModels, projectCustomModels } from '@floway-dev/upstream-custom';
 
 export type ModelsRefreshResult =
   | { readonly kind: 'discovered'; readonly entries: UpstreamModelEntry[]; readonly publication: 'published'; readonly version: number }
@@ -150,25 +143,25 @@ const tagModelEntries = (
   }));
 };
 
-const noNetworkFetcher: Fetcher = async () => {
-  throw new Error('Network fetch is disabled for local model projection');
-};
-
 const discoverModels = async (
-  plugin: UpstreamPlugin,
   record: UpstreamRecord,
   manualModels: readonly UpstreamModelConfig[],
   fetcher: Fetcher,
   repo: UpstreamRuntimeRepo,
-): Promise<UpstreamModel[]> => await withRedactedCredentialEcho(fetcher, async trackedFetcher =>
-  [...await plugin.getModels(record, { fetcher: trackedFetcher, repo, manualModels })]);
+): Promise<UpstreamModel[]> => await withRedactedCredentialEcho(fetcher, async trackedFetcher => {
+  if (record.kind === 'custom') {
+    const custom = assertCustomUpstreamRecord(record);
+    const response = await fetchCustomModels(custom.config, trackedFetcher);
+    return projectCustomModels(record, manualModels, response);
+  }
+  return [...await getUpstreamPlugin(record.kind).getModels(record, { fetcher: trackedFetcher, repo, manualModels })];
+});
 
 const runSavedRefresh = async (input: {
   readonly upstreamId: string;
   readonly version: number;
   readonly mode: 'automatic' | 'explicit';
   readonly runtimeLocation: string | null;
-  readonly plugins: Readonly<Record<UpstreamKind, UpstreamPlugin>>;
 }): Promise<ModelsRefreshResult> => {
   const repo = getRepo();
   const record = await repo.upstreams.getById(input.upstreamId);
@@ -186,21 +179,17 @@ const runSavedRefresh = async (input: {
   const manualModels = supportsManualModels(record.kind)
     ? await repo.upstreamModels.listManualModels(record.id)
     : [];
-  const plugin = input.plugins[record.kind];
-  const runtimeRepo = createUpstreamRuntimeRepo(repo);
 
   let models: UpstreamModel[];
   try {
     if (!requiresNetwork) {
-      models = [...await plugin.getModels(record, {
-        fetcher: noNetworkFetcher,
-        repo: runtimeRepo,
-        manualModels,
-      })];
+      models = record.kind === 'azure'
+        ? projectAzureModels(record, manualModels)
+        : projectCustomModels(record, manualModels);
     } else {
       const createFetcher = input.mode === 'explicit' ? createValidatedPerRequestFetcher : createPerRequestFetcher;
       const fetcher = (await createFetcher(input.runtimeLocation, [record]))(record.id);
-      models = await discoverModels(plugin, record, manualModels, fetcher, runtimeRepo);
+      models = await discoverModels(record, manualModels, fetcher, createUpstreamRuntimeRepo(repo));
     }
   } catch (error) {
     if (input.mode === 'explicit' && isModelsRefreshConfigurationError(error)) throw error;
@@ -232,26 +221,23 @@ const runSavedRefresh = async (input: {
 export const refreshModels = (
   target: { readonly upstreamId: string; readonly version: number },
   runtimeLocation: string | null,
-  plugins: Readonly<Record<UpstreamKind, UpstreamPlugin>> = upstreamPluginsByKind,
 ): Promise<ModelsRefreshResult> =>
-  runSavedRefresh({ ...target, mode: 'automatic', runtimeLocation, plugins });
+  runSavedRefresh({ ...target, mode: 'automatic', runtimeLocation });
 
 export const refreshModelsExplicit = (
   target: { readonly upstreamId: string; readonly version: number },
   runtimeLocation: string | null,
-  plugins: Readonly<Record<UpstreamKind, UpstreamPlugin>> = upstreamPluginsByKind,
 ): Promise<ModelsRefreshResult> =>
-  runSavedRefresh({ ...target, mode: 'explicit', runtimeLocation, plugins });
+  runSavedRefresh({ ...target, mode: 'explicit', runtimeLocation });
 
 export const scheduleUpstreamModelsRefresh = (
   record: Pick<StoredUpstreamRecord, 'id' | 'kind' | 'enabled' | 'version' | 'config'>,
   runtimeLocation: string | null,
   scheduler: BackgroundScheduler,
-  plugins: Readonly<Record<UpstreamKind, UpstreamPlugin>> = upstreamPluginsByKind,
 ): void => {
   if (!record.enabled || !upstreamRequiresNetworkForModels(record)) return;
   scheduler(
-    refreshModels({ upstreamId: record.id, version: record.version }, runtimeLocation, plugins)
+    refreshModels({ upstreamId: record.id, version: record.version }, runtimeLocation)
       .catch(error => console.error(`[models-refresh] background refresh failed for ${record.id}`, error)),
   );
 };

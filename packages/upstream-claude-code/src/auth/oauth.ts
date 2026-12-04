@@ -8,7 +8,11 @@ import {
   CLAUDE_CODE_REDIRECT_URI,
   CLAUDE_CODE_SETUP_TOKEN_EXPIRES_IN_SECONDS,
 } from '../constants.ts';
-import { REFRESH_TERMINAL_OAUTH_CODES, type Fetcher } from '@floway-dev/upstream';
+import {
+  headersFromWebHeaders,
+  OAuthTokenRateLimitError,
+  type Fetcher,
+} from '@floway-dev/upstream';
 
 // Discriminates the two PKCE flows. `oauth` is the full Claude Code CLI
 // sign-in: three-scope grant that mints a short-lived access token + rotating
@@ -48,111 +52,122 @@ export class ClaudeCodeOAuthSessionTerminatedError extends Error {
   }
 }
 
-// `invalid_grant` on the PKCE exchange means the operator pasted a stale or
-// wrong callback URL (recoverable by restarting PKCE), so only session
-// termination is terminal on the exchange path; refresh uses shared
-// REFRESH_TERMINAL_OAUTH_CODES.
+// Terminal-code sets are split by grant type, mirroring codex
+// (provider-chatgpt/src/auth/oauth.ts:100-104, :117-123). The refresh-side
+// codes match sub2api's `isNonRetryableRefreshError`
+// (backend/internal/service/token_refresh_service.go:429-451) — all signal
+// a dead credential that only re-import can recover. `invalid_grant`
+// on the PKCE exchange means the operator pasted a stale or wrong
+// callback URL — recoverable by restarting the PKCE flow, not by
+// re-importing — so it is not terminal on the exchange path.
 const EXCHANGE_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
   'app_session_terminated',
 ]);
+const REFRESH_TERMINAL_OAUTH_CODES: ReadonlySet<string> = new Set([
+  'app_session_terminated',
+  'invalid_grant',
+  'invalid_refresh_token',
+  'invalid_client',
+  'unauthorized_client',
+  'access_denied',
+]);
 
-export class ClaudeCodeOAuthRequestError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = 'ClaudeCodeOAuthRequestError';
+const extractOAuthError = (
+  root: Record<string, unknown> | null,
+  rawText: string,
+): { readonly code: string | null; readonly message: string } => {
+  let code: string | null = null;
+  let nestedMessage: string | null = null;
+  if (typeof root?.error === 'string') {
+    code = root.error;
+  } else if (typeof root?.error === 'object' && root.error !== null && !Array.isArray(root.error)) {
+    const err = root.error as Record<string, unknown>;
+    if (typeof err.code === 'string') code = err.code;
+    if (typeof err.message === 'string') nestedMessage = err.message;
   }
-}
-
-export const isClaudeCodeOAuthRequestError = (error: unknown): boolean =>
-  error instanceof ClaudeCodeOAuthRequestError;
+  // Anthropic's OAuth surfaces a human-readable message in
+  // `error_description`; prefer that over the nested error object's
+  // message and over the bare `error` code so the operator sees
+  // "Refresh token revoked" rather than "invalid_grant".
+  const message =
+    (typeof root?.error_description === 'string' ? root.error_description : null)
+    ?? (typeof root?.detail === 'string' ? root.detail : null)
+    ?? nestedMessage
+    ?? code
+    ?? rawText.slice(0, 256);
+  return { code, message };
+};
 
 const claudeCodeTokenRequest = async (
   body: Record<string, string | number>,
   terminalCodes: ReadonlySet<string>,
   fetcher: Fetcher,
-  options?: { readonly requireRefreshToken?: boolean },
+  signal?: AbortSignal,
 ): Promise<ClaudeCodeOAuthTokenResponse> => {
-  let response: Response;
-  try {
-    response = await fetcher(CLAUDE_CODE_OAUTH_TOKEN_URL, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'user-agent': CLAUDE_CODE_OAUTH_USER_AGENT,
-        accept: 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-  } catch (cause) {
-    throw new ClaudeCodeOAuthRequestError(
-      `Claude Code OAuth /token request failed: ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
-  }
+  const response = await fetcher(CLAUDE_CODE_OAUTH_TOKEN_URL, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'user-agent': CLAUDE_CODE_OAUTH_USER_AGENT,
+      accept: 'application/json',
+    },
+    body: JSON.stringify(body),
+    ...(signal === undefined ? {} : { signal }),
+  });
 
-  let rawText: string;
-  try {
-    rawText = await response.text();
-  } catch (cause) {
-    throw new ClaudeCodeOAuthRequestError(
-      `Claude Code OAuth /token body read failed (${response.status}): ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
-  }
-
+  const rawText = await response.text();
   let parsed: unknown;
+  let parseCause: unknown;
+  let parsedOk = false;
   try {
     parsed = rawText.length > 0 ? JSON.parse(rawText) : {};
+    parsedOk = true;
   } catch (cause) {
-    throw new ClaudeCodeOAuthRequestError(
+    parseCause = cause;
+  }
+
+  const root = (parsedOk && typeof parsed === 'object' && parsed !== null)
+    ? (parsed as Record<string, unknown>)
+    : null;
+
+  if (response.status === 429) {
+    const { message } = extractOAuthError(root, rawText);
+    throw new OAuthTokenRateLimitError({
+      status: 429,
+      message: `Claude Code OAuth /token returned 429: ${message}`,
+      body: rawText.length > 0 ? rawText : null,
+      retryAfter: response.headers.get('retry-after'),
+      headers: headersFromWebHeaders(response.headers),
+    });
+  }
+
+  if (!parsedOk) {
+    throw new Error(
       `Claude Code OAuth /token returned ${response.status} with non-JSON body: ${rawText.slice(0, 256)}`,
-      { cause },
+      { cause: parseCause },
     );
   }
 
-  const root = (typeof parsed === 'object' && parsed !== null) ? (parsed as Record<string, unknown>) : null;
-
   if (!response.ok) {
-    let code: string | null = null;
-    let nestedMessage: string | null = null;
-    if (typeof root?.error === 'string') {
-      code = root.error;
-    } else if (typeof root?.error === 'object' && root.error !== null && !Array.isArray(root.error)) {
-      const err = root.error as Record<string, unknown>;
-      if (typeof err.code === 'string') code = err.code;
-      if (typeof err.message === 'string') nestedMessage = err.message;
-    }
-    // Anthropic's OAuth surfaces a human-readable message in
-    // `error_description`; prefer that over the nested error object's
-    // message and over the bare `error` code so the operator sees
-    // "Refresh token revoked" rather than "invalid_grant".
-    const message =
-      (typeof root?.error_description === 'string' ? root.error_description : null)
-      ?? (typeof root?.detail === 'string' ? root.detail : null)
-      ?? nestedMessage
-      ?? code
-      ?? rawText.slice(0, 256);
+    const { code, message } = extractOAuthError(root, rawText);
     if (code && terminalCodes.has(code)) {
       throw new ClaudeCodeOAuthSessionTerminatedError({ code, message });
     }
-    throw new ClaudeCodeOAuthRequestError(`Claude Code OAuth /token returned ${response.status}: ${message}`);
+    throw new Error(`Claude Code OAuth /token returned ${response.status}: ${message}`);
   }
 
-  if (root === null) throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response is not an object');
+  if (root === null) throw new Error('Claude Code OAuth /token response is not an object');
   if (typeof root.access_token !== 'string' || root.access_token === '') {
-    throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response missing access_token');
+    throw new Error('Claude Code OAuth /token response missing access_token');
   }
   if (typeof root.expires_in !== 'number' || !Number.isFinite(root.expires_in)) {
-    throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response missing expires_in');
+    throw new Error('Claude Code OAuth /token response missing expires_in');
   }
   if (root.refresh_token !== undefined && (typeof root.refresh_token !== 'string' || root.refresh_token === '')) {
-    throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response carries non-string refresh_token');
-  }
-  if (options?.requireRefreshToken && (typeof root.refresh_token !== 'string' || root.refresh_token === '')) {
-    throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response missing refresh_token');
+    throw new Error('Claude Code OAuth /token response carries non-string refresh_token');
   }
   if (typeof root.scope !== 'string') {
-    throw new ClaudeCodeOAuthRequestError('Claude Code OAuth /token response missing scope');
+    throw new Error('Claude Code OAuth /token response missing scope');
   }
   return {
     access_token: root.access_token,
@@ -168,12 +183,18 @@ const claudeCodeTokenRequest = async (
 // `oauthHelper.js:386`. The response has no `refresh_token`; callers reading
 // `result.refresh_token` after a setup-token exchange must tolerate
 // `undefined`.
+//
+// `fetcher` is caller-supplied so the control-plane import route can route
+// the exchange through an operator-supplied proxy fallback chain — the same
+// chain that will be persisted on the new upstream. Pass `directFetcher`
+// for direct egress.
 export const exchangeClaudeCodeAuthorizationCode = async (opts: {
   code: string;
   codeVerifier: string;
   state: string;
   kind: ClaudeCodeOAuthFlowKind;
   fetcher: Fetcher;
+  signal?: AbortSignal;
 }): Promise<ClaudeCodeOAuthTokenResponse> => {
   const body: Record<string, string | number> = {
     grant_type: 'authorization_code',
@@ -190,7 +211,7 @@ export const exchangeClaudeCodeAuthorizationCode = async (opts: {
   if (opts.kind === 'setup-token') {
     body.expires_in = CLAUDE_CODE_SETUP_TOKEN_EXPIRES_IN_SECONDS;
   }
-  return await claudeCodeTokenRequest(body, EXCHANGE_TERMINAL_OAUTH_CODES, opts.fetcher);
+  return await claudeCodeTokenRequest(body, EXCHANGE_TERMINAL_OAUTH_CODES, opts.fetcher, opts.signal);
 };
 
 // `fetcher` is required because the refresh has an associated upstream
@@ -199,20 +220,23 @@ export const exchangeClaudeCodeAuthorizationCode = async (opts: {
 export const refreshClaudeCodeAccessToken = async (
   refreshToken: string,
   fetcher: Fetcher,
+  signal?: AbortSignal,
 ): Promise<ClaudeCodeOAuthTokenResponse> => {
   const body = {
     grant_type: 'refresh_token',
     refresh_token: refreshToken,
     client_id: CLAUDE_CODE_CLIENT_ID,
   };
-  return await claudeCodeTokenRequest(body, REFRESH_TERMINAL_OAUTH_CODES, fetcher, { requireRefreshToken: true });
+  return await claudeCodeTokenRequest(body, REFRESH_TERMINAL_OAUTH_CODES, fetcher, signal);
 };
 
 // The literal `code=true` query param matches what the real Claude Code CLI
 // emits during sign-in. `kind: 'setup-token'` swaps the 6-scope grant for
 // the inference-only scope while leaving every other parameter identical —
 // matches sub2api `oauth.go:170-183` and crs
-// `oauthHelper.js:generateSetupTokenAuthUrl`.
+// `oauthHelper.js:generateSetupTokenAuthUrl`. The two host/path/client_id
+// fields are pinned by Anthropic for this OAuth client and never differ
+// between flows.
 export const buildClaudeCodeAuthorizeUrl = (args: {
   state: string;
   codeChallenge: string;

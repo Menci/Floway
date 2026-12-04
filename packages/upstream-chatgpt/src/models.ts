@@ -220,9 +220,9 @@ export const chatgptModelUsesResponsesLite = (model: UpstreamModel): boolean => 
 // flat-fee subscription. Provider-owned models such as gpt-image-2 are added
 // separately and never pass through this mapper.
 //
-// `enabledFlags` is the upstream-resolved flag list (provider defaults
+// `enabledFlags` is the upstream-resolved flag set (provider defaults
 // merged with the row's `flagOverrides`); it propagates per-model so
-// downstream stages can read the effective flags without re-resolving.
+// downstream pipeline stages can read the effective set without re-resolving.
 export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, enabledFlags: readonly FlagId[]): UpstreamModel => {
   const contextWindow = assertContextWindow(raw.context_window, raw.id, 'context_window');
   const maxContextWindow = raw.max_context_window === undefined

@@ -1,14 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { parseJSONWithRawNumbers } from '../../src/common/json.ts';
-import {
-  decodeDecisionResponse,
-  parseDecisionRequest,
-  parseDecisionResponse,
-  parseDecisionUsage,
-  renderDecisionResponse,
-  serializeDecisionRequest,
-} from '../../src/decision/translate.ts';
+import { parseDecisionRequest, parseDecisionResponse, parseDecisionUsage, renderDecisionResponse, serializeDecisionRequest } from '../../src/decision/translate.ts';
 
 const choiceRequest = {
   model: 'microsoft-decision-1',
@@ -186,19 +179,4 @@ describe('number token fidelity', () => {
     expect(JSON.stringify(renderDecisionResponse('openai-decisions', response))).toContain('"probability":1.0');
   });
 
-  test('decodeDecisionResponse preserves raw-number probability maps and returns typed validation Err on malformed bodies', () => {
-    const body = parseJSONWithRawNumbers(
-      '{"answers":{"team":{"type":"choice","choice":"billing","confidence":1.0,"probabilities":{"billing":1.0,"engineering":0.0}}},"usage":{"input_tokens":5.0,"output_tokens":2.0}}',
-    );
-    const decoded = decodeDecisionResponse('typesafe-systemone', body);
-    expect(decoded.ok).toBe(true);
-    if (decoded.ok) {
-      expect(JSON.stringify(renderDecisionResponse('openai-decisions', decoded.value))).toContain('"probability":1.0');
-      expect(parseDecisionUsage(decoded.value.raw)).toEqual({ inputTokens: 5, outputTokens: 2 });
-    }
-
-    const invalid = decodeDecisionResponse('typesafe-systemone', { answers: 'bad' });
-    expect(invalid.ok).toBe(false);
-    if (!invalid.ok) expect(invalid.error).toBeInstanceOf(Error);
-  });
 });

@@ -1,20 +1,3 @@
-// Ollama model projection. Builds an UpstreamModel catalog from /api/tags +
-// /api/show (see fetch-models.ts) and merges manual config.models[] entries
-// ahead of the auto-fetched catalog.
-//
-// Capability → endpoints mapping:
-//   capabilities includes "embedding" → kind: 'embedding',
-//                                       endpoints: { openaiEmbeddings: {} }
-//   capabilities includes "decision"  → kind: 'decision',
-//                                       endpoints: { decision: {} }
-//   otherwise (chat / vision / tools / thinking) → kind: 'chat',
-//                                       endpoints: { openaiCompletions, openaiChatCompletions, openaiResponses, anthropicMessages }
-//
-// Audio has no dedicated /api/show capability. The transcription route is
-// therefore available only to manual config.models[] entries declaring the
-// semantic endpoint; ordinary catalog rows stay chat/embedding.
-// https://github.com/ollama/ollama/blob/573386c35eac76124ffce571f4b0fefa0a7fe13c/middleware/openai.go#L682-L789
-
 import { chatFromOllamaRaw } from './chat-from-raw.ts';
 import { assertOllamaUpstreamRecord } from './config.ts';
 import { OLLAMA_DEFAULT_FLAGS } from './defaults.ts';
@@ -34,7 +17,12 @@ import {
 // Vision / tool / thinking capabilities live alongside `embedding` in the
 // /api/show response. Embedding is the only one that drives a different
 // kind/endpoints projection — the others are request-time signals.
-const CHAT_ENDPOINTS: ModelEndpoints = { openaiCompletions: {}, openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} };
+const CHAT_ENDPOINTS: ModelEndpoints = {
+  openaiCompletions: {},
+  openaiChatCompletions: {},
+  openaiResponses: {},
+  anthropicMessages: {},
+};
 const EMBEDDING_ENDPOINTS: ModelEndpoints = { openaiEmbeddings: {} };
 // Ollama serves decision models over the System One contract.
 // https://docs.ollama.com/capabilities/decision
@@ -105,12 +93,11 @@ export const projectOllamaManualModels = (
 
 export const getOllamaModels = async (
   record: UpstreamRecord,
-  options: UpstreamGetModelsOptions,
-): Promise<readonly UpstreamModel[]> => {
+  { fetcher, manualModels = [] }: UpstreamGetModelsOptions,
+): Promise<UpstreamModel[]> => {
   const { config } = assertOllamaUpstreamRecord(record);
-  const manualModels = options.manualModels ?? [];
   const upstreamFlags = resolveEffectiveFlags([OLLAMA_DEFAULT_FLAGS, record.flagOverrides]);
-  const catalog = await fetchOllamaCatalog(config, options.fetcher);
+  const catalog = await fetchOllamaCatalog(config, fetcher);
   const overriddenIds = new Set(manualModels.map(m => m.upstreamModelId));
   const projectedManual = projectOllamaManualModels(record, manualModels);
   const auto = finalizeOllamaModels(

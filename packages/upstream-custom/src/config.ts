@@ -21,7 +21,7 @@
 
 import { customIngressHeaderNameIssue, isCustomIngressHeaderValue } from './ingress-header-rules.ts';
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
-import type { UpstreamModelConfig, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
+import type { UpstreamModelConfig, UpstreamRecord } from '@floway-dev/upstream';
 import { endpointsField, modelsField, validateUpstreamPath } from '@floway-dev/upstream';
 
 // Logical endpoints the admin may override. Sub-paths (the messages
@@ -31,7 +31,7 @@ import { endpointsField, modelsField, validateUpstreamPath } from '@floway-dev/u
 // key is the default path fragment, so the upstream path is `/v1` + the key
 // unless overridden — the lookup table is the key itself. Kept
 // package-internal because outside callers reach the upstream through
-// the custom upstream pipelines, not by naming an endpoint key.
+// `customPipelines`, not by naming an endpoint key.
 const CUSTOM_PATH_OVERRIDE_KEYS = [
   '/completions',
   '/chat/completions',
@@ -90,7 +90,7 @@ export interface CustomUpstreamConfig {
   modelsFetch: CustomModelsFetch;
 }
 
-export type CustomUpstreamRecord<T extends UpstreamSnapshot = UpstreamRecord> = T & {
+export type CustomUpstreamRecord = UpstreamRecord & {
   kind: 'custom';
   config: CustomUpstreamConfig;
 };
@@ -208,19 +208,21 @@ const modelsFetchField = (value: unknown): CustomModelsFetch => {
 export const validateCustomManualModels = (value: unknown): UpstreamModelConfig[] =>
   modelsField(value ?? [], 'custom');
 
-export const assertCustomUpstreamRecord = <T extends UpstreamSnapshot>(record: T): CustomUpstreamRecord<T> => {
-  if (record.kind !== 'custom') throw new Error(`Expected custom upstream record, got ${record.kind}`);
-  if (!isRecord(record.config)) throw new Error('Malformed custom upstream config: config must be an object');
+export const parseCustomUpstreamConfig = (config: unknown): CustomUpstreamConfig => {
+  if (!isRecord(config)) throw new Error('Malformed custom upstream config: config must be an object');
 
-  const raw = record.config;
-  const base: CustomUpstreamConfig = {
-    apiKey: apiKeyField(raw.apiKey),
-    baseUrl: baseUrlField(raw.baseUrl),
-    endpoints: endpointsField(raw.endpoints, 'custom upstream config: endpoints', { allowEmpty: true }),
-    ...(raw.pathOverrides !== undefined ? { pathOverrides: pathOverridesField(raw.pathOverrides) } : {}),
-    ingressHeadersRules: ingressHeadersRulesField(raw.ingressHeadersRules),
-    modelsFetch: modelsFetchField(raw.modelsFetch),
+  return {
+    apiKey: apiKeyField(config.apiKey),
+    baseUrl: baseUrlField(config.baseUrl),
+    endpoints: endpointsField(config.endpoints, 'custom upstream config: endpoints', { allowEmpty: true }),
+    ...(config.pathOverrides !== undefined ? { pathOverrides: pathOverridesField(config.pathOverrides) } : {}),
+    ingressHeadersRules: ingressHeadersRulesField(config.ingressHeadersRules),
+    modelsFetch: modelsFetchField(config.modelsFetch),
   };
+};
 
-  return { ...record, kind: 'custom', config: base };
+export const assertCustomUpstreamRecord = (record: UpstreamRecord): CustomUpstreamRecord => {
+  if (record.kind !== 'custom') throw new Error(`Expected custom upstream record, got ${record.kind}`);
+
+  return { ...record, kind: 'custom', config: parseCustomUpstreamConfig(record.config) };
 };

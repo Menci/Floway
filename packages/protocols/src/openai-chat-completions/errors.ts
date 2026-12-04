@@ -1,14 +1,10 @@
-type JsonObject = Record<string, unknown>;
+import type { OpenAIChatCompletionsErrorEvent } from './index.ts';
+import { openaiErrorPayloadMessage } from '../common/openai-stream.ts';
 
-// Inlined permissive object-like guard. Self-contained so this protocols
-// package has no runtime dependency on the gateway package's shared helpers.
-const isObjectLike = (value: unknown): value is JsonObject => typeof value === 'object' && value !== null;
+export const openaiChatCompletionsErrorPayloadMessage = (value: unknown): string | null =>
+  openaiErrorPayloadMessage(value);
 
-export const openaiChatCompletionsErrorPayloadMessage = (value: unknown): string | null => {
-  if (!isObjectLike(value) || !isObjectLike(value.error)) return null;
-
-  const type = typeof value.error.type === 'string' ? value.error.type : null;
-  const message = typeof value.error.message === 'string' ? value.error.message : JSON.stringify(value.error);
-
-  return `${type ? `${type}: ` : ''}${message}`;
-};
+export const isOpenAIChatCompletionsErrorEvent = (
+  event: unknown,
+): event is OpenAIChatCompletionsErrorEvent =>
+  openaiChatCompletionsErrorPayloadMessage(event) !== null;

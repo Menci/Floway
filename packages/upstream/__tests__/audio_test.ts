@@ -1,23 +1,24 @@
 import { test } from 'vitest';
 
 import {
-  serializeModelFieldOpenAIAudioTranscriptionBody,
-  serializeModelPathOpenAIAudioTranscriptionBody,
+  serializeModelFieldOpenAIAudioTranscriptionRequest,
+  serializeModelPathOpenAIAudioTranscriptionRequest,
 } from '../src/audio.ts';
-import { assertEquals, assertExists } from '@floway-dev/test-utils';
+import type { UploadedFile } from '../src/multipart.ts';
+import { assert, assertEquals } from '@floway-dev/test-utils';
 
-const parseForm = async (encoded: { readonly contentType: string; readonly body: Uint8Array }): Promise<FormData> =>
-  await new Response(new Uint8Array(encoded.body), {
-    headers: { 'content-type': encoded.contentType },
-  }).formData();
+const parseFormData = async (body: Uint8Array, contentType: string): Promise<FormData> =>
+  await new Response(body.slice(), { headers: { 'content-type': contentType } }).formData();
 
-test('serializeModelFieldOpenAIAudioTranscriptionBody preserves ordered fields and file metadata while replacing model', async () => {
-  const encoded = serializeModelFieldOpenAIAudioTranscriptionBody({
+test('serializeModelFieldOpenAIAudioTranscriptionRequest preserves ordered fields and file bytes while replacing model', async () => {
+  const file: UploadedFile = {
+    name: 'meeting.wav',
+    mediaType: 'audio/wav',
+    bytes: new Uint8Array([1, 2, 3, 4]),
+  };
+  const serialized = serializeModelFieldOpenAIAudioTranscriptionRequest({
     entries: [
-      {
-        name: 'file',
-        value: { name: 'meeting.wav', mediaType: 'audio/wav', bytes: new Uint8Array([1, 2, 3, 4]) },
-      },
+      { name: 'file', value: file },
       { name: 'language', value: 'en' },
       { name: 'model', value: 'public-model' },
       { name: 'timestamp_granularities[]', value: 'word' },
@@ -25,20 +26,21 @@ test('serializeModelFieldOpenAIAudioTranscriptionBody preserves ordered fields a
     ],
   }, 'upstream-model');
 
-  const form = await parseForm(encoded);
+  assert(serialized.contentType.startsWith('multipart/form-data; boundary='));
+  const form = await parseFormData(serialized.body, serialized.contentType);
+
   assertEquals([...form.keys()], ['file', 'language', 'model', 'timestamp_granularities[]', 'timestamp_granularities[]']);
   assertEquals(form.get('model'), 'upstream-model');
   assertEquals(form.getAll('timestamp_granularities[]'), ['word', 'segment']);
   const serializedFile = form.get('file');
-  assertEquals(serializedFile instanceof File, true);
-  assertExists(serializedFile as File);
-  assertEquals((serializedFile as File).name, 'meeting.wav');
-  assertEquals((serializedFile as File).type, 'audio/wav');
-  assertEquals(new Uint8Array(await (serializedFile as File).arrayBuffer()), new Uint8Array([1, 2, 3, 4]));
+  assert(serializedFile instanceof File);
+  assertEquals(serializedFile.name, 'meeting.wav');
+  assertEquals(serializedFile.type, 'audio/wav');
+  assertEquals(new Uint8Array(await serializedFile.arrayBuffer()), new Uint8Array([1, 2, 3, 4]));
 });
 
-test('serializeModelPathOpenAIAudioTranscriptionBody omits model fields selected by the URL', async () => {
-  const encoded = serializeModelPathOpenAIAudioTranscriptionBody({
+test('serializeModelPathOpenAIAudioTranscriptionRequest omits model fields selected by the URL', async () => {
+  const serialized = serializeModelPathOpenAIAudioTranscriptionRequest({
     entries: [
       { name: 'model', value: 'public-model' },
       { name: 'file', value: { name: 'meeting.wav', mediaType: 'audio/wav', bytes: new TextEncoder().encode('audio') } },
@@ -46,7 +48,9 @@ test('serializeModelPathOpenAIAudioTranscriptionBody omits model fields selected
     ],
   });
 
-  const form = await parseForm(encoded);
+  assert(serialized.contentType.startsWith('multipart/form-data; boundary='));
+  const form = await parseFormData(serialized.body, serialized.contentType);
+
   assertEquals([...form.keys()], ['file', 'response_format']);
   assertEquals(form.get('model'), null);
 });

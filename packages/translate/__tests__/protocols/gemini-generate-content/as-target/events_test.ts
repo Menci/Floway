@@ -9,10 +9,11 @@ import { readGeminiGenerateContentEvents } from '../../../../src/protocols/gemin
 import { referenceAssistantTurn } from '../../../../src/round-trip/reference/reference-selection.ts';
 import { createRoundTripReaderCapture } from '../../../round-trip/test-helpers.ts';
 import { iterate } from '../../../shared/iterables.ts';
+import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 
 const runReader = async (
-  events: AsyncIterable<GeminiGenerateContentStreamEvent>,
+  frames: AsyncIterable<ProtocolFrame<GeminiGenerateContentStreamEvent>>,
   options: Partial<ToolNameContext> & { fallbackModel?: string } = {},
 ) => {
   const capture = createRoundTripReaderCapture<'geminiGenerateContent'>();
@@ -20,7 +21,7 @@ const runReader = async (
   let state: IROutput | undefined;
 
   for await (const { record, collector } of consumeIRRecords(
-    readGeminiGenerateContentEvents(events, { ...options, roundTrip: capture.roundTrip }),
+    readGeminiGenerateContentEvents(frames, { ...options, roundTrip: capture.roundTrip }),
   )) {
     records.push(record);
     state = collector.state;
@@ -32,18 +33,18 @@ const runReader = async (
 
 test('streams merged plain text deltas, Unicode grounding citations, logprobs, and usage', async () => {
   const { records, state, turns } = await runReader(iterate([
-    {
+    eventFrame({
       responseId: 'resp_text',
       modelVersion: 'gemini-2.5-pro',
       candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Hello ' }] } }],
       usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1, totalTokenCount: 11 },
-    },
-    {
+    }),
+    eventFrame({
       responseId: 'resp_text',
       modelVersion: 'gemini-2.5-pro',
       candidates: [{ index: 0, content: { role: 'model', parts: [{ text: '' }] } }],
-    },
-    {
+    }),
+    eventFrame({
       responseId: 'resp_text',
       modelVersion: 'gemini-2.5-pro',
       candidates: [{
@@ -77,7 +78,7 @@ test('streams merged plain text deltas, Unicode grounding citations, logprobs, a
         toolUsePromptTokensDetails: [{ modality: 'TEXT', tokenCount: 2 }],
         candidatesTokensDetails: [{ modality: 'AUDIO', tokenCount: 1 }, { modality: 'TEXT', tokenCount: 2 }],
       },
-    },
+    }),
   ]));
 
   expect(state.model).toBe('gemini-2.5-pro');
@@ -130,7 +131,7 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   try {
     const { state, turns } = await runReader(iterate([
-      {
+      eventFrame({
         modelVersion: 'gemini-2.5-pro',
         candidates: [{
           index: 0,
@@ -145,8 +146,8 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
           },
           finishReason: 'FINISH_REASON_UNSPECIFIED',
         }],
-      },
-      {
+      }),
+      eventFrame({
         modelVersion: 'gemini-2.5-pro',
         candidates: [{
           index: 0,
@@ -157,8 +158,8 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
             groundingSupports: [{ segment: { endIndex: 5 }, groundingChunkIndices: [0] }],
           },
         }],
-      },
-      {
+      }),
+      eventFrame({
         modelVersion: 'gemini-2.5-pro',
         candidates: [{
           index: 0,
@@ -182,7 +183,7 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
           },
           finishReason: 'STOP',
         }],
-      },
+      }),
     ]));
 
     expect(state.choices[0]?.items).toEqual([
@@ -237,7 +238,7 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
     ]);
 
     const concatenatedOffsets = await runReader(iterate([
-      {
+      eventFrame({
         modelVersion: 'gemini-3-flash-preview',
         candidates: [{
           index: 0,
@@ -265,7 +266,7 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
           },
           finishReason: 'STOP',
         }],
-      },
+      }),
     ]));
     expect(concatenatedOffsets.state.choices[0]?.items[0]).toEqual({
       type: 'message',
@@ -302,7 +303,7 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
 
     warn.mockClear();
     const closedRangeless = await runReader(iterate([
-      {
+      eventFrame({
         modelVersion: 'gemini-3-flash-preview',
         candidates: [{
           index: 0,
@@ -319,8 +320,8 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
             groundingSupports: [{ segment: {}, groundingChunkIndices: [0] }],
           },
         }],
-      },
-      {
+      }),
+      eventFrame({
         modelVersion: 'gemini-3-flash-preview',
         candidates: [{
           index: 0,
@@ -337,7 +338,7 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
           },
           finishReason: 'STOP',
         }],
-      },
+      }),
     ]));
     expect(warn).not.toHaveBeenCalled();
     expect(closedRangeless.state.choices[0]?.items[0]).toEqual({
@@ -358,7 +359,7 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
     });
 
     const afterUntranslated = await runReader(iterate([
-      {
+      eventFrame({
         modelVersion: 'gemini-2.5-pro',
         candidates: [{
           index: 0,
@@ -380,8 +381,8 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
             ],
           },
         }],
-      },
-      {
+      }),
+      eventFrame({
         modelVersion: 'gemini-2.5-pro',
         candidates: [{
           index: 0,
@@ -405,7 +406,7 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
           },
           finishReason: 'STOP',
         }],
-      },
+      }),
     ]));
     expect(afterUntranslated.state.choices[0]?.items[1]).toEqual({
       type: 'message',
@@ -437,7 +438,7 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
     });
 
     const closedPart = await runReader(iterate([
-      {
+      eventFrame({
         modelVersion: 'gemini-2.5-pro',
         candidates: [{
           index: 0,
@@ -458,7 +459,7 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
           },
           finishReason: 'STOP',
         }],
-      },
+      }),
     ]));
     expect(closedPart.state.choices[0]?.items[0]).toEqual({
       type: 'message',
@@ -486,7 +487,7 @@ test('maps grounding citations across thought chunks, thoughtSignature chunks, r
 test('preserves thought parts, IRAbsent id-less calls, grouped namespaces, custom tools, and thin-reference safety when args are omitted', async () => {
   const { records, state, turns, builder } = await runReader(
     iterate([
-      {
+      eventFrame({
         modelVersion: 'gemini-2.5-pro',
         candidates: [{
           index: 0,
@@ -504,7 +505,7 @@ test('preserves thought parts, IRAbsent id-less calls, grouped namespaces, custo
           },
           finishReason: 'STOP',
         }],
-      },
+      }),
     ]),
     {
       customToolNames: new Set(['apply_patch']),
@@ -534,7 +535,7 @@ test('preserves thought parts, IRAbsent id-less calls, grouped namespaces, custo
 
 test('handles multi-candidate streaming, non-stop finishReason, fallbackModel updates, and media inlineData', async () => {
   const { records, state, turns, builder } = await runReader(iterate([
-    {
+    eventFrame({
       promptFeedback: { blockReason: 'BLOCK_REASON_UNSPECIFIED' },
       candidates: [
         {
@@ -563,8 +564,8 @@ test('handles multi-candidate streaming, non-stop finishReason, fallbackModel up
           finishReason: 'MAX_TOKENS',
         },
       ],
-    },
-    {
+    }),
+    eventFrame({
       modelVersion: 'gemini-2.5-flash-002',
       candidates: [{
         index: 2,
@@ -572,7 +573,8 @@ test('handles multi-candidate streaming, non-stop finishReason, fallbackModel up
         finishReason: 'OTHER',
       }],
       usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 9, totalTokenCount: 14 },
-    },
+    }),
+    doneFrame(),
   ]), { fallbackModel: 'gemini-2.5-flash' });
 
   expect(state.model).toBe('gemini-2.5-flash-002');
@@ -620,12 +622,12 @@ test('handles multi-candidate streaming, non-stop finishReason, fallbackModel up
   expect(records.at(-1)).toEqual({ type: 'finish', status: 'incomplete' });
 });
 
-test('maps safety refusal_details, promptFeedback blocking, failed output reasons, and error events', async () => {
+test('maps safety refusal_details, promptFeedback blocking, failed output reasons, and error frames', async () => {
   const safety = await runReader(iterate([
-    {
+    eventFrame({
       modelVersion: 'gemini-2.5-pro',
       candidates: [{ index: 0, finishReason: 'SAFETY', finishMessage: 'Blocked by safety policy.' }],
-    },
+    }),
   ]));
   expect(safety.state.choices[0]?.refusal_details).toEqual({
     category: 'SAFETY',
@@ -633,20 +635,20 @@ test('maps safety refusal_details, promptFeedback blocking, failed output reason
   });
 
   const blockedImmediately = await runReader(iterate([
-    {
+    eventFrame({
       modelVersion: 'gemini-2.5-pro',
       promptFeedback: { blockReason: 'PROHIBITED_CONTENT', blockReasonMessage: 'Policy block.' },
-    },
+    }),
   ]));
   expect(blockedImmediately.state.choices[0]?.refusal_details).toEqual({ category: 'PROHIBITED_CONTENT', explanation: 'Policy block.' });
   expect(blockedImmediately.records).toContainEqual({ type: 'choice_end', choice: 0, finish_reason: 'content_filter' });
   expect(blockedImmediately.records.at(-1)).toEqual({ type: 'finish', status: 'completed' });
 
   const malformed = await runReader(iterate([
-    {
+    eventFrame({
       modelVersion: 'gemini-2.5-pro',
       candidates: [{ index: 0, content: { role: 'model', parts: [] }, finishReason: 'MALFORMED_FUNCTION_CALL', finishMessage: '' }],
-    },
+    }),
   ]));
   expect(malformed.state.choices).toEqual([]);
   expect(malformed.records.at(-1)).toMatchObject({
@@ -655,14 +657,14 @@ test('maps safety refusal_details, promptFeedback blocking, failed output reason
   });
 
   const midStreamFailed = await runReader(iterate([
-    {
+    eventFrame({
       modelVersion: 'gemini-2.5-pro',
       candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'start' }] } }],
-    },
-    {
+    }),
+    eventFrame({
       modelVersion: 'gemini-2.5-pro',
       candidates: [{ index: 0, finishReason: 'MALFORMED_RESPONSE', finishMessage: 'Broken wire payload' }],
-    },
+    }),
   ]));
   expect(midStreamFailed.records.at(-1)).toMatchObject({
     type: 'error',
@@ -670,8 +672,8 @@ test('maps safety refusal_details, promptFeedback blocking, failed output reason
   });
 
   const beforeCandidateError = await runReader(iterate([
-    { modelVersion: 'gemini-2.5-flash', usageMetadata: { promptTokenCount: 4 } },
-    { error: { code: 503, message: 'Unavailable', status: 'UNAVAILABLE' } },
+    eventFrame({ modelVersion: 'gemini-2.5-flash', usageMetadata: { promptTokenCount: 4 } }),
+    eventFrame({ error: { code: 503, message: 'Unavailable', status: 'UNAVAILABLE' } }),
   ]));
   expect(beforeCandidateError.state.choices).toEqual([]);
   expect(beforeCandidateError.records.at(-1)).toEqual({
@@ -684,13 +686,26 @@ test('maps safety refusal_details, promptFeedback blocking, failed output reason
   });
 
   await expect(runReader(iterate([
-    { candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'no model' }] }, finishReason: 'STOP' }] },
+    eventFrame({ candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'no model' }] }, finishReason: 'STOP' }] }),
   ]))).rejects.toThrow(TypeError);
 
   await expect(runReader(iterate([
-    {
+    eventFrame({
       modelVersion: 'gemini-2.5-pro',
       candidates: [{ index: 0, content: { role: 'model', parts: [{ functionCall: { name: '' } }] }, finishReason: 'STOP' }],
-    },
+    }),
   ]))).rejects.toThrow(TypeError);
+});
+
+test('reads ordinary candidates from frames with a null error field', async () => {
+  const { state, records } = await runReader(iterate([
+    eventFrame({
+      error: null,
+      modelVersion: 'gemini-2.5-pro',
+      candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'hello' }] }, finishReason: 'STOP' }],
+    } as unknown as GeminiGenerateContentStreamEvent),
+  ]));
+
+  expect(state.choices[0]?.items).toEqual([{ type: 'message', content: [{ type: 'text', text: 'hello' }] }]);
+  expect(records.at(-1)).toEqual({ type: 'finish', status: 'completed' });
 });

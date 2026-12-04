@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 import { accessRecordInputSchema } from '../../access-control/schemas.ts';
 import type { AccessRecordInput } from '../../access-control/types.ts';
-import type { WebSearchConfig } from '../../data-plane/pipelines/common/lib/web-search-types.ts';
-import { parseWebSearchConfigStrict } from '../../data-plane/pipelines/search/common/lib/config.ts';
+import { parseWebSearchConfigStrict } from '../../data-plane/tools/web-search/config.ts';
+import type { WebSearchConfig } from '../../data-plane/tools/web-search/types.ts';
 import { parseDisabledPublicModelIdsWire } from '../../repo/disabled-public-models.ts';
 import { isOpenAIResponsesRetentionSeconds, OPENAI_RESPONSES_RETENTION_MAX_SECONDS, OPENAI_RESPONSES_RETENTION_MIN_SECONDS } from '../../repo/openai-responses-retention.ts';
 import { isDirectFallbackId, normalizeProxyFallbackList } from '../../repo/proxy-fallback-list.ts';

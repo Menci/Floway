@@ -37,7 +37,7 @@ export interface OpenAICompletionsUsage {
   // Fireworks, OpenRouter, and xAI Grok all emit `cached_tokens` here on
   // /v1/completions, and Azure mirrors the schema. Floway extracts it when
   // present so billing metrics match what the upstream actually reported.
-  prompt_tokens_details?: { cached_tokens?: number | null } | null;
+  prompt_tokens_details?: { cached_tokens?: number };
 }
 
 // One streaming chunk on the wire. The final usage chunk (sent when
@@ -51,9 +51,26 @@ export interface OpenAICompletionsStreamEvent {
   created: number;
   model: string;
   choices: OpenAICompletionsChoiceStreaming[];
-  usage?: OpenAICompletionsUsage | null;
-  system_fingerprint?: string | null;
+  usage?: OpenAICompletionsUsage;
+  system_fingerprint?: string;
 }
+
+export interface OpenAICompletionsErrorPayload {
+  message?: string;
+  type?: string;
+  code?: string | number | null;
+  param?: string | null;
+  provider_specific_fields?: Record<string, unknown>;
+  [field: string]: unknown;
+}
+
+export interface OpenAICompletionsErrorEvent {
+  error: OpenAICompletionsErrorPayload | string;
+}
+
+export type OpenAICompletionsStreamEventEx =
+  | OpenAICompletionsStreamEvent
+  | OpenAICompletionsErrorEvent;
 
 export interface OpenAICompletionsChoice {
   index: number;
@@ -68,11 +85,15 @@ export interface OpenAICompletionsResult {
   created: number;
   model: string;
   choices: OpenAICompletionsChoice[];
-  usage?: OpenAICompletionsUsage | null;
-  system_fingerprint?: string | null;
+  usage?: OpenAICompletionsUsage;
+  system_fingerprint?: string;
 }
 
-export { decodeOpenAICompletionsResult } from './result.ts';
-export { decodeOpenAICompletionsStream } from './stream.ts';
+export {
+  decodeOpenAICompletionsStream,
+  isOpenAICompletionsErrorEvent,
+  openaiCompletionsErrorPayloadMessage,
+  type DecodeOpenAICompletionsStreamOptions,
+} from './stream.ts';
 export { reassembleOpenAICompletionsEvents } from './reassemble.ts';
 export { openaiCompletionsProtocolFrameToSSEFrame } from './to-sse.ts';

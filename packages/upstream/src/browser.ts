@@ -7,6 +7,7 @@ export type * from './flags.ts';
 
 export {
   OPTIONAL_FLAG_IDS,
+  hasFlag,
   isKnownFlagId,
   validateFlagOverridesRecord,
   parseFlagOverridesWire,

@@ -3,9 +3,10 @@ import { expect, test } from 'vitest';
 import { collectIR } from '../../../ir/output/helpers.ts';
 import { collect, iterate } from '../../../shared/iterables.ts';
 import { readOpenAIResponsesEvents } from '../../helpers.ts';
+import { eventFrame } from '@floway-dev/protocols/common';
 
 const response = (output: any[] = []) => ({ id: 'resp', model: 'served', created_at: 1, status: 'completed', output, usage: null, error: null, incomplete_details: null });
-const read = async (events: any[]) => await collectIR(readOpenAIResponsesEvents(iterate(events)));
+const read = async (events: any[]) => await collectIR(readOpenAIResponsesEvents(iterate(events.map(event => eventFrame(event as any)))));
 
 test('empty output_item.done content does not erase streamed text', async () => {
   const added = { type: 'message', id: 'msg', role: 'assistant', status: 'in_progress', content: [] };
@@ -102,9 +103,9 @@ test('nullable annotation indexes map into a compact IR annotation array', async
 
 test('Responses retains the initial response id when later envelopes rotate it', async () => {
   const records = await collect(readOpenAIResponsesEvents(iterate([
-    { type: 'response.created', response: response([]) } as any,
-    { type: 'response.in_progress', response: { ...response([]), id: 'resp_rotated' } } as any,
-    { type: 'response.completed', response: { ...response([]), id: 'resp_terminal' } } as any,
+    eventFrame({ type: 'response.created', response: response([]) } as any),
+    eventFrame({ type: 'response.in_progress', response: { ...response([]), id: 'resp_rotated' } } as any),
+    eventFrame({ type: 'response.completed', response: { ...response([]), id: 'resp_terminal' } } as any),
   ])));
   expect(records.find(record => record.type === 'start')).toEqual({ type: 'start', id: 'resp', created: 1 });
 });

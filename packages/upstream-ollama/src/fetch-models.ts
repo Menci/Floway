@@ -20,7 +20,15 @@
 
 import type { OllamaUpstreamConfig } from './config.ts';
 import { ollamaFetchShow, ollamaFetchTags } from './fetch.ts';
-import { encodeJsonBody, fetchUpstreamModels, type Fetcher } from '@floway-dev/upstream';
+import { fetchUpstreamModels, type Fetcher, identityWrapUpstreamCall } from '@floway-dev/upstream';
+
+const discardResponseBody = async (response: Response): Promise<void> => {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // Body already consumed or closed.
+  }
+};
 
 export interface OllamaRawModel {
   // The slug Ollama uses everywhere (e.g. `gpt-oss:120b`, `deepseek-v4-flash`,
@@ -117,20 +125,20 @@ const fetchShowForTag = async (
 ): Promise<OllamaRawModel | null> => {
   const response = await ollamaFetchShow(
     config,
-    { method: 'POST', body: encodeJsonBody({ name: tag.name }) },
-    fetcher,
+    { method: 'POST', body: JSON.stringify({ name: tag.name }) },
+    { fetcher, wrapUpstreamCall: identityWrapUpstreamCall },
   );
   // A tag whose /api/show fails is skipped rather than failing the catalog, so
   // this is the one path that walks away from a response it asked for.
   if (!response.ok) {
-    await response.body?.cancel();
+    await discardResponseBody(response);
     return null;
   }
   let parsed: unknown;
   try {
     parsed = await response.json();
   } catch {
-    if (!response.bodyUsed) await response.body?.cancel();
+    await discardResponseBody(response);
     return null;
   }
   return parseShowResponse(tag.name, tag.modifiedAt, parsed);
@@ -142,7 +150,7 @@ export const fetchOllamaCatalog = async (config: OllamaUpstreamConfig, fetcher: 
   // provider's catalog fetch produces, which the control-plane and persisted cache
   // both branch on.
   const tags = await fetchUpstreamModels(
-    () => ollamaFetchTags(config, { method: 'GET' }, fetcher),
+    () => ollamaFetchTags(config, { method: 'GET' }, { fetcher, wrapUpstreamCall: identityWrapUpstreamCall }),
     parseTagsResponse,
   );
   // /api/show fan-out stays outside the scaffold: `allSettled` already drops

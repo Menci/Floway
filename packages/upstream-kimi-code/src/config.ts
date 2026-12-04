@@ -1,12 +1,12 @@
 import { object, string } from './validation.ts';
-import type { UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
+import type { UpstreamRecord } from '@floway-dev/upstream';
 
 export interface KimiCodeUpstreamConfig {
   region: 'china' | 'overseas';
   apiKey: string;
 }
 
-export type KimiCodeUpstreamRecord<T extends UpstreamSnapshot = UpstreamRecord> = T & {
+export type KimiCodeUpstreamRecord = UpstreamRecord & {
   kind: 'kimi-code';
   config: KimiCodeUpstreamConfig;
 };
@@ -17,7 +17,7 @@ export const parseKimiCodeUpstreamConfig = (value: unknown): KimiCodeUpstreamCon
   return { region: config.region, apiKey: string(config.apiKey, 'Malformed kimi-code upstream config: apiKey') };
 };
 
-export const assertKimiCodeUpstreamRecord = <T extends UpstreamSnapshot>(record: T): KimiCodeUpstreamRecord<T> => {
+export const assertKimiCodeUpstreamRecord = (record: UpstreamRecord): KimiCodeUpstreamRecord => {
   if (record.kind !== 'kimi-code') throw new TypeError(`Expected kimi-code upstream record, got ${record.kind}`);
   return { ...record, kind: 'kimi-code', config: parseKimiCodeUpstreamConfig(record.config) };
 };

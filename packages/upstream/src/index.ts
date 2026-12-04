@@ -1,14 +1,14 @@
+export { isAbortError } from './abort.ts';
 export { headersForAnthropicMessagesCall } from './anthropic-messages.ts';
-export {
-  serializeModelFieldOpenAIAudioTranscriptionBody,
-  serializeModelPathOpenAIAudioTranscriptionBody,
-} from './audio.ts';
+export type { OpenAIAudioTranscriptionFormEntry, OpenAIAudioTranscriptionRequest } from './audio.ts';
+export { serializeModelFieldOpenAIAudioTranscriptionRequest, serializeModelPathOpenAIAudioTranscriptionRequest } from './audio.ts';
 
 export type { InternalDebugError } from './error.ts';
-export { internalDebugErrorFields, safeErrorMessage, toInternalDebugError } from './error.ts';
+export { internalDebugErrorFields, toInternalDebugError } from './error.ts';
 
 export type { FlagDefaults, FlagId, FlagOverrides } from './flags.ts';
 export {
+  hasFlag,
   OPTIONAL_FLAG_IDS,
   parseFlagOverridesWire,
   resolveEffectiveFlags,
@@ -20,16 +20,15 @@ export {
   isBase64ImageDataUrl,
   parseBase64ImageDataUrl,
 } from './image-helpers.ts';
-export {
-  serializeOpenAIImagesEditsBody,
-  serializeOpenAIImagesEditsJsonPayload,
-} from './images.ts';
+
+export type { OpenAIImagesEditsRequest, OpenAIImagesEditsSource } from './images.ts';
+export { serializeOpenAIImagesEditsJsonPayload, serializeOpenAIImagesEditsRequest } from './images.ts';
 
 export type { ValidatePathErr, ValidatePathOk } from './join.ts';
 export { joinBaseAndPath, validateUpstreamPath } from './join.ts';
 
 export { sha256Json, sha256JsonHex } from './json-hash.ts';
-export { encodeJsonBody } from './json-request.ts';
+export { encodeJsonBody, jsonByteChunks } from './json-request.ts';
 
 export type {
   UpstreamChatModelConfig,
@@ -58,15 +57,8 @@ export type {
   UpstreamModel,
   UpstreamModelSource,
   UpstreamRecord,
-  UpstreamSnapshot,
 } from './model.ts';
-export {
-  ALL_UPSTREAM_KINDS,
-  assertUpstreamKind,
-  normalizeUpstreamHue,
-  toUpstreamSnapshot,
-  UPSTREAM_HUE_DEGREES,
-} from './model.ts';
+export { ALL_UPSTREAM_KINDS, assertUpstreamKind, normalizeUpstreamHue, UPSTREAM_HUE_DEGREES } from './model.ts';
 
 export {
   fetchUpstreamModels,
@@ -74,56 +66,19 @@ export {
 } from './models-fetch.ts';
 export type { UpstreamModelsFailureResponse } from './models-fetch.ts';
 
-export type { EncodedHttpBody } from './multipart.ts';
+export { encodeMultipartFormData } from './multipart.ts';
+export type { MultipartFormEntry, SerializedHttpBody, UploadedFile } from './multipart.ts';
 
-export {
-  abortReasonMessage,
-  raceFlightWithSignal,
-  readHeaderValue,
-  REFRESH_TERMINAL_OAUTH_CODES,
-  startOAuthRefreshFlight,
-} from './oauth-flight.ts';
-export type {
-  DetachOAuthFlight,
-  InFlightOAuthRefresh,
-  ResolvedOAuthFlight,
-  StartOAuthRefreshFlightOptions,
-} from './oauth-flight.ts';
+export type { Fetcher, FetchInit, HttpHeaderLines, UpstreamFetchOptions } from './options.ts';
+export { directFetcher, dispatchUpstreamFetch, identityWrapUpstreamCall, toRequestInit } from './options.ts';
 
-export type { Fetcher, FetchInit, HttpHeaderLines } from './options.ts';
-export { directFetcher, toRequestInit } from './options.ts';
-
-export {
-  decodeJsonBody,
-  DEFAULT_MAX_UPSTREAM_BODY_BYTES,
-  defaultParseResponseConfig,
-  parseResponse,
-  parseStreamResponse,
-} from './parse-response.ts';
-export type {
-  ParseResponseConfig,
-  UpstreamStreamDecoder,
-} from './parse-response.ts';
+export * from './pipeline/index.ts';
 
 export type { UpstreamRuntimeRepo, UpstreamsRepoSlim } from './repo.ts';
 export { UpstreamGoneError } from './repo.ts';
 
 export { runScheduledUsageRefresh } from './scheduled.ts';
 export type { UpstreamScheduledOptions } from './scheduled.ts';
-
-export {
-  composeUpstreamPipeline,
-  createHeaderFilterStage,
-  createParseResponseStage,
-  createUpstreamDialStage,
-  httpTerminal,
-} from './stages.ts';
-export type {
-  ComposeUpstreamPipelineOptions,
-  PreparedUpstreamRequest,
-  PrepareUpstreamRequest,
-  UpstreamDialStageOptions,
-} from './stages.ts';
 
 export type { PerformanceOperation, PerformanceTelemetryContext, TelemetryModelIdentity } from './telemetry.ts';
 export { parsePerformanceOperation, PERFORMANCE_OPERATIONS } from './telemetry.ts';
@@ -151,33 +106,3 @@ export type {
   UpstreamMetricSample,
   UpstreamMetricUnit,
 } from './upstream-metrics.ts';
-
-export {
-  upstreamBaseFacts,
-  upstreamEntrySlots,
-  upstreamExitSlots,
-  upstreamOperationFacts,
-} from './upstream.ts';
-export type {
-  AnthropicMessagesRequestPayload,
-  InboundHeaderMatcher,
-  ProtocolError,
-  UpstreamBaseRequestFacts,
-  UpstreamBaseResponseFacts,
-  UpstreamFetcherOptions,
-  UpstreamGetModelsOptions,
-  UpstreamOperation,
-  UpstreamOperationMap,
-  UpstreamOutcome,
-  UpstreamPayload,
-  UpstreamPipeline,
-  UpstreamPipelines,
-  UpstreamPlugin,
-  UpstreamRequestEntry,
-  UpstreamRequestFacts,
-  UpstreamResponseExit,
-  UpstreamResponseFacts,
-  UpstreamResult,
-  UpstreamServices,
-  UpstreamStreamItem,
-} from './upstream.ts';

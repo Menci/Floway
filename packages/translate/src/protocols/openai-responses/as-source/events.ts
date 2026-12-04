@@ -19,6 +19,7 @@ import { isCompleteJSONObject } from '../../../shared/json/object.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import { toOpenAIResponsesInputAssistantTurn, type OpenAIResponsesItemState, type OpenAIResponsesOutputAssistantTurnState } from '../as-target/assistant-turn.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
+import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createRandomOpenAIResponsesItemId,
   type CanonicalOpenAIResponsesPayload,
@@ -184,7 +185,7 @@ const textOrRefusalPart = (state: IROutput, path: IRPath): Extract<MessagePart, 
 export const writeOpenAIResponsesEvents = async function* (
   records: AsyncIterable<IRRecord>,
   options: OpenAIResponsesEventWriterOptions,
-): AsyncGenerator<OpenAIResponsesStreamEventEx> {
+): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
   const { echoedTools, echoedToolChoice } = options;
   let metadata = { id: '', model: '', created: 0 };
   let started = false;
@@ -200,7 +201,7 @@ export const writeOpenAIResponsesEvents = async function* (
   const pendingEnds = new Set<ResponsesOutputUnit>();
   const pending = createIRUnitQueue<ResponsesOutputUnit>();
   let sidecar: OpenAIResponsesOutputItemEx | undefined;
-  const emit = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx => ({ ...event, sequence_number: sequence++ });
+  const emit = (event: OpenAIResponsesStreamEventEx): ProtocolFrame<OpenAIResponsesStreamEventEx> => eventFrame({ ...event, sequence_number: sequence++ });
 
   const addUnit = (unit: ResponsesOutputUnit): void => {
     pending.enqueue(unit);

@@ -1,0 +1,49 @@
+import { describe, expect, test } from 'vitest';
+
+import { renameOutputCapStage } from '../../../../src/pipelines/chat/openai-chat-completions/rename-output-cap.ts';
+import { required } from '@floway-dev/pipeline';
+import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
+import { runThroughStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
+import { defineUpstreamOpFacts } from '@floway-dev/upstream';
+
+describe('Ollama rename-output-cap stage', () => {
+  // Ollama's shim has no `max_completion_tokens` field, so a cap expressed that
+  // way never reaches `num_predict`. The rename keeps the caller's number while
+  // leaving a payload that already speaks the legacy field alone.
+  test.each([
+    { limits: { max_completion_tokens: 0 }, expected: { max_tokens: 0 } },
+    { limits: { max_tokens: null, max_completion_tokens: 128000 }, expected: { max_tokens: null, max_completion_tokens: 128000 } },
+  ])('maps the modern output cap onto its legacy field for $limits', async ({ limits, expected }) => {
+    let forwarded: OpenAIChatCompletionsPayloadEx | undefined;
+
+    await runThroughStageContract({
+      space: defineUpstreamOpFacts<'openaiChatCompletions'>(),
+      stage: renameOutputCapStage,
+      entry: { payload: required },
+      exit: { http: required, outcome: required },
+      childNeeds: { payload: required },
+      childReturns: { http: required, outcome: required },
+      facts: {
+        payload: {
+          model: 'gpt-oss:120b',
+          messages: [{ role: 'user', content: 'hi' }],
+          ...limits,
+        },
+      },
+      services: stubUpstreamServices(),
+      next: async facts => {
+        forwarded = facts.payload;
+        return {
+          http: null,
+          outcome: { kind: 'error' as const, error: { source: 'local' as const, status: 400, body: null } },
+        };
+      },
+    });
+
+    expect(forwarded).toEqual({
+      model: 'gpt-oss:120b',
+      messages: [{ role: 'user', content: 'hi' }],
+      ...expected,
+    });
+  });
+});
