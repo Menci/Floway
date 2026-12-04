@@ -54,7 +54,6 @@ const callsOf = (piece: RestoredAssistantTurn<ChatRestoredAssistantTurn>): reado
   ];
 };
 
-/** Request preparation records custom-call kinds, original logical identities, and enveloped function tool names for the event reader. */
 export const openaiChatCompletionsTargetProtocol: TargetProtocol<
   'openaiChatCompletions', OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEvent, OpenAIChatCompletionsTargetContext
 > = {

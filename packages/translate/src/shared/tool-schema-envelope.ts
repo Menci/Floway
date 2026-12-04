@@ -36,27 +36,26 @@ const rewriteLocalReference = (reference: string): string => {
 
 const mapSubschemas = (
   schema: Record<string, unknown>,
-  rebaseReferences: boolean,
   onRef: (reference: string) => string,
-  checkDynamicRecursion: boolean,
 ): Record<string, unknown> => {
-  // Fragment references in a schema resource with its own $id resolve against that resource.
-  const rebase = rebaseReferences && typeof schema.$id !== 'string';
-  const visitChild = (value: unknown): unknown => isPlainJSONObject(value)
-    ? mapSubschemas(value, rebase, onRef, checkDynamicRecursion)
-    : value;
-  return Object.fromEntries(Object.entries(schema).map(([keyword, value]) => {
-    if (checkDynamicRecursion && DYNAMIC_RECURSION_KEYS.has(keyword)) {
-      throw new TranslateInputException('Cannot translate a tool schema with a root combinator and dynamic recursive references.');
-    }
-    if (keyword === '$ref' && rebase && typeof value === 'string') return [keyword, onRef(value)];
-    if (SCHEMA_MAP_KEYWORDS.has(keyword) && isPlainJSONObject(value)) {
-      return [keyword, Object.fromEntries(Object.entries(value).map(([name, child]) => [name, visitChild(child)]))];
-    }
-    if (SCHEMA_ARRAY_KEYWORDS.has(keyword) && Array.isArray(value)) return [keyword, value.map(visitChild)];
-    if (SCHEMA_VALUE_KEYWORDS.has(keyword)) return [keyword, visitChild(value)];
-    return [keyword, value];
-  }));
+  const visit = (node: Record<string, unknown>, rebaseReferences: boolean): Record<string, unknown> => {
+    // Fragment references in a schema resource with its own $id resolve against that resource.
+    const rebase = rebaseReferences && typeof node.$id !== 'string';
+    const visitChild = (value: unknown): unknown => isPlainJSONObject(value) ? visit(value, rebase) : value;
+    return Object.fromEntries(Object.entries(node).map(([keyword, value]) => {
+      if (DYNAMIC_RECURSION_KEYS.has(keyword)) {
+        throw new TranslateInputException('Cannot translate a tool schema with a root combinator and dynamic recursive references.');
+      }
+      if (keyword === '$ref' && rebase && typeof value === 'string') return [keyword, onRef(value)];
+      if (SCHEMA_MAP_KEYWORDS.has(keyword) && isPlainJSONObject(value)) {
+        return [keyword, Object.fromEntries(Object.entries(value).map(([name, child]) => [name, visitChild(child)]))];
+      }
+      if (SCHEMA_ARRAY_KEYWORDS.has(keyword) && Array.isArray(value)) return [keyword, value.map(visitChild)];
+      if (SCHEMA_VALUE_KEYWORDS.has(keyword)) return [keyword, visitChild(value)];
+      return [keyword, value];
+    }));
+  };
+  return visit(schema, true);
 };
 
 const sameJSONValue = (left: unknown, right: unknown): boolean => {
@@ -76,6 +75,13 @@ const sameJSONValue = (left: unknown, right: unknown): boolean => {
 const stringList = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((item): item is string => typeof item === 'string') ? value : undefined;
 
+interface SharedObjectConstraint {
+  readonly type: 'object';
+  readonly properties?: Record<string, unknown>;
+  readonly required?: readonly string[];
+  readonly additionalProperties?: unknown;
+}
+
 const mergeAdditionalProperties = (parent: unknown, child: unknown): unknown => {
   if (parent === undefined) return child;
   if (child === undefined) return parent;
@@ -92,43 +98,37 @@ const ensureBranchObjectType = (branch: unknown): unknown => {
   return { type: 'object', ...branch };
 };
 
-const pushObjectConstraintsIntoBranch = (
-  branch: unknown,
-  sharedObjectConstraint: Record<string, unknown>,
-  parentProperties: Record<string, unknown> | undefined,
-  parentRequired: readonly string[] | undefined,
-  parentAdditionalProperties: unknown,
-): unknown => {
+const pushObjectConstraintsIntoBranch = (branch: unknown, shared: SharedObjectConstraint): unknown => {
   if (!isPlainJSONObject(branch)) return branch;
   if (typeof branch.$ref === 'string' || hasRootToolSchemaCombinator(branch) || (branch.type !== undefined && branch.type !== 'object')) {
-    return { allOf: [klona(sharedObjectConstraint), branch] };
+    return { allOf: [klona(shared), branch] };
   }
   const branchProperties = isPlainJSONObject(branch.properties) ? branch.properties : undefined;
-  const mergedProperties: Record<string, unknown> = parentProperties === undefined ? {} : klona(parentProperties);
-  if (branchProperties !== undefined) {
-    for (const [name, propSchema] of Object.entries(branchProperties)) {
-      if (!Object.hasOwn(mergedProperties, name)) {
-        mergedProperties[name] = propSchema;
-      } else if (!sameJSONValue(mergedProperties[name], propSchema)) {
-        mergedProperties[name] = { allOf: [mergedProperties[name], propSchema] };
+  let mergedProperties: Record<string, unknown> | undefined = branchProperties;
+  if (shared.properties !== undefined) {
+    const merged: Record<string, unknown> = klona(shared.properties);
+    if (branchProperties !== undefined) {
+      for (const [name, propSchema] of Object.entries(branchProperties)) {
+        if (!Object.hasOwn(merged, name)) {
+          merged[name] = propSchema;
+        } else if (!sameJSONValue(merged[name], propSchema)) {
+          merged[name] = { allOf: [merged[name], propSchema] };
+        }
       }
     }
+    mergedProperties = merged;
   }
   const branchRequired = stringList(branch.required);
-  const mergedRequired = (parentRequired !== undefined && parentRequired.length > 0)
-    || (branchRequired !== undefined && branchRequired.length > 0)
-    ? [...new Set([...(parentRequired ?? []), ...(branchRequired ?? [])])]
-    : branchRequired;
-  const mergedAdditionalProperties = mergeAdditionalProperties(
-    parentAdditionalProperties === undefined ? undefined : klona(parentAdditionalProperties),
-    branch.additionalProperties,
-  );
+  const mergedRequired = shared.required !== undefined || branchRequired !== undefined
+    ? [...new Set([...(shared.required ?? []), ...(branchRequired ?? [])])]
+    : undefined;
+  const mergedAdditionalProperties = mergeAdditionalProperties(klona(shared.additionalProperties), branch.additionalProperties);
   return {
     ...branch,
     type: 'object',
-    ...(Object.keys(mergedProperties).length > 0 || branchProperties !== undefined ? { properties: mergedProperties } : {}),
-    ...(mergedRequired !== undefined ? { required: mergedRequired } : {}),
-    ...(mergedAdditionalProperties !== undefined ? { additionalProperties: mergedAdditionalProperties } : {}),
+    ...(mergedProperties === undefined ? {} : { properties: mergedProperties }),
+    ...(mergedRequired === undefined ? {} : { required: mergedRequired }),
+    ...(mergedAdditionalProperties === undefined ? {} : { additionalProperties: mergedAdditionalProperties }),
   };
 };
 
@@ -142,94 +142,74 @@ const allocateDefKey = (defs: Record<string, unknown> | undefined): string => {
 
 // Gemini-backed Chat Completions endpoints (such as Copilot's Gemini models)
 // reject `anyOf` nodes that also declare sibling `type` or `properties`, even
-// when nested below `properties.arguments`. Strip redundant object keywords
-// from the enveloped combinator root and push substantive sibling object
-// constraints into its branches so the inner schema stays semantically
-// equivalent without violating that constraint.
-const normalizeEnvelopedCombinator = (relocated: Record<string, unknown>): Record<string, unknown> => {
-  const hasObjectType = relocated.type === 'object';
-  const parentProperties = isPlainJSONObject(relocated.properties) ? relocated.properties : undefined;
-  const parentRequired = stringList(relocated.required);
-  const hasAdditionalProperties = relocated.additionalProperties !== undefined;
-  if (!hasObjectType && parentProperties === undefined && parentRequired === undefined && !hasAdditionalProperties) {
-    return relocated;
-  }
+// inside the envelope property.
+// https://github.com/googleapis/python-genai/issues/1578
+const normalizeEnvelopedCombinator = (schema: Record<string, unknown>): Record<string, unknown> => {
+  const hasObjectType = schema.type === 'object';
+  const rawProperties = isPlainJSONObject(schema.properties) ? schema.properties : undefined;
+  const rawRequired = stringList(schema.required);
+  const hasAdditionalProperties = schema.additionalProperties !== undefined;
+  const hasObjectSiblings = hasObjectType || rawProperties !== undefined || rawRequired !== undefined || hasAdditionalProperties;
 
-  const hasNonEmptyProperties = parentProperties !== undefined && Object.keys(parentProperties).length > 0;
-  const hasNonEmptyRequired = parentRequired !== undefined && parentRequired.length > 0;
-  const hasSubstantiveConstraints = hasNonEmptyProperties || hasNonEmptyRequired || hasAdditionalProperties;
+  const hasNonEmptyProperties = rawProperties !== undefined && Object.keys(rawProperties).length > 0;
+  const nonEmptyRequired = rawRequired !== undefined && rawRequired.length > 0 ? rawRequired : undefined;
+  const hasSubstantiveConstraints = hasNonEmptyProperties || nonEmptyRequired !== undefined || hasAdditionalProperties;
 
-  const hasAllOf = Array.isArray(relocated.allOf);
-  const nonEmptyUnionKey = UNION_COMBINATORS.find(key => Array.isArray(relocated[key]) && relocated[key].length > 0);
-  if (hasSubstantiveConstraints && !hasAllOf && nonEmptyUnionKey === undefined) return relocated;
+  const hasAllOf = Array.isArray(schema.allOf);
+  const nonEmptyUnionKey = UNION_COMBINATORS.find(key => Array.isArray(schema[key]) && schema[key].length > 0);
+  const canNormalize = hasObjectSiblings && (!hasSubstantiveConstraints || hasAllOf || nonEmptyUnionKey !== undefined);
 
-  let working = relocated;
-  let hoistedDefs: Record<string, unknown> | undefined;
-  if (hasNonEmptyProperties) {
-    const existingDefs = isPlainJSONObject(relocated.$defs) ? relocated.$defs : undefined;
-    const defKey = allocateDefKey(existingDefs);
-    const propsPointer = `${ENVELOPE_POINTER}/properties`;
-    const defPointer = `${ENVELOPE_POINTER}/$defs/${defKey}`;
-    let retargeted = false;
-    working = mapSubschemas(relocated, true, ref => {
-      if (ref === propsPointer || ref.startsWith(`${propsPointer}/`)) {
-        retargeted = true;
-        return `${defPointer}${ref.slice(ENVELOPE_POINTER.length)}`;
-      }
-      return ref;
-    }, false);
-    if (retargeted) {
-      const workingProps = isPlainJSONObject(working.properties) ? working.properties : parentProperties;
-      const workingRequired = stringList(working.required);
-      const hoistedSchema: Record<string, unknown> = {
-        type: 'object',
-        properties: klona(workingProps),
-        ...(workingRequired !== undefined && workingRequired.length > 0 ? { required: [...workingRequired] } : {}),
-        ...(working.additionalProperties !== undefined ? { additionalProperties: klona(working.additionalProperties) } : {}),
-      };
-      hoistedDefs = { ...(isPlainJSONObject(working.$defs) ? working.$defs : {}), [defKey]: hoistedSchema };
+  const defKey = canNormalize && hasNonEmptyProperties
+    ? allocateDefKey(isPlainJSONObject(schema.$defs) ? schema.$defs : undefined)
+    : undefined;
+  const defPointer = defKey === undefined ? undefined : `${ENVELOPE_POINTER}/$defs/${defKey}`;
+  let hoisted = false;
+  const relocated = mapSubschemas(schema, ref => {
+    if (defPointer !== undefined && (ref === '#/properties' || ref.startsWith('#/properties/'))) {
+      hoisted = true;
+      return `${defPointer}${ref.slice(1)}`;
     }
-  }
+    return rewriteLocalReference(ref);
+  });
+  if (!canNormalize) return relocated;
 
-  const workingProperties = isPlainJSONObject(working.properties) ? working.properties : undefined;
-  const workingRequired = stringList(working.required);
-  const workingAdditionalProperties = working.additionalProperties;
-  const sharedObjectConstraint: Record<string, unknown> = {
+  const relocatedProperties = hasNonEmptyProperties ? relocated.properties as Record<string, unknown> : undefined;
+  const sharedObjectConstraint: SharedObjectConstraint = {
     type: 'object',
-    ...(hasNonEmptyProperties && workingProperties !== undefined ? { properties: workingProperties } : {}),
-    ...(hasNonEmptyRequired && workingRequired !== undefined ? { required: workingRequired } : {}),
-    ...(hasAdditionalProperties ? { additionalProperties: workingAdditionalProperties } : {}),
+    ...(relocatedProperties === undefined ? {} : { properties: relocatedProperties }),
+    ...(nonEmptyRequired === undefined ? {} : { required: nonEmptyRequired }),
+    ...(hasAdditionalProperties ? { additionalProperties: relocated.additionalProperties } : {}),
   };
 
   const stripped: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(working)) {
+  for (const [key, value] of Object.entries(relocated)) {
     if (key === 'type' && hasObjectType) continue;
-    if (key === 'properties' && workingProperties !== undefined) continue;
-    if (key === 'required' && workingRequired !== undefined) continue;
+    if (key === 'properties' && rawProperties !== undefined) continue;
+    if (key === 'required' && rawRequired !== undefined) continue;
     if (key === 'additionalProperties' && hasAdditionalProperties) continue;
     stripped[key] = value;
   }
-  if (hoistedDefs !== undefined) stripped.$defs = hoistedDefs;
+  if (hoisted && defKey !== undefined) {
+    stripped.$defs = {
+      ...(isPlainJSONObject(relocated.$defs) ? relocated.$defs : {}),
+      [defKey]: klona(sharedObjectConstraint),
+    };
+  }
 
   if (hasAllOf) {
-    const branches = (working.allOf as unknown[]).map(branch => hasObjectType ? ensureBranchObjectType(branch) : branch);
-    stripped.allOf = hasSubstantiveConstraints ? [klona(sharedObjectConstraint), ...branches] : branches;
+    const branches = hasObjectType ? (relocated.allOf as unknown[]).map(ensureBranchObjectType) : relocated.allOf as unknown[];
+    if (hasSubstantiveConstraints) stripped.allOf = [klona(sharedObjectConstraint), ...branches];
+    else if (hasObjectType) stripped.allOf = branches;
     return stripped;
   }
 
   if (nonEmptyUnionKey !== undefined) {
-    const branches = working[nonEmptyUnionKey] as unknown[];
-    stripped[nonEmptyUnionKey] = hasSubstantiveConstraints
-      ? branches.map(branch => pushObjectConstraintsIntoBranch(
-          branch,
-          sharedObjectConstraint,
-          hasNonEmptyProperties ? workingProperties : undefined,
-          hasNonEmptyRequired ? workingRequired : undefined,
-          workingAdditionalProperties,
-        ))
-      : hasObjectType
-        ? branches.map(ensureBranchObjectType)
-        : branches;
+    const branches = relocated[nonEmptyUnionKey] as unknown[];
+    if (hasSubstantiveConstraints) {
+      stripped[nonEmptyUnionKey] = branches.map(branch => pushObjectConstraintsIntoBranch(branch, sharedObjectConstraint));
+    } else if (hasObjectType) {
+      stripped[nonEmptyUnionKey] = branches.map(ensureBranchObjectType);
+    }
   }
   return stripped;
 };
@@ -241,10 +221,10 @@ const normalizeEnvelopedCombinator = (relocated: Record<string, unknown>): Recor
 // without changing resource traversal.
 // https://platform.claude.com/docs/en/agents-and-tools/tool-use/implement-tool-use#specifying-client-tools
 // https://ai.google.dev/api/caching#FunctionDeclaration
-// https://platform.openai.com/docs/guides/function-calling
+// https://developers.openai.com/api/docs/guides/structured-outputs#root-objects-must-not-be-anyof-and-must-be-an-object
 export const envelopeRootToolSchema = (schema: Record<string, unknown>): Record<string, unknown> => ({
   type: 'object',
-  properties: { [ENVELOPE_KEY]: normalizeEnvelopedCombinator(mapSubschemas(schema, true, rewriteLocalReference, true)) },
+  properties: { [ENVELOPE_KEY]: normalizeEnvelopedCombinator(schema) },
   required: [ENVELOPE_KEY],
   additionalProperties: false,
 });

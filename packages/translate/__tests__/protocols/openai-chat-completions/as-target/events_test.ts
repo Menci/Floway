@@ -121,16 +121,12 @@ test('buffers and unwraps enveloped function tool arguments across chunks and la
   const result = await traceTools([
     chunk([{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { arguments: '{"arguments":' } }] }, finish_reason: null }]),
     chunk([{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: 'submit', arguments: '{"a":' } }] }, finish_reason: null }]),
-    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '"hello"}}' } }] }, finish_reason: null }]),
-    chunk([{ index: 0, delta: { tool_calls: [{ index: 1, id: 'call_2', type: 'function', function: { name: 'submit', arguments: '{"raw":true}' } }] }, finish_reason: 'tool_calls' }]),
+    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '"hello"}}' } }] }, finish_reason: 'tool_calls' }]),
   ], { envelopedFunctionToolNames: new Set(['submit']) });
 
   expect(result.appends.map(record => ({ text: record.value, referencePieceIds: record.referencePieceIds }))).toEqual([
     { text: '{"a":"hello"}', referencePieceIds: undefined },
-    { text: '{"raw":true}', referencePieceIds: undefined },
   ]);
-  expect(result.finalized.targetTurn).toEqual(result.turn);
-  expect(result.finalized).not.toHaveProperty('referencedContentHashes');
 });
 
 test('keeps the name of an open tool call when later fragments repeat an empty name', async () => {

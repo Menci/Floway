@@ -33,9 +33,7 @@ interface ChatToolState {
   pendingInput: string;
   pendingTextFragmentIds: TextFragmentId[];
   fieldState?: ChatToolFieldState;
-  custom: boolean;
-  wrappedCustom: boolean;
-  enveloped: boolean;
+  kind: 'custom' | 'wrapped_custom' | 'enveloped' | 'function';
   callIdAssigned: boolean;
   emittedName?: string;
 }
@@ -282,16 +280,11 @@ export const readOpenAIChatCompletionsEvents = async function* (
   const closeTool = (tool: ChatToolState, status: 'completed' | 'incomplete' = 'completed'): void => {
     if (tool.item === undefined) throw new TypeError('Completed tool calls require a name');
     if (!tool.item.isOpen) return;
-    if (tool.wrappedCustom) {
+    if (tool.kind === 'wrapped_custom') {
       const input = unwrapCustomToolInput(tool.pendingInput);
       if (input !== '') tool.item.append('input', input);
-      tool.pendingTextFragmentIds = [];
-    } else if (tool.enveloped) {
-      if (tool.pendingInput !== '') {
-        const { json } = unwrapToolArguments(tool.pendingInput);
-        if (json !== '') tool.item.append('arguments', json);
-      }
-      tool.pendingTextFragmentIds = [];
+    } else if (tool.kind === 'enveloped' && tool.pendingInput !== '') {
+      tool.item.append('arguments', unwrapToolArguments(tool.pendingInput).json);
     }
     tool.item.end(status);
   };
@@ -383,16 +376,14 @@ export const readOpenAIChatCompletionsEvents = async function* (
       // https://github.com/openai/openai-node/blob/2b12eabd29733c8de495bb183b41632e091b4994/src/lib/ChatCompletionStream.ts#L1457-L1475
       // https://github.com/openai/openai-node/blob/2b12eabd29733c8de495bb183b41632e091b4994/src/lib/ChatCompletionStream.ts#L1564-L1575
       // https://github.com/openai/openai-node/issues/265
-      if (choice.currentTool !== undefined && !choice.currentTool.custom) closeTool(choice.currentTool);
+      if (choice.currentTool !== undefined && choice.currentTool.kind !== 'custom') closeTool(choice.currentTool);
       closeMessage(choice);
       closeReasoning(choice);
       tool = {
         name: '',
         pendingInput: '',
         pendingTextFragmentIds: [],
-        custom: call.type === 'custom' || call.custom !== undefined,
-        wrappedCustom: false,
-        enveloped: false,
+        kind: call.type === 'custom' || call.custom !== undefined ? 'custom' : 'function',
         callIdAssigned: false,
       };
       choice.tools.set(call.index, tool);
@@ -427,9 +418,12 @@ export const readOpenAIChatCompletionsEvents = async function* (
       }
       textFragmentId = appendReadField(options.roundTrip.builder, field, fragment);
     }
-    tool.wrappedCustom = !tool.custom && options.customToolNames?.has(tool.name) === true;
-    tool.enveloped = !tool.custom && !tool.wrappedCustom && options.envelopedFunctionToolNames?.has(tool.name) === true;
-    const buffersInput = tool.wrappedCustom || tool.enveloped;
+    if (tool.kind !== 'custom') {
+      tool.kind = options.customToolNames?.has(tool.name) === true ? 'wrapped_custom'
+        : options.envelopedFunctionToolNames?.has(tool.name) === true ? 'enveloped'
+          : 'function';
+    }
+    const buffersInput = tool.kind === 'wrapped_custom' || tool.kind === 'enveloped';
     if (tool.item === undefined && fragment !== undefined) {
       tool.pendingInput += fragment;
       if (textFragmentId !== undefined) tool.pendingTextFragmentIds.push(textFragmentId);
@@ -442,7 +436,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
       // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/lib/ChatCompletionStream.ts#L2059-L2107
       // Clients such as the Vercel AI SDK reject a first tool delta without one:
       // https://github.com/vercel/ai/blob/ba05943b69ad070558bb5bc912da99ec66d7d263/packages/provider-utils/src/streaming-tool-call-tracker.ts#L356-L395
-      const custom = tool.custom || tool.wrappedCustom;
+      const custom = tool.kind === 'custom' || tool.kind === 'wrapped_custom';
       const callId = call.index === -1 ? IRAbsent : tool.id;
       tool.item = createItem(index, choice, custom
         ? { type: 'custom_tool_call', ...(callId === undefined ? {} : { call_id: callId }), ...namingOf(tool.name), input: '' }
@@ -451,10 +445,10 @@ export const readOpenAIChatCompletionsEvents = async function* (
       tool.emittedName = tool.name;
       if (!buffersInput && tool.pendingInput !== '') {
         const textFragmentIds = tool.pendingTextFragmentIds;
-        tool.item.append(custom ? 'input' : 'arguments', tool.pendingInput, textFragmentIds.length > 0 ? textFragmentIds : undefined);
+        tool.item.append(tool.kind === 'custom' ? 'input' : 'arguments', tool.pendingInput, textFragmentIds.length > 0 ? textFragmentIds : undefined);
         tool.pendingInput = '';
-        tool.pendingTextFragmentIds = [];
       }
+      tool.pendingTextFragmentIds = [];
     } else if (tool.item !== undefined) {
       if (tool.name !== tool.emittedName) {
         // A rename updates both parts of the identity; null clears an earlier namespace.
@@ -467,7 +461,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
         tool.item.assign('call_id', tool.id);
         tool.callIdAssigned = true;
       }
-      if (fragment !== undefined && fragment !== '' && !buffersInput) tool.item.append(tool.custom ? 'input' : 'arguments', fragment, textFragmentId === undefined ? undefined : [textFragmentId]);
+      if (fragment !== undefined && fragment !== '' && !buffersInput) tool.item.append(tool.kind === 'custom' ? 'input' : 'arguments', fragment, textFragmentId === undefined ? undefined : [textFragmentId]);
       if (fragment !== undefined && buffersInput) tool.pendingInput += fragment;
     }
   };
