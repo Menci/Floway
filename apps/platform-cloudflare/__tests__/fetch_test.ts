@@ -4,61 +4,48 @@ import { cloudflareFetch } from '../src/fetch.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
-test('pipes a replayable body through Workers fixed-length framing', async () => {
-  let observedContentLength: number | undefined;
-  let observedPayload: string | undefined;
-  let observed: RequestInit | undefined;
-  vi.stubGlobal('FixedLengthStream', class extends TransformStream<ArrayBufferView, Uint8Array> {
-    constructor(contentLength: number) {
-      super();
-      observedContentLength = contentLength;
-    }
+test('forwards method, headers, Uint8Array body, and signal to fetch', async () => {
+  let observedUrl: string | URL | Request | undefined;
+  let observedInit: RequestInit | undefined;
+  vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+    observedUrl = url;
+    observedInit = init;
+    return new Response('ok', { status: 201 });
+  }));
+
+  const controller = new AbortController();
+  const body = new TextEncoder().encode('payload');
+  const headers = { 'content-type': 'application/json', 'x-trace': 'cf' };
+
+  const response = await cloudflareFetch('https://example.com/v1/test', {
+    method: 'POST',
+    headers,
+    body,
+    signal: controller.signal,
   });
+
+  expect(response.status).toBe(201);
+  expect(await response.text()).toBe('ok');
+  expect(observedUrl).toBe('https://example.com/v1/test');
+  expect(observedInit?.method).toBe('POST');
+  expect(observedInit?.headers).toEqual(headers);
+  expect(observedInit?.body).toBe(body);
+  expect(observedInit?.signal).toBe(controller.signal);
+  expect((observedInit as RequestInit & { duplex?: string }).duplex).toBeUndefined();
+});
+
+test('omits an explicit undefined signal before delegating to fetch', async () => {
+  let observedInit: RequestInit | undefined;
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
-    observed = init;
-    observedPayload = await new Response(init?.body).text();
+    observedInit = init;
     return new Response('ok');
   }));
 
-  await cloudflareFetch('https://example.com', {
-    method: 'POST',
-    body: { contentLength: 7, open: () => new Blob(['payload']).stream() },
+  await cloudflareFetch('https://example.com/v1/ping', {
+    method: 'GET',
+    signal: undefined,
   });
 
-  expect(observedContentLength).toBe(7);
-  expect(observedPayload).toBe('payload');
-  expect((observed as RequestInit & { duplex?: string }).duplex).toBeUndefined();
-});
-
-test('returns an early response when the upstream stops consuming the upload', async () => {
-  const stopped = new Error('upstream stopped reading');
-  const cancel = vi.fn();
-  vi.stubGlobal('FixedLengthStream', class extends TransformStream<ArrayBufferView, Uint8Array> {
-    constructor(_contentLength: number) {
-      super();
-    }
-  });
-  vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
-    const reader = (init!.body as ReadableStream<Uint8Array>).getReader();
-    await reader.read();
-    await reader.cancel(stopped);
-    return new Response('too large', { status: 413 });
-  }));
-
-  const response = await cloudflareFetch('https://example.com', {
-    method: 'POST',
-    body: {
-      contentLength: 2,
-      open: () => new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new Uint8Array([1]));
-          controller.enqueue(new Uint8Array([2]));
-        },
-        cancel,
-      }),
-    },
-  });
-
-  expect(response.status).toBe(413);
-  await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith(stopped));
+  expect(observedInit?.method).toBe('GET');
+  expect(observedInit && 'signal' in observedInit).toBe(false);
 });

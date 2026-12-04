@@ -88,10 +88,8 @@ export const createFetcher = (input: CreateFetcherInput): Fetcher => {
   // If direct-fetch precedes any dial transport, runtime fetch may take
   // ownership of a native `init.body` and consume its underlying stream/Blob.
   // Materialize native bodies up-front so a later proxy attempt cannot receive
-  // empty bytes. Replayable bodies remain factories and open afresh per attempt.
-  // The fast path
-  // (direct-fetch-only list) keeps the runtime's native body handling intact —
-  // FormData, Blob, etc. don't need to be buffered.
+  // empty bytes. The fast path (direct-fetch-only list) keeps the runtime's
+  // native body handling intact — FormData, Blob, etc. don't need to be buffered.
   const hasDialTransport = list.some(id => id !== DIRECT_FETCH_ID);
   const hasDirectFetch = list.includes(DIRECT_FETCH_ID);
   const directFetchBeforeDialTransport = hasDialTransport
@@ -121,7 +119,7 @@ const runFallbacks = async (
 ): Promise<Response> => {
   // A direct-fetch attempt before a dial transport can consume native
   // Blob/FormData bodies. Prepare the dial request first so those bodies are
-  // buffered while replayable factories remain reusable by every attempt.
+  // buffered and reusable by every attempt.
   if (directFetchBeforeDialTransport) await request.prepared();
   const errors: unknown[] = [];
 

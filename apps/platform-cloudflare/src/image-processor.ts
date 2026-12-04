@@ -1,5 +1,11 @@
-import type { ImageDimensions, ImageProcessor } from '@floway-dev/platform';
-import { WEBP_QUALITY, getImageCacheStore, sha256Hex } from '@floway-dev/platform';
+import {
+  WEBP_QUALITY,
+  getImageCacheStore,
+  sha256Hex,
+  type ImageCacheStore,
+  type ImageDimensions,
+  type ImageProcessor,
+} from '@floway-dev/platform';
 
 // Minimal shapes of the Cloudflare bindings we depend on, hand-typed so the
 // runtime contract does not pull in the full @cloudflare/workers-types
@@ -30,7 +36,10 @@ interface ImageTransformationResult {
   image(): ReadableStream;
 }
 
-export const createCloudflareImageProcessor = (images: ImagesBinding): ImageProcessor => ({
+export const createCloudflareImageProcessor = (
+  images: ImagesBinding,
+  cacheStore?: ImageCacheStore,
+): ImageProcessor => ({
   async compressToWebp(input: Uint8Array, target: ImageDimensions | null): Promise<Uint8Array> {
     // Key on the original bytes plus the exact transform we will request, so
     // every distinct (source, target size, encoder params) combination is a
@@ -39,7 +48,7 @@ export const createCloudflareImageProcessor = (images: ImagesBinding): ImageProc
     const targetKey = target ? `${target.width}x${target.height}` : 'orig';
     const key = `imgwebp:${await sha256Hex(input)}:${targetKey}:webp:q${WEBP_QUALITY}`;
 
-    const store = getImageCacheStore();
+    const store = cacheStore ?? getImageCacheStore();
     const cached = await store.get(key);
     if (cached) return cached;
 

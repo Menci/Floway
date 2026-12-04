@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 
 import { HttpCapture } from '../../src/dump/http-capture.ts';
 import { parseSSEStream } from '@floway-dev/protocols/common';
-import { jsonRequestBody } from '@floway-dev/upstream';
+import { encodeJsonBody } from '@floway-dev/upstream';
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
 
@@ -15,7 +15,7 @@ test('captures the serialized provider request and raw malformed SSE before pars
     expect(new TextDecoder().decode(init.body as Uint8Array)).toBe(JSON.stringify(requestBody));
     return new Response(raw, { status: 200, headers: { 'content-type': 'text/event-stream', 'x-request-id': 'trace' } });
   }, 'upstream-1');
-  const response = await fetcher('https://upstream.test/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: jsonRequestBody(requestBody) });
+  const response = await fetcher('https://upstream.test/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: new Uint8Array(encodeJsonBody(requestBody)) });
   await expect((async () => { for await (const frame of parseSSEStream(response.body!)) JSON.parse(frame.data); })()).rejects.toThrow();
   expect(capture.exchanges[0]?.request.body).toEqual({ encoding: 'utf8', data: JSON.stringify(requestBody) });
   expect(capture.exchanges[0]?.response?.body).toEqual({ encoding: 'utf8', data: raw });

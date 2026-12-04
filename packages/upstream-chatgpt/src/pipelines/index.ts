@@ -18,7 +18,13 @@ import {
   type ChatGPTRequestIdentity,
 } from './common/lib/codex-request.ts';
 import { createChatGPTAuthAndRetryStage } from './common/stages/auth-retry.ts';
-import { optional, required, type HttpHeaders } from '@floway-dev/pipeline';
+import {
+  optional,
+  required,
+  type HttpHeaders,
+  type Stage,
+} from '@floway-dev/pipeline';
+import { decodeOpenAIImagesStream } from '@floway-dev/protocols/openai-images';
 import { decodeOpenAIResponsesStream } from '@floway-dev/protocols/openai-responses';
 import {
   createHeaderFilterStage,
@@ -31,6 +37,8 @@ import {
   UPSTREAM_PIPELINE_EXIT,
   type UpstreamPipeline,
   type UpstreamPipelineMap,
+  type UpstreamRequestFacts,
+  type UpstreamResponseFacts,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
@@ -170,6 +178,7 @@ const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImage
   op: Op,
   path: string,
   encodeBody: (payload: Op extends 'openaiImagesEdits' ? Parameters<typeof serializeOpenAIImagesEditsJsonPayload>[0] : Record<string, unknown>, modelId: string) => Uint8Array,
+  parseResponseStage: Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices, 'through'>,
 ): UpstreamPipeline<Op, UpstreamServices> => {
   const space = defineUpstreamOpFacts<Op>();
   const prepareStage = space.defineStage({
@@ -223,7 +232,7 @@ const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImage
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, `chatgpt:${op}:filter-headers`),
       prepareStage,
       createChatGPTAuthAndRetryStage(op, { quotaPolicy: 'when-present', checkImagePlan: true }),
-      createParseResponseStage(op, { mode: 'json' }, `chatgpt:${op}:parse-response`),
+      parseResponseStage,
     ],
     ending: httpTerminal,
   });
@@ -237,10 +246,26 @@ export const chatgptPipelines: UpstreamPipelineMap = {
     'openaiImagesGenerations',
     CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH,
     (payload, modelId) => encodeJsonBody({ ...payload, model: modelId }),
+    createParseResponseStage(
+      'openaiImagesGenerations',
+      {
+        mode: 'stream-or-json',
+        decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
+      },
+      'chatgpt:openaiImagesGenerations:parse-response',
+    ),
   ),
   openaiImagesEdits: createImagePipeline(
     'openaiImagesEdits',
     CHATGPT_OPENAI_IMAGES_EDITS_PATH,
     (payload, modelId) => encodeJsonBody(serializeOpenAIImagesEditsJsonPayload(payload, modelId)),
+    createParseResponseStage(
+      'openaiImagesEdits',
+      {
+        mode: 'stream-or-json',
+        decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
+      },
+      'chatgpt:openaiImagesEdits:parse-response',
+    ),
   ),
 };

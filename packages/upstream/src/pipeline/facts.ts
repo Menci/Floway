@@ -45,7 +45,10 @@ import type {
   OpenAICompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-completions';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
-import type { OpenAIImagesGenerationsPayload } from '@floway-dev/protocols/openai-images';
+import type {
+  OpenAIImagesGenerationsPayload,
+  OpenAIImagesStreamItem,
+} from '@floway-dev/protocols/openai-images';
 import type {
   CanonicalOpenAIResponsesCompactPayload,
   CanonicalOpenAIResponsesPayload,
@@ -218,12 +221,12 @@ export interface UpstreamOpMap {
   };
   readonly openaiImagesGenerations: {
     readonly request: OpenAIImagesGenerationsPayload;
-    readonly event: never;
+    readonly event: OpenAIImagesStreamItem;
     readonly result: Record<string, unknown>;
   };
   readonly openaiImagesEdits: {
     readonly request: OpenAIImagesEditsRequest;
-    readonly event: never;
+    readonly event: OpenAIImagesStreamItem;
     readonly result: Record<string, unknown>;
   };
   readonly openaiAudioTranscriptions: {

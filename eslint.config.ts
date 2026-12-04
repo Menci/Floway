@@ -69,7 +69,6 @@ const projectList = [
   './packages/agent-setup/tsconfig.scripts.json',
   './packages/gateway/tsconfig.json',
   './packages/http/tsconfig.json',
-  './packages/interceptor/tsconfig.json',
   './packages/pipeline/tsconfig.json',
   './packages/platform/tsconfig.json',
   './packages/protocols/tsconfig.json',
@@ -245,6 +244,23 @@ const config: Linter.Config[] = [
       'no-restricted-syntax': ['error', {
         selector: 'NewExpression[callee.name="Blob"]',
         message: 'Blob is a Node BaseObject rooted in the realm, and Blob.prototype.stream() never releases the source buffer, so the bytes are retained for the process lifetime and stay invisible to heapUsed. Build a ReadableStream directly — packages/gateway/src/shared/gzip.ts shows the shape. https://github.com/nodejs/node/issues/63574',
+      }],
+    },
+  },
+  {
+    files: [
+      'packages/gateway/src/data-plane/pipelines/**/*.ts',
+      'packages/gateway/src/data-plane/routes.ts',
+    ],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          ...RESTRICTED_IMPORT_PATTERNS,
+          {
+            group: ['@floway-dev/upstream-*'],
+            message: 'Gateway data-plane pipelines, routes, and GatewayServices must have no static dependency on @floway-dev/upstream-*; mount UpstreamPlugins at platform assembly.',
+          },
+        ],
       }],
     },
   },

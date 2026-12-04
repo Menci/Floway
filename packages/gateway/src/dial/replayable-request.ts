@@ -1,4 +1,4 @@
-import { isReplayableBody, type FetchInit, type HttpRequest } from '@floway-dev/http';
+import type { FetchInit, HttpRequest } from '@floway-dev/http';
 import { normalizeDialHost } from '@floway-dev/platform';
 import type { ProxyRequestTarget } from '@floway-dev/proxy';
 
@@ -38,7 +38,6 @@ class ReplayableRequestOwner implements ReplayableRequest {
   async prepared(): Promise<PreparedRequest> {
     if (this.preparedRequest !== undefined) return this.preparedRequest;
     this.preparedRequest = await buildPreparedRequest(this.url, this.fetch);
-    if (isReplayableBody(this.fetch.body)) return this.preparedRequest;
     // Once bytes exist, the original BodyInit must not remain captured for the
     // duration of the upstream request. A later direct-fetch fallback rebuilds its
     // owned byte body lazily, so a successful proxy does not retain a second
@@ -139,7 +138,6 @@ const prepareBody = async (
   body: FetchInit['body'],
 ): Promise<PreparedBody | undefined> => {
   if (body == null) return undefined;
-  if (isReplayableBody(body)) return { body };
   if (typeof body === 'string') return { body: new TextEncoder().encode(body) };
   if (body instanceof Uint8Array) return { body };
   if (body instanceof ArrayBuffer) return { body: new Uint8Array(body) };

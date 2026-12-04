@@ -33,9 +33,6 @@ patchedDependencies:
   eventsource-parser@3.1.0:
     hash: 86168a3936fdfb1a4487d8d4d76c438e545ed6c2b45bd72410df3e5cc0baed78
     path: patches/eventsource-parser@3.1.0.patch
-  klona@2.0.6:
-    hash: 86c99277c7bbba3650a877ecb839518955a3fdb068579ba6ec957d107e310dd2
-    path: patches/klona@2.0.6.patch
   overlayscrollbars@2.13.0:
     hash: 0989d8ab263bb64de03bfa5ce05a0492b7a0b2211ac83be29beaf137c31b2e22
     path: patches/overlayscrollbars@2.13.0.patch
@@ -110,6 +107,27 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../packages/platform
+      '@floway-dev/upstream-azure':
+        specifier: workspace:*
+        version: link:../../packages/upstream-azure
+      '@floway-dev/upstream-chatgpt':
+        specifier: workspace:*
+        version: link:../../packages/upstream-chatgpt
+      '@floway-dev/upstream-claude-code':
+        specifier: workspace:*
+        version: link:../../packages/upstream-claude-code
+      '@floway-dev/upstream-copilot':
+        specifier: workspace:*
+        version: link:../../packages/upstream-copilot
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../../packages/upstream-custom
+      '@floway-dev/upstream-kimi-code':
+        specifier: workspace:*
+        version: link:../../packages/upstream-kimi-code
+      '@floway-dev/upstream-ollama':
+        specifier: workspace:*
+        version: link:../../packages/upstream-ollama
       hono:
         specifier: ^4.13.20
         version: 4.13.21
@@ -129,6 +147,27 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../packages/platform
+      '@floway-dev/upstream-azure':
+        specifier: workspace:*
+        version: link:../../packages/upstream-azure
+      '@floway-dev/upstream-chatgpt':
+        specifier: workspace:*
+        version: link:../../packages/upstream-chatgpt
+      '@floway-dev/upstream-claude-code':
+        specifier: workspace:*
+        version: link:../../packages/upstream-claude-code
+      '@floway-dev/upstream-copilot':
+        specifier: workspace:*
+        version: link:../../packages/upstream-copilot
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../../packages/upstream-custom
+      '@floway-dev/upstream-kimi-code':
+        specifier: workspace:*
+        version: link:../../packages/upstream-kimi-code
+      '@floway-dev/upstream-ollama':
+        specifier: workspace:*
+        version: link:../../packages/upstream-ollama
       '@hono/node-server':
         specifier: ^2.0.4
         version: 2.0.4(patch_hash=d2d7dd723760eafc47699c25680db2e507c1fcc890db0a16cdac5ee44a0b8b39)(hono@4.13.21)
@@ -381,9 +420,9 @@ importers:
       '@floway-dev/http':
         specifier: workspace:*
         version: link:../http
-      '@floway-dev/interceptor':
+      '@floway-dev/pipeline':
         specifier: workspace:*
-        version: link:../interceptor
+        version: link:../pipeline
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../platform
@@ -438,9 +477,6 @@ importers:
       jsonrepair:
         specifier: ^3.14.0
         version: 3.14.0
-      klona:
-        specifier: 2.0.6
-        version: 2.0.6(patch_hash=86c99277c7bbba3650a877ecb839518955a3fdb068579ba6ec957d107e310dd2)
       nanoid:
         specifier: ^5.1.16
         version: 5.1.16
@@ -479,12 +515,6 @@ importers:
       '@peculiar/x509':
         specifier: ^1.14.3
         version: 1.14.3
-
-  packages/interceptor:
-    devDependencies:
-      '@floway-dev/test-utils':
-        specifier: workspace:*
-        version: link:../test-utils
 
   packages/pipeline:
     devDependencies:
@@ -4448,10 +4478,6 @@ packages:
   kleur@4.1.5:
     resolution: {integrity: sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==}
     engines: {node: '>=6'}
-
-  klona@2.0.6:
-    resolution: {integrity: sha512-dhG34DXATL5hSxJbIexCft8FChFXtmskoZYnoPWjXQuebWYCNkVeV3KkGegCK9CP1oswI/vQibS2GY7Em/sJJA==}
-    engines: {node: '>= 8'}
 
   levn@0.4.1:
     resolution: {integrity: sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ==}
@@ -10137,8 +10163,6 @@ snapshots:
   kind-of@6.0.3: {}
 
   kleur@4.1.5: {}
-
-  klona@2.0.6(patch_hash=86c99277c7bbba3650a877ecb839518955a3fdb068579ba6ec957d107e310dd2): {}
 
   levn@0.4.1:
     dependencies:

@@ -1,4 +1,4 @@
-import { createUpstream } from '../data-plane/upstreams/registry.ts';
+import { getUpstreamPlugin } from '../data-plane/upstreams/registry.ts';
 import { createPerRequestFetcher } from '../dial/per-request.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '../repo/index.ts';
 import { hasLocationIndependentEgress } from '../repo/proxy-fallback-list.ts';
@@ -10,10 +10,10 @@ export const runUpstreamScheduledTasks = async (runtimeLocation: string | null):
   const failures: Error[] = [];
   await Promise.all(upstreams.map(async record => {
     try {
-      await createUpstream(record).instance.runScheduledTask({
+      await getUpstreamPlugin(record.kind).runScheduledTask(record, {
         fetcher: async fresh => {
           if (runtimeLocation === null && !hasLocationIndependentEgress(fresh.proxyFallbackList)) return null;
-          return (await createPerRequestFetcher(runtimeLocation, [fresh]))(fresh.id);
+          return (await createPerRequestFetcher(runtimeLocation, [fresh], repo))(fresh.id);
         },
         repo: runtimeRepo,
       });

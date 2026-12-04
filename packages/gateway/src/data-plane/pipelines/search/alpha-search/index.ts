@@ -1,0 +1,416 @@
+import { z } from 'zod';
+
+import {
+  assertLocalWebSearchSupport,
+  executeOperationToText,
+  isSearchResponseLength,
+  maxResultsForContextSize,
+  parseWebSearchOperations,
+  startBatchFetch,
+  UnsupportedLocalWebSearchFeatureError,
+  type WebSearchFilters,
+} from '../../../tools/web-search/operations.ts';
+import type { WebSearchConfig } from '../../../tools/web-search/types.ts';
+import {
+  enumerateModelCandidates,
+  type GatewayModelCandidate,
+} from '../../../upstreams/resolution.ts';
+import {
+  buildUpstreamTargetsForOp,
+  createDispatchUpstreamStage,
+  createFailoverStage,
+  defineGatewayOpFacts,
+  filterResponseHeaders,
+  HTTP_PIPELINE_ENTRY,
+  HTTP_PIPELINE_EXIT,
+  renderUpstreamErrorResponse,
+  type GatewayServices,
+  type HttpPipelineEntryInput,
+  type HttpPipelineEntryOutput,
+} from '../../common/index.ts';
+import {
+  asEntry,
+  filterHeaders,
+  required,
+  type Entry,
+  type HttpHeaders,
+} from '@floway-dev/pipeline';
+import {
+  encodeJsonBody,
+  jsonProtocolError,
+  type HttpResponseFact,
+  type UpstreamOutcome,
+  type UpstreamPlugin,
+} from '@floway-dev/upstream';
+
+const textDecoder = new TextDecoder();
+const alphaSearchSpace = defineGatewayOpFacts<'alphaSearch'>();
+
+const domainListSchema = z.array(z.string());
+
+// OpenAI Codex SearchSettings schema. Loose objects keep future fields intact
+// for passthrough while local providers consume the routing fields they support.
+// https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L215-L295
+const searchSettingsSchema = z.looseObject({
+  filters: z.looseObject({
+    allowed_domains: domainListSchema.exactOptional(),
+    blocked_domains: domainListSchema.exactOptional(),
+  }).exactOptional(),
+  user_location: z.looseObject({
+    type: z.literal('approximate').exactOptional(),
+    city: z.string().exactOptional(),
+    region: z.string().exactOptional(),
+    country: z.string().exactOptional(),
+    timezone: z.string().exactOptional(),
+  }).exactOptional(),
+  search_context_size: z.enum(['low', 'medium', 'high']).exactOptional(),
+  image_settings: z.looseObject({
+    max_results: z.number().int().nonnegative().exactOptional(),
+    caption: z.boolean().exactOptional(),
+  }).exactOptional(),
+  allowed_callers: z.array(z.enum(['direct', 'shell', 'code_interpreter'])).exactOptional(),
+  external_web_access: z.union([
+    z.boolean(),
+    z.enum(['cached', 'indexed', 'live']),
+  ]).exactOptional(),
+});
+
+// `commands` is validated only as an object; per-kind arrays are parsed by the
+// shared command engine so passthrough stays lossless and the local capability
+// gate can reject unimplemented fields explicitly.
+export const alphaSearchRequestSchema = z.looseObject({
+  commands: z.looseObject({}).exactOptional(),
+  settings: searchSettingsSchema.exactOptional(),
+});
+
+type AlphaSearchRequest = z.infer<typeof alphaSearchRequestSchema>;
+
+export interface AlphaSearchSubRequestInput {
+  'http.headers': HttpHeaders;
+  payload: Record<string, unknown>;
+}
+
+export interface AlphaSearchSubRequestOutput {
+  http: HttpResponseFact | null;
+  outcome: UpstreamOutcome<'alphaSearch'>;
+}
+
+const filtersFromSettings = (settings: AlphaSearchRequest['settings']): WebSearchFilters => {
+  const filters: WebSearchFilters = {
+    maxResults: maxResultsForContextSize(settings?.search_context_size),
+  };
+  if (settings?.filters?.allowed_domains) filters.allowedDomains = settings.filters.allowed_domains;
+  if (settings?.filters?.blocked_domains) filters.blockedDomains = settings.filters.blocked_domains;
+  const loc = settings?.user_location;
+  if (
+    loc
+    && (loc.city !== undefined || loc.region !== undefined || loc.country !== undefined || loc.timezone !== undefined)
+  ) {
+    filters.userLocation = {
+      ...(loc.city !== undefined ? { city: loc.city } : {}),
+      ...(loc.region !== undefined ? { region: loc.region } : {}),
+      ...(loc.country !== undefined ? { country: loc.country } : {}),
+      ...(loc.timezone !== undefined ? { timezone: loc.timezone } : {}),
+    };
+  }
+  return filters;
+};
+
+// The configured passthrough model is private; missing models, disabled
+// passthrough, and missing caller grants share the same 404 response.
+const searchModelNotFoundError = () =>
+  jsonProtocolError(404, { error: { message: 'Search model not found.', type: 'api_error' } }, 'local');
+
+const wrapNonJsonError = (text: string, status: number) => ({
+  error: {
+    message: text.length > 0 ? text : `Upstream returned HTTP ${status}`,
+    type: 'api_error',
+  },
+});
+
+const resolvePassthroughCandidates = async (
+  config: WebSearchConfig['passthroughOpenAiSearch'],
+  services: GatewayServices,
+): Promise<readonly GatewayModelCandidate[]> => {
+  if (!config.enabled) return [];
+  const allowedUpstreamIds = services.auth.upstreamIds;
+  if (allowedUpstreamIds !== null && !allowedUpstreamIds.includes(config.upstreamId)) {
+    return [];
+  }
+  const { candidates } = await enumerateModelCandidates({
+    subject: services.auth.user,
+    upstreamIds: [config.upstreamId],
+    randomizeUpstreams: false,
+    model: config.model,
+    kind: 'chat',
+    repo: services.gatewayRepo,
+  });
+  return candidates.filter(candidate => candidate.upstream.id === config.upstreamId);
+};
+
+const jsonOkOutcome = (body: Record<string, unknown>): AlphaSearchSubRequestOutput => ({
+  http: {
+    status: 200,
+    statusText: 'OK',
+    headers: [['content-type', 'application/json']],
+  },
+  outcome: {
+    kind: 'result',
+    value: encodeJsonBody(body),
+  },
+});
+
+const parseAlphaSearchHttpStage = alphaSearchSpace.defineStage({
+  name: 'alphaSearch:parse-http',
+  through: {
+    request: {
+      needs: {
+        'http.url': required,
+        'http.method': required,
+        'http.body': required,
+      },
+      consumes: ['http.url', 'http.method', 'http.body'],
+      provides: {
+        payload: required,
+      },
+    },
+  },
+  return: {
+    'http.status': required,
+    'http.headers': required,
+    'http.body': required,
+  },
+  execute: async (facts, scope) => {
+    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = facts;
+    const invalid = (message: string) => {
+      scope.services.dump?.error('gateway');
+      return {
+        'http.status': 400,
+        'http.headers': [['content-type', 'application/json']] as [string, string][],
+        'http.body': encodeJsonBody({ error: message }),
+      };
+    };
+
+    let raw: unknown;
+    try {
+      raw = JSON.parse(textDecoder.decode(rawBody ?? new Uint8Array(0))) as unknown;
+    } catch {
+      return invalid('Malformed JSON in request body');
+    }
+
+    const validated = alphaSearchRequestSchema.safeParse(raw);
+    if (!validated.success) {
+      const issue = validated.error.issues[0];
+      return invalid(issue?.message ?? 'Invalid input');
+    }
+
+    return await scope.next({
+      ...rest,
+      payload: validated.data,
+    });
+  },
+});
+
+const encodeAlphaSearchHttpStage = alphaSearchSpace.defineStage({
+  name: 'alphaSearch:encode-http',
+  through: {
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      consumes: ['http', 'outcome'],
+      provides: {
+        'http.status': required,
+        'http.headers': required,
+        'http.body': required,
+      },
+    },
+  },
+  execute: async (facts, scope) => {
+    const answer = await scope.next(facts);
+    const { http, outcome, ...rest } = answer;
+
+    if (outcome.kind === 'error') {
+      const rendered = renderUpstreamErrorResponse(outcome.error, {
+        http,
+        wrapNonJson: wrapNonJsonError,
+      });
+      return {
+        ...rest,
+        'http.status': rendered.status,
+        'http.headers': rendered.headers,
+        'http.body': rendered.body,
+      };
+    }
+
+    return {
+      ...rest,
+      'http.status': http?.status ?? 200,
+      'http.headers': filterResponseHeaders(http?.headers ?? []),
+      'http.body': outcome.value,
+    };
+  },
+});
+
+const routeAlphaSearchHttpStage = alphaSearchSpace.defineStage({
+  name: 'alphaSearch:route',
+  through: {
+    request: {
+      needs: {
+        'http.headers': required,
+        payload: required,
+      },
+      provides: {
+        'http.headers': required,
+        candidates: required,
+        payload: required,
+      },
+    },
+  },
+  return: {
+    http: required,
+    outcome: required,
+  },
+  execute: async (facts, scope) => {
+    const webSearchConfig = await scope.services.localWebSearch.loadConfig();
+
+    if (webSearchConfig.passthroughOpenAiSearch.enabled) {
+      const candidates = await resolvePassthroughCandidates(
+        webSearchConfig.passthroughOpenAiSearch,
+        scope.services,
+      );
+      if (candidates.length === 0) {
+        scope.services.dump?.error('gateway');
+        return {
+          http: null,
+          outcome: { kind: 'error', error: searchModelNotFoundError() },
+        };
+      }
+
+      const forwardedHeaders = filterHeaders(
+        facts['http.headers'],
+        name => name.toLowerCase() === 'x-codex-turn-metadata',
+      );
+      const { model: _callerModel, ...request } = facts.payload;
+      return await scope.next({
+        ...facts,
+        'http.headers': forwardedHeaders,
+        candidates,
+        payload: request,
+      });
+    }
+
+    const body = facts.payload as AlphaSearchRequest;
+    try {
+      assertLocalWebSearchSupport(body.commands ?? {});
+    } catch (error) {
+      if (error instanceof UnsupportedLocalWebSearchFeatureError) {
+        return jsonOkOutcome({ encrypted_output: null, output: error.message });
+      }
+      throw error;
+    }
+
+    const parsed = parseWebSearchOperations(body.commands ?? {});
+    if (parsed.kind !== 'ops' || parsed.ops.length === 0) {
+      return jsonOkOutcome({
+        encrypted_output: null,
+        output: 'No web search commands were provided. Populate at least one of `search_query`, `open`, or `find`.',
+      });
+    }
+
+    const responseLength = body.commands?.response_length;
+    const session = scope.services.localWebSearch.createSession({
+      ...(isSearchResponseLength(responseLength) ? { responseLength } : {}),
+      filters: filtersFromSettings(body.settings),
+      apiKeyId: scope.services.auth.apiKey.id,
+      includeSearchActionSources: false,
+      signal: scope.signal,
+    });
+
+    const batch = await startBatchFetch(parsed, session);
+    const blocks = await Promise.all(parsed.ops.map(op => executeOperationToText(op, session, batch)));
+    return jsonOkOutcome({ encrypted_output: null, output: blocks.join('\n\n') });
+  },
+});
+
+const resolveAlphaSearchSubRequestStage = alphaSearchSpace.defineStage({
+  name: 'alphaSearch:resolve-sub-request',
+  through: {
+    request: {
+      needs: {
+        payload: required,
+      },
+      provides: {
+        candidates: required,
+        payload: required,
+      },
+    },
+  },
+  return: {
+    http: required,
+    outcome: required,
+  },
+  execute: async (facts, scope) => {
+    const webSearchConfig = await scope.services.localWebSearch.loadConfig();
+    const candidates = await resolvePassthroughCandidates(
+      webSearchConfig.passthroughOpenAiSearch,
+      scope.services,
+    );
+    if (candidates.length === 0) {
+      return {
+        http: null,
+        outcome: { kind: 'error', error: searchModelNotFoundError() },
+      };
+    }
+
+    const { model: _callerModel, ...request } = facts.payload;
+    return await scope.next({
+      ...facts,
+      candidates,
+      payload: request,
+    });
+  },
+});
+
+export const createAlphaSearchSubRequestEntry = (
+  plugins: readonly UpstreamPlugin[],
+): Entry<AlphaSearchSubRequestInput, AlphaSearchSubRequestOutput, GatewayServices> =>
+  asEntry(alphaSearchSpace.compose({
+    entry: {
+      'http.headers': required,
+      payload: required,
+    },
+    exit: {
+      http: required,
+      outcome: required,
+    },
+    stages: [
+      resolveAlphaSearchSubRequestStage,
+      createFailoverStage<'alphaSearch'>({ name: 'alphaSearch:failover' }),
+    ],
+    ending: createDispatchUpstreamStage('alphaSearch', {
+      name: 'alphaSearch:dispatch-upstream',
+      billable: false,
+    }),
+    targets: buildUpstreamTargetsForOp(plugins, 'alphaSearch'),
+  }));
+
+export const createAlphaSearchEntry = (
+  plugins: readonly UpstreamPlugin[],
+): Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+  asEntry(alphaSearchSpace.compose({
+    entry: HTTP_PIPELINE_ENTRY,
+    exit: HTTP_PIPELINE_EXIT,
+    stages: [
+      parseAlphaSearchHttpStage,
+      encodeAlphaSearchHttpStage,
+      routeAlphaSearchHttpStage,
+      createFailoverStage<'alphaSearch'>({ name: 'alphaSearch:failover' }),
+    ],
+    ending: createDispatchUpstreamStage('alphaSearch', {
+      name: 'alphaSearch:dispatch-upstream',
+      billable: false,
+    }),
+    targets: buildUpstreamTargetsForOp(plugins, 'alphaSearch'),
+  }));

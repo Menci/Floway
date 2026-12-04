@@ -1,8 +1,7 @@
 import type { ExecutionContext } from 'hono';
 import { expect, it } from 'vitest';
 
-import { app as gatewayApp } from '../../../src/app.ts';
-import { copilotModels, setupAppTest, sseOpenAIResponsesResponse, warmModelsForTest } from '../../test-utils/app.ts';
+import { app as gatewayApp, copilotModels, setupAppTest, sseOpenAIResponsesResponse, warmModelsForTest } from '../../test-utils/app.ts';
 import { installWorkerWebSocketRuntime, type TestWorkerWebSocket } from '../../test-utils/worker-websocket.ts';
 import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 

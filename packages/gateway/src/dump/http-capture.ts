@@ -1,6 +1,6 @@
 import type { DumpCapture } from './types.ts';
 import { encodeBodyForWire } from './wire.ts';
-import { isReplayableBody, toRequestInit, type Fetcher } from '@floway-dev/http';
+import { toRequestInit, type Fetcher } from '@floway-dev/http';
 
 const errorText = (error: unknown): string => error instanceof Error ? error.stack ?? error.message : String(error);
 
@@ -9,8 +9,7 @@ export class HttpCapture {
 
   wrapFetcher(fetcher: Fetcher, upstreamId: string): Fetcher {
     return async (url, init) => {
-      const body = isReplayableBody(init.body) ? init.body.open() : init.body;
-      const requestInit: RequestInit & { duplex: 'half' } = { ...toRequestInit(init, body), duplex: 'half' };
+      const requestInit: RequestInit & { duplex: 'half' } = { ...toRequestInit(init), duplex: 'half' };
       const request = new Request(url, requestInit);
       const bytes = new Uint8Array(await request.arrayBuffer());
       const exchange: DumpCapture['exchanges'][number] = {
@@ -26,7 +25,7 @@ export class HttpCapture {
       };
       this.exchanges.push(exchange);
       try {
-        const response = await fetcher(url, { ...init, headers: request.headers, body: body == null ? null : bytes });
+        const response = await fetcher(url, { ...init, headers: request.headers, body: init.body == null ? null : bytes });
         const capture = new RawResponseCapture(response);
         Object.defineProperty(exchange, 'response', { enumerable: true, get: () => capture.snapshot() });
         return capture.wrap();

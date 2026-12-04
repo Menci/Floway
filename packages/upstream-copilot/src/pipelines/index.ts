@@ -13,6 +13,7 @@ import { copilotQuotaCaptureStage, parseCopilotSnapshotAuth } from './dispatch.t
 import { err, ok } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
+import { decodeOpenAIImagesStream } from '@floway-dev/protocols/openai-images';
 import {
   composeUpstreamPipeline,
   encodeJsonBody,
@@ -121,7 +122,10 @@ export const copilotPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, model: rawModel.id }),
       };
     },
-    response: { mode: 'json' },
+    response: {
+      mode: 'stream-or-json',
+      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
+    },
   }),
 
   openaiImagesEdits: composeCopilotStandardPipeline({
@@ -143,7 +147,10 @@ export const copilotPipelines: UpstreamPipelineMap = {
         body: serialized.body,
       };
     },
-    response: { mode: 'json' },
+    response: {
+      mode: 'stream-or-json',
+      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
+    },
   }),
 
   // Copilot serves decision models at the path each one advertises in

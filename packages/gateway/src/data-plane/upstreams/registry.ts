@@ -1,24 +1,34 @@
-import type { FlagDefaults, Upstream, UpstreamModule, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
-import { azureUpstreamModule } from '@floway-dev/upstream-azure';
-import { chatgptUpstreamModule } from '@floway-dev/upstream-chatgpt';
-import { claudeCodeUpstreamModule } from '@floway-dev/upstream-claude-code';
-import { copilotUpstreamModule } from '@floway-dev/upstream-copilot';
-import { customUpstreamModule } from '@floway-dev/upstream-custom';
-import { kimiCodeUpstreamModule } from '@floway-dev/upstream-kimi-code';
-import { ollamaUpstreamModule } from '@floway-dev/upstream-ollama';
+import type { FlagDefaults, UpstreamKind, UpstreamPlugin } from '@floway-dev/upstream';
+import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
+import { chatgptUpstreamPlugin } from '@floway-dev/upstream-chatgpt';
+import { claudeCodeUpstreamPlugin } from '@floway-dev/upstream-claude-code';
+import { copilotUpstreamPlugin } from '@floway-dev/upstream-copilot';
+import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
+import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
+import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
 
-const upstreamsByKind: Record<UpstreamKind, UpstreamModule> = {
-  copilot: copilotUpstreamModule,
-  custom: customUpstreamModule,
-  azure: azureUpstreamModule,
-  chatgpt: chatgptUpstreamModule,
-  'claude-code': claudeCodeUpstreamModule,
-  'kimi-code': kimiCodeUpstreamModule,
-  ollama: ollamaUpstreamModule,
+const upstreamPluginsByKind: Record<UpstreamKind, UpstreamPlugin> = {
+  copilot: copilotUpstreamPlugin,
+  custom: customUpstreamPlugin,
+  azure: azureUpstreamPlugin,
+  chatgpt: chatgptUpstreamPlugin,
+  'claude-code': claudeCodeUpstreamPlugin,
+  'kimi-code': kimiCodeUpstreamPlugin,
+  ollama: ollamaUpstreamPlugin,
 };
 
-export const createUpstream = (record: UpstreamRecord): Upstream =>
-  upstreamsByKind[record.kind].create(record);
+export const allUpstreamPlugins: readonly UpstreamPlugin[] = [
+  copilotUpstreamPlugin,
+  customUpstreamPlugin,
+  azureUpstreamPlugin,
+  chatgptUpstreamPlugin,
+  claudeCodeUpstreamPlugin,
+  kimiCodeUpstreamPlugin,
+  ollamaUpstreamPlugin,
+];
+
+export const getUpstreamPlugin = (kind: UpstreamKind): UpstreamPlugin =>
+  upstreamPluginsByKind[kind];
 
 export const flagDefaultsForKind = (kind: UpstreamKind): FlagDefaults =>
-  upstreamsByKind[kind].defaultFlags;
+  upstreamPluginsByKind[kind].defaultFlags;

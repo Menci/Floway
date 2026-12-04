@@ -25,6 +25,7 @@ import {
 import { decodeOpenAIAudioTranscriptionsStream } from '@floway-dev/protocols/openai-audio';
 import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
 import { decodeOpenAICompletionsStream } from '@floway-dev/protocols/openai-completions';
+import { decodeOpenAIImagesStream } from '@floway-dev/protocols/openai-images';
 import { decodeOpenAIResponsesStream, toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protocols/rerank';
 import {
@@ -328,7 +329,10 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
       };
     },
-    response: { mode: 'json' },
+    response: {
+      mode: 'stream-or-json',
+      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
+    },
   }),
 
   openaiImagesEdits: composeUpstreamPipeline({
@@ -347,7 +351,10 @@ export const customPipelines: UpstreamPipelineMap = {
         body: serialized.body,
       };
     },
-    response: { mode: 'json' },
+    response: {
+      mode: 'stream-or-json',
+      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
+    },
   }),
 
   openaiAudioTranscriptions: composeUpstreamPipeline({

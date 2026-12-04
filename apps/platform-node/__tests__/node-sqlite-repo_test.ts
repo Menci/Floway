@@ -113,7 +113,7 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
     version: storedUpstream.version,
     revision: MODEL_CATALOG_REVISION,
     fetchedAt: 1_786_000_000_000,
-    models: [{ source: 'auto', model: stubUpstreamModel({ id: 'node-model', enabledFlags: new Set(['vendor-qwen'] as const) }) }],
+    models: [{ source: 'auto', model: stubUpstreamModel({ id: 'node-model', enabledFlags: ['vendor-qwen'] }) }],
   });
   await repo.modelAliases.insert({
     id: 'alias_node',
@@ -140,7 +140,7 @@ test('repository JSON codecs round-trip upstream, alias, and OpenAI Responses st
   assertEquals(upstream?.config, { opaque: { value: true } });
   assertEquals(upstream?.state, { cursor: ['a', 1] });
   assertEquals(cachedModels[0]?.model.id, 'node-model');
-  assertEquals(cachedModels[0]?.model.enabledFlags instanceof Set, true);
+  assertEquals(cachedModels[0]?.model.enabledFlags, ['vendor-qwen']);
   assertEquals((await repo.modelAliases.getById('alias_node'))?.announcedMetadata, { limits: { max_output_tokens: 4096 } });
   assertEquals((await repo.openaiResponsesSnapshots.lookup('key_node', 'resp_node', 0))?.itemIds, ['msg-a', 'msg-b']);
 }));

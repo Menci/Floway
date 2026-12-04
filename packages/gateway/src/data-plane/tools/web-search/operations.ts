@@ -8,6 +8,7 @@ import { normalizeDomainList } from './domain-normalize.ts';
 import { fetchPageAndRecordUsage } from './fetch-page.ts';
 import { runWebSearchAndRecordUsage } from './search.ts';
 import type { ConfiguredWebSearchBackend, WebSearchBackend, WebSearchBackendName } from './types.ts';
+import type { Repo } from '../../../repo/types.ts';
 import { truncatePreservingCodePoints } from '../../shared/text.ts';
 import type { OpenAIResponsesWebSearchAction, OpenAIResponsesWebSearchTextResult } from '@floway-dev/protocols/openai-responses';
 import { isAbortError } from '@floway-dev/upstream';
@@ -344,6 +345,7 @@ export interface WebSearchExecutionSession {
   // backend provider call so a cancelled request stops generating upstream
   // load instead of running to completion.
   signal?: AbortSignal | undefined;
+  repo?: Repo | undefined;
 }
 
 // ── IR construction ──
@@ -648,6 +650,7 @@ const runOneSearchQuery = async (
       backendName: active.backendName,
       keyId: session.apiKeyId,
       request: searchRequest,
+      ...(session.repo !== undefined ? { repo: session.repo } : {}),
     });
 
     if (result.type === 'error') {
@@ -771,6 +774,7 @@ const runBatchFetch = async (
       backendName: active.backendName,
       keyId: session.apiKeyId,
       request: fetchRequest,
+      ...(session.repo !== undefined ? { repo: session.repo } : {}),
     });
 
     if (result.type === 'error') {

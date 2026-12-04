@@ -6,14 +6,22 @@ import { applyMigrations } from './src/migrate.ts';
 import { startScheduledMaintenance } from './src/scheduled-maintenance.ts';
 import { createNodeFetchHandler, nodeWebDistDir } from './src/static-web.ts';
 import {
-  app,
+  createApp,
   initBackgroundSchedulerResolver,
-  initRepo,
   initOpenAIResponsesWebSocketUpgradeResolver,
+  initRepo,
   runScheduledMaintenance,
   SqlRepo,
+  type PipelineRuntimeBindings,
 } from '@floway-dev/gateway';
 import { getEnvOptional } from '@floway-dev/platform';
+import { azureUpstreamPlugin } from '@floway-dev/upstream-azure';
+import { chatgptUpstreamPlugin } from '@floway-dev/upstream-chatgpt';
+import { claudeCodeUpstreamPlugin } from '@floway-dev/upstream-claude-code';
+import { copilotUpstreamPlugin } from '@floway-dev/upstream-copilot';
+import { customUpstreamPlugin } from '@floway-dev/upstream-custom';
+import { kimiCodeUpstreamPlugin } from '@floway-dev/upstream-kimi-code';
+import { ollamaUpstreamPlugin } from '@floway-dev/upstream-ollama';
 
 // In Node we don't have Workers' executionCtx.waitUntil — there's no request
 // lifecycle to attach background work to — so the resolver fire-and-forgets
@@ -26,11 +34,10 @@ initBackgroundSchedulerResolver(_c => promise => {
 initOpenAIResponsesWebSocketUpgradeResolver((c, events) =>
   upgradeWebSocket(c, events, { onError: err => console.error('[websocket]', err) }));
 
-const { db } = bootstrapNodePlatform();
+const platform = bootstrapNodePlatform();
 const port = Number(getEnvOptional('PORT', '8788'));
 const scheduledRuntimeLocation = getEnvOptional('RUNTIME_LOCATION', 'LOCAL').toUpperCase() || 'LOCAL';
 const hostname = getEnvOptional('HOST', '127.0.0.1');
-const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 
 // Passwordless admin login is a dev-only shortcut (empty ADMIN_KEY on a
 // local instance grants seed-admin access). Refuse to boot the Node
@@ -42,8 +49,33 @@ if (process.env.NODE_ENV === 'production' && !process.env.ADMIN_KEY) {
   process.exit(1);
 }
 
-await applyMigrations(db);
-initRepo(new SqlRepo(db));
+await applyMigrations(platform.db);
+const repo = new SqlRepo(platform.db);
+initRepo(repo);
+
+const pipelineBindings: PipelineRuntimeBindings = {
+  repo,
+  imageProcessor: platform.imageProcessor,
+  imageCacheStore: platform.imageCacheStore,
+  dumpStore: platform.dumpStore,
+  dumpBroker: platform.dumpBroker,
+  fileStore: platform.fileStore,
+};
+
+const app = createApp({
+  plugins: [
+    azureUpstreamPlugin,
+    chatgptUpstreamPlugin,
+    claudeCodeUpstreamPlugin,
+    copilotUpstreamPlugin,
+    customUpstreamPlugin,
+    kimiCodeUpstreamPlugin,
+    ollamaUpstreamPlugin,
+  ],
+  resolvePipelineBindings: () => pipelineBindings,
+});
+
+const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 
 const scheduleBackground = (promise: Promise<unknown>): void => {
   promise.catch(err => console.error('[scheduled-maintenance background]', err));

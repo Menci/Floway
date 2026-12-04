@@ -1,6 +1,6 @@
 import { currentHour } from './hour.ts';
 import { getRepo } from '../../../repo/index.ts';
-import type { TokenUsage, UsageQuantities } from '../../../repo/types.ts';
+import type { Repo, TokenUsage, UsageQuantities } from '../../../repo/types.ts';
 import { tokenUsageQuantities, usageMetrics } from '../../../repo/usage-metrics.ts';
 import { priceRequest, type BillableUsage, type PricingRuntimeFacts } from '@floway-dev/protocols/common';
 import type { TelemetryModelIdentity } from '@floway-dev/upstream';
@@ -247,11 +247,12 @@ export const recordUsage = async (
   modelIdentity: TelemetryModelIdentity,
   quantities: UsageQuantities,
   pricingFacts: PricingRuntimeFacts,
+  repo: Repo = getRepo(),
 ): Promise<void> => {
   const priced = priceRequest(modelIdentity.pricing, pricingFacts);
   const metrics = usageMetrics(quantities, priced.rates);
   await Promise.all([
-    getRepo().usage.record({
+    repo.usage.record({
       keyId,
       model: modelIdentity.model,
       upstream: modelIdentity.upstream,
@@ -261,13 +262,18 @@ export const recordUsage = async (
       requests: 1,
       metrics,
     }),
-    getRepo().apiKeys.setLastUsedAt(keyId, new Date().toISOString()),
+    repo.apiKeys.setLastUsedAt(keyId, new Date().toISOString()),
   ]);
 };
 
-export const recordTokenUsage = async (keyId: string, modelIdentity: TelemetryModelIdentity, usage: TokenUsage | null): Promise<void> => {
+export const recordTokenUsage = async (
+  keyId: string,
+  modelIdentity: TelemetryModelIdentity,
+  usage: TokenUsage | null,
+  repo: Repo = getRepo(),
+): Promise<void> => {
   const measurement = tokenUsageMeasurement(usage);
-  await recordUsage(keyId, modelIdentity, measurement.quantities, measurement.pricingFacts);
+  await recordUsage(keyId, modelIdentity, measurement.quantities, measurement.pricingFacts, repo);
 };
 
 // `BillableUsage` is already the canonical exclusive/split shape, so pricing is

@@ -1,4 +1,4 @@
-import { createUpstream } from '../data-plane/upstreams/registry.ts';
+import { getUpstreamPlugin } from '../data-plane/upstreams/registry.ts';
 import { createPerRequestFetcher, createValidatedPerRequestFetcher, InvalidProxyConfigurationError } from '../dial/per-request.ts';
 import { createUpstreamRuntimeRepo, getRepo } from '../repo/index.ts';
 import { isModelsCacheDue, MODEL_CATALOG_REVISION } from '../repo/models-cache-contract.ts';
@@ -154,7 +154,7 @@ const discoverModels = async (
     const response = await fetchCustomModels(custom.config, trackedFetcher);
     return projectCustomModels(record, manualModels, response);
   }
-  return [...await createUpstream(record).instance.getModels({ fetcher: trackedFetcher, repo, manualModels })];
+  return [...await getUpstreamPlugin(record.kind).getModels(record, { fetcher: trackedFetcher, repo, manualModels })];
 });
 
 const runSavedRefresh = async (input: {

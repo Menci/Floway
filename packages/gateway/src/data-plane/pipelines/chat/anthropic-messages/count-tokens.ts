@@ -1,0 +1,270 @@
+import {
+  anthropicMessagesInputError,
+  anthropicMessagesMissingModelError,
+  anthropicMessagesRoutingUnavailableError,
+  anthropicMessagesUnsupportedModelError,
+  createEncodeAnthropicCountTokensHttpStage,
+} from './encode-http.ts';
+import { createParseAnthropicCountTokensHttpStage } from './parse-http.ts';
+import {
+  analyzeAnthropicMessagesAffinity,
+  applyAnthropicRoleCompatibility,
+  shapeAnthropicMessagesSharedPayload,
+} from './shape.ts';
+import {
+  buildWebSearchInvalidRequestError,
+  prepareAnthropicMessagesWebSearchShimRequest,
+  shouldRunWebSearchShim,
+} from './stages/web-search-shim.ts';
+import {
+  buildUpstreamTargetsForOp,
+  createDispatchUpstreamStage,
+  createFailoverStage,
+  createMeasurePerformanceStage,
+  createResolveCandidatesStage,
+  defineGatewayOpFacts,
+  HTTP_PIPELINE_ENTRY,
+  HTTP_PIPELINE_EXIT,
+  type GatewayServices,
+  type HttpPipelineEntryInput,
+  type HttpPipelineEntryOutput,
+} from '../../common/index.ts';
+import {
+  applyRulesToAnthropicMessages,
+  applyRulesToGeminiGenerateContent,
+  chatTargetPicker,
+  createResolveAffinityStage,
+  reshapeTranslatedCountTokens,
+  SidecarDomain,
+} from '../common/index.ts';
+import {
+  asEntry,
+  required,
+  type Entry,
+} from '@floway-dev/pipeline';
+import { routeAnthropicMessagesViaGeminiGenerateContent } from '@floway-dev/translate';
+import type { UpstreamPlugin } from '@floway-dev/upstream';
+
+export const anthropicMessagesCountTokensTarget = chatTargetPicker([
+  'anthropicMessages',
+  'geminiGenerateContent',
+]);
+
+const anthropicCountTokensFacts = defineGatewayOpFacts<'anthropicMessagesCountTokens'>();
+const geminiCountTokensFacts = defineGatewayOpFacts<'geminiGenerateContentCountTokens'>();
+
+const COUNT_TOKENS_TARGET_ENTRY = {
+  'http.headers': required,
+  candidate: required,
+  upstream: required,
+  model: required,
+  payload: required,
+} as const;
+
+const COUNT_TOKENS_TARGET_EXIT = {
+  http: required,
+  outcome: required,
+} as const;
+
+export const createAnthropicMessagesCountTokensEntry = (deps: {
+  readonly plugins: readonly UpstreamPlugin[];
+}): Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> => {
+  const nativeEgress = anthropicCountTokensFacts.compose({
+    entry: COUNT_TOKENS_TARGET_ENTRY,
+    exit: COUNT_TOKENS_TARGET_EXIT,
+    stages: [
+      anthropicCountTokensFacts.defineStage({
+        name: 'anthropic-messages:count-tokens:shape-egress',
+        through: {
+          request: {
+            needs: {
+              candidate: required,
+              model: required,
+              payload: required,
+            },
+            provides: {
+              payload: required,
+            },
+          },
+        },
+        execute: async (facts, scope) => {
+          let body = applyAnthropicRoleCompatibility(facts.payload.body, facts.model.enabledFlags);
+          if (facts.candidate.rules !== undefined) {
+            body = applyRulesToAnthropicMessages(body, facts.candidate.rules);
+          }
+          const payload = body === facts.payload.body ? facts.payload : { ...facts.payload, body };
+          return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+        },
+      }),
+      createMeasurePerformanceStage<'anthropicMessagesCountTokens'>({
+        name: 'anthropic-messages:count-tokens:measure-performance',
+        operation: 'chat',
+      }),
+    ],
+    ending: createDispatchUpstreamStage('anthropicMessagesCountTokens', {
+      name: 'anthropic-messages:count-tokens:dispatch-upstream',
+      billable: false,
+    }),
+    targets: buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessagesCountTokens'),
+  });
+
+  const translatedGeminiEgress = geminiCountTokensFacts.compose({
+    entry: COUNT_TOKENS_TARGET_ENTRY,
+    exit: COUNT_TOKENS_TARGET_EXIT,
+    stages: [
+      geminiCountTokensFacts.defineStage({
+        name: 'anthropic-messages:count-tokens:gemini-apply-rules',
+        through: {
+          request: {
+            needs: {
+              candidate: required,
+              payload: required,
+            },
+            provides: {
+              payload: required,
+            },
+          },
+        },
+        execute: async (facts, scope) => {
+          if (facts.candidate.rules === undefined) return await scope.next(facts);
+          const payload = applyRulesToGeminiGenerateContent(facts.payload, facts.candidate.rules);
+          return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+        },
+      }),
+      createMeasurePerformanceStage<'geminiGenerateContentCountTokens'>({
+        name: 'anthropic-messages:count-tokens:gemini-measure-performance',
+        operation: 'chat',
+      }),
+    ],
+    ending: createDispatchUpstreamStage('geminiGenerateContentCountTokens', {
+      name: 'anthropic-messages:count-tokens:gemini-dispatch-upstream',
+      billable: false,
+    }),
+    targets: buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContentCountTokens'),
+  });
+
+  const dispatchStage = anthropicCountTokensFacts.defineStage({
+    name: 'anthropic-messages:count-tokens:route',
+    request: {
+      needs: {
+        ...COUNT_TOKENS_TARGET_ENTRY,
+        modelId: required,
+        attemptTarget: required,
+      },
+    },
+    return: COUNT_TOKENS_TARGET_EXIT,
+    into: {
+      self: {
+        request: {
+          consumes: ['modelId', 'attemptTarget'],
+          provides: { payload: required },
+        },
+        response: {
+          needs: COUNT_TOKENS_TARGET_EXIT,
+        },
+      },
+      geminiGenerateContent: {
+        target: geminiCountTokensFacts,
+        request: {
+          consumes: ['modelId', 'attemptTarget'],
+          provides: { payload: required },
+        },
+        response: {
+          needs: COUNT_TOKENS_TARGET_EXIT,
+          provides: COUNT_TOKENS_TARGET_EXIT,
+        },
+      },
+    },
+    execute: async (facts, scope) => {
+      const { modelId: _modelId, attemptTarget: _attemptTarget, ...baseFacts } = facts;
+      const targetApi = anthropicMessagesCountTokensTarget.pick(baseFacts.model.endpoints);
+
+      let payload = baseFacts.payload;
+      if (shouldRunWebSearchShim(targetApi, baseFacts.model.enabledFlags)) {
+        const prepared = prepareAnthropicMessagesWebSearchShimRequest(payload.body);
+        if (prepared.type === 'invalid-request') {
+          return {
+            http: null,
+            outcome: { kind: 'error', error: buildWebSearchInvalidRequestError(prepared.message) },
+          };
+        }
+        if (prepared.payload !== payload.body) {
+          payload = { ...payload, body: prepared.payload };
+        }
+      }
+
+      payload = shapeAnthropicMessagesSharedPayload(payload, baseFacts.model.id, baseFacts.model.enabledFlags);
+
+      if (targetApi === 'anthropicMessages') {
+        return await scope.into.self({ ...baseFacts, payload });
+      }
+
+      const trip = await routeAnthropicMessagesViaGeminiGenerateContent(
+        { ...payload.body, stream: true },
+        { sidecarCodec: scope.services.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn) },
+      );
+      if (trip.type === 'input-error') {
+        scope.services.dump?.error('gateway', baseFacts.candidate.upstream.id);
+        return {
+          http: null,
+          outcome: { kind: 'error', error: anthropicMessagesInputError(trip) },
+        };
+      }
+
+      const { model: _targetModel, ...geminiPayload } = trip.target;
+      scope.services.dump?.setUpstreamTargetApi('geminiGenerateContent');
+      const targetAnswer = await scope.into.geminiGenerateContent({
+        ...baseFacts,
+        payload: geminiPayload,
+      });
+
+      const reshaped = reshapeTranslatedCountTokens<
+        'anthropicMessagesCountTokens',
+        'geminiGenerateContentCountTokens'
+      >(targetAnswer, {
+        translateError: trip.error,
+        extractCount: decoded => decoded.totalTokens,
+        encodeCount: input_tokens => ({ input_tokens }),
+        dump: scope.services.dump,
+      });
+      return {
+        ...targetAnswer,
+        http: reshaped.http,
+        outcome: reshaped.outcome,
+      };
+    },
+  });
+
+  const pipeline = anthropicCountTokensFacts.compose({
+    entry: HTTP_PIPELINE_ENTRY,
+    exit: HTTP_PIPELINE_EXIT,
+    stages: [
+      createParseAnthropicCountTokensHttpStage(anthropicCountTokensFacts),
+      createEncodeAnthropicCountTokensHttpStage(anthropicCountTokensFacts),
+      createResolveCandidatesStage<'anthropicMessagesCountTokens'>({
+        name: 'anthropic-messages:count-tokens:resolve-candidates',
+        kind: 'chat',
+        supports: candidate => anthropicMessagesCountTokensTarget.canServe(candidate.model.endpoints),
+        missingModelError: anthropicMessagesMissingModelError,
+        unsupportedModelError: anthropicMessagesUnsupportedModelError('/messages/count_tokens'),
+      }),
+      createResolveAffinityStage<'anthropicMessagesCountTokens'>({
+        name: 'anthropic-messages:count-tokens:resolve-affinity',
+        analyze: (payload, scope) => analyzeAnthropicMessagesAffinity(payload, scope.services.affinityCodec),
+        pickTargetApi: anthropicMessagesCountTokensTarget.pick,
+        routingUnavailableError: anthropicMessagesRoutingUnavailableError,
+      }),
+      createFailoverStage<'anthropicMessagesCountTokens'>({
+        name: 'anthropic-messages:count-tokens:failover',
+        source: 'attemptTargets',
+      }),
+    ],
+    ending: dispatchStage,
+    targets: {
+      self: nativeEgress,
+      geminiGenerateContent: translatedGeminiEgress,
+    },
+  });
+
+  return asEntry(pipeline);
+};

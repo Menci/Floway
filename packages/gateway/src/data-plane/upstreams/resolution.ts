@@ -1,12 +1,26 @@
 import { isEqual, uniqWith } from 'es-toolkit';
 
-import { createUpstream } from './registry.ts';
 import { createAccessResolver } from '../../access-control/resolution.ts';
-import { createPerRequestFetcher } from '../../dial/per-request.ts';
 import { getRepo } from '../../repo/index.ts';
-import type { ModelAliasRecord, ResolvedUpstreamModelMatch, StoredUpstreamRecord, User } from '../../repo/types.ts';
-import type { ModelKind } from '@floway-dev/protocols/common';
-import type { Fetcher, ModelCandidate, Upstream } from '@floway-dev/upstream';
+import type { ModelAliasRecord, Repo, ResolvedUpstreamModelMatch, StoredUpstreamRecord, User } from '../../repo/types.ts';
+import type { AliasRules, ModelKind } from '@floway-dev/protocols/common';
+import { toUpstreamSnapshot, type UpstreamModel, type UpstreamSnapshot } from '@floway-dev/upstream';
+
+export interface GatewayModelCandidate {
+  readonly upstream: UpstreamSnapshot;
+  readonly model: UpstreamModel;
+  readonly rules?: AliasRules;
+}
+
+export interface EnumerateModelCandidatesInput {
+  readonly subject: User;
+  // null = unrestricted; empty list = no upstreams visible.
+  readonly upstreamIds: readonly string[] | null;
+  readonly randomizeUpstreams: boolean;
+  readonly model: string;
+  readonly kind: ModelKind;
+  readonly repo?: Repo;
+}
 
 // Fisher-Yates ordering is shared by the two independent routing axes:
 // alias targets and the non-empty upstream candidate groups produced for one
@@ -33,28 +47,26 @@ const buildTargetCandidates = (
   matches: readonly ResolvedUpstreamModelMatch[],
   kind: ModelKind,
   randomizeUpstreams: boolean,
-  upstreamFor: (upstream: StoredUpstreamRecord) => Upstream,
-  fetcherFor: (upstreamId: string) => Fetcher,
-): { readonly candidates: readonly ModelCandidate[]; readonly sawModel: boolean } => {
+  snapshotFor: (upstream: StoredUpstreamRecord) => UpstreamSnapshot,
+): { readonly candidates: readonly GatewayModelCandidate[]; readonly sawModel: boolean } => {
   if (matches.length === 0) return { candidates: [], sawModel: false };
 
-  const groupsByUpstream = new Map<string, ModelCandidate[]>();
-  const groupOrder: ModelCandidate[][] = [];
+  const groupsByUpstream = new Map<string, GatewayModelCandidate[]>();
+  const groupOrder: GatewayModelCandidate[][] = [];
   let sawModel = false;
 
   for (const match of matches) {
     sawModel = true;
     if (match.model.kind !== kind) continue;
-    const upstream = upstreamFor(match.upstream);
-    const candidate: ModelCandidate = {
+    const upstream = snapshotFor(match.upstream);
+    const candidate: GatewayModelCandidate = {
       upstream,
       model: match.model,
-      fetcher: fetcherFor(upstream.upstreamId),
     };
-    let group = groupsByUpstream.get(upstream.upstreamId);
+    let group = groupsByUpstream.get(upstream.id);
     if (group === undefined) {
       group = [];
-      groupsByUpstream.set(upstream.upstreamId, group);
+      groupsByUpstream.set(upstream.id, group);
       groupOrder.push(group);
     }
     group.push(candidate);
@@ -64,33 +76,23 @@ const buildTargetCandidates = (
   return { candidates: orderedGroups.flat(), sawModel };
 };
 
-// Per-request model resolution. Speculatively issues alias lookup, direct
-// `upstream_models` resolution, and (for non-admin callers) group membership in
-// one parallel RTT so direct hits pay 1 metadata RTT for admins and 2 for
-// non-admins, plus an optional proxy-load RTT only when matched upstreams
-// reference configured proxies. Only permitted, matched upstreams are
-// instantiated as `Provider`s.
+// Pure catalog candidate discovery: resolves alias targets, upstream models,
+// and caller Model.Use grants without performing any proxy catalog loads or
+// fetcher construction.
 export const enumerateModelCandidates = async ({
-  subject, upstreamIds, randomizeUpstreams, model, kind, runtimeLocation,
-}: {
-  subject: User;
-  // null = unrestricted; empty list = no providers visible.
-  upstreamIds: readonly string[] | null;
-  randomizeUpstreams: boolean;
-  model: string;
-  kind: ModelKind;
-  // Runtime location tag for this request — see GatewayCtx.runtimeLocation.
-  // Threaded into the per-request fetcher so colo-scoped fallback entries
-  // can be honoured at dial time.
-  runtimeLocation: string;
-}): Promise<{
-  readonly candidates: readonly ModelCandidate[];
+  subject,
+  upstreamIds,
+  randomizeUpstreams,
+  model,
+  kind,
+  repo = getRepo(),
+}: EnumerateModelCandidatesInput): Promise<{
+  readonly candidates: readonly GatewayModelCandidate[];
   readonly sawModel: boolean;
 }> => {
   if (upstreamIds !== null && upstreamIds.length === 0) {
     return { candidates: [], sawModel: false };
   }
-  const repo = getRepo();
   const [alias, directMatches, subjectGroupIds] = await Promise.all([
     repo.modelAliases.getByName(model),
     repo.upstreamModels.resolve({ modelIds: [model], upstreamIds }),
@@ -147,29 +149,18 @@ export const enumerateModelCandidates = async ({
     return { candidates: [], sawModel: false };
   }
 
-  const matchedUpstreamsById = new Map<string, StoredUpstreamRecord>();
-  for (const match of permittedMatches) {
-    if (match.model.kind === kind && !matchedUpstreamsById.has(match.upstream.id)) {
-      matchedUpstreamsById.set(match.upstream.id, match.upstream);
+  const snapshotCache = new Map<string, UpstreamSnapshot>();
+  const snapshotFor = (record: StoredUpstreamRecord): UpstreamSnapshot => {
+    let snapshot = snapshotCache.get(record.id);
+    if (snapshot === undefined) {
+      snapshot = toUpstreamSnapshot(record);
+      snapshotCache.set(record.id, snapshot);
     }
-  }
-  if (matchedUpstreamsById.size === 0) {
-    return { candidates: [], sawModel: true };
-  }
-
-  const fetcherFor = await createPerRequestFetcher(runtimeLocation, [...matchedUpstreamsById.values()]);
-  const upstreamCache = new Map<string, Upstream>();
-  const upstreamFor = (record: StoredUpstreamRecord): Upstream => {
-    let upstream = upstreamCache.get(record.id);
-    if (upstream === undefined) {
-      upstream = createUpstream(record);
-      upstreamCache.set(record.id, upstream);
-    }
-    return upstream;
+    return snapshot;
   };
 
   if (orderedTargets === null) {
-    return buildTargetCandidates(permittedMatches, kind, randomizeUpstreams, upstreamFor, fetcherFor);
+    return buildTargetCandidates(permittedMatches, kind, randomizeUpstreams, snapshotFor);
   }
 
   const matchesByInputId = new Map<string, ResolvedUpstreamModelMatch[]>();
@@ -183,10 +174,10 @@ export const enumerateModelCandidates = async ({
   }
 
   let sawModel = false;
-  const flat: ModelCandidate[] = [];
+  const flat: GatewayModelCandidate[] = [];
   for (const target of orderedTargets) {
     const targetMatches = matchesByInputId.get(target.target_model_id) ?? [];
-    const result = buildTargetCandidates(targetMatches, kind, randomizeUpstreams, upstreamFor, fetcherFor);
+    const result = buildTargetCandidates(targetMatches, kind, randomizeUpstreams, snapshotFor);
     if (result.sawModel) sawModel = true;
     for (const candidate of result.candidates) {
       flat.push({ ...candidate, rules: target.rules });
@@ -194,7 +185,7 @@ export const enumerateModelCandidates = async ({
   }
   const deduped = uniqWith(flat, (candidate, existing) =>
     candidate.model.id === existing.model.id
-    && candidate.upstream.upstreamId === existing.upstream.upstreamId
+    && candidate.upstream.id === existing.upstream.id
     && isEqual(candidate.rules, existing.rules));
   return { candidates: deduped, sawModel };
 };
