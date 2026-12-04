@@ -193,7 +193,7 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
       });
     }
 
-    dump.finalizeCaptured({
+    await dump.writeCaptured({
       status: 429,
       headers: [['content-type', 'application/json']],
       rawCaptured: true,

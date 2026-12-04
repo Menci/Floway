@@ -30,7 +30,6 @@ import {
 } from '@floway-dev/upstream';
 
 export interface OpenAICompletionsDelivery {
-  readonly stream: boolean;
   readonly includeUsageChunk: boolean;
 }
 

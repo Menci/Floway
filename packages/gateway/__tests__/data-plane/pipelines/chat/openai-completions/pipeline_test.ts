@@ -288,7 +288,7 @@ describe('chat/openai-completions flat pipeline', () => {
     expect(res.bodyText).not.toContain('"usage"');
     expect(res.bodyText).toContain('data: [DONE]');
 
-    dump.finalizeCaptured({
+    await dump.writeCaptured({
       status: 200,
       headers: [['content-type', 'text/event-stream']],
       rawCaptured: true,

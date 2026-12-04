@@ -94,7 +94,7 @@ export type ChatOpFactSpace<
 >;
 
 // Parameterized chat operation fact space derived directly from gatewayBaseFacts
-// via defineGatewayOpFacts (no zero-stage chatBaseFacts layer).
+// via defineGatewayOpFacts.
 export const defineChatOpFacts = <
   Op extends UpstreamOp,
   Delivery = never,

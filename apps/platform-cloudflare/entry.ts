@@ -45,7 +45,7 @@ const app = createApp({
 export default {
   fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {
     const platform = bootstrapCloudflarePlatform(env);
-    const repo = new SqlRepo(platform.db);
+    const repo = new SqlRepo(platform.db, platform.fileStore);
     initRepo(repo);
     requestPipelineBindings.set(req, {
       repo,
@@ -58,8 +58,8 @@ export default {
     return app.fetch(req, env, ctx);
   },
   scheduled(_controller: unknown, env: CloudflareEnv, ctx: ExecutionContext) {
-    const { db } = bootstrapCloudflarePlatform(env);
-    initRepo(new SqlRepo(db));
+    const { db, fileStore } = bootstrapCloudflarePlatform(env);
+    initRepo(new SqlRepo(db, fileStore));
     ctx.waitUntil(runScheduledMaintenance(null, promise => ctx.waitUntil(promise)));
   },
 };

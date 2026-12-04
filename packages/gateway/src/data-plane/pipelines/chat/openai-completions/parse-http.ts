@@ -64,7 +64,7 @@ export const parseOpenAICompletionsHttpStage = openaiCompletionsFacts.defineStag
 
     return await scope.next({
       ...rest,
-      delivery: { stream: wantsStream, includeUsageChunk },
+      delivery: { includeUsageChunk },
       modelId: prepared.model,
       payload,
     });

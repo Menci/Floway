@@ -50,14 +50,11 @@ export {
   type ChatTargetApi,
 } from './facts.ts';
 export {
-  firstOutputTokenSignal,
-  firstOutputTokenSignalForEvent,
   isAnthropicMessagesFirstOutputToken,
   isFirstOutputTokenEvent,
   isGeminiGenerateContentFirstOutputToken,
   isOpenAIChatCompletionsFirstOutputToken,
   isOpenAIResponsesFirstOutputToken,
-  type FirstOutputTokenSignal,
 } from './first-output-token.ts';
 export {
   createResolveAffinityStage,

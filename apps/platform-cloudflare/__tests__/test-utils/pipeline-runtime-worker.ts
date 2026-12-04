@@ -57,7 +57,7 @@ export const upstreamWorker = {
   },
 };
 
-// --- Subject worker (runs Floway pipeline kernel + C-Fix oauth-flight + WeakMap bindings) ---
+// --- Subject worker (runs Floway pipeline kernel, OAuth single-flight, and WeakMap bindings) ---
 const registry = createOAuthFlightRegistry({ timeoutMs: 120 });
 
 interface FlightRq {
@@ -178,6 +178,8 @@ export const subjectWorker = {
           message: error instanceof Error ? error.message : String(error),
           stack: error instanceof Error ? error.stack : undefined,
         }, { status: 500 });
+      } finally {
+        host.close();
       }
     }
 

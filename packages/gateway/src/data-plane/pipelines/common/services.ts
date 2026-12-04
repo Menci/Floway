@@ -63,10 +63,6 @@ export interface GatewayServices extends UpstreamServices {
   readonly repo: UpstreamRuntimeRepo;
   readonly gatewayRepo: Repo;
   readonly imageProcessor: ImageProcessor;
-  readonly imageCacheStore: ImageCacheStore;
-  readonly dumpStore: DumpStore;
-  readonly dumpBroker: DumpBroker;
-  readonly fileStore: FileStore;
   readonly dump: DumpAccumulator | null;
   readonly externalResourceFetcher: ExternalResourceFetcher;
   readonly localWebSearch: LocalWebSearchService;
@@ -185,10 +181,6 @@ export const createGatewayServices = (options: CreateGatewayServicesOptions): Ga
     repo: runtimeRepo,
     gatewayRepo: bindings.repo,
     imageProcessor: bindings.imageProcessor,
-    imageCacheStore: bindings.imageCacheStore,
-    dumpStore: bindings.dumpStore,
-    dumpBroker: bindings.dumpBroker,
-    fileStore: bindings.fileStore,
     dump,
     externalResourceFetcher,
     localWebSearch,

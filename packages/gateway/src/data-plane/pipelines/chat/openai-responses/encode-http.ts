@@ -206,6 +206,9 @@ export const createEncodeOpenAIResponsesHttpStage = (
           for await (const item of cursor) {
             if (!item.ok) {
               streamErr = item.error;
+              while (!(await cursor.next()).done) {
+                // Drain terminal tail so egress settles before host teardown abort.
+              }
               break;
             }
             const event = item.value;

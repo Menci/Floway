@@ -248,10 +248,6 @@ export class DumpAccumulator {
     return this.write(snapshot);
   }
 
-  finalizeCaptured(snapshot: DumpResponseCaptureInput): void {
-    this.backgroundScheduler(this.write(snapshot));
-  }
-
   finalize(status: number, headers: ReadonlyArray<readonly [string, string]>): void {
     this.backgroundScheduler(this.write({
       status,

@@ -41,7 +41,7 @@ const registerOpenAIEmbeddingsUpstream = async (
   }));
 };
 
-test('passthrough-serve: usage-record failure does not turn upstream 2xx into 502', async () => {
+test('failover-http: usage-record failure does not turn upstream 2xx into 502', async () => {
   const { apiKey, repo } = await setupAppTest();
   await registerOpenAIEmbeddingsUpstream(repo);
 
@@ -109,7 +109,7 @@ const registerTwoOpenAIEmbeddingsUpstreams = async (repo: Awaited<ReturnType<typ
   }));
 };
 
-test('passthrough-serve: 5xx from the first candidate falls through to the next successful upstream', async () => {
+test('failover-http: 5xx from the first candidate falls through to the next successful upstream', async () => {
   const { apiKey, repo } = await setupAppTest();
   await registerTwoOpenAIEmbeddingsUpstreams(repo);
 
@@ -154,7 +154,7 @@ test('passthrough-serve: 5xx from the first candidate falls through to the next 
   assertEquals(secondOpenAIEmbeddingsCalls, 1);
 });
 
-test('passthrough-serve: when every candidate returns non-2xx the most recent upstream response is forwarded verbatim', async () => {
+test('failover-http: when every candidate returns non-2xx the most recent upstream response is forwarded verbatim', async () => {
   const { apiKey, repo } = await setupAppTest();
   await registerTwoOpenAIEmbeddingsUpstreams(repo);
 
@@ -200,7 +200,7 @@ test.each([
   ['limited', 'limited-later', 429, '17'],
   ['limited-later', 'limited', 429, '17'],
   ['disabled', 'limited', 429, '17'],
-] as const)('passthrough-serve: %s followed by %s preserves the selected response', async (first, second, status, retryAfter) => {
+] as const)('failover-http: %s followed by %s preserves the selected response', async (first, second, status, retryAfter) => {
   const { apiKey, repo } = await setupAppTest();
   await registerTwoOpenAIEmbeddingsUpstreams(repo);
   if (first === 'disabled') {
@@ -250,7 +250,7 @@ test.each([
 
 // A throw during candidate rollover attributes the error row to the
 // throwing candidate, not the previously-succeeded one.
-test('passthrough-serve: throw during rollover attributes the error perf row to the throwing candidate, not the previous one', async () => {
+test('failover-http: throw during rollover attributes the error perf row to the throwing candidate, not the previous one', async () => {
   const { apiKey, repo } = await setupAppTest();
   await registerTwoOpenAIEmbeddingsUpstreams(repo);
 

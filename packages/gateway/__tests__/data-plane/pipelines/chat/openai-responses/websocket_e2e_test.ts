@@ -9,7 +9,7 @@ import { initBackgroundSchedulerResolver } from '../../../../../src/runtime/back
 import { installDumpStubs } from '../../../../dump/test-fixtures.ts';
 import { saveUpstreamForTest } from '../../../../repo/upstreams.ts';
 import { FakeTime } from '../../../../test-time.ts';
-import { app, buildChatGPTUpstreamRecord, chatgptModels, copilotModels, flushAsyncWork, setupAppTest, sseResponse, sseOpenAIResponsesResponse, warmModelsForTest } from '../../../../test-utils/app.ts';
+import { app, buildChatGPTUpstreamRecord, chatgptModels, copilotModels, setupAppTest, sseResponse, sseOpenAIResponsesResponse, warmModelsForTest } from '../../../../test-utils/app.ts';
 import { trackBackground } from '../../../../test-utils/background-tracker.ts';
 import { installWorkerWebSocketRuntime, type TestWorkerWebSocket } from '../../../../test-utils/worker-websocket.ts';
 import { assert, assertEquals, assertExists, assertStringIncludes, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';

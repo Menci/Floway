@@ -309,7 +309,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         'up_1',
       );
       await (await wrapped('https://upstream.test/v1/responses', { method: 'POST', body: textEncoder.encode('{}') })).text();
-      dump.finalizeCaptured({
+      await dump.writeCaptured({
         status: 500,
         headers: [['content-type', 'application/json']],
         rawCaptured: true,

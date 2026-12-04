@@ -16,7 +16,7 @@ import type {
   StoredOpenAIResponsesItem,
   StoredOpenAIResponsesSnapshot,
 } from './types.ts';
-import type { SqlDatabase, SqlPreparedStatement, SqlResult } from '@floway-dev/platform';
+import type { FileStore, SqlDatabase, SqlPreparedStatement, SqlResult } from '@floway-dev/platform';
 
 // The schema keeps the pre-rename spelling — `responses_items`,
 // `responses_snapshots`, `api_keys.responses_retention_seconds`, and the
@@ -57,10 +57,13 @@ interface OpenAIResponsesItemRow {
   refreshed_at: number;
 }
 
-const toStoredOpenAIResponsesItem = async (row: OpenAIResponsesItemRow): Promise<StoredOpenAIResponsesItem> => ({
+const toStoredOpenAIResponsesItem = async (
+  row: OpenAIResponsesItemRow,
+  fileStore?: FileStore,
+): Promise<StoredOpenAIResponsesItem> => ({
   id: row.id,
   apiKeyId: row.api_key_id,
-  payload: await parseStoredOpenAIResponsesPayload(row.id, row.payload_json, row.payload_file_key),
+  payload: await parseStoredOpenAIResponsesPayload(row.id, row.payload_json, row.payload_file_key, fileStore),
   itemHash: row.item_hash,
   refreshedAt: row.refreshed_at,
 });
@@ -72,7 +75,10 @@ interface PreparedOpenAIResponsesItem {
 }
 
 export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
-  constructor(private readonly db: SqlDatabase) {}
+  constructor(
+    private readonly db: SqlDatabase,
+    private readonly fileStore?: FileStore,
+  ) {}
 
   async lookupMany(apiKeyId: string, ids: readonly string[], earliestVisibleCutoff: number): Promise<StoredOpenAIResponsesItem[]> {
     const rows = await this.lookupByColumn(apiKeyId, 'id', ids, earliestVisibleCutoff);
@@ -118,7 +124,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
     let row = initialRow;
     for (;;) {
       try {
-        return await toStoredOpenAIResponsesItem(row);
+        return await toStoredOpenAIResponsesItem(row, this.fileStore);
       } catch (error) {
         const current = await this.db
           .prepare(
@@ -149,7 +155,7 @@ export class SqlOpenAIResponsesItemsRepo implements OpenAIResponsesItemsRepo {
       payloadHash: await hashOpenAIResponsesJson(item.payload),
     }));
     await this.stageFiles(prepared);
-    for (const entry of prepared) await writePreparedStoredOpenAIResponsesPayload(entry.payload);
+    for (const entry of prepared) await writePreparedStoredOpenAIResponsesPayload(entry.payload, this.fileStore);
 
     const statements: SqlPreparedStatement[] = [];
     for (let index = 0; index < prepared.length; index += OPENAI_RESPONSES_INSERT_CHUNK_SIZE) {

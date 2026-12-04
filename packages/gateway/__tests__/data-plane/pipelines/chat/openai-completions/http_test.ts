@@ -81,10 +81,9 @@ test('/v1/completions streaming forwards usage chunk when the client opted in', 
 
 // Dual-path coverage: usage + performance + dump telemetry must land
 // equivalently on both the non-streaming JSON and the streaming SSE
-// branches. The handler does not force `stream: true` upstream the way
-// openai-chat-completions does (no interceptor framework to feed), so the two
-// paths really do exercise different scaffold branches and the assertions
-// here keep them honest.
+// branches. The pipeline preserves client `stream` intent upstream rather than
+// forcing `stream: true` as multi-protocol chat pipelines do, so the two paths
+// exercise distinct outcome branches.
 test.each(['read error', 'premature EOF', 'native error'] as const)('/v1/completions sends a data-only failure after partial output on %s', async mode => {
   const { apiKey, repo } = await setupAppTest();
   await registerOpenAICompletionsUpstream(repo);

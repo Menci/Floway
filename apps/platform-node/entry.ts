@@ -50,7 +50,7 @@ if (process.env.NODE_ENV === 'production' && !process.env.ADMIN_KEY) {
 }
 
 await applyMigrations(platform.db);
-const repo = new SqlRepo(platform.db);
+const repo = new SqlRepo(platform.db, platform.fileStore);
 initRepo(repo);
 
 const pipelineBindings: PipelineRuntimeBindings = {

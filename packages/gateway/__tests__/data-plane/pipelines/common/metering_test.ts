@@ -131,7 +131,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
     host.abort(call).discard();
     host.close();
 
-    dump.finalizeCaptured({
+    await dump.writeCaptured({
       status: 200,
       headers: [['content-type', 'text/event-stream']],
       rawCaptured: true,

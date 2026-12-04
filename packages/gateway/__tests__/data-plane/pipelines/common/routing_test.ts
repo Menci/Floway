@@ -6,13 +6,13 @@ import {
   makeTestUpstreamModel,
 } from './test-fixtures.ts';
 import { defineAffinityRequest } from '../../../../src/data-plane/pipelines/chat/common/affinity.ts';
+import { createResolveAffinityStage } from '../../../../src/data-plane/pipelines/chat/common/resolve-affinity.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
 } from '../../../../src/data-plane/pipelines/common/dispatch-upstream.ts';
 import { defineGatewayOpFacts } from '../../../../src/data-plane/pipelines/common/facts.ts';
 import { createFailoverStage } from '../../../../src/data-plane/pipelines/common/failover.ts';
-import { createResolveAffinityStage } from '../../../../src/data-plane/pipelines/chat/common/resolve-affinity.ts';
 import { createResolveCandidatesStage } from '../../../../src/data-plane/pipelines/common/resolve-candidates.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';

@@ -55,3 +55,25 @@ test('spilled payload reads verify file integrity', async () => {
   await expect(parseStoredOpenAIResponsesPayload('msg_payload', prepared.payloadJson, prepared.file.key))
     .rejects.toThrow();
 });
+
+test('explicit per-request fileStore isolates spilled payload reads and writes from global singleton', async () => {
+  const globalFiles = new MemoryFileStore();
+  const requestFiles = new MemoryFileStore();
+  initFileStore(globalFiles);
+
+  const original = payload(largeContent());
+  const prepared = await prepareStoredOpenAIResponsesPayload('msg_isolated', 'key-a', original);
+  if (prepared.file === null) throw new Error('expected payload to spill');
+
+  await writePreparedStoredOpenAIResponsesPayload(prepared, requestFiles);
+  expect(await globalFiles.get(prepared.file.key)).toBeNull();
+  expect(await requestFiles.get(prepared.file.key)).not.toBeNull();
+
+  const restored = await parseStoredOpenAIResponsesPayload(
+    'msg_isolated',
+    prepared.payloadJson,
+    prepared.file.key,
+    requestFiles,
+  );
+  expect(restored).toEqual(original);
+});
