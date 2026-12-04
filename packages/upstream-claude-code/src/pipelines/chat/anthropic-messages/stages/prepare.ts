@@ -4,6 +4,7 @@ import type { ClaudeCodeUpstreamData } from '../../../../models.ts';
 import { applyClaudeCodeMimicry } from '../lib/mimicry.ts';
 import {
   hasHeader,
+  headersToPlainEntries,
   optional,
   required,
   setHeader,
@@ -14,7 +15,6 @@ import {
   defineUpstreamOpFacts,
   encodeJsonBody,
   headersForAnthropicMessagesCall,
-  headersToWireLines,
   UPSTREAM_PIPELINE_ENTRY,
 } from '@floway-dev/upstream';
 
@@ -54,7 +54,7 @@ export const claudeCodePrepareStage = space.defineStage({
     const baseBody: AnthropicMessagesPayload = { ...facts.payload.body, model: facts.model.id };
 
     const passthroughLines = headersForAnthropicMessagesCall(
-      headersToWireLines(facts['http.headers']),
+      headersToPlainEntries(facts['http.headers']),
       facts.payload.anthropicBeta,
     );
     const looksShaped = isClaudeCodeShapedRequest({

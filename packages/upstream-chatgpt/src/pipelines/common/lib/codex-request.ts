@@ -12,7 +12,7 @@ import {
   readChatGPTUpstreamState,
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
-import { getHeader, unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
+import { getHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 import {
   jsonProtocolError,
@@ -81,7 +81,7 @@ export const CHATGPT_OPENAI_RESPONSES_COMPACTION_V2_TURN_METADATA: ChatGPTTurnMe
 export const trimHeader = (headers: HttpHeaders, name: string): string | null => {
   const raw = getHeader(headers, name);
   if (raw === undefined) return null;
-  const trimmed = unwrapSecret(raw).trim();
+  const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : null;
 };
 

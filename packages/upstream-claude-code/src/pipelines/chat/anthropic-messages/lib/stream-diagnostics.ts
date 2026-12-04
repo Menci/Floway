@@ -1,6 +1,6 @@
 import { logWarn } from '../../../../log.ts';
 import type { ClaudeCodeUpstreamData } from '../../../../models.ts';
-import { getHeader, unwrapSecret, type Result } from '@floway-dev/pipeline';
+import { getHeader, type Result } from '@floway-dev/pipeline';
 import {
   decodeAnthropicMessagesStream,
   type AnthropicMessagesStreamEventEx,
@@ -58,10 +58,8 @@ export const decodeClaudeCodeAnthropicMessagesStream = async function* (
   let terminalEvent: 'message_stop' | 'error' | null = null;
   let streamError: string | null = null;
 
-  const headerOrNull = (name: string): string | null => {
-    const value = getHeader(context.head.headers, name);
-    return value === undefined ? null : unwrapSecret(value);
-  };
+  const headerOrNull = (name: string): string | null =>
+    getHeader(context.head.headers, name) ?? null;
 
   try {
     for await (const item of decodeAnthropicMessagesStream(bytes, { signal, onSseFrame: observeRawSseFrame })) {

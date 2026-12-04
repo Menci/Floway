@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  appendHeader,
   asEntry,
   createHostScope,
   defineFacts,
@@ -11,16 +10,17 @@ import {
   getHeader,
   getHeaders,
   hasHeader,
+  headersToPlainEntries,
   isSecret,
   ok,
   optional,
   required,
   secret,
   setHeader,
-  unwrapSecret,
 } from '../src/index.ts';
 import type { HandleExtractors, HttpHeaders, LogEntry, ManagedStream, Result } from '../src/index.ts';
 import { deepFreeze, TEST_MODE } from '../src/mode.ts';
+import { unwrapSecret } from '../src/transport.ts';
 
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
 
@@ -67,18 +67,15 @@ describe('Floway pipeline primitives', () => {
 
     expect(hasHeader(initial, 'authorization')).toBe(true);
     expect(hasHeader(initial, 'missing')).toBe(false);
-    expect(getHeader(initial, 'AUTHORIZATION')).toBe(auth);
+    expect(() => getHeader(initial, 'AUTHORIZATION')).toThrow(TypeError);
+    expect(() => getHeaders(initial, 'authorization')).toThrow(TypeError);
+    expect(() => headersToPlainEntries(initial)).toThrow(TypeError);
     expect(getHeader(initial, 'x-custom')).toBe('plain-value');
-    expect(isSecret(getHeader(initial, 'x-custom'))).toBe(false);
     expect(getHeaders(initial, 'SET-COOKIE')).toEqual(['a=1', 'b=2']);
 
-    const appended = appendHeader(initial, 'Set-Cookie', 'c=3');
-    expect(getHeaders(appended, 'set-cookie')).toEqual(['a=1', 'b=2', 'c=3']);
-    expect(getHeaders(initial, 'set-cookie')).toEqual(['a=1', 'b=2']);
-
-    const replaced = setHeader(appended, 'set-cookie', 'only=1');
+    const replaced = setHeader(initial, 'set-cookie', 'only=1');
     expect(getHeaders(replaced, 'set-cookie')).toEqual(['only=1']);
-    expect(getHeader(replaced, 'authorization')).toBe(auth);
+    expect(replaced.find(([name]) => name.toLowerCase() === 'authorization')?.[1]).toBe(auth);
 
     const added = setHeader(initial, 'Content-Type', 'application/json');
     expect(getHeader(added, 'content-type')).toBe('application/json');
@@ -90,6 +87,11 @@ describe('Floway pipeline primitives', () => {
     const filtered = filterHeaders(initial, name => name.toLowerCase() !== 'authorization');
     expect(hasHeader(filtered, 'authorization')).toBe(false);
     expect(getHeaders(filtered, 'set-cookie')).toEqual(['a=1', 'b=2']);
+    expect(headersToPlainEntries(filtered)).toEqual([
+      ['X-Custom', 'plain-value'],
+      ['Set-Cookie', 'a=1'],
+      ['set-cookie', 'b=2'],
+    ]);
   });
 
   it('redacts Secret values in structured logs, keeps thrown plain objects in error, and distinguishes shared DAG objects from true cycles', async () => {
@@ -321,6 +323,56 @@ describe('Floway pipeline primitives', () => {
     await expect(sCall).rejects.toThrow(/Undeclared handle/);
     sneakyHost.abort(sCall).discard();
     sneakyHost.close();
+    await Promise.allSettled(bg);
+  });
+
+  it('freezes deeply nested graphs iteratively without stack overflow and never caches mutable Map/Set containers', async () => {
+    // Depth 20,000+ chain must freeze without RangeError stack overflow.
+    const deepRoot: { next?: unknown } = {};
+    let cursor: { next?: unknown } = deepRoot;
+    for (let i = 0; i < 20_000; i += 1) {
+      const next: { next?: unknown } = {};
+      cursor.next = next;
+      cursor = next;
+    }
+    deepFreeze(deepRoot);
+    expect(Object.isFrozen(deepRoot)).toBe(true);
+    expect(Object.isFrozen(cursor)).toBe(true);
+
+    // Mutating a Map or Set after an initial deepFreeze must not bypass handle detection.
+    const mapHolder = { map: new Map<string, unknown>() };
+    const setHolder = { set: new Set<unknown>() };
+    deepFreeze(mapHolder);
+    deepFreeze(setHolder);
+
+    const probeSpace = defineFacts<Record<never, never>, { ok: boolean }>();
+    const probeEntry = asEntry(probeSpace.compose({
+      entry: {},
+      exit: { ok: required },
+      ending: probeSpace.defineStage({
+        name: 'collection-smuggle-probe',
+        return: { ok: required },
+        execute: async (_facts, scope) => {
+          const s = scope.createStream(async function* () { yield ok(1); });
+          try {
+            mapHolder.map.set('smuggled', s);
+            expect(() => deepFreeze(mapHolder)).toThrow(/Undeclared handle/);
+            setHolder.set.add(s);
+            expect(() => deepFreeze(setHolder)).toThrow(/Undeclared handle/);
+          } finally {
+            scope.discard(s);
+          }
+          return { ok: true };
+        },
+      }),
+    }));
+
+    const bg: Promise<unknown>[] = [];
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, log: () => {} });
+    const call = host.run(probeEntry, {}, { services: {} });
+    expect(await call).toEqual({ ok: true });
+    host.abort(call).discard();
+    host.close();
     await Promise.allSettled(bg);
   });
 });

@@ -5,7 +5,7 @@ import {
   exchangeClaudeCodeAuthorizationCode,
   refreshClaudeCodeAccessToken,
 } from '../../src/auth/oauth.ts';
-import { getHeader, unwrapSecret } from '@floway-dev/pipeline';
+import { getHeader } from '@floway-dev/pipeline';
 import { directFetcher, isOAuthTokenRateLimitError, OAuthTokenRateLimitError } from '@floway-dev/upstream';
 
 const errorResponse = (
@@ -57,7 +57,7 @@ describe('refreshClaudeCodeAccessToken', () => {
     const protocolError = rateLimit.toProtocolError();
     expect(protocolError.status).toBe(429);
     expect(protocolError.source).toBe('upstream');
-    expect(unwrapSecret(getHeader(protocolError.headers ?? [], 'retry-after')!)).toBe('90');
+    expect(getHeader(protocolError.headers ?? [], 'retry-after')).toBe('90');
   });
 
   test('429 non-JSON response → OAuthTokenRateLimitError preserving raw text body and Retry-After', async () => {

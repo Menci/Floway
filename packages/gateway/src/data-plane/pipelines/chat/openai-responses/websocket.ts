@@ -53,7 +53,6 @@ import {
   getHeader,
   optional,
   required,
-  unwrapSecret,
   type Entry,
   type HttpHeaders,
   type LogSink,
@@ -306,8 +305,7 @@ const webHeaderPairs = (headers: Headers): Array<[string, string]> => {
 
 const parseMaybeJson = (body: Uint8Array | null, headers: HttpHeaders): unknown => {
   const text = body === null ? '' : UTF8_DECODER.decode(body);
-  const rawContentType = getHeader(headers, 'content-type');
-  const contentType = rawContentType === undefined ? null : unwrapSecret(rawContentType);
+  const contentType = getHeader(headers, 'content-type') ?? null;
   if (contentType === null || !isJsonMediaType(contentType)) return { message: text };
   try {
     return JSON.parse(text) as unknown;
@@ -673,8 +671,7 @@ export const createOpenAIResponsesWebSocketHandler = (
         host.close();
         const status = protocolErrorStatus(answer.outcome.error, answer.http);
         const headers = protocolErrorHeaders(answer.outcome.error, answer.http);
-        const rawRetryAfter = getHeader(headers, 'retry-after');
-        const retryAfter = rawRetryAfter === undefined ? undefined : unwrapSecret(rawRetryAfter);
+        const retryAfter = getHeader(headers, 'retry-after');
         const errorBody = normalizeErrorBody(parseMaybeJson(answer.outcome.error.body, headers), status);
         failTurn(status, errorBody, retryAfter);
         dump?.finalize(status, []);

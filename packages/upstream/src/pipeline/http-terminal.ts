@@ -9,7 +9,6 @@ import {
   err,
   ok,
   required,
-  unwrapSecret,
   type HeaderValue,
   type HostScope,
   type HttpHeaders,
@@ -17,6 +16,7 @@ import {
   type Result,
   type StreamCursor,
 } from '@floway-dev/pipeline';
+import { unwrapSecret } from '@floway-dev/pipeline/transport';
 
 export const DEFAULT_MAX_UPSTREAM_BODY_BYTES = 64 * 1024 * 1024;
 

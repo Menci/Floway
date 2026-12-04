@@ -20,6 +20,7 @@ import { readRequestBody } from '../../shared/request-body.ts';
 import {
   createHostScope,
   filterHeaders,
+  headersToPlainEntries,
   isManagedStream,
   type Entry,
   type HttpHeaders,
@@ -29,7 +30,6 @@ import {
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import {
   headersFromWebHeaders,
-  headersToWireLines,
   toInternalDebugError,
 } from '@floway-dev/upstream';
 
@@ -241,7 +241,7 @@ export const servePipelineHttp = async <
   }
 
   const status = answer['http.status'];
-  const wireLines = headersToWireLines(answer['http.headers']);
+  const wireLines = headersToPlainEntries(answer['http.headers']);
   const responseHeaders = new Headers(wireLines);
   const body = answer['http.body'];
 

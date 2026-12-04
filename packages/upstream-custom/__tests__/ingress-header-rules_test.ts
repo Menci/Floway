@@ -9,10 +9,10 @@ import {
   getHeader,
   isSecret,
   required,
-  unwrapSecret,
   type HostScope,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
+import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
 import {
@@ -215,18 +215,17 @@ describe('custom ingress header rules', () => {
     });
 
     const bearerHeaders = resolveCustomHeaders(config, 'bearer', []);
-    const authValue = getHeader(bearerHeaders, 'authorization');
+    const authValue = bearerHeaders.find(([name]) => name.toLowerCase() === 'authorization')?.[1];
     const customValue = getHeader(bearerHeaders, 'x-operator-tag');
     expect(isSecret(authValue)).toBe(true);
     expect(unwrapSecret(authValue!)).toBe('Bearer sk-secret-key');
-    expect(isSecret(customValue)).toBe(false);
     expect(customValue).toBe('plain-value');
 
     const anthropicHeaders = resolveCustomHeaders(config, 'x-api-key', []);
-    expect(isSecret(getHeader(anthropicHeaders, 'x-api-key'))).toBe(true);
+    expect(isSecret(anthropicHeaders.find(([name]) => name.toLowerCase() === 'x-api-key')?.[1])).toBe(true);
 
     const geminiHeaders = resolveCustomHeaders(config, 'x-goog-api-key', []);
-    expect(isSecret(getHeader(geminiHeaders, 'x-goog-api-key'))).toBe(true);
+    expect(isSecret(geminiHeaders.find(([name]) => name.toLowerCase() === 'x-goog-api-key')?.[1])).toBe(true);
   });
 
   test('every custom endpoint resolves the same ingress header rules', async () => {

@@ -149,25 +149,21 @@ describe('Floway pipeline production mode (TEST_MODE === false)', () => {
     await expect(callLeak).rejects.toThrow(/unfulfilled stream custody/);
     prodHost.abort(callLeak).discard();
 
-    // 3. Cross-space `into` with unmodified optional `provides` preserves outer space's HandleExtractor in production mode!
-    let outerCarrierExtractorCalls = 0;
+    // 3. Cross-space `into` preserves target-space response HandleExtractor in production mode without snapshotting facts.
     let innerCarrierExtractorCalls = 0;
     let drainedInnerResStream = false;
 
+    interface InnerCarrier {
+      readonly innerStream: ManagedStream<number, never>;
+    }
+
     const outerSpace = prod.defineFacts<
       { trigger: boolean },
-      { carrier: { outerStream: ManagedStream<string, never> }; ok: boolean }
-    >({
-      response: {
-        carrier: v => {
-          outerCarrierExtractorCalls += 1;
-          return v.outerStream;
-        },
-      },
-    });
+      { carrier: InnerCarrier; ok: boolean }
+    >();
     const innerSpace = prod.defineFacts<
       { trigger: boolean },
-      { carrier: { innerStream: ManagedStream<number, never> }; ok: boolean }
+      { carrier: InnerCarrier; ok: boolean }
     >({
       response: {
         carrier: v => {
@@ -196,16 +192,15 @@ describe('Floway pipeline production mode (TEST_MODE === false)', () => {
     });
 
     const outerBridge = outerSpace.defineStage({
-      name: 'outer-optional-bridge',
+      name: 'outer-passthrough-bridge',
       request: { needs: { trigger: prod.required } },
       into: {
         toInner: {
           target: innerSpace,
-          // `carrier` is OPTIONAL in response provides and left UNMODIFIED by the bridge -> must keep innerSpace's extractor!
-          response: { needs: { ok: prod.required }, provides: { carrier: prod.optional } },
+          response: { needs: { ok: prod.required } },
         },
       },
-      execute: async (facts, scope) => await scope.into.toInner(facts) as unknown as { ok: boolean },
+      execute: async (facts, scope) => await scope.into.toInner(facts),
     });
 
     const crossProdEntry = prod.asEntry(outerSpace.compose({
@@ -226,6 +221,5 @@ describe('Floway pipeline production mode (TEST_MODE === false)', () => {
     expect(drainedStream).toBe(true);
     expect(drainedInnerResStream).toBe(true);
     expect(innerCarrierExtractorCalls).toBeGreaterThan(0);
-    expect(outerCarrierExtractorCalls).toBe(0);
   });
 });

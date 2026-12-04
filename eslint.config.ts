@@ -36,6 +36,11 @@ const UI_PRIMITIVE_FORBIDDEN_SOURCES = [
   './apps/web/src/components/usage',
 ];
 
+const TRANSPORT_IMPORT_RESTRICTION = {
+  group: ['@floway-dev/pipeline/transport'],
+  message: '@floway-dev/pipeline/transport exposes unwrapSecret for outbound wire serialization only (packages/upstream/src/pipeline/http-terminal.ts).',
+};
+
 const RESTRICTED_IMPORT_PATTERNS = [
   {
     group: ['@floway-dev/*/src/**'],
@@ -50,6 +55,7 @@ const RESTRICTED_IMPORT_PATTERNS = [
     ],
     message: 'Platform implementations are deployment-target apps, not libraries. They are reachable only from their own entry.ts via relative imports.',
   },
+  TRANSPORT_IMPORT_RESTRICTION,
 ];
 
 const WEB_RESTRICTED_IMPORT_PATTERNS = [
@@ -372,6 +378,17 @@ const config: Linter.Config[] = [
           message: 'The typed translation boundary owns only Trans and useTranslation.',
         }],
         patterns: WEB_RESTRICTED_IMPORT_PATTERNS,
+      }],
+    },
+  },
+  {
+    files: [
+      'packages/upstream/src/pipeline/http-terminal.ts',
+      'packages/**/__tests__/**/*.ts',
+    ],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: RESTRICTED_IMPORT_PATTERNS.filter(pattern => pattern !== TRANSPORT_IMPORT_RESTRICTION),
       }],
     },
   },

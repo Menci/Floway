@@ -6,7 +6,8 @@ import type {
   ClaudeCodeAccountCredential,
   ClaudeCodeUpstreamState,
 } from '../../../../../src/state.ts';
-import { getHeader, isSecret, required, unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
+import { getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
   defineUpstreamOpFacts,
@@ -189,9 +190,9 @@ describe('claudeCodeAuthAndRetryStage', () => {
       },
       services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }),
       next: async (childFacts, childScope) => {
-        const auth = getHeader(childFacts['http.headers'], 'authorization')!;
+        const auth = childFacts['http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         expect(isSecret(auth)).toBe(true);
-        observedBearers.push(unwrapSecret(auth));
+        observedBearers.push(unwrapSecret(auth!));
         childSignals.push(childScope.signal);
 
         if (observedBearers.length === 1) {
@@ -258,7 +259,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       const { error } = result.answer.outcome;
       expect(error.source).toBe('upstream');
       expect(error.status).toBe(429);
-      expect(unwrapSecret(getHeader(error.headers ?? [], 'retry-after')!)).toBe('55');
+      expect(getHeader(error.headers ?? [], 'retry-after')).toBe('55');
       expect(JSON.parse(new TextDecoder().decode(error.body!))).toEqual(raw429);
     }
     expect(currentState().accounts[0].state).toBe('active');
@@ -302,7 +303,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
     expect(result.answer.outcome.kind).toBe('error');
     if (result.answer.outcome.kind === 'error') {
       expect(result.answer.outcome.error.status).toBe(429);
-      expect(unwrapSecret(getHeader(result.answer.outcome.error.headers ?? [], 'retry-after')!)).toBe('12');
+      expect(getHeader(result.answer.outcome.error.headers ?? [], 'retry-after')).toBe('12');
     }
   });
 

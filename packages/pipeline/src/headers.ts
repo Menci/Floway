@@ -1,4 +1,4 @@
-import type { Secret } from './secret.ts';
+import { isSecret, type Secret } from './secret.ts';
 
 export type HeaderValue = string | Secret<string>;
 export type HttpHeaderEntry = [string, HeaderValue];
@@ -6,22 +6,32 @@ export type HttpHeaders = Array<[string, string | Secret<string>]>;
 
 export type ReadonlyHttpHeaders = readonly (readonly [string, HeaderValue])[];
 
-export const getHeader = (headers: ReadonlyHttpHeaders, name: string): HeaderValue | undefined => {
+const assertPlainHeaderValue = (name: string, value: HeaderValue): string => {
+  if (isSecret(value)) {
+    throw new TypeError(`Header "${name}" holds a Secret value and cannot be read as plain text`);
+  }
+  return value;
+};
+
+export const getHeader = (headers: ReadonlyHttpHeaders, name: string): string | undefined => {
   const lower = name.toLowerCase();
   for (const [key, value] of headers) {
-    if (key.toLowerCase() === lower) return value;
+    if (key.toLowerCase() === lower) return assertPlainHeaderValue(key, value);
   }
   return undefined;
 };
 
-export const getHeaders = (headers: ReadonlyHttpHeaders, name: string): HeaderValue[] => {
+export const getHeaders = (headers: ReadonlyHttpHeaders, name: string): string[] => {
   const lower = name.toLowerCase();
-  const matched: HeaderValue[] = [];
+  const matched: string[] = [];
   for (const [key, value] of headers) {
-    if (key.toLowerCase() === lower) matched.push(value);
+    if (key.toLowerCase() === lower) matched.push(assertPlainHeaderValue(key, value));
   }
   return matched;
 };
+
+export const headersToPlainEntries = (headers: ReadonlyHttpHeaders): [string, string][] =>
+  headers.map(([key, value]): [string, string] => [key, assertPlainHeaderValue(key, value)]);
 
 export const hasHeader = (headers: ReadonlyHttpHeaders, name: string): boolean => {
   const lower = name.toLowerCase();
@@ -48,11 +58,6 @@ export const setHeader = (headers: ReadonlyHttpHeaders, name: string, value: Hea
   if (!replaced) next.push([name, value]);
   return next;
 };
-
-export const appendHeader = (headers: ReadonlyHttpHeaders, name: string, value: HeaderValue): HttpHeaders => [
-  ...headers.map(([key, existing]): HttpHeaderEntry => [key, existing]),
-  [name, value],
-];
 
 export const deleteHeader = (headers: ReadonlyHttpHeaders, name: string): HttpHeaders => {
   const lower = name.toLowerCase();

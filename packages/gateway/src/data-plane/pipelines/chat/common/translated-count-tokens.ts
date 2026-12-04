@@ -4,13 +4,12 @@ import {
   protocolErrorHeaders,
   protocolErrorStatus,
 } from '../../common/errors.ts';
-import { setHeader } from '@floway-dev/pipeline';
+import { headersToPlainEntries, setHeader } from '@floway-dev/pipeline';
 import { isJsonObject, type JsonObject } from '@floway-dev/protocols/common';
 import type { TranslateTrip } from '@floway-dev/translate';
 import {
   encodeJsonBody,
   headersFromWebHeaders,
-  headersToWireLines,
   jsonProtocolError,
   type HttpResponseFact,
   type UpstreamOutcome,
@@ -51,7 +50,7 @@ export const reshapeTranslatedCountTokens = <
     const upstreamError = targetAnswer.outcome.error;
     const status = protocolErrorStatus(upstreamError, targetAnswer.http);
     const rawHeaders = protocolErrorHeaders(upstreamError, targetAnswer.http);
-    const wireLines = headersToWireLines(rawHeaders);
+    const wireLines = headersToPlainEntries(rawHeaders);
 
     if (upstreamError.source === 'upstream') {
       options.dump?.upstreamApiError({

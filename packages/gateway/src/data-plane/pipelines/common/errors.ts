@@ -2,7 +2,6 @@ import {
   filterHeaders,
   getHeader,
   setHeader,
-  unwrapSecret,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import { isJsonMediaType } from '@floway-dev/protocols/common';
@@ -92,8 +91,7 @@ export const renderUpstreamErrorResponse = (
   const http = options.http ?? null;
   const status = protocolErrorStatus(error, http);
   const rawHeaders = protocolErrorHeaders(error, http);
-  const rawContentType = getHeader(rawHeaders, 'content-type');
-  const contentType = rawContentType === undefined ? null : unwrapSecret(rawContentType);
+  const contentType = getHeader(rawHeaders, 'content-type') ?? null;
   const filtered = filterResponseHeaders(rawHeaders);
 
   if (isJsonBytes(error.body, contentType)) {

@@ -19,7 +19,6 @@ import {
   getHeader,
   ok,
   required,
-  unwrapSecret,
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
@@ -180,9 +179,8 @@ const soleUserPromptOf = (payload: AnthropicMessagesPayload): string | null => {
 export const isClaudeCodeProbe = (payload: AnthropicMessagesPayload, headers: HttpHeaders): boolean => {
   if (payload.max_tokens !== 1) return false;
   if (payload.tools !== undefined) return false;
-  const rawUserAgent = getHeader(headers, 'user-agent');
-  if (rawUserAgent === undefined) return false;
-  const userAgent = unwrapSecret(rawUserAgent);
+  const userAgent = getHeader(headers, 'user-agent');
+  if (userAgent === undefined) return false;
   if (!CLAUDE_CODE_USER_AGENT.test(userAgent)) return false;
   const prompt = soleUserPromptOf(payload);
   return prompt !== null && PROBE_PROMPTS.has(prompt);

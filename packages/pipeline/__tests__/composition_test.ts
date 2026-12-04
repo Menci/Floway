@@ -689,5 +689,130 @@ describe('Floway pipeline static typing, composition, and module-time validation
       });
     };
     void _badTargetKey;
+
+    // Static bidirectional cross-space into soundness: colliding pass-through request or response types fail at compose time.
+    const _crossSpaceSoundness = (): void => {
+      const leftSpace = defineFacts<{ x: string; shadow: number }, { ok: boolean; extra: string }>();
+      const rightSpace = defineFacts<{ x: string; shadow: string }, { ok: boolean; extra: number; foreign: boolean }>();
+
+      const bridge = leftSpace.defineStage({
+        name: 'soundness-bridge',
+        request: { needs: { x: required } },
+        into: {
+          go: {
+            target: rightSpace,
+            response: { needs: { ok: required } },
+          },
+        },
+        execute: async (facts, scope) => await scope.into.go(facts),
+      });
+
+      const rightReqRequiredShadow = rightSpace.compose({
+        entry: { x: required, shadow: required },
+        exit: { ok: required },
+        ending: rightSpace.defineStage({
+          name: 'right-req-shadow',
+          request: { needs: { x: required, shadow: required } },
+          return: { ok: required },
+          execute: async () => ({ ok: true }),
+        }),
+      });
+
+      const rightReqOptionalShadow = rightSpace.compose({
+        entry: { x: required, shadow: optional },
+        exit: { ok: required },
+        ending: rightSpace.defineStage({
+          name: 'right-opt-shadow',
+          request: { needs: { x: required, shadow: optional } },
+          return: { ok: required },
+          execute: async () => ({ ok: true }),
+        }),
+      });
+
+      const rightResCollidingExtra = rightSpace.compose({
+        entry: { x: required },
+        exit: { ok: required, extra: required },
+        ending: rightSpace.defineStage({
+          name: 'right-res-extra',
+          request: { needs: { x: required } },
+          return: { ok: required, extra: required },
+          execute: async () => ({ ok: true, extra: 42 }),
+        }),
+      });
+
+      const rightResForeignKey = rightSpace.compose({
+        entry: { x: required },
+        exit: { ok: required, foreign: required },
+        ending: rightSpace.defineStage({
+          name: 'right-res-foreign',
+          request: { needs: { x: required } },
+          return: { ok: required, foreign: required },
+          execute: async () => ({ ok: true, foreign: true }),
+        }),
+      });
+
+      leftSpace.compose({
+        entry: { x: required, shadow: required },
+        exit: { ok: required },
+        ending: bridge,
+        // @ts-expect-error caller `shadow: number` is incompatible with target required `shadow: string`
+        targets: { go: rightReqRequiredShadow },
+      });
+
+      leftSpace.compose({
+        entry: { x: required, shadow: required },
+        exit: { ok: required },
+        ending: bridge,
+        // @ts-expect-error caller `shadow: number` is incompatible with target optional `shadow?: string`
+        targets: { go: rightReqOptionalShadow },
+      });
+
+      leftSpace.compose({
+        entry: { x: required },
+        exit: { ok: required, extra: required },
+        ending: bridge,
+        // @ts-expect-error target response `extra: number` is incompatible with caller `extra: string`
+        targets: { go: rightResCollidingExtra },
+      });
+
+      leftSpace.compose({
+        entry: { x: required },
+        exit: { ok: required },
+        ending: bridge,
+        // @ts-expect-error target response `foreign: boolean` does not exist in caller response space
+        targets: { go: rightResForeignKey },
+      });
+    };
+    void _crossSpaceSoundness;
+
+    // Runtime opaque-outer-key guard in asEntry also rejects non-consumed optional `provides` colliding with an opaque outer key.
+    const opaqueSpace = defineFacts<{ x: number; shadow: string }, { ok: boolean }>();
+    const opaqueOptProvidesTarget = opaqueSpace.compose({
+      entry: { x: required },
+      exit: { ok: required },
+      stages: [opaqueSpace.defineStage({
+        name: 'opt-provides-shadow',
+        through: { request: { provides: { shadow: optional } } },
+        execute: async (facts, scope) => await scope.next(facts),
+      })],
+      ending: opaqueSpace.defineStage({
+        name: 'opt-provides-end',
+        request: { needs: { x: required } },
+        return: { ok: required },
+        execute: async () => ({ ok: true }),
+      }),
+    });
+    const opaqueOuterCaller = opaqueSpace.defineStage({
+      name: 'opaque-outer-caller',
+      request: { needs: { x: required } },
+      into: { go: { response: { needs: { ok: required } } } },
+      execute: async (facts, scope) => await scope.into.go(facts),
+    });
+    expect(() => asEntry(opaqueSpace.compose({
+      entry: { x: required, shadow: required },
+      exit: { ok: required },
+      ending: opaqueOuterCaller,
+      targets: { go: opaqueOptProvidesTarget },
+    }))).toThrow(/declares optional request provides "shadow" without consuming it, which collides with an opaque outer key/);
   });
 });

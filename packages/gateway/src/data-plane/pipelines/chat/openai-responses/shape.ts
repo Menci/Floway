@@ -22,7 +22,6 @@ import {
   ok,
   optional,
   required,
-  unwrapSecret,
   type Result,
 } from '@floway-dev/pipeline';
 import {
@@ -564,8 +563,7 @@ export const serializeStreamItemsStage = openaiResponsesBodySpace.defineStage({
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);
     if (answer.outcome.kind !== 'stream') return answer;
-    const rawUserAgent = getHeader(facts['http.headers'], 'user-agent');
-    const userAgent = rawUserAgent === undefined ? null : unwrapSecret(rawUserAgent);
+    const userAgent = getHeader(facts['http.headers'], 'user-agent') ?? null;
     const enabled = shouldSerializeStreamItems(facts.model.enabledFlags, 'openaiResponses', userAgent);
     if (!enabled) return answer;
     return {

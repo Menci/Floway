@@ -1,6 +1,9 @@
-import { isPlainRecord } from './mode.ts';
 import {
   DYNAMIC_INTO_BRAND,
+  edgeForTarget,
+  EMPTY_CONSUMES,
+  EMPTY_EXTRACTORS,
+  EMPTY_SPEC,
   entryInternals,
   optional,
   pipelineInternals,
@@ -29,16 +32,14 @@ import type {
   StageInternalKind,
 } from './types.ts';
 
-const EMPTY_SPEC: NormalizedSpec = new Map<string, Presence>();
-const EMPTY_CONSUMES: readonly string[] = Object.freeze([]);
-const EMPTY_EXTRACTORS: ExtractorMap = new Map<string, RawExtractor>();
-
 const presenceLabel = (presence: Presence | undefined): string =>
   presence === required ? 'required' : presence === optional ? 'optional' : 'unavailable';
 
-const normalizeSpec = (raw: unknown, context: string): NormalizedSpec => {
+const getInternal = <T>(map: WeakMap<object, T>, handle: unknown): T | undefined =>
+  typeof handle === 'object' && handle !== null ? map.get(handle) : undefined;
+
+const normalizeSpec = (raw: Record<string, unknown> | undefined, context: string): NormalizedSpec => {
   if (raw === undefined) return EMPTY_SPEC;
-  if (!isPlainRecord(raw)) throw new Error(`Expected a plain key spec object for ${context}`);
   const map = new Map<string, Presence>();
   for (const key of Object.keys(raw)) {
     const value = raw[key];
@@ -50,55 +51,33 @@ const normalizeSpec = (raw: unknown, context: string): NormalizedSpec => {
   return map;
 };
 
-const normalizeConsumes = (raw: unknown, context: string): readonly string[] => {
-  if (raw === undefined) return EMPTY_CONSUMES;
-  if (!Array.isArray(raw)) throw new Error(`Expected a consumes key array for ${context}`);
-  const seen = new Set<string>();
-  const keys: string[] = [];
-  for (const item of raw) {
-    if (typeof item !== 'string') throw new Error(`Expected string key name in consumes for ${context}`);
-    if (!seen.has(item)) {
-      seen.add(item);
-      keys.push(item);
-    }
-  }
-  return Object.freeze(keys);
-};
+const normalizeConsumes = (raw: readonly string[] | undefined): readonly string[] =>
+  raw === undefined || raw.length === 0 ? EMPTY_CONSUMES : Object.freeze([...new Set(raw)]);
 
-const normalizeDirectionEdge = (raw: unknown, context: string): NormalizedDirectionEdge => {
-  if (raw === undefined) return { needs: EMPTY_SPEC, provides: EMPTY_SPEC, consumes: EMPTY_CONSUMES };
-  if (!isPlainRecord(raw)) throw new Error(`Expected a plain direction object for ${context}`);
-  return {
-    needs: normalizeSpec(raw.needs, `${context}.needs`),
-    provides: normalizeSpec(raw.provides, `${context}.provides`),
-    consumes: normalizeConsumes(raw.consumes, `${context}.consumes`),
-  };
-};
+const normalizeDirectionEdge = (raw: Record<string, unknown> | undefined, context: string): NormalizedDirectionEdge =>
+  raw === undefined
+    ? { needs: EMPTY_SPEC, provides: EMPTY_SPEC, consumes: EMPTY_CONSUMES }
+    : {
+        needs: normalizeSpec(raw.needs as Record<string, unknown> | undefined, `${context}.needs`),
+        provides: normalizeSpec(raw.provides as Record<string, unknown> | undefined, `${context}.provides`),
+        consumes: normalizeConsumes(raw.consumes as readonly string[] | undefined),
+      };
 
-const normalizeIntoEdge = (raw: unknown, context: string): NormalizedIntoEdge => {
-  if (!isPlainRecord(raw)) throw new Error(`Expected a plain edge object for ${context}`);
+const normalizeIntoEdge = (raw: Record<string, unknown>, context: string): NormalizedIntoEdge => {
   let targetSpace: FactSpaceInternal | null = null;
   if (raw.target !== undefined) {
-    const internal = typeof raw.target === 'object' && raw.target !== null ? spaceInternals.get(raw.target) : undefined;
-    if (internal === undefined) throw new Error(`Invalid target fact space in ${context}`);
-    targetSpace = internal;
+    targetSpace = getInternal(spaceInternals, raw.target) ?? null;
+    if (targetSpace === null) throw new Error(`Invalid target fact space in ${context}`);
   }
-
-  let provides = EMPTY_SPEC;
-  let consumes = EMPTY_CONSUMES;
-  if (raw.request !== undefined) {
-    if (!isPlainRecord(raw.request)) throw new Error(`Expected a plain request object for ${context}.request`);
-    if (raw.request.needs !== undefined) {
-      throw new Error(`Into edge "${context}" must declare request needs at top-level request.needs, not on the edge`);
-    }
-    provides = normalizeSpec(raw.request.provides, `${context}.request.provides`);
-    consumes = normalizeConsumes(raw.request.consumes, `${context}.request.consumes`);
+  const rawReq = raw.request as Record<string, unknown> | undefined;
+  if (rawReq?.needs !== undefined) {
+    throw new Error(`Into edge "${context}" must declare request needs at top-level request.needs, not on the edge`);
   }
-
+  const req = normalizeDirectionEdge(rawReq, `${context}.request`);
   return {
     targetSpace,
-    request: { provides, consumes },
-    response: normalizeDirectionEdge(raw.response, `${context}.response`),
+    request: { provides: req.provides, consumes: req.consumes },
+    response: normalizeDirectionEdge(raw.response as Record<string, unknown> | undefined, `${context}.response`),
   };
 };
 
@@ -119,18 +98,17 @@ const applyConsumeProvide = (
   consumed: Set<string> | null,
   consumes: readonly string[],
   provides: NormalizedSpec,
-  rejectDoubleConsumeLabel?: string,
+  doubleConsumeLabel?: string,
 ): void => {
   for (const key of consumes) {
     if (consumed !== null) {
-      if (rejectDoubleConsumeLabel !== undefined && consumed.has(key)) {
-        throw new Error(`${rejectDoubleConsumeLabel} consumes key "${key}", which was already consumed and not re-provided`);
+      if (doubleConsumeLabel !== undefined && consumed.has(key)) {
+        throw new Error(`${doubleConsumeLabel} consumes key "${key}", which was already consumed and not re-provided`);
       }
       consumed.add(key);
     }
     state.delete(key);
   }
-
   for (const [key, prov] of provides) {
     consumed?.delete(key);
     if (prov === required) state.set(key, required);
@@ -159,8 +137,28 @@ const applyDirectionStep = (
       );
     }
   }
-
   applyConsumeProvide(state, consumed, edge.consumes, edge.provides, `Stage "${stageName}" (${direction}${pathContext})`);
+};
+
+const checkOpaqueCollision = (
+  needs: NormalizedSpec,
+  provides: NormalizedSpec,
+  consumes: readonly string[],
+  opaque: ReadonlySet<string>,
+  stageName: string,
+): void => {
+  for (const [key, need] of needs) {
+    if (need === optional && opaque.has(key)) {
+      throw new Error(`Stage "${stageName}" declares optional request need "${key}", which collides with an opaque outer key`);
+    }
+  }
+  for (const [key, prov] of provides) {
+    if (prov === optional && !consumes.includes(key) && opaque.has(key)) {
+      throw new Error(
+        `Stage "${stageName}" declares optional request provides "${key}" without consuming it, which collides with an opaque outer key`,
+      );
+    }
+  }
 };
 
 const applyOpaqueStep = (opaque: Set<string>, consumes: readonly string[], provides: NormalizedSpec): void => {
@@ -170,21 +168,14 @@ const applyOpaqueStep = (opaque: Set<string>, consumes: readonly string[], provi
   }
 };
 
-const checkOpaqueOptionalNeeds = (needs: NormalizedSpec, opaque: ReadonlySet<string>, stageName: string): void => {
-  for (const [key, need] of needs) {
-    if (need === optional && opaque.has(key)) {
-      throw new Error(`Stage "${stageName}" declares optional request need "${key}", which collides with an opaque outer key`);
-    }
-  }
-};
-
-const flowResponseUpward = (
+const validateUpwardArm = (
   initialState: ReadonlyMap<string, Presence>,
   initialConsumed: ReadonlySet<string>,
   stages: readonly StageInternal[],
   startIndex: number,
+  declaredExit: NormalizedSpec,
   originLabel: string,
-): Map<string, Presence> => {
+): void => {
   const resState = new Map(initialState);
   const consumed = new Set(initialConsumed);
   for (let i = startIndex; i >= 0; i -= 1) {
@@ -192,22 +183,14 @@ const flowResponseUpward = (
     if (stage.detail.kind !== 'through') continue;
     applyDirectionStep(resState, consumed, stage.detail.response, 'response', stage.name, ` on path from ${originLabel}`);
   }
-  return resState;
-};
-
-const validateArmAgainstExit = (
-  armRes: ReadonlyMap<string, Presence>,
-  declaredExit: NormalizedSpec,
-  originLabel: string,
-): void => {
   for (const [key, exitPresence] of declaredExit) {
-    if (exitPresence === required && armRes.get(key) !== required) {
+    if (exitPresence === required && resState.get(key) !== required) {
       throw new Error(
-        `Response path from ${originLabel} does not satisfy required exit key "${key}" (got ${presenceLabel(armRes.get(key))})`,
+        `Response path from ${originLabel} does not satisfy required exit key "${key}" (got ${presenceLabel(resState.get(key))})`,
       );
     }
   }
-  for (const key of armRes.keys()) {
+  for (const key of resState.keys()) {
     if (!declaredExit.has(key)) {
       throw new Error(`Response path from ${originLabel} produces undeclared exit key "${key}"`);
     }
@@ -215,20 +198,18 @@ const validateArmAgainstExit = (
 };
 
 const validateCompose = (space: FactSpaceInternal, rawSpec: Record<string, unknown>): PipelineInternal => {
-  const entry = normalizeSpec(rawSpec.entry, 'compose.entry');
-  const exit = normalizeSpec(rawSpec.exit, 'compose.exit');
+  const entry = normalizeSpec(rawSpec.entry as Record<string, unknown> | undefined, 'compose.entry');
+  const exit = normalizeSpec(rawSpec.exit as Record<string, unknown> | undefined, 'compose.exit');
 
-  const rawStages = rawSpec.stages ?? [];
-  if (!Array.isArray(rawStages)) throw new Error('compose.stages must be an array');
   const stages: StageInternal[] = [];
-  for (const rawStage of rawStages) {
-    const internal = typeof rawStage === 'object' && rawStage !== null ? stageInternals.get(rawStage) : undefined;
+  for (const rawStage of (rawSpec.stages as readonly unknown[] | undefined) ?? []) {
+    const internal = getInternal(stageInternals, rawStage);
     if (internal === undefined) throw new Error('compose.stages contains an invalid stage');
     if (internal.detail.kind !== 'through') throw new Error(`Stage "${internal.name}" in compose.stages must be a through stage`);
     stages.push(internal);
   }
 
-  const ending = typeof rawSpec.ending === 'object' && rawSpec.ending !== null ? stageInternals.get(rawSpec.ending) : undefined;
+  const ending = getInternal(stageInternals, rawSpec.ending);
   if (ending === undefined) throw new Error('compose.ending must be a valid stage');
   if (ending.detail.kind === 'through') throw new Error(`Stage "${ending.name}" in compose.ending cannot be a through stage`);
 
@@ -238,14 +219,14 @@ const validateCompose = (space: FactSpaceInternal, rawSpec: Record<string, unkno
       throw new Error(`Terminal pipeline ending with "${ending.name}" must not declare targets`);
     }
   } else {
-    if (!isPlainRecord(rawSpec.targets)) {
+    const rawTargets = rawSpec.targets as Record<string, unknown> | undefined;
+    if (rawTargets === undefined || typeof rawTargets !== 'object' || rawTargets === null) {
       throw new Error(`Pipeline ending with into stage "${ending.name}" must provide a targets map`);
     }
-    const targetMap: Record<string, RawTargetRef> = {};
-    const targetKeys = Object.keys(rawSpec.targets);
+    const targetKeys = Object.keys(rawTargets);
     if (ending.detail.kind === 'into-named') {
       for (const edgeKey of ending.detail.edges.keys()) {
-        if (!Object.hasOwn(rawSpec.targets, edgeKey)) {
+        if (!Object.hasOwn(rawTargets, edgeKey)) {
           throw new Error(`Missing compose target for into edge "${edgeKey}" on stage "${ending.name}"`);
         }
       }
@@ -255,10 +236,10 @@ const validateCompose = (space: FactSpaceInternal, rawSpec: Record<string, unkno
         }
       }
     }
+    const targetMap: Record<string, RawTargetRef> = {};
     for (const targetKey of targetKeys) {
-      const ref = rawSpec.targets[targetKey];
-      const isDirect = typeof ref === 'object' && ref !== null && pipelineInternals.has(ref);
-      if (!isDirect && typeof ref !== 'function') {
+      const ref = rawTargets[targetKey];
+      if (getInternal(pipelineInternals, ref) === undefined && typeof ref !== 'function') {
         throw new Error(`Compose target "${targetKey}" must be a Pipeline or a thunk returning a Pipeline`);
       }
       targetMap[targetKey] = ref as RawTargetRef;
@@ -266,59 +247,39 @@ const validateCompose = (space: FactSpaceInternal, rawSpec: Record<string, unkno
     targets = Object.freeze(targetMap);
   }
 
-  // Forward request pass: availability and consumption order.
   const avail = new Map<string, Presence>(entry);
   const consumed = new Set<string>();
   for (const stage of stages) {
-    if (stage.detail.kind !== 'through') continue;
-    applyDirectionStep(avail, consumed, stage.detail.request, 'request', stage.name, '');
+    if (stage.detail.kind === 'through') {
+      applyDirectionStep(avail, consumed, stage.detail.request, 'request', stage.name, '');
+    }
   }
-  applyDirectionStep(
-    avail,
-    consumed,
-    { needs: ending.requestNeeds, provides: EMPTY_SPEC, consumes: EMPTY_CONSUMES },
-    'request',
-    ending.name,
-    '',
-  );
+  applyDirectionStep(avail, consumed, { needs: ending.requestNeeds, provides: EMPTY_SPEC, consumes: EMPTY_CONSUMES }, 'request', ending.name, '');
 
-  const checkEdgeConsumes = (edge: NormalizedIntoEdge, label: string): void => {
+  const intoEdges: [string, NormalizedIntoEdge][] = ending.detail.kind === 'into-named'
+    ? [...ending.detail.edges.entries()].map(([k, e]) => [`Into stage "${ending.name}" edge "${k}"`, e])
+    : ending.detail.kind === 'into-dynamic'
+      ? [[`Dynamic into stage "${ending.name}"`, ending.detail.edge]]
+      : [];
+  for (const [label, edge] of intoEdges) {
     for (const key of edge.request.consumes) {
       if (consumed.has(key)) {
         throw new Error(`${label} consumes request key "${key}", which was already consumed and not re-provided`);
       }
     }
-  };
-  if (ending.detail.kind === 'into-named') {
-    for (const [edgeName, edge] of ending.detail.edges) {
-      checkEdgeConsumes(edge, `Into stage "${ending.name}" edge "${edgeName}"`);
-    }
-  } else if (ending.detail.kind === 'into-dynamic') {
-    checkEdgeConsumes(ending.detail.edge, `Dynamic into stage "${ending.name}"`);
   }
 
-  // Upward response pass for all local `return` arms.
   if (ending.returnSpec !== null) {
-    const arm = flowResponseUpward(ending.returnSpec, new Set(), stages, stages.length - 1, `ending "${ending.name}"`);
-    validateArmAgainstExit(arm, exit, `ending "${ending.name}"`);
+    validateUpwardArm(ending.returnSpec, new Set(), stages, stages.length - 1, exit, `ending "${ending.name}"`);
   }
   for (let i = 0; i < stages.length; i += 1) {
     const stage = stages[i]!;
     if (stage.returnSpec !== null) {
-      const arm = flowResponseUpward(stage.returnSpec, new Set(), stages, i - 1, `in-place return of stage "${stage.name}"`);
-      validateArmAgainstExit(arm, exit, `in-place return of stage "${stage.name}"`);
+      validateUpwardArm(stage.returnSpec, new Set(), stages, i - 1, exit, `in-place return of stage "${stage.name}"`);
     }
   }
 
-  return {
-    space,
-    entry,
-    exit,
-    stages: Object.freeze(stages),
-    ending,
-    targets,
-    reqAvailAtEnding: avail,
-  };
+  return { space, entry, exit, stages: Object.freeze(stages), ending, targets, reqAvailAtEnding: avail };
 };
 
 const createFactSpace = <Rq, Rs, S>(internal: FactSpaceInternal): FactSpace<Rq, Rs, S> => {
@@ -331,51 +292,46 @@ const createFactSpace = <Rq, Rs, S>(internal: FactSpaceInternal): FactSpace<Rq, 
     },
 
     defineStage(rawDecl: Record<string, unknown>): Stage<any, any, any, any> {
-      if (!isPlainRecord(rawDecl)) throw new Error('defineStage expects a plain declaration object');
-      const { name, execute } = rawDecl;
-      if (typeof name !== 'string' || name.length === 0) throw new Error('Stage name must be a non-empty string');
-      if (typeof execute !== 'function') throw new Error(`Stage "${name}" must provide an execute function`);
-
+      const name = rawDecl.name as string;
       const hasThrough = rawDecl.through !== undefined;
       const hasInto = rawDecl.into !== undefined;
       if (hasThrough && hasInto) throw new Error(`Stage "${name}" cannot declare both through and into`);
 
-      const returnSpec = rawDecl.return !== undefined ? normalizeSpec(rawDecl.return, `stage "${name}".return`) : null;
-      let requestNeeds: NormalizedSpec = EMPTY_SPEC;
-      let detail: StageInternalKind;
+      const returnSpec = rawDecl.return !== undefined
+        ? normalizeSpec(rawDecl.return as Record<string, unknown>, `stage "${name}".return`)
+        : null;
+      const topReqNeeds = normalizeSpec(
+        (rawDecl.request as Record<string, unknown> | undefined)?.needs as Record<string, unknown> | undefined,
+        `stage "${name}".request.needs`,
+      );
 
+      let requestNeeds = topReqNeeds;
+      let detail: StageInternalKind;
       if (hasThrough) {
         if (rawDecl.request !== undefined) throw new Error(`Through stage "${name}" must declare request inside through.request`);
-        if (!isPlainRecord(rawDecl.through)) throw new Error(`Stage "${name}".through must be a plain object`);
-        const request = normalizeDirectionEdge(rawDecl.through.request, `stage "${name}".through.request`);
-        const response = normalizeDirectionEdge(rawDecl.through.response, `stage "${name}".through.response`);
+        const rawThrough = rawDecl.through as Record<string, unknown>;
+        const request = normalizeDirectionEdge(rawThrough.request as Record<string, unknown> | undefined, `stage "${name}".through.request`);
+        const response = normalizeDirectionEdge(rawThrough.response as Record<string, unknown> | undefined, `stage "${name}".through.response`);
         requestNeeds = request.needs;
         detail = { kind: 'through', request, response };
       } else if (hasInto) {
-        if (rawDecl.request !== undefined) {
-          if (!isPlainRecord(rawDecl.request)) throw new Error(`Stage "${name}".request must be a plain object`);
-          requestNeeds = normalizeSpec(rawDecl.request.needs, `stage "${name}".request.needs`);
-        }
-        const rawInto = rawDecl.into;
-        if (typeof rawInto === 'object' && rawInto !== null && DYNAMIC_INTO_BRAND in rawInto) {
-          const edge = normalizeIntoEdge((rawInto as DynamicIntoMarker<unknown>).edge, `stage "${name}".into(dynamic)`);
-          detail = { kind: 'into-dynamic', edge };
+        const rawInto = rawDecl.into as Record<string, unknown>;
+        if (DYNAMIC_INTO_BRAND in rawInto) {
+          detail = {
+            kind: 'into-dynamic',
+            edge: normalizeIntoEdge((rawInto as unknown as DynamicIntoMarker<Record<string, unknown>>).edge, `stage "${name}".into(dynamic)`),
+          };
         } else {
-          if (!isPlainRecord(rawInto)) throw new Error(`Stage "${name}".into must be a plain named map or dynamic(edge)`);
           const edgeNames = Object.keys(rawInto);
           if (edgeNames.length === 0) throw new Error(`Named into stage "${name}" must declare at least one edge`);
           const edges = new Map<string, NormalizedIntoEdge>();
           for (const edgeName of edgeNames) {
-            edges.set(edgeName, normalizeIntoEdge(rawInto[edgeName], `stage "${name}".into.${edgeName}`));
+            edges.set(edgeName, normalizeIntoEdge(rawInto[edgeName] as Record<string, unknown>, `stage "${name}".into.${edgeName}`));
           }
           detail = { kind: 'into-named', edges };
         }
       } else {
         if (returnSpec === null) throw new Error(`Terminal stage "${name}" must declare a return spec`);
-        if (rawDecl.request !== undefined) {
-          if (!isPlainRecord(rawDecl.request)) throw new Error(`Stage "${name}".request must be a plain object`);
-          requestNeeds = normalizeSpec(rawDecl.request.needs, `stage "${name}".request.needs`);
-        }
         detail = { kind: 'terminal' };
       }
 
@@ -385,13 +341,12 @@ const createFactSpace = <Rq, Rs, S>(internal: FactSpaceInternal): FactSpace<Rq, 
         requestNeeds,
         returnSpec,
         detail,
-        execute: execute as StageInternal['execute'],
+        execute: rawDecl.execute as StageInternal['execute'],
       });
       return stageHandle;
     },
 
     compose(rawSpec: Record<string, unknown>): Pipeline<any, any, any> {
-      if (!isPlainRecord(rawSpec)) throw new Error('compose expects a plain pipeline specification object');
       const pipelineHandle = Object.freeze({}) as unknown as Pipeline<any, any, any>;
       pipelineInternals.set(pipelineHandle, validateCompose(internal, rawSpec));
       return pipelineHandle;
@@ -410,7 +365,7 @@ export const defineFacts = <Rq = EmptyRecord, Rs = EmptyRecord, S = unknown>(
 });
 
 export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> => {
-  const root = typeof pipeline === 'object' && pipeline !== null ? pipelineInternals.get(pipeline) : undefined;
+  const root = getInternal(pipelineInternals, pipeline);
   if (root === undefined) throw new Error('asEntry expects a Pipeline created by compose');
 
   const resolvedTargets = new Map<PipelineInternal, Map<string, PipelineInternal>>();
@@ -421,24 +376,22 @@ export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> =>
   while (worklist.length > 0) {
     const current = worklist.shift()!;
 
-    // Propagate opaqueOuterKeys through stages and reject optional reads of opaque outer keys.
     const opaqueAtEnding = new Set(seenOpaque.get(current)!);
     for (const stage of current.stages) {
       if (stage.detail.kind !== 'through') continue;
-      checkOpaqueOptionalNeeds(stage.detail.request.needs, opaqueAtEnding, stage.name);
+      checkOpaqueCollision(stage.detail.request.needs, stage.detail.request.provides, stage.detail.request.consumes, opaqueAtEnding, stage.name);
       applyOpaqueStep(opaqueAtEnding, stage.detail.request.consumes, stage.detail.request.provides);
     }
-    checkOpaqueOptionalNeeds(current.ending.requestNeeds, opaqueAtEnding, current.ending.name);
+    checkOpaqueCollision(current.ending.requestNeeds, EMPTY_SPEC, EMPTY_CONSUMES, opaqueAtEnding, current.ending.name);
 
     const endingDetail = current.ending.detail;
-    if (endingDetail.kind === 'terminal' || endingDetail.kind === 'through') continue;
+    if (endingDetail.kind !== 'into-named' && endingDetail.kind !== 'into-dynamic') continue;
 
     let targetMap = resolvedTargets.get(current);
     if (targetMap === undefined) {
       targetMap = new Map<string, PipelineInternal>();
       for (const [targetKey, ref] of Object.entries(current.targets!)) {
-        const resolved = typeof ref === 'function' ? ref() : ref;
-        const targetInternal = typeof resolved === 'object' && resolved !== null ? pipelineInternals.get(resolved) : undefined;
+        const targetInternal = getInternal(pipelineInternals, typeof ref === 'function' ? ref() : ref);
         if (targetInternal === undefined) {
           throw new Error(`Into target "${targetKey}" on stage "${current.ending.name}" did not resolve to a Pipeline`);
         }
@@ -449,11 +402,11 @@ export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> =>
 
     const needBoundaryValidation = !validatedBoundaries.has(current);
     for (const [targetKey, targetPipeline] of targetMap) {
-      const edge = endingDetail.kind === 'into-named' ? endingDetail.edges.get(targetKey)! : endingDetail.edge;
+      const edge = edgeForTarget(endingDetail, targetKey);
+      checkOpaqueCollision(EMPTY_SPEC, edge.request.provides, edge.request.consumes, opaqueAtEnding, current.ending.name);
 
       const edgeOpaque = new Set(opaqueAtEnding);
       applyOpaqueStep(edgeOpaque, edge.request.consumes, edge.request.provides);
-
       const availAfterEdge = new Map(current.reqAvailAtEnding);
       applyConsumeProvide(availAfterEdge, null, edge.request.consumes, edge.request.provides);
 
@@ -471,28 +424,17 @@ export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> =>
         }
       }
 
-      const nextOpaque = new Set<string>();
-      for (const key of edgeOpaque) {
-        if (!targetPipeline.entry.has(key)) nextOpaque.add(key);
-      }
-      for (const key of availAfterEdge.keys()) {
-        if (!targetPipeline.entry.has(key)) nextOpaque.add(key);
-      }
-
       const prevTargetOpaque = seenOpaque.get(targetPipeline);
-      if (prevTargetOpaque === undefined) {
-        seenOpaque.set(targetPipeline, nextOpaque);
-        worklist.push(targetPipeline);
-      } else {
-        let grew = false;
-        for (const key of nextOpaque) {
-          if (!prevTargetOpaque.has(key)) {
-            prevTargetOpaque.add(key);
-            grew = true;
-          }
+      const targetOpaque = prevTargetOpaque ?? new Set<string>();
+      let changed = prevTargetOpaque === undefined;
+      for (const key of [...edgeOpaque, ...availAfterEdge.keys()]) {
+        if (!targetPipeline.entry.has(key) && !targetOpaque.has(key)) {
+          targetOpaque.add(key);
+          changed = true;
         }
-        if (grew) worklist.push(targetPipeline);
       }
+      if (prevTargetOpaque === undefined) seenOpaque.set(targetPipeline, targetOpaque);
+      if (changed) worklist.push(targetPipeline);
 
       if (needBoundaryValidation) {
         for (const [key, need] of edge.response.needs) {
@@ -502,19 +444,17 @@ export const asEntry = <I, O, S>(pipeline: Pipeline<I, O, S>): Entry<I, O, S> =>
             );
           }
         }
-
         const resAfterEdge = new Map(targetPipeline.exit);
         const consumedRes = new Set<string>();
         applyConsumeProvide(resAfterEdge, consumedRes, edge.response.consumes, edge.response.provides);
-
-        const armRes = flowResponseUpward(
+        validateUpwardArm(
           resAfterEdge,
           consumedRes,
           current.stages,
           current.stages.length - 1,
+          current.exit,
           `into target "${targetKey}" of stage "${current.ending.name}"`,
         );
-        validateArmAgainstExit(armRes, current.exit, `into target "${targetKey}" of stage "${current.ending.name}"`);
       }
     }
 

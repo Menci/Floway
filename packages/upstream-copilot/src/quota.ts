@@ -31,7 +31,7 @@ import { githubApiOrigin } from './github-host.ts';
 import { resolveCopilotQuotaUnlimited } from './quota-entitlement.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
 import { copilotMetrics } from './upstream-metrics.ts';
-import { unwrapSecret, type HeaderValue, type ProducerScope } from '@floway-dev/pipeline';
+import { headersToPlainEntries, type HeaderValue, type ProducerScope } from '@floway-dev/pipeline';
 import { recordUpstreamMetrics, type Fetcher, type UpstreamRuntimeRepo, type UpstreamServices } from '@floway-dev/upstream';
 
 // One quota bucket. A seat reports three kinds of bucket and both sources spell
@@ -141,8 +141,8 @@ export const parseCopilotQuotaHeaders = (headers: QuotaHeaderSource, now: Date):
   if (headers instanceof Headers) {
     headers.forEach((value, name) => visit(name, value));
   } else {
-    for (const [name, value] of headers) {
-      visit(name, unwrapSecret(value));
+    for (const [name, value] of headersToPlainEntries(headers)) {
+      visit(name, value);
     }
   }
 

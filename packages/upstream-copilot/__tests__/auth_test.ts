@@ -3,7 +3,8 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { buildCopilotHeaders, copilotAuthedFetch, resolveCopilotToken } from '../src/auth.ts';
 import { clearInProcessCopilotTokenCache } from '../src/index.ts';
 import type { CopilotUpstreamState } from '../src/state.ts';
-import { getHeader, isSecret, unwrapSecret } from '@floway-dev/pipeline';
+import { getHeader, isSecret } from '@floway-dev/pipeline';
+import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { assertEquals, jsonResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
 import { directFetcher, type Fetcher, type UpstreamRecord, type UpstreamRuntimeRepo, identityWrapUpstreamCall } from '@floway-dev/upstream';
 
@@ -339,7 +340,7 @@ test('buildCopilotHeaders wraps the bearer token in Secret and honors empty-stri
     ['copilot-integration-id', ''],
     ['x-initiator', 'user'],
   ]);
-  const auth = getHeader(headers, 'authorization');
+  const auth = headers.find(([name]) => name.toLowerCase() === 'authorization')?.[1];
   expect(isSecret(auth)).toBe(true);
   expect(unwrapSecret(auth!)).toBe('Bearer secret-copilot-token');
   expect(getHeader(headers, 'copilot-integration-id')).toBeUndefined();

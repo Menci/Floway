@@ -9,7 +9,6 @@ import {
   getHeader,
   ok,
   required,
-  unwrapSecret,
   type ManagedStream,
   type Result,
 } from '@floway-dev/pipeline';
@@ -215,8 +214,7 @@ export const anthropicMessagesAffinityEgressStage = anthropicMessagesFacts.defin
     const answer = await scope.next(facts);
     if (answer.outcome.kind !== 'stream') return answer;
 
-    const rawUserAgent = getHeader(facts['http.headers'], 'user-agent');
-    const userAgent = rawUserAgent === undefined ? null : unwrapSecret(rawUserAgent);
+    const userAgent = getHeader(facts['http.headers'], 'user-agent') ?? null;
     const serializeEnabled = shouldSerializeStreamItems(
       facts.candidate.model.enabledFlags,
       'anthropicMessages',

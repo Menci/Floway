@@ -33,7 +33,6 @@ import {
   asEntry,
   getHeader,
   required,
-  unwrapSecret,
   type Entry,
 } from '@floway-dev/pipeline';
 import {
@@ -121,8 +120,7 @@ const parseOpenAIAudioTranscriptionsHttpStage = audioSpace.defineStage({
       };
     };
 
-    const rawContentType = getHeader(facts['http.headers'], 'content-type');
-    const contentType = rawContentType === undefined ? undefined : unwrapSecret(rawContentType);
+    const contentType = getHeader(facts['http.headers'], 'content-type');
     if (!isMultipartFormDataMediaType(contentType)) {
       return invalid('OpenAI Audio Transcriptions request body must use multipart/form-data.');
     }
@@ -279,8 +277,7 @@ export const createOpenAIAudioTranscriptionsEntry = (
             : []
         ),
         extractFromResult: (bytes, ctx) => {
-          const rawContentType = ctx.http === null ? undefined : getHeader(ctx.http.headers, 'content-type');
-          const contentType = rawContentType === undefined ? undefined : unwrapSecret(rawContentType);
+          const contentType = ctx.http === null ? undefined : getHeader(ctx.http.headers, 'content-type');
           if (!isJsonMediaType(contentType)) {
             return [requestOnlyUsageEntry(ctx.identity)];
           }

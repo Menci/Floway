@@ -36,7 +36,6 @@ import {
   getHeader,
   optional,
   required,
-  unwrapSecret,
   type HttpHeaders,
   type Result,
   type Stage,
@@ -183,10 +182,8 @@ const formatBodySnippet = (bytes: Uint8Array | null): string => {
     : text;
 };
 
-const responseContentType = (head: HttpResponseFact): string => {
-  const header = getHeader(head.headers, 'content-type');
-  return header === undefined ? '' : unwrapSecret(header);
-};
+const responseContentType = (head: HttpResponseFact): string =>
+  getHeader(head.headers, 'content-type') ?? '';
 
 export const createParseResponseStage = <Op extends UpstreamOp>(
   op: Op,

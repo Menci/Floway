@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { ChatGPTOAuthSessionTerminatedError, refreshChatGPTAccessToken } from '../../src/auth/oauth.ts';
-import { getHeader, unwrapSecret } from '@floway-dev/pipeline';
+import { getHeader } from '@floway-dev/pipeline';
 import { directFetcher, isOAuthTokenRateLimitError, OAuthTokenRateLimitError } from '@floway-dev/upstream';
 
 const errorResponse = (
@@ -43,6 +43,6 @@ describe('refreshChatGPTAccessToken', () => {
     const protocolError = rateLimit.toProtocolError();
     expect(protocolError.status).toBe(429);
     expect(protocolError.source).toBe('upstream');
-    expect(unwrapSecret(getHeader(protocolError.headers ?? [], 'retry-after')!)).toBe('42');
+    expect(getHeader(protocolError.headers ?? [], 'retry-after')).toBe('42');
   });
 });

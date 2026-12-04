@@ -26,6 +26,7 @@ import {
 } from '../lib/codex-request.ts';
 import {
   err,
+  headersToPlainEntries,
   ok,
   required,
   secret,
@@ -36,7 +37,6 @@ import {
 } from '@floway-dev/pipeline';
 import {
   defineUpstreamOpFacts,
-  headersToWireLines,
   isOAuthTokenRateLimitError,
   OAuthRefreshTimeoutError,
   textProtocolError,
@@ -202,7 +202,7 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
         const isOk = http.status >= 200 && http.status < 300;
         const isRateLimited = http.status === 429;
         if (!isOk && !isRateLimited) return;
-        const snapshot = parseChatGPTQuotaHeaders(new Headers(headersToWireLines(http.headers)), {
+        const snapshot = parseChatGPTQuotaHeaders(new Headers(headersToPlainEntries(http.headers)), {
           now: new Date(),
           isRateLimited,
         });

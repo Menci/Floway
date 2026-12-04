@@ -4,7 +4,8 @@ import { assertOllamaUpstreamRecord } from '../src/config.ts';
 import { ollamaFetchTags } from '../src/fetch.ts';
 import { ollamaUpstreamPlugin } from '../src/index.ts';
 import { ollamaHeaders } from '../src/pipelines/index.ts';
-import { asEntry, createHostScope, getHeader, isSecret, unwrapSecret } from '@floway-dev/pipeline';
+import { asEntry, createHostScope, isSecret } from '@floway-dev/pipeline';
+import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { sseResponse, stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import { directFetcher, identityWrapUpstreamCall, toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 
@@ -90,7 +91,7 @@ describe('Ollama auth headers', () => {
   test('wraps configured bearer apiKey in Secret', () => {
     const { config } = assertOllamaUpstreamRecord(baseRecord);
     const headers = ollamaHeaders(config);
-    const auth = getHeader(headers, 'authorization');
+    const auth = headers.find(([name]) => name.toLowerCase() === 'authorization')?.[1];
     expect(isSecret(auth)).toBe(true);
     expect(unwrapSecret(auth!)).toBe('Bearer ollama_test');
   });

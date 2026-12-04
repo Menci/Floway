@@ -1,4 +1,4 @@
-import { deepFreeze, registerHandleObject, TEST_MODE } from './mode.ts';
+import { deepFreeze, registerStreamHandleObject, TEST_MODE } from './mode.ts';
 import { isResult } from './result.ts';
 import type { Result } from './result.ts';
 import type { Deferred, ExtractorMap, ManagedStream, StreamCursor } from './types.ts';
@@ -15,8 +15,8 @@ export interface ProducerLifecycle {
 export interface HandleOwner {
   readonly ownedStreams: Set<StreamInternal>;
   readonly createdDeferreds: Set<DeferredInternal>;
+  readonly deferredSink: DeferredSink | null;
   readonly background: BackgroundSink;
-  readonly registerDeferred: (deferred: DeferredInternal) => void;
 }
 
 class ManagedStreamHandle {
@@ -46,7 +46,6 @@ export interface StreamInternal {
   sourceFinished: boolean;
   panicReason: unknown;
   drainRequested: boolean;
-  drainSettled: boolean;
   drainWaiter: Waiter<void> | null;
   pumpRunning: boolean;
   readonly readQueue: Waiter<IteratorResult<Result<unknown, unknown>, void>>[];
@@ -60,8 +59,42 @@ export interface DeferredInternal {
   readCount: number;
   anchored: boolean;
   panicRouted: boolean;
+  ownerSet: Set<DeferredInternal> | null;
+  creatorSet: Set<DeferredInternal> | null;
   readonly waiters: Waiter<unknown>[];
   anchorWaiter: Waiter<void> | null;
+}
+
+export class DeferredSink {
+  readonly items = new Set<DeferredInternal>();
+  anchored = false;
+  #forwardTo: DeferredSink | null = null;
+
+  resolve(): DeferredSink {
+    let current: DeferredSink = this;
+    while (current.#forwardTo !== null) current = current.#forwardTo;
+    return current;
+  }
+
+  transferTo(destination: DeferredSink): void {
+    const target = destination.resolve();
+    if (target.anchored) {
+      this.anchorAll();
+    } else {
+      for (const deferred of this.items) {
+        target.items.add(deferred);
+        deferred.ownerSet = target.items;
+      }
+      this.items.clear();
+    }
+    this.#forwardTo = target;
+  }
+
+  anchorAll(): void {
+    this.anchored = true;
+    for (const deferred of this.items) anchorManagedDeferred(deferred);
+    this.items.clear();
+  }
 }
 
 const streamInternals = new WeakMap<object, StreamInternal>();
@@ -71,18 +104,17 @@ export const isManagedStream = (value: unknown): value is ManagedStream<unknown,
   typeof value === 'object' && value !== null && streamInternals.has(value);
 export const isDeferred = (value: unknown): value is Deferred<unknown> =>
   typeof value === 'object' && value !== null && deferredInternals.has(value);
-
 export const getStreamInternal = (stream: unknown): StreamInternal | undefined =>
   typeof stream === 'object' && stream !== null ? streamInternals.get(stream) : undefined;
 export const getDeferredInternal = (deferred: unknown): DeferredInternal | undefined =>
   typeof deferred === 'object' && deferred !== null ? deferredInternals.get(deferred) : undefined;
 
 const settleDrain = (internal: StreamInternal, failed: boolean, error?: unknown): void => {
-  if (!internal.drainRequested || internal.drainSettled) return;
-  internal.drainSettled = true;
-  if (failed) internal.drainWaiter?.reject(error);
-  else internal.drainWaiter?.resolve();
+  const waiter = internal.drainWaiter;
+  if (waiter === null) return;
   internal.drainWaiter = null;
+  if (failed) waiter.reject(error);
+  else waiter.resolve();
 };
 
 const pumpStream = async (internal: StreamInternal): Promise<void> => {
@@ -92,9 +124,7 @@ const pumpStream = async (internal: StreamInternal): Promise<void> => {
   try {
     while (internal.readQueue.length > 0 || internal.drainRequested) {
       if (internal.sourceFinished) {
-        while (internal.readQueue.length > 0) {
-          internal.readQueue.shift()?.resolve({ done: true, value: undefined });
-        }
+        for (const w of internal.readQueue.splice(0)) w.resolve({ done: true, value: undefined });
         settleDrain(internal, false);
         break;
       }
@@ -134,9 +164,7 @@ const pumpStream = async (internal: StreamInternal): Promise<void> => {
           }
           waiter.reject(error);
           const subsequentError = new Error('Stream has already panicked', { cause: error });
-          while (internal.readQueue.length > 0) {
-            internal.readQueue.shift()?.reject(subsequentError);
-          }
+          for (const w of internal.readQueue.splice(0)) w.reject(subsequentError);
           settleDrain(internal, false);
         } else {
           settleDrain(internal, true, error);
@@ -144,7 +172,6 @@ const pumpStream = async (internal: StreamInternal): Promise<void> => {
         break;
       }
     }
-
     if (internal.drainRequested && internal.sourceFinished) settleDrain(internal, false);
   } finally {
     internal.pumpRunning = false;
@@ -157,10 +184,7 @@ const pumpStream = async (internal: StreamInternal): Promise<void> => {
 const startBackgroundDrain = (internal: StreamInternal): void => {
   if (internal.drainRequested) return;
   internal.drainRequested = true;
-  if (internal.sourceFinished) {
-    internal.drainSettled = true;
-    return;
-  }
+  if (internal.sourceFinished) return;
   const drainPromise = new Promise<void>((resolve, reject) => {
     internal.drainWaiter = { resolve, reject };
   });
@@ -186,7 +210,7 @@ export const createManagedStream = <T, E, Scope>(
   }
 
   const handle = new ManagedStreamHandle() as unknown as ManagedStream<T, E>;
-  registerHandleObject(handle);
+  registerStreamHandleObject(handle);
   const internal: StreamInternal = {
     iterator,
     producerLifecycle,
@@ -197,7 +221,6 @@ export const createManagedStream = <T, E, Scope>(
     sourceFinished: false,
     panicReason: undefined,
     drainRequested: false,
-    drainSettled: false,
     drainWaiter: null,
     pumpRunning: false,
     readQueue: [],
@@ -232,7 +255,6 @@ export const openManagedStream = <T, E>(owner: HandleOwner, stream: ManagedStrea
   if (internal.owner !== owner || internal.state !== 'unopened') {
     throw new Error('Cannot open ManagedStream: holder does not own unopened custody');
   }
-
   internal.state = 'opened';
 
   const next = (): Promise<IteratorResult<Result<T, E>, void>> => {
@@ -243,7 +265,6 @@ export const openManagedStream = <T, E>(owner: HandleOwner, stream: ManagedStrea
     if (internal.state === 'panicked') {
       return Promise.reject(new Error('Stream has already panicked', { cause: internal.panicReason }));
     }
-
     return new Promise<IteratorResult<Result<T, E>, void>>((resolve, reject) => {
       internal.readQueue.push({
         resolve: resolve as (r: IteratorResult<Result<unknown, unknown>, void>) => void,
@@ -276,8 +297,17 @@ export const transferStreamOwnership = (fromOwner: HandleOwner, toOwner: HandleO
 
 const settleDeferred = (internal: DeferredInternal, okFlag: boolean, payload: unknown): void => {
   internal.state = okFlag ? 'fulfilled' : 'rejected';
-  if (okFlag) internal.value = payload;
-  else internal.reason = payload;
+  if (okFlag) {
+    internal.value = payload;
+    // Fulfilled deferreds never panic; drop tracking references immediately so
+    // long-lived calls and streams never retain fulfilled values.
+    internal.ownerSet?.delete(internal);
+    internal.ownerSet = null;
+    internal.creatorSet?.delete(internal);
+    internal.creatorSet = null;
+  } else {
+    internal.reason = payload;
+  }
 
   for (const waiter of internal.waiters.splice(0)) {
     if (okFlag) waiter.resolve(payload);
@@ -302,7 +332,8 @@ export const createManagedDeferred = <T, Scope>(
   producerLifecycle: ProducerLifecycle,
 ): Deferred<T> => {
   const handle = new DeferredHandle() as unknown as Deferred<T>;
-  registerHandleObject(handle);
+  const activeSink = owner.deferredSink?.resolve() ?? null;
+  const ownerSet = activeSink !== null && !activeSink.anchored ? activeSink.items : null;
   const internal: DeferredInternal = {
     background: owner.background,
     state: 'pending',
@@ -311,40 +342,49 @@ export const createManagedDeferred = <T, Scope>(
     readCount: 0,
     anchored: false,
     panicRouted: false,
+    ownerSet,
+    creatorSet: owner.createdDeferreds,
     waiters: [],
     anchorWaiter: null,
   };
   deferredInternals.set(handle, internal);
   owner.createdDeferreds.add(internal);
-  owner.registerDeferred(internal);
+  ownerSet?.add(internal);
+
+  const finishFulfill = (value: unknown): void => {
+    try {
+      producerLifecycle.checkNormalExit();
+      if (TEST_MODE) deepFreeze(value);
+    } catch (error) {
+      producerLifecycle.cleanupAbnormalExit();
+      settleDeferred(internal, false, error);
+      return;
+    }
+    settleDeferred(internal, true, value);
+  };
 
   let raw: T | Promise<T>;
+  let thenFn: unknown;
   try {
     raw = factory(producerScope);
+    thenFn = (typeof raw === 'object' && raw !== null) || typeof raw === 'function'
+      ? (raw as { then?: unknown }).then
+      : undefined;
   } catch (error) {
     producerLifecycle.cleanupAbnormalExit();
     settleDeferred(internal, false, error);
     return handle;
   }
 
-  Promise.resolve(raw).then(
-    value => {
-      try {
-        producerLifecycle.checkNormalExit();
-        if (TEST_MODE) deepFreeze(value);
-      } catch (error) {
-        producerLifecycle.cleanupAbnormalExit();
-        settleDeferred(internal, false, error);
-        return;
-      }
-      settleDeferred(internal, true, value);
-    },
-    error => {
-      producerLifecycle.cleanupAbnormalExit();
-      settleDeferred(internal, false, error);
-    },
-  );
+  if (typeof thenFn !== 'function') {
+    finishFulfill(raw);
+    return handle;
+  }
 
+  Promise.resolve(raw).then(finishFulfill, error => {
+    producerLifecycle.cleanupAbnormalExit();
+    settleDeferred(internal, false, error);
+  });
   return handle;
 };
 
@@ -360,6 +400,8 @@ export const readManagedDeferred = <T>(deferred: Deferred<T>): Promise<T> => {
 };
 
 export const anchorManagedDeferred = (internal: DeferredInternal): void => {
+  internal.ownerSet?.delete(internal);
+  internal.ownerSet = null;
   if (internal.state === 'fulfilled') {
     internal.anchored = true;
     return;
@@ -385,10 +427,7 @@ export interface DiscoveredHandles {
   readonly rawObjects: Set<object>;
 }
 
-export const EMPTY_DISCOVERED_HANDLES: DiscoveredHandles = {
-  streams: new Set<StreamInternal>(),
-  rawObjects: new Set<object>(),
-};
+export const EMPTY_DISCOVERED_HANDLES: DiscoveredHandles = { streams: new Set(), rawObjects: new Set() };
 
 const classifyHandle = (candidate: unknown, out: DiscoveredHandles): boolean => {
   const stream = getStreamInternal(candidate);
@@ -397,33 +436,21 @@ const classifyHandle = (candidate: unknown, out: DiscoveredHandles): boolean => 
     out.rawObjects.add(candidate as object);
     return true;
   }
-  const deferred = getDeferredInternal(candidate);
-  if (deferred !== undefined) {
-    out.rawObjects.add(candidate as object);
-    return true;
-  }
-  return false;
+  return getDeferredInternal(candidate) !== undefined;
 };
 
 export const discoverHandles = (facts: Record<string, unknown>, extractors: ExtractorMap): DiscoveredHandles => {
   const out: DiscoveredHandles = { streams: new Set(), rawObjects: new Set() };
   for (const key of Object.keys(facts)) {
     const value = facts[key];
-    if (value === null || value === undefined) continue;
-    if (classifyHandle(value, out)) continue;
+    if (value === null || value === undefined || classifyHandle(value, out)) continue;
 
-    const extractor = extractors.get(key);
-    if (extractor === undefined) continue;
-    const extracted = extractor(value);
+    const extracted = extractors.get(key)?.(value);
     if (extracted === null || extracted === undefined) continue;
-    if (Array.isArray(extracted)) {
-      for (const item of extracted) {
-        if (item !== null && item !== undefined && !classifyHandle(item, out)) {
-          throw new Error(`HandleExtractor for key "${key}" returned a non-handle value`);
-        }
+    for (const item of Array.isArray(extracted) ? extracted : [extracted]) {
+      if (item !== null && item !== undefined && !classifyHandle(item, out)) {
+        throw new Error(`HandleExtractor for key "${key}" returned a non-handle value`);
       }
-    } else if (!classifyHandle(extracted, out)) {
-      throw new Error(`HandleExtractor for key "${key}" returned a non-handle value`);
     }
   }
   return out;

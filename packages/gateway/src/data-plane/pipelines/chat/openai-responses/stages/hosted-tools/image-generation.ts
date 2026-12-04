@@ -22,7 +22,6 @@ import {
 } from '../../lib/external-image-fetcher.ts';
 import {
   getHeader,
-  unwrapSecret,
   type HttpHeaders,
   type StreamCursor,
 } from '@floway-dev/pipeline';
@@ -895,12 +894,11 @@ export const parseRetryAfterMs = (headers: HttpHeaders): number | null => {
   for (const name of ['retry-after-ms', 'x-ms-retry-after-ms']) {
     const raw = getHeader(headers, name);
     if (raw === undefined) continue;
-    const ms = Number(unwrapSecret(raw));
+    const ms = Number(raw);
     if (Number.isFinite(ms) && ms > 0) return ms;
   }
-  const rawRa = getHeader(headers, 'retry-after');
-  if (rawRa !== undefined) {
-    const ra = unwrapSecret(rawRa);
+  const ra = getHeader(headers, 'retry-after');
+  if (ra !== undefined) {
     const seconds = Number(ra);
     if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
     const httpDateMs = Date.parse(ra);

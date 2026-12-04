@@ -6,7 +6,6 @@ import {
   ok,
   secret,
   setHeader,
-  unwrapSecret,
   type HeaderValue,
   type HttpHeaders,
   type Result,
@@ -346,7 +345,7 @@ export const buildCopilotHeaders = (
 
   if (overrides !== undefined) {
     for (const [name, value] of overrides) {
-      if (unwrapSecret(value) === '') headers = deleteHeader(headers, name);
+      if (value === '') headers = deleteHeader(headers, name);
       else headers = setHeader(headers, name, value);
     }
   }

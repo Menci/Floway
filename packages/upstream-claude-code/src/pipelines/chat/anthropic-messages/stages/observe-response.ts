@@ -8,10 +8,9 @@ import {
   type ClaudeCodeAccountCredential,
 } from '../../../../state.ts';
 import { claudeCodeQuotaMetrics } from '../../../../upstream-metrics.ts';
-import { required } from '@floway-dev/pipeline';
+import { headersToPlainEntries, required } from '@floway-dev/pipeline';
 import {
   defineUpstreamOpFacts,
-  headersToWireLines,
   recordUpstreamMetrics,
   type UpstreamRuntimeRepo,
   type UpstreamsRepoSlim,
@@ -117,7 +116,7 @@ export const claudeCodeObserveResponseStage = space.defineStage({
     const upstreamModelId = (facts.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
 
     if ((status >= 200 && status < 300) || status === 429) {
-      const snapshot = parseClaudeCodeQuotaHeaders(new Headers(headersToWireLines(headers)));
+      const snapshot = parseClaudeCodeQuotaHeaders(new Headers(headersToPlainEntries(headers)));
       if (Object.keys(snapshot.raw).length > 0) {
         scope.detach(async workerScope => {
           await persistClaudeCodeQuotaSnapshot(

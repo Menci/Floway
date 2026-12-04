@@ -5,20 +5,16 @@ export const required: unique symbol = Symbol('required');
 export const optional: unique symbol = Symbol('optional');
 
 export type Presence = typeof required | typeof optional;
-
-export type KeySpec<Space> = {
-  readonly [K in keyof Space]?: Presence;
-};
-
+export type KeySpec<Space> = { readonly [K in keyof Space]?: Presence };
 export type ExactKeySpec<Space, Spec> = KeySpec<Space> & {
   readonly [K in keyof Spec]?: K extends keyof Space ? Presence : never;
 };
-
 export type Simplify<T> = { [K in keyof T]: T[K] } & {};
-
 export type EmptyRecord = Record<never, never>;
-
 export type MergeSpace<Base, Extra> = Simplify<Omit<Base, keyof Extra> & Extra>;
+
+type KnownKeys<T> = { [K in keyof T]: string extends K ? never : number extends K ? never : K }[keyof T];
+type UnionToIntersection<U> = (U extends any ? (value: U) => void : never) extends (value: infer I) => void ? I : never;
 
 export type RequiredSpecKeys<Space, Spec extends KeySpec<Space>> = {
   [K in keyof Spec & keyof Space]-?: [Spec[K]] extends [typeof required] ? K : never;
@@ -35,38 +31,27 @@ export type FactsFromSpec<Space, Spec extends KeySpec<Space>> = Simplify<
 
 export type ConsumesKey<Space> = readonly (keyof Space & string)[];
 
+type HandoffValue<NeedSpace, ProvideSpace, Provides, K> =
+  K extends keyof Provides & keyof ProvideSpace
+    ? ProvideSpace[K]
+    : K extends keyof NeedSpace ? NeedSpace[K] : never;
+
 export type HandoffFacts<
   NeedSpace,
   Needs extends KeySpec<NeedSpace>,
   ProvideSpace,
   Provides extends KeySpec<ProvideSpace>,
   Consumes extends readonly string[],
+  ReqKeys = RequiredSpecKeys<ProvideSpace, Provides> | Exclude<RequiredSpecKeys<NeedSpace, Needs>, Consumes[number]>,
 > = Simplify<
-  {
-    [K in
-      | RequiredSpecKeys<ProvideSpace, Provides>
-      | Exclude<RequiredSpecKeys<NeedSpace, Needs>, Consumes[number]>
-    ]: K extends keyof Provides & keyof ProvideSpace
-      ? ProvideSpace[K]
-      : K extends keyof NeedSpace
-        ? NeedSpace[K]
-        : never;
-  }
+  { [K in ReqKeys & PropertyKey]: HandoffValue<NeedSpace, ProvideSpace, Provides, K> }
   & {
     [K in Exclude<
-      | OptionalSpecKeys<ProvideSpace, Provides>
-      | Exclude<OptionalSpecKeys<NeedSpace, Needs>, Consumes[number]>,
-      | RequiredSpecKeys<ProvideSpace, Provides>
-      | Exclude<RequiredSpecKeys<NeedSpace, Needs>, Consumes[number]>
-    >]?: K extends keyof Provides & keyof ProvideSpace
-      ? ProvideSpace[K]
-      : K extends keyof NeedSpace
-        ? NeedSpace[K]
-        : never;
+      OptionalSpecKeys<ProvideSpace, Provides> | Exclude<OptionalSpecKeys<NeedSpace, Needs>, Consumes[number]>,
+      ReqKeys
+    >]?: HandoffValue<NeedSpace, ProvideSpace, Provides, K>;
   }
-  & {
-    [K in Exclude<Consumes[number], keyof Provides & string>]?: never;
-  }
+  & { [K in Exclude<Consumes[number], keyof Provides & string>]?: never }
 >;
 
 declare const MANAGED_STREAM_BRAND: unique symbol;
@@ -88,9 +73,7 @@ export interface Deferred<out T> {
 }
 
 export type Handle = ManagedStream<unknown, unknown> | Deferred<unknown>;
-
 export type ExtractedHandles = Handle | readonly Handle[] | null | undefined;
-
 export type HandleExtractors<Space> = {
   readonly [K in keyof Space]?: (value: NonNullable<Space[K]>) => ExtractedHandles;
 };
@@ -106,14 +89,6 @@ export interface WorkerScope<out S = unknown> {
   readonly services: S;
 }
 
-export interface AbortHandle {
-  readonly discard: () => void;
-}
-
-export interface RunOptions<S> {
-  readonly services: S;
-}
-
 export interface HostScopeOptions {
   readonly signal: AbortSignal;
   readonly waitUntil: (promise: Promise<unknown>) => void;
@@ -125,8 +100,8 @@ export interface HostScope {
   read<T>(deferred: Deferred<T>): Promise<T>;
   read<T, E>(stream: ManagedStream<T, E>): StreamCursor<T, E>;
   readonly discard: (target: Promise<unknown> | ManagedStream<unknown, unknown>) => void;
-  readonly abort: (call: Promise<unknown>, reason?: unknown) => AbortHandle;
-  readonly run: <I, O, S>(entry: Entry<I, O, S>, facts: NoInfer<I>, options: RunOptions<NoInfer<S>>) => Promise<O>;
+  readonly abort: (call: Promise<unknown>, reason?: unknown) => { readonly discard: () => void };
+  readonly run: <I, O, S>(entry: Entry<I, O, S>, facts: NoInfer<I>, options: { readonly services: NoInfer<S> }) => Promise<O>;
 }
 
 export interface RootHostScope extends HostScope {
@@ -145,9 +120,7 @@ export interface ProducerScopeBase<S, Self extends HostScope & WorkerScope<S>> e
     source: ManagedStream<TIn, EIn>,
     factory: (cursor: StreamCursor<TIn, EIn>, scope: Self) => AsyncIterable<Item>,
   ) => ManagedStream<ResultOk<Item>, ResultErr<Item>>;
-  readonly createDeferred: <T>(
-    factory: (scope: Self) => T | Promise<T>,
-  ) => Deferred<T>;
+  readonly createDeferred: <T>(factory: (scope: Self) => T | Promise<T>) => Deferred<T>;
 }
 
 export type ProducerScope<S = unknown> = ProducerScopeBase<S, ProducerScope<S>>;
@@ -169,14 +142,24 @@ export interface Entry<in out I, out O, in S> {
 }
 
 export type PipelineTarget<I, O, S> = Pipeline<I, O, S> | (() => Pipeline<I, O, S>);
+type SameSpaceTarget = { readonly [SAME_SPACE_TARGET_BRAND]: true };
 
-export interface SameSpaceTarget {
-  readonly [SAME_SPACE_TARGET_BRAND]: true;
-}
-
-export interface IntoEdgeTargetMeta<TargetRq = unknown, ResNeeds = unknown> {
+export interface IntoEdgeTargetMeta<
+  TargetRq = unknown,
+  TargetRs = unknown,
+  ReqProvides = unknown,
+  ReqConsumes extends readonly string[] = readonly string[],
+  ResNeeds = unknown,
+  ResProvides = unknown,
+  ResConsumes extends readonly string[] = readonly string[],
+> {
   readonly targetRq: TargetRq;
+  readonly targetRs: TargetRs;
+  readonly reqProvides: ReqProvides;
+  readonly reqConsumes: ReqConsumes;
   readonly resNeeds: ResNeeds;
+  readonly resProvides: ResProvides;
+  readonly resConsumes: ResConsumes;
 }
 
 export interface NamedIntoStageKind<
@@ -186,18 +169,12 @@ export interface NamedIntoStageKind<
   readonly edges: Edges;
 }
 
-export interface DynamicIntoStageKind<
-  Edge extends IntoEdgeTargetMeta = IntoEdgeTargetMeta,
-> {
+export interface DynamicIntoStageKind<Edge extends IntoEdgeTargetMeta = IntoEdgeTargetMeta> {
   readonly kind: 'into-dynamic';
   readonly edge: Edge;
 }
 
-export type StageKind =
-  | 'through'
-  | 'terminal'
-  | NamedIntoStageKind
-  | DynamicIntoStageKind;
+export type StageKind = 'through' | 'terminal' | NamedIntoStageKind | DynamicIntoStageKind;
 
 export interface Stage<in Rq, in Rs, in S, out Kind extends StageKind = StageKind> {
   readonly name: string;
@@ -209,54 +186,33 @@ export interface DynamicIntoMarker<Edge> {
   readonly edge: Edge;
 }
 
-export const dynamic = <const Edge>(edge: Edge): DynamicIntoMarker<Edge> => ({
-  [DYNAMIC_INTO_BRAND]: true,
-  edge,
-});
+export const dynamic = <const Edge>(edge: Edge): DynamicIntoMarker<Edge> => ({ [DYNAMIC_INTO_BRAND]: true, edge });
 
-type ResolveTargetRq<TargetRq, SpaceRq> = TargetRq extends SameSpaceTarget ? SpaceRq : TargetRq;
-
-interface AnyFactSpaceBrand {
+type AnyFactSpaceBrand = {
   readonly [FACT_SPACE_BRAND]: { readonly request: unknown; readonly response: unknown; readonly services: unknown };
-}
+};
 
-type EdgeTargetRq<Edge, DefaultRq> =
-  Edge extends { readonly target: { readonly [FACT_SPACE_BRAND]: { readonly request: infer TRq } } } ? TRq : DefaultRq;
-
-type EdgeTargetRs<Edge, DefaultRs> =
-  Edge extends { readonly target: { readonly [FACT_SPACE_BRAND]: { readonly response: infer TRs } } } ? TRs : DefaultRs;
-
-type EdgeTargetRqMeta<Edge> =
-  Edge extends { readonly target: { readonly [FACT_SPACE_BRAND]: { readonly request: infer TRq } } } ? TRq : SameSpaceTarget;
-
-type EdgeReqProvides<Edge> =
-  Edge extends { readonly request: { readonly provides: infer P } } ? P : EmptyRecord;
-
-type EdgeReqConsumes<Edge> =
-  Edge extends { readonly request: { readonly consumes: infer C extends readonly string[] } } ? C : readonly [];
-
-type EdgeResNeeds<Edge> =
-  Edge extends { readonly response: { readonly needs: infer N } } ? N : EmptyRecord;
-
-type EdgeResProvides<Edge> =
-  Edge extends { readonly response: { readonly provides: infer P } } ? P : EmptyRecord;
-
-type EdgeResConsumes<Edge> =
-  Edge extends { readonly response: { readonly consumes: infer C extends readonly string[] } } ? C : readonly [];
-
+type ResolveSpace<Space, Default> = Space extends SameSpaceTarget ? Default : Space;
+type EdgeTarget<Edge, Dir extends 'request' | 'response', Fallback> =
+  Edge extends { readonly target: { readonly [FACT_SPACE_BRAND]: Record<Dir, infer T> } } ? T : Fallback;
+type EdgeSpec<Edge, Dir extends 'request' | 'response', Field extends 'needs' | 'provides'> =
+  Edge extends Record<Dir, Record<Field, infer S>> ? S : EmptyRecord;
+type EdgeConsumes<Edge, Dir extends 'request' | 'response'> =
+  Edge extends Record<Dir, { readonly consumes: infer C extends readonly string[] }> ? C : readonly [];
 type AsKeySpec<Space, Spec> = Spec extends KeySpec<Space> ? Spec : EmptyRecord;
+type IsSameSpaceEdge<Edge> = Edge extends { readonly target: AnyFactSpaceBrand } ? false : true;
 
 export type ValidatedIntoEdge<CallerRq, CallerRs, Edge> = {
   readonly target?: AnyFactSpaceBrand;
   readonly request?: {
     readonly needs?: never;
-    readonly provides?: ExactKeySpec<EdgeTargetRq<Edge, CallerRq>, EdgeReqProvides<Edge>>;
+    readonly provides?: ExactKeySpec<EdgeTarget<Edge, 'request', CallerRq>, EdgeSpec<Edge, 'request', 'provides'>>;
     readonly consumes?: ConsumesKey<CallerRq>;
   };
   readonly response?: {
-    readonly needs?: ExactKeySpec<EdgeTargetRs<Edge, CallerRs>, EdgeResNeeds<Edge>>;
-    readonly provides?: ExactKeySpec<CallerRs, EdgeResProvides<Edge>>;
-    readonly consumes?: ConsumesKey<EdgeTargetRs<Edge, CallerRs>>;
+    readonly needs?: ExactKeySpec<EdgeTarget<Edge, 'response', CallerRs>, EdgeSpec<Edge, 'response', 'needs'>>;
+    readonly provides?: ExactKeySpec<CallerRs, EdgeSpec<Edge, 'response', 'provides'>>;
+    readonly consumes?: ConsumesKey<EdgeTarget<Edge, 'response', CallerRs>>;
   };
 };
 
@@ -268,56 +224,70 @@ type EdgeCallFn<CallerRq, CallerRs, ReqNeeds extends KeySpec<CallerRq>, Edge> = 
   facts: HandoffFacts<
     CallerRq,
     ReqNeeds,
-    EdgeTargetRq<Edge, CallerRq>,
-    AsKeySpec<EdgeTargetRq<Edge, CallerRq>, EdgeReqProvides<Edge>>,
-    EdgeReqConsumes<Edge>
+    EdgeTarget<Edge, 'request', CallerRq>,
+    AsKeySpec<EdgeTarget<Edge, 'request', CallerRq>, EdgeSpec<Edge, 'request', 'provides'>>,
+    EdgeConsumes<Edge, 'request'>
   >,
-) => Promise<FactsFromSpec<EdgeTargetRs<Edge, CallerRs>, AsKeySpec<EdgeTargetRs<Edge, CallerRs>, EdgeResNeeds<Edge>>>>;
+) => Promise<FactsFromSpec<
+  EdgeTarget<Edge, 'response', CallerRs>,
+  AsKeySpec<EdgeTarget<Edge, 'response', CallerRs>, EdgeSpec<Edge, 'response', 'needs'>>
+>>;
 
 type EdgeHandoffReturn<CallerRs, Edge> = HandoffFacts<
-  EdgeTargetRs<Edge, CallerRs>,
-  AsKeySpec<EdgeTargetRs<Edge, CallerRs>, EdgeResNeeds<Edge>>,
+  EdgeTarget<Edge, 'response', CallerRs>,
+  AsKeySpec<EdgeTarget<Edge, 'response', CallerRs>, EdgeSpec<Edge, 'response', 'needs'>>,
   CallerRs,
-  AsKeySpec<CallerRs, EdgeResProvides<Edge>>,
-  EdgeResConsumes<Edge>
+  AsKeySpec<CallerRs, EdgeSpec<Edge, 'response', 'provides'>>,
+  EdgeConsumes<Edge, 'response'>
 >;
 
-type EdgeTargetMetaOf<CallerRs, Edge> = IntoEdgeTargetMeta<
-  EdgeTargetRqMeta<Edge>,
-  FactsFromSpec<EdgeTargetRs<Edge, CallerRs>, AsKeySpec<EdgeTargetRs<Edge, CallerRs>, EdgeResNeeds<Edge>>>
+type EdgeTargetMetaOf<Edge> = IntoEdgeTargetMeta<
+  EdgeTarget<Edge, 'request', SameSpaceTarget>,
+  EdgeTarget<Edge, 'response', SameSpaceTarget>,
+  IsSameSpaceEdge<Edge> extends true ? EmptyRecord : EdgeSpec<Edge, 'request', 'provides'>,
+  EdgeConsumes<Edge, 'request'>,
+  EdgeSpec<Edge, 'response', 'needs'>,
+  IsSameSpaceEdge<Edge> extends true ? EmptyRecord : EdgeSpec<Edge, 'response', 'provides'>,
+  IsSameSpaceEdge<Edge> extends true ? readonly [] : EdgeConsumes<Edge, 'response'>
 >;
 
-type NamedIntoScope<CallerRq, CallerRs, ReqNeeds extends KeySpec<CallerRq>, Edges> = {
-  readonly [K in keyof Edges]: EdgeCallFn<CallerRq, CallerRs, ReqNeeds, Edges[K]>;
-};
+// Request type handed into an `into` target: unconsumed pass-through keys keep
+// their caller types, required/consumed-then-provided keys take the target type,
+// and unconsumed optional-provided keys carry `CallerRq[K] | TargetRq[K]`.
+type EdgeHandedOffRq<
+  Meta extends IntoEdgeTargetMeta,
+  CallerRq,
+  TRq = ResolveSpace<Meta['targetRq'], CallerRq>,
+  P extends KeySpec<TRq> = AsKeySpec<TRq, Meta['reqProvides']>,
+  C extends string = Meta['reqConsumes'][number],
+> = Simplify<
+  Pick<CallerRq, Exclude<keyof CallerRq, (keyof P & string) | C>>
+  & { [K in RequiredSpecKeys<TRq, P>]: TRq[K] }
+  & { [K in Exclude<OptionalSpecKeys<TRq, P> & keyof CallerRq, C>]: CallerRq[K] | TRq[K] }
+  & { [K in Exclude<OptionalSpecKeys<TRq, P>, Exclude<keyof CallerRq, C>>]?: TRq[K] }
+>;
 
-type DynamicIntoScope<CallerRq, CallerRs, ReqNeeds extends KeySpec<CallerRq>, Edge> = Readonly<
-  Record<string, EdgeCallFn<CallerRq, CallerRs, ReqNeeds, Edge> | undefined>
+type ExpectedNeedValue<TRs, CallerRs, K extends keyof TRs, Overwrite> =
+  K extends Overwrite ? TRs[K] : K extends keyof CallerRs ? TRs[K] & CallerRs[K] : never;
+
+// Response type accepted from an `into` target: required needs must be present,
+// consumed or required-provided keys may carry target types, and every other
+// pass-through key must stay assignable to CallerRs (or be absent if foreign).
+type EdgeExpectedTargetRs<
+  Meta extends IntoEdgeTargetMeta,
+  CallerRs,
+  TRs = ResolveSpace<Meta['targetRs'], CallerRs>,
+  RN extends KeySpec<TRs> = AsKeySpec<TRs, Meta['resNeeds']>,
+  RP extends KeySpec<CallerRs> = AsKeySpec<CallerRs, Meta['resProvides']>,
+  Overwrite extends string = Meta['resConsumes'][number] | (RequiredSpecKeys<CallerRs, RP> & string),
+> = Simplify<
+  { [K in RequiredSpecKeys<TRs, RN>]: ExpectedNeedValue<TRs, CallerRs, K, Overwrite> }
+  & { [K in OptionalSpecKeys<TRs, RN>]?: ExpectedNeedValue<TRs, CallerRs, K, Overwrite> }
+  & { [K in Exclude<KnownKeys<TRs>, keyof RN>]?: K extends Overwrite ? TRs[K] : K extends keyof CallerRs ? CallerRs[K] : never }
+  & { [K in Exclude<KnownKeys<CallerRs>, KnownKeys<TRs> | keyof RN | Overwrite>]?: CallerRs[K] }
 >;
 
 type ReturnArmFacts<Rs, Ret> = Ret extends KeySpec<Rs> ? FactsFromSpec<Rs, Ret> : never;
-
-type NamedIntoReturn<CallerRs, Edges, Ret> =
-  | { [K in keyof Edges]: EdgeHandoffReturn<CallerRs, Edges[K]> }[keyof Edges]
-  | ReturnArmFacts<CallerRs, Ret>;
-
-type DynamicIntoReturn<CallerRs, Edge, Ret> =
-  | EdgeHandoffReturn<CallerRs, Edge>
-  | ReturnArmFacts<CallerRs, Ret>;
-
-type ThroughReturn<
-  Rs,
-  ResNeeds extends KeySpec<Rs>,
-  ResProvides extends KeySpec<Rs>,
-  ResConsumes extends readonly string[],
-  Ret,
-> =
-  | HandoffFacts<Rs, ResNeeds, Rs, ResProvides, ResConsumes>
-  | ReturnArmFacts<Rs, Ret>;
-
-type NamedIntoMetaMap<CallerRs, Edges> = {
-  readonly [K in keyof Edges & string]: EdgeTargetMetaOf<CallerRs, Edges[K]>;
-};
 
 export interface FactSpaceOptions<Rq, Rs> {
   readonly request?: HandleExtractors<Rq>;
@@ -344,9 +314,9 @@ export interface FactSpace<Rq, Rs, S = unknown> {
     readonly through?: never;
     readonly execute: (
       facts: FactsFromSpec<Rq, ReqNeeds>,
-      scope: StageScope<S, never, DynamicIntoScope<Rq, Rs, ReqNeeds, Edge>>,
-    ) => Promise<DynamicIntoReturn<Rs, Edge, Ret>>;
-  }): Stage<Rq, Rs, S, DynamicIntoStageKind<EdgeTargetMetaOf<Rs, Edge>>>;
+      scope: StageScope<S, never, Readonly<Record<string, EdgeCallFn<Rq, Rs, ReqNeeds, Edge> | undefined>>>,
+    ) => Promise<EdgeHandoffReturn<Rs, Edge> | ReturnArmFacts<Rs, Ret>>;
+  }): Stage<Rq, Rs, S, DynamicIntoStageKind<EdgeTargetMetaOf<Edge>>>;
 
   // Named `into` stage
   defineStage<
@@ -361,9 +331,9 @@ export interface FactSpace<Rq, Rs, S = unknown> {
     readonly through?: never;
     readonly execute: (
       facts: FactsFromSpec<Rq, ReqNeeds>,
-      scope: StageScope<S, never, NamedIntoScope<Rq, Rs, ReqNeeds, Edges>>,
-    ) => Promise<NamedIntoReturn<Rs, Edges, Ret>>;
-  }): Stage<Rq, Rs, S, NamedIntoStageKind<NamedIntoMetaMap<Rs, Edges>>>;
+      scope: StageScope<S, never, { readonly [K in keyof Edges]: EdgeCallFn<Rq, Rs, ReqNeeds, Edges[K]> }>,
+    ) => Promise<{ [K in keyof Edges]: EdgeHandoffReturn<Rs, Edges[K]> }[keyof Edges] | ReturnArmFacts<Rs, Ret>>;
+  }): Stage<Rq, Rs, S, NamedIntoStageKind<{ readonly [K in keyof Edges & string]: EdgeTargetMetaOf<Edges[K]> }>>;
 
   // `through` stage
   defineStage<
@@ -380,25 +350,13 @@ export interface FactSpace<Rq, Rs, S = unknown> {
     readonly return?: Ret;
     readonly into?: never;
     readonly through: {
-      readonly request?: {
-        readonly needs?: ReqNeeds;
-        readonly provides?: ReqProvides;
-        readonly consumes?: ReqConsumes;
-      };
-      readonly response?: {
-        readonly needs?: ResNeeds;
-        readonly provides?: ResProvides;
-        readonly consumes?: ResConsumes;
-      };
+      readonly request?: { readonly needs?: ReqNeeds; readonly provides?: ReqProvides; readonly consumes?: ReqConsumes };
+      readonly response?: { readonly needs?: ResNeeds; readonly provides?: ResProvides; readonly consumes?: ResConsumes };
     };
     readonly execute: (
       facts: FactsFromSpec<Rq, ReqNeeds>,
-      scope: StageScope<
-        S,
-        (facts: HandoffFacts<Rq, ReqNeeds, Rq, ReqProvides, ReqConsumes>) => Promise<FactsFromSpec<Rs, ResNeeds>>,
-        never
-      >,
-    ) => Promise<ThroughReturn<Rs, ResNeeds, ResProvides, ResConsumes, Ret>>;
+      scope: StageScope<S, (facts: HandoffFacts<Rq, ReqNeeds, Rq, ReqProvides, ReqConsumes>) => Promise<FactsFromSpec<Rs, ResNeeds>>>,
+    ) => Promise<HandoffFacts<Rs, ResNeeds, Rs, ResProvides, ResConsumes> | ReturnArmFacts<Rs, Ret>>;
   }): Stage<Rq, Rs, S, 'through'>;
 
   // Terminal stage
@@ -411,10 +369,7 @@ export interface FactSpace<Rq, Rs, S = unknown> {
     readonly return: Ret;
     readonly through?: never;
     readonly into?: never;
-    readonly execute: (
-      facts: FactsFromSpec<Rq, ReqNeeds>,
-      scope: StageScope<S, never, never>,
-    ) => Promise<FactsFromSpec<Rs, Ret>>;
+    readonly execute: (facts: FactsFromSpec<Rq, ReqNeeds>, scope: StageScope<S>) => Promise<FactsFromSpec<Rs, Ret>>;
   }): Stage<Rq, Rs, S, 'terminal'>;
 
   // Compose terminal pipeline
@@ -441,8 +396,8 @@ export interface FactSpace<Rq, Rs, S = unknown> {
     readonly ending: Stage<Rq, Rs, S, NamedIntoStageKind<EdgesMeta>>;
     readonly targets: {
       readonly [K in keyof EdgesMeta]: PipelineTarget<
-        ResolveTargetRq<EdgesMeta[K]['targetRq'], Rq>,
-        EdgesMeta[K]['resNeeds'],
+        EdgeHandedOffRq<EdgesMeta[K], Rq>,
+        EdgeExpectedTargetRs<EdgesMeta[K], Rs>,
         S
       >;
     };
@@ -452,15 +407,15 @@ export interface FactSpace<Rq, Rs, S = unknown> {
   compose<
     const EntrySpec extends ExactKeySpec<Rq, EntrySpec>,
     const ExitSpec extends ExactKeySpec<Rs, ExitSpec>,
-    EdgeMeta extends IntoEdgeTargetMeta,
+    EndingKind extends DynamicIntoStageKind,
   >(spec: {
     readonly entry: EntrySpec;
     readonly exit: ExitSpec;
     readonly stages?: readonly Stage<Rq, Rs, S, 'through'>[];
-    readonly ending: Stage<Rq, Rs, S, DynamicIntoStageKind<EdgeMeta>>;
+    readonly ending: Stage<Rq, Rs, S, EndingKind>;
     readonly targets: Readonly<Record<string, PipelineTarget<
-      ResolveTargetRq<EdgeMeta['targetRq'], Rq>,
-      EdgeMeta['resNeeds'],
+      EdgeHandedOffRq<EndingKind['edge'], Rq>,
+      UnionToIntersection<EdgeExpectedTargetRs<EndingKind['edge'], Rs>>,
       S
     >>>;
   }): Pipeline<FactsFromSpec<Rq, EntrySpec>, FactsFromSpec<Rs, ExitSpec>, S>;
@@ -471,6 +426,10 @@ export interface FactSpace<Rq, Rs, S = unknown> {
 export type RawExtractor = (value: unknown) => ExtractedHandles;
 export type ExtractorMap = ReadonlyMap<string, RawExtractor>;
 export type NormalizedSpec = ReadonlyMap<string, Presence>;
+
+export const EMPTY_SPEC: NormalizedSpec = new Map();
+export const EMPTY_CONSUMES: readonly string[] = Object.freeze([]);
+export const EMPTY_EXTRACTORS: ExtractorMap = new Map();
 
 export interface FactSpaceInternal {
   readonly requestExtractors: ExtractorMap;
@@ -485,28 +444,20 @@ export interface NormalizedDirectionEdge {
 
 export interface NormalizedIntoEdge {
   readonly targetSpace: FactSpaceInternal | null;
-  readonly request: {
-    readonly provides: NormalizedSpec;
-    readonly consumes: readonly string[];
-  };
+  readonly request: { readonly provides: NormalizedSpec; readonly consumes: readonly string[] };
   readonly response: NormalizedDirectionEdge;
 }
 
 export type StageInternalKind =
   | { readonly kind: 'terminal' }
-  | {
-    readonly kind: 'through';
-    readonly request: NormalizedDirectionEdge;
-    readonly response: NormalizedDirectionEdge;
-  }
-  | {
-    readonly kind: 'into-named';
-    readonly edges: ReadonlyMap<string, NormalizedIntoEdge>;
-  }
-  | {
-    readonly kind: 'into-dynamic';
-    readonly edge: NormalizedIntoEdge;
-  };
+  | { readonly kind: 'through'; readonly request: NormalizedDirectionEdge; readonly response: NormalizedDirectionEdge }
+  | { readonly kind: 'into-named'; readonly edges: ReadonlyMap<string, NormalizedIntoEdge> }
+  | { readonly kind: 'into-dynamic'; readonly edge: NormalizedIntoEdge };
+
+export const edgeForTarget = (
+  detail: Extract<StageInternalKind, { kind: 'into-named' | 'into-dynamic' }>,
+  targetKey: string,
+): NormalizedIntoEdge => (detail.kind === 'into-named' ? detail.edges.get(targetKey)! : detail.edge);
 
 export interface StageInternal {
   readonly name: string;

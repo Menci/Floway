@@ -523,4 +523,183 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     expect(logs.some(l => l.error === pendingCallPanic)).toBe(true);
     expect(logs.some(l => l.error === unreadDeferredPanic)).toBe(true);
   });
+
+  it('transfers Deferred custody cleanly across scope.run discard and stream EOF without double-reporting, supports nested Deferreds in TEST_MODE, closes sync createDeferred scopes immediately, and guards detach when waitUntil throws', async () => {
+    const runBoom = new Error('sub-run-deferred-boom');
+    const streamBoom = new Error('stream-yielded-deferred-boom');
+    const lateDrainBoom = new Error('late-drain-deferred-boom');
+
+    // 1. Sub-pipeline created via scope.run returns a rejected Deferred; caller discards sub-run before reading or skipping.
+    const subDefSpace = defineFacts<Record<never, never>, { d: Deferred<number> }>();
+    const subDefEntry = asEntry(subDefSpace.compose({
+      entry: {},
+      exit: { d: required },
+      ending: subDefSpace.defineStage({
+        name: 'sub-def-creator',
+        return: { d: required },
+        execute: async (_facts, scope) => ({
+          d: scope.createDeferred(() => { throw runBoom; }),
+        }),
+      }),
+    }));
+
+    const parentSpace = defineFacts<{ readDeferred: boolean }, { caught: boolean }>();
+    const parentEntry = asEntry(parentSpace.compose({
+      entry: { readDeferred: required },
+      exit: { caught: required },
+      ending: parentSpace.defineStage({
+        name: 'parent-run-consumer',
+        request: { needs: { readDeferred: required } },
+        return: { caught: required },
+        execute: async (facts, scope) => {
+          const sub = scope.run(subDefEntry, {}, { services: {} });
+          const { d } = await sub;
+          scope.abort(sub).discard();
+          if (facts.readDeferred) {
+            await expect(scope.read(d)).rejects.toBe(runBoom);
+            return { caught: true };
+          }
+          return { caught: false };
+        },
+      }),
+    }));
+
+    // 1a. Caller reads the Deferred after discarding scope.run -> ZERO background report.
+    const bgRead: Promise<unknown>[] = [];
+    const logsRead: LogEntry[] = [];
+    const hostRead = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: p => { bgRead.push(p); },
+      log: l => { logsRead.push(l); },
+    });
+    const cRead = hostRead.run(parentEntry, { readDeferred: true }, { services: {} });
+    expect(await cRead).toEqual({ caught: true });
+    hostRead.abort(cRead).discard();
+    hostRead.close();
+    expect(bgRead).toHaveLength(0);
+    expect(logsRead).toHaveLength(0);
+
+    // 1b. Caller ignores the Deferred -> outer call discard anchors and reports ONCE.
+    const bgUnread: Promise<unknown>[] = [];
+    const logsUnread: LogEntry[] = [];
+    const hostUnread = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: p => { bgUnread.push(p); },
+      log: l => { logsUnread.push(l); },
+    });
+    const cUnread = hostUnread.run(parentEntry, { readDeferred: false }, { services: {} });
+    expect(await cUnread).toEqual({ caught: false });
+    hostUnread.abort(cUnread).discard();
+    hostUnread.close();
+    expect(await Promise.allSettled(bgUnread)).toEqual([{ status: 'rejected', reason: runBoom }]);
+    expect(logsUnread.filter(l => l.error === runBoom)).toHaveLength(1);
+
+    // 2. Stream producer yields a Deferred (which rejects) and hits EOF BEFORE consumer reads it -> ZERO premature/double report.
+    //    Also tests nested Deferred inside Deferred resolved value in TEST_MODE and synchronous createDeferred scope closure.
+    const nestedSpace = defineFacts<Record<never, never>, {
+      stream: ManagedStream<{ d: Deferred<number> }, never>;
+      outerDef: Deferred<{ inner: Deferred<string> }>;
+      lateStream: ManagedStream<number, never>;
+    }>();
+    const nestedEntry = asEntry(nestedSpace.compose({
+      entry: {},
+      exit: { stream: required, outerDef: required, lateStream: required },
+      ending: nestedSpace.defineStage({
+        name: 'nested-and-sync-checks',
+        return: { stream: required, outerDef: required, lateStream: required },
+        execute: async (_facts, scope) => {
+          let capturedSyncProducer: typeof scope | null = null;
+          const syncDef = scope.createDeferred(producer => {
+            capturedSyncProducer = producer;
+            return 'sync-value';
+          });
+          // Producer scope of a synchronous createDeferred must be closed immediately before createDeferred returns.
+          expect(() => capturedSyncProducer!.createDeferred(() => 1)).toThrow(/exited or closed scope/);
+
+          const outerDef = scope.createDeferred(async () => ({ inner: syncDef }));
+
+          const stream = scope.createStream(async function* (producer) {
+            const d = producer.createDeferred(() => { throw streamBoom; });
+            yield ok({ d });
+          });
+
+          const lateStream = scope.createStream(async function* (producer) {
+            try {
+              yield ok(1);
+            } finally {
+              producer.createDeferred(() => { throw lateDrainBoom; });
+            }
+          });
+
+          return { stream, outerDef, lateStream };
+        },
+      }),
+    }));
+
+    const bgNested: Promise<unknown>[] = [];
+    const logsNested: LogEntry[] = [];
+    const hostNested = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: p => { bgNested.push(p); },
+      log: l => { logsNested.push(l); },
+    });
+    const cNested = hostNested.run(nestedEntry, {}, { services: {} });
+    const nestedRes = await cNested;
+
+    // Nested Deferred inside Deferred resolves cleanly in TEST_MODE.
+    const outerVal = await hostNested.read(nestedRes.outerDef);
+    expect(await hostNested.read(outerVal.inner)).toBe('sync-value');
+
+    // Drain stream completely to EOF BEFORE reading the yielded rejected Deferred.
+    const streamCursor = hostNested.read(nestedRes.stream);
+    const firstStep = await streamCursor.next();
+    expect(firstStep.done).toBe(false);
+    expect(await streamCursor.next()).toEqual({ done: true, value: undefined });
+    expect(bgNested).toHaveLength(0);
+    if (!firstStep.done && firstStep.value.ok) {
+      await expect(hostNested.read(firstStep.value.value.d)).rejects.toBe(streamBoom);
+    }
+
+    // Discard call (triggers background drain of lateStream whose finally creates an unread rejected Deferred).
+    hostNested.abort(cNested).discard();
+    hostNested.close();
+    const settledNested: PromiseSettledResult<unknown>[] = [];
+    while (settledNested.length < bgNested.length) {
+      const batch = bgNested.slice(settledNested.length);
+      settledNested.push(...await Promise.allSettled(batch));
+    }
+    const rejectedNested = settledNested
+      .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+      .map(r => r.reason);
+    expect(rejectedNested).toEqual([lateDrainBoom]);
+    expect(logsNested.filter(l => l.error === streamBoom)).toHaveLength(0);
+    expect(logsNested.filter(l => l.error === lateDrainBoom)).toHaveLength(1);
+
+    // 3. When waitUntil throws synchronously, scope.detach must NOT execute the worker callback in a microtask.
+    let detachedRanAfterThrow = false;
+    const detachThrowSpace = defineFacts<Record<never, never>, { ok: boolean }>();
+    const detachThrowEntry = asEntry(detachThrowSpace.compose({
+      entry: {},
+      exit: { ok: required },
+      ending: detachThrowSpace.defineStage({
+        name: 'detach-waituntil-throws',
+        return: { ok: required },
+        execute: async (_facts, scope) => {
+          expect(() => scope.detach(() => { detachedRanAfterThrow = true; })).toThrow('waitUntil-closed');
+          return { ok: true };
+        },
+      }),
+    }));
+    const hostThrow = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: () => { throw new Error('waitUntil-closed'); },
+      log: () => {},
+    });
+    const cThrow = hostThrow.run(detachThrowEntry, {}, { services: {} });
+    expect(await cThrow).toEqual({ ok: true });
+    hostThrow.abort(cThrow).discard();
+    hostThrow.close();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(detachedRanAfterThrow).toBe(false);
+  });
 });

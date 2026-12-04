@@ -12,7 +12,6 @@ import {
   deleteHeader,
   getHeaders,
   required,
-  unwrapSecret,
   type HttpHeaders,
   type Stage,
 } from '@floway-dev/pipeline';
@@ -106,7 +105,7 @@ export const parseAnthropicMessagesHttpBody = (
 
   const rawBetas = getHeaders(headers, 'anthropic-beta');
   const anthropicBeta = parseAnthropicBetaHeader(
-    rawBetas.length === 0 ? null : rawBetas.map(unwrapSecret).join(','),
+    rawBetas.length === 0 ? null : rawBetas.join(','),
   );
   const payload = parsed as unknown as AnthropicMessagesPayload;
 

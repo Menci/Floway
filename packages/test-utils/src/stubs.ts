@@ -1,11 +1,7 @@
 import { testFetcher } from './mock-fetch.ts';
 import type {
-  FlagDefaults,
-  InternalModel,
   PerformanceTelemetryContext,
-  TelemetryModelIdentity,
   UpstreamModel,
-  UpstreamPlugin,
   UpstreamRuntimeRepo,
   UpstreamServices,
   UpstreamSnapshot,
@@ -52,23 +48,6 @@ export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): Upstr
   ...overrides,
 });
 
-export const stubInternalModel = (
-  overrides: Partial<InternalModel> = {},
-): InternalModel => ({
-  id: 'test-model',
-  limits: {},
-  kind: 'chat',
-  endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
-  ...overrides,
-});
-
-export const testTelemetryModelIdentity: TelemetryModelIdentity = {
-  model: 'test-model',
-  upstream: 'test-upstream',
-  modelKey: 'test-model-key',
-  pricing: null,
-};
-
 export const mockPerfTelemetryContext = (overrides: Partial<PerformanceTelemetryContext> = {}): PerformanceTelemetryContext => ({
   keyId: 'test-key',
   model: 'test-model',
@@ -76,12 +55,4 @@ export const mockPerfTelemetryContext = (overrides: Partial<PerformanceTelemetry
   operation: 'chat',
   runtimeLocation: 'SJC',
   ...overrides,
-});
-
-export const stubUpstreamPlugin = (overrides: Partial<UpstreamPlugin> = {}): UpstreamPlugin => ({
-  kind: overrides.kind ?? 'custom',
-  defaultFlags: overrides.defaultFlags ?? ({} as FlagDefaults),
-  pipelines: overrides.pipelines ?? {},
-  getModels: overrides.getModels ?? (() => Promise.resolve([])),
-  runScheduledTask: overrides.runScheduledTask ?? (() => Promise.resolve()),
 });

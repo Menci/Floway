@@ -12,7 +12,6 @@ import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import {
   getHeader,
   required,
-  unwrapSecret,
   type HostScope,
   type Stage,
   type WorkerScope,
@@ -44,7 +43,7 @@ const retryTimeForError = <Op extends UpstreamOp>(answer: FailoverAnswer<Op>): n
   if (headers === undefined) return null;
   const raw = getHeader(headers, 'retry-after');
   if (raw === undefined) return null;
-  const value = unwrapSecret(raw).trim();
+  const value = raw.trim();
   if (value.length === 0) return null;
 
   const now = Date.now();

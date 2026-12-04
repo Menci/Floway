@@ -8,7 +8,8 @@ import type {
   ChatGPTUpstreamState,
 } from '../../../../src/state.ts';
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from '../../../upstream-state-repo.ts';
-import { getHeader, isSecret, required, unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
+import { getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pipeline';
+import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
   defineUpstreamOpFacts,
@@ -123,7 +124,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       },
     });
 
-    const authHeader = getHeader(seenHeaders, 'authorization');
+    const authHeader = seenHeaders.find(([name]) => name.toLowerCase() === 'authorization')?.[1];
     expect(authHeader).toBeDefined();
     expect(isSecret(authHeader)).toBe(true);
     expect(unwrapSecret(authHeader!)).toBe('Bearer at_cached');
@@ -159,9 +160,9 @@ describe('createChatGPTAuthAndRetryStage', () => {
       },
       services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }),
       next: async (childFacts, childScope) => {
-        const auth = getHeader(childFacts['http.headers'], 'authorization')!;
+        const auth = childFacts['http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         expect(isSecret(auth)).toBe(true);
-        observedBearers.push(unwrapSecret(auth));
+        observedBearers.push(unwrapSecret(auth!));
         childSignals.push(childScope.signal);
 
         if (observedBearers.length === 1) {
@@ -231,7 +232,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       const { error } = result.answer.outcome;
       expect(error.source).toBe('upstream');
       expect(error.status).toBe(429);
-      expect(unwrapSecret(getHeader(error.headers ?? [], 'retry-after')!)).toBe('75');
+      expect(getHeader(error.headers ?? [], 'retry-after')).toBe('75');
       expect(JSON.parse(new TextDecoder().decode(error.body!))).toEqual(raw429Body);
     }
     // Rate limit must NOT mark credential terminal.
@@ -279,7 +280,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
     expect(result.answer.outcome.kind).toBe('error');
     if (result.answer.outcome.kind === 'error') {
       expect(result.answer.outcome.error.status).toBe(429);
-      expect(unwrapSecret(getHeader(result.answer.outcome.error.headers ?? [], 'retry-after')!)).toBe('30');
+      expect(getHeader(result.answer.outcome.error.headers ?? [], 'retry-after')).toBe('30');
     }
   });
 
@@ -496,7 +497,8 @@ describe('createChatGPTAuthAndRetryStage', () => {
       },
       services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }),
       next: async childFacts => {
-        const bearer = unwrapSecret(getHeader(childFacts['http.headers'], 'authorization')!);
+        const auth = childFacts['http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
+        const bearer = unwrapSecret(auth!);
         observedBearers.push(bearer);
         if (observedBearers.length === 1) {
           // Simulate a concurrent isolate writing a newer access token before

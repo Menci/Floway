@@ -5,6 +5,7 @@ import { protocolErrorHeaders, protocolErrorStatus } from '../../common/errors.t
 import type { GatewayOpFactSpace, GatewayServices } from '../../common/facts.ts';
 import {
   err,
+  headersToPlainEntries,
   ok,
   required,
   type Result,
@@ -14,7 +15,6 @@ import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@flow
 import {
   encodeJsonBody,
   headersFromWebHeaders,
-  headersToWireLines,
   type HttpResponseFact,
   type ProtocolError,
   type StreamWrapperScope,
@@ -188,7 +188,7 @@ export const executePairwiseTranslation = async <
     if (upstreamError.source === 'upstream') {
       const status = protocolErrorStatus(upstreamError, targetAnswer.http);
       const rawHeaders = protocolErrorHeaders(upstreamError, targetAnswer.http);
-      const wireLines = headersToWireLines(rawHeaders);
+      const wireLines = headersToPlainEntries(rawHeaders);
       scope.services.dump?.upstreamApiError({
         status,
         headers: wireLines,

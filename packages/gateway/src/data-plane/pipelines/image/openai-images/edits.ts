@@ -25,7 +25,6 @@ import {
   asEntry,
   getHeader,
   required,
-  unwrapSecret,
   type Entry,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
@@ -220,8 +219,7 @@ const parseOpenAIImagesEditsHttpStage = editsSpace.defineStage({
       };
     };
 
-    const rawContentType = getHeader(facts['http.headers'], 'content-type');
-    const contentType = rawContentType === undefined ? undefined : unwrapSecret(rawContentType);
+    const contentType = getHeader(facts['http.headers'], 'content-type');
     if (contentType === undefined) {
       return invalid('OpenAI Images Edits request body must use application/json or multipart/form-data.');
     }

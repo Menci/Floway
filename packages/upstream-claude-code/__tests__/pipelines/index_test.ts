@@ -7,7 +7,7 @@ import type {
   ClaudeCodeQuotaSnapshotEntry,
   ClaudeCodeUpstreamState,
 } from '../../src/state.ts';
-import { asEntry, createHostScope, getHeader, unwrapSecret, type HttpHeaders } from '@floway-dev/pipeline';
+import { asEntry, createHostScope, getHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { readJsonRequest, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
@@ -243,7 +243,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     expect(first.answer.http?.status).toBe(429);
     expect(first.answer.outcome.kind).toBe('error');
     if (first.answer.outcome.kind === 'error') {
-      expect(unwrapSecret(getHeader(first.answer.outcome.error.headers ?? [], 'retry-after')!)).toBe(quotaHeaders['retry-after']);
+      expect(getHeader(first.answer.outcome.error.headers ?? [], 'retry-after')).toBe(quotaHeaders['retry-after']);
       expect(JSON.parse(new TextDecoder().decode(first.answer.outcome.error.body!))).toEqual(upstreamBody);
     }
     expect(readQuotaEntry()).toMatchObject({
@@ -316,7 +316,7 @@ describe('Claude Code composed anthropicMessages pipeline', () => {
     if (answer.outcome.kind === 'error') {
       expect(answer.outcome.error.status).toBe(429);
       expect(answer.outcome.error.source).toBe('upstream');
-      expect(unwrapSecret(getHeader(answer.outcome.error.headers ?? [], 'retry-after')!)).toBe('120');
+      expect(getHeader(answer.outcome.error.headers ?? [], 'retry-after')).toBe('120');
     }
     expect(currentState().accounts[0].state).toBe('active');
   });

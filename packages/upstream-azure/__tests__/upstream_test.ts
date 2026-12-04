@@ -7,10 +7,10 @@ import {
   createHostScope,
   getHeader,
   isSecret,
-  unwrapSecret,
   type HostScope,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
+import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import {
   jsonResponse,
@@ -605,15 +605,17 @@ describe('azureUpstreamPlugin', () => {
     });
 
     const oai = openAiHeaders(config);
-    expect(isSecret(getHeader(oai, 'api-key'))).toBe(true);
-    expect(unwrapSecret(getHeader(oai, 'api-key')!)).toBe('az-secret-key');
-    expect(isSecret(getHeader(oai, 'content-type'))).toBe(false);
+    const oaiKey = oai.find(([name]) => name.toLowerCase() === 'api-key')?.[1];
+    expect(isSecret(oaiKey)).toBe(true);
+    expect(unwrapSecret(oaiKey!)).toBe('az-secret-key');
+    expect(getHeader(oai, 'content-type')).toBe('application/json');
 
     const ant = anthropicHeaders(config, ['context-1m']);
-    expect(isSecret(getHeader(ant, 'x-api-key'))).toBe(true);
-    expect(unwrapSecret(getHeader(ant, 'x-api-key')!)).toBe('az-secret-key');
-    expect(isSecret(getHeader(ant, 'anthropic-version'))).toBe(false);
-    expect(isSecret(getHeader(ant, 'anthropic-beta'))).toBe(false);
+    const antKey = ant.find(([name]) => name.toLowerCase() === 'x-api-key')?.[1];
+    expect(isSecret(antKey)).toBe(true);
+    expect(unwrapSecret(antKey!)).toBe('az-secret-key');
+    expect(getHeader(ant, 'anthropic-version')).toBeDefined();
+    expect(getHeader(ant, 'anthropic-beta')).toBe('context-1m');
   });
 
   test('openaiCompletions supports stream and json responses, and openaiImagesGenerations appends api-version=preview', async () => {

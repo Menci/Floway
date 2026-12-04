@@ -13,7 +13,6 @@ import {
   ok,
   required,
   setHeader,
-  unwrapSecret,
   type HttpHeaders,
   type ManagedStream,
   type ProducerScope,
@@ -103,8 +102,7 @@ export const sseResponseHeaders = (http: Pick<HttpResponseFact, 'headers'> | nul
 
 export const jsonResponseHeaders = (http: HttpResponseFact | null): HttpHeaders => {
   const filtered = filterResponseHeaders(http?.headers ?? []);
-  const rawContentType = getHeader(filtered, 'content-type');
-  const contentType = rawContentType === undefined ? null : unwrapSecret(rawContentType);
+  const contentType = getHeader(filtered, 'content-type') ?? null;
   return contentType !== null && isJsonMediaType(contentType)
     ? filtered
     : setHeader(filtered, 'content-type', 'application/json');
