@@ -1,203 +1,44 @@
-import type { Err, Ok, Result } from './result.ts';
+import { validateCompose } from './compose.ts';
+import {
+  EMPTY_EXTRACTORS,
+  normalizeDirectionEdge,
+  normalizeExtractors,
+  normalizeIntoEdge,
+  normalizeSpec,
+  pipelineInternals,
+  spaceInternals,
+  stageInternals,
+} from './ir.ts';
+import type { FactSpaceInternal, NormalizedIntoEdge, StageInternal, StageInternalKind } from './ir.ts';
+import type { StageScope } from '../scope.ts';
+import { DYNAMIC_INTO_BRAND } from '../spec.ts';
+import type {
+  ConsumesKey,
+  DynamicIntoMarker,
+  DynamicIntoStageKind,
+  EmptyRecord,
+  ExactKeySpec,
+  FactsFromSpec,
+  HandleExtractors,
+  HandoffFacts,
+  IntoEdgeTargetMeta,
+  KeySpec,
+  MergeSpace,
+  NamedIntoStageKind,
+  OptionalSpecKeys,
+  Pipeline,
+  PipelineTarget,
+  RequiredSpecKeys,
+  Simplify,
+  Stage,
+} from '../spec.ts';
 
-export const required: unique symbol = Symbol('required');
-export const optional: unique symbol = Symbol('optional');
-
-export type Presence = typeof required | typeof optional;
-export type KeySpec<Space> = { readonly [K in keyof Space]?: Presence };
-export type ExactKeySpec<Space, Spec> = KeySpec<Space> & {
-  readonly [K in keyof Spec]?: K extends keyof Space ? Presence : never;
-};
-export type Simplify<T> = { [K in keyof T]: T[K] } & {};
-export type EmptyRecord = Record<never, never>;
-export type MergeSpace<Base, Extra> = Simplify<Omit<Base, keyof Extra> & Extra>;
-
-type KnownKeys<T> = { [K in keyof T]: string extends K ? never : number extends K ? never : K }[keyof T];
-type UnionToIntersection<U> = (U extends any ? (value: U) => void : never) extends (value: infer I) => void ? I : never;
-
-export type RequiredSpecKeys<Space, Spec extends KeySpec<Space>> = {
-  [K in keyof Spec & keyof Space]-?: [Spec[K]] extends [typeof required] ? K : never;
-}[keyof Spec & keyof Space];
-
-export type OptionalSpecKeys<Space, Spec extends KeySpec<Space>> = {
-  [K in keyof Spec & keyof Space]-?: [Spec[K]] extends [typeof optional] ? K : never;
-}[keyof Spec & keyof Space];
-
-export type FactsFromSpec<Space, Spec extends KeySpec<Space>> = Simplify<
-  { [K in RequiredSpecKeys<Space, Spec>]: Space[K] }
-  & { [K in OptionalSpecKeys<Space, Spec>]?: Space[K] }
->;
-
-export type ConsumesKey<Space> = readonly (keyof Space & string)[];
-
-type HandoffValue<NeedSpace, ProvideSpace, Provides, K> =
-  K extends keyof Provides & keyof ProvideSpace
-    ? ProvideSpace[K]
-    : K extends keyof NeedSpace ? NeedSpace[K] : never;
-
-export type HandoffFacts<
-  NeedSpace,
-  Needs extends KeySpec<NeedSpace>,
-  ProvideSpace,
-  Provides extends KeySpec<ProvideSpace>,
-  Consumes extends readonly string[],
-  ReqKeys = RequiredSpecKeys<ProvideSpace, Provides> | Exclude<RequiredSpecKeys<NeedSpace, Needs>, Consumes[number]>,
-> = Simplify<
-  { [K in ReqKeys & PropertyKey]: HandoffValue<NeedSpace, ProvideSpace, Provides, K> }
-  & {
-    [K in Exclude<
-      OptionalSpecKeys<ProvideSpace, Provides> | Exclude<OptionalSpecKeys<NeedSpace, Needs>, Consumes[number]>,
-      ReqKeys
-    >]?: HandoffValue<NeedSpace, ProvideSpace, Provides, K>;
-  }
-  & { [K in Exclude<Consumes[number], keyof Provides & string>]?: never }
->;
-
-declare const MANAGED_STREAM_BRAND: unique symbol;
-declare const DEFERRED_BRAND: unique symbol;
-declare const STAGE_BRAND: unique symbol;
-declare const PIPELINE_BRAND: unique symbol;
-declare const ENTRY_BRAND: unique symbol;
 declare const FACT_SPACE_BRAND: unique symbol;
 declare const SAME_SPACE_TARGET_BRAND: unique symbol;
 
-export const DYNAMIC_INTO_BRAND: unique symbol = Symbol('dynamicInto');
-
-export interface ManagedStream<out T, out E = never> {
-  readonly [MANAGED_STREAM_BRAND]: { readonly value: T; readonly error: E };
-}
-
-export interface Deferred<out T> {
-  readonly [DEFERRED_BRAND]: { readonly value: T };
-}
-
-export type Handle = ManagedStream<unknown, unknown> | Deferred<unknown>;
-export type ExtractedHandles = Handle | readonly Handle[] | null | undefined;
-export type HandleExtractors<Space> = {
-  readonly [K in keyof Space]?: (value: NonNullable<Space[K]>) => ExtractedHandles;
-};
-
-export interface StreamCursor<T, E> extends AsyncIterable<Result<T, E>> {
-  readonly next: () => Promise<IteratorResult<Result<T, E>, void>>;
-  readonly discard: () => void;
-  readonly [Symbol.asyncIterator]: () => AsyncIterator<Result<T, E>, void, undefined>;
-}
-
-export type BackgroundErrorContext =
-  | 'discarded-call'
-  | 'stream-drain'
-  | 'unread-deferred'
-  | 'pending-deferred'
-  | 'detached-worker';
-
-export interface WorkerScope<out S = unknown> {
-  readonly services: S;
-}
-
-export interface RunOptions<S> {
-  readonly services: S;
-  readonly scopeServices?: (services: S, stageName: string) => S;
-}
-
-export interface HostScopeOptions {
-  readonly signal: AbortSignal;
-  readonly waitUntil: (promise: Promise<unknown>) => void;
-  readonly onBackgroundError?: (error: unknown, context: BackgroundErrorContext) => void;
-  readonly strict?: boolean;
-}
-
-export interface HostScope {
-  readonly signal: AbortSignal;
-  read<T>(deferred: Deferred<T>): Promise<T>;
-  read<T, E>(stream: ManagedStream<T, E>): StreamCursor<T, E>;
-  readonly discard: (target: Promise<unknown> | ManagedStream<unknown, unknown>) => void;
-  readonly abort: (call: Promise<unknown>, reason?: unknown) => { readonly discard: () => void };
-  readonly run: <I, O, S>(entry: Entry<I, O, S>, facts: NoInfer<I>, options: RunOptions<NoInfer<S>>) => Promise<O>;
-}
-
-export interface RootHostScope extends HostScope {
-  readonly close: () => void;
-}
-
-type ResultOk<R> = R extends Ok<infer T> ? T : never;
-type ResultErr<R> = R extends Err<infer E> ? E : never;
-
-export interface ProducerScopeBase<S, Self extends HostScope & WorkerScope<S>> extends HostScope, WorkerScope<S> {
-  readonly detach: (worker: (scope: WorkerScope<S>) => void | Promise<void>) => void;
-  readonly createStream: <Item extends Result<any, any> = never>(
-    factory: (scope: Self) => AsyncIterable<Item>,
-  ) => ManagedStream<ResultOk<Item>, ResultErr<Item>>;
-  readonly wrapStream: <TIn, EIn, Item extends Result<any, any> = never>(
-    source: ManagedStream<TIn, EIn>,
-    factory: (cursor: StreamCursor<TIn, EIn>, scope: Self) => AsyncIterable<Item>,
-  ) => ManagedStream<ResultOk<Item>, ResultErr<Item>>;
-  readonly createDeferred: <T>(factory: (scope: Self) => T | Promise<T>) => Deferred<T>;
-}
-
-export type ProducerScope<S = unknown> = ProducerScopeBase<S, ProducerScope<S>>;
-
-export type StageScope<S, Next = never, Into = never> =
-  ProducerScopeBase<S, StageScope<S, Next, Into>>
-  & ([Next] extends [never] ? unknown : { readonly next: Next })
-  & ([Into] extends [never] ? unknown : { readonly into: Into });
-
-export interface Pipeline<in I, out O, in S> {
-  readonly [PIPELINE_BRAND]: (input: I, services: S) => O;
-}
-
-export interface Entry<in out I, out O, in S> {
-  readonly [ENTRY_BRAND]: {
-    readonly accept: (input: I, services: S) => O;
-    readonly exactInput: () => I;
-  };
-}
-
-export type PipelineTarget<I, O, S> = Pipeline<I, O, S> | (() => Pipeline<I, O, S>);
+type KnownKeys<T> = { [K in keyof T]: string extends K ? never : number extends K ? never : K }[keyof T];
+type UnionToIntersection<U> = (U extends any ? (value: U) => void : never) extends (value: infer I) => void ? I : never;
 type SameSpaceTarget = { readonly [SAME_SPACE_TARGET_BRAND]: true };
-
-export interface IntoEdgeTargetMeta<
-  TargetRq = unknown,
-  TargetRs = unknown,
-  ReqProvides = unknown,
-  ReqConsumes extends readonly string[] = readonly string[],
-  ResNeeds = unknown,
-  ResProvides = unknown,
-  ResConsumes extends readonly string[] = readonly string[],
-> {
-  readonly targetRq: TargetRq;
-  readonly targetRs: TargetRs;
-  readonly reqProvides: ReqProvides;
-  readonly reqConsumes: ReqConsumes;
-  readonly resNeeds: ResNeeds;
-  readonly resProvides: ResProvides;
-  readonly resConsumes: ResConsumes;
-}
-
-export interface NamedIntoStageKind<
-  Edges extends Record<string, IntoEdgeTargetMeta> = Record<string, IntoEdgeTargetMeta>,
-> {
-  readonly kind: 'into-named';
-  readonly edges: Edges;
-}
-
-export interface DynamicIntoStageKind<Edge extends IntoEdgeTargetMeta = IntoEdgeTargetMeta> {
-  readonly kind: 'into-dynamic';
-  readonly edge: Edge;
-}
-
-export type StageKind = 'through' | 'terminal' | NamedIntoStageKind | DynamicIntoStageKind;
-
-export interface Stage<in Rq, in Rs, in S, out Kind extends StageKind = StageKind> {
-  readonly name: string;
-  readonly [STAGE_BRAND]: (rq: Rq, rs: Rs, services: S) => Kind;
-}
-
-export interface DynamicIntoMarker<Edge> {
-  readonly [DYNAMIC_INTO_BRAND]: true;
-  readonly edge: Edge;
-}
-
-export const dynamic = <const Edge>(edge: Edge): DynamicIntoMarker<Edge> => ({ [DYNAMIC_INTO_BRAND]: true, edge });
 
 type AnyFactSpaceBrand = {
   readonly [FACT_SPACE_BRAND]: { readonly request: unknown; readonly response: unknown; readonly services: unknown };
@@ -213,7 +54,7 @@ type EdgeConsumes<Edge, Dir extends 'request' | 'response'> =
 type AsKeySpec<Space, Spec> = Spec extends KeySpec<Space> ? Spec : EmptyRecord;
 type IsSameSpaceEdge<Edge> = Edge extends { readonly target: AnyFactSpaceBrand } ? false : true;
 
-export type ValidatedIntoEdge<CallerRq, CallerRs, Edge> = {
+type ValidatedIntoEdge<CallerRq, CallerRs, Edge> = {
   readonly target?: AnyFactSpaceBrand;
   readonly request?: {
     readonly needs?: never;
@@ -227,7 +68,7 @@ export type ValidatedIntoEdge<CallerRq, CallerRs, Edge> = {
   };
 };
 
-export type ValidatedIntoEdges<CallerRq, CallerRs, Edges> = {
+type ValidatedIntoEdges<CallerRq, CallerRs, Edges> = {
   readonly [K in keyof Edges]: ValidatedIntoEdge<CallerRq, CallerRs, Edges[K]>;
 };
 
@@ -432,70 +273,84 @@ export interface FactSpace<Rq, Rs, S = unknown> {
   }): Pipeline<FactsFromSpec<Rq, EntrySpec>, FactsFromSpec<Rs, ExitSpec>, S>;
 }
 
-// Internal runtime descriptors (not exported from the package index).
+const createFactSpace = <Rq, Rs, S>(internal: FactSpaceInternal): FactSpace<Rq, Rs, S> => {
+  const space: FactSpace<Rq, Rs, S> = {
+    extend(options?: FactSpaceOptions<any, any>) {
+      return createFactSpace({
+        requestExtractors: normalizeExtractors(internal.requestExtractors, options?.request as Record<string, unknown> | undefined),
+        responseExtractors: normalizeExtractors(internal.responseExtractors, options?.response as Record<string, unknown> | undefined),
+      });
+    },
 
-export type RawExtractor = (value: unknown) => ExtractedHandles;
-export type ExtractorMap = ReadonlyMap<string, RawExtractor>;
-export type NormalizedSpec = ReadonlyMap<string, Presence>;
+    defineStage(rawDecl: Record<string, unknown>): Stage<any, any, any, any> {
+      const name = rawDecl.name as string;
+      const hasThrough = rawDecl.through !== undefined;
+      const hasInto = rawDecl.into !== undefined;
+      if (hasThrough && hasInto) throw new Error(`Stage "${name}" cannot declare both through and into`);
 
-export const EMPTY_SPEC: NormalizedSpec = new Map();
-export const EMPTY_CONSUMES: readonly string[] = Object.freeze([]);
-export const EMPTY_EXTRACTORS: ExtractorMap = new Map();
+      const returnSpec = rawDecl.return !== undefined
+        ? normalizeSpec(rawDecl.return as Record<string, unknown>, `stage "${name}".return`)
+        : null;
+      const topReqNeeds = normalizeSpec(
+        (rawDecl.request as Record<string, unknown> | undefined)?.needs as Record<string, unknown> | undefined,
+        `stage "${name}".request.needs`,
+      );
 
-export interface FactSpaceInternal {
-  readonly requestExtractors: ExtractorMap;
-  readonly responseExtractors: ExtractorMap;
-}
+      let requestNeeds = topReqNeeds;
+      let detail: StageInternalKind;
+      if (hasThrough) {
+        if (rawDecl.request !== undefined) throw new Error(`Through stage "${name}" must declare request inside through.request`);
+        const rawThrough = rawDecl.through as Record<string, unknown>;
+        const request = normalizeDirectionEdge(rawThrough.request as Record<string, unknown> | undefined, `stage "${name}".through.request`);
+        const response = normalizeDirectionEdge(rawThrough.response as Record<string, unknown> | undefined, `stage "${name}".through.response`);
+        requestNeeds = request.needs;
+        detail = { kind: 'through', request, response };
+      } else if (hasInto) {
+        const rawInto = rawDecl.into as Record<string, unknown>;
+        if (DYNAMIC_INTO_BRAND in rawInto) {
+          detail = {
+            kind: 'into-dynamic',
+            edge: normalizeIntoEdge((rawInto as unknown as DynamicIntoMarker<Record<string, unknown>>).edge, `stage "${name}".into(dynamic)`),
+          };
+        } else {
+          const edgeNames = Object.keys(rawInto);
+          if (edgeNames.length === 0) throw new Error(`Named into stage "${name}" must declare at least one edge`);
+          const edges = new Map<string, NormalizedIntoEdge>();
+          for (const edgeName of edgeNames) {
+            edges.set(edgeName, normalizeIntoEdge(rawInto[edgeName] as Record<string, unknown>, `stage "${name}".into.${edgeName}`));
+          }
+          detail = { kind: 'into-named', edges };
+        }
+      } else {
+        if (returnSpec === null) throw new Error(`Terminal stage "${name}" must declare a return spec`);
+        detail = { kind: 'terminal' };
+      }
 
-export interface NormalizedDirectionEdge {
-  readonly needs: NormalizedSpec;
-  readonly provides: NormalizedSpec;
-  readonly consumes: readonly string[];
-}
+      const stageHandle = Object.freeze({ name }) as unknown as Stage<any, any, any, any>;
+      stageInternals.set(stageHandle, {
+        name,
+        requestNeeds,
+        returnSpec,
+        detail,
+        execute: rawDecl.execute as StageInternal['execute'],
+      });
+      return stageHandle;
+    },
 
-export interface NormalizedIntoEdge {
-  readonly targetSpace: FactSpaceInternal | null;
-  readonly request: { readonly provides: NormalizedSpec; readonly consumes: readonly string[] };
-  readonly response: NormalizedDirectionEdge;
-}
+    compose(rawSpec: Record<string, unknown>): Pipeline<any, any, any> {
+      const pipelineHandle = Object.freeze({}) as unknown as Pipeline<any, any, any>;
+      pipelineInternals.set(pipelineHandle, validateCompose(internal, rawSpec));
+      return pipelineHandle;
+    },
+  } as FactSpace<Rq, Rs, S>;
 
-export type StageInternalKind =
-  | { readonly kind: 'terminal' }
-  | { readonly kind: 'through'; readonly request: NormalizedDirectionEdge; readonly response: NormalizedDirectionEdge }
-  | { readonly kind: 'into-named'; readonly edges: ReadonlyMap<string, NormalizedIntoEdge> }
-  | { readonly kind: 'into-dynamic'; readonly edge: NormalizedIntoEdge };
+  spaceInternals.set(space, internal);
+  return space;
+};
 
-export const edgeForTarget = (
-  detail: Extract<StageInternalKind, { kind: 'into-named' | 'into-dynamic' }>,
-  targetKey: string,
-): NormalizedIntoEdge => (detail.kind === 'into-named' ? detail.edges.get(targetKey)! : detail.edge);
-
-export interface StageInternal {
-  readonly name: string;
-  readonly requestNeeds: NormalizedSpec;
-  readonly returnSpec: NormalizedSpec | null;
-  readonly detail: StageInternalKind;
-  readonly execute: (facts: Record<string, unknown>, scope: unknown) => Promise<Record<string, unknown>>;
-}
-
-export type RawTargetRef = Pipeline<any, any, any> | (() => Pipeline<any, any, any>);
-
-export interface PipelineInternal {
-  readonly space: FactSpaceInternal;
-  readonly entry: NormalizedSpec;
-  readonly exit: NormalizedSpec;
-  readonly stages: readonly StageInternal[];
-  readonly ending: StageInternal;
-  readonly targets: Readonly<Record<string, RawTargetRef>> | null;
-  readonly reqAvailAtEnding: NormalizedSpec;
-}
-
-export interface EntryInternal {
-  readonly pipeline: PipelineInternal;
-  readonly resolvedTargets: ReadonlyMap<PipelineInternal, ReadonlyMap<string, PipelineInternal>>;
-}
-
-export const spaceInternals = new WeakMap<object, FactSpaceInternal>();
-export const stageInternals = new WeakMap<object, StageInternal>();
-export const pipelineInternals = new WeakMap<object, PipelineInternal>();
-export const entryInternals = new WeakMap<object, EntryInternal>();
+export const defineFacts = <Rq = EmptyRecord, Rs = EmptyRecord, S = unknown>(
+  options?: FactSpaceOptions<Rq, Rs>,
+): FactSpace<Rq, Rs, S> => createFactSpace<Rq, Rs, S>({
+  requestExtractors: normalizeExtractors(EMPTY_EXTRACTORS, options?.request as Record<string, unknown> | undefined),
+  responseExtractors: normalizeExtractors(EMPTY_EXTRACTORS, options?.response as Record<string, unknown> | undefined),
+});

@@ -1,28 +1,29 @@
-export { isManagedStream } from './handles.ts';
+export { asEntry } from './graph/entry.ts';
+export { defineFacts } from './graph/space.ts';
+export type { FactSpace, FactSpaceOptions } from './graph/space.ts';
+export type { Deferred } from './handles/deferred.ts';
+export { isManagedStream } from './handles/stream.ts';
+export type { ManagedStream, StreamCursor } from './handles/stream.ts';
+export type { BackgroundErrorContext } from './lifecycle.ts';
 export { err, ok } from './result.ts';
 export type { Err, Ok, Result } from './result.ts';
-export { createHostScope } from './runtime.ts';
-export { asEntry, defineFacts } from './space.ts';
-export { dynamic, optional, required } from './types.ts';
+export { createHostScope } from './runtime/host.ts';
 export type {
-  BackgroundErrorContext,
-  Deferred,
-  Entry,
-  FactSpace,
-  FactSpaceOptions,
-  FactsFromSpec,
-  HandleExtractors,
   HostScope,
   HostScopeOptions,
-  KeySpec,
-  ManagedStream,
-  Pipeline,
   ProducerScope,
   RootHostScope,
   RunOptions,
+  StageScope,
+  WorkerScope,
+} from './scope.ts';
+export { dynamic, optional, required } from './spec.ts';
+export type {
+  Entry,
+  FactsFromSpec,
+  HandleExtractors,
+  KeySpec,
+  Pipeline,
   Stage,
   StageKind,
-  StageScope,
-  StreamCursor,
-  WorkerScope,
-} from './types.ts';
+} from './spec.ts';
