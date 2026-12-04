@@ -1,7 +1,7 @@
+import type { Err, Ok, Result } from './base/result.ts';
 import type { Deferred } from './handles/deferred.ts';
 import type { ManagedStream, StreamCursor } from './handles/stream.ts';
 import type { BackgroundErrorContext } from './lifecycle.ts';
-import type { Err, Ok, Result } from './result.ts';
 import type { Entry } from './spec.ts';
 
 export interface WorkerScope<out S = unknown> {

@@ -1,3 +1,4 @@
+import { assertExactSpec, assertHandoff } from './assertions.ts';
 import { launchChildCall } from './call.ts';
 import type { StageResult } from './call.ts';
 import {
@@ -11,7 +12,7 @@ import {
   prepareOutboundFacts,
 } from './custody.ts';
 import type { CallRecord, ScopeState } from './custody.ts';
-import { assertExactSpec, assertHandoff } from '../assertions.ts';
+import type { Result } from '../base/result.ts';
 import { edgeForTarget, EMPTY_CONSUMES, EMPTY_SPEC, entryInternals } from '../graph/ir.ts';
 import type {
   EntryInternal,
@@ -32,7 +33,6 @@ import {
 } from '../handles/stream.ts';
 import type { ManagedStream, StreamCursor, StreamInternal } from '../handles/stream.ts';
 import type { BackgroundSink, ProducerLifecycle } from '../lifecycle.ts';
-import type { Result } from '../result.ts';
 import type { HostScope, HostScopeOptions, RootHostScope, RunOptions, WorkerScope } from '../scope.ts';
 import type { Entry, ExtractorMap, NormalizedSpec } from '../spec.ts';
 

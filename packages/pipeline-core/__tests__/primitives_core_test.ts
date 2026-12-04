@@ -1,17 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { deepFreeze } from '../src/assertions.ts';
 import {
   asEntry,
   createHostScope,
   defineFacts,
   err,
-  isManagedStream,
   ok,
   optional,
   required,
 } from '../src/index.ts';
 import type { HandleExtractors, ManagedStream, Result } from '../src/index.ts';
+import { freezeFactValue } from '../src/runtime/assertions.ts';
 
 describe('Floway pipeline-core primitives and strict mode', () => {
   it('constructs and narrows ok and err Result values', () => {
@@ -40,7 +39,7 @@ describe('Floway pipeline-core primitives and strict mode', () => {
     const raw = (JSON as unknown as { rawJSON: (source: string) => object }).rawJSON('9007199254740993');
     const sharedSubtree = { proxy: orderedProxy, bytes, emptyBytes, raw };
 
-    deepFreeze(sharedSubtree, isManagedStream);
+    freezeFactValue(sharedSubtree);
     expect(Object.isFrozen(sharedSubtree)).toBe(true);
     expect(Object.isFrozen(orderedProxy)).toBe(true);
     expect(Object.isFrozen(bytes)).toBe(false);
@@ -48,7 +47,7 @@ describe('Floway pipeline-core primitives and strict mode', () => {
     expect(Reflect.ownKeys(orderedProxy)).toEqual(['b', 'a']);
 
     const callsAfterFirstFreeze = ownKeysCalls;
-    deepFreeze({ wrapper: sharedSubtree }, isManagedStream);
+    freezeFactValue({ wrapper: sharedSubtree });
     expect(ownKeysCalls).toBe(callsAfterFirstFreeze);
 
     interface ProtoRq {
@@ -192,14 +191,14 @@ describe('Floway pipeline-core primitives and strict mode', () => {
       cursor.next = next;
       cursor = next;
     }
-    deepFreeze(deepRoot, isManagedStream);
+    freezeFactValue(deepRoot);
     expect(Object.isFrozen(deepRoot)).toBe(true);
     expect(Object.isFrozen(cursor)).toBe(true);
 
     const mapHolder = { map: new Map<string, unknown>() };
     const setHolder = { set: new Set<unknown>() };
-    deepFreeze(mapHolder, isManagedStream);
-    deepFreeze(setHolder, isManagedStream);
+    freezeFactValue(mapHolder);
+    freezeFactValue(setHolder);
 
     const probeSpace = defineFacts<Record<never, never>, { ok: boolean }>();
     const probeEntry = asEntry(probeSpace.compose({
@@ -212,9 +211,9 @@ describe('Floway pipeline-core primitives and strict mode', () => {
           const s = scope.createStream(async function* () { yield ok(1); });
           try {
             mapHolder.map.set('smuggled', s);
-            expect(() => deepFreeze(mapHolder, isManagedStream)).toThrow(/Undeclared handle/);
+            expect(() => freezeFactValue(mapHolder)).toThrow(/Undeclared handle/);
             setHolder.set.add(s);
-            expect(() => deepFreeze(setHolder, isManagedStream)).toThrow(/Undeclared handle/);
+            expect(() => freezeFactValue(setHolder)).toThrow(/Undeclared handle/);
           } finally {
             scope.discard(s);
           }

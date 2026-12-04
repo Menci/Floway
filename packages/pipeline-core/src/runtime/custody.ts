@@ -1,7 +1,7 @@
-import { deepFreeze } from '../assertions.ts';
+import { freezeFactValue } from './assertions.ts';
 import { anchorManagedDeferred, getDeferredInternal } from '../handles/deferred.ts';
 import type { DeferredOwner, DeferredSink } from '../handles/deferred.ts';
-import { discardManagedStream, getStreamInternal, isManagedStream } from '../handles/stream.ts';
+import { discardManagedStream, getStreamInternal } from '../handles/stream.ts';
 import type { StreamInternal, StreamOwner } from '../handles/stream.ts';
 import type { BackgroundSink } from '../lifecycle.ts';
 import { required } from '../spec.ts';
@@ -40,7 +40,7 @@ export interface DiscoveredHandles {
 const EMPTY_DISCOVERED_HANDLES: DiscoveredHandles = { streams: new Set(), rawObjects: new Set() };
 
 const assertStrictValue = (value: unknown): void => {
-  deepFreeze(value, isManagedStream);
+  freezeFactValue(value);
 };
 
 export const createScopeState = (
@@ -135,7 +135,7 @@ export const prepareOutboundFacts = (owner: ScopeState, facts: Record<string, un
       throw new Error(`Cannot transfer ManagedStream in "${stream.state}" state: only unopened streams may transfer`);
     }
   }
-  if (owner.strict) deepFreeze(facts, isManagedStream, discovered.rawObjects);
+  if (owner.strict) freezeFactValue(facts, discovered.rawObjects);
   return discovered;
 };
 

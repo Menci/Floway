@@ -1,6 +1,6 @@
+import { assertExactSpec } from './assertions.ts';
 import { discardStreams } from './custody.ts';
 import type { CallKind, CallRecord, ScopeState } from './custody.ts';
-import { assertExactSpec } from '../assertions.ts';
 import { DeferredSink } from '../handles/deferred.ts';
 import { transferStreamOwnership } from '../handles/stream.ts';
 import type { StreamInternal } from '../handles/stream.ts';

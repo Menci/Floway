@@ -1,6 +1,6 @@
+import { isResult } from '../base/result.ts';
+import type { Result } from '../base/result.ts';
 import type { BackgroundSink, ProducerLifecycle } from '../lifecycle.ts';
-import { isResult } from '../result.ts';
-import type { Result } from '../result.ts';
 
 declare const MANAGED_STREAM_BRAND: unique symbol;
 
