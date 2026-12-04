@@ -50,6 +50,14 @@ test('manual models are limited to the surfaces Vertex serves', () => {
     .toThrow('declares openaiEmbeddings');
   expect(() => validateVertexManualModels([{ upstreamModelId: 'google/gemini-2.5-pro', endpoints: { anthropicMessages: {} } }]))
     .toThrow('Vertex model google/gemini-2.5-pro is published by google, not anthropic');
+  expect(() => validateVertexManualModels([{ kind: 'rerank', upstreamModelId: 'gemini-2.5-pro', endpoints: { geminiGenerateContent: {} } }]))
+    .toThrow('has kind rerank; Vertex AI serves only chat models');
+  expect(() => validateVertexManualModels([{ upstreamModelId: 'google/', endpoints: { geminiGenerateContent: {} } }]))
+    .toThrow('must be a bare model id or publisher/model');
+  expect(() => validateVertexManualModels([{ upstreamModelId: '/gemini-2.5-pro', endpoints: { geminiGenerateContent: {} } }]))
+    .toThrow('must be a bare model id or publisher/model');
+  expect(() => validateVertexManualModels([{ upstreamModelId: 'a/b/c', endpoints: { geminiGenerateContent: {} } }]))
+    .toThrow('must be a bare model id or publisher/model');
   expect(validateVertexManualModels([{ upstreamModelId: 'anthropic/claude-haiku-4-5@20251001', endpoints: { anthropicMessages: {} } }]))
     .toHaveLength(1);
 });

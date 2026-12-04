@@ -231,15 +231,17 @@ function AzureConfig({ readOnly }: { readOnly: boolean }) {
 function VertexConfig({ readOnly }: { readOnly: boolean }) {
   const { t } = useTranslation();
   const { control, getValues, setValue } = useFormContext<ValuesForKind<'vertex'>>();
-  // A saved credential opens masked; a new upstream opens on the box the
-  // document is pasted into.
-  const [visible, setVisible] = useState(() => !getValues('config.credentials'));
+  // A saved or read-only credential opens masked; a new editable upstream
+  // opens on the box the document is pasted into.
+  const [visible, setVisible] = useState(() => !readOnly && !getValues('config.credentials'));
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const loadFile = async (file: File) => {
     setError(null);
     try {
-      setValue('config.credentials', await file.text(), { shouldDirty: true });
+      const text = await file.text();
+      setValue('config.credentials', text, { shouldDirty: true });
+      setVisible(false);
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -280,10 +282,7 @@ function VertexConfig({ readOnly }: { readOnly: boolean }) {
           onChange={event => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = '';
-            if (file) {
-              setVisible(false);
-              void loadFile(file);
-            }
+            if (file) void loadFile(file);
           }}
           ref={fileInput}
           type="file"

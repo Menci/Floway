@@ -73,10 +73,11 @@ export const createVertexUpstream = (record: UpstreamRecord): Upstream => {
     },
     callAnthropicMessages: async (model, body, signal, opts) => {
       const upstreamModelId = upstreamModelIdOf(model);
+      const { model: _model, ...wireBody } = body as Record<string, unknown>;
       return await streamingUpstreamCall(
         post(
           vertexAnthropicMessagesUrl(config, anthropicModelOf(upstreamModelId), true),
-          { anthropic_version: VERTEX_ANTHROPIC_VERSION, ...body, stream: true },
+          { ...wireBody, anthropic_version: VERTEX_ANTHROPIC_VERSION, stream: true },
           signal,
           headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta),
           opts,
@@ -90,7 +91,7 @@ export const createVertexUpstream = (record: UpstreamRecord): Upstream => {
       const upstreamModelId = upstreamModelIdOf(model);
       const response = await post(
         vertexAnthropicCountTokensUrl(config),
-        { anthropic_version: VERTEX_ANTHROPIC_VERSION, ...body, model: anthropicModelOf(upstreamModelId) },
+        { ...body, anthropic_version: VERTEX_ANTHROPIC_VERSION, model: anthropicModelOf(upstreamModelId) },
         signal,
         headersForAnthropicMessagesCall([...opts.headers], opts.anthropicBeta),
         opts,

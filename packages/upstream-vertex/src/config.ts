@@ -1,5 +1,5 @@
 import { credentialsProjectId, parseVertexCredentials, type VertexCredentials } from './credentials.ts';
-import { assertAnthropicPublisher } from './model-id.ts';
+import { assertAnthropicPublisher, assertVertexModelId } from './model-id.ts';
 import type { ModelEndpointKey } from '@floway-dev/protocols/common';
 import { type UpstreamModelConfig, type UpstreamRecord, isRecord, modelsField } from '@floway-dev/upstream';
 
@@ -67,9 +67,17 @@ export const validateVertexManualModels = (value: unknown): UpstreamModelConfig[
   const models = modelsField(value, 'vertex');
   if (models.length === 0) throw new Error('Malformed vertex upstream config: models must be a non-empty array');
   for (const model of models) {
+    try {
+      assertVertexModelId(model.upstreamModelId);
+    } catch (cause) {
+      throw new Error(`Malformed vertex upstream config: ${(cause as Error).message}`, { cause });
+    }
     const unsupported = Object.keys(model.endpoints).filter(key => !VERTEX_ENDPOINTS.includes(key as ModelEndpointKey));
     if (unsupported.length > 0) {
       throw new Error(`Malformed vertex upstream config: model ${model.upstreamModelId} declares ${unsupported.join(', ')}; Vertex AI serves only ${VERTEX_ENDPOINTS.join(', ')}`);
+    }
+    if (model.kind !== 'chat') {
+      throw new Error(`Malformed vertex upstream config: model ${model.upstreamModelId} has kind ${model.kind}; Vertex AI serves only chat models`);
     }
     if (model.endpoints.anthropicMessages !== undefined) {
       try {

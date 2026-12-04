@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { recordingFetcher, serviceAccountKeyPair, userCredentials } from './fixtures.ts';
-import { credentialsRequestHeaders, parseVertexCredentials, VertexTokenExchangeError, vertexAccessToken } from '../src/credentials.ts';
+import { credentialsRequestHeaders, forgetVertexAccessToken, parseVertexCredentials, VertexTokenExchangeError, vertexAccessToken } from '../src/credentials.ts';
 
 const base64UrlDecode = (value: string): Uint8Array<ArrayBuffer> => Uint8Array.from(Buffer.from(value, 'base64url'));
 
@@ -16,6 +16,10 @@ test('gcloud user credentials parse and bill to their quota project', () => {
     tokenUri: 'https://oauth2.googleapis.com/token',
   });
   expect(credentialsRequestHeaders(credentials)).toEqual([['x-goog-user-project', 'quota-project']]);
+  expect(credentialsRequestHeaders(credentials, 'fallback-project')).toEqual([['x-goog-user-project', 'quota-project']]);
+
+  const noQuota = parseVertexCredentials(userCredentials({ refresh_token: 'rt-no-quota', quota_project_id: undefined }));
+  expect(credentialsRequestHeaders(noQuota, 'configured-project')).toEqual([['x-goog-user-project', 'configured-project']]);
 });
 
 test('credential documents the gateway cannot use alone are refused by name', () => {
@@ -29,6 +33,8 @@ test('credential documents the gateway cannot use alone are refused by name', ()
   expect(() => parseVertexCredentials(userCredentials({ token_uri: 'http://oauth2.googleapis.com/token' }))).toThrow('token_uri must be an https URL');
   expect(() => parseVertexCredentials(userCredentials({ universe_domain: 'example.com' }))).toThrow('universe_domain example.com is not supported');
   expect(() => parseVertexCredentials(JSON.stringify({ type: 'service_account', client_email: 'a@b', private_key: 'not a key' })))
+    .toThrow('private_key must be a PKCS #8 PEM key');
+  expect(() => parseVertexCredentials(JSON.stringify({ type: 'service_account', client_email: 'a@b', private_key: '-----BEGIN PRIVATE KEY-----\n   \n-----END PRIVATE KEY-----' })))
     .toThrow('private_key must be a PKCS #8 PEM key');
 });
 
@@ -90,4 +96,32 @@ test('a refused exchange surfaces Google status and body, and is not cached', as
 
   await expect(vertexAccessToken(credentials, fetcher)).rejects.toThrow(VertexTokenExchangeError);
   expect(calls).toBe(2);
+});
+
+test('non-positive or non-finite expires_in is rejected', async () => {
+  const credentials = parseVertexCredentials(userCredentials({ refresh_token: 'rt-bad-expiry' }));
+  const fetcher = () => Promise.resolve(Response.json({ access_token: 'ya29.bad', expires_in: 0, token_type: 'Bearer' }));
+  await expect(vertexAccessToken(credentials, fetcher)).rejects.toThrow('no access_token and expires_in');
+});
+
+test('forgetting a stale token does not resurrect it from coalesced waiters or evict a newer token', async () => {
+  const credentials = parseVertexCredentials(userCredentials({ refresh_token: 'rt-race' }));
+  const { fetcher, token } = recordingFetcher();
+
+  const first = vertexAccessToken(credentials, fetcher);
+  const second = vertexAccessToken(credentials, fetcher);
+  const firstToken = await first;
+  // Evict right after the first waiter resumes, before the second waiter settles.
+  forgetVertexAccessToken(credentials, firstToken);
+  expect(await second).toBe(firstToken);
+
+  // The next request must mint anew rather than seeing the evicted token restored.
+  const refreshed = await vertexAccessToken(credentials, fetcher);
+  expect(refreshed).toBe('ya29.token-2');
+  expect(token).toHaveLength(2);
+
+  // A delayed 401 for token-1 must not evict the freshly minted token-2.
+  forgetVertexAccessToken(credentials, firstToken);
+  expect(await vertexAccessToken(credentials, fetcher)).toBe('ya29.token-2');
+  expect(token).toHaveLength(2);
 });

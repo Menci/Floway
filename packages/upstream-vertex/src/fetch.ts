@@ -29,7 +29,7 @@ const modelPathSegment = (model: string): string => encodeURIComponent(model).re
 export const vertexGeminiUrl = (config: VertexUpstreamConfig, upstreamModelId: string, action: 'streamGenerateContent' | 'countTokens'): string => {
   const { publisher, model } = splitVertexModelId(upstreamModelId);
   const query = action === 'streamGenerateContent' ? '?alt=sse' : '';
-  return `${locationUrl(config)}/publishers/${publisher ?? 'google'}/models/${modelPathSegment(model)}:${action}${query}`;
+  return `${locationUrl(config)}/publishers/${encodeURIComponent(publisher ?? 'google')}/models/${modelPathSegment(model)}:${action}${query}`;
 };
 
 // Claude takes the Messages body on rawPredict, with the model in the path;
@@ -59,9 +59,9 @@ export const vertexFetch = async (
     for (const [key, value] of options.extraHeaders) headers.set(key, value);
   }
   // The credential is the gateway's, so nothing a caller sends replaces it.
-  for (const [key, value] of credentialsRequestHeaders(credentials)) headers.set(key, value);
+  for (const [key, value] of credentialsRequestHeaders(credentials, config.projectId)) headers.set(key, value);
   headers.set('Authorization', `Bearer ${token}`);
   const response = await options.wrapUpstreamCall(() => options.fetcher(url, { ...init, headers }));
-  if (response.status === 401) forgetVertexAccessToken(credentials);
+  if (response.status === 401) forgetVertexAccessToken(credentials, token);
   return response;
 };

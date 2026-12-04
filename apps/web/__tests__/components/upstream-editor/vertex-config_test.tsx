@@ -1,8 +1,11 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { FormProvider, useForm } from 'react-hook-form';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProviderConfigHarness } from './upstream-kind-config-harness';
-import { previewRecord, valuesFromRecord } from '../../../src/components/upstream-editor/data';
+import type { UpstreamRecord } from '../../../src/api/types';
+import { previewRecord, valuesFromRecord, type UpstreamEditorValues } from '../../../src/components/upstream-editor/data';
+import { UpstreamKindConfigSection } from '../../../src/components/upstream-editor/upstream-kind-config';
 import { i18n } from '../../../src/i18n';
 import { upstreamRecord } from '../../api/upstream-fixture';
 import { renderInApp } from '../../render';
@@ -46,6 +49,33 @@ describe('the Vertex AI config section', () => {
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
 
     await waitFor(() => expect((container.querySelector('input[type="password"]') as HTMLInputElement | null)?.value).toBe(credentials));
+  });
+
+  it('keeps the paste box open when loading a credentials file fails', async () => {
+    const { container } = renderInApp(<ProviderConfigHarness record={vertexRecord('', '')} />);
+    const file = new File([credentials], 'application_default_credentials.json', { type: 'application/json' });
+    vi.spyOn(file, 'text').mockRejectedValueOnce(new Error('unreadable'));
+
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+
+    await waitFor(() => expect(screen.getByText('unreadable')).not.toBeNull());
+    expect(credentialsBox().value).toBe('');
+  });
+
+  it('keeps redacted credentials masked in read-only mode', () => {
+    const redacted = upstreamRecord('up_vertex', {
+      kind: 'vertex',
+      config: { projectId: 'quota-project', location: 'global', credentialsSet: true },
+      manual_models: [],
+      state: null,
+    });
+    function ReadOnlyHarness({ record }: { record: UpstreamRecord }) {
+      const form = useForm<UpstreamEditorValues>({ defaultValues: valuesFromRecord(record) });
+      return <FormProvider {...form}><UpstreamKindConfigSection readOnly record={record} onPatch={vi.fn()} /></FormProvider>;
+    }
+    const { container } = renderInApp(<ReadOnlyHarness record={redacted} />);
+    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+    expect(screen.queryByRole('textbox', { name: new RegExp(i18n.t('upstreams.editor.vertex.credentials')) })).toBeNull();
   });
 
   it('sends trimmed fields and keeps the credential field present on a saved record', () => {

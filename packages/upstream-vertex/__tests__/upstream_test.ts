@@ -78,7 +78,7 @@ test('Claude takes the Messages body on streamRawPredict with the model in the p
 
   await upstream.callAnthropicMessages(
     model('claude-sonnet-4-5@20250929'),
-    { max_tokens: 32, messages: [{ role: 'user', content: 'hi' }] },
+    { max_tokens: 32, messages: [{ role: 'user', content: 'hi' }], anthropic_version: '2023-06-01', model: 'leaked' } as never,
     undefined,
     opts(fetcher, { anthropicBeta: ['context-1m-2025-08-07'] }),
   );
@@ -97,7 +97,12 @@ test('Claude token counting addresses the fixed count-tokens model and names the
   const { upstream, model, opts } = setup();
   const { fetcher, api } = recordingFetcher(() => Response.json({ input_tokens: 3 }));
 
-  const result = await upstream.callAnthropicMessagesCountTokens(model('claude-sonnet-4-5@20250929'), { max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }, undefined, opts(fetcher));
+  const result = await upstream.callAnthropicMessagesCountTokens(
+    model('claude-sonnet-4-5@20250929'),
+    { max_tokens: 1, messages: [{ role: 'user', content: 'hi' }], anthropic_version: '2023-06-01' } as never,
+    undefined,
+    opts(fetcher),
+  );
 
   expect(result.http.status).toBe(200);
   expect(api[0]!.url).toBe('https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/anthropic/models/count-tokens:rawPredict');
@@ -157,6 +162,26 @@ test('a 401 from Vertex drops the cached token so the next request mints a new o
 
   expect(token).toHaveLength(2);
   expect(api.map(request => request.headers.get('authorization'))).toEqual(['Bearer ya29.token-1', 'Bearer ya29.token-2', 'Bearer ya29.token-2']);
+});
+
+test('a user credential without quota_project_id bills to the configured project', async () => {
+  const record = vertexRecord({
+    projectId: 'configured-project',
+    location: 'global',
+    credentials: userCredentials({ quota_project_id: undefined }),
+  });
+  const upstream = createVertexUpstream(record).instance;
+  const gemini = projectVertexModels(record, MODELS)[0]!;
+  const { fetcher, api } = recordingFetcher();
+
+  await upstream.callGeminiGenerateContent(gemini, GEMINI_BODY, undefined, {
+    fetcher,
+    waitUntil: () => {},
+    headers: new Headers(),
+    wrapUpstreamCall: identityWrapUpstreamCall,
+  });
+
+  expect(api[0]!.headers.get('x-goog-user-project')).toBe('configured-project');
 });
 
 test('the catalog is exactly the manual models', async () => {

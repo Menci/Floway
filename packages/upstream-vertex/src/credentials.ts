@@ -96,7 +96,8 @@ export const parseVertexCredentials = (raw: string): VertexCredentials => {
   }
   if (type === 'service_account') {
     const privateKey = requiredString(document, 'private_key');
-    if (!PKCS8_PEM.test(privateKey.trim())) {
+    const pemMatch = PKCS8_PEM.exec(privateKey.trim());
+    if (!pemMatch || pemMatch[1]!.replace(/\s+/g, '') === '') {
       throw new Error(`Malformed ${LABEL}: private_key must be a PKCS #8 PEM key`);
     }
     const projectId = optionalString(document, 'project_id');
@@ -118,12 +119,14 @@ export const credentialsProjectId = (credentials: VertexCredentials): string | u
   credentials.type === 'service_account' ? credentials.projectId : credentials.quotaProjectId;
 
 // A user credential bills API calls to its quota project, which Google reads
-// from this header.
+// from this header; when the ADC document names none, fall back to the
+// configured Vertex project so Google does not reject the call with 403.
 // https://cloud.google.com/docs/authentication/rest#set-billing-project
-export const credentialsRequestHeaders = (credentials: VertexCredentials): [string, string][] =>
-  credentials.type === 'authorized_user' && credentials.quotaProjectId !== undefined
-    ? [['x-goog-user-project', credentials.quotaProjectId]]
-    : [];
+export const credentialsRequestHeaders = (credentials: VertexCredentials, fallbackProjectId?: string): [string, string][] => {
+  if (credentials.type !== 'authorized_user') return [];
+  const quotaProject = credentials.quotaProjectId ?? fallbackProjectId;
+  return quotaProject !== undefined ? [['x-goog-user-project', quotaProject]] : [];
+};
 
 const base64Url = (bytes: Uint8Array): string =>
   bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -196,7 +199,7 @@ const cachedTokens = new Map<string, CachedToken>();
 const inFlightTokens = new Map<string, Promise<CachedToken>>();
 
 const cacheKey = (credentials: VertexCredentials): string => credentials.type === 'authorized_user'
-  ? JSON.stringify([credentials.type, credentials.tokenUri, credentials.clientId, credentials.refreshToken])
+  ? JSON.stringify([credentials.type, credentials.tokenUri, credentials.clientId, credentials.clientSecret, credentials.refreshToken])
   : JSON.stringify([credentials.type, credentials.tokenUri, credentials.clientEmail, credentials.privateKey]);
 
 const mintAccessToken = async (credentials: VertexCredentials, fetcher: Fetcher): Promise<CachedToken> => {
@@ -214,7 +217,14 @@ const mintAccessToken = async (credentials: VertexCredentials, fetcher: Fetcher)
   } catch (cause) {
     throw new Error('Google OAuth token exchange returned a body that is not JSON', { cause });
   }
-  if (!isRecord(payload) || typeof payload.access_token !== 'string' || payload.access_token === '' || typeof payload.expires_in !== 'number') {
+  if (
+    !isRecord(payload)
+    || typeof payload.access_token !== 'string'
+    || payload.access_token === ''
+    || typeof payload.expires_in !== 'number'
+    || !Number.isFinite(payload.expires_in)
+    || payload.expires_in <= 0
+  ) {
     throw new Error('Google OAuth token exchange returned no access_token and expires_in');
   }
   return { token: payload.access_token, expiresAt: now + payload.expires_in * 1000 };
@@ -227,20 +237,26 @@ export const vertexAccessToken = async (credentials: VertexCredentials, fetcher:
 
   let pending = inFlightTokens.get(key);
   if (!pending) {
-    pending = mintAccessToken(credentials, fetcher);
+    pending = (async () => {
+      try {
+        const minted = await mintAccessToken(credentials, fetcher);
+        cachedTokens.set(key, minted);
+        return minted;
+      } finally {
+        if (inFlightTokens.get(key) === pending) inFlightTokens.delete(key);
+      }
+    })();
     inFlightTokens.set(key, pending);
   }
-  try {
-    const minted = await pending;
-    cachedTokens.set(key, minted);
-    return minted.token;
-  } finally {
-    if (inFlightTokens.get(key) === pending) inFlightTokens.delete(key);
-  }
+  return (await pending).token;
 };
 
 // Vertex answers 401 for a token it no longer honours (a revoked grant, a
 // rotated key), so the cached copy is dropped and the next request mints anew.
-export const forgetVertexAccessToken = (credentials: VertexCredentials): void => {
-  cachedTokens.delete(cacheKey(credentials));
+// Matching the rejected token prevents a slow 401 from evicting a newer token.
+export const forgetVertexAccessToken = (credentials: VertexCredentials, rejectedToken?: string): void => {
+  const key = cacheKey(credentials);
+  if (rejectedToken === undefined || cachedTokens.get(key)?.token === rejectedToken) {
+    cachedTokens.delete(key);
+  }
 };
