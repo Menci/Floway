@@ -36,7 +36,6 @@ const BASELINE = {
   apply_patch_tool_type: null,
   default_reasoning_summary: 'none',
   model_messages: { instructions_template: '' },
-  base_instructions: '',
   experimental_supported_tools: [],
   additional_speed_tiers: [],
   service_tiers: [],
@@ -88,7 +87,10 @@ export const synthesizeCatalogEntry = (
     chatUpstreamModels?: readonly UpstreamModel[] | undefined;
   } = {},
 ): CatalogModel => {
-  const { max_context_window: _sourceMaxContextWindow, ...source }: CatalogModel = { ...(base ?? BASELINE), ...codexMetadata };
+  // Codex 0.147.0+ reads `model_messages.instructions_template` directly and
+  // ignores top-level `base_instructions`; strip it from matched entries too.
+  // https://github.com/openai/codex/blob/df72fdb415ee7d21b19aaf3d0e8f30101273273d/codex-rs/protocol/src/openai_models.rs#L633-L685
+  const { max_context_window: _sourceMaxContextWindow, base_instructions: _sourceBaseInstructions, ...source }: CatalogModel = { ...(base ?? BASELINE), ...codexMetadata };
 
   const supportsAudio = capabilities.audioInput && model.endpoints.openaiResponses !== undefined && model.chat?.modalities?.input.includes('audio')
     && (chatUpstreamModels?.every(upstreamModel => upstreamModel.endpoints.openaiResponses !== undefined && upstreamModel.chat?.modalities?.input.includes('audio')) ?? true);
@@ -165,9 +167,7 @@ export const synthesizeCatalogEntry = (
   }
 
   if (base === undefined) {
-    const instructions = synthesizedBaseInstructions(model.id, model.display_name ?? model.id);
-    entry.model_messages = { instructions_template: instructions };
-    entry.base_instructions = instructions;
+    entry.model_messages = { instructions_template: synthesizedBaseInstructions(model.id, model.display_name ?? model.id) };
   }
 
   return entry;

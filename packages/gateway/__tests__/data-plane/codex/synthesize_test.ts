@@ -29,7 +29,7 @@ const bundledBase: CatalogModel = {
   context_window: 272_000,
   max_context_window: 272_000,
   service_tiers: [{ id: 'priority', name: 'Fast', description: '1.5x speed, increased usage' }],
-  base_instructions: 'BUNDLED PROMPT',
+  model_messages: { instructions_template: 'BUNDLED PROMPT' },
   truncation_policy: { mode: 'tokens', limit: 20000 },
 };
 
@@ -55,9 +55,18 @@ describe('synthesizeCatalogEntry', () => {
     // The opening paragraph names the routed model so an introspection
     // question resolves against it rather than the "Codex" persona's
     // trained-in GPT lineage association.
-    expect(entry.base_instructions as string).toContain('DeepSeek V4 Pro');
-    expect(entry.base_instructions as string).toContain('deepseek-v4-pro');
-    expect(entry.model_messages?.instructions_template).toBe(entry.base_instructions);
+    expect(Object.hasOwn(entry, 'base_instructions')).toBe(false);
+    expect(entry.model_messages?.instructions_template).toContain('DeepSeek V4 Pro');
+    expect(entry.model_messages?.instructions_template).toContain('deepseek-v4-pro');
+  });
+
+  test('strips legacy base_instructions from matched catalog entries', () => {
+    const entry = synthesizeCatalogEntry(base, {
+      ...bundledBase,
+      base_instructions: 'LEGACY PROMPT',
+    });
+    expect(Object.hasOwn(entry, 'base_instructions')).toBe(false);
+    expect(entry.model_messages?.instructions_template).toBe('BUNDLED PROMPT');
   });
 
   test('uses the provider input cap for both windows', () => {

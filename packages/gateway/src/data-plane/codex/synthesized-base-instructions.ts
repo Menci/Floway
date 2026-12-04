@@ -1,6 +1,6 @@
-// Default `base_instructions` for synthesized Codex catalog entries —
-// i.e., Floway-routed chat models that do not appear in the bundled Codex
-// catalog. Adapted from openai/codex `models-manager/models.json`'s
+// Default `model_messages.instructions_template` for synthesized Codex catalog
+// entries — i.e., Floway-routed chat models that do not appear in the bundled
+// Codex catalog. Adapted from openai/codex `models-manager/models.json`'s
 // `gpt-5.5` entry (latest at the time of vendoring) at commit
 // https://github.com/openai/codex/blob/f66d793a2d78287c8c28a5f41f39c58ac49bcc25/codex-rs/models-manager/models.json.
 // Apache-2.0 license.
@@ -193,7 +193,7 @@ In your final answer, you keep the light on the things that matter most. Avoid l
 
 `;
 
-// Compose the miss-path `base_instructions` for one model. The
+// Compose the miss-path `model_messages.instructions_template` for one model. The
 // injected identity sentences follow Claude Code's convention of stating
 // two independent facts side-by-side (`You are powered by the model
 // named X. The exact model ID is Y.`) rather than a directive-y "when
