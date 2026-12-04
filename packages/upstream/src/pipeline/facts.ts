@@ -26,14 +26,14 @@ import type {
   AnthropicMessagesResult,
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { ProtocolStreamError, SseFrame } from '@floway-dev/protocols/common';
+import type { ProtocolStreamError } from '@floway-dev/protocols/common';
 import type { CanonicalDecisionRequest } from '@floway-dev/protocols/decision';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentResult,
   GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { OpenAIAudioTranscriptionStreamEvent } from '@floway-dev/protocols/openai-audio';
+import type { OpenAIAudioTranscriptionStreamItem } from '@floway-dev/protocols/openai-audio';
 import type {
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsResultEx,
@@ -87,8 +87,14 @@ export const toUpstreamSnapshot = (record: UpstreamRecord): UpstreamSnapshot => 
   hue: record.hue,
 });
 
+export interface FetcherOptions {
+  // Set only by `httpTerminal` for inference HTTP calls so gateway `HttpCapture`
+  // and TTFT stamping exclude auxiliary token exchanges and detached probes.
+  readonly capture?: boolean;
+}
+
 export interface UpstreamServices {
-  readonly fetcher: (upstream: UpstreamSnapshot) => Fetcher;
+  readonly fetcher: (upstream: UpstreamSnapshot, options?: FetcherOptions) => Fetcher;
   readonly repo: UpstreamRuntimeRepo;
   readonly imageProcessor?: ImageProcessor;
 }
@@ -162,10 +168,7 @@ export interface AnthropicMessagesUpstreamPayload {
   readonly anthropicBeta: readonly string[];
 }
 
-export interface OpenAIAudioTranscriptionStreamItem {
-  readonly frame: SseFrame;
-  readonly event: OpenAIAudioTranscriptionStreamEvent;
-}
+export type { OpenAIAudioTranscriptionStreamItem };
 
 export interface UpstreamOpMap {
   readonly openaiChatCompletions: {

@@ -1,11 +1,4 @@
-import { CLAUDE_CODE_DEFAULT_FLAGS } from './defaults.ts';
-import { createClaudeCodeUpstream } from './upstream.ts';
-import type { UpstreamModule } from '@floway-dev/upstream';
-
-export const claudeCodeUpstreamModule: UpstreamModule = {
-  create: createClaudeCodeUpstream,
-  defaultFlags: CLAUDE_CODE_DEFAULT_FLAGS,
-};
+export { claudeCodeUpstreamPlugin, getClaudeCodeModels } from './upstream.ts';
 
 export * from './config.ts';
 export * from './state.ts';
@@ -19,9 +12,7 @@ export * from './detection.ts';
 export * from './headers.ts';
 export * from './log.ts';
 export * from './quota.ts';
-export * from './interceptors/anthropic-messages/system-blocks.ts';
+export * from './pipelines/chat/anthropic-messages/lib/system-blocks.ts';
 export * from './pricing.ts';
-export * from './fetch.ts';
-export * from './upstream.ts';
 
 export { claudeCodeProbeMetrics } from './upstream-metrics.ts';

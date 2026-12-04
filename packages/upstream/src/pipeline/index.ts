@@ -32,6 +32,7 @@ export {
 } from './facts.ts';
 export type {
   AnthropicMessagesUpstreamPayload,
+  FetcherOptions,
   HttpResponseFact,
   HttpTransportError,
   HttpTransportResponse,

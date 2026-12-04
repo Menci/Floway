@@ -87,27 +87,9 @@ export const refreshOllamaUsageProbe = async (
   return observation;
 };
 
-const isOllamaUsageProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
+export const isOllamaUsageProbeDue = (state: OllamaUpstreamState, now: number): boolean => {
   const probe = state.usageProbe;
   return probe === null || now - probe.attemptedAt >= OLLAMA_USAGE_PROBE_MIN_INTERVAL_MS;
-};
-
-// A dashboard refresh must not replace the model response with its failure.
-// Record the error on the paired reading and extend the runtime with waitUntil
-// so persistence can finish after the response is relayed.
-export const scheduleOllamaUsageProbe = (
-  upstreamId: string,
-  config: OllamaUpstreamConfig,
-  state: OllamaUpstreamState,
-  fetcher: Fetcher,
-  repo: UpstreamRuntimeRepo,
-  waitUntil: (promise: Promise<unknown>) => void,
-): void => {
-  if (!isOllamaUsageEnabled(config)) return;
-  if (!isOllamaUsageProbeDue(state, Date.now())) return;
-  waitUntil(refreshOllamaUsageProbe(upstreamId, config, fetcher, repo).catch((error: unknown) => {
-    console.warn(`Failed to refresh Ollama usage for ${upstreamId}:`, error);
-  }));
 };
 
 export const runOllamaScheduledTask = async (record: UpstreamRecord, options: UpstreamScheduledOptions): Promise<void> => {

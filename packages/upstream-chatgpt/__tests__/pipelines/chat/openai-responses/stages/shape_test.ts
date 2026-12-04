@@ -1,0 +1,104 @@
+import { describe, expect, test } from 'vitest';
+
+import { createShapeChatGPTResponsesStage } from '../../../../../src/pipelines/chat/openai-responses/stages/shape.ts';
+import { required } from '@floway-dev/pipeline';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
+import { defineUpstreamOpFacts, UPSTREAM_PIPELINE_ENTRY, UPSTREAM_PIPELINE_EXIT } from '@floway-dev/upstream';
+
+const space = defineUpstreamOpFacts<'openaiResponses'>();
+const stage = createShapeChatGPTResponsesStage('openaiResponses');
+
+const runShape = async (
+  payload: CanonicalOpenAIResponsesPayload,
+  useResponsesLite = false,
+): Promise<CanonicalOpenAIResponsesPayload> => {
+  let received!: CanonicalOpenAIResponsesPayload;
+  await runThroughStageContract({
+    space,
+    stage,
+    entry: UPSTREAM_PIPELINE_ENTRY,
+    exit: UPSTREAM_PIPELINE_EXIT,
+    childNeeds: { payload: required },
+    childReturns: { http: required, outcome: required },
+    facts: {
+      'http.headers': [],
+      upstream: stubUpstreamSnapshot({ kind: 'chatgpt' }),
+      model: stubUpstreamModel({
+        id: 'gpt-5.4',
+        upstreamModelId: 'gpt-5.4',
+        endpoints: { openaiResponses: {} },
+        upstreamData: { useResponsesLite },
+      }),
+      payload,
+    },
+    services: stubUpstreamServices(),
+    next: async childFacts => {
+      received = childFacts.payload;
+      return {
+        http: null,
+        outcome: { kind: 'error' as const, error: { body: null, source: 'upstream' as const, status: 500 } },
+      };
+    },
+  });
+  return received;
+};
+
+describe('createShapeChatGPTResponsesStage', () => {
+  test('injects default instructions on Standard models when instructions is absent or empty', async () => {
+    const out = await runShape({
+      model: 'gpt-5.4',
+      input: [{ type: 'message', role: 'user', content: 'hello' }],
+    });
+    expect(out.instructions).toBe("You're a helpful assistant.");
+  });
+
+  test('preserves absent Lite instructions and caller input untouched', async () => {
+    const input: CanonicalOpenAIResponsesPayload['input'] = [
+      { type: 'additional_tools', role: 'developer', tools: [] },
+      {
+        type: 'message',
+        role: 'developer',
+        content: [{ type: 'input_text', text: 'Caller base instructions' }],
+        internal_chat_message_metadata_passthrough: { content_item_kinds: ['model.base_instructions'] },
+      },
+    ];
+    const out = await runShape({ model: 'gpt-5.4', input }, true);
+    expect(out.instructions).toBeUndefined();
+    expect(out.input).toEqual(input);
+  });
+
+  test('drops every field Codex rejects with Unsupported parameter', async () => {
+    const out = await runShape({
+      model: 'gpt-5.4',
+      input: [{ type: 'message', role: 'user', content: 'hello' }],
+      instructions: 'Be brief.',
+      max_output_tokens: 1024,
+      temperature: 0.7,
+      top_p: 0.9,
+      frequency_penalty: 0.1,
+      presence_penalty: 0.2,
+      user: 'caller-id',
+      metadata: { trace_id: 'abc' },
+      prompt_cache_retention: '24h',
+      safety_identifier: 'caller-supplied',
+      stream_options: { include_obfuscation: true },
+    } as unknown as CanonicalOpenAIResponsesPayload);
+
+    expect(out.instructions).toBe('Be brief.');
+    for (const banned of [
+      'max_output_tokens',
+      'temperature',
+      'top_p',
+      'frequency_penalty',
+      'presence_penalty',
+      'user',
+      'metadata',
+      'prompt_cache_retention',
+      'safety_identifier',
+      'stream_options',
+    ]) {
+      expect(banned in out).toBe(false);
+    }
+  });
+});

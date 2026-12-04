@@ -1,4 +1,4 @@
-import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
+import { ok, type Result } from '@floway-dev/pipeline';
 import type { OpenAIResponsesOutputItemEx, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
 // Codex can close messages and native compaction items but omit them from its
@@ -9,18 +9,18 @@ import type { OpenAIResponsesOutputItemEx, OpenAIResponsesStreamEventEx } from '
 // precedence when they disagree.
 // https://github.com/openai/codex/blob/0a2eb4696c/codex-rs/codex-api/src/sse/responses.rs#L357-L362
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L2864-L2889
-export const restoreChatGPTResponsesOutput = async function* (
-  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
-): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
+export const restoreChatGPTResponsesOutput = async function* <E>(
+  items: AsyncIterable<Result<OpenAIResponsesStreamEventEx, E>>,
+): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, E>> {
   const closedItems = new Map<number, OpenAIResponsesOutputItemEx>();
   const itemIndices = new Map<string, number>();
   const indexedIds = new Map<number, string>();
-  for await (const frame of frames) {
-    if (frame.type !== 'event') {
-      yield frame;
-      continue;
+  for await (const item of items) {
+    if (!item.ok) {
+      yield item;
+      return;
     }
-    const event = frame.event;
+    const event = item.value;
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
       if (event.item.id != null) {
         const previousIndex = itemIndices.get(event.item.id);
@@ -40,29 +40,29 @@ export const restoreChatGPTResponsesOutput = async function* (
     }
     if (event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed') {
       const stated = event.response.output;
-      const omitted = [...closedItems].some(([outputIndex, item]) => item.id == null
-        ? stated[outputIndex]?.id != null || stated[outputIndex]?.type !== item.type
-        : !stated.some(candidate => candidate.id === item.id));
+      const omitted = [...closedItems].some(([outputIndex, closed]) => closed.id == null
+        ? stated[outputIndex]?.id != null || stated[outputIndex]?.type !== closed.type
+        : !stated.some(candidate => candidate.id === closed.id));
       if (omitted) {
         const indexedOutput = new Map(closedItems);
         const statedIndices = new Set<number>();
-        for (const item of stated) {
-          const outputIndex = item.id == null ? undefined : itemIndices.get(item.id);
+        for (const statedItem of stated) {
+          const outputIndex = statedItem.id == null ? undefined : itemIndices.get(statedItem.id);
           if (outputIndex === undefined) {
-            throw new TypeError(`ChatGPT terminal output item ${item.id ?? item.type} has no observed output_index; cannot restore omitted output`);
+            throw new TypeError(`ChatGPT terminal output item ${statedItem.id ?? statedItem.type} has no observed output_index; cannot restore omitted output`);
           }
           if (statedIndices.has(outputIndex)) throw new TypeError(`ChatGPT terminal output repeats output_index ${outputIndex}`);
           statedIndices.add(outputIndex);
-          indexedOutput.set(outputIndex, item);
+          indexedOutput.set(outputIndex, statedItem);
         }
-        const output = [...indexedOutput].sort(([left], [right]) => left - right).map(([outputIndex, item], index) => {
+        const output = [...indexedOutput].sort(([left], [right]) => left - right).map(([outputIndex, restored], index) => {
           if (outputIndex !== index) throw new TypeError(`ChatGPT terminal output is missing output_index ${index}`);
-          return item;
+          return restored;
         });
-        yield eventFrame({ ...event, response: { ...event.response, output } });
+        yield ok({ ...event, response: { ...event.response, output } });
         continue;
       }
     }
-    yield frame;
+    yield item;
   }
 };

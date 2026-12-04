@@ -74,8 +74,8 @@ export const runChatGPTScheduledTask = async (record: UpstreamRecord, options: U
     const accountId = fresh.config.accounts[0].chatgptAccountId;
     let access;
     try {
-      access = await ensureChatGPTAccessToken(repo.upstreams, fresh.id, accountId, refreshToken => mintChatGPTAccessToken(refreshToken, fetcher,
-        token => persistChatGPTRefreshTokenRotation(repo.upstreams, fresh.id, accountId, token)));
+      access = await ensureChatGPTAccessToken(repo.upstreams, fresh.id, accountId, (refreshToken, signal) => mintChatGPTAccessToken(refreshToken, fetcher,
+        token => persistChatGPTRefreshTokenRotation(repo.upstreams, fresh.id, accountId, token), signal));
     } catch (error) {
       if (error instanceof ChatGPTOAuthSessionTerminatedError) await persistChatGPTTerminalState(repo.upstreams, fresh.id, accountId, 'refresh_failed', error.upstreamMessage, { onMissing: 'throw' });
       throw error;

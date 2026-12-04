@@ -192,7 +192,7 @@ export const chatFromCapabilities = (
 
 export const buildClaudeCodeCatalog = (
   apiModels: readonly ClaudeCodeApiModel[],
-  enabledFlags: ReadonlySet<FlagId>,
+  enabledFlags: readonly FlagId[],
 ): UpstreamModel[] => apiModels.map(api => {
   const alias = aliasFromApiId(api.id);
   const pricing = pricingForClaudeCodeModelKey(api.id);

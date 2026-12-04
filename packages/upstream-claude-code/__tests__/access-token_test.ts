@@ -7,7 +7,7 @@ import {
 import { ClaudeCodeOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ClaudeCodeUpstreamConfig } from '../src/config.ts';
 import type { ClaudeCodeQuotaSnapshotEntry, ClaudeCodeUpstreamState } from '../src/state.ts';
-import { directFetcher, UpstreamGoneError, type UpstreamRecord, type UpstreamsRepoSlim } from '@floway-dev/upstream';
+import { directFetcher, UpstreamGoneError, type OAuthDetach, type UpstreamRecord, type UpstreamsRepoSlim } from '@floway-dev/upstream';
 
 const accountUuid = 'acc-uuid-1';
 const upstreamId = 'up-claude-1';
@@ -203,33 +203,65 @@ describe('ensureClaudeCodeAccessToken', () => {
 });
 
 describe('ensureClaudeCodeAccessToken (within-isolate herd coalescing)', () => {
-  test('10 parallel cold-start ensures share a single /v1/oauth/token mint', async () => {
-    // Cold-start fan-out: no cached token, N concurrent callers. Without
-    // coalescing each would POST to /v1/oauth/token, the upstream would
-    // rotate the refresh token under the first, and the rest would fall
-    // into recoverFromRefreshRace — correct but N round-trips per cold
-    // start. The in-flight map collapses the herd to one mint.
+  test('10 parallel cold-start ensures share a single /v1/oauth/token mint when detach is supplied', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
       access_token: 'at_new', token_type: 'Bearer', expires_in: 3600, refresh_token: 'rt_v2', scope: 'user:inference',
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
+    const detached: Promise<void>[] = [];
+    const detach: OAuthDetach = worker => {
+      detached.push(Promise.resolve().then(() => worker()));
+    };
+
     const results = await Promise.all(
       Array.from({ length: 10 }, () =>
-        ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: directFetcher })),
+        ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: directFetcher, detach })),
     );
+    await Promise.all(detached);
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(saveStateSpy).toHaveBeenCalledTimes(1);
     for (const r of results) {
       expect(r.entry.token).toBe('at_new');
     }
-    // Every coalesced waiter reports `freshlyMinted: true` — the contract
-    // documented on `EnsuredAccessToken` in access-token.ts is "this
-    // call site shared in a real mint," not "drove the mint itself." All
-    // ten callers fanned out onto the single in-flight promise here, so
-    // all ten observe `freshlyMinted: true`.
     const minted = results.filter(r => r.freshlyMinted).length;
     expect(minted).toBe(10);
+  });
+
+  test('aborting one waiting caller does not abort the shared detached flight', async () => {
+    let releaseFetch!: () => void;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      await new Promise<void>(resolve => {
+        releaseFetch = resolve;
+      });
+      expect((init as RequestInit | undefined)?.signal?.aborted).toBe(false);
+      return new Response(JSON.stringify({
+        access_token: 'at_isolated', token_type: 'Bearer', expires_in: 3600, refresh_token: 'rt_v2', scope: 'user:inference',
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+
+    const detached: Promise<void>[] = [];
+    const detach: OAuthDetach = worker => {
+      detached.push(Promise.resolve().then(() => worker()));
+    };
+
+    const abortedWaiter = new AbortController();
+    const first = ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: directFetcher, detach });
+    const second = ensureClaudeCodeAccessToken({
+      upstreamId,
+      repo,
+      fetcher: directFetcher,
+      detach,
+      signal: abortedWaiter.signal,
+    });
+    abortedWaiter.abort(new Error('waiter cancelled'));
+    await expect(second).rejects.toThrow('waiter cancelled');
+
+    releaseFetch();
+    const out = await first;
+    expect(out.entry.token).toBe('at_isolated');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await Promise.all(detached);
   });
 });
 
@@ -244,6 +276,17 @@ describe('ensureClaudeCodeAccessToken (setup-token kind)', () => {
     quotaSnapshot: null,
     usageProbeSnapshot: null,
   };
+
+  test('fresh setup-token is returned cleanly even when force: true', async () => {
+    current = makeRecord({ accounts: [{ ...setupTokenAccount }] });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    const out = await ensureClaudeCodeAccessToken({ upstreamId, repo, fetcher: directFetcher, force: true });
+    expect(out.entry.token).toBe('st_long_lived');
+    expect(out.freshlyMinted).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+  });
 
   test('expired setup-token flips to refresh_failed and surfaces session-terminated (operator must re-import)', async () => {
     const expiredEntry: ClaudeCodeAccessTokenEntry = {

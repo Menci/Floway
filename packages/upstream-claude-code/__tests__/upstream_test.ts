@@ -2,10 +2,17 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { buildClaudeCodeCatalog, type ClaudeCodeApiModel } from '../src/models.ts';
 import type { ClaudeCodeAccessTokenEntry, ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../src/state.ts';
-import { createClaudeCodeUpstream } from '../src/upstream.ts';
+import { claudeCodeUpstreamPlugin } from '../src/upstream.ts';
+import { asEntry, createHostScope, type HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
-import { noopAnthropicMessagesUpstreamCallOptions, readJsonRequest } from '@floway-dev/test-utils';
-import type { FlagId, AnthropicMessagesUpstreamCallOptions, UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { readJsonRequest, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import {
+  directFetcher,
+  toUpstreamSnapshot,
+  type FlagId,
+  type UpstreamRecord,
+  type UpstreamRuntimeRepo,
+} from '@floway-dev/upstream';
 
 const upstreamId = 'up_cc_provider';
 
@@ -14,12 +21,10 @@ type WireAnthropicMessagesPayload = AnthropicMessagesPayload & {
   metadata: { user_id: string };
 };
 
-// The catalog builder emits a `UpstreamModel` with the dated upstream id on
-// upstreamData, which the messages-routing tests need on the wire.
 const API_MODELS: ClaudeCodeApiModel[] = [
   { id: 'claude-sonnet-4-5-20250929', display_name: 'Claude Sonnet 4.5', max_input_tokens: 1_000_000 },
 ];
-const sonnetUpstreamModel = buildClaudeCodeCatalog(API_MODELS, new Set<FlagId>())
+const sonnetUpstreamModel = buildClaudeCodeCatalog(API_MODELS, [] as readonly FlagId[])
   .find(m => m.id === 'claude-sonnet-4-5')!;
 
 const activeAccount: ClaudeCodeAccountCredential = {
@@ -77,34 +82,68 @@ const sseResponse = (): Response => new Response(
   new ReadableStream({
     start(c) {
       c.enqueue(new TextEncoder().encode('event: message_start\ndata: {"type":"message_start","message":{"id":"x","type":"message","role":"assistant","content":[],"model":"claude-sonnet-4-5-20250929","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}\n\n'));
+      c.enqueue(new TextEncoder().encode('event: message_stop\ndata: {"type":"message_stop"}\n\n'));
       c.close();
     },
   }),
   { status: 200, headers: { 'content-type': 'text/event-stream' } },
 );
 
-const cliClientCallOpts = (overrides: Partial<AnthropicMessagesUpstreamCallOptions> = {}): AnthropicMessagesUpstreamCallOptions => ({
-  ...noopAnthropicMessagesUpstreamCallOptions({ repo: runtimeRepo }),
-  headers: new Headers({
-    'user-agent': 'claude-cli/2.1.280 (external, cli)',
-    'x-app': 'cli',
-    'anthropic-version': '2023-06-01',
-  }),
-  anthropicBeta: ['oauth-2025-04-20'],
-  ...overrides,
-});
+const runMessages = async (args: {
+  readonly headers: HttpHeaders;
+  readonly body: AnthropicMessagesPayload;
+  readonly anthropicBeta: readonly string[];
+}): Promise<void> => {
+  const entry = asEntry(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
+  const bg: Promise<unknown>[] = [];
+  const host = createHostScope({
+    signal: new AbortController().signal,
+    waitUntil: p => { bg.push(p); },
+  });
+  const call = host.run(entry, {
+    'http.headers': args.headers,
+    upstream: toUpstreamSnapshot(currentRecord),
+    model: sonnetUpstreamModel,
+    payload: { body: args.body, anthropicBeta: args.anthropicBeta },
+  }, { services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }) });
+  try {
+    const answer = await call;
+    if (answer.outcome.kind === 'stream') {
+      for await (const _item of host.read(answer.outcome.stream)) {
+        // Drain stream to completion.
+      }
+    }
+  } finally {
+    host.abort(call).discard();
+    host.close();
+  }
+  await Promise.allSettled(bg);
+};
 
-describe('createClaudeCodeUpstream — callAnthropicMessages routes through chain', () => {
-  test('unshaped request runs the re-mimicry chain (3-block system, pinned UA, metadata.user_id)', async () => {
-    const instance = createClaudeCodeUpstream(currentRecord);
+describe('claudeCodeUpstreamPlugin', () => {
+  test('getModels fetches /v1/models and emits readonly FlagId[] enabledFlags', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({
+      data: API_MODELS,
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    const models = await claudeCodeUpstreamPlugin.getModels(currentRecord, {
+      fetcher: directFetcher,
+      repo: runtimeRepo,
+    });
+    expect(models).toHaveLength(1);
+    expect(models[0]!.id).toBe('claude-sonnet-4-5');
+    expect(models[0]!.upstreamModelId).toBe('claude-sonnet-4-5-20250929');
+    expect(Array.isArray(models[0]!.enabledFlags)).toBe(true);
+  });
+
+  test('unshaped request runs the re-mimicry path (3-block system, pinned UA, metadata.user_id)', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(sseResponse());
 
-    await instance.instance.callAnthropicMessages(
-      sonnetUpstreamModel,
-      { max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
-      undefined,
-      noopAnthropicMessagesUpstreamCallOptions({ repo: runtimeRepo }),
-    );
+    await runMessages({
+      headers: [],
+      body: { model: 'claude-sonnet-4-5', max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
+      anthropicBeta: [],
+    });
 
     const init = fetchSpy.mock.calls[0]![1] as RequestInit;
     const wireHeaders = new Headers(init.headers);
@@ -121,39 +160,39 @@ describe('createClaudeCodeUpstream — callAnthropicMessages routes through chai
     expect(body.metadata.user_id.startsWith('{')).toBe(true);
   });
 
-  test('shaped request preserves caller-supplied system + headers (chain skipped)', async () => {
-    const instance = createClaudeCodeUpstream(currentRecord);
+  test('shaped request preserves caller-supplied system + allowlisted headers (mimicry skipped)', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(sseResponse());
 
     const userId = JSON.stringify({ device_id: 'd'.repeat(32), account_uuid: '', session_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
-    await instance.instance.callAnthropicMessages(
-      sonnetUpstreamModel,
-      {
+    await runMessages({
+      headers: [
+        ['user-agent', 'claude-cli/2.1.280 (external, cli)'],
+        ['x-app', 'cli'],
+        ['anthropic-version', '2023-06-01'],
+        ['x-unlisted-noise', 'should-be-dropped'],
+      ],
+      body: {
+        model: 'claude-sonnet-4-5',
         max_tokens: 16,
         messages: [{ role: 'user', content: 'hi' }],
         system: [{ type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude." }],
         metadata: { user_id: userId },
       },
-      undefined,
-      cliClientCallOpts(),
-    );
+      anthropicBeta: ['oauth-2025-04-20'],
+    });
 
     const init = fetchSpy.mock.calls[0]![1] as RequestInit;
     const body = await readJsonRequest(init) as WireAnthropicMessagesPayload;
-    // System stays as the operator sent it — the chain did NOT mutate to
-    // the 3-block re-mimicry shape.
     expect(body.system).toHaveLength(1);
     expect(body.system[0].text).toMatch(/^You are Claude Code/);
-    // metadata.user_id stays verbatim.
     expect(body.metadata.user_id).toBe(userId);
-    // Whitelisted inbound headers reach the wire so the operator's CC
-    // fingerprint stays end-to-end consistent (sub2api allowedHeaders).
+
     const wireHeaders = new Headers(init.headers);
     expect(wireHeaders.get('user-agent')).toBe('claude-cli/2.1.280 (external, cli)');
     expect(wireHeaders.get('x-app')).toBe('cli');
     expect(wireHeaders.get('anthropic-beta')).toBe('oauth-2025-04-20');
     expect(wireHeaders.get('anthropic-version')).toBe('2023-06-01');
-    // Authorization is replaced by the cached OAuth token.
+    expect(wireHeaders.get('x-unlisted-noise')).toBeNull();
     expect(wireHeaders.get('authorization')).toBe('Bearer at_cached');
   });
 });

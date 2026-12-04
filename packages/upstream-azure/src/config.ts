@@ -25,18 +25,20 @@ export const validateAzureManualModels = (value: unknown): UpstreamModelConfig[]
   return models;
 };
 
+export const parseAzureUpstreamConfig = (config: unknown): AzureUpstreamConfig => {
+  if (!isRecord(config)) throw new Error('Malformed azure upstream config: config must be an object');
+  return {
+    endpoint: azureEndpointField(config.endpoint, 'azure upstream config: endpoint'),
+    apiKey: nonEmptyStringField(config.apiKey, 'azure upstream config: apiKey'),
+  };
+};
+
 export const assertAzureUpstreamRecord = (record: UpstreamRecord): AzureUpstreamRecord => {
   if (record.kind !== 'azure') throw new Error(`Expected azure upstream record, got ${record.kind}`);
-  if (!isRecord(record.config)) throw new Error('Malformed azure upstream config: config must be an object');
-
-  const config: AzureUpstreamConfig = {
-    endpoint: azureEndpointField(record.config.endpoint, 'azure upstream config: endpoint'),
-    apiKey: nonEmptyStringField(record.config.apiKey, 'azure upstream config: apiKey'),
-  };
 
   return {
     ...record,
     kind: 'azure',
-    config,
+    config: parseAzureUpstreamConfig(record.config),
   };
 };

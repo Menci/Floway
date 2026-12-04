@@ -108,7 +108,7 @@ export const httpTerminal = upstreamBaseFacts.defineStage({
 
     let response: Response;
     try {
-      response = await scope.services.fetcher(facts.upstream)(facts['http.url'], init);
+      response = await scope.services.fetcher(facts.upstream, { capture: true })(facts['http.url'], init);
     } catch (error) {
       return { 'http.result': err(toTransportError(error, scope.signal)) };
     }

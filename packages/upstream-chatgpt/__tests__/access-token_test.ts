@@ -9,7 +9,7 @@ import {
 } from '../src/access-token.ts';
 import { ChatGPTOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ChatGPTUpstreamState } from '../src/state.ts';
-import { directFetcher, type UpstreamRecord } from '@floway-dev/upstream';
+import { directFetcher, type OAuthDetach, type UpstreamRecord } from '@floway-dev/upstream';
 
 const accountId = 'acc_1';
 const upstreamId = 'up_a';
@@ -132,7 +132,7 @@ describe('ensureChatGPTAccessToken', () => {
     const minted: ChatGPTAccessTokenEntry = { token: 'at_minted', expiresAt: farFutureMs, refreshedAt: 'now' };
     const mint = vi.fn().mockResolvedValue(minted);
     expect(await ensureChatGPTAccessToken(repo, upstreamId, accountId, mint)).toEqual(minted);
-    expect(mint).toHaveBeenCalledWith('rt_v1');
+    expect(mint).toHaveBeenCalledWith('rt_v1', expect.any(AbortSignal));
   });
 
   test('refuses a forced refresh of an access-only credential', async () => {
@@ -146,9 +146,49 @@ describe('ensureChatGPTAccessToken', () => {
   test('keeps a null account id in a different in-flight slot from the string "null"', async () => {
     current = makeRecord({ accounts: [{ ...baseAccount, chatgptAccountId: null }] });
     const minted: ChatGPTAccessTokenEntry = { token: 'at_minted', expiresAt: farFutureMs, refreshedAt: 'now' };
-    const nullAccountEnsure = ensureChatGPTAccessToken(repo, upstreamId, null, vi.fn().mockResolvedValue(minted));
-    await expect(ensureChatGPTAccessToken(repo, upstreamId, 'null', vi.fn())).rejects.toThrow();
+    const detached: Promise<void>[] = [];
+    const detach: OAuthDetach = worker => {
+      detached.push(Promise.resolve().then(() => worker()));
+    };
+    let resolveMint!: (entry: ChatGPTAccessTokenEntry) => void;
+    const mint = vi.fn(() => new Promise<ChatGPTAccessTokenEntry>(resolve => {
+      resolveMint = resolve;
+    }));
+    const nullAccountEnsure = ensureChatGPTAccessToken(repo, upstreamId, null, mint, false, { detach });
+    await expect(ensureChatGPTAccessToken(repo, upstreamId, 'null', vi.fn(), false, { detach })).rejects.toThrow();
+    resolveMint(minted);
     await expect(nullAccountEnsure).resolves.toEqual(minted);
+    await Promise.all(detached);
+  });
+
+  test('coalesces concurrent refreshes via detach and isolates waiter aborts from the shared flight', async () => {
+    const minted: ChatGPTAccessTokenEntry = { token: 'at_shared', expiresAt: farFutureMs, refreshedAt: 'now' };
+    const detached: Promise<void>[] = [];
+    const detach: OAuthDetach = worker => {
+      detached.push(Promise.resolve().then(() => worker()));
+    };
+    let releaseMint!: () => void;
+    const mint = vi.fn(async (_rt: string, flightSignal: AbortSignal) => {
+      await new Promise<void>(resolve => {
+        releaseMint = resolve;
+      });
+      expect(flightSignal.aborted).toBe(false);
+      return minted;
+    });
+
+    const abortedWaiter = new AbortController();
+    const first = ensureChatGPTAccessToken(repo, upstreamId, accountId, mint, false, { detach });
+    const second = ensureChatGPTAccessToken(repo, upstreamId, accountId, mint, false, {
+      detach,
+      signal: abortedWaiter.signal,
+    });
+    abortedWaiter.abort(new Error('caller cancelled'));
+    await expect(second).rejects.toThrow('caller cancelled');
+
+    releaseMint();
+    await expect(first).resolves.toEqual(minted);
+    expect(mint).toHaveBeenCalledTimes(1);
+    await Promise.all(detached);
   });
 
   test('invalid_grant with a sibling rotation in flight → returns the sibling-minted access token, no persist', async () => {

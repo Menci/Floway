@@ -1,6 +1,6 @@
 import { v5 as uuidV5 } from 'uuid';
 
-import type { ProtocolFrame } from '@floway-dev/protocols/common';
+import { ok, type Result } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesInputAdditionalToolsItem,
@@ -189,19 +189,21 @@ export const encodeChatGPTResponsesLiteRequest = (
 // those fields in its response resource; preserve output items, event families,
 // and all other response fields. Positional Lite callers move no top-level
 // fields and bypass this projection entirely.
-export const projectMovedChatGPTResponsesFields = async function* (
-  frames: AsyncIterable<ProtocolFrame<OpenAIResponsesStreamEventEx>>,
+export const projectMovedChatGPTResponsesFields = async function* <E>(
+  items: AsyncIterable<Result<OpenAIResponsesStreamEventEx, E>>,
   movedFields: ChatGPTResponsesLiteRequest['movedFields'],
-): AsyncGenerator<ProtocolFrame<OpenAIResponsesStreamEventEx>> {
-  for await (const frame of frames) {
-    if (frame.type !== 'event') {
-      yield frame;
-      continue;
+): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, E>> {
+  for await (const item of items) {
+    if (!item.ok) {
+      yield item;
+      return;
     }
-    const event = frame.event;
+    const event = item.value;
     if (event.type === 'response.queued' || event.type === 'response.created' || event.type === 'response.in_progress'
       || event.type === 'response.completed' || event.type === 'response.incomplete' || event.type === 'response.failed') {
-      yield { ...frame, event: { ...event, response: { ...event.response, ...movedFields } } };
-    } else yield frame;
+      yield ok({ ...event, response: { ...event.response, ...movedFields } });
+    } else {
+      yield item;
+    }
   }
 };

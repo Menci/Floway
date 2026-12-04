@@ -1,4 +1,4 @@
-import { nonEmptyStringField } from '@floway-dev/upstream';
+import { joinBaseAndPath, nonEmptyStringField } from '@floway-dev/upstream';
 
 const AZURE_ENDPOINT_HOST_SUFFIXES = ['.openai.azure.com', '.services.ai.azure.com'];
 
@@ -79,4 +79,29 @@ export const azureAnthropicBaseUrl = (endpoint: string): string => {
   // URL — resolves to the same `/anthropic` base.
   url.pathname = '/anthropic';
   return trimTrailingSlash(url.href);
+};
+
+export const azureOpenAiV1Url = (endpoint: string, path: string, query?: string): string => {
+  const url = joinBaseAndPath(azureOpenAiV1BaseUrl(endpoint), path);
+  if (!query) return url;
+  // Append per-endpoint query through URL.searchParams so a path carrying a
+  // query suffix does not produce `path?a?b`.
+  const parsed = new URL(url);
+  for (const [key, value] of new URLSearchParams(query).entries()) parsed.searchParams.append(key, value);
+  return parsed.href;
+};
+
+// Azure selects the transcription deployment in the operation path, so the
+// multipart body must omit `model`. The 2025-04 preview route covers both
+// Whisper and GPT transcription deployments; all configured endpoint shapes
+// reduce to their resource host before this operation-specific path is set.
+// https://github.com/Azure/azure-rest-api-specs/blob/b0a48bcbffead733affe03944ef09f5e8d12f8c8/specification/cognitiveservices/OpenAI.Inference/models/audio/audio_transcription.tsp#L119-L126
+// https://github.com/Azure/azure-rest-api-specs/blob/928047803788f7377fa003a26ba2bdc2e0fcccc0/specification/cognitiveservices/OpenAI.Inference/routes/audio_transcription.tsp#L19-L49
+export const azureDeploymentScopedOpenAIAudioTranscriptionUrl = (endpoint: string, deployment: string): string => {
+  const url = new URL(endpoint);
+  url.pathname = `/openai/deployments/${encodeURIComponent(deployment)}/audio/transcriptions`;
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('api-version', '2025-04-01-preview');
+  return url.href;
 };

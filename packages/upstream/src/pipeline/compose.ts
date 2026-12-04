@@ -90,6 +90,7 @@ export interface UpstreamParseContext<Op extends UpstreamOp> {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly payload: UpstreamRequestPayload<Op>;
+  readonly head: HttpResponseFact;
 }
 
 export type UpstreamContextStreamDecoder<Op extends UpstreamOp> = (
@@ -251,6 +252,7 @@ export const createParseResponseStage = <Op extends UpstreamOp>(
         upstream: facts.upstream,
         model: facts.model,
         payload: facts.payload,
+        head,
       };
       const contentType = responseContentType(head);
 

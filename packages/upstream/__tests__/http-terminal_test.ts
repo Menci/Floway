@@ -92,9 +92,11 @@ describe('httpTerminal', () => {
     let capturedMethod = '';
     let capturedHeaders: unknown;
     let capturedBody: Uint8Array | null = null;
+    let capturedFlag: boolean | undefined;
 
     const services = stubUpstreamServices({
-      fetcher: () => async (url, init) => {
+      fetcher: (_upstream, options) => async (url, init) => {
+        capturedFlag = options?.capture;
         capturedUrl = url;
         capturedMethod = init.method ?? '';
         capturedHeaders = init.headers;
@@ -156,6 +158,7 @@ describe('httpTerminal', () => {
       },
     });
 
+    expect(capturedFlag).toBe(true);
     expect(capturedUrl).toBe('https://api.example.test/v1/test');
     expect(capturedMethod).toBe('POST');
     expect(capturedHeaders).toEqual([

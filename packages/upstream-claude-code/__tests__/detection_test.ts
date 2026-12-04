@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
-import { isClaudeCodeShapedRequest, parseMetadataUserID } from '../src/detection.ts';
+import {
+  detectClaudeCodeTerminalSentinel,
+  isClaudeCodeShapedRequest,
+  parseMetadataUserID,
+} from '../src/detection.ts';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
 
 const validUserIdLegacy
@@ -101,5 +105,35 @@ describe('isClaudeCodeShapedRequest — metadata.user_id', () => {
       headers: baseHeaders(),
       body,
     })).toBe(false);
+  });
+});
+
+describe('detectClaudeCodeTerminalSentinel', () => {
+  test('matches 400 organization disabled and 403 OAuth banned sentinels', () => {
+    const disabled = detectClaudeCodeTerminalSentinel(
+      400,
+      JSON.stringify({ error: { type: 'invalid_request_error', message: 'This organization has been disabled.' } }),
+    );
+    expect(disabled?.reason).toBe('org_disabled_400_sentinel');
+    expect(disabled?.message).toMatch(/organization has been disabled/i);
+
+    const banned = detectClaudeCodeTerminalSentinel(
+      403,
+      JSON.stringify({ error: { type: 'permission_error', message: 'OAuth authentication is currently not allowed for this organization.' } }),
+    );
+    expect(banned?.reason).toBe('org_banned_403_sentinel');
+    expect(banned?.message).toMatch(/oauth authentication is currently not allowed/i);
+  });
+
+  test('ignores unrelated 400/403 bodies and non-400/403 statuses', () => {
+    expect(detectClaudeCodeTerminalSentinel(
+      400,
+      JSON.stringify({ error: { type: 'invalid_request_error', message: 'max_tokens: must be > 0' } }),
+    )).toBeNull();
+    expect(detectClaudeCodeTerminalSentinel(400, 'not-json')).toBeNull();
+    expect(detectClaudeCodeTerminalSentinel(
+      500,
+      JSON.stringify({ error: { type: 'invalid_request_error', message: 'organization has been disabled' } }),
+    )).toBeNull();
   });
 });

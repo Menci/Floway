@@ -1,8 +1,28 @@
-import pRetry, { AbortError as RetryAbortError } from 'p-retry';
-
 import { githubApiOrigin } from './github-host.ts';
 import { readCopilotUpstreamState, type CopilotTokenEntry, type CopilotUpstreamState } from './state.ts';
-import { dispatchUpstreamFetch, isAbortError, type Fetcher, type FetchInit, type HttpHeaderLines, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import {
+  deleteHeader,
+  err,
+  ok,
+  secret,
+  setHeader,
+  unwrapSecret,
+  type HeaderValue,
+  type HttpHeaders,
+  type Result,
+} from '@floway-dev/pipeline';
+import {
+  dispatchUpstreamFetch,
+  headersFromWebHeaders,
+  headersToWireLines,
+  isAbortError,
+  textProtocolError,
+  type Fetcher,
+  type FetchInit,
+  type HttpHeaderLines,
+  type ProtocolError,
+  type UpstreamRuntimeRepo,
+} from '@floway-dev/upstream';
 
 // Version constants pinned to a known-good fingerprint that mirrors what a
 // current VSCode Copilot Chat install sends. The Copilot Chat plugin version,
@@ -28,6 +48,12 @@ const GITHUB_API_VERSION = '2025-04-01';
 // Bump alongside COPILOT_VERSION when caozhiyuan/copilot-api upgrades it
 // upstream.
 export const CLAUDE_AGENT_USER_AGENT = 'vscode_claude_code/2.1.112 (external, sdk-ts, agent-sdk/0.2.112)';
+
+const TOKEN_MAX_RETRIES = 3;
+const TOKEN_MIN_TIMEOUT_MS = 1000;
+const TOKEN_BACKOFF_FACTOR = 2;
+
+const textEncoder = new TextEncoder();
 
 // Stable per-process device id, like real VSCode generates once per install.
 // Initialized lazily on first use because crypto APIs may be unavailable in
@@ -66,6 +92,13 @@ export class CopilotTokenFetchError extends Error {
 
 export const isCopilotTokenFetchError = (error: unknown): error is CopilotTokenFetchError => error instanceof CopilotTokenFetchError;
 
+export const copilotTokenFetchProtocolError = (error: CopilotTokenFetchError): ProtocolError => ({
+  status: error.status,
+  headers: headersFromWebHeaders(error.headers),
+  body: textEncoder.encode(error.body),
+  source: 'upstream',
+});
+
 // Tests use this to drop only the process-local memo between cases — they
 // run against a fresh DB per test so the persisted state needs no separate
 // reset, and some tests deliberately want the next call to hydrate from
@@ -74,50 +107,49 @@ export function clearInProcessCopilotTokenCache(): void {
   inProcessTokenCache.clear();
 }
 
-class RetryableError extends Error {
-  constructor(readonly originalError: unknown) {
-    super(originalError instanceof Error ? originalError.message : String(originalError), { cause: originalError });
-  }
-}
+const abortReasonForSignal = (signal: AbortSignal): unknown =>
+  signal.reason !== undefined
+    ? signal.reason
+    : new DOMException('The operation was aborted.', 'AbortError');
 
-class NonErrorAbort extends Error {
-  constructor(readonly originalError: unknown) {
-    super(String(originalError), { cause: originalError });
+const sleepAbortable = (ms: number, signal: AbortSignal | undefined): Promise<void> => {
+  if (signal?.aborted) {
+    return Promise.reject(abortReasonForSignal(signal));
   }
-}
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(abortReasonForSignal(signal!));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+};
 
 const retryCopilotTokenFetch = async <T>(fn: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> => {
-  try {
-    return await pRetry(async () => {
-      try {
-        return await fn();
-      } catch (error) {
-        if (isAbortError(error) || (isCopilotTokenFetchError(error) && isCopilotTokenFetchTerminalStatus(error.status))) {
-          throw new RetryAbortError(error instanceof Error ? error : new NonErrorAbort(error));
-        }
-
-        // p-retry rejects non-network TypeErrors immediately and normalizes
-        // non-Error rejections into terminal TypeErrors. The token exchange
-        // previously retried every non-terminal value, so both shapes travel
-        // through a retryable Error and are restored at the boundary.
-        if (!(error instanceof Error) || error instanceof TypeError) throw new RetryableError(error);
+  if (signal?.aborted) {
+    throw abortReasonForSignal(signal);
+  }
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (
+        isAbortError(error)
+        || signal?.aborted
+        || (isCopilotTokenFetchError(error) && isCopilotTokenFetchTerminalStatus(error.status))
+        || attempt > TOKEN_MAX_RETRIES
+      ) {
         throw error;
       }
-    }, {
-      retries: 3,
-      factor: 2,
-      minTimeout: 1000,
-      signal,
-      onFailedAttempt: ({ error, attemptNumber, retryDelay }) => {
-        if (retryDelay === 0) return;
-        const cause = error instanceof RetryableError ? error.originalError : error;
-        console.warn(`Retry ${attemptNumber}/3 after ${retryDelay}ms: ${cause instanceof Error ? cause.message : String(cause)}`);
-      },
-    });
-  } catch (error) {
-    if (error instanceof RetryableError) throw error.originalError;
-    if (error instanceof NonErrorAbort) throw error.originalError;
-    throw error;
+
+      const retryDelay = TOKEN_MIN_TIMEOUT_MS * TOKEN_BACKOFF_FACTOR ** (attempt - 1);
+      console.warn(`Retry ${attempt}/${TOKEN_MAX_RETRIES} after ${retryDelay}ms: ${error instanceof Error ? error.message : String(error)}`);
+      await sleepAbortable(retryDelay, signal);
+    }
   }
 };
 
@@ -127,14 +159,10 @@ function isTokenValid(token: string | null, expiresAt: number): boolean {
   return expiresAt > now + 60;
 }
 
-async function getCopilotToken(
+const loadValidCachedToken = async (
   upstreamId: string,
-  githubHost: string,
-  githubToken: string,
-  fetcher: Fetcher,
   repo: UpstreamRuntimeRepo,
-  signal: AbortSignal | undefined,
-): Promise<CopilotTokenEntry> {
+): Promise<CopilotTokenEntry | null> => {
   const now = Date.now();
   const cached = inProcessTokenCache.get(upstreamId);
   if (cached && isTokenValid(cached.entry.token, cached.entry.expiresAt) && now - cached.cachedAt < IN_PROCESS_TTL_MS) {
@@ -149,6 +177,39 @@ async function getCopilotToken(
     inProcessTokenCache.set(upstreamId, { entry: persisted, cachedAt: now });
     return persisted;
   }
+  return null;
+};
+
+const persistMintedTokenBestEffort = async (
+  upstreamId: string,
+  entry: CopilotTokenEntry,
+  repo: UpstreamRuntimeRepo,
+): Promise<void> => {
+  // Best-effort: the caller is about to satisfy a live request with this
+  // token, so a storage failure costs the next cold isolate one extra mint
+  // rather than the request. Swallowing here also keeps such a failure out
+  // of retryCopilotTokenFetch, which would otherwise answer it by minting
+  // again.
+  try {
+    await repo.upstreams.saveState(upstreamId, current => ({
+      ...readCopilotUpstreamState(current),
+      copilotToken: entry,
+    } satisfies CopilotUpstreamState));
+  } catch (err) {
+    console.warn(`Failed to persist Copilot token for ${upstreamId}:`, err);
+  }
+};
+
+export async function getCopilotToken(
+  upstreamId: string,
+  githubHost: string,
+  githubToken: string,
+  fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
+  signal: AbortSignal | undefined,
+): Promise<CopilotTokenEntry> {
+  const cached = await loadValidCachedToken(upstreamId, repo);
+  if (cached !== null) return cached;
 
   // Routed through the upstream's Fetcher so deployments behind a network
   // egress restriction (e.g. GFW) keep refreshing tokens through the same
@@ -158,21 +219,38 @@ async function getCopilotToken(
   return await retryCopilotTokenFetch(async () => {
     const entry = await exchangeCopilotToken(githubHost, githubToken, fetcher, signal);
     inProcessTokenCache.set(upstreamId, { entry, cachedAt: Date.now() });
-    // Best-effort: the caller is about to satisfy a live request with this
-    // token, so a storage failure costs the next cold isolate one extra mint
-    // rather than the request. Swallowing here also keeps such a failure out
-    // of retryCopilotTokenFetch, which would otherwise answer it by minting
-    // again.
-    try {
-      await repo.upstreams.saveState(upstreamId, current => ({
-        ...readCopilotUpstreamState(current),
-        copilotToken: entry,
-      } satisfies CopilotUpstreamState));
-    } catch (err) {
-      console.warn(`Failed to persist Copilot token for ${upstreamId}:`, err);
-    }
+    await persistMintedTokenBestEffort(upstreamId, entry, repo);
     return entry;
   }, signal);
+}
+
+// Pipeline-facing token resolver: keeps cache/DB lookup failures loud while
+// converting token-exchange HTTP errors (including 429 + Retry-After and 403)
+// and transport/abort failures into failover-eligible ProtocolError outcomes.
+export async function resolveCopilotToken(
+  auth: CopilotAuth,
+  fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
+  signal: AbortSignal,
+): Promise<Result<CopilotTokenEntry, ProtocolError>> {
+  const cached = await loadValidCachedToken(auth.id, repo);
+  if (cached !== null) return ok(cached);
+
+  try {
+    const entry = await retryCopilotTokenFetch(
+      () => exchangeCopilotToken(auth.githubHost, auth.githubToken, fetcher, signal),
+      signal,
+    );
+    inProcessTokenCache.set(auth.id, { entry, cachedAt: Date.now() });
+    await persistMintedTokenBestEffort(auth.id, entry, repo);
+    return ok(entry);
+  } catch (error) {
+    if (isCopilotTokenFetchError(error)) {
+      return err(copilotTokenFetchProtocolError(error));
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return err(textProtocolError(502, message, 'upstream'));
+  }
 }
 
 // Pure exchange against /copilot_internal/v2/token — no caching, no
@@ -233,6 +311,48 @@ export interface CopilotAuth {
   githubToken: string;
 }
 
+// Constructs fresh outbound headers for a Copilot data-plane call.
+//
+// Provider-attached invocation headers (vision, initiator, anthropic-beta,
+// ...) flow through unchanged. Setting overrides last lets workaround stages
+// override the static VSCode identification block when needed.
+//
+// Convention: an empty-string value means "delete this base header" — used by
+// Claude Code SDK proxy headers to omit `copilot-integration-id` and by
+// `/models` to omit `content-type`.
+export const buildCopilotHeaders = (
+  token: string,
+  contentType: string | null,
+  overrides?: readonly (readonly [string, HeaderValue])[],
+): HttpHeaders => {
+  // x-request-id and x-agent-task-id share a single per-call UUID, mirroring
+  // VSCode Copilot Chat's "one id ties the request to its background task" pattern.
+  const requestId = crypto.randomUUID();
+  let headers: HttpHeaders = [
+    ['Authorization', secret(`Bearer ${token}`)],
+    ...(contentType !== null ? [['Content-Type', contentType] as [string, string]] : []),
+    ['editor-version', EDITOR_VERSION],
+    ['editor-plugin-version', EDITOR_PLUGIN_VERSION],
+    ['editor-device-id', getEditorDeviceId()],
+    ['user-agent', USER_AGENT],
+    ['x-github-api-version', COPILOT_API_VERSION],
+    ['x-vscode-user-agent-library-version', 'electron-fetch'],
+    ['x-request-id', requestId],
+    ['x-agent-task-id', requestId],
+    ['copilot-integration-id', 'vscode-chat'],
+    ['openai-intent', 'conversation-agent'],
+    ['x-interaction-type', 'conversation-agent'],
+  ];
+
+  if (overrides !== undefined) {
+    for (const [name, value] of overrides) {
+      if (unwrapSecret(value) === '') headers = deleteHeader(headers, name);
+      else headers = setHeader(headers, name, value);
+    }
+  }
+  return headers;
+};
+
 export async function copilotAuthedFetch(path: string, init: FetchInit, auth: CopilotAuth, options: CopilotFetchOptions): Promise<Response> {
   const signal = init.signal ?? undefined;
   let ownedInit: FetchInit | undefined = init;
@@ -242,48 +362,20 @@ export async function copilotAuthedFetch(path: string, init: FetchInit, auth: Co
   init = { signal };
   const entry = await getCopilotToken(auth.id, auth.githubHost, auth.githubToken, options.fetcher, options.repo, signal);
 
-  // x-request-id and x-agent-task-id share a single per-call UUID, mirroring
-  // VSCode Copilot Chat's "one id ties the request to its background task" pattern.
-  const requestId = crypto.randomUUID();
-
   if (ownedInit === undefined) throw new Error('Copilot request ownership missing before dispatch');
+  const contentType = ownedInit.body !== undefined && ownedInit.body !== null && !(ownedInit.body instanceof FormData)
+    ? 'application/json'
+    : null;
+  const baseHeaders = buildCopilotHeaders(entry.token, contentType, options.headers);
   const headers = new Headers(ownedInit.headers);
-  headers.set('Authorization', `Bearer ${entry.token}`);
-  // Content-Type follows the body. A `FormData` body has to reach the runtime
-  // untouched so it can generate the multipart boundary itself — pinning
-  // `application/json` over it makes Copilot reject `/v1/images/edits` with
-  // `400 Failed to decode image edit request` before it reads a single part.
-  // A bodyless GET (the catalog) carries no Content-Type, matching VSCode.
-  if (ownedInit.body !== undefined && ownedInit.body !== null && !(ownedInit.body instanceof FormData)) {
-    headers.set('Content-Type', 'application/json');
+  for (const [name, value] of headersToWireLines(baseHeaders)) {
+    headers.set(name, value);
   }
-  headers.set('editor-version', EDITOR_VERSION);
-  headers.set('editor-plugin-version', EDITOR_PLUGIN_VERSION);
-  headers.set('editor-device-id', getEditorDeviceId());
-  headers.set('user-agent', USER_AGENT);
-  headers.set('x-github-api-version', COPILOT_API_VERSION);
-  headers.set('x-vscode-user-agent-library-version', 'electron-fetch');
-  headers.set('x-request-id', requestId);
-  headers.set('x-agent-task-id', requestId);
-  headers.set('copilot-integration-id', 'vscode-chat');
-  headers.set('openai-intent', 'conversation-agent');
-  headers.set('x-interaction-type', 'conversation-agent');
-
-  // Provider-attached invocation headers (vision, initiator, anthropic-beta,
-  // ...) flow through unchanged. The provider's boundary interceptors decide
-  // which headers each upstream call needs; this layer only knows how to ship
-  // them. Setting them last lets workaround interceptors override the static
-  // VSCode identification block when a future workaround needs to.
-  //
-  // Convention: an empty-string value from an interceptor means "delete this
-  // base header" — the interceptor wants Copilot to NOT see a default we'd
-  // otherwise pin. An interceptor that wants to clear an arbitrary downstream
-  // header value must do so by name through this sentinel; the layer does not
-  // otherwise expose a per-header delete API.
+  // Honor empty-string delete sentinels for headers that may also have come in
+  // via `ownedInit.headers`.
   if (options.headers) {
     for (const [name, value] of options.headers) {
       if (value === '') headers.delete(name);
-      else headers.set(name, value);
     }
   }
 

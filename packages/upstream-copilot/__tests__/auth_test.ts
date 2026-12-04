@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import { copilotAuthedFetch } from '../src/auth.ts';
+import { buildCopilotHeaders, copilotAuthedFetch, resolveCopilotToken } from '../src/auth.ts';
 import { clearInProcessCopilotTokenCache } from '../src/index.ts';
 import type { CopilotUpstreamState } from '../src/state.ts';
+import { getHeader, isSecret, unwrapSecret } from '@floway-dev/pipeline';
 import { assertEquals, jsonResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
 import { directFetcher, type Fetcher, type UpstreamRecord, type UpstreamRuntimeRepo, identityWrapUpstreamCall } from '@floway-dev/upstream';
 
@@ -304,4 +305,43 @@ test('copilotAuthedFetch persists a minted token even when the row changed durin
   // The sibling write that landed mid-exchange survives — the persist spreads
   // the row as it stands now, not the snapshot taken before the round trip.
   assertEquals(persisted.quotaSnapshot?.fetchedAt, 1);
+});
+
+test('resolveCopilotToken preserves 429 + Retry-After as a failover-eligible upstream ProtocolError without retrying', async () => {
+  const repo = createRepoAndClearCache();
+  let attempts = 0;
+  const fetcher: Fetcher = async () => {
+    attempts++;
+    return new Response('rate limited', {
+      status: 429,
+      headers: { 'retry-after': '42', 'content-type': 'text/plain' },
+    });
+  };
+
+  const result = await resolveCopilotToken(
+    { id: UPSTREAM_ID, githubHost: 'github.com', githubToken: 'ghu_test' },
+    fetcher,
+    repo,
+    new AbortController().signal,
+  );
+
+  expect(attempts).toBe(1);
+  expect(result.ok).toBe(false);
+  if (result.ok) throw new Error('expected 429 ProtocolError');
+  expect(result.error.source).toBe('upstream');
+  expect(result.error.status).toBe(429);
+  expect(getHeader(result.error.headers ?? [], 'retry-after')).toBe('42');
+  expect(new TextDecoder().decode(result.error.body ?? new Uint8Array(0))).toBe('rate limited');
+});
+
+test('buildCopilotHeaders wraps the bearer token in Secret and honors empty-string delete sentinels', () => {
+  const headers = buildCopilotHeaders('secret-copilot-token', 'application/json', [
+    ['copilot-integration-id', ''],
+    ['x-initiator', 'user'],
+  ]);
+  const auth = getHeader(headers, 'authorization');
+  expect(isSecret(auth)).toBe(true);
+  expect(unwrapSecret(auth!)).toBe('Bearer secret-copilot-token');
+  expect(getHeader(headers, 'copilot-integration-id')).toBeUndefined();
+  expect(getHeader(headers, 'x-initiator')).toBe('user');
 });
