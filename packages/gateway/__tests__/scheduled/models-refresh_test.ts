@@ -1,12 +1,15 @@
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 
 import { initRepo } from '../../src/repo/index.ts';
 import { MODEL_CATALOG_REVISION } from '../../src/repo/models-cache-contract.ts';
 import { scheduleModelsCacheRefreshes } from '../../src/scheduled/models-refresh.ts';
 import { InMemoryRepo } from '../repo/memory.ts';
 import { saveUpstreamForTest } from '../repo/upstreams.ts';
+import { initSocketDial, resetSocketDialForTesting } from '@floway-dev/platform';
 import { withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamRecord } from '@floway-dev/upstream';
+
+afterEach(() => resetSocketDialForTesting());
 
 const custom = (id: string, enabled: boolean): UpstreamRecord => ({
   id,
@@ -91,11 +94,11 @@ test('one malformed upstream does not prevent later refreshes from being schedul
   expect((await repo.upstreamModels.listByUpstream('healthy')).map(entry => entry.model)).toMatchObject([{ id: 'healthy-model' }]);
 });
 
-test('locationless scheduled events skip colo-scoped-only egress policies', async () => {
+test('locationless scheduled events still refresh colo-scoped-only egress policies via direct fallback', async () => {
   const repo = new InMemoryRepo();
   initRepo(repo);
   await repo.proxies.save({ id: 'bad-scoped', name: 'Bad scoped proxy', url: 'not a URL', dialTimeoutSeconds: null });
-  await saveUpstreamForTest(repo.upstreams, { ...custom('scoped', true), proxyFallbackList: [{ id: 'direct_fetch', colos: ['HKG'] }] });
+  await saveUpstreamForTest(repo.upstreams, { ...custom('scoped', true), proxyFallbackList: [{ id: 'bad-scoped', colos: ['HKG'] }] });
   await saveUpstreamForTest(repo.upstreams, {
     ...custom('global', true),
     proxyFallbackList: [
@@ -103,13 +106,24 @@ test('locationless scheduled events skip colo-scoped-only egress policies', asyn
       { id: 'direct_fetch' },
     ],
   });
+  const blocked = new Error('connect rejected');
+  const dialed: string[] = [];
+  initSocketDial({
+    connect: async host => {
+      dialed.push(host);
+      throw blocked;
+    },
+    startTls: async () => { throw new Error('unexpected startTls'); },
+    shouldConnectErrorFallbackToFetch: error => error === blocked,
+  });
   const background: Promise<unknown>[] = [];
   const requested: string[] = [];
 
   await withMockedFetch(
     request => {
-      requested.push(new URL(request.url).hostname);
-      return Response.json({ data: [{ id: 'global-model' }] });
+      const host = new URL(request.url).hostname;
+      requested.push(host);
+      return Response.json({ data: [{ id: `${host.split('.')[0]}-model` }] });
     },
     async () => {
       await scheduleModelsCacheRefreshes(null, promise => { background.push(promise); });
@@ -117,6 +131,8 @@ test('locationless scheduled events skip colo-scoped-only egress policies', asyn
     },
   );
 
-  expect(requested).toEqual(['global.example.com']);
-  expect((await repo.upstreams.getById('scoped'))?.modelsCache.fetchedAt).toBeNull();
+  expect(dialed).toEqual(['scoped.example.com']);
+  expect(requested.toSorted()).toEqual(['global.example.com', 'scoped.example.com']);
+  expect((await repo.upstreamModels.listByUpstream('scoped')).map(entry => entry.model.id)).toEqual(['scoped-model']);
+  expect((await repo.upstreamModels.listByUpstream('global')).map(entry => entry.model.id)).toEqual(['global-model']);
 });

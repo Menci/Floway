@@ -1210,8 +1210,6 @@ class MemoryUpstreamRepo implements UpstreamRepo {
       due.push({
         id: record.id,
         version: record.version,
-        proxyFallbackList: normalizeProxyFallbackList(record.proxyFallbackList),
-        requiresNetwork,
       });
     }
     return Promise.resolve(due);
