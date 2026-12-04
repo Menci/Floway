@@ -22,7 +22,6 @@ import bundledCatalog from './catalog/bundled.json' with { type: 'json' };
 
 export interface CatalogModel {
   slug: string;
-  base_instructions?: string;
   context_window?: number | null;
   input_modalities?: string[];
   max_context_window?: number | null;
@@ -50,7 +49,6 @@ export interface CodexCatalog {
 
 export interface CodexCatalogCapabilities {
   audioInput?: true;
-  omitBaseInstructions?: true;
   ultraReasoningLevel?: CodexReasoningLevel;
 }
 
@@ -100,14 +98,6 @@ const fetchCodexCatalog = async (version: string): Promise<CodexCatalog | null> 
   return (await resp.json()) as CodexCatalog;
 };
 
-const codexVersionAtLeast = (version: string, minMajor: number, minMinor: number, minPatch = 0): boolean => {
-  const [major, minor, patch] = version.split(/[.-]/, 3).map(Number);
-  if (major !== minMajor) return major > minMajor;
-  if (minor !== minMinor) return minor > minMinor;
-  if (patch !== minPatch) return patch > minPatch;
-  return !version.includes('-');
-};
-
 export const resolveCodexCatalog = async (userAgent: string | undefined): Promise<CodexCatalogResolution> => {
   const version = parseCodexVersion(userAgent);
   if (version === null) return bundledFallback();
@@ -121,17 +111,9 @@ export const resolveCodexCatalog = async (userAgent: string | undefined): Promis
     : { catalog: fetched, capabilities: capabilitiesFromExactCatalog(fetched) };
   // Older releases reject the whole catalog on an unknown InputModality.
   // https://github.com/openai/codex/compare/rust-v0.144.0...rust-v0.145.0
-  if (codexVersionAtLeast(version, 0, 145)
+  const [major, minor, patch] = version.split(/[.-]/, 3).map(Number);
+  if (major > 0 || minor > 145 || (minor === 145 && (patch > 0 || !version.includes('-')))
     || fetched?.models.some(model => model.input_modalities?.includes('audio'))) resolved.capabilities.audioInput = true;
-  // Older releases require top-level `base_instructions: String` on every
-  // ModelInfo; starting in 0.147.0 it is optional and ignored whenever
-  // `model_messages.instructions_template` is present.
-  // https://github.com/openai/codex/compare/rust-v0.146.1...rust-v0.147.0
-  // https://github.com/openai/codex/blob/df72fdb415ee7d21b19aaf3d0e8f30101273273d/codex-rs/protocol/src/openai_models.rs#L633-L685
-  if (codexVersionAtLeast(version, 0, 147)
-    || (fetched !== null && fetched.models.length > 0 && fetched.models.every(model => !Object.hasOwn(model, 'base_instructions')))) {
-    resolved.capabilities.omitBaseInstructions = true;
-  }
   inMemoryCache.set(version, resolved);
   return resolved;
 };

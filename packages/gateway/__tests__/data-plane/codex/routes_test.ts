@@ -106,11 +106,7 @@ describe('Codex model-provider routes', () => {
         const catalog = await namespaced.json() as CodexModelsResponse;
         expect(await sharedCatalog.json()).toEqual(catalog);
         const old = await requestApp('/models', { headers: { authorization: `Bearer ${apiKey.key}`, 'user-agent': 'codex_cli_rs/0.144.0' } });
-        const oldCatalog = await old.json() as CodexModelsResponse;
-        expect(oldCatalog.models.find(m => m.slug === 'audio-model')).toMatchObject({ input_modalities: ['text'] });
-        const oldFuture = oldCatalog.models.find(m => m.slug === 'future-model');
-        expect(oldFuture?.base_instructions).toBe(oldFuture?.model_messages?.instructions_template);
-        expect(typeof oldFuture?.base_instructions).toBe('string');
+        expect((await old.json() as CodexModelsResponse).models.find(m => m.slug === 'audio-model')).toMatchObject({ input_modalities: ['text'] });
         return catalog;
       },
     );
