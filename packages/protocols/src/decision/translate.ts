@@ -13,6 +13,7 @@ import type {
   DecisionScoreLevel,
   DecisionScoreQuestion,
   DecisionState,
+  DecisionUsage,
   ParsedDecisionRequest,
 } from './index.ts';
 import { parseJsonNumber, type JsonNumber } from '../common/json.ts';
@@ -646,27 +647,41 @@ export const parseDecisionResponse = (protocol: DecisionProtocol, body: Record<s
   }
 };
 
-// Floway bills decision models on input tokens only; both dialects carry
-// `input_tokens` and `output_tokens` under `usage`.
-const usageNumbers = (body: Record<string, unknown>): { inputTokens?: number; outputTokens?: number } => {
+// Both dialects carry `input_tokens` and `output_tokens`; OpenAI Decisions
+// also reports `input_tokens_details.{cached_tokens, cache_write_tokens}` as
+// subsets of `input_tokens`.
+// https://developers.openai.com/api/reference/resources/decisions/methods/create
+const usageNumbers = (body: Record<string, unknown>): DecisionUsage => {
   if (!isRecord(body.usage)) return {};
   const inputTokens = optionalNumber(body.usage.input_tokens);
   const outputTokens = optionalNumber(body.usage.output_tokens);
+  const inputDetails = isRecord(body.usage.input_tokens_details) ? body.usage.input_tokens_details : undefined;
+  const cachedTokens = optionalNumber(inputDetails?.cached_tokens);
+  const cacheWriteTokens = optionalNumber(inputDetails?.cache_write_tokens);
   return {
     ...(inputTokens === undefined ? {} : { inputTokens }),
+    ...(cachedTokens === undefined ? {} : { cachedTokens }),
+    ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
     ...(outputTokens === undefined ? {} : { outputTokens }),
   };
 };
 
-export const parseDecisionUsage = (body: Record<string, unknown>): { inputTokens?: number; outputTokens?: number } => usageNumbers(body);
+export const parseDecisionUsage = (body: Record<string, unknown>): DecisionUsage => usageNumbers(body);
 
 // --- rendering ------------------------------------------------------------
 
-const renderUsage = (response: CanonicalDecisionResponse): Record<string, unknown> | undefined => {
+const renderUsage = (response: CanonicalDecisionResponse, protocol: DecisionProtocol): Record<string, unknown> | undefined => {
   const usage = usageNumbers(response.raw);
-  if (Object.keys(usage).length === 0) return undefined;
+  const inputDetails = protocol === 'openai-decisions' && (usage.cachedTokens !== undefined || usage.cacheWriteTokens !== undefined)
+    ? {
+        ...(usage.cachedTokens === undefined ? {} : { cached_tokens: usage.cachedTokens }),
+        ...(usage.cacheWriteTokens === undefined ? {} : { cache_write_tokens: usage.cacheWriteTokens }),
+      }
+    : undefined;
+  if (usage.inputTokens === undefined && usage.outputTokens === undefined && inputDetails === undefined) return undefined;
   return {
     ...(usage.inputTokens === undefined ? {} : { input_tokens: usage.inputTokens }),
+    ...(inputDetails === undefined ? {} : { input_tokens_details: inputDetails }),
     ...(usage.outputTokens === undefined ? {} : { output_tokens: usage.outputTokens }),
   };
 };
@@ -695,7 +710,7 @@ const renderSystemOneResponse = (response: CanonicalDecisionResponse): Record<st
       };
     }
   }
-  const usage = renderUsage(response);
+  const usage = renderUsage(response, 'typesafe-systemone');
   return {
     ...(response.model === undefined ? {} : { model: response.model }),
     answers,
@@ -724,7 +739,7 @@ const renderOpenAIDecisionsResponse = (response: CanonicalDecisionResponse): Rec
       probabilities: answer.probabilities.map(entry => ({ value: entry.value, ...(entry.label === undefined ? {} : { label: entry.label }), probability: entry.probability })),
     };
   });
-  const usage = renderUsage(response);
+  const usage = renderUsage(response, 'openai-decisions');
   return {
     ...(response.model === undefined ? {} : { model: response.model }),
     answers,

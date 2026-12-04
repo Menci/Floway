@@ -1039,6 +1039,7 @@ test('Copilot provider derives decision endpoints and forwards the System One bo
       assertEquals(decision.kind, 'decision');
       assertEquals(decision.endpoints, { decision: {} });
       assertEquals(decision.decisionTarget, { protocol: 'typesafe-systemone' });
+      assertEquals(decision.pricing !== undefined, true);
 
       const parsed = parseDecisionRequest('typesafe-systemone', {
         model: 'microsoft-decision-1',
@@ -1084,6 +1085,7 @@ test('Copilot sends an OpenAI Decisions model to /v1/decisions in its own dialec
     },
     async () => {
       const decision = (await provider.getModels({ fetcher: directFetcher, repo }))[0]!;
+      assertEquals(decision.pricing !== undefined, true);
       const parsed = parseDecisionRequest('openai-decisions', {
         model: 'gpt-6-luna-decisions',
         input: 'The API returns 500 on every call.',
