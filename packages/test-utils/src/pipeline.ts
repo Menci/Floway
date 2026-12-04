@@ -1,10 +1,19 @@
-import { asEntry, createHostScope, optional, required } from '@floway-dev/pipeline';
+import { defaultStubLogger } from './stubs.ts';
+import {
+  asEntry,
+  createHostScope,
+  createLogger,
+  optional,
+  required,
+  withStageLogger,
+} from '@floway-dev/pipeline';
 import type {
   FactSpace,
   FactsFromSpec,
   HostScope,
   KeySpec,
   LogEntry,
+  LoggedServices,
   LogSink,
   Pipeline,
   Stage,
@@ -34,6 +43,14 @@ interface BaseContractOptions<Rq, Rs, S, EntrySpec extends KeySpec<Rq>, ExitSpec
   readonly onAnswer?: (answer: FactsFromSpec<Rs, ExitSpec>, host: HostScope) => void | Promise<void>;
 }
 
+const hasLogger = (value: unknown): value is LoggedServices =>
+  typeof value === 'object'
+  && value !== null
+  && 'log' in value
+  && typeof (value as { log?: unknown }).log === 'object'
+  && (value as { log?: unknown }).log !== null
+  && typeof (value as { log?: { child?: unknown } }).log?.child === 'function';
+
 const runContractEntry = async <I, O, S>(
   pipeline: Pipeline<I, DynamicRecord, S>,
   facts: I,
@@ -47,20 +64,29 @@ const runContractEntry = async <I, O, S>(
   const entry = asEntry(pipeline);
   const logs: LogEntry[] = [];
   const bgTasks: Promise<unknown>[] = [];
+  const rootLog = createLogger(entryLog => {
+    logs.push(entryLog);
+    options.log?.(entryLog);
+  });
   const host = createHostScope({
     signal: options.signal ?? new AbortController().signal,
     waitUntil: promise => { bgTasks.push(promise); },
-    log: entryLog => {
-      logs.push(entryLog);
-      options.log?.(entryLog);
-    },
+    log: rootLog,
   });
+
+  const logged = hasLogger(services);
+  const runServices = logged && (options.log !== undefined || services.log === defaultStubLogger)
+    ? (Object.create(services, { log: { enumerable: true, value: rootLog } }) as S)
+    : services;
 
   let call: Promise<DynamicRecord> | null = null;
   let cleanAnswer!: O;
   let completed = false;
   try {
-    call = host.run(entry, facts, { services });
+    call = host.run(entry, facts, {
+      services: runServices,
+      ...(logged ? { scopeServices: withStageLogger as unknown as (s: S, stageName: string) => S } : {}),
+    });
     const { [CANARY_KEY]: _canary, ...clean } = await call;
     cleanAnswer = clean as O;
     if (options.onAnswer !== undefined) await options.onAnswer(cleanAnswer, host);

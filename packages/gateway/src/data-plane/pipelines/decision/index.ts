@@ -205,14 +205,14 @@ const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
         try {
           upstreamBody = parseJSONWithRawNumbers(textDecoder.decode(bytes));
         } catch (error) {
-          scope.log.warn(
+          scope.services.log.warn(
             `decision: failed to parse 2xx upstream body for ${facts.model.id}; usage row will be request-only`,
             { error },
           );
           return { ...answer, decisionUsage: {} };
         }
         if (!isJsonObject(upstreamBody)) {
-          scope.log.warn(
+          scope.services.log.warn(
             `decision: non-object 2xx upstream body for ${facts.model.id}; usage row will be request-only`,
           );
           return { ...answer, decisionUsage: {} };

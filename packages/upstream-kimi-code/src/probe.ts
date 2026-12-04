@@ -121,7 +121,7 @@ export const detachKimiCodeProbes = (
     if (forceUsage || state.usageProbe === null || now - state.usageProbe.attemptedAt >= USAGE_INTERVAL_MS) {
       tasks.push(
         refreshKimiCodeUsageProbe(upstream.id, config, fetcher, repo).catch((error: unknown) => {
-          workerScope.log.warn(`Failed to refresh Kimi Code usage for ${upstream.id}`, { error });
+          workerScope.services.log.warn(`Failed to refresh Kimi Code usage for ${upstream.id}`, { error });
         }),
       );
     }
@@ -129,7 +129,7 @@ export const detachKimiCodeProbes = (
     if (state.accountProbe === null || now - state.accountProbe.attemptedAt >= ACCOUNT_INTERVAL_MS) {
       tasks.push(
         refreshKimiCodeAccountProbe(upstream.id, config, fetcher, repo).catch((error: unknown) => {
-          workerScope.log.warn(`Failed to refresh Kimi Code account for ${upstream.id}`, { error });
+          workerScope.services.log.warn(`Failed to refresh Kimi Code account for ${upstream.id}`, { error });
         }),
       );
     }

@@ -156,7 +156,7 @@ describe('Floway pipeline static typing, composition, and module-time validation
       ending: extTerminal,
     }));
 
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
     const call = host.run(extEntry, { base: 'hi', added: true }, { services: { baseSvc: 'B', extSvc: 7 } });
     const answer = await call;
     host.abort(call).discard();
@@ -332,7 +332,7 @@ describe('Floway pipeline static typing, composition, and module-time validation
     });
 
     const mutualEntry = asEntry(pipeA);
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
     const call = host.run(mutualEntry, { hops: 4 }, { services: {} });
     expect(await call).toEqual({ result: 'done:0' });
     host.abort(call).discard();
@@ -613,7 +613,7 @@ describe('Floway pipeline static typing, composition, and module-time validation
     }));
 
     const bg1: Promise<unknown>[] = [];
-    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg1.push(p); }, log: () => {} });
+    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg1.push(p); }, strict: true });
     const c1 = host1.run(runnerEntry, {}, { services: {} });
     expect(await c1).toEqual({ text: 'CONVERTED-5' });
     host1.abort(c1).discard();
@@ -661,7 +661,7 @@ describe('Floway pipeline static typing, composition, and module-time validation
     }));
 
     const bg2: Promise<unknown>[] = [];
-    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg2.push(p); }, log: () => {} });
+    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg2.push(p); }, strict: true });
     const c2 = host2.run(leakRunnerEntry, {}, { services: {} });
     await expect(c2).rejects.toThrow(/unfulfilled stream custody/);
     host2.abort(c2).discard();

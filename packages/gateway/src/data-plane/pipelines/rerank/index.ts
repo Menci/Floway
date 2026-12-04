@@ -278,7 +278,7 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
         try {
           upstreamBody = JSON.parse(textDecoder.decode(bytes)) as unknown;
         } catch (error) {
-          scope.log.warn(
+          scope.services.log.warn(
             `rerank: failed to parse same-protocol 2xx upstream body for ${sourceProtocol}; usage row will be request-only`,
             { error },
           );
@@ -288,7 +288,7 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
           const measuredUsage = parseRerankUsage(target.protocol, upstreamBody);
           return { ...answer, rerankUsage: measuredUsage };
         } catch (error) {
-          scope.log.warn(
+          scope.services.log.warn(
             `rerank: failed to parse same-protocol usage for ${sourceProtocol}; usage row will be request-only`,
             { error },
           );

@@ -20,9 +20,7 @@ import type {
   ProducerLifecycle,
   StreamInternal,
 } from './handles.ts';
-import { createLogger, defaultLogSink } from './log.ts';
-import type { Logger } from './log.ts';
-import { deepFreeze, isPlainRecord, TEST_MODE } from './mode.ts';
+import { deepFreeze, isPlainRecord } from './mode.ts';
 import type { Result } from './result.ts';
 import { edgeForTarget, EMPTY_CONSUMES, EMPTY_SPEC, entryInternals, required } from './types.ts';
 import type {
@@ -39,6 +37,7 @@ import type {
   PipelineInternal,
   RawExtractor,
   RootHostScope,
+  RunOptions,
   StageInternal,
   StreamCursor,
   WorkerScope,
@@ -53,7 +52,7 @@ interface CallRecord {
   readonly deferredSink: DeferredSink;
   state: 'pending' | 'fulfilled' | 'rejected';
   discarded: boolean;
-  // Populated only in TEST_MODE for open-set continuation verification.
+  // Populated only in strict mode for open-set continuation verification.
   testAnswer: Record<string, unknown> | null;
   answerExtractors: ExtractorMap | null;
   transferredStreams: Set<StreamInternal> | null;
@@ -65,7 +64,6 @@ interface ScopeState extends HandleOwner {
   readonly signal: AbortSignal;
   readonly activeCalls: Map<Promise<unknown>, CallRecord>;
   readonly callControllers: WeakMap<Promise<unknown>, AbortController>;
-  readonly resolveLog: () => Logger;
   closed: boolean;
 }
 
@@ -87,6 +85,7 @@ interface ContinuationContext {
 interface RunContext {
   readonly entryInternal: EntryInternal;
   readonly services: unknown;
+  readonly scopeServices: ((services: unknown, stageName: string) => unknown) | undefined;
 }
 
 const assertOpen = (state: ScopeState, op: string): void => {
@@ -179,7 +178,7 @@ const mergeExtractors = (
 };
 
 const prepareOutboundFacts = (owner: ScopeState, facts: Record<string, unknown>, extractors: ExtractorMap): DiscoveredHandles => {
-  const discovered = !TEST_MODE && owner.ownedStreams.size === 0
+  const discovered = !owner.strict && owner.ownedStreams.size === 0
     ? EMPTY_DISCOVERED_HANDLES
     : discoverHandles(facts, extractors);
 
@@ -189,7 +188,7 @@ const prepareOutboundFacts = (owner: ScopeState, facts: Record<string, unknown>,
       throw new Error(`Cannot transfer ManagedStream in "${stream.state}" state: only unopened streams may transfer`);
     }
   }
-  if (TEST_MODE) deepFreeze(facts, discovered.rawObjects);
+  if (owner.strict) deepFreeze(facts, discovered.rawObjects);
   return discovered;
 };
 
@@ -209,7 +208,7 @@ const discardCallRecord = (owner: ScopeState, promise: Promise<unknown>, record:
       record.discardResolve = resolve;
       record.discardReject = reject;
     });
-    owner.background.submitBackground(discardPromise, 'discarded pending call');
+    owner.background.submitBackground(discardPromise, 'discarded-call');
     return;
   }
 
@@ -256,11 +255,12 @@ const checkProducerNormalExit = (state: ScopeState): void => {
 };
 
 const createScopeState = (
+  strict: boolean,
   signal: AbortSignal,
   background: BackgroundSink,
-  resolveLog: () => Logger,
   deferredSink: DeferredSink | null,
 ): ScopeState => ({
+  strict,
   signal,
   ownedStreams: new Set(),
   createdDeferreds: new Set(),
@@ -268,16 +268,15 @@ const createScopeState = (
   background,
   activeCalls: new Map(),
   callControllers: new WeakMap(),
-  resolveLog,
   closed: false,
 });
 
 export const createHostScope = (options: HostScopeOptions): RootHostScope => {
-  const rootLog = createLogger(options.log ?? defaultLogSink);
+  const strict = options.strict === true;
   const background: BackgroundSink = {
     submitBackground: (promise, context) => {
       const tracked = promise.catch(error => {
-        rootLog.error(`Background ${context} failed`, error);
+        options.onBackgroundError?.(error, context);
         throw error;
       });
       tracked.then(undefined, () => {});
@@ -378,7 +377,7 @@ export const createHostScope = (options: HostScopeOptions): RootHostScope => {
     };
 
     void executeChild(childSignal, deferredSink).then(result => {
-      if (validateRootExitSpec !== undefined && TEST_MODE) {
+      if (validateRootExitSpec !== undefined && strict) {
         try {
           checkExactSpec(result.facts, validateRootExitSpec, 'entry exit');
         } catch (exitError) {
@@ -405,7 +404,7 @@ export const createHostScope = (options: HostScopeOptions): RootHostScope => {
         }
         record.transferredStreams = transferred;
       }
-      if (TEST_MODE) record.testAnswer = result.facts;
+      if (strict) record.testAnswer = result.facts;
       record.answerExtractors = result.extractors;
       resolveCall(result.facts);
     }, failCall);
@@ -416,12 +415,13 @@ export const createHostScope = (options: HostScopeOptions): RootHostScope => {
   const buildProducerScope = (
     state: ScopeState,
     runContext: RunContext,
+    stageServices: unknown,
     continuation: ContinuationContext | null,
   ): Record<string, unknown> => {
     const createChildProducer = (): { scope: Record<string, unknown>; state: ScopeState; lifecycle: ProducerLifecycle } => {
-      const childState = createScopeState(state.signal, background, state.resolveLog, state.deferredSink);
+      const childState = createScopeState(strict, state.signal, background, state.deferredSink);
       return {
-        scope: buildProducerScope(childState, runContext, continuation),
+        scope: buildProducerScope(childState, runContext, stageServices, continuation),
         state: childState,
         lifecycle: {
           checkNormalExit: () => checkProducerNormalExit(childState),
@@ -432,17 +432,13 @@ export const createHostScope = (options: HostScopeOptions): RootHostScope => {
 
     const scopeObj: Record<string, unknown> = {
       ...makeHostMethods(state),
-      get log(): Logger { return state.resolveLog(); },
-      services: runContext.services,
+      services: stageServices,
       detach: (worker: (scope: WorkerScope<unknown>) => void | Promise<void>): void => {
         assertOpen(state, 'detach');
-        const workerScope: WorkerScope<unknown> = Object.freeze({
-          get log(): Logger { return state.resolveLog(); },
-          services: runContext.services,
-        });
+        const workerScope: WorkerScope<unknown> = Object.freeze({ services: stageServices });
         let armed = false;
         const work = Promise.resolve().then(() => (armed ? worker(workerScope) : undefined));
-        background.submitBackground(work, 'detached worker');
+        background.submitBackground(work, 'detached-worker');
         armed = true;
       },
       createStream: <T, E>(factory: (scope: unknown) => AsyncIterable<Result<T, E>>): ManagedStream<T, E> => {
@@ -485,7 +481,7 @@ export const createHostScope = (options: HostScopeOptions): RootHostScope => {
         targetStageIndex: number,
       ) => (nextFacts: Record<string, unknown>): Promise<Record<string, unknown>> => {
         assertOpen(state, label);
-        if (TEST_MODE) {
+        if (strict) {
           checkHandoff(nextFacts, continuation.testInputFacts!, reqProvides, reqConsumes, `stage "${continuation.stage.name}" ${label}()`);
         }
         const updated = mergeExtractors(continuation.reqExtractors, writeSpace.requestExtractors, reqConsumes, reqProvides);
@@ -555,18 +551,15 @@ export const createHostScope = (options: HostScopeOptions): RootHostScope => {
     deferredSink: DeferredSink,
   ): Promise<StageResult> => {
     const stage = stageIndex < pipeline.stages.length ? pipeline.stages[stageIndex]! : pipeline.ending;
-    let stageLog: Logger | null = null;
-    const stageState = createScopeState(
-      signal,
-      background,
-      () => (stageLog ??= rootLog.child({ stage: stage.name })),
-      deferredSink,
-    );
+    const stageState = createScopeState(strict, signal, background, deferredSink);
+    const stageServices = runContext.scopeServices === undefined
+      ? runContext.services
+      : runContext.scopeServices(runContext.services, stage.name);
 
     const continuation: ContinuationContext | null = stage.detail.kind === 'terminal'
       ? null
-      : { pipeline, stageIndex, stage, reqExtractors, testInputFacts: TEST_MODE ? reqFacts : null };
-    const stageScope = buildProducerScope(stageState, runContext, continuation);
+      : { pipeline, stageIndex, stage, reqExtractors, testInputFacts: strict ? reqFacts : null };
+    const stageScope = buildProducerScope(stageState, runContext, stageServices, continuation);
 
     try {
       for (const stream of incomingStreams) transferStreamOwnership(fromOwner, stageState, stream);
@@ -595,10 +588,10 @@ export const createHostScope = (options: HostScopeOptions): RootHostScope => {
       let outExtractors: ExtractorMap;
       if (cont === null) {
         if (stage.returnSpec === null) throw new Error(`Stage "${stage.name}" returned in-place without a return declaration`);
-        if (TEST_MODE) checkExactSpec(outFacts, stage.returnSpec, `stage "${stage.name}" return`);
+        if (strict) checkExactSpec(outFacts, stage.returnSpec, `stage "${stage.name}" return`);
         outExtractors = pipeline.space.responseExtractors;
       } else {
-        if (TEST_MODE) checkHandoff(outFacts, cont.testAnswer!, cont.resProvides!, cont.resConsumes!, `stage "${stage.name}" handoff`);
+        if (strict) checkHandoff(outFacts, cont.testAnswer!, cont.resProvides!, cont.resConsumes!, `stage "${stage.name}" handoff`);
         outExtractors = mergeExtractors(cont.answerExtractors!, pipeline.space.responseExtractors, cont.resConsumes!, cont.resProvides!);
       }
 
@@ -632,17 +625,21 @@ export const createHostScope = (options: HostScopeOptions): RootHostScope => {
     caller: ScopeState,
     entry: Entry<I, O, S>,
     facts: I,
-    runOptions: { readonly services: S },
+    runOptions: RunOptions<S>,
   ): Promise<O> => {
     const entryInternal = typeof entry === 'object' && entry !== null ? entryInternals.get(entry) : undefined;
     if (entryInternal === undefined) throw new Error('run() expects a checked Entry created by asEntry');
 
     const reqFacts = facts as Record<string, unknown>;
     const reqExtractors = entryInternal.pipeline.space.requestExtractors;
-    if (TEST_MODE) checkExactSpec(reqFacts, entryInternal.pipeline.entry, 'entry');
+    if (strict) checkExactSpec(reqFacts, entryInternal.pipeline.entry, 'entry');
     const discovered = prepareOutboundFacts(caller, reqFacts, reqExtractors);
 
-    const runContext: RunContext = { entryInternal, services: runOptions.services };
+    const runContext: RunContext = {
+      entryInternal,
+      services: runOptions.services,
+      scopeServices: runOptions.scopeServices as ((services: unknown, stageName: string) => unknown) | undefined,
+    };
     return launchChildCall(
       caller,
       'run',
@@ -663,7 +660,7 @@ export const createHostScope = (options: HostScopeOptions): RootHostScope => {
     ) as Promise<O>;
   };
 
-  const rootState = createScopeState(options.signal, background, () => rootLog, null);
+  const rootState = createScopeState(strict, options.signal, background, null);
 
   const close = (): void => {
     if (rootState.closed) return;

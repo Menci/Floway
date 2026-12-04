@@ -1,4 +1,5 @@
 import { testFetcher } from './mock-fetch.ts';
+import { createLogger, defaultLogSink, type Logger } from '@floway-dev/pipeline';
 import type {
   PerformanceTelemetryContext,
   UpstreamModel,
@@ -31,9 +32,12 @@ export const stubUpstreamSnapshot = (overrides: Partial<UpstreamSnapshot> = {}):
   ...overrides,
 });
 
+export const defaultStubLogger: Logger = createLogger(defaultLogSink);
+
 export const stubUpstreamServices = (overrides: Partial<UpstreamServices> = {}): UpstreamServices => ({
   fetcher: overrides.fetcher ?? (() => testFetcher),
   repo: overrides.repo ?? stubUpstreamRuntimeRepo(),
+  log: overrides.log ?? defaultStubLogger,
   ...(overrides.imageProcessor === undefined ? {} : { imageProcessor: overrides.imageProcessor }),
 });
 

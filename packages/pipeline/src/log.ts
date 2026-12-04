@@ -19,6 +19,10 @@ export interface Logger {
   child(fields: Readonly<Record<string, unknown>>): Logger;
 }
 
+export interface LoggedServices {
+  readonly log: Logger;
+}
+
 const REDACTED = '[REDACTED]';
 
 const sanitizeValue = (value: unknown, active: Set<object>): unknown => {
@@ -99,3 +103,15 @@ class BoundLogger implements Logger {
 }
 
 export const createLogger = (sink: LogSink): Logger => new BoundLogger(sink);
+
+// Lazily binds `{ stage: stageName }` onto `services.log` for a stage invocation
+// without allocating a child logger when the stage never touches `services.log`.
+export const withStageLogger = <S extends LoggedServices>(services: S, stageName: string): S => {
+  let stageLog: Logger | null = null;
+  return Object.create(services, {
+    log: {
+      enumerable: true,
+      get: () => (stageLog ??= services.log.child({ stage: stageName })),
+    },
+  }) as S;
+};

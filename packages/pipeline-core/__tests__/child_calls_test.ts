@@ -7,14 +7,9 @@ import {
   ok,
   required,
 } from '../src/index.ts';
-import type { LogEntry, ManagedStream } from '../src/index.ts';
-import {
-  runIntoStageContract,
-  runTerminalStageContract,
-  runThroughStageContract,
-} from '@floway-dev/test-utils';
+import type { BackgroundErrorContext, ManagedStream } from '../src/index.ts';
 
-describe('Floway child calls, failover, cancellation, leaks, and canary stage contracts', () => {
+describe('Floway child calls, failover, cancellation, and leaks', () => {
   it('discards losing failover candidates holding single and array composite streams via abort(call).discard()', async () => {
     interface PrimaryOutcome {
       readonly kind: 'stream' | 'retry';
@@ -109,7 +104,7 @@ describe('Floway child calls, failover, cancellation, leaks, and canary stage co
     const host = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bg.push(p); },
-      log: () => {},
+      strict: true,
     });
 
     const call = host.run(entry, { candidates: ['first', 'second'] }, { services: {} });
@@ -177,7 +172,7 @@ describe('Floway child calls, failover, cancellation, leaks, and canary stage co
       ending: httpEnd,
     }));
 
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
 
     const callRetry = host.run(entry, { token: 'expired', mode: 'retry-ok' }, { services: {} });
     expect(await callRetry).toEqual({ status: 200, body: 'ok:refreshed' });
@@ -231,7 +226,7 @@ describe('Floway child calls, failover, cancellation, leaks, and canary stage co
 
     // 1. Completed child releases listeners; retained unaborted signal reflects later parent abort; abort(settledCall) is idempotent.
     const parent1 = new AbortController();
-    const host1 = createHostScope({ signal: parent1.signal, waitUntil: () => {}, log: () => {} });
+    const host1 = createHostScope({ signal: parent1.signal, waitUntil: () => {}, strict: true });
     const fastCall = host1.run(entry, { mode: 'fast' }, { services: {} });
     releaseFast();
     expect(await fastCall).toEqual({ ok: true });
@@ -250,7 +245,7 @@ describe('Floway child calls, failover, cancellation, leaks, and canary stage co
 
     // 2. Active child receives parent abort reason directly via AbortSignal.any.
     const parent2 = new AbortController();
-    const host2 = createHostScope({ signal: parent2.signal, waitUntil: () => {}, log: () => {} });
+    const host2 = createHostScope({ signal: parent2.signal, waitUntil: () => {}, strict: true });
     const hangCall = host2.run(entry, { mode: 'hang' }, { services: {} });
     const cancelReason = new Error('timeout-abort');
     parent2.abort(cancelReason);
@@ -330,28 +325,30 @@ describe('Floway child calls, failover, cancellation, leaks, and canary stage co
       ending: driver,
     }));
 
-    // 1. Already-rejected discard: zero waitUntil tasks and zero background logs.
+    // 1. Already-rejected discard: zero waitUntil tasks and zero background errors.
     const bgRejected: Promise<unknown>[] = [];
-    const logsRejected: LogEntry[] = [];
+    const errorsRejected: Array<{ error: unknown; context: BackgroundErrorContext }> = [];
     const hostRej = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgRejected.push(p); },
-      log: l => { logsRejected.push(l); },
+      strict: true,
+      onBackgroundError: (error, context) => { errorsRejected.push({ error, context }); },
     });
     const cRej = hostRej.run(entry, { payload: 'abcd', action: 'rejected' }, { services: {} });
     expect(await cRej).toEqual({ payload: 4 });
     hostRej.abort(cRej).discard();
     hostRej.close();
     expect(bgRejected).toHaveLength(0);
-    expect(logsRejected).toHaveLength(0);
+    expect(errorsRejected).toHaveLength(0);
 
-    // 2. Pending discard followed by late panic -> routed to waitUntil and LogSink with original error.
+    // 2. Pending discard followed by late panic -> routed to waitUntil and onBackgroundError with original error.
     const bgPanic: Promise<unknown>[] = [];
-    const logsPanic: LogEntry[] = [];
+    const errorsPanic: Array<{ error: unknown; context: BackgroundErrorContext }> = [];
     const hostPanic = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgPanic.push(p); },
-      log: l => { logsPanic.push(l); },
+      strict: true,
+      onBackgroundError: (error, context) => { errorsPanic.push({ error, context }); },
     });
     const cPanic = hostPanic.run(entry, { payload: 'hi', action: 'pending-panic' }, { services: {} });
     expect(await cPanic).toEqual({ payload: 20 });
@@ -360,7 +357,10 @@ describe('Floway child calls, failover, cancellation, leaks, and canary stage co
     hostPanic.close();
     const settledPanic = await Promise.allSettled(bgPanic);
     expect(settledPanic).toEqual([{ status: 'rejected', reason: latePanic }]);
-    expect(logsPanic.some(l => l.error === latePanic)).toBe(true);
+    expect(errorsPanic).toContainEqual({
+      error: latePanic,
+      context: 'discarded-call',
+    });
 
     // 3. Pending discard followed by late fulfilled stream -> late stream discarded in place.
     pendingGate = new Promise<void>(resolve => { releasePending = resolve; });
@@ -368,7 +368,7 @@ describe('Floway child calls, failover, cancellation, leaks, and canary stage co
     const hostLate = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgLate.push(p); },
-      log: () => {},
+      strict: true,
     });
     const cLate = hostLate.run(entry, { payload: 'xyz', action: 'pending-late-stream' }, { services: {} });
     expect(await cLate).toEqual({ payload: 30 });
@@ -396,7 +396,7 @@ describe('Floway child calls, failover, cancellation, leaks, and canary stage co
     };
     process.on('unhandledRejection', onUnhandled);
 
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
     try {
       const call = host.run(entry, {}, { services: {} });
       // Do NOT await or discard `call` yet; allow microtask + macrotask turn for native unhandledRejection.
@@ -486,7 +486,7 @@ describe('Floway child calls, failover, cancellation, leaks, and canary stage co
 
     for (const [bug, pattern] of cases) {
       const bg: Promise<unknown>[] = [];
-      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, log: () => {} });
+      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, strict: true });
       const call = host.run(entry, { bug }, { services: {} });
       await expect(call).rejects.toThrow(pattern);
       host.abort(call).discard();
@@ -495,103 +495,9 @@ describe('Floway child calls, failover, cancellation, leaks, and canary stage co
     }
 
     // Undiscarded root run triggers leak panic on host.close().
-    const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
     const forgotten = hostLeak.run(entry, { bug: 'clean' }, { services: {} });
     await forgotten;
     expect(() => hostLeak.close()).toThrow(/undiscarded run/);
-  });
-
-  it('verifies stage continuation handoffs with the @floway-dev/test-utils canary utility even when open remainder is empty', async () => {
-    const space = defineFacts<{ value: number }, { answer: number }>();
-
-    const goodStage = space.defineStage({
-      name: 'good-handoff',
-      through: {
-        request: { needs: { value: required } },
-        response: { needs: { answer: required }, provides: { answer: required } },
-      },
-      execute: async (facts, scope) => {
-        const res = await scope.next(facts);
-        return { ...res, answer: res.answer * 2 };
-      },
-    });
-
-    const buggyDroppingStage = space.defineStage({
-      name: 'drops-open-set',
-      through: {
-        request: { needs: { value: required } },
-        response: { needs: { answer: required }, provides: { answer: required } },
-      },
-      execute: async (facts, scope) => {
-        const res = await scope.next(facts);
-        // Bug: constructs fresh object instead of spreading `res`, dropping undeclared open-set keys!
-        return { answer: res.answer * 2 };
-      },
-    });
-
-    const good = await runThroughStageContract({
-      space,
-      stage: goodStage,
-      entry: { value: required },
-      exit: { answer: required },
-      childNeeds: { value: required },
-      childReturns: { answer: required },
-      facts: { value: 21 },
-      services: {},
-      next: async req => ({ answer: req.value }),
-    });
-    expect(good.answer).toEqual({ answer: 42 });
-
-    await expect(runThroughStageContract({
-      space,
-      stage: buggyDroppingStage,
-      entry: { value: required },
-      exit: { answer: required },
-      childNeeds: { value: required },
-      childReturns: { answer: required },
-      facts: { value: 21 },
-      services: {},
-      next: async req => ({ answer: req.value }),
-    })).rejects.toThrow(/Non-consumed key "__floway_stage_contract_canary__" was dropped/);
-
-    // Also verify runIntoStageContract and runTerminalStageContract.
-    const intoStage = space.defineStage({
-      name: 'into-canary',
-      request: { needs: { value: required } },
-      into: { branch: { response: { needs: { answer: required } } } },
-      execute: async (facts, scope) => await scope.into.branch(facts),
-    });
-    const intoRes = await runIntoStageContract({
-      space,
-      stage: intoStage,
-      entry: { value: required },
-      exit: { answer: required },
-      facts: { value: 9 },
-      services: {},
-      targets: {
-        branch: {
-          entry: { value: required },
-          exit: { answer: required },
-          execute: async req => ({ answer: (req.value as number) + 1 }),
-        },
-      },
-    });
-    expect(intoRes.answer).toEqual({ answer: 10 });
-
-    const termStage = space.defineStage({
-      name: 'term-canary',
-      request: { needs: { value: required } },
-      return: { answer: required },
-      execute: async facts => ({ answer: facts.value + 5 }),
-    });
-    const termRes = await runTerminalStageContract({
-      space,
-      stage: termStage,
-      entry: { value: required },
-      exit: { answer: required },
-      facts: { value: 10 },
-      services: {},
-    });
-    expect(termRes.answer).toEqual({ answer: 15 });
   });
 });

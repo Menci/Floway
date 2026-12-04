@@ -256,7 +256,7 @@ export const wrapSseByteStream = <TEvent>(
         } catch (panic) {
           if (pending !== null) void pending.catch(() => {});
           if (!signal.aborted) {
-            producer.log.error(handlers.panicLogMessage, panic);
+            producer.services.log.error(handlers.panicLogMessage, panic);
             producer.services.dump?.failed(panic);
             for (const chunk of handlers.onPanic(panic, producer)) {
               yield ok(chunk);

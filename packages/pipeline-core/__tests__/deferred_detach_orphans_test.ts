@@ -7,12 +7,13 @@ import {
   ok,
   required,
 } from '../src/index.ts';
-import type { Deferred, LogEntry, ManagedStream } from '../src/index.ts';
+import type { BackgroundErrorContext, Deferred, ManagedStream } from '../src/index.ts';
 
 describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
   it('runs scope.detach in the next microtask with WorkerScope independent of cancellation, routing sync throws and async rejections to waitUntil', async () => {
     interface Services {
       readonly tag: string;
+      readonly stage?: string;
     }
 
     const space = defineFacts<Record<never, never>, { ok: boolean }, Services>();
@@ -20,7 +21,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     const asyncErr = new Error('detach-async-reject', { cause: 'async-cause' });
     const events: string[] = [];
     const bg: Promise<unknown>[] = [];
-    const logs: LogEntry[] = [];
+    const bgErrors: Array<{ error: unknown; context: BackgroundErrorContext }> = [];
 
     const stage = space.defineStage({
       name: 'detacher',
@@ -30,9 +31,8 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
         expect(bg).toHaveLength(0);
         scope.detach(worker => {
           ranSynchronously = true;
-          events.push(`ok:${worker.services.tag}`);
+          events.push(`ok:${worker.services.tag}:${worker.services.stage}`);
           expect('signal' in worker).toBe(false);
-          worker.log.info('detached-ran');
         });
         // Registered synchronously with waitUntil before scope.detach returns, while worker runs in next microtask.
         expect(bg).toHaveLength(1);
@@ -59,10 +59,14 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     const host = createHostScope({
       signal: controller.signal,
       waitUntil: p => { bg.push(p); },
-      log: l => { logs.push(l); },
+      strict: true,
+      onBackgroundError: (error, context) => { bgErrors.push({ error, context }); },
     });
 
-    const call = host.run(entry, {}, { services: { tag: 'svc-1' } });
+    const call = host.run(entry, {}, {
+      services: { tag: 'svc-1' },
+      scopeServices: (svc, stageName) => ({ ...svc, stage: stageName }),
+    });
     // Registered synchronously with waitUntil during execute.
     expect(await call).toEqual({ ok: true });
     // Abort request signal immediately — detached workers remain independent.
@@ -75,9 +79,9 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     expect(settled[0]).toEqual({ status: 'fulfilled', value: undefined });
     expect(settled[1]).toEqual({ status: 'rejected', reason: syncErr });
     expect(settled[2]).toEqual({ status: 'rejected', reason: asyncErr });
-    expect(events).toEqual(['ok:svc-1']);
-    expect(logs.some(l => l.error === syncErr)).toBe(true);
-    expect(logs.some(l => l.error === asyncErr)).toBe(true);
+    expect(events).toEqual(['ok:svc-1:detacher']);
+    expect(bgErrors.some(e => e.error === syncErr && e.context === 'detached-worker')).toBe(true);
+    expect(bgErrors.some(e => e.error === asyncErr && e.context === 'detached-worker')).toBe(true);
   });
 
   it('supports multi-read Deferred with single frozen settlement, native unawaited read() rejection, unread panic routing once, and non-leaking omission', async () => {
@@ -155,7 +159,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     }));
 
     // 1. Multi-read across stage + host backed by single frozen settlement.
-    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
     const call1 = host1.run(entry, { mode: 'multi-read' }, { services: {} });
     const res1 = await call1;
     const hostRead = await host1.read(res1.d!);
@@ -169,11 +173,12 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
 
     // 2. Unread deferred anchored on call discard and routed ONCE even when host.close() also runs.
     const bgDiscard: Promise<unknown>[] = [];
-    const logsDiscard: LogEntry[] = [];
+    const errorsDiscard: unknown[] = [];
     const host2 = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgDiscard.push(p); },
-      log: l => { logsDiscard.push(l); },
+      strict: true,
+      onBackgroundError: error => { errorsDiscard.push(error); },
     });
     const call2 = host2.run(entry, { mode: 'unread-discard' }, { services: {} });
     await call2;
@@ -182,7 +187,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     releasePending();
     const settled2 = await Promise.allSettled(bgDiscard);
     expect(settled2).toEqual([{ status: 'rejected', reason: unreadPanic }]);
-    expect(logsDiscard.filter(l => l.error === unreadPanic)).toHaveLength(1);
+    expect(errorsDiscard.filter(e => e === unreadPanic)).toHaveLength(1);
 
     // 3. Omitted deferred never leaks and routes unread panic once to waitUntil.
     pendingGate = new Promise<void>(resolve => { releasePending = resolve; });
@@ -190,7 +195,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     const host3 = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgOmit.push(p); },
-      log: () => {},
+      strict: true,
     });
     const call3 = host3.run(entry, { mode: 'omitted' }, { services: {} });
     const res3 = await call3;
@@ -203,11 +208,12 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
 
     // 3b. Already-rejected unread deferred routes panic once on discard/close (never twice).
     const bgAlreadyRej: Promise<unknown>[] = [];
-    const logsAlreadyRej: LogEntry[] = [];
+    const errorsAlreadyRej: unknown[] = [];
     const host3b = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgAlreadyRej.push(p); },
-      log: l => { logsAlreadyRej.push(l); },
+      strict: true,
+      onBackgroundError: error => { errorsAlreadyRej.push(error); },
     });
     const call3b = host3b.run(entry, { mode: 'unread-close' }, { services: {} });
     await call3b;
@@ -216,7 +222,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     host3b.close();
     const settled3b = await Promise.allSettled(bgAlreadyRej);
     expect(settled3b).toEqual([{ status: 'rejected', reason: unreadPanic }]);
-    expect(logsAlreadyRej.filter(l => l.error === unreadPanic)).toHaveLength(1);
+    expect(errorsAlreadyRej.filter(e => e === unreadPanic)).toHaveLength(1);
 
     // 3c. Deferred producer leaving an undiscarded child call fails with a leak panic.
     const subSpace = defineFacts<Record<never, never>, { val: number }>();
@@ -246,7 +252,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
         }),
       }),
     }));
-    const hostLeakDef = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const hostLeakDef = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
     const callLeakDef = hostLeakDef.run(leakDefEntry, {}, { services: {} });
     const { d: leakyDeferred } = await callLeakDef;
     await expect(hostLeakDef.read(leakyDeferred)).rejects.toThrow(/undiscarded child call/);
@@ -272,7 +278,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     }));
 
     const bgSyncRead: Promise<unknown>[] = [];
-    const hostSyncRead = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgSyncRead.push(p); }, log: () => {} });
+    const hostSyncRead = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgSyncRead.push(p); }, strict: true });
     const cSyncRead = hostSyncRead.run(syncDefEntry, { readIt: true }, { services: {} });
     const { d: syncDef } = await cSyncRead;
     await expect(hostSyncRead.read(syncDef)).rejects.toBe(syncDefBoom);
@@ -281,7 +287,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     expect(bgSyncRead).toHaveLength(0);
 
     const bgSyncUnread: Promise<unknown>[] = [];
-    const hostSyncUnread = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgSyncUnread.push(p); }, log: () => {} });
+    const hostSyncUnread = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgSyncUnread.push(p); }, strict: true });
     const cSyncUnread = hostSyncUnread.run(syncDefEntry, { readIt: false }, { services: {} });
     await cSyncUnread;
     hostSyncUnread.abort(cSyncUnread).discard();
@@ -313,25 +319,26 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     }));
 
     const bgCaptured: Promise<unknown>[] = [];
-    const logsCaptured: LogEntry[] = [];
+    const errorsCaptured: unknown[] = [];
     const hostCaptured = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgCaptured.push(p); },
-      log: l => { logsCaptured.push(l); },
+      strict: true,
+      onBackgroundError: error => { errorsCaptured.push(error); },
     });
     const cCaptured = hostCaptured.run(streamDefEntry, {}, { services: {} });
     const { stream: capturedStream } = await cCaptured;
     // Let microtasks run while `d` is already rejected and not yet read by the stream.
     await Promise.resolve();
     expect(bgCaptured).toHaveLength(0);
-    expect(logsCaptured).toHaveLength(0);
+    expect(errorsCaptured).toHaveLength(0);
     const capturedCursor = hostCaptured.read(capturedStream);
     expect(await capturedCursor.next()).toEqual({ done: false, value: ok(1) });
     await expect(capturedCursor.next()).rejects.toBe(capturedBoom);
     hostCaptured.abort(cCaptured).discard();
     hostCaptured.close();
     expect(bgCaptured).toHaveLength(0);
-    expect(logsCaptured).toHaveLength(0);
+    expect(errorsCaptured).toHaveLength(0);
 
     // 3f. Pending call discarded while child is about to read a rejecting deferred: ZERO double report!
     const pendingReadBoom = new Error('pending-child-reads-deferred');
@@ -357,11 +364,12 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     }));
 
     const bgPendingRead: Promise<unknown>[] = [];
-    const logsPendingRead: LogEntry[] = [];
+    const errorsPendingRead: unknown[] = [];
     const hostPendingRead = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgPendingRead.push(p); },
-      log: l => { logsPendingRead.push(l); },
+      strict: true,
+      onBackgroundError: error => { errorsPendingRead.push(error); },
     });
     const cPendingRead = hostPendingRead.run(pendingDefEntry, {}, { services: {} });
     // Discard while child is still pending (before child calls scope.read(d)).
@@ -370,7 +378,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     hostPendingRead.close();
     const settledPendingRead = await Promise.allSettled(bgPendingRead);
     expect(settledPendingRead.every(r => r.status === 'fulfilled')).toBe(true);
-    expect(logsPendingRead).toHaveLength(0);
+    expect(errorsPendingRead).toHaveLength(0);
 
     // 3g. Root exit validation failure anchors subtreeDeferreds unconditionally.
     const exitFailDefBoom = new Error('root-exit-fail-deferred');
@@ -394,7 +402,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     const hostExitFail = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgExitFail.push(p); },
-      log: () => {},
+      strict: true,
     });
     const cExitFail = hostExitFail.run(exitFailEntry, {}, { services: {} });
     await expect(cExitFail).rejects.toThrow(/Undeclared key "bogusExtra"/);
@@ -410,7 +418,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     const host4 = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgRead.push(p); },
-      log: () => {},
+      strict: true,
     });
     try {
       const call4 = host4.run(entry, { mode: 'unawaited-read' }, { services: {} });
@@ -494,11 +502,12 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     }));
 
     const bg: Promise<unknown>[] = [];
-    const logs: LogEntry[] = [];
+    const bgErrors: unknown[] = [];
     const host = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bg.push(p); },
-      log: l => { logs.push(l); },
+      strict: true,
+      onBackgroundError: error => { bgErrors.push(error); },
     });
 
     const call = host.run(entry, {}, { services: {} });
@@ -519,9 +528,9 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
       pendingCallPanic,
       unreadDeferredPanic,
     ]));
-    expect(logs.some(l => l.error === unopenedStreamPanic)).toBe(true);
-    expect(logs.some(l => l.error === pendingCallPanic)).toBe(true);
-    expect(logs.some(l => l.error === unreadDeferredPanic)).toBe(true);
+    expect(bgErrors).toContain(unopenedStreamPanic);
+    expect(bgErrors).toContain(pendingCallPanic);
+    expect(bgErrors).toContain(unreadDeferredPanic);
   });
 
   it('transfers Deferred custody cleanly across scope.run discard and stream EOF without double-reporting, supports nested Deferreds in TEST_MODE, closes sync createDeferred scopes immediately, and guards detach when waitUntil throws', async () => {
@@ -566,33 +575,35 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
 
     // 1a. Caller reads the Deferred after discarding scope.run -> ZERO background report.
     const bgRead: Promise<unknown>[] = [];
-    const logsRead: LogEntry[] = [];
+    const errorsRead: unknown[] = [];
     const hostRead = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgRead.push(p); },
-      log: l => { logsRead.push(l); },
+      strict: true,
+      onBackgroundError: error => { errorsRead.push(error); },
     });
     const cRead = hostRead.run(parentEntry, { readDeferred: true }, { services: {} });
     expect(await cRead).toEqual({ caught: true });
     hostRead.abort(cRead).discard();
     hostRead.close();
     expect(bgRead).toHaveLength(0);
-    expect(logsRead).toHaveLength(0);
+    expect(errorsRead).toHaveLength(0);
 
     // 1b. Caller ignores the Deferred -> outer call discard anchors and reports ONCE.
     const bgUnread: Promise<unknown>[] = [];
-    const logsUnread: LogEntry[] = [];
+    const errorsUnread: unknown[] = [];
     const hostUnread = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgUnread.push(p); },
-      log: l => { logsUnread.push(l); },
+      strict: true,
+      onBackgroundError: error => { errorsUnread.push(error); },
     });
     const cUnread = hostUnread.run(parentEntry, { readDeferred: false }, { services: {} });
     expect(await cUnread).toEqual({ caught: false });
     hostUnread.abort(cUnread).discard();
     hostUnread.close();
     expect(await Promise.allSettled(bgUnread)).toEqual([{ status: 'rejected', reason: runBoom }]);
-    expect(logsUnread.filter(l => l.error === runBoom)).toHaveLength(1);
+    expect(errorsUnread.filter(e => e === runBoom)).toHaveLength(1);
 
     // 2. Stream producer yields a Deferred (which rejects) and hits EOF BEFORE consumer reads it -> ZERO premature/double report.
     //    Also tests nested Deferred inside Deferred resolved value in TEST_MODE and synchronous createDeferred scope closure.
@@ -637,16 +648,17 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     }));
 
     const bgNested: Promise<unknown>[] = [];
-    const logsNested: LogEntry[] = [];
+    const errorsNested: unknown[] = [];
     const hostNested = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgNested.push(p); },
-      log: l => { logsNested.push(l); },
+      strict: true,
+      onBackgroundError: error => { errorsNested.push(error); },
     });
     const cNested = hostNested.run(nestedEntry, {}, { services: {} });
     const nestedRes = await cNested;
 
-    // Nested Deferred inside Deferred resolves cleanly in TEST_MODE.
+    // Nested Deferred inside Deferred resolves cleanly in strict mode.
     const outerVal = await hostNested.read(nestedRes.outerDef);
     expect(await hostNested.read(outerVal.inner)).toBe('sync-value');
 
@@ -672,8 +684,8 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
       .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
       .map(r => r.reason);
     expect(rejectedNested).toEqual([lateDrainBoom]);
-    expect(logsNested.filter(l => l.error === streamBoom)).toHaveLength(0);
-    expect(logsNested.filter(l => l.error === lateDrainBoom)).toHaveLength(1);
+    expect(errorsNested.filter(e => e === streamBoom)).toHaveLength(0);
+    expect(errorsNested.filter(e => e === lateDrainBoom)).toHaveLength(1);
 
     // 3. When waitUntil throws synchronously, scope.detach must NOT execute the worker callback in a microtask.
     let detachedRanAfterThrow = false;
@@ -693,7 +705,7 @@ describe('Floway detach, Deferred, and abnormal-exit orphan cleanup', () => {
     const hostThrow = createHostScope({
       signal: new AbortController().signal,
       waitUntil: () => { throw new Error('waitUntil-closed'); },
-      log: () => {},
+      strict: true,
     });
     const cThrow = hostThrow.run(detachThrowEntry, {}, { services: {} });
     expect(await cThrow).toEqual({ ok: true });

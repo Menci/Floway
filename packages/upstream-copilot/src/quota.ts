@@ -327,13 +327,13 @@ export const putCopilotQuota = async (
 export const detachCopilotQuotaCapture = (
   upstreamId: string,
   headers: QuotaHeaderSource,
-  scope: Pick<ProducerScope<UpstreamServices>, 'detach' | 'log'>,
+  scope: Pick<ProducerScope<UpstreamServices>, 'detach' | 'services'>,
 ): void => {
   let snapshot: CopilotQuotaSnapshot | null;
   try {
     snapshot = parseCopilotQuotaHeaders(headers, new Date());
   } catch (error) {
-    scope.log.warn(`Failed to parse Copilot quota snapshot for ${upstreamId}`, { error });
+    scope.services.log.warn(`Failed to parse Copilot quota snapshot for ${upstreamId}`, { error });
     return;
   }
   if (snapshot === null) return;
@@ -341,7 +341,7 @@ export const detachCopilotQuotaCapture = (
     try {
       await putCopilotQuota(upstreamId, snapshot, workerScope.services.repo);
     } catch (error) {
-      workerScope.log.warn(`Failed to persist Copilot quota snapshot for ${upstreamId}`, { error });
+      workerScope.services.log.warn(`Failed to persist Copilot quota snapshot for ${upstreamId}`, { error });
     }
   });
 };

@@ -69,7 +69,7 @@ export const abortOnToolArgumentWhitespaceStage = space.defineStage({
           whitespaceByIndex.set(event.output_index, count);
 
           if (exceeded) {
-            producer.log.warn('Copilot: infinite whitespace detected in OpenAI Responses function call arguments, aborting stream');
+            producer.services.log.warn('Copilot: infinite whitespace detected in OpenAI Responses function call arguments, aborting stream');
             yield ok(errorEvent());
             cursor.discard();
             return;

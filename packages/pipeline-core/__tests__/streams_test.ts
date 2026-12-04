@@ -8,7 +8,7 @@ import {
   ok,
   required,
 } from '../src/index.ts';
-import type { LogEntry, ManagedStream } from '../src/index.ts';
+import type { BackgroundErrorContext, ManagedStream } from '../src/index.ts';
 
 describe('Floway ManagedStream and StreamCursor semantics', () => {
   it('collects incrementally, discards remaining source early to return a scalar while drain runs, and converts live stream panic to stage panic', async () => {
@@ -81,7 +81,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
 
     // 1. Early discard returns scalar while background drain pulls the remaining frames and runs finally.
     const bg: Promise<unknown>[] = [];
-    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, log: () => {} });
+    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, strict: true });
     const call1 = host1.run(entry, { mode: 'early-discard' }, { services: {} });
     expect(await call1).toEqual({ text: 'AB' });
     host1.abort(call1).discard();
@@ -92,7 +92,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
     expect(sourceYieldedAfterLimit).toBe(2);
 
     // 2. Live stream panic converts directly into a stage panic.
-    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
     const call2 = host2.run(entry, { mode: 'live-panic' }, { services: {} });
     await expect(call2).rejects.toBe(livePanic);
     host2.abort(call2).discard();
@@ -173,7 +173,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
     }));
 
     // 1. Clean 2-round fold.
-    const hostOk = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const hostOk = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
     const callOk = hostOk.run(entry, { round: 1, mode: 'ok' }, { services: {} });
     const resOk = await callOk;
     const chunks: string[] = [];
@@ -185,7 +185,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
     expect(chunks).toEqual(['r1-part', 'r2-final']);
 
     // 2. Round-2 child panic propagates as a stream panic.
-    const hostPanic = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const hostPanic = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
     const callPanic = hostPanic.run(entry, { round: 1, mode: 'round2-panic' }, { services: {} });
     const resPanic = await callPanic;
     const cursorPanic = hostPanic.read(resPanic.stream);
@@ -196,7 +196,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
 
     // 3. Forgetting to discard producer child call triggers leak panic at stream completion.
     const bgLeak: Promise<unknown>[] = [];
-    const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgLeak.push(p); }, log: () => {} });
+    const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgLeak.push(p); }, strict: true });
     const callLeak = hostLeak.run(entry, { round: 1, mode: 'forget-discard' }, { services: {} });
     const resLeak = await callLeak;
     const cursorLeak = hostLeak.read(resLeak.stream);
@@ -254,7 +254,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
       targets: { branch: targetPipe },
     }));
 
-    const hostInto = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const hostInto = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
     const callInto = hostInto.run(intoProducerEntry, { seed: 'A' }, { services: {} });
     const resInto = await callInto;
     const intoChunks: string[] = [];
@@ -342,7 +342,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
     }));
 
     const bg: Promise<unknown>[] = [];
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, log: () => {} });
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, strict: true });
     const call = host.run(entry, {}, { services: {} });
     const res = await call;
 
@@ -362,7 +362,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
     expect(trace).toEqual(['guard-resumed-after-yield-err', 'guard-finally', 'source-finally']);
   });
 
-  it('delivers background drain panic to waitUntil and LogSink with original error while client delivery succeeds', async () => {
+  it('delivers background drain panic to waitUntil and onBackgroundError with original error while client delivery succeeds', async () => {
     const space = defineFacts<Record<never, never>, { stream: ManagedStream<number, never>; scalar: number }>();
     const cause = new Error('tcp-reset');
     const drainBoom = new Error('background-drain-panic', { cause });
@@ -401,11 +401,12 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
     }));
 
     const bg: Promise<unknown>[] = [];
-    const logs: LogEntry[] = [];
+    const bgErrors: Array<{ error: unknown; context: BackgroundErrorContext }> = [];
     const host = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bg.push(p); },
-      log: l => { logs.push(l); },
+      strict: true,
+      onBackgroundError: (error, context) => { bgErrors.push({ error, context }); },
     });
 
     const call = host.run(entry, {}, { services: {} });
@@ -415,7 +416,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
 
     const settled = await Promise.allSettled(bg);
     expect(settled).toEqual([{ status: 'rejected', reason: drainBoom }]);
-    expect(logs.some(l => l.error === drainBoom && (l.error as Error).cause === cause)).toBe(true);
+    expect(bgErrors.some(e => e.error === drainBoom && (e.error as Error).cause === cause && e.context === 'stream-drain')).toBe(true);
   });
 
   it('delivers queued cursor.next() reads normally after discard, drains afterward, and fails subsequent reads on custody', async () => {
@@ -448,7 +449,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
     const entry = asEntry(space.compose({ entry: {}, exit: { stream: required }, ending: source }));
 
     const bg: Promise<unknown>[] = [];
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, log: () => {} });
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, strict: true });
     const call = host.run(entry, {}, { services: {} });
     const { stream } = await call;
     const cursor = host.read(stream);
@@ -493,11 +494,12 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
     }));
 
     const bgPanic: Promise<unknown>[] = [];
-    const logsPanic: LogEntry[] = [];
+    const bgErrorsPanic: unknown[] = [];
     const hostPanic = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgPanic.push(p); },
-      log: l => { logsPanic.push(l); },
+      strict: true,
+      onBackgroundError: error => { bgErrorsPanic.push(error); },
     });
     const callPanic = hostPanic.run(panicEntry, {}, { services: {} });
     const { stream: panicStream } = await callPanic;
@@ -510,7 +512,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
     hostPanic.close();
     const settledPanic = await Promise.allSettled(bgPanic);
     expect(settledPanic.every(r => r.status === 'fulfilled')).toBe(true);
-    expect(logsPanic).toHaveLength(0);
+    expect(bgErrorsPanic).toHaveLength(0);
 
     // (b) Two queued cursor.next() reads where the first panics: the second rejects (NOT `{ done: true }`).
     let releaseTwo!: () => void;
@@ -531,7 +533,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
       }),
     }));
 
-    const hostTwo = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, log: () => {} });
+    const hostTwo = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
     const callTwo = hostTwo.run(twoEntry, {}, { services: {} });
     const { stream: twoStream } = await callTwo;
     const twoCursor = hostTwo.read(twoStream);
@@ -614,7 +616,7 @@ describe('Floway ManagedStream and StreamCursor semantics', () => {
 
     for (const [mode, pattern] of cases) {
       const bg: Promise<unknown>[] = [];
-      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, log: () => {} });
+      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, strict: true });
       const call = host.run(entry, { mode }, { services: {} });
       await expect(call).rejects.toThrow(pattern);
       host.abort(call).discard();

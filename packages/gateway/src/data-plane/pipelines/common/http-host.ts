@@ -19,9 +19,12 @@ import { getRuntimeLocation } from '../../../runtime/runtime-info.ts';
 import { readRequestBody } from '../../shared/request-body.ts';
 import {
   createHostScope,
+  createLogger,
+  defaultLogSink,
   filterHeaders,
   headersToPlainEntries,
   isManagedStream,
+  withStageLogger,
   type Entry,
   type HttpHeaders,
   type LogSink,
@@ -173,12 +176,15 @@ export const servePipelineHttp = async <
         },
       );
 
+  const rootLog = createLogger(options.log ?? defaultLogSink);
+
   const services = createGatewayServices({
     auth,
     startedAt,
     runtimeLocation,
     bindings,
     dump,
+    log: rootLog,
     ...options.serviceOverrides?.(c),
   });
 
@@ -196,7 +202,7 @@ export const servePipelineHttp = async <
   const host = createHostScope({
     signal: hostAbortController.signal,
     waitUntil,
-    ...(options.log !== undefined ? { log: options.log } : {}),
+    log: rootLog,
   });
 
   const initialBody: Uint8Array | null = c.req.raw.body === null ? null : requestBody.bytes;
@@ -212,7 +218,7 @@ export const servePipelineHttp = async <
   const extraFacts = options.extraFacts?.(c);
   const initialFacts = (extraFacts === undefined ? baseFacts : { ...baseFacts, ...extraFacts }) as I;
 
-  const call = host.run(options.entry, initialFacts, { services });
+  const call = host.run(options.entry, initialFacts, { services, scopeServices: withStageLogger });
 
   let answer: O;
   try {

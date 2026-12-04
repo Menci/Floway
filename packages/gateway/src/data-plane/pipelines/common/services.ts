@@ -18,6 +18,7 @@ import {
   createSidecarCodecFactory,
   type SidecarCodecFactory,
 } from '../chat/common/sidecar-codec.ts';
+import { createLogger, defaultLogSink, type Logger } from '@floway-dev/pipeline';
 import {
   getExternalResourceFetcher,
   getFileStore,
@@ -78,6 +79,7 @@ export interface CreateGatewayServicesOptions {
   readonly runtimeLocation: string;
   readonly bindings: PipelineRuntimeBindings;
   readonly dump: DumpAccumulator | null;
+  readonly log?: Logger;
   readonly sharedProxyCatalog?: SharedProxyCatalog;
   readonly fetcherOverrides?: Partial<Omit<OnDemandFetcherFactoryOptions, 'repo' | 'runtimeLocation' | 'sharedProxyCatalog'>>;
   readonly externalResourceFetcher?: ExternalResourceFetcher;
@@ -105,6 +107,7 @@ const wrapWithDialHook = (
 
 export const createGatewayServices = (options: CreateGatewayServicesOptions): GatewayServices => {
   const { auth, startedAt, runtimeLocation, bindings, dump } = options;
+  const log = options.log ?? createLogger(defaultLogSink);
   const runtimeRepo = createUpstreamRuntimeRepo(bindings.repo);
 
   const fetcherFactory = createOnDemandFetcherFactory({
@@ -165,6 +168,7 @@ export const createGatewayServices = (options: CreateGatewayServicesOptions): Ga
       // Sub-requests omit the parent dump collector and use unwrapped fetchers
       // while reusing shared stateless/catalog services.
       dump: null,
+      log,
       sharedProxyCatalog: fetcherFactory.sharedProxyCatalog,
       ...(options.fetcherOverrides !== undefined ? { fetcherOverrides: options.fetcherOverrides } : {}),
       externalResourceFetcher,
@@ -179,6 +183,7 @@ export const createGatewayServices = (options: CreateGatewayServicesOptions): Ga
     runtimeLocation,
     fetcher,
     repo: runtimeRepo,
+    log,
     gatewayRepo: bindings.repo,
     imageProcessor: bindings.imageProcessor,
     dump,

@@ -1,4 +1,3 @@
-export { isManagedStream } from './handles.ts';
 export {
   deleteHeader,
   filterHeaders,
@@ -9,15 +8,24 @@ export {
   setHeader,
 } from './headers.ts';
 export type { HeaderValue, HttpHeaderEntry, HttpHeaders } from './headers.ts';
-export type { LogEntry, Logger, LogSink } from './log.ts';
-export { err, ok } from './result.ts';
-export type { Result } from './result.ts';
-export { createHostScope } from './runtime.ts';
+export { createHostScope } from './host.ts';
+export type { FlowayHostScopeOptions } from './host.ts';
+export { createLogger, defaultLogSink, withStageLogger } from './log.ts';
+export type { LogEntry, LoggedServices, Logger, LogSink } from './log.ts';
 export { isSecret, secret } from './secret.ts';
 export type { Secret } from './secret.ts';
-export { asEntry, defineFacts } from './space.ts';
-export { dynamic, optional, required } from './types.ts';
+export {
+  asEntry,
+  defineFacts,
+  dynamic,
+  err,
+  isManagedStream,
+  ok,
+  optional,
+  required,
+} from '@floway-dev/pipeline-core';
 export type {
+  BackgroundErrorContext,
   Deferred,
   Entry,
   FactSpace,
@@ -29,9 +37,12 @@ export type {
   ManagedStream,
   Pipeline,
   ProducerScope,
+  Result,
+  RootHostScope,
+  RunOptions,
   Stage,
   StageKind,
   StageScope,
   StreamCursor,
   WorkerScope,
-} from './types.ts';
+} from '@floway-dev/pipeline-core';

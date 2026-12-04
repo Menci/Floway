@@ -62,7 +62,8 @@
 | Package | `packages/agent-setup` | Configures supported coding agents. |
 | Package | `packages/gateway` | Composes gateway services. |
 | Package | `packages/http` | Provides HTTP transport primitives. |
-| Package | `packages/pipeline` | Executes typed fact-based pipelines. |
+| Package | `packages/pipeline` | Provides Floway pipeline adapters for secrets, HTTP headers, logging, and host scopes. |
+| Package | `packages/pipeline-core` | Provides the pure typed pipeline execution kernel. |
 | Package | `packages/platform` | Defines portable runtime contracts. |
 | Package | `packages/protocols` | Defines protocol contracts. |
 | Package | `packages/proxy` | Routes traffic through configured proxies. |

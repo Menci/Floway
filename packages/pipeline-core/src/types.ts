@@ -1,4 +1,3 @@
-import type { Logger, LogSink } from './log.ts';
 import type { Err, Ok, Result } from './result.ts';
 
 export const required: unique symbol = Symbol('required');
@@ -84,15 +83,27 @@ export interface StreamCursor<T, E> extends AsyncIterable<Result<T, E>> {
   readonly [Symbol.asyncIterator]: () => AsyncIterator<Result<T, E>, void, undefined>;
 }
 
+export type BackgroundErrorContext =
+  | 'discarded-call'
+  | 'stream-drain'
+  | 'unread-deferred'
+  | 'pending-deferred'
+  | 'detached-worker';
+
 export interface WorkerScope<out S = unknown> {
-  readonly log: Logger;
   readonly services: S;
+}
+
+export interface RunOptions<S> {
+  readonly services: S;
+  readonly scopeServices?: (services: S, stageName: string) => S;
 }
 
 export interface HostScopeOptions {
   readonly signal: AbortSignal;
   readonly waitUntil: (promise: Promise<unknown>) => void;
-  readonly log?: LogSink;
+  readonly onBackgroundError?: (error: unknown, context: BackgroundErrorContext) => void;
+  readonly strict?: boolean;
 }
 
 export interface HostScope {
@@ -101,7 +112,7 @@ export interface HostScope {
   read<T, E>(stream: ManagedStream<T, E>): StreamCursor<T, E>;
   readonly discard: (target: Promise<unknown> | ManagedStream<unknown, unknown>) => void;
   readonly abort: (call: Promise<unknown>, reason?: unknown) => { readonly discard: () => void };
-  readonly run: <I, O, S>(entry: Entry<I, O, S>, facts: NoInfer<I>, options: { readonly services: NoInfer<S> }) => Promise<O>;
+  readonly run: <I, O, S>(entry: Entry<I, O, S>, facts: NoInfer<I>, options: RunOptions<NoInfer<S>>) => Promise<O>;
 }
 
 export interface RootHostScope extends HostScope {

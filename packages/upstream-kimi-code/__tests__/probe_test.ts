@@ -96,13 +96,13 @@ test('request-time debounce, opt-out, forced usage refresh and scheduled interva
   const runDetached = async (repo: UpstreamRuntimeRepo, forceUsage: boolean): Promise<void> => {
     const tasks: Promise<unknown>[] = [];
     const workerScope: WorkerScope<UpstreamServices> = {
-      log: noopLogger,
       services: stubUpstreamServices({
         fetcher: (_upstream, options) => {
           captureFlags.push(options?.capture);
           return fetcher;
         },
         repo,
+        log: noopLogger,
       }),
     };
     detachKimiCodeProbes(

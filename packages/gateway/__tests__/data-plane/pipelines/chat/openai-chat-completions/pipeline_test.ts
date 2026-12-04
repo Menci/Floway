@@ -32,7 +32,9 @@ import {
 } from '../../common/test-fixtures.ts';
 import {
   createHostScope,
+  createLogger,
   isManagedStream,
+  withStageLogger,
   ok,
   type Entry,
   type HttpHeaders,
@@ -174,17 +176,21 @@ const runHttpEntry = async (
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
   const bg: Promise<unknown>[] = [];
+  const rootLog = options.logs !== undefined ? createLogger(entryLog => { options.logs!.push(entryLog); }) : undefined;
   const host = createHostScope({
     signal: new AbortController().signal,
     waitUntil: p => { bg.push(p); },
-    ...(options.logs !== undefined ? { log: entryLog => { options.logs!.push(entryLog); } } : {}),
+    ...(rootLog !== undefined ? { log: rootLog } : {}),
   });
   const call = host.run(entry, {
     'http.url': 'http://localhost/v1/chat/completions',
     'http.method': 'POST',
     'http.headers': request.headers ?? [['content-type', 'application/json']],
     'http.body': request.body,
-  }, { services });
+  }, {
+    services: rootLog !== undefined ? { ...services, log: rootLog } : services,
+    scopeServices: withStageLogger,
+  });
 
   const answer = await call;
   let bodyBytes: Uint8Array;

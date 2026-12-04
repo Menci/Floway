@@ -50,9 +50,12 @@ import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
 import {
   asEntry,
   createHostScope,
+  createLogger,
+  defaultLogSink,
   getHeader,
   optional,
   required,
+  withStageLogger,
   type Entry,
   type HttpHeaders,
   type LogSink,
@@ -623,19 +626,21 @@ export const createOpenAIResponsesWebSocketHandler = (
         upstreamIds: apiKey.upstreamIds,
         randomizeUpstreams: apiKey.randomizeUpstreams,
       };
+      const rootLog = createLogger(deps.log ?? defaultLogSink);
       const services = createGatewayServices({
         auth,
         startedAt,
         runtimeLocation,
         bindings,
         dump,
+        log: rootLog,
         ...deps.serviceOverrides?.(c),
       });
 
       const host = createHostScope({
         signal,
         waitUntil: sessionScheduler,
-        ...(deps.log !== undefined ? { log: deps.log } : {}),
+        log: rootLog,
       });
 
       const call = host.run(
@@ -649,7 +654,7 @@ export const createOpenAIResponsesWebSocketHandler = (
           'ws.sessionId': wsSessionId,
           'ws.warmup': payload.generate === false,
         },
-        { services },
+        { services, scopeServices: withStageLogger },
       );
 
       let answer: OpenAIResponsesWebSocketEntryOutput;

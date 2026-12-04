@@ -1,10 +1,10 @@
-import { deepFreeze, registerStreamHandleObject, TEST_MODE } from './mode.ts';
+import { deepFreeze, registerStreamHandleObject } from './mode.ts';
 import { isResult } from './result.ts';
 import type { Result } from './result.ts';
-import type { Deferred, ExtractorMap, ManagedStream, StreamCursor } from './types.ts';
+import type { BackgroundErrorContext, Deferred, ExtractorMap, ManagedStream, StreamCursor } from './types.ts';
 
 export interface BackgroundSink {
-  readonly submitBackground: (promise: Promise<unknown>, context: string) => void;
+  readonly submitBackground: (promise: Promise<unknown>, context: BackgroundErrorContext) => void;
 }
 
 export interface ProducerLifecycle {
@@ -13,6 +13,7 @@ export interface ProducerLifecycle {
 }
 
 export interface HandleOwner {
+  readonly strict: boolean;
   readonly ownedStreams: Set<StreamInternal>;
   readonly createdDeferreds: Set<DeferredInternal>;
   readonly deferredSink: DeferredSink | null;
@@ -37,6 +38,7 @@ interface Waiter<T> {
 }
 
 export interface StreamInternal {
+  readonly strict: boolean;
   readonly iterator: AsyncIterator<Result<unknown, unknown>>;
   readonly producerLifecycle: ProducerLifecycle;
   readonly background: BackgroundSink;
@@ -145,7 +147,7 @@ const pumpStream = async (internal: StreamInternal): Promise<void> => {
           if (internal.sawErr) throw new Error('Floway stream yielded a frame after terminal Err');
           const item = step.value;
           if (!isResult(item)) throw new Error('Floway stream must yield Result<T, E> values');
-          if (TEST_MODE) deepFreeze(item);
+          if (internal.strict) deepFreeze(item);
           if (!item.ok) {
             internal.sawErr = true;
             if (internal.state !== 'discarded') internal.state = 'err-delivered';
@@ -188,7 +190,7 @@ const startBackgroundDrain = (internal: StreamInternal): void => {
   const drainPromise = new Promise<void>((resolve, reject) => {
     internal.drainWaiter = { resolve, reject };
   });
-  internal.background.submitBackground(drainPromise, 'stream background drain');
+  internal.background.submitBackground(drainPromise, 'stream-drain');
   void pumpStream(internal);
 };
 
@@ -212,6 +214,7 @@ export const createManagedStream = <T, E, Scope>(
   const handle = new ManagedStreamHandle() as unknown as ManagedStream<T, E>;
   registerStreamHandleObject(handle);
   const internal: StreamInternal = {
+    strict: owner.strict,
     iterator,
     producerLifecycle,
     background: owner.background,
@@ -354,7 +357,7 @@ export const createManagedDeferred = <T, Scope>(
   const finishFulfill = (value: unknown): void => {
     try {
       producerLifecycle.checkNormalExit();
-      if (TEST_MODE) deepFreeze(value);
+      if (owner.strict) deepFreeze(value);
     } catch (error) {
       producerLifecycle.cleanupAbnormalExit();
       settleDeferred(internal, false, error);
@@ -410,7 +413,7 @@ export const anchorManagedDeferred = (internal: DeferredInternal): void => {
     internal.anchored = true;
     if (internal.readCount === 0 && !internal.panicRouted) {
       internal.panicRouted = true;
-      internal.background.submitBackground(Promise.reject(internal.reason), 'unread deferred panic');
+      internal.background.submitBackground(Promise.reject(internal.reason), 'unread-deferred');
     }
     return;
   }
@@ -419,7 +422,7 @@ export const anchorManagedDeferred = (internal: DeferredInternal): void => {
   const anchorPromise = new Promise<void>((resolve, reject) => {
     internal.anchorWaiter = { resolve, reject };
   });
-  internal.background.submitBackground(anchorPromise, 'pending deferred');
+  internal.background.submitBackground(anchorPromise, 'pending-deferred');
 };
 
 export interface DiscoveredHandles {

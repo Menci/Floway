@@ -62,7 +62,7 @@ const runOllamaActiveProbes = async (
       refreshOllamaUsageProbe(upstream.id, config, fetcher, workerScope.services.repo)
         .then(() => undefined)
         .catch((error: unknown) => {
-          workerScope.log.warn(`Failed to refresh Ollama usage for ${upstream.id}`, { error });
+          workerScope.services.log.warn(`Failed to refresh Ollama usage for ${upstream.id}`, { error });
         }),
     );
   }
@@ -71,7 +71,7 @@ const runOllamaActiveProbes = async (
       refreshOllamaAccount(upstream.id, config, fetcher, workerScope.services.repo)
         .then(() => undefined)
         .catch((error: unknown) => {
-          workerScope.log.warn(`Failed to refresh Ollama account for ${upstream.id}`, { error });
+          workerScope.services.log.warn(`Failed to refresh Ollama account for ${upstream.id}`, { error });
         }),
     );
   }

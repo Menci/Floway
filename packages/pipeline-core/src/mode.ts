@@ -1,9 +1,3 @@
-import { isSecret, unwrapSecret } from './secret.ts';
-
-export const TEST_MODE: boolean = (
-  globalThis as { process?: { env?: Record<string, string | undefined> } }
-).process?.env?.VITEST === 'true';
-
 const registeredStreams = new WeakSet<object>();
 const frozenHandleFree = new WeakSet<object>();
 
@@ -33,8 +27,6 @@ interface FreezeFrame {
 const isObj = (v: unknown): v is object => v !== null && typeof v === 'object';
 
 export const deepFreeze = (value: unknown, allowedHandles?: ReadonlySet<object>): void => {
-  if (!TEST_MODE) return;
-
   const active = new Set<object>();
   const visited = new Map<object, number>();
 
@@ -56,12 +48,6 @@ export const deepFreeze = (value: unknown, allowedHandles?: ReadonlySet<object>)
     const previous = visited.get(node);
     if (previous !== undefined) return previous;
 
-    if (isSecret(node)) {
-      const inner = unwrapSecret(node);
-      if (!isObj(inner)) return finishLeaf(node, CLEAN, false);
-      active.add(node);
-      return { node, children: [inner], freezeSelf: false, index: 0, flags: CLEAN };
-    }
     if (ArrayBuffer.isView(node)) {
       // Nonempty typed arrays throw TypeError on Object.freeze and hold only scalar elements.
       return finishLeaf(node, CLEAN, node.byteLength === 0);

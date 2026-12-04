@@ -16,6 +16,7 @@ import {
   err,
   ok,
   required,
+  withStageLogger,
   type Entry,
   type HostScope,
   type HttpHeaders,
@@ -1366,7 +1367,10 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
             subFacts: I,
           ): Promise<HostedToolSubRequestHandle<O>> => {
             const call = trackCall(
-              producer.run(entry, subFacts, { services: producer.services.subRequestServices() }),
+              producer.run(entry, subFacts, {
+                services: producer.services.subRequestServices(),
+                scopeServices: withStageLogger,
+              }),
             );
             try {
               const answer = await call;
