@@ -1,5 +1,4 @@
-import { isPlainJSONObject } from './json/object.ts';
-import { rawJSON } from './json/raw-json.ts';
+import { isPlainJSONObject, sameJSONValue } from './json/object.ts';
 import type { IRErrorPayload } from '../ir/output/error.ts';
 import { parseJSONWithRawNumbers } from '@floway-dev/protocols/common';
 
@@ -127,15 +126,6 @@ const extensionNamespacesOf = (
   const own = isPlainJSONObject(error.provider_specific_fields) ? error.provider_specific_fields : undefined;
   const rest = Object.fromEntries(Object.entries(error).filter(([key]) => !representedFields.has(key) && key !== 'provider_specific_fields'));
   return [...(own === undefined ? [] : [own]), ...(Object.keys(rest).length === 0 ? [] : [rest])];
-};
-
-const sameJSONValue = (left: unknown, right: unknown): boolean => {
-  if (left === right) return true;
-  if (rawJSON.isRawJSON(left) || rawJSON.isRawJSON(right)) return JSON.stringify(left) === JSON.stringify(right);
-  if (Array.isArray(left)) return Array.isArray(right) && left.length === right.length && left.every((value, index) => sameJSONValue(value, right[index]));
-  if (!isPlainJSONObject(left) || !isPlainJSONObject(right)) return false;
-  const keys = Object.keys(left);
-  return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) && sameJSONValue(left[key], right[key]));
 };
 
 // Inner fields precede outer fields, and each upstream container precedes its loose fields.

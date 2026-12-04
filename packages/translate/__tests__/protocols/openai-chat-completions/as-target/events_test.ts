@@ -37,7 +37,15 @@ test('finalizes each Chat choice independently while another choice has partial 
   expect(turns.get(1)).toMatchObject({ role: 'assistant', audio: { id: 'audio' } });
 });
 
-const traceTools = async (frames: ReturnType<typeof chunk>[], options: { prefix?: string; customToolNames?: ReadonlySet<string>; originalToolNames?: ReadonlyMap<string, { readonly namespace: string; readonly name: string }> } = {}) => {
+const traceTools = async (
+  frames: ReturnType<typeof chunk>[],
+  options: {
+    prefix?: string;
+    customToolNames?: ReadonlySet<string>;
+    envelopedFunctionToolNames?: ReadonlySet<string>;
+    originalToolNames?: ReadonlyMap<string, { readonly namespace: string; readonly name: string }>;
+  } = {},
+) => {
   const builder = createReferenceBuilder();
   const content = createEmittedFieldState(builder, 'text');
   let text = options.prefix ?? '';
@@ -52,6 +60,7 @@ const traceTools = async (frames: ReturnType<typeof chunk>[], options: { prefix?
   for await (const record of readOpenAIChatCompletionsEvents((async function* () { yield* frames; yield doneFrame(); })(), {
     roundTrip,
     ...(options.customToolNames === undefined ? {} : { customToolNames: options.customToolNames }),
+    ...(options.envelopedFunctionToolNames === undefined ? {} : { envelopedFunctionToolNames: options.envelopedFunctionToolNames }),
     ...(options.originalToolNames === undefined ? {} : { originalToolNames: options.originalToolNames }),
   })) {
     if (record.type === 'write' && record.kind === 'assign') assigns.push(record);
@@ -106,6 +115,18 @@ test('keeps a transformed wrapped tool field literal', async () => {
   expect(result.appends.map(record => ({ text: record.value, referencePieceIds: record.referencePieceIds }))).toEqual([{ text: 'hello', referencePieceIds: undefined }]);
   expect(result.finalized.targetTurn).toEqual(result.turn);
   expect(result.finalized).not.toHaveProperty('referencedContentHashes');
+});
+
+test('buffers and unwraps enveloped function tool arguments across chunks and late names', async () => {
+  const result = await traceTools([
+    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { arguments: '{"arguments":' } }] }, finish_reason: null }]),
+    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: 'submit', arguments: '{"a":' } }] }, finish_reason: null }]),
+    chunk([{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '"hello"}}' } }] }, finish_reason: 'tool_calls' }]),
+  ], { envelopedFunctionToolNames: new Set(['submit']) });
+
+  expect(result.appends.map(record => ({ text: record.value, referencePieceIds: record.referencePieceIds }))).toEqual([
+    { text: '{"a":"hello"}', referencePieceIds: undefined },
+  ]);
 });
 
 test('keeps the name of an open tool call when later fragments repeat an empty name', async () => {

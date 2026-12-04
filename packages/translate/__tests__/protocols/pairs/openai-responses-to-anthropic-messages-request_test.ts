@@ -296,7 +296,7 @@ test('buildTargetPayload envelopes root unions after name allocation and wraps r
     type: 'custom', name: 'app_update', strict: true,
     input_schema: {
       type: 'object',
-      properties: { arguments: { ...schema, oneOf: [{ $ref: '#/properties/arguments/$defs/view' }, { $ref: '#/properties/arguments/$defs/delete' }] } },
+      properties: { arguments: { $defs: schema.$defs, oneOf: [{ $ref: '#/properties/arguments/$defs/view' }, { $ref: '#/properties/arguments/$defs/delete' }] } },
       required: ['arguments'],
       additionalProperties: false,
     },
