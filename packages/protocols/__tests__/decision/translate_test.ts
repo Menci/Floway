@@ -102,6 +102,39 @@ describe('decision response parsing', () => {
       { type: 'score', name: 'sev', score: 1.1, confidence: 0.55, probabilities: [{ value: 0, label: 'Cosmetic', probability: 0.1 }, { value: 2, label: 'Blocked', probability: 0.9 }], legend: { '0': 'Cosmetic', '2': 'Blocked' } },
     ]);
   });
+
+  test('parses OpenAI prompt-caching usage details and keeps them only on the OpenAI wire', () => {
+    const body = {
+      model: 'gpt-6-luna',
+      answers: [{ type: 'predicate', name: 'damage', probability: 0.92 }],
+      usage: {
+        input_tokens: 1200,
+        input_tokens_details: { cached_tokens: 1000, cache_write_tokens: 100 },
+        output_tokens: 0,
+      },
+    };
+    expect(parseDecisionUsage(body)).toEqual({
+      inputTokens: 1200,
+      cachedTokens: 1000,
+      cacheWriteTokens: 100,
+      outputTokens: 0,
+    });
+    const response = parseDecisionResponse('openai-decisions', body);
+    expect(renderDecisionResponse('openai-decisions', response)).toEqual({
+      model: 'gpt-6-luna',
+      answers: [{ type: 'predicate', name: 'damage', probability: 0.92 }],
+      usage: {
+        input_tokens: 1200,
+        input_tokens_details: { cached_tokens: 1000, cache_write_tokens: 100 },
+        output_tokens: 0,
+      },
+    });
+    expect(renderDecisionResponse('typesafe-systemone', response)).toEqual({
+      model: 'gpt-6-luna',
+      answers: { damage: { type: 'noul', noul: 0.92 } },
+      usage: { input_tokens: 1200, output_tokens: 0 },
+    });
+  });
 });
 
 describe('OpenAI Decisions ingress', () => {
