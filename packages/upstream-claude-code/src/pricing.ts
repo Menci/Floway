@@ -6,8 +6,8 @@
 //
 // Prompt-cache writes are input × 1.25 (5-minute) and × 2 (1-hour). Reads are
 // normally × 0.1, with model-specific reductions to × 0.05 on Opus 5.5 and
-// × 0.025 on Fable 5.1. Fast mode is an explicit `serviceTier: 'fast'` entry
-// whose cache rates are recorded with the same multiplier as token I/O.
+// × 0.025 on Fable 5.1/5.2. Fast mode is an explicit `serviceTier: 'fast'`
+// entry whose cache rates are recorded with the same multiplier as token I/O.
 //
 // Refresh procedure: .agents/skills/fetching-models-pricing/.
 
@@ -39,6 +39,10 @@ const HAIKU_5_5_PRICING = modelPricing(
     { inputTokens: { operator: 'gt', value: 100000 } },
   ),
 );
+const FABLE_5_2_PRICING = fastPricing(
+  { input_tokens: '8', input_cache_read_tokens: '0.2', input_cache_write_tokens: '10', input_cache_write_1h_tokens: '16', output_tokens: '40' },
+  { input_tokens: '16', input_cache_read_tokens: '0.4', input_cache_write_tokens: '20', input_cache_write_1h_tokens: '32', output_tokens: '80' },
+);
 const FABLE_5_1_PRICING = tokenBasePricing({ input_tokens: '10', input_cache_read_tokens: '0.25', input_cache_write_tokens: '12.5', input_cache_write_1h_tokens: '20', output_tokens: '50' });
 
 const CLAUDE_CODE_MODEL_PRICING: Record<string, ModelPricing> = {
@@ -60,6 +64,14 @@ const CLAUDE_CODE_MODEL_PRICING: Record<string, ModelPricing> = {
   // https://platform.claude.com/docs/en/models/haiku-5-5/overview
   // https://github.com/anomalyco/models.dev/blob/bde18f10ee3da7d5eb4cc07bfd3d374a93a8f025/providers/anthropic/models/claude-haiku-5-5.toml
   'claude-haiku-5-5': HAIKU_5_5_PRICING,
+  // Fable 5.2 drops base I/O to $8/$40 while keeping the 0.025× cache-read
+  // multiplier and adds a 2× Fast mode lane whose prompt-caching multipliers
+  // stack on top of Fast mode rates.
+  // https://platform.claude.com/docs/en/models/fable-5-2/overview
+  // https://platform.claude.com/docs/en/about-claude/pricing
+  // https://platform.claude.com/docs/en/build-with-claude/fast-mode
+  // https://github.com/anomalyco/models.dev/blob/a12a641a9ac6d05316962d69b8e034e93af7e650/providers/anthropic/models/claude-fable-5-2.toml
+  'claude-fable-5-2': FABLE_5_2_PRICING,
   // Fable 5.1 keeps Fable 5's base rates while cutting cache reads to 0.025×.
   // https://platform.claude.com/docs/en/models/fable-5-1/overview
   // https://platform.claude.com/docs/en/about-claude/pricing
@@ -68,12 +80,15 @@ const CLAUDE_CODE_MODEL_PRICING: Record<string, ModelPricing> = {
   'claude-fable-5': tokenBasePricing({ input_tokens: '10', input_cache_read_tokens: '1', input_cache_write_tokens: '12.5', input_cache_write_1h_tokens: '20', output_tokens: '50' }),
   // Mythos is Anthropic's gated cyber-defence family; the subscription catalog
   // lists it only for organizations verified through the Trusted Access
-  // program, but the public card fixes its rates. 5.1 matches Fable 5.1's card
-  // exactly — $10/$50 with cache reads cut to 0.025× — while 5 keeps the
-  // standard 0.1× read multiplier and Fable 5's rates.
-  // https://platform.claude.com/docs/en/models/mythos-5/overview
+  // program, but the public card fixes its rates. Each release matches its
+  // sibling Fable card (5.2 at $8/$40 with 0.025× cache reads and 2× Fast
+  // mode, 5.1 at $10/$50 with 0.025× cache reads, and 5 at $10/$50 with the
+  // standard 0.1× read multiplier).
+  // https://platform.claude.com/docs/en/models/mythos-5-2/overview
   // https://platform.claude.com/docs/en/models/mythos-5-1/overview
+  // https://platform.claude.com/docs/en/models/mythos-5/overview
   // https://platform.claude.com/docs/en/about-claude/pricing
+  'claude-mythos-5-2': FABLE_5_2_PRICING,
   'claude-mythos-5-1': FABLE_5_1_PRICING,
   'claude-mythos-5': tokenBasePricing({ input_tokens: '10', input_cache_read_tokens: '1', input_cache_write_tokens: '12.5', input_cache_write_1h_tokens: '20', output_tokens: '50' }),
   'claude-sonnet-4-5-20250929': SONNET_PRICING,
