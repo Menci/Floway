@@ -55,6 +55,8 @@ test('pushes shared object properties, required, and additionalProperties into u
       { properties: { a: { type: 'string' }, mode: { const: 'a' } }, required: ['a', 'common'] },
       { required: ['mode'] },
       { $ref: '#/$defs/extra' },
+      true,
+      false,
     ],
     $defs: {
       extra: { type: 'object', properties: { b: { type: 'number' } }, required: ['b'] },
@@ -98,6 +100,16 @@ test('pushes shared object properties, required, and additionalProperties into u
               { $ref: '#/properties/arguments/$defs/extra' },
             ],
           },
+          {
+            type: 'object',
+            properties: {
+              common: { type: 'string' },
+              mode: { type: 'string' },
+            },
+            required: ['common'],
+            additionalProperties: false,
+          },
+          false,
         ],
         $defs: {
           extra: { type: 'object', properties: { b: { type: 'number' } }, required: ['b'] },

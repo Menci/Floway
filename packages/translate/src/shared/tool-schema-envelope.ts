@@ -1,7 +1,7 @@
 import { klona } from 'klona/json';
 
 import { TranslateInputException } from './input-error.ts';
-import { isPlainJSONObject, parseJSONObject } from './json/object.ts';
+import { isPlainJSONObject, parseJSONObject, sameJSONValue } from './json/object.ts';
 import type { RestoredAssistantTurn } from '../composition/reading.ts';
 import type { IRInputTurnWithCallIds } from '../composition/request/call-ids.ts';
 import type { IRInputRequestHeader, IRInputTool } from '../ir/input/types.ts';
@@ -58,20 +58,6 @@ const mapSubschemas = (
   return visit(schema, true);
 };
 
-const sameJSONValue = (left: unknown, right: unknown): boolean => {
-  if (Object.is(left, right)) return true;
-  if (Array.isArray(left) && Array.isArray(right)) {
-    return left.length === right.length && left.every((item, index) => sameJSONValue(item, right[index]));
-  }
-  if (isPlainJSONObject(left) && isPlainJSONObject(right)) {
-    const leftKeys = Object.keys(left);
-    const rightKeys = Object.keys(right);
-    return leftKeys.length === rightKeys.length
-      && leftKeys.every(key => Object.hasOwn(right, key) && sameJSONValue(left[key], right[key]));
-  }
-  return false;
-};
-
 const stringList = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((item): item is string => typeof item === 'string') ? value : undefined;
 
@@ -99,6 +85,7 @@ const ensureBranchObjectType = (branch: unknown): unknown => {
 };
 
 const pushObjectConstraintsIntoBranch = (branch: unknown, shared: SharedObjectConstraint): unknown => {
+  if (branch === true) return klona(shared);
   if (!isPlainJSONObject(branch)) return branch;
   if (typeof branch.$ref === 'string' || hasRootToolSchemaCombinator(branch) || (branch.type !== undefined && branch.type !== 'object')) {
     return { allOf: [klona(shared), branch] };
