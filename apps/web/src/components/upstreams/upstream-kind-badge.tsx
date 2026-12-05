@@ -8,6 +8,7 @@ import githubCopilotIconUrl from '../../assets/githubcopilot.svg?no-inline';
 import kimiIconUrl from '../../assets/kimi.svg?no-inline';
 import ollamaIconUrl from '../../assets/ollama.svg?no-inline';
 import openaiIconUrl from '../../assets/openai.svg?no-inline';
+import vertexIconUrl from '../../assets/vertexai-color.svg?no-inline';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { hueBadgeTone } from '../../lib/hue';
@@ -23,6 +24,7 @@ const { Tooltip, makeStyles, mergeClasses } = fluentComponents;
 const upstreamKindLabels: Record<UpstreamKind, string> = {
   custom: 'Custom',
   azure: 'Azure',
+  vertex: 'Vertex AI',
   copilot: 'Copilot',
   chatgpt: 'ChatGPT',
   'claude-code': 'Claude Code',
@@ -113,6 +115,7 @@ export function UpstreamBadge({ label, title, to, upstream }: {
 // https://github.com/vitejs/vite/blob/5e7fe129a4dde4f41934083b25e490059985f4e6/docs/guide/assets.md#explicit-inline-handling
 const upstreamKindIconUrls: Record<Exclude<UpstreamKind, 'custom'>, string> = {
   azure: azureIconUrl,
+  vertex: vertexIconUrl,
   copilot: githubCopilotIconUrl,
   chatgpt: openaiIconUrl,
   'claude-code': claudeIconUrl,
@@ -124,6 +127,8 @@ const upstreamKindIconUrls: Record<Exclude<UpstreamKind, 'custom'>, string> = {
 // ServerRegular's 16px height inside a 20px box.
 const upstreamKindIconMaskSizes: Record<Exclude<UpstreamKind, 'custom'>, string> = {
   azure: '85% 85%',
+  // The mark spans its whole 24-unit viewBox height, so 16/20 of the box.
+  vertex: '80% 80%',
   copilot: '100% 100%',
   chatgpt: '80% 80%',
   'claude-code': '80% 80%',

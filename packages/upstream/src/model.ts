@@ -3,7 +3,7 @@ import type { UpstreamChatModelConfig } from './model-config.ts';
 import type { ModelPrefixConfig } from './model-prefix.ts';
 import type { AliasSelection, AliasTarget, DecisionTarget, ModelKind, ModelEndpoints, ModelPricing, OpaqueBlobCompatibilityScope, PublicModelLimits, RerankTarget } from '@floway-dev/protocols/common';
 
-export const ALL_UPSTREAM_KINDS = ['copilot', 'custom', 'azure', 'chatgpt', 'claude-code', 'kimi-code', 'ollama'] as const;
+export const ALL_UPSTREAM_KINDS = ['copilot', 'custom', 'azure', 'vertex', 'chatgpt', 'claude-code', 'kimi-code', 'ollama'] as const;
 export type UpstreamKind = typeof ALL_UPSTREAM_KINDS[number];
 
 // Runtime narrow of an unvalidated string to `UpstreamKind`. The

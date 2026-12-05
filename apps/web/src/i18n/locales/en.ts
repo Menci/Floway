@@ -145,6 +145,10 @@ const en = {
           label: 'Azure',
           description: 'Azure OpenAI or Foundry',
         },
+        vertex: {
+          label: 'Vertex AI',
+          description: 'Google Cloud Vertex AI',
+        },
         copilot: {
           label: 'Copilot',
           description: 'GitHub Copilot account',
@@ -611,6 +615,17 @@ const en = {
           ollamaRequirement: 'Requires “Fetch account usage” to be enabled.',
           interval: 'Refresh interval (minutes)',
           invalid: 'Enter a nonnegative whole number of minutes.',
+        },
+        vertex: {
+          projectId: 'Project ID',
+          projectIdHint: 'The Google Cloud project that serves and bills the requests. Leave it blank to use the project named in the credentials.',
+          location: 'Location',
+          locationHint: 'global, the us or eu multi-region, or a region such as us-east5.',
+          credentials: 'Application Default Credentials',
+          credentialsHint: 'Paste the contents of application_default_credentials.json. gcloud auth application-default login writes it to ~/.config/gcloud on Linux and macOS and to %APPDATA%\\gcloud on Windows. A service account key file also works.',
+          loadFile: 'Load from file',
+          showCredentials: 'Show credentials',
+          hideCredentials: 'Hide credentials',
         },
         kimiCode: {
           region: 'Region',

@@ -89,6 +89,9 @@ export const resolveUsagePricing = (
   case 'azure':
     if (manual === undefined) return { status: 'unavailable', reason: `Azure config no longer contains model key ${identity.modelKey}` };
     return staticResolution(manual.pricing ?? null, `upstream:${upstream.id}:config`);
+  case 'vertex':
+    if (manual === undefined) return { status: 'unavailable', reason: `Vertex config no longer contains model key ${identity.modelKey}` };
+    return staticResolution(manual.pricing ?? null, `upstream:${upstream.id}:config`);
   case 'custom':
     if (manual?.pricing !== undefined) return staticResolution(manual.pricing, `upstream:${upstream.id}:config`);
     if (!customModelsFetchEnabled(upstream)) {

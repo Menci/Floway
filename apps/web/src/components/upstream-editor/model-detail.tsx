@@ -4,7 +4,7 @@ import { useEffect, useId, useRef } from 'react';
 import type { ModelRow } from './data';
 import { publicModelId } from './data';
 import { DecisionTargetEditor } from './decision-target-editor';
-import { CHAT_ENDPOINT_KEYS, endpointOptionsFor, IMAGE_ENDPOINT_KEYS, shapeForKind } from './endpoints';
+import { chatEndpointKeysFor, endpointOptionsFor, IMAGE_ENDPOINT_KEYS, modelKindsFor, shapeForKind } from './endpoints';
 import { FeatureFlagsEditor } from './feature-flags';
 import { type ModelValidationField, modelValidationIssues } from './model-validation';
 import { PricingEditor } from './pricing-editor';
@@ -147,12 +147,8 @@ export function ModelDetail({
             </Field>
             <Field className="min-w-0" label={t('models.editor.kind')}>
               <Dropdown readOnly={fieldsReadOnly} selectedOptions={[row.config.kind]} value={modelKindLabel(row.config.kind)} onOptionSelect={(_, data) => data.optionValue !== undefined && setKind(data.optionValue as UpstreamModelConfig['kind'])}>
-                <Option value="chat">Chat</Option><Option value="embedding">Embedding</Option><Option value="image">Image</Option><Option value="transcription">Transcription</Option>
-                {/* The gateway only accepts a rerank target on a custom upstream, so the kind is offered only where it can be saved. */}
-                {record.kind === 'custom' && <Option value="rerank">Rerank</Option>}
-                {/* Decision models are first-class on custom, Azure, Ollama, Copilot, and
-                    every other upstream that serves a decision dialect. */}
-                <Option value="decision">Decision</Option>
+                {/* A kind is offered only where the upstream can save it. */}
+                {modelKindsFor(record.kind).map(kind => <Option key={kind} value={kind}>{modelKindLabel(kind)}</Option>)}
               </Dropdown>
             </Field>
             {record.kind !== 'kimi-code' && <Field className="min-w-0" label={record.kind === 'azure' ? t('models.editor.deployment') : t('models.editor.upstreamId')} validationMessage={upstreamIdError} validationState={upstreamIdError ? 'error' : 'none'}>
@@ -194,7 +190,7 @@ export function ModelDetail({
 
         {ENDPOINT_CHOICE_KINDS.has(row.config.kind) && <EditorSection error={validationMessage('endpoints')} level={3} title={t('models.editor.endpoints')}>
           <div className={`${TWO_COLUMN_FORM_CLASS} ${CHECKBOX_LIST_CLASS}`}>
-            {modelEndpointOptions(row.config.kind).map(({ key, label }) => <Checkbox
+            {modelEndpointOptions(row.config.kind, record.kind).map(({ key, label }) => <Checkbox
               checked={key in row.config.endpoints}
               readOnly={fieldsReadOnly}
               key={key}
@@ -309,5 +305,5 @@ const numberRange = (range: { min?: number; max?: number }, key: 'min' | 'max', 
 
 const ENDPOINT_CHOICE_KINDS = new Set<UpstreamModelConfig['kind']>(['chat', 'image']);
 
-const modelEndpointOptions = (kind: UpstreamModelConfig['kind']) =>
-  endpointOptionsFor(kind === 'image' ? IMAGE_ENDPOINT_KEYS : CHAT_ENDPOINT_KEYS);
+const modelEndpointOptions = (kind: UpstreamModelConfig['kind'], upstreamKind: UpstreamRecord['kind']) =>
+  endpointOptionsFor(kind === 'image' ? IMAGE_ENDPOINT_KEYS : chatEndpointKeysFor(upstreamKind));

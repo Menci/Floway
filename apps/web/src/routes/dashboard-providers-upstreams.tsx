@@ -152,6 +152,7 @@ interface ReorderPlan {
 const PROVIDER_MENU_ORDER: readonly UpstreamKind[] = [
   'custom',
   'azure',
+  'vertex',
   'copilot',
   'chatgpt',
   'claude-code',
@@ -855,6 +856,7 @@ const upstreamSummary = (record: ListedUpstreamRecord, t: TFunction): string => 
   switch (record.kind) {
   case 'custom': return record.config.baseUrl;
   case 'azure': return record.config.endpoint;
+  case 'vertex': return `${record.config.projectId} · ${record.config.location}`;
   // A cloud key belongs to an account, and that account says more than the one
   // endpoint every cloud upstream shares. A self-hosted daemon has no account,
   // so its address is the whole identity.

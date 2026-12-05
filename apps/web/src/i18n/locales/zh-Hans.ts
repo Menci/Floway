@@ -141,6 +141,10 @@ const zhHansCN = {
           label: 'Azure',
           description: 'Azure OpenAI 或 Foundry',
         },
+        vertex: {
+          label: 'Vertex AI',
+          description: 'Google Cloud Vertex AI',
+        },
         copilot: {
           label: 'Copilot',
           description: 'GitHub Copilot 账号',
@@ -602,6 +606,17 @@ const zhHansCN = {
           ollamaRequirement: '需要开启「获取账号余额」功能。',
           interval: '刷新间隔（分钟）',
           invalid: '请输入大于或等于 0 的整数分钟数。',
+        },
+        vertex: {
+          projectId: '项目 ID',
+          projectIdHint: '处理请求并承担费用的 Google Cloud 项目。留空则使用凭据中指定的项目。',
+          location: '位置',
+          locationHint: 'global、us 或 eu 多区域，或 us-east5 等单个区域。',
+          credentials: '应用默认凭据',
+          credentialsHint: '粘贴 application_default_credentials.json 的内容。gcloud auth application-default login 会将其写入 ~/.config/gcloud（Linux 和 macOS）或 %APPDATA%\\gcloud（Windows）。也可以使用服务账号密钥文件。',
+          loadFile: '从文件载入',
+          showCredentials: '显示凭据',
+          hideCredentials: '隐藏凭据',
         },
         kimiCode: {
           region: '区域',

@@ -13,6 +13,7 @@ export const buildUpstreamCallOptions = (
 ): UpstreamCallOptions => ({
   fetcher: ctx.dump?.http.wrapFetcher(candidate.fetcher, candidate.upstream.upstreamId) ?? candidate.fetcher,
   repo: createUpstreamRuntimeRepo(getRepo()),
+  authFetcher: candidate.fetcher,
   waitUntil: ctx.backgroundScheduler,
   headers: filterInboundHeadersForUpstream(headers, candidate.upstream),
   wrapUpstreamCall: stampUpstreamCallStart(ctx.attempt.timing),

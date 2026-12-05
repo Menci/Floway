@@ -20,6 +20,21 @@ export const PATH_OVERRIDE_OPTIONS = [
 
 export const CHAT_ENDPOINT_KEYS = ['openaiCompletions', 'openaiChatCompletions', 'openaiResponses', 'anthropicMessages', 'geminiGenerateContent'] as const satisfies readonly (keyof ModelEndpoints)[];
 export const IMAGE_ENDPOINT_KEYS = ['openaiImagesGenerations', 'openaiImagesEdits'] as const satisfies readonly (keyof ModelEndpoints)[];
+// The Vertex AI upstream serves chat over exactly these three surfaces, and the
+// gateway refuses a Vertex model declaring any other
+// (packages/upstream-vertex/src/config.ts).
+const VERTEX_CHAT_ENDPOINT_KEYS = ['openaiChatCompletions', 'anthropicMessages', 'geminiGenerateContent'] as const satisfies readonly (typeof CHAT_ENDPOINT_KEYS)[number][];
+
+export const chatEndpointKeysFor = (upstreamKind: UpstreamKind): readonly (typeof CHAT_ENDPOINT_KEYS)[number][] =>
+  upstreamKind === 'vertex' ? VERTEX_CHAT_ENDPOINT_KEYS : CHAT_ENDPOINT_KEYS;
+
+// The model kinds an upstream can save. Rerank needs a target only a custom
+// upstream accepts; Vertex serves chat alone.
+export const modelKindsFor = (upstreamKind: UpstreamKind): readonly ModelKind[] => {
+  if (upstreamKind === 'vertex') return ['chat'];
+  if (upstreamKind === 'custom') return ['chat', 'embedding', 'image', 'transcription', 'rerank', 'decision'];
+  return ['chat', 'embedding', 'image', 'transcription', 'decision'];
+};
 
 // The endpoints the editor lets an operator pick. Rerank and decision rows
 // carry their wire on the target instead, and embeddings and audio
@@ -87,7 +102,7 @@ export const shapeForKind = (
   if (kind === 'decision') return upstreamKind === 'custom'
     ? { endpoints: { decision: {} }, decisionTarget: current.decisionTarget ?? INITIAL_DECISION_TARGET }
     : { endpoints: { decision: {} } };
-  const family = kind === 'image' ? IMAGE_ENDPOINT_KEYS : CHAT_ENDPOINT_KEYS;
+  const family = kind === 'image' ? IMAGE_ENDPOINT_KEYS : chatEndpointKeysFor(upstreamKind);
   const kept: ModelEndpoints = {};
   for (const key of family) if (current.endpoints[key]) kept[key] = current.endpoints[key];
   if (Object.keys(kept).length) return { endpoints: kept };
