@@ -59,3 +59,27 @@ test('captures binary bytes without lossy UTF-8 decoding', async () => {
   expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([255, 128]);
   expect(capture.exchanges[0]?.response?.body).toEqual({ encoding: 'base64', data: '/4A=' });
 });
+
+test('redacts sensitive upstream headers at capture time while forwarding originals', async () => {
+  const capture = new HttpCapture();
+  const fetcher = capture.wrapFetcher(async (_url, init) => {
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer ya29.live-access-token');
+    return new Response('ok', {
+      status: 200,
+      headers: { 'content-type': 'text/plain', 'set-cookie': 'session=secret-cookie', 'x-request-id': 'req-1' },
+    });
+  }, 'vertex-1');
+
+  const response = await fetcher('https://aiplatform.googleapis.com/v1/test', {
+    method: 'POST',
+    headers: { authorization: 'Bearer ya29.live-access-token', 'x-goog-user-project': 'billing-project' },
+    body: '{}',
+  });
+  expect(response.headers.get('set-cookie')).toBe('session=secret-cookie');
+  expect(await response.text()).toBe('ok');
+
+  expect(capture.exchanges[0]?.request.headers).toContainEqual(['authorization', '[redacted]']);
+  expect(capture.exchanges[0]?.request.headers).toContainEqual(['x-goog-user-project', 'billing-project']);
+  expect(capture.exchanges[0]?.response?.headers).toContainEqual(['set-cookie', '[redacted]']);
+  expect(capture.exchanges[0]?.response?.headers).toContainEqual(['x-request-id', 'req-1']);
+});

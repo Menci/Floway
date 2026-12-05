@@ -17,6 +17,7 @@ export const stubUpstreamRuntimeRepo = (overrides: Partial<UpstreamRuntimeRepo> 
 export const noopUpstreamCallOptions = (overrides: Partial<UpstreamCallOptions> = {}): UpstreamCallOptions => ({
   fetcher: testFetcher,
   repo: stubUpstreamRuntimeRepo(),
+  authFetcher: overrides.fetcher ?? testFetcher,
   waitUntil: () => {},
   headers: new Headers(),
   wrapUpstreamCall: identityWrapUpstreamCall,

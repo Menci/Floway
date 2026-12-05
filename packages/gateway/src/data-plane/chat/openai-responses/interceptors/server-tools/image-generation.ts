@@ -1085,6 +1085,7 @@ const issueImageCall = async (
     const opts = {
       fetcher,
       repo: createUpstreamRuntimeRepo(getRepo()),
+      authFetcher: fetcher,
       waitUntil: state.backgroundScheduler,
       headers: new Headers(),
       // Stamp this image sub-call's OWN perf slot — never ctx.attempt —

@@ -4,9 +4,10 @@ import { filterInboundHeaders } from '../../../src/data-plane/shared/inbound-hea
 import { buildUpstreamCallOptions } from '../../../src/data-plane/shared/upstream-call-options.ts';
 import { initRepo } from '../../../src/repo/index.ts';
 import { InMemoryRepo } from '../../repo/memory.ts';
+import { HttpCapture } from '../../../src/dump/http-capture.ts';
 import { mockGatewayCtx } from '../../test-utils/gateway-ctx.ts';
 import { stubModelCandidate, stubUpstream } from '@floway-dev/test-utils';
-import type { InboundHeaderMatcher } from '@floway-dev/upstream';
+import type { Fetcher, InboundHeaderMatcher } from '@floway-dev/upstream';
 
 const headerRecord = (headers: Headers): Record<string, string> => Object.fromEntries(headers);
 
@@ -73,5 +74,23 @@ describe('provider inbound header policies', () => {
       'x-client-request-id': 'request-1',
     });
     expect(source.get('x-client-request-id')).toBe('request-1');
+  });
+
+  test('buildUpstreamCallOptions wraps fetcher for dumps while leaving authFetcher uncaptured', async () => {
+    const http = new HttpCapture();
+    const candidateFetcher: Fetcher = async () => new Response('ok', { headers: { 'content-type': 'text/plain' } });
+    const candidate = { ...stubModelCandidate(), fetcher: candidateFetcher };
+    const ctx = mockGatewayCtx({ dump: { http } as never });
+    const opts = buildUpstreamCallOptions(candidate, ctx, new Headers());
+
+    expect(opts.authFetcher).toBe(candidateFetcher);
+    expect(opts.fetcher).not.toBe(candidateFetcher);
+
+    await (await opts.authFetcher('https://oauth2.googleapis.com/token', { method: 'POST', body: 'secret=1' })).text();
+    expect(http.exchanges).toHaveLength(0);
+
+    await (await opts.fetcher('https://aiplatform.googleapis.com/v1/infer', { method: 'POST', body: '{}' })).text();
+    expect(http.exchanges).toHaveLength(1);
+    expect(http.exchanges[0]?.request.url).toBe('https://aiplatform.googleapis.com/v1/infer');
   });
 });

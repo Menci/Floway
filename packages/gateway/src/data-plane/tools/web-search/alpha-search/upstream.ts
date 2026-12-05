@@ -58,6 +58,7 @@ export const resolveAlphaSearchDispatcher = async ({
       {
         fetcher: candidate.fetcher,
         repo: createUpstreamRuntimeRepo(getRepo()),
+        authFetcher: candidate.fetcher,
         waitUntil: scheduler,
         headers: filterInboundHeadersForUpstream(headers, candidate.upstream),
         wrapUpstreamCall: identityWrapUpstreamCall,

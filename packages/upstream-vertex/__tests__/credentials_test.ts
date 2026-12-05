@@ -81,21 +81,55 @@ test('a service account signs an RS256 JWT bearer assertion for the cloud-platfo
   expect(verified).toBe(true);
 });
 
-test('a refused exchange surfaces Google status and body, and is not cached', async () => {
+test('a refused exchange surfaces status and known OAuth error code without raw upstream body, and is not cached', async () => {
   const credentials = parseVertexCredentials(userCredentials({ refresh_token: 'rt-revoked' }));
   let calls = 0;
   const fetcher = () => {
     calls += 1;
-    return Promise.resolve(Response.json({ error: 'invalid_grant', error_description: 'Token has been expired or revoked.' }, { status: 400 }));
+    return Promise.resolve(Response.json(
+      { error: 'invalid_grant', error_description: 'Token has been expired or revoked. secret-raw-detail' },
+      { status: 400 },
+    ));
   };
 
   const failure = await vertexAccessToken(credentials, fetcher).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(VertexTokenExchangeError);
   expect((failure as VertexTokenExchangeError).status).toBe(400);
-  expect((failure as Error).message).toContain('invalid_grant');
+  expect((failure as VertexTokenExchangeError).errorCode).toBe('invalid_grant');
+  expect((failure as Error).message).toBe('Google OAuth token exchange failed with HTTP 400 (invalid_grant)');
+  expect((failure as Error).message).not.toContain('secret-raw-detail');
+  expect((failure as Error).message).not.toContain('expired or revoked');
+  expect('body' in (failure as object)).toBe(false);
 
   await expect(vertexAccessToken(credentials, fetcher)).rejects.toThrow(VertexTokenExchangeError);
   expect(calls).toBe(2);
+});
+
+test('OAuth errors with unknown codes, raw text, or non-JSON 200 responses never expose raw upstream bodies', async () => {
+  const unknownCodeCreds = parseVertexCredentials(userCredentials({ refresh_token: 'rt-unknown-code' }));
+  const unknownCodeError = await vertexAccessToken(unknownCodeCreds, () =>
+    Promise.resolve(Response.json({ error: 'echoed_refresh_token_secret', error_description: 'raw-detail' }, { status: 400 }))).catch((error: unknown) => error);
+  expect(unknownCodeError).toBeInstanceOf(VertexTokenExchangeError);
+  expect((unknownCodeError as VertexTokenExchangeError).errorCode).toBeUndefined();
+  expect((unknownCodeError as Error).message).toBe('Google OAuth token exchange failed with HTTP 400');
+  expect((unknownCodeError as Error).message).not.toContain('echoed_refresh_token_secret');
+  expect((unknownCodeError as Error).message).not.toContain('raw-detail');
+
+  const htmlCreds = parseVertexCredentials(userCredentials({ refresh_token: 'rt-html-error' }));
+  const htmlError = await vertexAccessToken(htmlCreds, () =>
+    Promise.resolve(new Response('<html>RAW_UPSTREAM_HTML_SECRET</html>', { status: 502 }))).catch((error: unknown) => error);
+  expect(htmlError).toBeInstanceOf(VertexTokenExchangeError);
+  expect((htmlError as VertexTokenExchangeError).errorCode).toBeUndefined();
+  expect((htmlError as Error).message).toBe('Google OAuth token exchange failed with HTTP 502');
+  expect((htmlError as Error).message).not.toContain('RAW_UPSTREAM_HTML_SECRET');
+
+  const nonJsonCreds = parseVertexCredentials(userCredentials({ refresh_token: 'rt-non-json-200' }));
+  const nonJsonError = await vertexAccessToken(nonJsonCreds, () =>
+    Promise.resolve(new Response('access_token=ya29.raw-non-json-secret', { status: 200 }))).catch((error: unknown) => error);
+  expect(nonJsonError).toBeInstanceOf(Error);
+  expect((nonJsonError as Error).message).toBe('Google OAuth token exchange returned a body that is not JSON');
+  expect((nonJsonError as Error).cause).toBeUndefined();
+  expect(String(nonJsonError)).not.toContain('ya29.raw-non-json-secret');
 });
 
 test('non-positive or non-finite expires_in is rejected', async () => {

@@ -176,10 +176,46 @@ const tokenRequestBody = async (credentials: VertexCredentials, nowSeconds: numb
   });
 };
 
+// Standard OAuth 2.0 token error codes and well-known Google OAuth error codes
+// safe to surface in error messages without echoing raw upstream bodies.
+// https://datatracker.ietf.org/doc/html/rfc6749#section-5.2
+// https://developers.google.com/identity/protocols/oauth2/web-server#handlingresponse
+const KNOWN_OAUTH_ERROR_CODES = new Set([
+  'access_denied',
+  'deleted_client',
+  'disabled_client',
+  'internal_failure',
+  'invalid_client',
+  'invalid_grant',
+  'invalid_request',
+  'invalid_scope',
+  'server_error',
+  'temporarily_unavailable',
+  'unauthorized_client',
+  'unsupported_grant_type',
+]);
+
+const oauthErrorCodeOf = (rawBody: string): string | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(rawBody);
+    if (!isRecord(parsed) || typeof parsed.error !== 'string') return undefined;
+    return KNOWN_OAUTH_ERROR_CODES.has(parsed.error) ? parsed.error : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export class VertexTokenExchangeError extends Error {
-  constructor(readonly status: number, readonly body: string) {
-    super(`Google OAuth token exchange failed with HTTP ${status}: ${body}`);
+  readonly errorCode: string | undefined;
+
+  constructor(readonly status: number, errorCode?: string) {
+    super(
+      errorCode !== undefined
+        ? `Google OAuth token exchange failed with HTTP ${status} (${errorCode})`
+        : `Google OAuth token exchange failed with HTTP ${status}`,
+    );
     this.name = 'VertexTokenExchangeError';
+    this.errorCode = errorCode;
   }
 }
 
@@ -210,12 +246,12 @@ const mintAccessToken = async (credentials: VertexCredentials, fetcher: Fetcher)
     body: (await tokenRequestBody(credentials, Math.floor(now / 1000))).toString(),
   });
   const text = await response.text();
-  if (!response.ok) throw new VertexTokenExchangeError(response.status, text);
+  if (!response.ok) throw new VertexTokenExchangeError(response.status, oauthErrorCodeOf(text));
   let payload: unknown;
   try {
     payload = JSON.parse(text);
-  } catch (cause) {
-    throw new Error('Google OAuth token exchange returned a body that is not JSON', { cause });
+  } catch {
+    throw new Error('Google OAuth token exchange returned a body that is not JSON');
   }
   if (
     !isRecord(payload)

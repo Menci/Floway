@@ -16,8 +16,9 @@ const setup = (location = 'global') => {
   const upstream = createVertexUpstream(record);
   const models = projectVertexModels(record, MODELS);
   const model = (upstreamModelId: string): UpstreamModel => models.find(candidate => candidate.upstreamModelId === upstreamModelId)!;
-  const opts = (fetcher: Fetcher, extra: Partial<{ anthropicBeta: string[]; headers: Headers }> = {}) => ({
+  const opts = (fetcher: Fetcher, extra: Partial<{ anthropicBeta: string[]; authFetcher: Fetcher; headers: Headers }> = {}) => ({
     fetcher,
+    authFetcher: extra.authFetcher ?? fetcher,
     waitUntil: () => {},
     headers: extra.headers ?? new Headers(),
     wrapUpstreamCall: identityWrapUpstreamCall,
@@ -176,12 +177,32 @@ test('a user credential without quota_project_id bills to the configured project
 
   await upstream.callGeminiGenerateContent(gemini, GEMINI_BODY, undefined, {
     fetcher,
+    authFetcher: fetcher,
     waitUntil: () => {},
     headers: new Headers(),
     wrapUpstreamCall: identityWrapUpstreamCall,
   });
 
   expect(api[0]!.headers.get('x-goog-user-project')).toBe('configured-project');
+});
+
+test('OAuth token exchange uses authFetcher while Vertex inference uses fetcher', async () => {
+  const { upstream, model, opts } = setup();
+  const authUrls: string[] = [];
+  const apiUrls: string[] = [];
+  const authFetcher: Fetcher = async url => {
+    authUrls.push(url);
+    return Response.json({ access_token: 'ya29.split-fetcher-token', expires_in: 3600, token_type: 'Bearer' });
+  };
+  const apiFetcher: Fetcher = async url => {
+    apiUrls.push(url);
+    return new Response('{"error":{"code":400}}', { status: 400 });
+  };
+
+  await upstream.callGeminiGenerateContent(model('gemini-2.5-pro'), GEMINI_BODY, undefined, opts(apiFetcher, { authFetcher }));
+
+  expect(authUrls).toEqual(['https://oauth2.googleapis.com/token']);
+  expect(apiUrls).toEqual(['https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse']);
 });
 
 test('the catalog is exactly the manual models', async () => {
