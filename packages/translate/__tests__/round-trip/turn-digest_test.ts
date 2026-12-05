@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { ROUND_TRIP_SIDECAR_VERSION } from '../../src/round-trip/sidecar.ts';
 import { createTurnDigestComputer, createTurnDigestVerifier, verifyRoundTripTurnDigest } from '../../src/round-trip/turn-digest.ts';
 
 describe('round-trip turn digests', () => {
@@ -22,14 +23,16 @@ describe('round-trip turn digests', () => {
     const digest = await compute(turn);
 
     expect(digest).toEqual(new Uint8Array([68, 150, 67, 115, 244, 243, 164, 21]));
+    expect(materialOf).toHaveBeenCalledWith(turn, ROUND_TRIP_SIDECAR_VERSION);
     expect(await verify(turn, digest, 1)).toBe(true);
     expect(await verify(turn, digest, 2)).toBe(true);
     expect(await verify(turn, digest, 3)).toBe(true);
+    expect(await verify(turn, digest, ROUND_TRIP_SIDECAR_VERSION)).toBe(true);
     turn.content[0] = 'edited';
     expect(await verify(turn, digest, 1)).toBe(false);
     expect(await verify(turn, digest, 2)).toBe(false);
     materialOf.mockClear();
-    for (const version of [0, 4]) expect(await verify(turn, digest, version)).toBe(false);
+    for (const version of [0, ROUND_TRIP_SIDECAR_VERSION + 1]) expect(await verify(turn, digest, version)).toBe(false);
     expect(materialOf).not.toHaveBeenCalled();
 
     const v1Material = vi.fn((input: { content: string[] }) => ({ v: 1, content: input.content }));
@@ -43,7 +46,7 @@ describe('round-trip turn digests', () => {
     expect(await versionedVerify(turn, v2Digest, 2)).toBe(true);
     v1Material.mockClear();
     v2Material.mockClear();
-    expect(await versionedVerify(turn, v2Digest, 4)).toBe(false);
+    expect(await versionedVerify(turn, v2Digest, ROUND_TRIP_SIDECAR_VERSION + 1)).toBe(false);
     expect(v1Material).not.toHaveBeenCalled();
     expect(v2Material).not.toHaveBeenCalled();
   });

@@ -1,8 +1,8 @@
-import type { IRJSONObject, IRJSONValue } from '../../../ir/common/json.ts';
+import type { IRJSONObject } from '../../../ir/common/json.ts';
 import type { ReplayContent } from '../../../round-trip/reference/types.ts';
 import type { SidecarOccurrence } from '../../../round-trip/resolve.ts';
 import { collectTextGroups, collectTextPlacementIndex, type TextContribution, type TextPlacementIndex } from '../../../round-trip/text-groups.ts';
-import { createTurnDigestComputer, replayMaterialsByType, createTurnDigestVerifier } from '../../../round-trip/turn-digest.ts';
+import { createTurnDigestComputer, createTurnDigestVerifier, replayMaterialsByType, type TurnDigestMaterialProjector } from '../../../round-trip/turn-digest.ts';
 import type { CanonicalOpenAIResponsesInputItem, OpenAIResponsesInputContent, OpenAIResponsesOutputContentBlock, OpenAIResponsesOutputItemEx, OpenAIResponsesOutputReasoning } from '@floway-dev/protocols/openai-responses';
 
 type OpenAIResponsesMessagePart = OpenAIResponsesInputContent | OpenAIResponsesOutputContentBlock;
@@ -44,21 +44,25 @@ const concatenateResponseText = <Part extends object & { readonly text: string }
 const replayItemStatus = (item: OpenAIResponsesSourceAssistantItem): { status?: string | null } =>
   'status' in item && item.status !== undefined ? { status: item.status } : {};
 
-const replayItemMaterial = (item: OpenAIResponsesSourceAssistantItem): TypedReplayMaterial => {
+const replayItemMaterial = (
+  item: OpenAIResponsesSourceAssistantItem,
+  includeStatus: boolean,
+): TypedReplayMaterial => {
+  const status = includeStatus ? replayItemStatus(item) : {};
   if (item.type === 'reasoning') return {
     type: item.type,
-    ...replayItemStatus(item),
+    ...status,
     summary: concatenateResponseText(item.summary),
     content: concatenateResponseText(item.content ?? []),
   };
   if (item.type === 'message') return {
     type: item.type,
-    ...replayItemStatus(item),
+    ...status,
     content: responseMessageMaterials(item.content),
   };
   if (item.type === 'function_call') return {
     type: item.type,
-    ...replayItemStatus(item),
+    ...status,
     call_id: item.call_id,
     name: item.name,
     ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
@@ -66,23 +70,37 @@ const replayItemMaterial = (item: OpenAIResponsesSourceAssistantItem): TypedRepl
   };
   if (item.type === 'custom_tool_call') return {
     type: item.type,
-    ...replayItemStatus(item),
+    ...status,
     call_id: item.call_id,
     name: item.name,
     ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
     input: item.input,
   };
   if (item.type === 'image_generation_call') return item.result === undefined
-    ? { type: item.type, ...replayItemStatus(item) }
-    : { type: item.type, ...replayItemStatus(item), result: item.result };
-  return { type: item.type, ...replayItemStatus(item) };
+    ? { type: item.type, ...status }
+    : { type: item.type, ...status, result: item.result };
+  return { type: item.type, ...status };
 };
 
 const responsesToolCallBucket = (material: TypedReplayMaterial): string =>
   material.type === 'function_call' || material.type === 'custom_tool_call' ? 'tool_call' : material.type;
 
-const responsesTurnDigestMaterialV1 = (turn: OpenAIResponsesSourceAssistantTurn): IRJSONValue => replayMaterialsByType(turn.map(replayItemMaterial));
-const responsesTurnDigestMaterialV3 = (turn: OpenAIResponsesSourceAssistantTurn): IRJSONValue => replayMaterialsByType(turn.map(replayItemMaterial), responsesToolCallBucket);
+// Authoritative stateless Responses clients omit response-only `status` fields
+// when echoing history: Codex has no `status` on `ResponseItem::Reasoning`,
+// VS Code omits `status` on assistant messages and function calls, and Vercel
+// AI SDK omits `status` on messages, reasoning, function calls, and custom tool
+// calls. v4 therefore excludes `status` from the Responses turn digest while
+// keeping v1-v3 verification intact for previously issued sidecars.
+// https://github.com/openai/codex/blob/44d12036a1f3982905710e776e14094b32ab309f/codex-rs/protocol/src/models.rs#L1187-L1200
+// https://github.com/microsoft/vscode/blob/3dea94f77bd4081c662d86a5149862a6e4d965e7/extensions/copilot/src/platform/endpoint/node/responsesApi.ts#L432-L461
+// https://github.com/vercel/ai/blob/768cd3ac4d4940cfe989a32d48dd3701d2ab835e/packages/openai/src/responses/convert-to-openai-responses-input.ts#L1152-L1178
+const responsesTurnDigestMaterial: TurnDigestMaterialProjector<OpenAIResponsesSourceAssistantTurn> = (turn, version) => {
+  const includeStatus = version < 4;
+  return replayMaterialsByType(
+    turn.map(item => replayItemMaterial(item, includeStatus)),
+    version >= 3 ? responsesToolCallBucket : undefined,
+  );
+};
 
 export const findOpenAIResponsesSidecarOccurrences = (turn: OpenAIResponsesSourceAssistantTurn): SidecarOccurrence<OpenAIResponsesSourceAssistantTurn>[] =>
   turn.flatMap((item, itemIndex) => !isOpenAIResponsesEncryptedReasoning(item) ? [] : [{
@@ -94,7 +112,7 @@ export const findOpenAIResponsesSidecarOccurrences = (turn: OpenAIResponsesSourc
     },
   }]);
 
-export const computeOpenAIResponsesTurnDigest = createTurnDigestComputer(responsesTurnDigestMaterialV3);
+export const computeOpenAIResponsesTurnDigest = createTurnDigestComputer(responsesTurnDigestMaterial);
 
 export const collectOpenAIResponsesReplayContents = (turn: OpenAIResponsesSourceAssistantTurn): ReplayContent[] => {
   const candidates: ReplayContent[] = [];
@@ -114,8 +132,7 @@ export const collectOpenAIResponsesReplayContents = (turn: OpenAIResponsesSource
   return candidates;
 };
 
-export const verifyOpenAIResponsesTurnDigest = createTurnDigestVerifier((turn: OpenAIResponsesSourceAssistantTurn, version) =>
-  version < 3 ? responsesTurnDigestMaterialV1(turn) : responsesTurnDigestMaterialV3(turn));
+export const verifyOpenAIResponsesTurnDigest = createTurnDigestVerifier(responsesTurnDigestMaterial);
 
 export const createOpenAIResponsesSidecarItem = (id: string, data: string): OpenAIResponsesSidecarItem => ({
   type: 'reasoning',
