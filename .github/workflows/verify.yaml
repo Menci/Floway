@@ -39,18 +39,17 @@ jobs:
   # Type checking resolves each package's dependencies from their `src` through
   # the workspace export maps — no tsconfig `references`, no build step — so a
   # package's `tsc --noEmit` stands alone and `pnpm -r`'s topological order is
-  # unnecessary. Passing `--no-sort` keeps all runner cores busy instead of
-  # stalling behind single-package bottlenecks like `packages/gateway`.
+  # unnecessary. Passing `--no-sort` lets pnpm fill all runner cores without
+  # waiting on dependency barriers.
   #
-  # Two jobs, not four. `apps/web` is the heaviest single project, so it gets
-  # its own job and the other 20 packages share the second. Splitting further
-  # was measured at four groups on one machine and came to 60 s against 68 s
-  # serial, because tsc is single threaded and the groups only competed; on
-  # separate runners the extra jobs buy little beyond this split.
+  # Two balanced jobs: `apps/*` (`web`, `platform-node`, `platform-cloudflare`)
+  # carry three heavy tsconfigs that each pull in large source graphs, so
+  # placing all three apps together keeps both `typecheck (apps)` and
+  # `typecheck (packages)` well below the workflow floor without adding runners.
   #
-  # The cost is duplicated work: `apps/web` and `packages/gateway` re-resolve the
-  # same sources the package job already checked. Total CPU goes up slightly while
-  # wall-clock goes down, which is the trade this workflow is making.
+  # The cost is duplicated work: the apps and `packages/gateway` re-resolve the
+  # same workspace sources. Total CPU rises slightly while wall-clock drops,
+  # which is the trade this workflow makes.
   #
   # The root `scripts` config has its own tsconfig and rides with the package job.
   typecheck:
@@ -61,10 +60,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: typecheck (web)
-            run: pnpm --filter @floway-dev/web run typecheck
+          - name: typecheck (apps)
+            run: pnpm --filter './apps/*' -r --no-sort run typecheck
           - name: typecheck (packages)
-            run: pnpm --filter '!@floway-dev/web' -r --no-sort run typecheck && pnpm exec tsc --noEmit -p tsconfig.scripts.json
+            run: pnpm --filter '!./apps/*' -r --no-sort run typecheck && pnpm exec tsc --noEmit -p tsconfig.scripts.json
     name: ${{ matrix.name }}
     steps:
       - name: Checkout
