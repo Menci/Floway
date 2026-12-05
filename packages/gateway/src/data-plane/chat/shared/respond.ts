@@ -1,7 +1,7 @@
 import type { GatewayCtx } from '../../shared/gateway-ctx.ts';
 import type { SseOutcome } from '../../shared/sse.ts';
-import { recordSseOutcome, settle } from '../../shared/telemetry/settle.ts';
-import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
+import { recordSseOutcome, settleBillableTurns } from '../../shared/telemetry/settle.ts';
+import { summarizeBillableTurns } from '../../shared/telemetry/usage.ts';
 import { mergeForwardedUpstreamHeaders } from '../../shared/upstream-response.ts';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import { plainResult, readResponseBody } from '@floway-dev/upstream';
@@ -50,7 +50,7 @@ export const settleChatSse = async <TEvent>(
   outcome: SseOutcome,
 ): Promise<void> => {
   const metadata = await eventResultMetadata(result);
-  const usage = tokenUsageFromBillableUsage(metadata.billableUsage);
+  const usage = summarizeBillableTurns(metadata.billableTurns);
   const failed = recordSseOutcome(ctx, outcome, metadata.modelIdentity, usage);
-  settle(ctx, metadata.performance, metadata.modelIdentity, usage, failed);
+  settleBillableTurns(ctx, metadata, failed);
 };

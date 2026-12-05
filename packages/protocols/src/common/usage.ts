@@ -12,13 +12,7 @@ export const usageUpstreamFromDimensionValue = (value: string): string | null =>
   return value.slice(usageUpstreamDimensionPrefix.length);
 };
 
-// Response-side `default` (OpenAI), `standard` (Anthropic), and blank values
-// identify base service. Other open-string values remain byte-preserving.
-// https://developers.openai.com/api/docs/guides/priority-processing
-// https://docs.claude.com/en/api/service-tiers
-// https://docs.claude.com/en/build-with-claude/fast-mode
-// A response can span several upstream turns — the server-tool shim's ReAct
-// loop, a compaction round trip — and we are billed for every one.
+// Sum upstream counters for diagnostics after preserving the individual calls for pricing.
 export const sumBillableUsage = (a: BillableUsage | undefined, b: BillableUsage | undefined): BillableUsage | undefined => {
   if (a === undefined) return b;
   if (b === undefined) return a;
@@ -33,6 +27,11 @@ export const sumBillableUsage = (a: BillableUsage | undefined, b: BillableUsage 
   };
 };
 
+// Response-side `default` (OpenAI), `standard` (Anthropic), and blank values
+// identify base service. Other open-string values remain byte-preserving.
+// https://developers.openai.com/api/docs/guides/priority-processing
+// https://docs.claude.com/en/api/service-tiers
+// https://docs.claude.com/en/build-with-claude/fast-mode
 export const billableServiceTier = (tier: string | null | undefined): string | null => {
   if (tier == null) return null;
   const normalized = tier.trim().toLowerCase();

@@ -272,7 +272,7 @@ test('generate translates flat Chat Completions reasoning_tokens into thoughtsTo
     totalTokenCount: 141,
     cachedContentTokenCount: 0,
   });
-  assertEquals((await result.finalMetadata)?.billableUsage, {
+  assertEquals((await result.finalMetadata)?.billableTurns?.[0]?.usage, {
     input: 96, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 45,
   });
 });

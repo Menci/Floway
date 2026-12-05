@@ -48,7 +48,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import { assert, assertEquals, assertFalse, assertRejects, stubModelCandidate } from '@floway-dev/test-utils';
 import { routeOpenAIResponsesViaAnthropicMessages, routeOpenAIResponsesViaGeminiGenerateContent, routeOpenAIResponsesViaOpenAIChatCompletions } from '@floway-dev/translate';
-import { decodeResponseBody, eventResult, type EventResult, type ExecuteResult, type FlagId } from '@floway-dev/upstream';
+import { decodeResponseBody, eventResult, type EventResult, type EventResultMetadata, type ExecuteResult, type FlagId } from '@floway-dev/upstream';
 
 const withOpenAIResponsesWebSearchShim = withOpenAIResponsesServerToolShim([webSearchServerTool]);
 
@@ -2527,11 +2527,11 @@ test('the shim drains continuation streams before awaiting billable metadata', a
   const result = await withOpenAIResponsesWebSearchShim(makeInvocation(), makeGatewayCtx(), async () => {
     const frames = turns[runCalls++];
     const billableUsage: BillableUsage = { input: runCalls, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: runCalls };
-    let resolveFinal!: (metadata: { modelIdentity: typeof testTelemetryModelIdentity; billableUsage: BillableUsage }) => void;
-    const finalMetadata = new Promise<{ modelIdentity: typeof testTelemetryModelIdentity; billableUsage: BillableUsage }>(resolve => { resolveFinal = resolve; });
+    let resolveFinal!: (metadata: EventResultMetadata) => void;
+    const finalMetadata = new Promise<EventResultMetadata>(resolve => { resolveFinal = resolve; });
     return eventResult((async function* () {
       for (const frame of frames) yield frame;
-      resolveFinal({ modelIdentity: testTelemetryModelIdentity, billableUsage });
+      resolveFinal({ modelIdentity: testTelemetryModelIdentity, billableTurns: [{ modelIdentity: testTelemetryModelIdentity, usage: billableUsage }] });
     })(), testTelemetryModelIdentity, { finalMetadata });
   });
 
@@ -2540,7 +2540,8 @@ test('the shim drains continuation streams before awaiting billable metadata', a
   assertEquals(findResponseCompleted(frames).response.status, 'completed');
   assertEquals(runCalls, 3);
   assertEquals(backend.calls.length, 2);
-  assertEquals((await result.finalMetadata!).billableUsage, { input: 6, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 6 });
+  assertEquals((await result.finalMetadata!).billableTurns?.map(turn => turn.usage), [1, 2, 3].map(count =>
+    ({ input: count, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: count })));
 }, 1_000);
 
 test('the shim retains observed billing when a later turn throws after its usage', async () => {
@@ -2549,8 +2550,8 @@ test('the shim retains observed billing when a later turn throws after its usage
   const streamError = new Error('stream interrupted after usage');
   const result = await withOpenAIResponsesWebSearchShim(makeInvocation(), makeGatewayCtx(), async () => {
     const fails = ++runCalls === 2;
-    let resolveFinal!: (metadata: { modelIdentity: typeof testTelemetryModelIdentity; billableUsage: BillableUsage }) => void;
-    const finalMetadata = new Promise<{ modelIdentity: typeof testTelemetryModelIdentity; billableUsage: BillableUsage }>(resolve => { resolveFinal = resolve; });
+    let resolveFinal!: (metadata: EventResultMetadata) => void;
+    const finalMetadata = new Promise<EventResultMetadata>(resolve => { resolveFinal = resolve; });
     const billableUsage: BillableUsage = { input: 10, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 2 };
     return eventResult((async function* () {
       try {
@@ -2558,7 +2559,7 @@ test('the shim retains observed billing when a later turn throws after its usage
         for (const frame of frames) yield frame;
         if (fails) throw streamError;
       } finally {
-        resolveFinal({ modelIdentity: testTelemetryModelIdentity, billableUsage });
+        resolveFinal({ modelIdentity: testTelemetryModelIdentity, billableTurns: [{ modelIdentity: testTelemetryModelIdentity, usage: billableUsage }] });
       }
     })(), testTelemetryModelIdentity, { finalMetadata });
   });
@@ -2569,7 +2570,8 @@ test('the shim retains observed billing when a later turn throws after its usage
   assert(failed?.type === 'response.failed');
   assert(failed.response.error?.message.includes(streamError.message));
   assertEquals(runCalls, 2);
-  assertEquals((await result.finalMetadata!).billableUsage, { input: 20, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 4 });
+  assertEquals((await result.finalMetadata!).billableTurns?.map(turn => turn.usage), Array.from({ length: 2 }, () =>
+    ({ input: 10, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 2 })));
 }, 1_000);
 
 test('helper allocation reserves names across callable scopes, history and search-loaded tools without moving declarations', () => {

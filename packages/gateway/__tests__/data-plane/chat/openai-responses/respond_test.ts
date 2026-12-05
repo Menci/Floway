@@ -249,7 +249,7 @@ test('Responses non-streaming failure drains the failed resource, preserves erro
       readFailedResource = true;
       yield eventFrame<OpenAIResponsesStreamEventEx>({ type: 'response.failed', sequence_number: 4, response: failed });
     } finally {
-      resolveMetadata({ modelIdentity, performance: telemetry, billableUsage: { input: 10, cacheRead: 3, cacheWrite: 2, cacheWrite1h: 0, output: 2 } });
+      resolveMetadata({ modelIdentity, performance: telemetry, billableTurns: [{ modelIdentity, usage: { input: 10, cacheRead: 3, cacheWrite: 2, cacheWrite1h: 0, output: 2 } }] });
     }
   };
   const ctx = mockChatGatewayCtx({

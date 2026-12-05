@@ -707,14 +707,17 @@ class MemoryUsageRepo implements UsageRepo {
     return state;
   }
 
-  record(record: UsageRecord): Promise<void> {
-    const state = this.bucket(record);
-    state.requests += record.requests;
-    for (const row of usageMetricRows(record)) {
-      const current = state.metrics.get(row.metric);
-      state.metrics.set(row.metric, current
-        ? { ...current, quantity: addDecimalStrings(current.quantity, row.quantity) }
-        : { ...row });
+  record(record: UsageRecord, ...additional: UsageRecord[]): Promise<void> {
+    const records = [record, ...additional].map(item => ({ item, state: this.bucket(item) }));
+    for (const { item, state } of records) state.requests += item.requests;
+    const metrics = records.map(({ item, state }) => ({ state, rows: usageMetricRows(item) }));
+    for (const { state, rows } of metrics) {
+      for (const row of rows) {
+        const current = state.metrics.get(row.metric);
+        state.metrics.set(row.metric, current
+          ? { ...current, quantity: addDecimalStrings(current.quantity, row.quantity) }
+          : { ...row });
+      }
     }
     return Promise.resolve();
   }

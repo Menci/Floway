@@ -4,8 +4,8 @@ import { wrapAnthropicMessagesAffinityEgress } from './affinity/egress.ts';
 import type { GatewayCtx } from '../../shared/gateway-ctx.ts';
 import { serializeSseFrame, serveSse } from '../../shared/sse.ts';
 import { recordFailedRequest } from '../../shared/telemetry/performance.ts';
-import { settle } from '../../shared/telemetry/settle.ts';
-import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
+import { settleBillableTurns } from '../../shared/telemetry/settle.ts';
+import { summarizeBillableTurns } from '../../shared/telemetry/usage.ts';
 import { forwardBufferedUpstreamResponse } from '../../shared/upstream-response.ts';
 import { affinityEgressOptions } from '../shared/affinity/index.ts';
 import { eventResultMetadata, jsonResponseInit, observeChatFrames, settleChatSse } from '../shared/respond.ts';
@@ -54,17 +54,17 @@ export const respondAnthropicMessages = async (
     try {
       const response = await collectAnthropicMessagesProtocolEventsToResult(frames);
       const metadata = await eventResultMetadata(result);
-      const usage = tokenUsageFromBillableUsage(metadata.billableUsage);
+      const usage = summarizeBillableTurns(metadata.billableTurns);
       ctx.dump?.success(metadata.modelIdentity, usage);
-      settle(ctx, metadata.performance, metadata.modelIdentity, usage, false);
+      settleBillableTurns(ctx, metadata, false);
       return Response.json(response, jsonResponseInit(result.http));
     } catch (error) {
       ctx.dump?.failed(error);
       if (error instanceof Error && isAnthropicMessagesErrorEvent(error.cause)) {
         const metadata = await eventResultMetadata(result);
-        const usage = tokenUsageFromBillableUsage(metadata.billableUsage);
+        const usage = summarizeBillableTurns(metadata.billableTurns);
         ctx.dump?.success(metadata.modelIdentity, usage);
-        settle(ctx, metadata.performance, metadata.modelIdentity, usage, true);
+        settleBillableTurns(ctx, metadata, true);
         return Response.json(error.cause, {
           ...jsonResponseInit(result.http),
           status: anthropicMessagesErrorHttpStatus(error.cause),

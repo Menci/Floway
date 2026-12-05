@@ -816,40 +816,40 @@ class SqlUsageRepo implements UsageRepo {
     throw new Error(`Failed to aggregate usage metric ${row.metric} after 100 concurrent updates`);
   }
 
-  async record(record: UsageRecord): Promise<void> {
-    const upstream = record.upstream ?? null;
-    const selector = canonicalPricingSelectorKey(record.pricingSelector);
-    const identity = [record.keyId, record.model, upstream, record.modelKey, record.hour, selector] as const;
-    const request = this.db.prepare(
+  async record(record: UsageRecord, ...additional: UsageRecord[]): Promise<void> {
+    const records = [record, ...additional].map(item => ({
+      item,
+      identity: [item.keyId, item.model, item.upstream ?? null, item.modelKey, item.hour, canonicalPricingSelectorKey(item.pricingSelector)],
+    }));
+    const requests = records.map(({ item, identity }) => this.db.prepare(
       `INSERT INTO usage_requests (key_id, model, upstream, model_key, hour, pricing_selector, requests) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT DO UPDATE SET requests = requests + excluded.requests`,
-    ).bind(...identity, record.requests);
+    ).bind(...identity, item.requests));
 
-    let metrics: UsageRecord['metrics'];
+    let metrics;
     try {
-      metrics = usageMetricRows(record);
+      metrics = records.flatMap(({ item, identity }) => usageMetricRows(item).map(row => ({ identity, row })));
     } catch (error) {
-      await request.run();
+      await runStatements(this.db, requests);
       throw error;
     }
 
-    // The text round trips reject lossy integer casts. Bounding the sum keeps
-    // SQLite from promoting overflowing integer addition to REAL.
+    // Round-trip checks preserve exact arithmetic for noninteger or oversized quantities.
     // https://sqlite.org/lang_expr.html
-    const increments = metrics.map(row => this.db.prepare(
+    const increments = metrics.map(({ identity, row }) => this.db.prepare(
       `INSERT INTO usage (key_id, model, upstream, model_key, hour, pricing_selector, metric, quantity, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT DO UPDATE SET quantity = CAST(CAST(usage.quantity AS INTEGER) + CAST(excluded.quantity AS INTEGER) AS TEXT)
        WHERE usage.quantity = CAST(CAST(usage.quantity AS INTEGER) AS TEXT)
          AND excluded.quantity = CAST(CAST(excluded.quantity AS INTEGER) AS TEXT)
          AND CAST(usage.quantity AS INTEGER) <= 9223372036854775807 - CAST(excluded.quantity AS INTEGER)`,
     ).bind(...identity, row.metric, row.quantity, row.unitPrice));
-    const [, ...writes] = await runStatements(this.db, [request, ...increments]);
-    const exact = metrics.filter((row, index) => {
-      const changes = writes[index].meta.changes;
+    const writes = await runStatements(this.db, [...requests, ...increments]);
+    const exact = metrics.filter(({ row }, index) => {
+      const changes = writes[requests.length + index].meta.changes;
       if (changes !== 0 && changes !== 1) throw new Error(`Invalid usage metric ${row.metric} change count: ${String(changes)}`);
       return changes === 0;
     });
-    await Promise.all(exact.map(row => this.addMetricWithCompareAndSwap(identity, row)));
+    await Promise.all(exact.map(({ identity, row }) => this.addMetricWithCompareAndSwap(identity, row)));
   }
 
   async query(opts: { keyIds?: readonly string[]; start: string; end: string }): Promise<UsageRecord[]> {

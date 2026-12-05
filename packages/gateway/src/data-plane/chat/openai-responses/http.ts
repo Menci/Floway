@@ -8,7 +8,8 @@ import { backgroundSchedulerFromContext } from '../../../runtime/background.ts';
 import { createGatewayCtxFromHono, finalizeGatewayResponse, type GatewayCtx } from '../../shared/gateway-ctx.ts';
 import { inboundHeaders } from '../../shared/inbound-headers.ts';
 import { readRequestBody, takeRequestBody, type RequestBody } from '../../shared/request-body.ts';
-import { settle } from '../../shared/telemetry/settle.ts';
+import { settleBillableTurns } from '../../shared/telemetry/settle.ts';
+import { summarizeBillableTurns } from '../../shared/telemetry/usage.ts';
 import { createChatGatewayCtxFromHono, type ChatGatewayCtx } from '../shared/gateway-ctx.ts';
 import { jsonResponseInit } from '../shared/respond.ts';
 import type { OpenAIResponsesRequestPayloadEx } from '@floway-dev/protocols/openai-responses';
@@ -102,15 +103,9 @@ export const openaiResponsesHttp = {
         if (failed) {
           ctx.dump?.failed('compact envelope status=failed');
         } else {
-          ctx.dump?.success(result.modelIdentity, result.usage);
+          ctx.dump?.success(result.modelIdentity, summarizeBillableTurns(result.billableTurns));
         }
-        settle(
-          ctx,
-          result.performance,
-          result.modelIdentity,
-          result.usage,
-          failed,
-        );
+        settleBillableTurns(ctx, result, failed);
         const compactResponse = Response.json(result.result, jsonResponseInit(result.http));
         return finalizeGatewayResponse(ctx, compactResponse);
       }

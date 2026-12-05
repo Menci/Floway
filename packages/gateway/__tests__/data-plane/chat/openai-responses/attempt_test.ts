@@ -688,7 +688,7 @@ test('generate bills a declared exclusive-cache upstream from its folded usage',
   assertEquals(result.type, 'events');
   if (result.type !== 'events') throw new Error('unreachable');
   await collectEvents(result.events);
-  assertEquals((await result.finalMetadata)?.billableUsage, {
+  assertEquals((await result.finalMetadata)?.billableTurns?.[0]?.usage, {
     input: 50, cacheRead: 5450, cacheWrite: 0, cacheWrite1h: 0, output: 7,
   });
 });
@@ -739,7 +739,7 @@ test('generate translates flat Chat Completions reasoning_tokens into OpenAI Res
   if (result.type !== 'events') throw new Error('unreachable');
   const assembled = await collectOpenAIResponsesProtocolEventsToResult(result.events);
   expect(assembled.usage?.output_tokens_details?.reasoning_tokens).toBe(26);
-  assertEquals((await result.finalMetadata)?.billableUsage, {
+  assertEquals((await result.finalMetadata)?.billableTurns?.[0]?.usage, {
     input: 96, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 45,
   });
 });

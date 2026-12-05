@@ -7,7 +7,6 @@ import { normalizeAssistantInputText } from './items/normalize-assistant-content
 import { syntheticEventsFromCompaction } from './items/output.ts';
 import { billableUsageFromOpenAIResponsesResult } from './usage.ts';
 import { telemetryModelIdentity, upstreamPerformanceContext } from '../../shared/telemetry/attribution.ts';
-import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
 import { buildUpstreamCallOptions } from '../../shared/upstream-call-options.ts';
 import { anthropicMessagesAttempt } from '../anthropic-messages/attempt.ts';
 import { geminiGenerateContentAttempt } from '../gemini-generate-content/attempt.ts';
@@ -86,7 +85,7 @@ export const openaiResponsesAttempt = {
         result: upstreamCompacted,
         ...(chainResult.http === undefined ? {} : { http: chainResult.http }),
         modelIdentity: chainResult.modelIdentity,
-        usage: tokenUsageFromBillableUsage((await chainResult.finalMetadata)?.billableUsage),
+        billableTurns: (await chainResult.finalMetadata)?.billableTurns,
         performance: chainResult.performance,
       };
     }
@@ -213,7 +212,7 @@ const upstreamOpenAIResponsesResultToExecuteResult = async (
     {
       performance: context,
       http: upstreamResult.http,
-      ...(billableUsage === null ? {} : { finalMetadata: Promise.resolve({ modelIdentity, billableUsage }) }),
+      ...(billableUsage === null ? {} : { finalMetadata: Promise.resolve({ modelIdentity, billableTurns: [{ modelIdentity, usage: billableUsage }] }) }),
     },
   );
 };

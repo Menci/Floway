@@ -142,7 +142,7 @@ test('anthropic-messages non-streaming mid-stream error after message_start sett
       resolveMetadata({
         modelIdentity,
         performance: telemetry,
-        billableUsage: { input: 10, cacheRead: 3, cacheWrite: 2, cacheWrite1h: 0, output: 4 },
+        billableTurns: [{ modelIdentity, usage: { input: 10, cacheRead: 3, cacheWrite: 2, cacheWrite1h: 0, output: 4 } }],
       });
     }
   };

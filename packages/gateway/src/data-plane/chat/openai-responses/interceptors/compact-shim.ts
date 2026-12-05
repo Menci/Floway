@@ -65,7 +65,7 @@ import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../shared/bas
 import { isJsonObject } from '../../../../shared/json-helpers.ts';
 import { syntheticEventsFromCompaction, syntheticEventsFromResult } from '../items/output.ts';
 import { sumOpenAIResponsesUsage } from '../usage.ts';
-import { sumBillableUsage, type ProtocolFrame } from '@floway-dev/protocols/common';
+import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import { collectOpenAIResponsesProtocolEventsToResult, createRandomOpenAIResponsesItemId, isOpenAIResponsesCompactionItem, type CanonicalOpenAIResponsesPayload, type CanonicalOpenAIResponsesInputItem, type OpenAIResponsesOutputItemEx, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import { type EventResultMetadata, type ExecuteResult } from '@floway-dev/upstream';
 
@@ -372,7 +372,7 @@ const simulateCompaction = async (ctx: OpenAIResponsesInvocation, run: ChainRun)
   };
   const cacheSharingMetadata = await resultMetadata(cacheSharingResult);
   const fallbackMetadata = await resultMetadata(fallbackResult);
-  const billableUsage = sumBillableUsage(cacheSharingMetadata.billableUsage, fallbackMetadata.billableUsage);
+  const billableTurns = [...(cacheSharingMetadata.billableTurns ?? []), ...(fallbackMetadata.billableTurns ?? [])];
   const synthesized = buildCompactionEnvelope(
     createRandomOpenAIResponsesItemId('compaction'),
     fallbackTurn.text,
@@ -384,7 +384,7 @@ const simulateCompaction = async (ctx: OpenAIResponsesInvocation, run: ChainRun)
     events: syntheticEventsFromResult(synthesized),
     finalMetadata: Promise.resolve({
       ...fallbackMetadata,
-      ...(billableUsage === undefined ? {} : { billableUsage }),
+      billableTurns,
     }),
   };
 };
@@ -437,11 +437,10 @@ const decryptNativeCompaction = async (
     }
     usage = sumOpenAIResponsesUsage(usage, replayResponse.usage);
     const replayMetadata = await resultMetadata(replayResult);
-    const billableUsage = sumBillableUsage(metadata.billableUsage, replayMetadata.billableUsage);
     metadata = {
       modelIdentity: nativeResult.modelIdentity,
       ...(nativeResult.performance !== undefined ? { performance: nativeResult.performance } : {}),
-      ...(billableUsage !== undefined ? { billableUsage } : {}),
+      billableTurns: [...(metadata.billableTurns ?? []), ...(replayMetadata.billableTurns ?? [])],
     };
     output.push({
       ...item,

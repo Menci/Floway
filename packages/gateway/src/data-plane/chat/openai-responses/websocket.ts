@@ -13,8 +13,8 @@ import { inboundHeaders } from '../../shared/inbound-headers.ts';
 import { takeRequestBody } from '../../shared/request-body.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../shared/sse.ts';
 import { recordFailedRequest } from '../../shared/telemetry/performance.ts';
-import { settle } from '../../shared/telemetry/settle.ts';
-import { tokenUsageFromBillableUsage } from '../../shared/telemetry/usage.ts';
+import { settleBillableTurns } from '../../shared/telemetry/settle.ts';
+import { summarizeBillableTurns } from '../../shared/telemetry/usage.ts';
 import { createChatGatewayCtxFromHono, type ChatGatewayCtx } from '../shared/gateway-ctx.ts';
 import { SourceStreamState, eventResultMetadata, type StreamCompletion } from '../shared/respond.ts';
 import type { BackgroundScheduler } from '@floway-dev/platform';
@@ -672,9 +672,9 @@ const respondOpenAIResponsesWebSocket = async (input: {
       // connection-local cache dies with the socket.
       turnFailure.evict();
       ctx.dump?.failed(`responses ws turn failed (completion=${completion}, source-failed=${state.failed})`);
-    } else ctx.dump?.success(metadata.modelIdentity, tokenUsageFromBillableUsage(metadata.billableUsage));
+    } else ctx.dump?.success(metadata.modelIdentity, summarizeBillableTurns(metadata.billableTurns));
     ctx.dump?.finalize(failed ? 500 : 200, []);
-    settle(ctx, metadata.performance, metadata.modelIdentity, tokenUsageFromBillableUsage(metadata.billableUsage), failed);
+    settleBillableTurns(ctx, metadata, failed);
   }
 };
 

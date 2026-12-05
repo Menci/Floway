@@ -176,7 +176,7 @@ test('compact + flag on: empty cache-sharing output warns, retries the legacy sy
       ...result,
       finalMetadata: Promise.resolve({
         modelIdentity: testTelemetryModelIdentity,
-        billableUsage: { input: 10, cacheRead: calls === 1 ? 8 : 0, cacheWrite: 0, cacheWrite1h: 0, output: 20 },
+        billableTurns: [{ modelIdentity: testTelemetryModelIdentity, usage: { input: 10, cacheRead: calls === 1 ? 8 : 0, cacheWrite: 0, cacheWrite1h: 0, output: 20 } }],
       }),
     };
   });
@@ -198,13 +198,10 @@ test('compact + flag on: empty cache-sharing output warns, retries the legacy sy
   if (result.type !== 'events') throw new Error(`expected events branch, got ${result.type}`);
   const collected = await collectOpenAIResponsesProtocolEventsToResult(result.events);
   assertEquals(collected.usage, { input_tokens: 20, output_tokens: 40, total_tokens: 60 });
-  assertEquals((await result.finalMetadata)?.billableUsage, {
-    input: 20,
-    cacheRead: 8,
-    cacheWrite: 0,
-    cacheWrite1h: 0,
-    output: 40,
-  });
+  assertEquals((await result.finalMetadata)?.billableTurns, [
+    { modelIdentity: testTelemetryModelIdentity, usage: { input: 10, cacheRead: 8, cacheWrite: 0, cacheWrite1h: 0, output: 20 } },
+    { modelIdentity: testTelemetryModelIdentity, usage: { input: 10, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 20 } },
+  ]);
 });
 
 test('compact decrypt: replays mixed compaction items individually and preserves their output positions', async () => {
@@ -247,7 +244,7 @@ test('compact decrypt: replays mixed compaction items individually and preserves
         {
           finalMetadata: Promise.resolve({
             modelIdentity: testTelemetryModelIdentity,
-            billableUsage: { input: 100, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 40 },
+            billableTurns: [{ modelIdentity: testTelemetryModelIdentity, usage: { input: 100, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 40 } }],
           }),
         },
       );
@@ -280,7 +277,7 @@ test('compact decrypt: replays mixed compaction items individually and preserves
       ...replay,
       finalMetadata: Promise.resolve({
         modelIdentity: testTelemetryModelIdentity,
-        billableUsage: { input: 10, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 20 },
+        billableTurns: [{ modelIdentity: testTelemetryModelIdentity, usage: { input: 10, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 20 } }],
       }),
     };
   });
@@ -295,13 +292,11 @@ test('compact decrypt: replays mixed compaction items individually and preserves
   assertEquals(collected.output[1].id, 'cmp_native_1');
   assertEquals(collected.output[3].id, 'cmp_native_2');
   assertEquals(collected.usage, { input_tokens: 120, output_tokens: 80, total_tokens: 200 });
-  assertEquals((await result.finalMetadata)?.billableUsage, {
-    input: 120,
-    cacheRead: 0,
-    cacheWrite: 0,
-    cacheWrite1h: 0,
-    output: 80,
-  });
+  assertEquals((await result.finalMetadata)?.billableTurns, [
+    { modelIdentity: testTelemetryModelIdentity, usage: { input: 100, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 40 } },
+    { modelIdentity: testTelemetryModelIdentity, usage: { input: 10, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 20 } },
+    { modelIdentity: testTelemetryModelIdentity, usage: { input: 10, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 20 } },
+  ]);
 
   const expanded = expandShimCompactionItems({
     model: 'm',
@@ -429,7 +424,7 @@ test('compact decrypt: decrypts provider-restored native compaction output with 
         {
           finalMetadata: Promise.resolve({
             modelIdentity: testTelemetryModelIdentity,
-            billableUsage: { input: 150, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 50 },
+            billableTurns: [{ modelIdentity: testTelemetryModelIdentity, usage: { input: 150, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 50 } }],
           }),
         },
       );
@@ -447,7 +442,7 @@ test('compact decrypt: decrypts provider-restored native compaction output with 
       ...replay,
       finalMetadata: Promise.resolve({
         modelIdentity: testTelemetryModelIdentity,
-        billableUsage: { input: 15, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 25 },
+        billableTurns: [{ modelIdentity: testTelemetryModelIdentity, usage: { input: 15, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 25 } }],
       }),
     };
   });

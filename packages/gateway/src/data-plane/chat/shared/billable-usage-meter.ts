@@ -26,7 +26,7 @@
 //     Anthropic Messages reader merges `message_start` and `message_delta`
 //     into one running figure and is scoped to a single turn.
 //
-// The contribution is merge-shaped: only `billableUsage` is written, so a
+// The contribution is merge-shaped: only `billableTurns` is written, so a
 // shim's latest-turn `modelIdentity` and `performance` survive, and a turn
 // that already stated its cost outside any stream — a native OpenAI Responses
 // compaction, whose body carries the counts — keeps the figure it published.
@@ -73,9 +73,10 @@ export const meteringBillableUsage = <TInvocation extends { readonly targetApi: 
         // and closes the iterator rather than draining it, and that turn is
         // billed like any other. The inner metadata has already settled by
         // then — closing this generator closes the one it reads from first.
-        resolveFinal({
-          ...(await eventResultMetadata(result)),
-          ...(billableUsage !== undefined ? { billableUsage } : {}),
+        const metadata = await eventResultMetadata(result);
+        resolveFinal(billableUsage === undefined || metadata.billableTurns !== undefined ? metadata : {
+          ...metadata,
+          billableTurns: [{ modelIdentity: metadata.modelIdentity, usage: billableUsage }],
         });
       }
     })(),

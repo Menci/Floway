@@ -412,7 +412,7 @@ export interface UsageRepo {
   // pricingSelector, metric) conflict, quantities are summed exactly. The
   // first write establishes the unit-price snapshot, including an unpriced
   // snapshot; later writes that share the row keep it unchanged.
-  record(record: UsageRecord): Promise<void>;
+  record(record: UsageRecord, ...additional: UsageRecord[]): Promise<void>;
   query(opts: { keyIds?: readonly string[]; start: string; end: string }): Promise<UsageRecord[]>;
   queryOverview(opts: UsageOverviewQueryOptions): Promise<UsageOverviewResult[]>;
   listAll(): Promise<UsageRecord[]>;
