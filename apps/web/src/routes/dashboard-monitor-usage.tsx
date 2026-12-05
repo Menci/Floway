@@ -24,12 +24,14 @@ import { UsageChartSection } from '../components/usage/chart-section';
 import { createUsageOverviewLoader, loadUsagePageData, type UsageOverviewLoader } from '../components/usage/data';
 import { usageDimensions } from '../components/usage/dimensions';
 import { UsageGrouping } from '../components/usage/grouping';
+import { UsageHeatmapSection } from '../components/usage/heatmap/section';
 import { buildSearchChart } from '../components/usage/plot';
 import { TokenUsageCharts } from '../components/usage/token-charts';
 import type { UsageGroupBy, UsageMetric, UsageRange } from '../components/usage/types';
 import { parseUsageUrlState, serializeUsageUrlState, type UsageUrlState } from '../components/usage/url-state';
 import { formatCount } from '../lib/format-number';
 import { useEntryRewrite } from '../lib/page-navigation';
+import { prefersReducedMotion } from '../lib/reduced-motion';
 import { useLocale } from '../lib/use-locale';
 import { useUserPreferences } from '../lib/use-preferences';
 
@@ -114,6 +116,7 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     onQueryCommit,
   );
   const [editingRange, setEditingRange] = useState(false);
+  const rangeBarRef = useRef<HTMLDivElement | null>(null);
   useTelemetryPolling(poll, loadedQuery.range, !editingRange && !refreshing);
 
   const urlState = useMemo<UsageUrlState>(
@@ -159,6 +162,11 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     }
     setQuery(current => ({ ...current, range: next }));
   };
+  const selectDay = (date: string) => {
+    changeRange({ start: date, end: date });
+    rangeBarRef.current?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+  };
+  const selectedDate = typeof loadedQuery.range !== 'string' && loadedQuery.range.start === loadedQuery.range.end ? loadedQuery.range.start : null;
   const setFilter = (key: UsageGroupBy, values: string[]) => setQuery(current => ({
     ...current,
     ...changeTelemetryFilter(current, key, values, identityContext),
@@ -172,8 +180,10 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
     />
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error.message}</OutcomeMessageBar>}
 
+    <UsageHeatmapSection onSelectDay={selectDay} refreshedAt={loadedAt} selectedDate={selectedDate} />
+
     <Panel className={`${PANEL_STACK_CLASS} min-w-0`}>
-      <div className="flex items-end gap-3 min-w-0 flex-wrap">
+      <div className="flex items-end gap-3 min-w-0 flex-wrap scroll-mt-[var(--floway-panel-inset)]" ref={rangeBarRef}>
         {availableDimensions && <UsageGrouping disabled={refreshing} dimensions={availableDimensions} groupBy={loadedQuery.groupBy} onChange={changeGroupBy} />}
         <div className="ml-auto flex-none">
           <TelemetryTimeRange
