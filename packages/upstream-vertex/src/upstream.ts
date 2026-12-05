@@ -61,7 +61,7 @@ export const createVertexUpstream = (record: UpstreamRecord): Upstream => {
 
   const instance: UpstreamInstance = {
     runScheduledTask: async () => {},
-    getModels: (_fetcher, manualModels = []) => Promise.resolve(projectVertexModels(vertex, manualModels)),
+    getModels: ({ manualModels = [] }) => Promise.resolve(projectVertexModels(vertex, manualModels)),
     callOpenAIChatCompletions: (model, body, signal, opts) => {
       const upstreamModelId = upstreamModelIdOf(model);
       return streamingUpstreamCall(

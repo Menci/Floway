@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { recordingFetcher, userCredentials, vertexRecord } from './fixtures.ts';
 import { createVertexUpstream, projectVertexModels } from '../src/upstream.ts';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
+import { stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
 import { identityWrapUpstreamCall, type Fetcher, type UpstreamModel, type UpstreamModelConfig } from '@floway-dev/upstream';
 
 const MODELS: UpstreamModelConfig[] = [
@@ -18,6 +19,7 @@ const setup = (location = 'global') => {
   const model = (upstreamModelId: string): UpstreamModel => models.find(candidate => candidate.upstreamModelId === upstreamModelId)!;
   const opts = (fetcher: Fetcher, extra: Partial<{ anthropicBeta: string[]; authFetcher: Fetcher; headers: Headers }> = {}) => ({
     fetcher,
+    repo: stubUpstreamRuntimeRepo(),
     authFetcher: extra.authFetcher ?? fetcher,
     waitUntil: () => {},
     headers: extra.headers ?? new Headers(),
@@ -177,6 +179,7 @@ test('a user credential without quota_project_id bills to the configured project
 
   await upstream.callGeminiGenerateContent(gemini, GEMINI_BODY, undefined, {
     fetcher,
+    repo: stubUpstreamRuntimeRepo(),
     authFetcher: fetcher,
     waitUntil: () => {},
     headers: new Headers(),
@@ -207,7 +210,7 @@ test('OAuth token exchange uses authFetcher while Vertex inference uses fetcher'
 
 test('the catalog is exactly the manual models', async () => {
   const { upstream } = setup();
-  const models = await upstream.getModels(() => Promise.reject(new Error('no network')), MODELS);
+  const models = await upstream.getModels({ fetcher: () => Promise.reject(new Error('no network')), repo: stubUpstreamRuntimeRepo(), manualModels: MODELS });
   expect(models.map(model => [model.id, model.upstreamModelId, Object.keys(model.endpoints)])).toEqual([
     ['gemini-2.5-pro', 'gemini-2.5-pro', ['geminiGenerateContent', 'openaiChatCompletions']],
     ['claude-sonnet-4-5', 'claude-sonnet-4-5@20250929', ['anthropicMessages']],
