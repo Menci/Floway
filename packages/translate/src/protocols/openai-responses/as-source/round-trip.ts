@@ -46,22 +46,23 @@ const replayItemStatus = (item: OpenAIResponsesSourceAssistantItem): { status?: 
 
 const replayItemMaterial = (
   item: OpenAIResponsesSourceAssistantItem,
-  includeReasoningStatus: boolean,
+  includeStatus: boolean,
 ): TypedReplayMaterial => {
+  const status = includeStatus ? replayItemStatus(item) : {};
   if (item.type === 'reasoning') return {
     type: item.type,
-    ...(includeReasoningStatus ? replayItemStatus(item) : {}),
+    ...status,
     summary: concatenateResponseText(item.summary),
     content: concatenateResponseText(item.content ?? []),
   };
   if (item.type === 'message') return {
     type: item.type,
-    ...replayItemStatus(item),
+    ...status,
     content: responseMessageMaterials(item.content),
   };
   if (item.type === 'function_call') return {
     type: item.type,
-    ...replayItemStatus(item),
+    ...status,
     call_id: item.call_id,
     name: item.name,
     ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
@@ -69,30 +70,34 @@ const replayItemMaterial = (
   };
   if (item.type === 'custom_tool_call') return {
     type: item.type,
-    ...replayItemStatus(item),
+    ...status,
     call_id: item.call_id,
     name: item.name,
     ...(item.namespace === undefined ? {} : { namespace: item.namespace }),
     input: item.input,
   };
   if (item.type === 'image_generation_call') return item.result === undefined
-    ? { type: item.type, ...replayItemStatus(item) }
-    : { type: item.type, ...replayItemStatus(item), result: item.result };
-  return { type: item.type, ...replayItemStatus(item) };
+    ? { type: item.type, ...status }
+    : { type: item.type, ...status, result: item.result };
+  return { type: item.type, ...status };
 };
 
 const responsesToolCallBucket = (material: TypedReplayMaterial): string =>
   material.type === 'function_call' || material.type === 'custom_tool_call' ? 'tool_call' : material.type;
 
-// OpenAI declares `ResponseReasoningItem.status` optional and Codex's
-// `ResponseItem::Reasoning` has no `status` field at all, so stateless clients
-// drop `status` when echoing reasoning items back on subsequent turns.
-// https://github.com/openai/openai-node/blob/f57c9651c8d22ae82cacca27317cfa7126491011/src/resources/responses/responses.ts#L7277-L7315
+// Authoritative stateless Responses clients omit response-only `status` fields
+// when echoing history: Codex has no `status` on `ResponseItem::Reasoning`,
+// VS Code omits `status` on assistant messages and function calls, and Vercel
+// AI SDK omits `status` on messages, reasoning, function calls, and custom tool
+// calls. v4 therefore excludes `status` from the Responses turn digest while
+// keeping v1-v3 verification intact for previously issued sidecars.
 // https://github.com/openai/codex/blob/44d12036a1f3982905710e776e14094b32ab309f/codex-rs/protocol/src/models.rs#L1187-L1200
+// https://github.com/microsoft/vscode/blob/3dea94f77bd4081c662d86a5149862a6e4d965e7/extensions/copilot/src/platform/endpoint/node/responsesApi.ts#L432-L461
+// https://github.com/vercel/ai/blob/768cd3ac4d4940cfe989a32d48dd3701d2ab835e/packages/openai/src/responses/convert-to-openai-responses-input.ts#L1152-L1178
 const responsesTurnDigestMaterial: TurnDigestMaterialProjector<OpenAIResponsesSourceAssistantTurn> = (turn, version) => {
-  const includeReasoningStatus = version < 4;
+  const includeStatus = version < 4;
   return replayMaterialsByType(
-    turn.map(item => replayItemMaterial(item, includeReasoningStatus)),
+    turn.map(item => replayItemMaterial(item, includeStatus)),
     version >= 3 ? responsesToolCallBucket : undefined,
   );
 };
