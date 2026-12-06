@@ -1,7 +1,7 @@
 import { type VertexUpstreamConfig, vertexCredentialsOf } from './config.ts';
 import { credentialsRequestHeaders, forgetVertexAccessToken, vertexAccessToken } from './credentials.ts';
 import { splitVertexModelId } from './model-id.ts';
-import type { Fetcher, FetchInit, UpstreamFetchOptions } from '@floway-dev/upstream';
+import type { FetchInit, UpstreamFetchOptions } from '@floway-dev/upstream';
 
 // Global, multi-region, and regional endpoints differ by host; the location
 // also appears in the path.
@@ -45,18 +45,14 @@ export const vertexAnthropicCountTokensUrl = (config: VertexUpstreamConfig): str
 export const vertexOpenAIChatCompletionsUrl = (config: VertexUpstreamConfig): string =>
   `${locationUrl(config)}/endpoints/openapi/chat/completions`;
 
-export interface VertexFetchOptions extends UpstreamFetchOptions {
-  authFetcher: Fetcher;
-}
-
 export const vertexFetch = async (
   config: VertexUpstreamConfig,
   url: string,
   init: FetchInit,
-  options: VertexFetchOptions,
+  options: UpstreamFetchOptions,
 ): Promise<Response> => {
   const credentials = vertexCredentialsOf(config);
-  const token = await vertexAccessToken(credentials, options.authFetcher);
+  const token = await vertexAccessToken(credentials, options.fetcher);
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (options.extraHeaders) {

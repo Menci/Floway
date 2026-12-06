@@ -57,7 +57,7 @@ export const createVertexUpstream = (record: UpstreamRecord): Upstream => {
   const config: VertexUpstreamConfig = vertex.config;
 
   const post = (url: string, body: object, signal: AbortSignal | undefined, headers: readonly (readonly [string, string])[], opts: UpstreamCallOptions) =>
-    vertexFetch(config, url, { method: 'POST', body: jsonRequestBody(body), signal }, { extraHeaders: headers, fetcher: opts.fetcher, authFetcher: opts.authFetcher, wrapUpstreamCall: opts.wrapUpstreamCall });
+    vertexFetch(config, url, { method: 'POST', body: jsonRequestBody(body), signal }, { extraHeaders: headers, fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall });
 
   const instance: UpstreamInstance = {
     runScheduledTask: async () => {},

@@ -88,15 +88,10 @@ export type UpstreamOpenAIResponsesResult =
 
 // Per-call options the gateway threads through to the provider.
 //
-// `fetcher` is the per-upstream proxy-aware indirection for outbound
-// data-plane HTTP; when request dumping is enabled for the caller's API key,
-// the gateway wraps this fetcher to capture the request/response exchange.
-//
-// `authFetcher` carries the exact same per-upstream proxy/egress chain as
-// `fetcher`, without request-dump capture. Providers must use it for
-// OAuth/token exchanges and other credential-bearing calls so secrets and
-// minted tokens never enter request dumps while still honouring the
-// upstream's outbound proxy and network configuration.
+// `fetcher` is the per-upstream proxy-aware indirection for outbound HTTP.
+// Every upstream call (data-plane request, OAuth refresh, etc.) must go
+// through this fetcher so a single fallback chain governs every leg of the
+// call under restricted egress.
 //
 // `waitUntil` registers a fire-and-forget promise that must outlive the
 // response. On workerd it maps to `ExecutionContext.waitUntil` so the
@@ -116,7 +111,6 @@ export type UpstreamOpenAIResponsesResult =
 export interface UpstreamCallOptions {
   fetcher: Fetcher;
   repo: UpstreamRuntimeRepo;
-  authFetcher: Fetcher;
   waitUntil: (promise: Promise<unknown>) => void;
   headers: Headers;
   // Providers wrap the dispatch that fires the outbound fetch. Before the

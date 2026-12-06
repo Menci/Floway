@@ -1,5 +1,5 @@
 import type { DumpCapture } from './types.ts';
-import { encodeBodyForWire, redactSensitiveHeaders } from './wire.ts';
+import { encodeBodyForWire } from './wire.ts';
 import { isReplayableBody, toRequestInit, type Fetcher } from '@floway-dev/http';
 
 const errorText = (error: unknown): string => error instanceof Error ? error.stack ?? error.message : String(error);
@@ -18,7 +18,7 @@ export class HttpCapture {
         request: {
           url,
           method: request.method,
-          headers: redactSensitiveHeaders([...request.headers]),
+          headers: [...request.headers],
           body: encodeBodyForWire(bytes, request.headers.get('content-type') ?? ''),
         },
         response: null,
@@ -55,7 +55,7 @@ class RawResponseCapture {
     }
     return {
       status: this.response.status,
-      headers: redactSensitiveHeaders([...this.response.headers]),
+      headers: [...this.response.headers],
       body: encodeBodyForWire(bytes, this.response.headers.get('content-type') ?? ''),
       complete: this.complete,
       error: this.error,
