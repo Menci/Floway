@@ -20,6 +20,7 @@ import { ModelLimitsFields } from '../models/limits-editor';
 import { ChoiceGroup } from '../ui/choice-group';
 import { Checkbox, Dropdown, Input, Switch } from '../ui/fluent-form-controls';
 import { CHECKBOX_LIST_CLASS, PANE_GAP_CLASS, TWO_COLUMN_FORM_CLASS } from '../ui/layout';
+import { InlineMarkdown } from '../ui/markdown';
 import { MultiselectCombobox, valuesAsOptions } from '../ui/multiselect-combobox';
 import { SectionHeader } from '../ui/section-header';
 import type { UpstreamChatModelConfig, UpstreamModelConfig } from '@floway-dev/upstream/browser';
@@ -94,9 +95,10 @@ export function ModelDetail({
   const validationIssues = revealValidation ? modelValidationIssues(row.config, record.kind) : [];
   const validationMessage = (field: ModelValidationField) => {
     const issue = validationIssues.find(candidate => candidate.field === field);
-    return issue ? t(issue.message) : undefined;
+    return issue ? <InlineMarkdown>{t(issue.message)}</InlineMarkdown> : undefined;
   };
-  const upstreamIdError = validationMessage('upstreamModelId');
+  const upstreamIdErrorKey = validationIssues.find(candidate => candidate.field === 'upstreamModelId')?.message;
+  const upstreamIdError = upstreamIdErrorKey ? <InlineMarkdown>{t(upstreamIdErrorKey)}</InlineMarkdown> : undefined;
   const summaryError = validationIssues.find(issue => issue.field === 'configuration' || issue.field === 'pricing' || issue.field === 'reasoning');
   const effort = row.config.chat?.reasoning?.effort;
   const budget = row.config.chat?.reasoning?.budget_tokens;
@@ -112,8 +114,8 @@ export function ModelDetail({
   });
 
   useEffect(() => {
-    if (revealValidation && upstreamIdError) upstreamIdRef.current?.focus();
-  }, [revealValidation, upstreamIdError]);
+    if (revealValidation && upstreamIdErrorKey) upstreamIdRef.current?.focus();
+  }, [revealValidation, upstreamIdErrorKey]);
 
   return (
     <div className="grid gap-3 min-w-0">
@@ -136,7 +138,7 @@ export function ModelDetail({
         value={row.config.flagOverrides ?? {}}
         onChange={flagOverrides => patch({ flagOverrides: Object.keys(flagOverrides).length === 0 ? undefined : flagOverrides })}
       /> : <>
-        {summaryError && <MessageBar intent="error"><MessageBarBody>{t(summaryError.message)}</MessageBarBody></MessageBar>}
+        {summaryError && <MessageBar intent="error"><MessageBarBody><InlineMarkdown>{t(summaryError.message)}</InlineMarkdown></MessageBarBody></MessageBar>}
 
         <EditorSection level={3} title={t('models.editor.identity')}>
           {/* This sits beside a 380px sidebar, so the available width and the

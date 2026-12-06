@@ -32,6 +32,7 @@ import { ChoiceGroup } from '../ui/choice-group';
 import { Input, Switch, Textarea } from '../ui/fluent-form-controls';
 import { infoLabelSlot } from '../ui/info-label';
 import { CHECKBOX_LIST_CLASS, TWO_COLUMN_FORM_CLASS } from '../ui/layout';
+import { InlineMarkdown } from '../ui/markdown';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
 import { SecretInput } from '../ui/secret-input';
 import { SwitchSetting } from '../ui/switch-setting';
@@ -246,13 +247,13 @@ function VertexConfig({ readOnly, record }: { readOnly: boolean; record: Extract
     }
   };
   return <div className="grid gap-4">
-    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.projectId'), t('upstreams.editor.vertex.projectIdHint')) }}>
+    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.projectId'), <InlineMarkdown>{t('upstreams.editor.vertex.projectIdHint')}</InlineMarkdown>) }}>
       <Controller control={control} name="config.projectId" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder="my-project" readOnly={readOnly} ref={field.ref} value={field.value} />} />
     </Field>
-    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.location'), t('upstreams.editor.vertex.locationHint')) }}>
+    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.location'), <InlineMarkdown>{t('upstreams.editor.vertex.locationHint')}</InlineMarkdown>) }}>
       <Controller control={control} name="config.location" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder="global" readOnly={readOnly} ref={field.ref} value={field.value} />} />
     </Field>
-    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.credentials'), t('upstreams.editor.vertex.credentialsHint')) }}>
+    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.credentials'), <InlineMarkdown>{t('upstreams.editor.vertex.credentialsHint')}</InlineMarkdown>) }}>
       <Controller
         control={control}
         name="config.credentials"

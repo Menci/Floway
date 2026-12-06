@@ -16,7 +16,7 @@ const { Text } = fluentComponents;
 export function EditorSection({ children, description, error, hint, info, inline = false, level = 2, title }: {
   children: ReactNode;
   description?: string | undefined;
-  error?: string | undefined;
+  error?: ReactNode | undefined;
   hint?: string | undefined;
   info?: InfoButtonProps['info'] | undefined;
   inline?: boolean | undefined;
