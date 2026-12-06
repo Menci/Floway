@@ -7,7 +7,6 @@ import {
   required,
   secret,
   type HttpHeaders,
-  type WorkerScope,
 } from '@floway-dev/pipeline';
 import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
@@ -48,30 +47,30 @@ export const ollamaHeaders = (
 const runOllamaActiveProbes = async (
   upstream: UpstreamSnapshot,
   config: OllamaUpstreamConfig,
-  workerScope: WorkerScope<UpstreamServices>,
+  services: UpstreamServices,
 ): Promise<void> => {
-  const row = await workerScope.services.repo.upstreams.getById(upstream.id);
+  const row = await services.repo.upstreams.getById(upstream.id);
   if (row === null) return;
   const state = readOllamaUpstreamState(row.state);
   const now = Date.now();
   const tasks: Promise<void>[] = [];
-  const fetcher = workerScope.services.fetcher(upstream);
+  const fetcher = services.fetcher(upstream);
 
   if (isOllamaUsageProbeDue(state, now)) {
     tasks.push(
-      refreshOllamaUsageProbe(upstream.id, config, fetcher, workerScope.services.repo)
+      refreshOllamaUsageProbe(upstream.id, config, fetcher, services.repo)
         .then(() => undefined)
         .catch((error: unknown) => {
-          workerScope.services.log.warn(`Failed to refresh Ollama usage for ${upstream.id}`, { error });
+          services.log.warn(`Failed to refresh Ollama usage for ${upstream.id}`, { error });
         }),
     );
   }
   if (isOllamaAccountProbeDue(state, now)) {
     tasks.push(
-      refreshOllamaAccount(upstream.id, config, fetcher, workerScope.services.repo)
+      refreshOllamaAccount(upstream.id, config, fetcher, services.repo)
         .then(() => undefined)
         .catch((error: unknown) => {
-          workerScope.services.log.warn(`Failed to refresh Ollama account for ${upstream.id}`, { error });
+          services.log.warn(`Failed to refresh Ollama account for ${upstream.id}`, { error });
         }),
     );
   }
@@ -83,10 +82,8 @@ const runOllamaActiveProbes = async (
 // including rate-limited responses so balances explaining the refusal surface.
 const armOllamaProbesStage = upstreamBaseFacts.defineStage({
   name: 'ollama:arm-probes',
+  needs: { upstream: required },
   through: {
-    request: {
-      needs: { upstream: required },
-    },
     response: {
       needs: { http: required },
     },
@@ -97,8 +94,8 @@ const armOllamaProbesStage = upstreamBaseFacts.defineStage({
       const config = configFromSnapshot(facts.upstream);
       if (isOllamaUsageEnabled(config)) {
         const upstream = facts.upstream;
-        scope.detach(async workerScope => {
-          await runOllamaActiveProbes(upstream, config, workerScope);
+        scope.detach(async services => {
+          await runOllamaActiveProbes(upstream, config, services);
         });
       }
     }

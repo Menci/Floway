@@ -7,7 +7,7 @@ import type {
   ClaudeCodeQuotaSnapshotEntry,
   ClaudeCodeUpstreamState,
 } from '../../src/state.ts';
-import { asEntry, createHostScope, getHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { compile, createHostScope, getHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { readJsonRequest, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
@@ -124,7 +124,7 @@ const runMessages = async (args: {
   readonly events: AnthropicMessagesStreamEventEx[];
   readonly background: readonly PromiseSettledResult<unknown>[];
 }> => {
-  const entry = asEntry(claudeCodePipelines.anthropicMessages!);
+  const compiled = compile(claudeCodePipelines.anthropicMessages!);
   const bg: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
@@ -139,7 +139,7 @@ const runMessages = async (args: {
   };
 
   const events: AnthropicMessagesStreamEventEx[] = [];
-  const call = host.run(entry, {
+  const call = host.run(compiled, {
     'http.headers': args.headers ?? [],
     upstream: toUpstreamSnapshot(currentRecord),
     model,
@@ -150,13 +150,13 @@ const runMessages = async (args: {
   try {
     answer = await call;
     if (answer.outcome.kind === 'stream') {
-      for await (const item of host.read(answer.outcome.stream)) {
+      for await (const item of host.openStream(answer.outcome.stream)) {
         if (!item.ok) throw new Error(`Stream error: ${JSON.stringify(item.error)}`);
         events.push(item.value);
       }
     }
   } finally {
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
   }
   const background = await Promise.allSettled(bg);

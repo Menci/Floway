@@ -50,17 +50,17 @@ const claudeCodeSynthetic429 = (message: string, retryAtIso: string | null, now:
 // Enforces account-health 503 and cached-quota 429 gates before refreshing
 // credentials, wraps the OAuth bearer in `secret(...)`, publishes single-flight
 // refreshes via `scope.detach`, preserves OAuth `/v1/oauth/token` 429 +
-// `Retry-After` as failover-eligible `ProtocolError`s, and discards the prior
+// `Retry-After` as failover-eligible `ProtocolError`s, and cancels the prior
 // 401 child call before retrying or returning in-place.
 export const claudeCodeAuthAndRetryStage = space.defineStage({
   name: 'claude-code:anthropicMessages:auth-retry',
+  needs: {
+    'http.headers': required,
+    upstream: required,
+    model: required,
+  },
   through: {
     request: {
-      needs: {
-        'http.headers': required,
-        upstream: required,
-        model: required,
-      },
       provides: {
         'http.headers': required,
       },
@@ -76,7 +76,7 @@ export const claudeCodeAuthAndRetryStage = space.defineStage({
       },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
@@ -169,10 +169,10 @@ export const claudeCodeAuthAndRetryStage = space.defineStage({
       && firstRes.http?.status === 401
       && !initial.value.freshlyMinted
     ) {
-      // Cached token rejected: discard the prior child call before invalidating
+      // Cached token rejected: cancel the prior child call before invalidating
       // the cached entry and retrying once with a freshly minted token. A
       // second 401 surfaces verbatim so the operator sees the upstream message.
-      scope.abort(firstCall).discard();
+      scope.cancel(firstCall);
       await invalidateClaudeCodeAccessToken({
         upstreamId: facts.upstream.id,
         repo: upstreamsRepo,

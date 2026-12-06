@@ -30,13 +30,13 @@ const messagesSpace = defineCopilotOpFacts<'anthropicMessages'>();
 
 const selectMessagesVariantStage = messagesSpace.defineStage({
   name: 'copilot:anthropic-messages:select-variant',
+  needs: { model: required, payload: required },
   through: {
     request: {
-      needs: { model: required, payload: required },
       provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
@@ -89,9 +89,9 @@ const countTokensSpace = defineCopilotOpFacts<'anthropicMessagesCountTokens'>();
 
 const selectCountTokensVariantStage = countTokensSpace.defineStage({
   name: 'copilot:anthropic-messages-count-tokens:select-variant',
+  needs: { model: required, payload: required },
   through: {
     request: {
-      needs: { model: required, payload: required },
       provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
     },
   },

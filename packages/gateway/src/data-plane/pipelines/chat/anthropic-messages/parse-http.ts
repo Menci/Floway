@@ -123,14 +123,14 @@ export const parseAnthropicMessagesHttpBody = (
 
 export const parseAnthropicMessagesHttpStage = anthropicMessagesFacts.defineStage({
   name: 'anthropic-messages:parse-http',
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.headers': required,
+    'http.body': required,
+  },
   through: {
     request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
-      },
       consumes: ['http.url', 'http.method', 'http.body'],
       provides: {
         'http.headers': required,
@@ -140,7 +140,7 @@ export const parseAnthropicMessagesHttpStage = anthropicMessagesFacts.defineStag
       },
     },
   },
-  return: {
+  returns: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -179,19 +179,18 @@ export const createParseAnthropicCountTokensHttpStage = (
 ): Stage<
   GatewayOpRequestFacts<'anthropicMessagesCountTokens'>,
   GatewayOpResponseFacts<'anthropicMessagesCountTokens'>,
-  GatewayServices,
-  'through'
+  GatewayServices
 > =>
   space.defineStage({
     name: 'anthropic-messages:count-tokens:parse-http',
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.headers': required,
+      'http.body': required,
+    },
     through: {
       request: {
-        needs: {
-          'http.url': required,
-          'http.method': required,
-          'http.headers': required,
-          'http.body': required,
-        },
         consumes: ['http.url', 'http.method', 'http.body'],
         provides: {
           'http.headers': required,
@@ -200,7 +199,7 @@ export const createParseAnthropicCountTokensHttpStage = (
         },
       },
     },
-    return: {
+    returns: {
       'http.status': required,
       'http.headers': required,
       'http.body': required,

@@ -10,11 +10,11 @@ import {
   type GatewayOpResponseFacts,
   type GatewayServices,
 } from '../../common/facts.ts';
-import { required, type HostScope, type Stage, type WorkerScope } from '@floway-dev/pipeline';
+import { required, type Scope, type Stage } from '@floway-dev/pipeline';
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
 import type { ProtocolError, UpstreamOp, UpstreamOutcome, UpstreamRequestPayload } from '@floway-dev/upstream';
 
-export type AffinityResolveScope = Pick<HostScope, 'signal'> & WorkerScope<GatewayServices>;
+export type AffinityResolveScope = Pick<Scope, 'signal'> & { readonly services: GatewayServices };
 
 export interface ResolveAffinityStageOptions<Op extends UpstreamOp, THint = unknown> {
   readonly name?: string;
@@ -33,7 +33,7 @@ export interface ResolveAffinityStageOptions<Op extends UpstreamOp, THint = unkn
 // verification or AST walks per attempt.
 export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknown>(
   options: ResolveAffinityStageOptions<Op, THint>,
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices, 'through'> => {
+): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
   const space = defineGatewayOpFacts<Op>();
   const stageName = options.name ?? 'gateway:resolve-affinity';
 
@@ -69,20 +69,20 @@ export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknow
   if (options.usesAffinityHint === true) {
     return space.defineStage({
       name: stageName,
+      needs: {
+        candidates: required,
+        payload: required,
+        affinityHint: required,
+      },
       through: {
         request: {
-          needs: {
-            candidates: required,
-            payload: required,
-            affinityHint: required,
-          },
           provides: {
             attemptTargets: required,
           },
           consumes: ['candidates', 'affinityHint'],
         },
       },
-      return: {
+      returns: {
         http: required,
         outcome: required,
       },
@@ -106,19 +106,19 @@ export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknow
 
   return space.defineStage({
     name: stageName,
+    needs: {
+      candidates: required,
+      payload: required,
+    },
     through: {
       request: {
-        needs: {
-          candidates: required,
-          payload: required,
-        },
         provides: {
           attemptTargets: required,
         },
         consumes: ['candidates'],
       },
     },
-    return: {
+    returns: {
       http: required,
       outcome: required,
     },

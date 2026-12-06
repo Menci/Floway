@@ -37,12 +37,12 @@ import { hasFlag, type UpstreamStreamError } from '@floway-dev/upstream';
 
 export const normalizeAssistantInputStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:normalize-assistant-input',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -64,18 +64,18 @@ export const normalizeAssistantInputStage = openaiResponsesBodySpace.defineStage
 // https://github.com/openai/codex/blob/0a2eb4696c26ac33204bcd255721ab30220a4774/codex-rs/protocol/src/models.rs#L1036-L1046
 export const agentMessageShimStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:agent-message-shim',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
@@ -121,18 +121,18 @@ export const agentMessageShimStage = openaiResponsesBodySpace.defineStage({
 // https://github.com/openai/codex/issues/42088
 export const standaloneToolOutputShimStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:standalone-tool-output-shim',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
@@ -208,12 +208,12 @@ export const applyOpenAIResponsesRoleCompatibility = <
 
 export const applyRoleCompatibilityStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:apply-role-compatibility',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -227,12 +227,12 @@ export const applyRoleCompatibilityStage = openaiResponsesBodySpace.defineStage(
 
 export const applyAliasRulesStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:apply-alias-rules',
+  needs: {
+    candidate: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        candidate: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -287,12 +287,12 @@ export const applyNullUnresolvedFunctionCallNamespace = <
 
 export const nullUnresolvedFunctionCallNamespaceStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:null-unresolved-function-call-namespace',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -324,12 +324,12 @@ export const applyDisableReasoningOnForcedToolChoice = <
 
 export const disableReasoningOnForcedToolChoiceStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:disable-reasoning-on-forced-tool-choice',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -355,12 +355,12 @@ export const applyNormalizeEmptyToolsToolChoice = <
 
 export const normalizeEmptyToolsToolChoiceStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:normalize-empty-tools-tool-choice',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -386,12 +386,12 @@ export const applyStripPromptCacheKey = <
 
 export const stripPromptCacheKeyStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:strip-prompt-cache-key',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -405,12 +405,12 @@ export const stripPromptCacheKeyStage = openaiResponsesBodySpace.defineStage({
 
 export const forceStoreFalseStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:force-store-false',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -428,12 +428,10 @@ export const forceStoreFalseStage = openaiResponsesBodySpace.defineStage({
 
 export const normalizeUsageStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:normalize-usage',
+  needs: {
+    candidate: required,
+  },
   through: {
-    request: {
-      needs: {
-        candidate: required,
-      },
-    },
     response: {
       needs: {
         outcome: required,
@@ -450,13 +448,13 @@ export const normalizeUsageStage = openaiResponsesBodySpace.defineStage({
     const declaredExclusive = hasFlag(facts.candidate.model, 'usage-exclusive-cached-tokens');
     const identity = `${facts.candidate.upstream.id}/${facts.candidate.model.id}`;
 
-    const wrappedStream = scope.wrapStream(answer.outcome.stream, cursor =>
+    const wrappedStream = scope.transformStream(answer.outcome.stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         try {
-          for await (const item of cursor) {
+          for await (const item of reader) {
             if (!item.ok) {
               yield item;
-              while (!(await cursor.next()).done) {
+              while (!(await reader.next()).done) {
                 // Drain to native EOF so egress metering/performance settle cleanly.
               }
               return;
@@ -469,7 +467,7 @@ export const normalizeUsageStage = openaiResponsesBodySpace.defineStage({
             yield normalized === item.value ? item : ok(normalized);
           }
         } finally {
-          cursor.discard();
+          reader.discard();
         }
       })());
 
@@ -494,12 +492,12 @@ export const applyVendorDeepSeekNormalize = <TPayload extends Record<string, unk
 
 export const vendorDeepSeekNormalizeStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:vendor-deepseek-normalize',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -525,12 +523,12 @@ export const applyVendorQwenNormalize = <TPayload extends Record<string, unknown
 
 export const vendorQwenNormalizeStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:vendor-qwen-normalize',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -544,13 +542,11 @@ export const vendorQwenNormalizeStage = openaiResponsesBodySpace.defineStage({
 
 export const serializeStreamItemsStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:serialize-stream-items',
+  needs: {
+    'http.headers': required,
+    model: required,
+  },
   through: {
-    request: {
-      needs: {
-        'http.headers': required,
-        model: required,
-      },
-    },
     response: {
       needs: {
         outcome: required,
@@ -583,16 +579,13 @@ export const serializeStreamItemsStage = openaiResponsesBodySpace.defineStage({
 // https://github.com/openai/codex/blob/6989c6548b3737f108e2bb5ae1171b1d2032e30c/codex-rs/core/src/client.rs#L2181-L2184
 export const answerWebSocketWarmupStage = openaiResponsesWebSocketSpace.defineStage({
   name: 'openai-responses:answer-websocket-warmup',
-  through: {
-    request: {
-      needs: {
-        candidate: required,
-        payload: required,
-        'ws.warmup': optional,
-      },
-    },
+  needs: {
+    candidate: required,
+    payload: required,
+    'ws.warmup': optional,
   },
-  return: {
+  through: {},
+  returns: {
     http: required,
     outcome: required,
   },
@@ -603,8 +596,8 @@ export const answerWebSocketWarmupStage = openaiResponsesWebSocketSpace.defineSt
     const identity = telemetryIdentityForCandidate(facts.candidate, facts.candidate.model.id);
     const keyId = scope.services.auth.apiKey.id;
     scope.services.dump?.success(identity, null);
-    scope.detach(async workerScope => {
-      await recordUsage(keyId, identity, {}, {}, workerScope.services.gatewayRepo);
+    scope.detach(async services => {
+      await recordUsage(keyId, identity, {}, {}, services.gatewayRepo);
     });
 
     const result: OpenAIResponsesResultEx = {

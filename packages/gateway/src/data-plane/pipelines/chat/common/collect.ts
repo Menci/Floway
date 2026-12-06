@@ -1,6 +1,6 @@
 import type {
-  HostScope,
-  ManagedStream,
+  Scope,
+  Stream,
 } from '@floway-dev/pipeline';
 import type {
   ProtocolError,
@@ -19,22 +19,22 @@ export interface StreamCollector<TEvent, TResult> {
   finish(): { readonly kind: 'done'; readonly value: TResult } | { readonly kind: 'error'; readonly error: ProtocolError };
 }
 
-// Reads a ManagedStream incrementally, drains remaining frames on error so
+// Reads a Stream incrementally, drains remaining frames on error so
 // egress metering/performance settle before teardown abort, discards any
-// remaining source tail on early terminal completion via `cursor.discard()`,
+// remaining source tail on early terminal completion via `reader.discard()`,
 // and lets live stream panics propagate directly as stage panics.
-export const collectManagedStream = async <TEvent, TResult>(
-  scope: Pick<HostScope, 'read'>,
-  stream: ManagedStream<TEvent, UpstreamStreamError>,
+export const collectStream = async <TEvent, TResult>(
+  scope: Pick<Scope, 'openStream'>,
+  stream: Stream<TEvent, UpstreamStreamError>,
   collector: StreamCollector<TEvent, TResult>,
   onStreamError: (error: UpstreamStreamError) => ProtocolError,
 ): Promise<UpstreamResultOutcome<TResult> | UpstreamErrorOutcome> => {
-  const cursor = scope.read(stream);
+  const reader = scope.openStream(stream);
   try {
     let errorOutcome: UpstreamErrorOutcome | null = null;
-    for await (const item of cursor) {
+    for await (const item of reader) {
       if (!item.ok) {
-        while (!(await cursor.next()).done) {
+        while (!(await reader.next()).done) {
           // Drain past terminal Err to native EOF so egress settles synchronously.
         }
         return errorOutcome ?? { kind: 'error', error: onStreamError(item.error) };
@@ -42,7 +42,7 @@ export const collectManagedStream = async <TEvent, TResult>(
       if (errorOutcome !== null) continue;
       const step = collector.push(item.value);
       if (step.kind === 'done') {
-        cursor.discard();
+        reader.discard();
         return { kind: 'result', value: step.value };
       }
       if (step.kind === 'error') {
@@ -55,7 +55,7 @@ export const collectManagedStream = async <TEvent, TResult>(
       ? { kind: 'result', value: final.value }
       : { kind: 'error', error: final.error };
   } catch (error) {
-    cursor.discard();
+    reader.discard();
     throw error;
   }
 };

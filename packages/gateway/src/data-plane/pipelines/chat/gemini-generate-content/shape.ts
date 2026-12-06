@@ -19,8 +19,8 @@ import {
 import {
   ok,
   required,
-  type ManagedStream,
   type Result,
+  type Stream,
 } from '@floway-dev/pipeline';
 import type { BillableUsage } from '@floway-dev/protocols/common';
 import {
@@ -268,11 +268,11 @@ const hasEventPayload = (event: GeminiGenerateContentStreamEvent): boolean => {
 
 export const suppressThoughtPartsStream = (
   scope: StreamWrapperScope,
-  source: ManagedStream<GeminiGenerateContentStreamEvent, UpstreamStreamError>,
-): ManagedStream<GeminiGenerateContentStreamEvent, UpstreamStreamError> =>
-  scope.wrapStream(source, cursor => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
+  source: Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError>,
+): Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError> =>
+  scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
     try {
-      for await (const item of cursor) {
+      for await (const item of reader) {
         if (!item.ok) {
           yield item;
           return;
@@ -296,18 +296,18 @@ export const suppressThoughtPartsStream = (
         if (hasEventPayload(nextEvent)) yield ok(nextEvent);
       }
     } finally {
-      cursor.discard();
+      reader.discard();
     }
   })());
 
 export const geminiGenerateContentShapeBodyStage = geminiGenerateContentFacts.defineStage({
   name: 'gemini-generate-content:shape-body',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -343,12 +343,12 @@ export const geminiGenerateContentShapeBodyStage = geminiGenerateContentFacts.de
 
 export const geminiGenerateContentShapeEgressStage = geminiGenerateContentFacts.defineStage({
   name: 'gemini-generate-content:shape-egress',
+  needs: {
+    candidate: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        candidate: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },

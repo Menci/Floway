@@ -43,9 +43,9 @@ import {
   type ChatPeerBodies,
 } from '../common/index.ts';
 import {
-  asEntry,
+  compile,
   required,
-  type Entry,
+  type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
@@ -87,7 +87,7 @@ export const createOpenAIChatCompletionsBody = (
   // OpenAI Chat Completions omits a separate stream-completeness stage because
   // `[DONE]` / `expectedChoices` validation lives inside
   // `decodeOpenAIChatCompletionsStream`.
-  const egress = openaiChatCompletionsFacts.compose({
+  const egress = openaiChatCompletionsFacts.compose('gateway:openai-chat-completions:egress', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [
@@ -102,17 +102,17 @@ export const createOpenAIChatCompletionsBody = (
       openaiChatCompletionsNormalizeUsageStage,
       openaiChatCompletionsShapeEgressStage,
     ],
-    ending: createDispatchUpstreamStage('openaiChatCompletions', {
+    tail: createDispatchUpstreamStage('openaiChatCompletions', {
       name: 'openai-chat-completions:dispatch-upstream',
       billable: true,
     }),
     targets: buildUpstreamTargetsForOp(deps.plugins, 'openaiChatCompletions'),
   });
 
-  const routeEnding = openaiChatCompletionsFacts.defineStage({
+  const routeTail = openaiChatCompletionsFacts.defineStage({
     name: 'openai-chat-completions:route-body',
-    request: { needs: CHAT_BODY_ENTRY },
-    return: CHAT_BODY_EXIT,
+    needs: CHAT_BODY_ENTRY,
+    returns: CHAT_BODY_EXIT,
     into: {
       self: {
         response: { needs: CHAT_BODY_EXIT },
@@ -206,11 +206,11 @@ export const createOpenAIChatCompletionsBody = (
     },
   });
 
-  return openaiChatCompletionsFacts.compose({
+  return openaiChatCompletionsFacts.compose('gateway:openai-chat-completions:body', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [openaiChatCompletionsShapeBodyStage],
-    ending: routeEnding,
+    tail: routeTail,
     targets: {
       self: egress,
       anthropicMessages: deps.peerBodies.anthropicMessages,
@@ -226,7 +226,7 @@ export interface CreateOpenAIChatCompletionsEntriesDeps extends CreateOpenAIChat
 }
 
 export interface OpenAIChatCompletionsEntries {
-  readonly generate: Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
+  readonly generate: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
   readonly panicResponse: (error: unknown) => Response;
 }
 
@@ -237,12 +237,10 @@ export const createOpenAIChatCompletionsEntries = (
 
   const enterBodyStage = openaiChatCompletionsFacts.defineStage({
     name: 'openai-chat-completions:enter-body',
-    request: {
-      needs: {
-        ...CHAT_BODY_ENTRY,
-        modelId: required,
-        attemptTarget: required,
-      },
+    needs: {
+      ...CHAT_BODY_ENTRY,
+      modelId: required,
+      attemptTarget: required,
     },
     into: {
       body: {
@@ -256,7 +254,7 @@ export const createOpenAIChatCompletionsEntries = (
     },
   });
 
-  const generatePipeline = openaiChatCompletionsFacts.compose({
+  const generatePipeline = openaiChatCompletionsFacts.compose('gateway:openai-chat-completions', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -281,12 +279,12 @@ export const createOpenAIChatCompletionsEntries = (
       }),
       openaiChatCompletionsAffinityEgressStage,
     ],
-    ending: enterBodyStage,
+    tail: enterBodyStage,
     targets: { body },
   });
 
   return {
-    generate: asEntry(generatePipeline),
+    generate: compile(generatePipeline),
     panicResponse: openaiChatCompletionsPanicResponse,
   };
 };

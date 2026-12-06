@@ -37,16 +37,14 @@ const sumOutputTokens = (entries: readonly UsageEntry[]): number => {
 
 export const createMeasurePerformanceStage = <Op extends UpstreamOp>(
   options: MeasurePerformanceStageOptions<Op>,
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices, 'through'> => {
+): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
   const space = defineGatewayOpFacts<Op>();
   const stageName = options.name ?? `gateway:measure-performance:${options.operation}`;
 
   return space.defineStage({
     name: stageName,
+    needs: { candidate: required },
     through: {
-      request: {
-        needs: { candidate: required },
-      },
       response: {
         needs: {
           outcome: required,
@@ -78,7 +76,7 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOp>(
         runtimeLocation: scope.services.runtimeLocation,
       };
 
-      const usagePromise = answer.usage === undefined ? null : scope.read(answer.usage);
+      const usagePromise = answer.usage === undefined ? null : answer.usage.read();
 
       if (answer.outcome.kind === 'error') {
         // Local errors and aborted calls are excluded from performance recording.
@@ -87,8 +85,8 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOp>(
         }
         const finishedAt = performance.now();
         scope.services.dump?.setTtftMs(null);
-        scope.detach(async workerScope => {
-          await persistPerformanceSample(workerScope.services.gatewayRepo, {
+        scope.detach(async services => {
+          await persistPerformanceSample(services.gatewayRepo, {
             telemetry,
             failed: true,
             ttftMs: null,
@@ -103,9 +101,9 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOp>(
       if (answer.outcome.kind === 'result') {
         const finishedAt = performance.now();
         scope.services.dump?.setTtftMs(null);
-        scope.detach(async workerScope => {
+        scope.detach(async services => {
           const outputTokens = usagePromise === null ? 0 : sumOutputTokens(await usagePromise);
-          await persistPerformanceSample(workerScope.services.gatewayRepo, {
+          await persistPerformanceSample(services.gatewayRepo, {
             telemetry,
             failed: false,
             ttftMs: null,
@@ -124,7 +122,7 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOp>(
         | ((event: UpstreamStreamEvent<Op>) => boolean)
         | undefined;
 
-      const wrappedStream = scope.wrapStream(answer.outcome.stream, (cursor, producer) => (async function* () {
+      const wrappedStream = scope.transformStream(answer.outcome.stream, (reader, producer) => (async function* () {
         let reachedNativeDone = false;
         let sawErr = false;
         let sawNonAbortErr = false;
@@ -133,7 +131,7 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOp>(
         let ttftMs: number | null = null;
 
         try {
-          for await (const item of cursor) {
+          for await (const item of reader) {
             if (!item.ok) {
               sawErr = true;
               const isAbortErr = item.error.kind === 'aborted'
@@ -177,9 +175,9 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOp>(
               const failed = !succeeded;
               const recordedTtftMs = ttftMs;
               const recordedFirstOutputTokenAt = firstOutputTokenAt;
-              producer.detach(async workerScope => {
+              producer.detach(async services => {
                 const outputTokens = usagePromise === null ? 0 : sumOutputTokens(await usagePromise);
-                await persistPerformanceSample(workerScope.services.gatewayRepo, {
+                await persistPerformanceSample(services.gatewayRepo, {
                   telemetry,
                   failed,
                   ttftMs: recordedTtftMs,

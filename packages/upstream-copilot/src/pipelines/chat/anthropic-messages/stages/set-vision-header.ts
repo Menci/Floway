@@ -30,9 +30,9 @@ const space = copilotBaseFacts.extend<{ payload: AnthropicMessagesUpstreamPayloa
 
 export const setVisionHeaderStage = space.defineStage({
   name: 'copilot:anthropic-messages:set-vision-header',
+  needs: { payload: required, 'copilot.headers': required },
   through: {
     request: {
-      needs: { payload: required, 'copilot.headers': required },
       provides: { 'copilot.headers': required },
     },
   },

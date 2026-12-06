@@ -1,10 +1,10 @@
 import { assertExactSpec } from './assertions.ts';
 import { discardStreams } from './custody.ts';
 import type { CallKind, CallRecord, ScopeState } from './custody.ts';
-import { DeferredSink } from '../handles/deferred.ts';
-import { transferStreamOwnership } from '../handles/stream.ts';
-import type { StreamInternal } from '../handles/stream.ts';
+import { FutureSink } from '../future.ts';
 import type { ExtractorMap, NormalizedSpec } from '../spec.ts';
+import { transferStreamOwnership } from '../stream.ts';
+import type { StreamInternal } from '../stream.ts';
 
 export interface StageResult {
   readonly facts: Record<string, unknown>;
@@ -18,7 +18,7 @@ export const launchChildCall = (
   kind: CallKind,
   resProvides: NormalizedSpec | null,
   resConsumes: readonly string[] | null,
-  executeChild: (childSignal: AbortSignal, deferredSink: DeferredSink) => Promise<StageResult>,
+  executeChild: (childSignal: AbortSignal, futureSink: FutureSink) => Promise<StageResult>,
   validateRootExitSpec?: NormalizedSpec,
 ): Promise<Record<string, unknown>> => {
   const ownController = new AbortController();
@@ -31,12 +31,12 @@ export const launchChildCall = (
     rejectCall = reject;
   });
 
-  const deferredSink = new DeferredSink();
+  const futureSink = new FutureSink();
   const record: CallRecord = {
     kind,
     resProvides,
     resConsumes,
-    deferredSink,
+    futureSink,
     state: 'pending',
     discarded: false,
     testAnswer: null,
@@ -51,15 +51,15 @@ export const launchChildCall = (
 
   const failCall = (error: unknown): void => {
     record.state = 'rejected';
-    record.deferredSink.anchorAll();
+    record.futureSink.anchorAll();
     if (record.discarded) record.discardReject?.(error);
     rejectCall(error);
   };
 
-  void executeChild(childSignal, deferredSink).then(result => {
-    if (validateRootExitSpec !== undefined && caller.strict) {
+  void executeChild(childSignal, futureSink).then(result => {
+    if (validateRootExitSpec !== undefined && caller.assertions) {
       try {
-        assertExactSpec(result.facts, validateRootExitSpec, 'entry exit');
+        assertExactSpec(result.facts, validateRootExitSpec, 'pipeline exit');
       } catch (exitError) {
         discardStreams(result.fromOwner, result.streamsToTransfer);
         failCall(exitError);
@@ -70,7 +70,7 @@ export const launchChildCall = (
     record.state = 'fulfilled';
     if (record.discarded) {
       discardStreams(result.fromOwner, result.streamsToTransfer);
-      record.deferredSink.anchorAll();
+      record.futureSink.anchorAll();
       record.discardResolve?.();
       resolveCall(result.facts);
       return;
@@ -84,7 +84,7 @@ export const launchChildCall = (
       }
       record.transferredStreams = transferred;
     }
-    if (caller.strict) record.testAnswer = result.facts;
+    if (caller.assertions) record.testAnswer = result.facts;
     record.answerExtractors = result.extractors;
     resolveCall(result.facts);
   }, failCall);

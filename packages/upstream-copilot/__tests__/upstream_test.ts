@@ -4,7 +4,7 @@ import { clearInProcessCopilotTokenCache } from '../src/auth.ts';
 import { copilotUpstreamPlugin } from '../src/index.ts';
 import { emptyKnownModels, mergeKnownModels } from '../src/known-models.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from '../src/state.ts';
-import { asEntry, createHostScope, getHeader, type HttpHeaders, type ManagedStream, type Result } from '@floway-dev/pipeline';
+import { compile, createHostScope, getHeader, type HttpHeaders, type Result, type Stream } from '@floway-dev/pipeline';
 import { createInMemoryImageProcessor } from '@floway-dev/platform';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
@@ -102,7 +102,7 @@ const runCopilotPipeline = async <Op extends UpstreamOp>(
 }> => {
   const pipeline = copilotUpstreamPlugin.pipelines[op];
   if (pipeline === undefined) throw new Error(`Missing Copilot pipeline for ${op}`);
-  const entry = asEntry(pipeline);
+  const compiled = compile(pipeline);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
@@ -113,7 +113,7 @@ const runCopilotPipeline = async <Op extends UpstreamOp>(
     repo,
     imageProcessor: createInMemoryImageProcessor(),
   });
-  const call = host.run(entry, {
+  const call = host.run(compiled, {
     'http.headers': options.headers ?? [],
     upstream: toUpstreamSnapshot(upstreamRecord),
     model,
@@ -124,11 +124,11 @@ const runCopilotPipeline = async <Op extends UpstreamOp>(
   try {
     exit = await call;
     if (exit.outcome.kind === 'stream') {
-      const stream = exit.outcome.stream as ManagedStream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
-      for await (const item of host.read(stream)) events.push(item);
+      const stream = exit.outcome.stream as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+      for await (const item of host.openStream(stream)) events.push(item);
     }
   } finally {
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
   }
   await Promise.allSettled(bgTasks);

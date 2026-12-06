@@ -16,9 +16,9 @@ const space = defineCopilotOpFacts<'anthropicMessages'>();
  */
 export const stripEagerInputStreamingStage = space.defineStage({
   name: 'copilot:anthropic-messages:strip-eager-input-streaming',
+  needs: { payload: required },
   through: {
     request: {
-      needs: { payload: required },
       provides: { payload: required },
     },
   },

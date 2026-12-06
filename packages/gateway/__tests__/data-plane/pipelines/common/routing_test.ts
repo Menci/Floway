@@ -17,7 +17,7 @@ import { createResolveCandidatesStage } from '../../../../src/data-plane/pipelin
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import {
-  asEntry,
+  compile,
   createHostScope,
   ok,
   optional,
@@ -239,7 +239,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       onAnswer: async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind === 'stream') {
-          for await (const item of host.read(answer.outcome.stream)) {
+          for await (const item of host.openStream(answer.outcome.stream)) {
             if (item.ok) drainedStreamEvents += 1;
           }
         }
@@ -258,13 +258,13 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       kind: 'custom',
       defaultFlags: {} as UpstreamPlugin['defaultFlags'],
       pipelines: {
-        anthropicMessagesCountTokens: upstreamOpSpace.compose({
+        anthropicMessagesCountTokens: upstreamOpSpace.compose('mock:count-tokens', {
           entry: UPSTREAM_PIPELINE_ENTRY,
           exit: UPSTREAM_PIPELINE_EXIT,
-          ending: upstreamOpSpace.defineStage({
+          tail: upstreamOpSpace.defineStage({
             name: 'mock:count-tokens',
-            request: { needs: UPSTREAM_PIPELINE_ENTRY },
-            return: UPSTREAM_PIPELINE_EXIT,
+            needs: UPSTREAM_PIPELINE_ENTRY,
+            returns: UPSTREAM_PIPELINE_EXIT,
             execute: async () => ({
               http: { status: 200, statusText: 'OK', headers: [] },
               outcome: { kind: 'result', value: { input_tokens: 42 } },
@@ -279,14 +279,14 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
 
     const targets = buildUpstreamTargetsForOp([mockPlugin], 'anthropicMessagesCountTokens');
     const gwSpace = defineGatewayOpFacts<'anthropicMessagesCountTokens'>();
-    const pipeline = gwSpace.compose({
+    const pipeline = gwSpace.compose('test:dispatch-upstream', {
       entry: UPSTREAM_PIPELINE_ENTRY,
       exit: { http: required, outcome: required },
-      ending: createDispatchUpstreamStage('anthropicMessagesCountTokens', { billable: false }),
+      tail: createDispatchUpstreamStage('anthropicMessagesCountTokens', { billable: false }),
       targets,
     });
 
-    const entry = asEntry(pipeline);
+    const entry = compile(pipeline);
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call = host.run(entry, {
       'http.headers': [],
@@ -295,7 +295,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       payload: { body: { model: 'm', max_tokens: 1, messages: [] }, anthropicBeta: [] },
     }, { services: env.services });
     const answer = await call;
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
 
     expect(answer.outcome).toEqual({ kind: 'result', value: { input_tokens: 42 } });

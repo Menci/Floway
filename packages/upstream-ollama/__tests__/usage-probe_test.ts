@@ -9,7 +9,7 @@ import {
   isOllamaUsageEnabled,
   refreshOllamaUsageProbe,
 } from '../src/usage-probe.ts';
-import { asEntry, createHostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope } from '@floway-dev/pipeline';
 import { stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import { directFetcher, toUpstreamSnapshot, type Fetcher, type UpstreamPipelineExitFacts, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
@@ -59,7 +59,7 @@ const callChat = async (
   onUsageProbe: (path: string) => void,
   chatStatus = 200,
 ): Promise<void> => {
-  const entry = asEntry(ollamaUpstreamPlugin.pipelines.openaiChatCompletions!);
+  const compiled = compile(ollamaUpstreamPlugin.pipelines.openaiChatCompletions!);
   const pending: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
@@ -85,7 +85,7 @@ const callChat = async (
   let call: Promise<UpstreamPipelineExitFacts<'openaiChatCompletions'>> | null = null;
   try {
     call = host.run(
-      entry,
+      compiled,
       {
         'http.headers': [],
         upstream: toUpstreamSnapshot(record),
@@ -96,10 +96,10 @@ const callChat = async (
     );
     const answer = await call;
     if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.read(answer.outcome.stream)) { /* drain */ }
+      for await (const _item of host.openStream(answer.outcome.stream)) { /* drain */ }
     }
   } finally {
-    if (call !== null) host.abort(call).discard();
+    if (call !== null) host.cancel(call);
     host.close();
   }
   const settled = await Promise.allSettled(pending);
@@ -166,7 +166,7 @@ describe('Ollama usage probe', () => {
   });
 
   test('anthropicMessagesCountTokens does not arm active probes', async () => {
-    const entry = asEntry(ollamaUpstreamPlugin.pipelines.anthropicMessagesCountTokens!);
+    const compiled = compile(ollamaUpstreamPlugin.pipelines.anthropicMessagesCountTokens!);
     const pending: Promise<unknown>[] = [];
     const seenPaths: string[] = [];
     const host = createHostScope({
@@ -176,7 +176,7 @@ describe('Ollama usage probe', () => {
       },
     });
     const call = host.run(
-      entry,
+      compiled,
       {
         'http.headers': [],
         upstream: toUpstreamSnapshot(cloudRecord()),
@@ -201,7 +201,7 @@ describe('Ollama usage probe', () => {
       expect(answer.outcome).toEqual({ kind: 'result', value: { input_tokens: 5 } });
       expect('usageModelKey' in answer).toBe(false);
     } finally {
-      host.abort(call).discard();
+      host.cancel(call);
       host.close();
     }
     await Promise.allSettled(pending);

@@ -149,12 +149,10 @@ export const createEncodeOpenAIResponsesHttpStage = (
 
   return openaiResponsesHttpSpace.defineStage({
     name: 'openai-responses:encode-http',
+    needs: {
+      delivery: required,
+    },
     through: {
-      request: {
-        needs: {
-          delivery: required,
-        },
-      },
       response: {
         needs: {
           http: required,
@@ -199,14 +197,14 @@ export const createEncodeOpenAIResponsesHttpStage = (
         let terminalResponse: OpenAIResponsesResultEx | undefined;
         let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
         let streamErr: UpstreamStreamError | undefined;
-        const cursor = scope.read(outcome.stream);
+        const reader = scope.openStream(outcome.stream);
         try {
           // Drain through native `{ done: true }` so egress metering and
           // performance settle cleanly before host teardown abort.
-          for await (const item of cursor) {
+          for await (const item of reader) {
             if (!item.ok) {
               streamErr = item.error;
-              while (!(await cursor.next()).done) {
+              while (!(await reader.next()).done) {
                 // Drain terminal tail so egress settles before host teardown abort.
               }
               break;
@@ -226,7 +224,7 @@ export const createEncodeOpenAIResponsesHttpStage = (
             }
           }
         } finally {
-          cursor.discard();
+          reader.discard();
         }
 
         if (streamErr !== undefined) {

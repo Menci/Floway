@@ -20,9 +20,9 @@ import {
   type HttpPipelineEntryOutput,
 } from '../../common/index.ts';
 import {
-  asEntry,
+  compile,
   required,
-  type Entry,
+  type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
@@ -40,13 +40,13 @@ export const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | 
 
 const parseOpenAIEmbeddingsHttpStage = embeddingsSpace.defineStage({
   name: 'openaiEmbeddings:parse-http',
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.body': required,
+  },
   through: {
     request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.body': required,
-      },
       consumes: ['http.url', 'http.method', 'http.body'],
       provides: {
         modelId: required,
@@ -54,7 +54,7 @@ const parseOpenAIEmbeddingsHttpStage = embeddingsSpace.defineStage({
       },
     },
   },
-  return: {
+  returns: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -99,8 +99,8 @@ const encodeOpenAIEmbeddingsHttpStage = createEncodeScalarHttpStage<'openaiEmbed
 
 export const createOpenAIEmbeddingsEntry = (
   plugins: readonly UpstreamPlugin[],
-): Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
-  asEntry(embeddingsSpace.compose({
+): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+  compile(embeddingsSpace.compose('gateway:openai-embeddings', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -128,7 +128,7 @@ export const createOpenAIEmbeddingsEntry = (
         ],
       }),
     ],
-    ending: createDispatchUpstreamStage('openaiEmbeddings', {
+    tail: createDispatchUpstreamStage('openaiEmbeddings', {
       name: 'openaiEmbeddings:dispatch-upstream',
       billable: true,
     }),

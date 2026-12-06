@@ -14,8 +14,8 @@ import {
 import {
   ok,
   required,
-  type ManagedStream,
   type Result,
+  type Stream,
 } from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_WEB_SEARCH_ERROR_CODES,
@@ -700,15 +700,15 @@ const runWebSearchStopHandler = async function* (
 
 export const rewriteAnthropicMessagesWebSearchStreamToNative = (
   scope: StreamWrapperScope,
-  source: ManagedStream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
+  source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
   state: Exclude<AnthropicMessagesWebSearchShimState, { mode: 'inactive' }>,
   backend?: ActiveAnthropicMessagesWebSearchBackend,
-): ManagedStream<AnthropicMessagesStreamEventEx, UpstreamStreamError> => {
+): Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> => {
   if (state.mode === 'active' && backend === undefined) {
     throw new Error('Active messages web-search rewrite requires a search backend.');
   }
 
-  return scope.wrapStream(source, cursor => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+  return scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
     const shimState: ShimStreamingState = {
       downstreamIndexOffset: 0,
       currentSearchUseCount: state.priorSearchUseCount,
@@ -853,11 +853,11 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = (
     };
 
     try {
-      for await (const item of cursor) {
+      for await (const item of reader) {
         if (!item.ok) {
           deferredEvents = [];
           if (!terminated) yield item;
-          while (!(await cursor.next()).done) {
+          while (!(await reader.next()).done) {
             // Drain to native EOF so egress metering/performance settle cleanly.
           }
           return;
@@ -869,7 +869,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = (
         throw new Error('intercepted web search ended before its content block closed.');
       }
     } finally {
-      cursor.discard();
+      reader.discard();
     }
   })());
 };
@@ -900,12 +900,12 @@ export const shouldRunWebSearchShim = (
 // shape.
 export const anthropicMessagesWebSearchShimStage = anthropicMessagesFacts.defineStage({
   name: 'anthropic-messages:web-search-shim',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -915,7 +915,7 @@ export const anthropicMessagesWebSearchShimStage = anthropicMessagesFacts.define
       provides: { outcome: required },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },

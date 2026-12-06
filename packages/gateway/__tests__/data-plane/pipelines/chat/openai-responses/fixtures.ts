@@ -33,11 +33,11 @@ import {
   type TestPipelineEnv,
 } from '../../common/test-fixtures.ts';
 import {
-  asEntry,
+  compile,
   createHostScope,
   ok,
   required,
-  type Entry,
+  type CompiledPipeline,
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
@@ -234,21 +234,19 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
   const genSpace = defineUpstreamOpFacts<'openaiResponses'>();
   const compactSpace = defineUpstreamOpFacts<'openaiResponsesCompact'>();
 
-  const genPipeline = genSpace.compose({
+  const genPipeline = genSpace.compose(`test-plugin:${kind}:openaiResponses`, {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
     stages: [],
-    ending: genSpace.defineStage({
+    tail: genSpace.defineStage({
       name: `test-plugin:${kind}:openaiResponses`,
-      request: {
-        needs: {
-          upstream: required,
-          model: required,
-          payload: required,
-          'http.headers': required,
-        },
+      needs: {
+        upstream: required,
+        model: required,
+        payload: required,
+        'http.headers': required,
       },
-      return: UPSTREAM_PIPELINE_EXIT,
+      returns: UPSTREAM_PIPELINE_EXIT,
       execute: async (facts, scope) => {
         // Trigger capture fetch so inference dial hook stamps TTFT start when configured.
         await (await scope.services.fetcher(facts.upstream, { capture: true })('https://upstream.test/v1/responses', { method: 'POST' })).text();
@@ -287,21 +285,19 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
     }),
   });
 
-  const compactPipeline = compactSpace.compose({
+  const compactPipeline = compactSpace.compose(`test-plugin:${kind}:openaiResponsesCompact`, {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
     stages: [],
-    ending: compactSpace.defineStage({
+    tail: compactSpace.defineStage({
       name: `test-plugin:${kind}:openaiResponsesCompact`,
-      request: {
-        needs: {
-          upstream: required,
-          model: required,
-          payload: required,
-          'http.headers': required,
-        },
+      needs: {
+        upstream: required,
+        model: required,
+        payload: required,
+        'http.headers': required,
       },
-      return: UPSTREAM_PIPELINE_EXIT,
+      returns: UPSTREAM_PIPELINE_EXIT,
       execute: async (facts, scope) => {
         await (await scope.services.fetcher(facts.upstream, { capture: true })('https://upstream.test/v1/responses/compact', { method: 'POST' })).text();
         if (handlers.onCompact !== undefined) {
@@ -357,14 +353,14 @@ export const createStubPeerBodies = (
   const geminiSpace = defineChatOpFacts<'geminiGenerateContent'>();
   const chatSpace = defineChatOpFacts<'openaiChatCompletions'>();
 
-  const anthropicPipeline = anthropicSpace.compose({
+  const anthropicPipeline = anthropicSpace.compose('test-peer:anthropicMessages', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [],
-    ending: anthropicSpace.defineStage({
+    tail: anthropicSpace.defineStage({
       name: 'test-peer:anthropicMessages',
-      request: { needs: CHAT_BODY_ENTRY },
-      return: CHAT_BODY_EXIT,
+      needs: CHAT_BODY_ENTRY,
+      returns: CHAT_BODY_EXIT,
       execute: async () => ({
         http: null,
         outcome: {
@@ -375,14 +371,14 @@ export const createStubPeerBodies = (
     }),
   });
 
-  const geminiPipeline = geminiSpace.compose({
+  const geminiPipeline = geminiSpace.compose('test-peer:geminiGenerateContent', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [],
-    ending: geminiSpace.defineStage({
+    tail: geminiSpace.defineStage({
       name: 'test-peer:geminiGenerateContent',
-      request: { needs: CHAT_BODY_ENTRY },
-      return: CHAT_BODY_EXIT,
+      needs: CHAT_BODY_ENTRY,
+      returns: CHAT_BODY_EXIT,
       execute: async () => ({
         http: null,
         outcome: {
@@ -393,14 +389,14 @@ export const createStubPeerBodies = (
     }),
   });
 
-  const chatPipeline = chatSpace.compose({
+  const chatPipeline = chatSpace.compose('test-peer:openaiChatCompletions', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [],
-    ending: chatSpace.defineStage({
+    tail: chatSpace.defineStage({
       name: 'test-peer:openaiChatCompletions',
-      request: { needs: CHAT_BODY_ENTRY },
-      return: CHAT_BODY_EXIT,
+      needs: CHAT_BODY_ENTRY,
+      returns: CHAT_BODY_EXIT,
       execute: async (facts, scope) => {
         const chunks = handlers.chatCompletionsEvents !== undefined
           ? await handlers.chatCompletionsEvents({ model: facts.model, payload: facts.payload })
@@ -461,14 +457,14 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
   const imgEditSpace = defineGatewayOpFacts<'openaiImagesEdits'>();
   const alphaSpace = defineGatewayOpFacts<'alphaSearch'>();
 
-  const imageGenerations: HostedToolsSubRequestEntries['imageGenerations'] = asEntry(imgGenSpace.compose({
+  const imageGenerations: HostedToolsSubRequestEntries['imageGenerations'] = compile(imgGenSpace.compose('test-subreq:imageGenerations', {
     entry: { 'http.headers': required, modelId: required, payload: required },
     exit: { http: required, outcome: required },
     stages: [],
-    ending: imgGenSpace.defineStage({
+    tail: imgGenSpace.defineStage({
       name: 'test-subreq:imageGenerations',
-      request: { needs: { 'http.headers': required, modelId: required, payload: required } },
-      return: { http: required, outcome: required },
+      needs: { 'http.headers': required, modelId: required, payload: required },
+      returns: { http: required, outcome: required },
       execute: async (facts, scope) => {
         if (handlers.onImageGenerations !== undefined) {
           return await handlers.onImageGenerations(facts, scope.services);
@@ -487,14 +483,14 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
     }),
   }));
 
-  const imageEdits: HostedToolsSubRequestEntries['imageEdits'] = asEntry(imgEditSpace.compose({
+  const imageEdits: HostedToolsSubRequestEntries['imageEdits'] = compile(imgEditSpace.compose('test-subreq:imageEdits', {
     entry: { 'http.headers': required, modelId: required, payload: required },
     exit: { http: required, outcome: required },
     stages: [],
-    ending: imgEditSpace.defineStage({
+    tail: imgEditSpace.defineStage({
       name: 'test-subreq:imageEdits',
-      request: { needs: { 'http.headers': required, modelId: required, payload: required } },
-      return: { http: required, outcome: required },
+      needs: { 'http.headers': required, modelId: required, payload: required },
+      returns: { http: required, outcome: required },
       execute: async (facts, scope) => {
         if (handlers.onImageEdits !== undefined) {
           return await handlers.onImageEdits(facts, scope.services);
@@ -513,14 +509,14 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
     }),
   }));
 
-  const alphaSearch: HostedToolsSubRequestEntries['alphaSearch'] = asEntry(alphaSpace.compose({
+  const alphaSearch: HostedToolsSubRequestEntries['alphaSearch'] = compile(alphaSpace.compose('test-subreq:alphaSearch', {
     entry: { 'http.headers': required, payload: required },
     exit: { http: required, outcome: required },
     stages: [],
-    ending: alphaSpace.defineStage({
+    tail: alphaSpace.defineStage({
       name: 'test-subreq:alphaSearch',
-      request: { needs: { 'http.headers': required, payload: required } },
-      return: { http: required, outcome: required },
+      needs: { 'http.headers': required, payload: required },
+      returns: { http: required, outcome: required },
       execute: async (facts, scope) => {
         if (handlers.onAlphaSearch !== undefined) {
           return await handlers.onAlphaSearch(facts, scope.services);
@@ -550,7 +546,7 @@ export const buildTestResponsesEntries = (options: {
 });
 
 export const invokeHttpEntry = async (
-  entry: Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>,
+  entry: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>,
   env: TestPipelineEnv,
   options: {
     readonly path?: string;
@@ -627,7 +623,7 @@ export const parseSseEvents = (text: string): readonly { readonly event?: string
 };
 
 export const runWithHost = async <I, O>(
-  entry: Entry<I, O, GatewayServices>,
+  entry: CompiledPipeline<I, O, GatewayServices>,
   facts: I,
   services: GatewayServices,
 ): Promise<{ readonly answer: O; readonly bg: Promise<unknown>[]; readonly cleanup: () => void }> => {
@@ -642,7 +638,7 @@ export const runWithHost = async <I, O>(
     answer,
     bg,
     cleanup: () => {
-      host.abort(call).discard();
+      host.cancel(call);
       host.close();
     },
   };

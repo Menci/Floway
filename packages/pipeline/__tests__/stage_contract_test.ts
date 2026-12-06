@@ -13,8 +13,8 @@ describe('Floway stage contract test helpers', () => {
 
     const goodStage = space.defineStage({
       name: 'good-handoff',
+      needs: { value: required },
       through: {
-        request: { needs: { value: required } },
         response: { needs: { answer: required }, provides: { answer: required } },
       },
       execute: async (facts, scope) => {
@@ -25,8 +25,8 @@ describe('Floway stage contract test helpers', () => {
 
     const buggyDroppingStage = space.defineStage({
       name: 'drops-open-set',
+      needs: { value: required },
       through: {
-        request: { needs: { value: required } },
         response: { needs: { answer: required }, provides: { answer: required } },
       },
       execute: async (facts, scope) => {
@@ -62,7 +62,7 @@ describe('Floway stage contract test helpers', () => {
 
     const intoStage = space.defineStage({
       name: 'into-canary',
-      request: { needs: { value: required } },
+      needs: { value: required },
       into: { branch: { response: { needs: { answer: required } } } },
       execute: async (facts, scope) => await scope.into.branch(facts),
     });
@@ -83,20 +83,20 @@ describe('Floway stage contract test helpers', () => {
     });
     expect(intoRes.answer).toEqual({ answer: 10 });
 
-    const termStage = space.defineStage({
-      name: 'term-canary',
-      request: { needs: { value: required } },
-      return: { answer: required },
+    const tailStage = space.defineStage({
+      name: 'tail-canary',
+      needs: { value: required },
+      returns: { answer: required },
       execute: async facts => ({ answer: facts.value + 5 }),
     });
-    const termRes = await runTerminalStageContract({
+    const tailRes = await runTerminalStageContract({
       space,
-      stage: termStage,
+      stage: tailStage,
       entry: { value: required },
       exit: { answer: required },
       facts: { value: 10 },
       services: {},
     });
-    expect(termRes.answer).toEqual({ answer: 15 });
+    expect(tailRes.answer).toEqual({ answer: 15 });
   });
 });

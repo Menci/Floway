@@ -28,7 +28,7 @@ export interface StreamCompletenessStageOptions<Op extends UpstreamOp> {
 // events (Anthropic Messages, Gemini GenerateContent, OpenAI Responses).
 export const createStreamCompletenessStage = <Op extends UpstreamOp>(
   options: StreamCompletenessStageOptions<Op>,
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices, 'through'> => {
+): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
   const space = defineGatewayOpFacts<Op>();
   const stageName = options.name ?? 'chat:stream-completeness';
 
@@ -44,9 +44,9 @@ export const createStreamCompletenessStage = <Op extends UpstreamOp>(
       const answer = await scope.next(facts);
       if (answer.outcome.kind !== 'stream') return answer;
 
-      const wrappedStream = scope.wrapStream(answer.outcome.stream, (cursor, producer) => (async function* () {
+      const wrappedStream = scope.transformStream(answer.outcome.stream, (reader, producer) => (async function* () {
         const tracker = options.createTracker();
-        for await (const item of cursor) {
+        for await (const item of reader) {
           if (!item.ok) {
             yield item;
             return;

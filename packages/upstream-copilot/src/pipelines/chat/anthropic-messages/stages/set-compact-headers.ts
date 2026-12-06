@@ -110,9 +110,9 @@ const space = defineCopilotOpFacts<'anthropicMessages'>();
 
 export const setCompactHeadersStage = space.defineStage({
   name: 'copilot:anthropic-messages:set-compact-headers',
+  needs: { payload: required, 'copilot.headers': required },
   through: {
     request: {
-      needs: { payload: required, 'copilot.headers': required },
       provides: { 'copilot.headers': required },
     },
   },

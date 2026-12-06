@@ -24,9 +24,9 @@ const space = copilotBaseFacts.extend<{ payload: { readonly input: readonly Cano
 
 export const setVisionHeaderStage = space.defineStage({
   name: 'copilot:openai-responses:set-vision-header',
+  needs: { payload: required, 'copilot.headers': required },
   through: {
     request: {
-      needs: { payload: required, 'copilot.headers': required },
       provides: { 'copilot.headers': required },
     },
   },

@@ -5,7 +5,7 @@ import { OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, fetchOllamaAccount, refreshOllama
 import { assertOllamaUpstreamRecord } from '../src/config.ts';
 import { ollamaUpstreamPlugin } from '../src/index.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
-import { asEntry, createHostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope } from '@floway-dev/pipeline';
 import { stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import { directFetcher, toUpstreamSnapshot, type Fetcher, type UpstreamPipelineExitFacts, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
@@ -66,7 +66,7 @@ const callChat = async (
   repo: UpstreamRuntimeRepo,
   onCall: (pathname: string) => void,
 ): Promise<void> => {
-  const entry = asEntry(ollamaUpstreamPlugin.pipelines.openaiChatCompletions!);
+  const compiled = compile(ollamaUpstreamPlugin.pipelines.openaiChatCompletions!);
   const pending: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
@@ -86,7 +86,7 @@ const callChat = async (
   let call: Promise<UpstreamPipelineExitFacts<'openaiChatCompletions'>> | null = null;
   try {
     call = host.run(
-      entry,
+      compiled,
       {
         'http.headers': [],
         upstream: toUpstreamSnapshot(record),
@@ -97,10 +97,10 @@ const callChat = async (
     );
     const answer = await call;
     if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.read(answer.outcome.stream)) { /* drain */ }
+      for await (const _item of host.openStream(answer.outcome.stream)) { /* drain */ }
     }
   } finally {
-    if (call !== null) host.abort(call).discard();
+    if (call !== null) host.cancel(call);
     host.close();
   }
   const settled = await Promise.allSettled(pending);

@@ -31,7 +31,7 @@ import { githubApiOrigin } from './github-host.ts';
 import { resolveCopilotQuotaUnlimited } from './quota-entitlement.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
 import { copilotMetrics } from './upstream-metrics.ts';
-import { headersToPlainEntries, type HeaderValue, type ProducerScope } from '@floway-dev/pipeline';
+import { headersToPlainEntries, type HeaderValue, type StageScope } from '@floway-dev/pipeline';
 import { recordUpstreamMetrics, type Fetcher, type UpstreamRuntimeRepo, type UpstreamServices } from '@floway-dev/upstream';
 
 // One quota bucket. A seat reports three kinds of bucket and both sources spell
@@ -327,7 +327,7 @@ export const putCopilotQuota = async (
 export const detachCopilotQuotaCapture = (
   upstreamId: string,
   headers: QuotaHeaderSource,
-  scope: Pick<ProducerScope<UpstreamServices>, 'detach' | 'services'>,
+  scope: Pick<StageScope<UpstreamServices>, 'detach' | 'services'>,
 ): void => {
   let snapshot: CopilotQuotaSnapshot | null;
   try {
@@ -337,11 +337,11 @@ export const detachCopilotQuotaCapture = (
     return;
   }
   if (snapshot === null) return;
-  scope.detach(async workerScope => {
+  scope.detach(async services => {
     try {
-      await putCopilotQuota(upstreamId, snapshot, workerScope.services.repo);
+      await putCopilotQuota(upstreamId, snapshot, services.repo);
     } catch (error) {
-      workerScope.services.log.warn(`Failed to persist Copilot quota snapshot for ${upstreamId}`, { error });
+      services.log.warn(`Failed to persist Copilot quota snapshot for ${upstreamId}`, { error });
     }
   });
 };

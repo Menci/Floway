@@ -3,9 +3,9 @@ import {
   ok,
   required,
   type HttpHeaders,
-  type ManagedStream,
   type Result,
   type Stage,
+  type Stream,
 } from '@floway-dev/pipeline';
 import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
 import type {
@@ -28,14 +28,14 @@ export interface RunCopilotStageResult<Op extends UpstreamOp> {
 
 export const runCopilotStage = async <Op extends UpstreamOp>(options: {
   readonly op: Op;
-  readonly stage: Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices, 'through'>;
+  readonly stage: Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices>;
   readonly payload: UpstreamRequestPayload<Op>;
   readonly headers?: HttpHeaders;
   readonly model?: UpstreamModel;
   readonly services?: UpstreamServices;
   readonly streamEvents?: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[] | (() => AsyncIterable<Result<UpstreamStreamEvent<Op>, UpstreamStreamError>>);
   readonly outcome?: UpstreamOutcome<Op>;
-  readonly onStream?: (stream: ManagedStream<UpstreamStreamEvent<Op>, UpstreamStreamError>, read: <T, E>(s: ManagedStream<T, E>) => AsyncIterable<Result<T, E>>) => Promise<void>;
+  readonly onStream?: (stream: Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>, read: <T, E>(s: Stream<T, E>) => AsyncIterable<Result<T, E>>) => Promise<void>;
 }): Promise<RunCopilotStageResult<Op>> => {
   const space = defineCopilotOpFacts<Op>();
   let forwardedPayload!: UpstreamRequestPayload<Op>;
@@ -106,11 +106,11 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
     },
     onAnswer: async (answer, host) => {
       if (answer.outcome.kind === 'stream') {
-        const stream = answer.outcome.stream as ManagedStream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+        const stream = answer.outcome.stream as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
         if (options.onStream !== undefined) {
-          await options.onStream(stream, s => host.read(s));
+          await options.onStream(stream, s => host.openStream(s));
         } else {
-          for await (const item of host.read(stream)) collected.push(item);
+          for await (const item of host.openStream(stream)) collected.push(item);
         }
       }
     },

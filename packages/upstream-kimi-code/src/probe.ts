@@ -3,7 +3,7 @@ import { kimiCodeFetch, readKimiCodeJson } from './fetch.ts';
 import { readKimiCodeUpstreamState, readKimiCodeAccount, type KimiCodeAccount, type KimiCodeObservation, type KimiCodeUpstreamState } from './state.ts';
 import { kimiCodeMetrics } from './upstream-metrics.ts';
 import { readKimiCodeUsage } from './usage.ts';
-import type { ProducerScope } from '@floway-dev/pipeline';
+import type { StageScope } from '@floway-dev/pipeline';
 import { identityWrapUpstreamCall, recordUpstreamMetrics, runScheduledUsageRefresh, type Fetcher, type UpstreamRecord, type UpstreamRuntimeRepo, type UpstreamScheduledOptions, type UpstreamServices, type UpstreamSnapshot } from '@floway-dev/upstream';
 
 // Request-triggered probes require the last persisted attempt to be at least one
@@ -102,12 +102,12 @@ export const refreshKimiCodeAccountProbe = (
 export const detachKimiCodeProbes = (
   upstream: UpstreamSnapshot,
   config: KimiCodeUpstreamConfig,
-  scope: Pick<ProducerScope<UpstreamServices>, 'detach'>,
+  scope: Pick<StageScope<UpstreamServices>, 'detach'>,
   forceUsage: boolean,
 ): void => {
   if (upstream.id === '') return;
-  scope.detach(async workerScope => {
-    const repo = workerScope.services.repo;
+  scope.detach(async services => {
+    const repo = services.repo;
     const saved = await repo.upstreams.getById(upstream.id);
     if (saved === null) return;
     const savedConfig = assertKimiCodeUpstreamRecord(saved).config;
@@ -115,13 +115,13 @@ export const detachKimiCodeProbes = (
 
     const state = readKimiCodeUpstreamState(saved.state);
     const now = Date.now();
-    const fetcher = workerScope.services.fetcher(upstream);
+    const fetcher = services.fetcher(upstream);
     const tasks: Promise<unknown>[] = [];
 
     if (forceUsage || state.usageProbe === null || now - state.usageProbe.attemptedAt >= USAGE_INTERVAL_MS) {
       tasks.push(
         refreshKimiCodeUsageProbe(upstream.id, config, fetcher, repo).catch((error: unknown) => {
-          workerScope.services.log.warn(`Failed to refresh Kimi Code usage for ${upstream.id}`, { error });
+          services.log.warn(`Failed to refresh Kimi Code usage for ${upstream.id}`, { error });
         }),
       );
     }
@@ -129,7 +129,7 @@ export const detachKimiCodeProbes = (
     if (state.accountProbe === null || now - state.accountProbe.attemptedAt >= ACCOUNT_INTERVAL_MS) {
       tasks.push(
         refreshKimiCodeAccountProbe(upstream.id, config, fetcher, repo).catch((error: unknown) => {
-          workerScope.services.log.warn(`Failed to refresh Kimi Code account for ${upstream.id}`, { error });
+          services.log.warn(`Failed to refresh Kimi Code account for ${upstream.id}`, { error });
         }),
       );
     }

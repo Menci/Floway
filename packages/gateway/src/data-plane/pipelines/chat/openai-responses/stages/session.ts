@@ -25,8 +25,8 @@ import {
   ok,
   optional,
   required,
-  type ManagedStream,
   type Result,
+  type Stream,
 } from '@floway-dev/pipeline';
 import {
   isOpenAIResponsesCompactionItem,
@@ -123,7 +123,7 @@ const prepareSessionInput = async <
 // referencing `previous_response_id` always observes the committed snapshot.
 export const wrapOpenAIResponsesSessionOutputStream = (
   scope: StreamWrapperScope,
-  source: ManagedStream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   options: {
     readonly store: OpenAIResponsesStatefulStore;
     readonly wsSession: OpenAIResponsesWsSession | undefined;
@@ -131,7 +131,7 @@ export const wrapOpenAIResponsesSessionOutputStream = (
     readonly originalRequest: CanonicalOpenAIResponsesPayload;
     readonly createdAt: number;
   },
-): ManagedStream<OpenAIResponsesStreamEventEx, UpstreamStreamError> => {
+): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> => {
   const { store, wsSession, responseId, originalRequest, createdAt } = options;
   const resourceSources = {
     request: originalRequest,
@@ -139,7 +139,7 @@ export const wrapOpenAIResponsesSessionOutputStream = (
     stored: store.writesState,
   };
 
-  return scope.wrapStream(source, cursor =>
+  return scope.transformStream(source, reader =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
       const finalizedOutputIds = new Map<number, string>();
       let sawCompactionItem = false;
@@ -178,7 +178,7 @@ export const wrapOpenAIResponsesSessionOutputStream = (
         completeOpenAIResponsesEventResource(event, resourceSources) as OpenAIResponsesStreamEventEx;
 
       try {
-        for await (const item of cursor) {
+        for await (const item of reader) {
           if (!item.ok) {
             yield item;
             return;
@@ -230,7 +230,7 @@ export const wrapOpenAIResponsesSessionOutputStream = (
             }
             sawTerminal = true;
             yield ok(emitCompletedResource({ ...event, response: withResponseId(event.response) }));
-            // Keep draining `cursor` to native `{ done: true }` so egress metering
+            // Keep draining `reader` to native `{ done: true }` so egress metering
             // and performance settle cleanly before host teardown.
             continue;
           }
@@ -244,7 +244,7 @@ export const wrapOpenAIResponsesSessionOutputStream = (
           yield item;
         }
       } finally {
-        cursor.discard();
+        reader.discard();
       }
     })());
 };
@@ -280,12 +280,12 @@ const persistCompactionOutput = async (
 // WebSocket turns.
 export const openaiResponsesHttpSessionStage = openaiResponsesHttpSpace.defineStage({
   name: 'openai-responses:session',
+  needs: {
+    payload: required,
+    delivery: required,
+  },
   through: {
     request: {
-      needs: {
-        payload: required,
-        delivery: required,
-      },
       provides: {
         payload: required,
       },
@@ -300,7 +300,7 @@ export const openaiResponsesHttpSessionStage = openaiResponsesHttpSpace.defineSt
       },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
@@ -338,11 +338,11 @@ export const openaiResponsesHttpSessionStage = openaiResponsesHttpSpace.defineSt
 
 export const openaiResponsesCompactSessionStage = openaiResponsesCompactSpace.defineStage({
   name: 'openai-responses:compact:session',
+  needs: {
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -357,7 +357,7 @@ export const openaiResponsesCompactSessionStage = openaiResponsesCompactSpace.de
       },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
@@ -391,14 +391,14 @@ export const openaiResponsesCompactSessionStage = openaiResponsesCompactSpace.de
 
 export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketSpace.defineStage({
   name: 'openai-responses:ws-session',
+  needs: {
+    payload: required,
+    delivery: required,
+    'ws.responseId': optional,
+    'ws.sessionId': optional,
+  },
   through: {
     request: {
-      needs: {
-        payload: required,
-        delivery: required,
-        'ws.responseId': optional,
-        'ws.sessionId': optional,
-      },
       provides: {
         payload: required,
       },
@@ -413,7 +413,7 @@ export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketSpac
       },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },

@@ -95,13 +95,13 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 // references are left untouched.
 export const createCompressImagesStage = <Op extends ResponsesOp>(
   op: Op,
-): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices, 'through'> => {
+): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
   const space = defineCopilotOpFacts<Op>();
   return space.defineStage({
     name: `copilot:${op}:compress-images`,
+    needs: { payload: required, model: required },
     through: {
       request: {
-        needs: { payload: required, model: required },
         provides: { payload: required },
       },
     },

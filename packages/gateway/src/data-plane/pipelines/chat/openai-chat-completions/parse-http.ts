@@ -8,13 +8,13 @@ const textDecoder = new TextDecoder();
 
 export const parseOpenAIChatCompletionsHttpStage = openaiChatCompletionsFacts.defineStage({
   name: 'openai-chat-completions:parse-http',
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.body': required,
+  },
   through: {
     request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.body': required,
-      },
       consumes: ['http.url', 'http.method', 'http.body'],
       provides: {
         delivery: required,
@@ -23,7 +23,7 @@ export const parseOpenAIChatCompletionsHttpStage = openaiChatCompletionsFacts.de
       },
     },
   },
-  return: {
+  returns: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,

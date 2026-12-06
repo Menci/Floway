@@ -44,8 +44,7 @@ const mergeDumpTokenUsages = (entries: readonly UsageEntry[]): TokenUsage | null
 export const recordUsageStage: Stage<
   GatewayBaseRequestFacts,
   GatewayBaseResponseFacts,
-  GatewayServices,
-  'through'
+  GatewayServices
 > = gatewayBaseFacts.defineStage({
   name: 'gateway:record-usage',
   through: {
@@ -57,9 +56,9 @@ export const recordUsageStage: Stage<
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);
     const { usage, ...rest } = answer;
-    // Call `scope.read` synchronously before `scope.detach` while the stage
-    // scope is open; `WorkerScope` exposes only `log` and `services`.
-    const usagePromise = scope.read(usage);
+    // Call `usage.read()` synchronously before `scope.detach` so `readCount`
+    // increments before teardown and `dump.trackMetadata` receives the same promise.
+    const usagePromise = usage.read();
     const keyId = scope.services.auth.apiKey.id;
     const dump = scope.services.dump;
 
@@ -75,7 +74,7 @@ export const recordUsageStage: Stage<
       dump.trackMetadata(usagePromise.then(stampDump, () => {}));
     }
 
-    scope.detach(async workerScope => {
+    scope.detach(async services => {
       const entries = await usagePromise;
       if (entries.length === 0) return;
       stampDump(entries);
@@ -85,7 +84,7 @@ export const recordUsageStage: Stage<
           entry.identity,
           entry.quantities,
           entry.pricingFacts,
-          workerScope.services.gatewayRepo,
+          services.gatewayRepo,
         );
       }
     });

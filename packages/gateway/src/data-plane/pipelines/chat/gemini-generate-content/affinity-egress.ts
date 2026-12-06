@@ -6,8 +6,8 @@ import {
 import {
   ok,
   required,
-  type ManagedStream,
   type Result,
+  type Stream,
 } from '@floway-dev/pipeline';
 import { captureExtras } from '@floway-dev/protocols/common';
 import {
@@ -45,17 +45,17 @@ interface GeminiGenerateContentResult extends Omit<WireResult, 'candidates'> {
 // https://github.com/googleapis/go-genai/blob/dc282483e1a68eaeb64faa9fa9877dd4a7ad1887/chats.go#L49-L75
 export const wrapGeminiGenerateContentAffinityEgress = (
   scope: StreamWrapperScope,
-  source: ManagedStream<GeminiGenerateContentStreamEvent, UpstreamStreamError>,
+  source: Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError>,
   options: AffinityEgressOptions,
-): ManagedStream<GeminiGenerateContentStreamEvent, UpstreamStreamError> =>
-  scope.wrapStream(source, cursor => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
+): Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError> =>
+  scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
     const anchoredCandidates = new Set<number>();
     const suppressedEvents = new WeakSet<GeminiGenerateContentResult>();
     let pending: GeminiGenerateContentResult | undefined;
 
     let terminated = false;
     try {
-      for await (const item of cursor) {
+      for await (const item of reader) {
         if (!item.ok) {
           if (!terminated && pending !== undefined) {
             const wrapped = await wrapGeminiGenerateContentEventAffinity(
@@ -70,7 +70,7 @@ export const wrapGeminiGenerateContentAffinityEgress = (
             pending = undefined;
           }
           if (!terminated) yield item;
-          while (!(await cursor.next()).done) {
+          while (!(await reader.next()).done) {
             // Drain to native EOF so egress metering/performance settle cleanly.
           }
           return;
@@ -123,7 +123,7 @@ export const wrapGeminiGenerateContentAffinityEgress = (
         if (!suppressedEvents.has(wrapped)) yield ok(wrapped);
       }
     } finally {
-      cursor.discard();
+      reader.discard();
     }
   })());
 
@@ -466,10 +466,8 @@ const transferCandidateMetadataForward = (
 
 export const geminiGenerateContentAffinityEgressStage = geminiGenerateContentFacts.defineStage({
   name: 'gemini-generate-content:affinity-egress',
+  needs: { candidate: required },
   through: {
-    request: {
-      needs: { candidate: required },
-    },
     response: {
       needs: { outcome: required },
       provides: { outcome: required },

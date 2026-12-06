@@ -22,8 +22,8 @@ import {
   type HttpPipelineEntryOutput,
 } from '../../common/index.ts';
 import {
-  asEntry,
-  type Entry,
+  compile,
+  type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-completions';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
@@ -41,7 +41,7 @@ export interface CreateOpenAICompletionsEntriesDeps {
 }
 
 export interface OpenAICompletionsEntries {
-  readonly generate: Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
+  readonly generate: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
   readonly panicResponse: (error: unknown) => Response;
 }
 
@@ -50,7 +50,7 @@ export interface OpenAICompletionsEntries {
 export const createOpenAICompletionsEntries = (
   deps: CreateOpenAICompletionsEntriesDeps,
 ): OpenAICompletionsEntries => {
-  const pipeline = openaiCompletionsFacts.compose({
+  const pipeline = openaiCompletionsFacts.compose('gateway:openai-completions', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -75,7 +75,7 @@ export const createOpenAICompletionsEntries = (
       }),
       openaiCompletionsComputeUsageStage,
     ],
-    ending: createDispatchUpstreamStage('openaiCompletions', {
+    tail: createDispatchUpstreamStage('openaiCompletions', {
       name: 'openai-completions:dispatch-upstream',
       billable: true,
     }),
@@ -83,7 +83,7 @@ export const createOpenAICompletionsEntries = (
   });
 
   return {
-    generate: asEntry(pipeline),
+    generate: compile(pipeline),
     panicResponse: openaiCompletionsPanicResponse,
   };
 };

@@ -17,7 +17,7 @@ import {
   makeTestCandidate,
 } from '../../common/test-fixtures.ts';
 import {
-  asEntry,
+  compile,
   createHostScope,
   err,
   ok,
@@ -48,13 +48,13 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
     const responsesSpace = defineGatewayOpFacts<'openaiResponses'>();
 
     const runScenario = async (targetMode: 'ok' | 'stream-err' | 'upstream-api-error' | 'input-error') => {
-      const targetBody = responsesSpace.compose({
+      const targetBody = responsesSpace.compose('target:responses', {
         entry: CHAT_BODY_ENTRY,
         exit: CHAT_BODY_EXIT,
-        ending: responsesSpace.defineStage({
+        tail: responsesSpace.defineStage({
           name: 'target:responses',
-          request: { needs: CHAT_BODY_ENTRY },
-          return: CHAT_BODY_EXIT,
+          needs: CHAT_BODY_ENTRY,
+          returns: CHAT_BODY_EXIT,
           execute: async (_facts, scope) => {
             if (targetMode === 'upstream-api-error') {
               return {
@@ -87,13 +87,13 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
         }),
       });
 
-      const sourceBody = chatSpace.compose({
+      const sourceBody = chatSpace.compose('source:chat-dispatch', {
         entry: CHAT_BODY_ENTRY,
         exit: CHAT_BODY_EXIT,
-        ending: chatSpace.defineStage({
+        tail: chatSpace.defineStage({
           name: 'source:chat-dispatch',
-          request: { needs: CHAT_BODY_ENTRY },
-          return: CHAT_BODY_EXIT,
+          needs: CHAT_BODY_ENTRY,
+          returns: CHAT_BODY_EXIT,
           into: {
             openaiResponses: createTranslateEdge(responsesSpace),
           },
@@ -150,7 +150,7 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
       });
 
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
-      const call = host.run(asEntry(sourceBody), {
+      const call = host.run(compile(sourceBody), {
         'http.headers': [],
         candidate,
         upstream: candidate.upstream,
@@ -160,11 +160,11 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
       const answer = await call;
       const items: Array<{ ok: boolean; value?: unknown; error?: unknown }> = [];
       if (answer.outcome.kind === 'stream') {
-        for await (const item of host.read(answer.outcome.stream)) {
+        for await (const item of host.openStream(answer.outcome.stream)) {
           items.push(item);
         }
       }
-      host.abort(call).discard();
+      host.cancel(call);
       host.close();
       return { answer, items };
     };

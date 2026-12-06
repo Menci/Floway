@@ -12,9 +12,8 @@ import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import {
   getHeader,
   required,
-  type HostScope,
+  type Scope,
   type Stage,
-  type WorkerScope,
 } from '@floway-dev/pipeline';
 import type {
   HttpResponseFact,
@@ -67,7 +66,7 @@ const runFailoverLoop = async <
 >(
   items: readonly TItem[],
   stageName: string,
-  scope: Pick<HostScope, 'signal' | 'abort'> & WorkerScope<GatewayServices>,
+  scope: Pick<Scope, 'signal' | 'cancel'> & { readonly services: GatewayServices },
   next: (facts: TNextFacts) => Promise<TAnswer>,
   project: (item: TItem) => { readonly candidate: GatewayModelCandidate; readonly facts: TNextFacts },
 ): Promise<TAnswer | FailoverAnswer<Op>> => {
@@ -107,7 +106,7 @@ const runFailoverLoop = async <
       // Any non-error outcome (`stream` or `result`) ends candidate selection immediately.
       if (answer.outcome.kind !== 'error') {
         if (selected !== null) {
-          scope.abort(selected.call).discard();
+          scope.cancel(selected.call);
           selected = null;
         }
         scope.services.dump?.setUpstream(candidate.upstream.id);
@@ -116,7 +115,7 @@ const runFailoverLoop = async <
 
       if (scope.signal.aborted) {
         if (selected !== null) {
-          scope.abort(selected.call).discard();
+          scope.cancel(selected.call);
           selected = null;
         }
         return answer;
@@ -124,12 +123,12 @@ const runFailoverLoop = async <
 
       const time = retryTimeForError(answer);
       if (selected !== null && earliestRetryTime !== null && (time === null || time >= earliestRetryTime)) {
-        scope.abort(call).discard();
+        scope.cancel(call);
         continue;
       }
 
       if (selected !== null) {
-        scope.abort(selected.call).discard();
+        scope.cancel(selected.call);
       }
       selected = {
         call,
@@ -156,7 +155,7 @@ const runFailoverLoop = async <
     return winner.answer;
   } catch (error) {
     if (selected !== null) {
-      scope.abort(selected.call).discard();
+      scope.cancel(selected.call);
       selected = null;
     }
     throw error;
@@ -165,7 +164,7 @@ const runFailoverLoop = async <
 
 export const createFailoverStage = <Op extends UpstreamOp>(
   options: FailoverStageOptions = {},
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices, 'through'> => {
+): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
   const space = defineGatewayOpFacts<Op>();
   const source = options.source ?? 'candidates';
   const stageName = options.name ?? `gateway:failover:${source}`;
@@ -173,12 +172,12 @@ export const createFailoverStage = <Op extends UpstreamOp>(
   if (source === 'attemptTargets') {
     return space.defineStage({
       name: stageName,
+      needs: {
+        attemptTargets: required,
+        payload: required,
+      },
       through: {
         request: {
-          needs: {
-            attemptTargets: required,
-            payload: required,
-          },
           provides: {
             attemptTarget: required,
             candidate: required,
@@ -195,7 +194,7 @@ export const createFailoverStage = <Op extends UpstreamOp>(
           },
         },
       },
-      return: {
+      returns: {
         http: required,
         outcome: required,
       },
@@ -232,9 +231,9 @@ export const createFailoverStage = <Op extends UpstreamOp>(
 
   return space.defineStage({
     name: stageName,
+    needs: { candidates: required },
     through: {
       request: {
-        needs: { candidates: required },
         provides: {
           candidate: required,
           upstream: required,
@@ -249,7 +248,7 @@ export const createFailoverStage = <Op extends UpstreamOp>(
         },
       },
     },
-    return: {
+    returns: {
       http: required,
       outcome: required,
     },

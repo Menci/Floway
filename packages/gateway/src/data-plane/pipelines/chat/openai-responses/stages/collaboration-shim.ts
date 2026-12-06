@@ -434,12 +434,12 @@ export const restoreCollaborationCompactionOutput = (
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
 export const collaborationShimStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:collaboration-shim',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -453,7 +453,7 @@ export const collaborationShimStage = openaiResponsesBodySpace.defineStage({
       },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
@@ -474,13 +474,13 @@ export const collaborationShimStage = openaiResponsesBodySpace.defineStage({
     if (answer.outcome.kind !== 'stream') return answer;
 
     const restoreEvent = createClientEventRestorer(rewritten.targetNamespace, rewritten.names);
-    const wrappedStream = scope.wrapStream(answer.outcome.stream, cursor =>
+    const wrappedStream = scope.transformStream(answer.outcome.stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         try {
-          for await (const item of cursor) {
+          for await (const item of reader) {
             if (!item.ok) {
               yield item;
-              while (!(await cursor.next()).done) {
+              while (!(await reader.next()).done) {
                 // Drain to native EOF so egress metering/performance settle cleanly.
               }
               return;
@@ -489,7 +489,7 @@ export const collaborationShimStage = openaiResponsesBodySpace.defineStage({
             yield restored === item.value ? item : ok(restored);
           }
         } finally {
-          cursor.discard();
+          reader.discard();
         }
       })());
 

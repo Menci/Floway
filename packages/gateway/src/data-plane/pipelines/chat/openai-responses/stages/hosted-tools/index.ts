@@ -17,13 +17,12 @@ import {
   ok,
   required,
   withStageLogger,
-  type Entry,
-  type HostScope,
+  type CompiledPipeline,
   type HttpHeaders,
-  type ProducerScope,
   type Result,
-  type StreamCursor,
-  type WorkerScope,
+  type Scope,
+  type StageScope,
+  type StreamReader,
 } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload } from '@floway-dev/protocols/openai-images';
@@ -58,17 +57,17 @@ import {
 } from '@floway-dev/upstream';
 
 export interface HostedToolsSubRequestEntries {
-  readonly imageGenerations: Entry<
+  readonly imageGenerations: CompiledPipeline<
     { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesGenerationsPayload },
     { http: HttpResponseFact | null; outcome: UpstreamOutcome<'openaiImagesGenerations'> },
     GatewayServices
   >;
-  readonly imageEdits: Entry<
+  readonly imageEdits: CompiledPipeline<
     { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesEditsRequest },
     { http: HttpResponseFact | null; outcome: UpstreamOutcome<'openaiImagesEdits'> },
     GatewayServices
   >;
-  readonly alphaSearch: Entry<
+  readonly alphaSearch: CompiledPipeline<
     { 'http.headers': HttpHeaders; payload: Record<string, unknown> },
     { http: HttpResponseFact | null; outcome: UpstreamOutcome<'alphaSearch'> },
     GatewayServices
@@ -81,14 +80,14 @@ export interface HostedToolSubRequestHandle<O> {
 }
 
 export interface HostedToolProducerContext {
-  readonly producer: ProducerScope<GatewayServices>;
+  readonly producer: StageScope<GatewayServices>;
   readonly subRequests: HostedToolsSubRequestEntries;
   readonly openSubRequest: <I, O>(
-    entry: Entry<I, O, GatewayServices>,
+    entry: CompiledPipeline<I, O, GatewayServices>,
     facts: I,
   ) => Promise<HostedToolSubRequestHandle<O>>;
   readonly runSubRequest: <I, O>(
-    entry: Entry<I, O, GatewayServices>,
+    entry: CompiledPipeline<I, O, GatewayServices>,
     facts: I,
   ) => Promise<O>;
 }
@@ -195,7 +194,7 @@ export type HostedToolPrepareResult =
 export interface HostedToolPrepareContext {
   readonly payload: CanonicalOpenAIResponsesPayload;
   readonly model: UpstreamModel;
-  readonly scope: Pick<HostScope, 'signal'> & WorkerScope<GatewayServices>;
+  readonly scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices };
 }
 
 export type HostedToolRegistration = (
@@ -696,7 +695,7 @@ const expandServerToolHistory = async (
 };
 
 const deferHostedCallBatch = async function* (
-  cursor: StreamCursor<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  reader: StreamReader<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   dispatchers: ReadonlyMap<string, HostedToolDispatcher>,
 ): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
   let deferring = false;
@@ -704,7 +703,7 @@ const deferHostedCallBatch = async function* (
   const pending = new Map<number, Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>[]>();
 
   try {
-    for await (const item of cursor) {
+    for await (const item of reader) {
       if (!item.ok) {
         for (const batch of pending.values()) yield* batch;
         pending.clear();
@@ -742,7 +741,7 @@ const deferHostedCallBatch = async function* (
 };
 
 const consumeTurnStreaming = async function* (args: {
-  readonly cursor: StreamCursor<OpenAIResponsesStreamEventEx, UpstreamStreamError>;
+  readonly reader: StreamReader<OpenAIResponsesStreamEventEx, UpstreamStreamError>;
   readonly merge: MergeState;
   readonly isFirstTurn: boolean;
   readonly dispatchers: ReadonlyMap<string, HostedToolDispatcher>;
@@ -751,7 +750,7 @@ const consumeTurnStreaming = async function* (args: {
   readonly currentInput: readonly CanonicalOpenAIResponsesInputItem[];
   readonly producerCtx: HostedToolProducerContext;
 }): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>, TurnSummary> {
-  const { cursor, merge, isFirstTurn, dispatchers, loopState, active, currentInput, producerCtx } = args;
+  const { reader, merge, isFirstTurn, dispatchers, loopState, active, currentInput, producerCtx } = args;
   const dispatchedSlots: DispatchedHostedToolSlot[] = [];
   let sawServerToolCall = false;
   let sawClientToolCall = false;
@@ -781,7 +780,7 @@ const consumeTurnStreaming = async function* (args: {
       sequence_number: merge.sequenceNumber++,
     } as OpenAIResponsesStreamEventEx);
 
-  for await (const item of deferHostedCallBatch(cursor, dispatchers)) {
+  for await (const item of deferHostedCallBatch(reader, dispatchers)) {
     if (!item.ok) {
       return {
         dispatchedSlots,
@@ -1175,7 +1174,7 @@ const DEFAULT_HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
 export const prepareHostedToolsRequest = async (
   payload: CanonicalOpenAIResponsesPayload,
   model: UpstreamModel,
-  scope: Pick<HostScope, 'signal'> & WorkerScope<GatewayServices>,
+  scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices },
   registrations: readonly HostedToolRegistration[] = DEFAULT_HOSTED_TOOL_REGISTRATIONS,
 ): Promise<PreparedHostedToolsRequest> => {
   const active: ActiveHostedTool[] = [];
@@ -1286,15 +1285,15 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
 
   return openaiResponsesBodySpace.defineStage({
     name: 'openai-responses:hosted-tools',
+    needs: {
+      'http.headers': required,
+      candidate: required,
+      upstream: required,
+      model: required,
+      payload: required,
+    },
     through: {
       request: {
-        needs: {
-          'http.headers': required,
-          candidate: required,
-          upstream: required,
-          model: required,
-          payload: required,
-        },
         provides: {
           payload: required,
         },
@@ -1309,7 +1308,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
         },
       },
     },
-    return: {
+    returns: {
       http: required,
       outcome: required,
     },
@@ -1346,9 +1345,9 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
         ? turn1Payload.max_tool_calls
         : undefined;
 
-      const wrappedStream = scope.wrapStream(firstAnswer.outcome.stream, (turn1Cursor, producer) =>
+      const wrappedStream = scope.transformStream(firstAnswer.outcome.stream, (turn1Reader, producer) =>
         (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
-          const activeCursors = new Set<StreamCursor<OpenAIResponsesStreamEventEx, UpstreamStreamError>>([turn1Cursor]);
+          const activeReaders = new Set<StreamReader<OpenAIResponsesStreamEventEx, UpstreamStreamError>>([turn1Reader]);
           const activeCalls = new Set<Promise<unknown>>();
 
           const trackCall = <T>(call: Promise<T>): Promise<T> => {
@@ -1358,18 +1357,18 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
 
           const releaseCall = (call: Promise<unknown>, abort: boolean): void => {
             if (!activeCalls.delete(call)) return;
-            if (abort) producer.abort(call).discard();
+            if (abort) producer.cancel(call);
             else producer.discard(call);
           };
 
           const openSubRequest = async <I, O>(
-            entry: Entry<I, O, GatewayServices>,
+            entry: CompiledPipeline<I, O, GatewayServices>,
             subFacts: I,
           ): Promise<HostedToolSubRequestHandle<O>> => {
             const call = trackCall(
               producer.run(entry, subFacts, {
                 services: producer.services.subRequestServices(),
-                scopeServices: withStageLogger,
+                deriveServices: withStageLogger,
               }),
             );
             try {
@@ -1388,7 +1387,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
             producer,
             subRequests: options.subRequests,
             openSubRequest,
-            runSubRequest: async <I, O>(entry: Entry<I, O, GatewayServices>, subFacts: I): Promise<O> => {
+            runSubRequest: async <I, O>(entry: CompiledPipeline<I, O, GatewayServices>, subFacts: I): Promise<O> => {
               const opened = await openSubRequest(entry, subFacts);
               try {
                 return opened.answer;
@@ -1405,17 +1404,17 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
           };
 
           let currentPayload = turn1Payload;
-          let currentCursor: StreamCursor<OpenAIResponsesStreamEventEx, UpstreamStreamError> | null = turn1Cursor;
+          let currentReader: StreamReader<OpenAIResponsesStreamEventEx, UpstreamStreamError> | null = turn1Reader;
           let currentNextCall: Promise<unknown> | null = null;
           let isFirstTurn = true;
 
           try {
             while (true) {
-              const activeTurnCursor = currentCursor!;
+              const activeTurnReader = currentReader!;
               let turn: TurnSummary;
               try {
                 turn = yield* consumeTurnStreaming({
-                  cursor: activeTurnCursor,
+                  reader: activeTurnReader,
                   merge,
                   isFirstTurn,
                   dispatchers,
@@ -1425,9 +1424,9 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                   producerCtx,
                 });
               } finally {
-                activeTurnCursor.discard();
-                activeCursors.delete(activeTurnCursor);
-                currentCursor = null;
+                activeTurnReader.discard();
+                activeReaders.delete(activeTurnReader);
+                currentReader = null;
                 if (currentNextCall !== null) {
                   releaseCall(currentNextCall, false);
                   currentNextCall = null;
@@ -1568,16 +1567,16 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                 throw new Error('Hosted tools expected a stream outcome from continuation round');
               }
 
-              const nextCursor = producer.read(nextAnswer.outcome.stream);
-              activeCursors.add(nextCursor);
-              currentCursor = nextCursor;
+              const nextReader = producer.openStream(nextAnswer.outcome.stream);
+              activeReaders.add(nextReader);
+              currentReader = nextReader;
             }
           } finally {
-            for (const c of activeCursors) c.discard();
-            activeCursors.clear();
+            for (const r of activeReaders) r.discard();
+            activeReaders.clear();
             for (const call of [...activeCalls]) {
               activeCalls.delete(call);
-              producer.abort(call).discard();
+              producer.cancel(call);
             }
           }
         })());

@@ -30,9 +30,9 @@ const space = defineCopilotOpFacts<'anthropicMessages'>();
 
 export const handleSpeedFastStage = space.defineStage({
   name: 'copilot:anthropic-messages:handle-speed-fast',
+  needs: { payload: required },
   through: {
     request: {
-      needs: { payload: required },
       provides: { payload: required },
     },
     response: {
@@ -53,9 +53,9 @@ export const handleSpeedFastStage = space.defineStage({
     const answer = await scope.next(nextFacts);
     if (!stampFast || answer.outcome.kind !== 'stream') return answer;
 
-    const stream = scope.wrapStream(answer.outcome.stream, cursor => (async function* () {
+    const stream = scope.transformStream(answer.outcome.stream, reader => (async function* () {
       try {
-        for await (const item of cursor) {
+        for await (const item of reader) {
           if (!item.ok) {
             yield item;
             return;
@@ -74,7 +74,7 @@ export const handleSpeedFastStage = space.defineStage({
           yield item;
         }
       } finally {
-        cursor.discard();
+        reader.discard();
       }
     })());
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { ollamaUpstreamPlugin } from '../src/index.ts';
-import { asEntry, createHostScope, type HostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope, type HostScope } from '@floway-dev/pipeline';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import {
@@ -71,7 +71,7 @@ const runOllamaPipeline = async <Op extends UpstreamOp>(
   fetcher: Fetcher,
   onAnswer?: (answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => void | Promise<void>,
 ): Promise<UpstreamPipelineExitFacts<Op>> => {
-  const entry = asEntry(ollamaUpstreamPlugin.pipelines[op]!);
+  const compiled = compile(ollamaUpstreamPlugin.pipelines[op]!);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
@@ -83,12 +83,12 @@ const runOllamaPipeline = async <Op extends UpstreamOp>(
   let answer!: UpstreamPipelineExitFacts<Op>;
   let completed = false;
   try {
-    call = host.run(entry, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
+    call = host.run(compiled, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
     answer = await call;
     if (onAnswer !== undefined) await onAnswer(answer, host);
     completed = true;
   } finally {
-    if (call !== null) host.abort(call).discard();
+    if (call !== null) host.cancel(call);
     if (completed) host.close();
     else {
       try {
@@ -238,7 +238,7 @@ describe('ollamaUpstreamPlugin', () => {
       async (result, host) => {
         expect(result.outcome.kind).toBe('stream');
         if (result.outcome.kind !== 'stream') return;
-        for await (const item of host.read(result.outcome.stream)) {
+        for await (const item of host.openStream(result.outcome.stream)) {
           if (!item.ok) errors.push(item.error.kind);
         }
       },
@@ -320,7 +320,7 @@ describe('ollamaUpstreamPlugin', () => {
 
     const drain = async <Op extends UpstreamOp>(answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => {
       if (answer.outcome.kind === 'stream') {
-        for await (const item of host.read(answer.outcome.stream)) expect(item.ok).toBe(true);
+        for await (const item of host.openStream(answer.outcome.stream)) expect(item.ok).toBe(true);
       }
     };
 

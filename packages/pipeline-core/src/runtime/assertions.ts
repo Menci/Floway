@@ -1,13 +1,13 @@
 import { createDeepFreezer } from '../base/freeze.ts';
-import { isManagedStream } from '../handles/stream.ts';
 import { required } from '../spec.ts';
 import type { NormalizedSpec } from '../spec.ts';
+import { isStream } from '../stream.ts';
 
-const freezeFactGraph = createDeepFreezer(isManagedStream);
+const freezeFactGraph = createDeepFreezer(isStream);
 
-export const freezeFactValue = (value: unknown, allowedHandles?: ReadonlySet<object>): void => {
+export const freezeFactValue = (value: unknown, allowedStreams?: ReadonlySet<object>): void => {
   freezeFactGraph(value, node => {
-    if (!allowedHandles?.has(node)) throw new Error('Undeclared handle discovered inside fact value');
+    if (!allowedStreams?.has(node)) throw new Error('Undeclared stream discovered inside fact value');
   });
 };
 

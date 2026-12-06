@@ -22,10 +22,10 @@ import {
   type HttpPipelineEntryOutput,
 } from '../../common/index.ts';
 import {
-  asEntry,
+  compile,
   getHeader,
   required,
-  type Entry,
+  type CompiledPipeline,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import { isJsonMediaType, isMultipartFormDataMediaType } from '@floway-dev/protocols/common';
@@ -188,14 +188,14 @@ const prepareMultipartOpenAIImagesEdit = async (
 
 const parseOpenAIImagesEditsHttpStage = editsSpace.defineStage({
   name: 'openaiImagesEdits:parse-http',
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.headers': required,
+    'http.body': required,
+  },
   through: {
     request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
-      },
       consumes: ['http.url', 'http.method', 'http.body'],
       provides: {
         modelId: required,
@@ -203,7 +203,7 @@ const parseOpenAIImagesEditsHttpStage = editsSpace.defineStage({
       },
     },
   },
-  return: {
+  returns: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -282,8 +282,8 @@ const createEditsCoreStages = () => [
 
 export const createOpenAIImagesEditsSubRequestEntry = (
   plugins: readonly UpstreamPlugin[],
-): Entry<OpenAIImagesEditsSubRequestInput, OpenAIImagesEditsSubRequestOutput, GatewayServices> =>
-  asEntry(editsSpace.compose({
+): CompiledPipeline<OpenAIImagesEditsSubRequestInput, OpenAIImagesEditsSubRequestOutput, GatewayServices> =>
+  compile(editsSpace.compose('gateway:openai-images-edits:sub-request', {
     entry: {
       'http.headers': required,
       modelId: required,
@@ -294,7 +294,7 @@ export const createOpenAIImagesEditsSubRequestEntry = (
       outcome: required,
     },
     stages: [...createEditsCoreStages()],
-    ending: createDispatchUpstreamStage('openaiImagesEdits', {
+    tail: createDispatchUpstreamStage('openaiImagesEdits', {
       name: 'openaiImagesEdits:dispatch-upstream',
       billable: true,
     }),
@@ -303,8 +303,8 @@ export const createOpenAIImagesEditsSubRequestEntry = (
 
 export const createOpenAIImagesEditsEntry = (
   plugins: readonly UpstreamPlugin[],
-): Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
-  asEntry(editsSpace.compose({
+): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+  compile(editsSpace.compose('gateway:openai-images-edits', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -312,7 +312,7 @@ export const createOpenAIImagesEditsEntry = (
       encodeOpenAIImagesEditsHttpStage,
       ...createEditsCoreStages(),
     ],
-    ending: createDispatchUpstreamStage('openaiImagesEdits', {
+    tail: createDispatchUpstreamStage('openaiImagesEdits', {
       name: 'openaiImagesEdits:dispatch-upstream',
       billable: true,
     }),

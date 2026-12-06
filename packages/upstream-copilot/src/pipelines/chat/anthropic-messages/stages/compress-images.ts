@@ -123,9 +123,9 @@ const space = copilotBaseFacts.extend<{ payload: AnthropicMessagesUpstreamPayloa
 // payload the chat path sends.
 export const compressImagesStage = space.defineStage({
   name: 'copilot:anthropic-messages:compress-images',
+  needs: { payload: required, model: required },
   through: {
     request: {
-      needs: { payload: required, model: required },
       provides: { payload: required },
     },
   },

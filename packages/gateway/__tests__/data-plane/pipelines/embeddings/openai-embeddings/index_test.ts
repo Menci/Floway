@@ -85,13 +85,13 @@ const createMockEmbeddingsPlugin = (
   },
 ): UpstreamPlugin => {
   const space = defineUpstreamOpFacts<'openaiEmbeddings'>();
-  const pipeline = space.compose({
+  const pipeline = space.compose('mock:openaiEmbeddings', {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
-    ending: space.defineStage({
+    tail: space.defineStage({
       name: 'mock:openaiEmbeddings',
-      request: { needs: UPSTREAM_PIPELINE_ENTRY },
-      return: { http: required, outcome: required },
+      needs: UPSTREAM_PIPELINE_ENTRY,
+      returns: { http: required, outcome: required },
       execute: async facts => handler({
         upstream: facts.upstream,
         model: facts.model,

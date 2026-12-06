@@ -188,16 +188,13 @@ export const isClaudeCodeProbe = (payload: AnthropicMessagesPayload, headers: Ht
 
 export const answerClaudeCodeProbeStage = anthropicMessagesFacts.defineStage({
   name: 'anthropic-messages:answer-claude-code-probe',
-  through: {
-    request: {
-      needs: {
-        'http.headers': required,
-        model: required,
-        payload: required,
-      },
-    },
+  needs: {
+    'http.headers': required,
+    model: required,
+    payload: required,
   },
-  return: {
+  through: {},
+  returns: {
     http: required,
     outcome: required,
   },
@@ -395,12 +392,12 @@ export const shapeAnthropicMessagesSharedPayload = (
 
 export const anthropicMessagesShapeBodyStage = anthropicMessagesFacts.defineStage({
   name: 'anthropic-messages:shape-body',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -418,13 +415,13 @@ export const anthropicMessagesShapeBodyStage = anthropicMessagesFacts.defineStag
 
 export const anthropicMessagesShapeEgressStage = anthropicMessagesFacts.defineStage({
   name: 'anthropic-messages:shape-egress',
+  needs: {
+    candidate: required,
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        candidate: required,
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },

@@ -16,7 +16,7 @@ import {
   type UpstreamStreamError,
 } from '../src/pipeline/index.ts';
 import {
-  asEntry,
+  compile,
   createHostScope,
   err,
   getHeaders,
@@ -51,7 +51,7 @@ const runUpstreamPipeline = async <Op extends UpstreamOp>(
   readonly answer: UpstreamPipelineExitFacts<Op>;
   readonly background: readonly PromiseSettledResult<unknown>[];
 }> => {
-  const entry = asEntry(pipeline);
+  const compiled = compile(pipeline);
   const bgTasks: Promise<unknown>[] = [];
   const controller = new AbortController();
   const host = createHostScope({
@@ -65,12 +65,12 @@ const runUpstreamPipeline = async <Op extends UpstreamOp>(
   let answer!: UpstreamPipelineExitFacts<Op>;
   let completed = false;
   try {
-    call = host.run(entry, facts, { services });
+    call = host.run(compiled, facts, { services });
     answer = await call;
     if (options.onAnswer !== undefined) await options.onAnswer(answer, host);
     completed = true;
   } finally {
-    if (call !== null) host.abort(call).discard();
+    if (call !== null) host.cancel(call);
     if (completed) {
       host.close();
     } else {
@@ -151,7 +151,7 @@ describe('httpTerminal', () => {
         const body = answer['http.result'].value.body;
         expect(body).not.toBeNull();
         if (body === null) return;
-        for await (const item of host.read(body)) {
+        for await (const item of host.openStream(body)) {
           expect(item.ok).toBe(true);
           if (item.ok) receivedChunks.push(item.value);
         }
@@ -377,7 +377,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
         onAnswer: async (answer, host) => {
           expect(answer.outcome.kind).toBe('stream');
           if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.read(answer.outcome.stream)) {
+          for await (const item of host.openStream(answer.outcome.stream)) {
             expect(item.ok).toBe(true);
             if (item.ok) chatEvents.push(item.value);
           }
@@ -445,7 +445,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
         onAnswer: async (answer, host) => {
           expect(answer.outcome.kind).toBe('stream');
           if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.read(answer.outcome.stream)) {
+          for await (const item of host.openStream(answer.outcome.stream)) {
             expect(item.ok).toBe(true);
             if (item.ok) anthropicEvents.push(item.value.type);
           }
@@ -458,7 +458,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
     expect(anthropicRun.background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('parseStream delivers local parse Err during an Ok chunk and cleans up cursor on exit', async () => {
+  test('parseStream delivers local parse Err during an Ok chunk and cleans up reader on exit', async () => {
     const pipeline = composeUpstreamPipeline({
       op: 'openaiChatCompletions',
       prepare: () => ({
@@ -494,7 +494,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
         onAnswer: async (answer, host) => {
           expect(answer.outcome.kind).toBe('stream');
           if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.read(answer.outcome.stream)) {
+          for await (const item of host.openStream(answer.outcome.stream)) {
             items.push(item);
           }
         },
@@ -767,7 +767,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
         onAnswer: async (answer, host) => {
           expect(answer.outcome.kind).toBe('stream');
           if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.read(answer.outcome.stream)) {
+          for await (const item of host.openStream(answer.outcome.stream)) {
             if (!item.ok) {
               observedErrorKind = item.error.kind;
               break;
@@ -833,7 +833,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
         onAnswer: async (answer, host) => {
           expect(answer.outcome.kind).toBe('stream');
           if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.read(answer.outcome.stream)) {
+          for await (const item of host.openStream(answer.outcome.stream)) {
             items.push(item);
           }
         },
@@ -906,7 +906,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
         onAnswer: async (answer, host) => {
           expect(answer.outcome.kind).toBe('stream');
           if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.read(answer.outcome.stream)) {
+          for await (const item of host.openStream(answer.outcome.stream)) {
             if (item.ok && 'choices' in item.value) streamTexts.push(item.value.choices[0]?.text ?? '');
           }
         },

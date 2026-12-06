@@ -10,11 +10,11 @@ import {
   ok,
   required,
   type HeaderValue,
-  type HostScope,
   type HttpHeaders,
-  type ManagedStream,
   type Result,
-  type StreamCursor,
+  type Scope,
+  type Stream,
+  type StreamReader,
 } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 
@@ -30,10 +30,10 @@ export type UpstreamStreamDecoder<TEvent> = (
 ) => AsyncIterable<Result<TEvent, UpstreamStreamError>>;
 
 export interface StreamWrapperScope {
-  readonly wrapStream: <TIn, EIn, Item extends Result<any, any> = never>(
-    source: ManagedStream<TIn, EIn>,
-    factory: (cursor: StreamCursor<TIn, EIn>, scope: HostScope) => AsyncIterable<Item>,
-  ) => ManagedStream<
+  readonly transformStream: <TIn, EIn, Item extends Result<any, any> = never>(
+    source: Stream<TIn, EIn>,
+    factory: (reader: StreamReader<TIn, EIn>, scope: Scope) => AsyncIterable<Item>,
+  ) => Stream<
     Item extends { readonly ok: true; readonly value: infer T } ? T : never,
     Item extends { readonly ok: false; readonly error: infer E } ? E : never
   >;
@@ -75,16 +75,14 @@ const toTransportError = (error: unknown, signal: AbortSignal): HttpTransportErr
 
 export const httpTerminal = upstreamBaseFacts.defineStage({
   name: 'upstream:http-terminal',
-  request: {
-    needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
-      upstream: required,
-    },
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.headers': required,
+    'http.body': required,
+    upstream: required,
   },
-  return: {
+  returns: {
     'http.result': required,
   },
   execute: async (facts, scope) => {
@@ -185,19 +183,19 @@ export const httpTerminal = upstreamBaseFacts.defineStage({
 });
 
 export const readUpstreamBody = async (
-  scope: Pick<HostScope, 'read' | 'signal'>,
-  bodyStream: ManagedStream<Uint8Array, HttpTransportError> | null,
+  scope: Pick<Scope, 'openStream' | 'signal'>,
+  bodyStream: Stream<Uint8Array, HttpTransportError> | null,
   maxBytes: number = DEFAULT_MAX_UPSTREAM_BODY_BYTES,
 ): Promise<Result<Uint8Array | null, UpstreamBodyReadError>> => {
   if (bodyStream === null) return ok(null);
 
-  const cursor = scope.read(bodyStream);
+  const reader = scope.openStream(bodyStream);
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
 
-  for await (const item of cursor) {
+  for await (const item of reader) {
     if (!item.ok) {
-      cursor.discard();
+      reader.discard();
       return err(
         scope.signal.aborted
           ? abortedTransportError(scope.signal)
@@ -208,7 +206,7 @@ export const readUpstreamBody = async (
     if (chunk.byteLength === 0) continue;
     totalBytes += chunk.byteLength;
     if (totalBytes > maxBytes) {
-      cursor.discard();
+      reader.discard();
       return err({ kind: 'overflow', maxBytes });
     }
     chunks.push(chunk);
@@ -228,16 +226,16 @@ export const readUpstreamBody = async (
 
 export const parseStream = <TEvent>(
   scope: StreamWrapperScope,
-  bodyStream: ManagedStream<Uint8Array, HttpTransportError>,
+  bodyStream: Stream<Uint8Array, HttpTransportError>,
   decoder: UpstreamStreamDecoder<TEvent>,
-): ManagedStream<TEvent, UpstreamStreamError> =>
-  scope.wrapStream(bodyStream, (cursor, producer) => (async function* () {
+): Stream<TEvent, UpstreamStreamError> =>
+  scope.transformStream(bodyStream, (reader, producer) => (async function* () {
     try {
-      for await (const item of decoder(cursor, producer.signal)) {
+      for await (const item of decoder(reader, producer.signal)) {
         yield item;
         if (!item.ok) return;
       }
     } finally {
-      cursor.discard();
+      reader.discard();
     }
   })());

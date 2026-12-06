@@ -19,8 +19,8 @@ import {
 import {
   ok,
   required,
-  type ManagedStream,
   type Result,
+  type Stream,
 } from '@floway-dev/pipeline';
 import {
   createRandomOpenAIResponsesItemId,
@@ -346,10 +346,10 @@ const createNaturalItemWrapper = (options: AffinityEgressOptions) => {
 
 export const wrapOpenAIResponsesAffinityStream = (
   scope: StreamWrapperScope,
-  source: ManagedStream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
-): ManagedStream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
-  scope.wrapStream(source, cursor =>
+): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
+  scope.transformStream(source, reader =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
       const { wrapItem, wrapResult } = createNaturalItemWrapper(options);
       const syntheticCarriers = new Map<string, Promise<string>>();
@@ -472,7 +472,7 @@ export const wrapOpenAIResponsesAffinityStream = (
       };
 
       try {
-        for await (const item of cursor) {
+        for await (const item of reader) {
           if (!item.ok) {
             yield item;
             return;
@@ -542,7 +542,7 @@ export const wrapOpenAIResponsesAffinityStream = (
           yield ok(shifted(rawEvent));
         }
       } finally {
-        cursor.discard();
+        reader.discard();
       }
     })());
 
@@ -596,12 +596,10 @@ export const applyOpenAIResponsesAffinityToCompaction = async (
 
 export const openaiResponsesAffinityEgressStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:affinity-egress',
+  needs: {
+    candidate: required,
+  },
   through: {
-    request: {
-      needs: {
-        candidate: required,
-      },
-    },
     response: {
       needs: {
         outcome: required,
@@ -630,12 +628,10 @@ export const openaiResponsesAffinityEgressStage = openaiResponsesBodySpace.defin
 
 export const openaiResponsesCompactAffinityEgressStage = openaiResponsesCompactSpace.defineStage({
   name: 'openai-responses:compact:affinity-egress',
+  needs: {
+    candidate: required,
+  },
   through: {
-    request: {
-      needs: {
-        candidate: required,
-      },
-    },
     response: {
       needs: {
         outcome: required,

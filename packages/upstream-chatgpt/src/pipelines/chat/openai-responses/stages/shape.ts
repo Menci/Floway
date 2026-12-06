@@ -62,17 +62,17 @@ export const stripChatGPTUnsupportedFields = <TPayload extends object>(payload: 
 
 export const createShapeChatGPTResponsesStage = <Op extends ChatGPTResponsesOp>(
   op: Op,
-): Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices, 'through'> => {
+): Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
   const space = defineUpstreamOpFacts<Op>();
 
   return space.defineStage({
     name: `chatgpt:${op}:shape`,
+    needs: {
+      model: required,
+      payload: required,
+    },
     through: {
       request: {
-        needs: {
-          model: required,
-          payload: required,
-        },
         provides: {
           payload: required,
         },

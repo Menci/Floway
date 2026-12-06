@@ -14,9 +14,9 @@ const space = defineCopilotOpFacts<'openaiChatCompletions'>();
  */
 export const setVisionHeaderStage = space.defineStage({
   name: 'copilot:openai-chat-completions:set-vision-header',
+  needs: { payload: required, 'copilot.headers': required },
   through: {
     request: {
-      needs: { payload: required, 'copilot.headers': required },
       provides: { 'copilot.headers': required },
     },
   },

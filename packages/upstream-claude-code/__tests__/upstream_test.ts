@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { buildClaudeCodeCatalog, type ClaudeCodeApiModel } from '../src/models.ts';
 import type { ClaudeCodeAccessTokenEntry, ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../src/state.ts';
 import { claudeCodeUpstreamPlugin } from '../src/upstream.ts';
-import { asEntry, createHostScope, type HttpHeaders } from '@floway-dev/pipeline';
+import { compile, createHostScope, type HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
 import { readJsonRequest, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
@@ -94,13 +94,13 @@ const runMessages = async (args: {
   readonly body: AnthropicMessagesPayload;
   readonly anthropicBeta: readonly string[];
 }): Promise<void> => {
-  const entry = asEntry(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
+  const compiled = compile(claudeCodeUpstreamPlugin.pipelines.anthropicMessages!);
   const bg: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
     waitUntil: p => { bg.push(p); },
   });
-  const call = host.run(entry, {
+  const call = host.run(compiled, {
     'http.headers': args.headers,
     upstream: toUpstreamSnapshot(currentRecord),
     model: sonnetUpstreamModel,
@@ -109,12 +109,12 @@ const runMessages = async (args: {
   try {
     const answer = await call;
     if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.read(answer.outcome.stream)) {
+      for await (const _item of host.openStream(answer.outcome.stream)) {
         // Drain stream to completion.
       }
     }
   } finally {
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
   }
   await Promise.allSettled(bg);

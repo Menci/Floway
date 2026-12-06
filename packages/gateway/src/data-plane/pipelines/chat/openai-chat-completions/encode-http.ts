@@ -9,7 +9,7 @@ import {
   type GatewayServices,
 } from '../../common/index.ts';
 import {
-  collectManagedStream,
+  collectStream,
   defineChatOpFacts,
   type StreamCollector,
 } from '../common/index.ts';
@@ -168,9 +168,9 @@ export const createEncodeOpenAIChatCompletionsHttpStage = (
 
   return openaiChatCompletionsFacts.defineStage({
     name: 'openai-chat-completions:encode-http',
+    needs: { delivery: required },
     through: {
       request: {
-        needs: { delivery: required },
         consumes: ['delivery'],
       },
       response: {
@@ -211,7 +211,7 @@ export const createEncodeOpenAIChatCompletionsHttpStage = (
       }
 
       if (!delivery.stream) {
-        const collected = await collectManagedStream(
+        const collected = await collectStream(
           scope,
           outcome.stream,
           createOpenAIChatCompletionsCollector(scope.services.dump),

@@ -77,23 +77,23 @@ const abortedProtocolError = (signal: AbortSignal): ProtocolError => {
 
 // Consolidated pre-dial auth + 401 retry + quota observation stage shared across
 // all ChatGPT backend operations. Wraps the OAuth bearer in `secret(...)`,
-// publishes refresh flights via `scope.detach`, discards prior child calls
+// publishes refresh flights via `scope.detach`, cancels prior child calls
 // before retrying or returning in-place on 401, and persists quota observations
 // via `scope.detach`.
 export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
   op: Op,
   options: ChatGPTAuthAndRetryOptions,
-): Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices, 'through'> => {
+): Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
   const space = defineUpstreamOpFacts<Op>();
 
   return space.defineStage({
     name: `chatgpt:${op}:auth-retry`,
+    needs: {
+      'http.headers': required,
+      upstream: required,
+    },
     through: {
       request: {
-        needs: {
-          'http.headers': required,
-          upstream: required,
-        },
         provides: {
           'http.headers': required,
         },
@@ -109,7 +109,7 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
         },
       },
     },
-    return: {
+    returns: {
       http: required,
       outcome: required,
     },
@@ -207,8 +207,8 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
           isRateLimited,
         });
         if (options.quotaPolicy === 'when-present' && !hasChatGPTQuotaReading(snapshot)) return;
-        scope.detach(async workerScope => {
-          await putChatGPTQuota(workerScope.services.repo, facts.upstream.id, accountId, snapshot);
+        scope.detach(async services => {
+          await putChatGPTQuota(services.repo, facts.upstream.id, accountId, snapshot);
         });
       };
 
@@ -237,14 +237,14 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
       }
 
       if (firstErr.code === 'token_invalidated') {
-        scope.abort(firstCall).discard();
+        scope.cancel(firstCall);
         await persistTerminal('session_terminated', firstErr.message);
         return inPlaceError(chatgptSynthetic503(`ChatGPT session terminated: ${firstErr.message}`));
       }
 
-      // Discard the prior 401 child call before rotating credentials and
+      // Cancel the prior 401 child call before rotating credentials and
       // retrying or returning an in-place error.
-      scope.abort(firstCall).discard();
+      scope.cancel(firstCall);
 
       const refreshForRetry = async (): Promise<Result<ChatGPTAccessTokenEntry, ProtocolError>> => {
         try {
@@ -298,7 +298,7 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
       if (retryRes.http?.status === 401 && retryRes.outcome.kind === 'error') {
         const retryErr = parseChatGPTUpstreamError(retryRes.outcome.error.body);
         if (retryErr.code === 'token_invalidated') {
-          scope.abort(retryCall).discard();
+          scope.cancel(retryCall);
           await persistTerminal('session_terminated', retryErr.message);
           return inPlaceError(chatgptSynthetic503(`ChatGPT session terminated: ${retryErr.message}`));
         }

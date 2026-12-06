@@ -80,9 +80,9 @@ const space = defineCopilotOpFacts<'anthropicMessages'>();
 
 export const applyTopLevelCacheControlStage = space.defineStage({
   name: 'copilot:anthropic-messages:apply-top-level-cache-control',
+  needs: { payload: required },
   through: {
     request: {
-      needs: { payload: required },
       provides: { payload: required },
     },
   },

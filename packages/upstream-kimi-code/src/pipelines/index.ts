@@ -75,10 +75,8 @@ const selectMessagesModel = (
 
 const kimiCodeActiveProbeStage = upstreamBaseFacts.defineStage({
   name: 'kimi-code:active-probe',
+  needs: { upstream: required },
   through: {
-    request: {
-      needs: { upstream: required },
-    },
     response: {
       needs: { http: required },
     },

@@ -1,14 +1,14 @@
-import { isResult } from '../base/result.ts';
-import type { Result } from '../base/result.ts';
-import type { BackgroundSink, ProducerLifecycle } from '../lifecycle.ts';
+import { isResult } from './base/result.ts';
+import type { Result } from './base/result.ts';
+import type { BackgroundSink, ProducerLifecycle } from './lifecycle.ts';
 
-declare const MANAGED_STREAM_BRAND: unique symbol;
+declare const STREAM_BRAND: unique symbol;
 
-export interface ManagedStream<out T, out E = never> {
-  readonly [MANAGED_STREAM_BRAND]: { readonly value: T; readonly error: E };
+export interface Stream<out T, out E = never> {
+  readonly [STREAM_BRAND]: { readonly value: T; readonly error: E };
 }
 
-export interface StreamCursor<T, E> extends AsyncIterable<Result<T, E>> {
+export interface StreamReader<T, E> extends AsyncIterable<Result<T, E>> {
   readonly next: () => Promise<IteratorResult<Result<T, E>, void>>;
   readonly discard: () => void;
   readonly [Symbol.asyncIterator]: () => AsyncIterator<Result<T, E>, void, undefined>;
@@ -43,14 +43,14 @@ export interface StreamInternal {
   readonly readQueue: Waiter<IteratorResult<Result<unknown, unknown>, void>>[];
 }
 
-class ManagedStreamHandle {
+class StreamHandle {
   constructor() { Object.freeze(this); }
-  get [Symbol.toStringTag](): string { return 'ManagedStream'; }
+  get [Symbol.toStringTag](): string { return 'Stream'; }
 }
 
 const streamInternals = new WeakMap<object, StreamInternal>();
 
-export const isManagedStream = (value: unknown): value is ManagedStream<unknown, unknown> =>
+export const isStream = (value: unknown): value is Stream<unknown, unknown> =>
   typeof value === 'object' && value !== null && streamInternals.has(value);
 
 export const getStreamInternal = (stream: unknown): StreamInternal | undefined =>
@@ -139,12 +139,12 @@ const startBackgroundDrain = (internal: StreamInternal): void => {
   void pumpStream(internal);
 };
 
-export const createManagedStream = <T, E, Scope>(
+export const createStream = <T, E, Scope>(
   owner: StreamOwner,
   factory: (scope: Scope) => AsyncIterable<Result<T, E>>,
   producerScope: Scope,
   producerLifecycle: ProducerLifecycle,
-): ManagedStream<T, E> => {
+): Stream<T, E> => {
   let iterator: AsyncIterator<Result<unknown, unknown>>;
   try {
     const iterable = factory(producerScope);
@@ -156,7 +156,7 @@ export const createManagedStream = <T, E, Scope>(
     throw error;
   }
 
-  const handle = new ManagedStreamHandle() as unknown as ManagedStream<T, E>;
+  const handle = new StreamHandle() as unknown as Stream<T, E>;
   const internal: StreamInternal = {
     iterator,
     producerLifecycle,
@@ -177,10 +177,10 @@ export const createManagedStream = <T, E, Scope>(
   return handle;
 };
 
-export const discardManagedStream = (owner: StreamOwner, internal: StreamInternal, strict: boolean): void => {
+export const discardStream = (owner: StreamOwner, internal: StreamInternal, strict: boolean): void => {
   if (strict) {
     if (internal.owner !== owner || (internal.state !== 'unopened' && internal.state !== 'opened')) {
-      throw new Error('Cannot discard ManagedStream: holder does not hold active custody');
+      throw new Error('Cannot discard Stream: holder does not hold active custody');
     }
   } else {
     if (internal.owner !== owner) return;
@@ -196,18 +196,18 @@ export const discardManagedStream = (owner: StreamOwner, internal: StreamInterna
   startBackgroundDrain(internal);
 };
 
-export const openManagedStream = <T, E>(owner: StreamOwner, stream: ManagedStream<T, E>): StreamCursor<T, E> => {
+export const openStream = <T, E>(owner: StreamOwner, stream: Stream<T, E>): StreamReader<T, E> => {
   const internal = getStreamInternal(stream);
-  if (internal === undefined) throw new Error('Invalid ManagedStream handle');
+  if (internal === undefined) throw new Error('Invalid Stream handle');
   if (internal.owner !== owner || internal.state !== 'unopened') {
-    throw new Error('Cannot open ManagedStream: holder does not own unopened custody');
+    throw new Error('Cannot open Stream: holder does not own unopened custody');
   }
   internal.state = 'opened';
 
   const next = (): Promise<IteratorResult<Result<T, E>, void>> => {
     if (internal.state === 'done') return Promise.resolve({ done: true, value: undefined });
     if (internal.state === 'discarded' || internal.owner !== owner) {
-      return Promise.reject(new Error('Stream cursor no longer holds custody'));
+      return Promise.reject(new Error('Stream reader no longer holds custody'));
     }
     if (internal.state === 'panicked') {
       return Promise.reject(new Error('Stream has already panicked', { cause: internal.panicReason }));
@@ -223,7 +223,7 @@ export const openManagedStream = <T, E>(owner: StreamOwner, stream: ManagedStrea
 
   return {
     next,
-    discard: () => discardManagedStream(owner, internal, false),
+    discard: () => discardStream(owner, internal, false),
     [Symbol.asyncIterator]: () => ({
       next,
       // Leaving `for await` early must not throw here so enclosing `finally` cleanup runs.
@@ -233,9 +233,9 @@ export const openManagedStream = <T, E>(owner: StreamOwner, stream: ManagedStrea
 };
 
 export const transferStreamOwnership = (fromOwner: StreamOwner, toOwner: StreamOwner, internal: StreamInternal): void => {
-  if (internal.owner !== fromOwner) throw new Error('Cannot transfer ManagedStream: caller does not hold custody');
+  if (internal.owner !== fromOwner) throw new Error('Cannot transfer Stream: caller does not hold custody');
   if (internal.state !== 'unopened') {
-    throw new Error(`Cannot transfer ManagedStream in "${internal.state}" state: only unopened streams may transfer`);
+    throw new Error(`Cannot transfer Stream in "${internal.state}" state: only unopened streams may transfer`);
   }
   fromOwner.ownedStreams.delete(internal);
   internal.owner = toOwner;

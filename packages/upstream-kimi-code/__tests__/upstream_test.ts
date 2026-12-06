@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { config, profile, rawModel, recentState, record, speedCatalog, usage } from './fixtures.ts';
 import { kimiCodeUpstreamPlugin } from '../src/index.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
-import { asEntry, createHostScope, getHeader, type HttpHeaders, type ManagedStream, type Result } from '@floway-dev/pipeline';
+import { compile, createHostScope, getHeader, type HttpHeaders, type Result, type Stream } from '@floway-dev/pipeline';
 import { priceRequest } from '@floway-dev/protocols/common';
 import { stubUpstreamRuntimeRepo, stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import {
@@ -42,7 +42,7 @@ const runPipeline = async <Op extends UpstreamOp>(
 }> => {
   const pipeline = kimiCodeUpstreamPlugin.pipelines[op];
   if (pipeline === undefined) throw new Error(`Missing Kimi Code pipeline for ${op}`);
-  const entry = asEntry(pipeline);
+  const compiled = compile(pipeline);
   const bgTasks: Promise<unknown>[] = [];
   const controller = new AbortController();
   const host = createHostScope({
@@ -53,7 +53,7 @@ const runPipeline = async <Op extends UpstreamOp>(
     fetcher: () => testFetcher,
     repo: options.repo ?? stubUpstreamRuntimeRepo(),
   });
-  const call = host.run(entry, {
+  const call = host.run(compiled, {
     'http.headers': options.headers ?? [],
     upstream: toUpstreamSnapshot(upstreamRecord),
     model,
@@ -64,11 +64,11 @@ const runPipeline = async <Op extends UpstreamOp>(
   try {
     exit = await call;
     if (exit.outcome.kind === 'stream') {
-      const stream = exit.outcome.stream as ManagedStream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
-      for await (const item of host.read(stream)) events.push(item);
+      const stream = exit.outcome.stream as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+      for await (const item of host.openStream(stream)) events.push(item);
     }
   } finally {
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
   }
   await Promise.allSettled(bgTasks);

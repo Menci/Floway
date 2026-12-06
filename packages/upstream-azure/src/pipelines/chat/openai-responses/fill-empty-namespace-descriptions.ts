@@ -35,9 +35,9 @@ const mapInputTools = (
 
 export const fillEmptyNamespaceDescriptionsStage = defineUpstreamOpFacts<'openaiResponses'>().defineStage({
   name: 'azure:openaiResponses:fill-empty-namespace-descriptions',
+  needs: { payload: required },
   through: {
     request: {
-      needs: { payload: required },
       provides: { payload: required },
     },
   },
@@ -49,9 +49,9 @@ export const fillEmptyNamespaceDescriptionsStage = defineUpstreamOpFacts<'openai
 
 export const fillEmptyNamespaceDescriptionsCompactStage = defineUpstreamOpFacts<'openaiResponsesCompact'>().defineStage({
   name: 'azure:openaiResponsesCompact:fill-empty-namespace-descriptions',
+  needs: { payload: required },
   through: {
     request: {
-      needs: { payload: required },
       provides: { payload: required },
     },
   },

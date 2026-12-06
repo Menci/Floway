@@ -23,7 +23,7 @@ import {
 import {
   getHeader,
   type HttpHeaders,
-  type StreamCursor,
+  type StreamReader,
 } from '@floway-dev/pipeline';
 import { dimensionsFromBytes, type ImageProcessor } from '@floway-dev/platform';
 import {
@@ -1030,7 +1030,7 @@ const imageErrorFromStreamEvent = (event: Record<string, unknown>): ImageError =
 };
 
 const consumeImageStream = async function* (
-  cursor: StreamCursor<OpenAIImagesStreamItem, UpstreamStreamError>,
+  reader: StreamReader<OpenAIImagesStreamItem, UpstreamStreamError>,
   signal: AbortSignal,
 ): AsyncGenerator<HostedToolLifecycleEvent, ImageOutcome> {
   let finalB64: string | undefined;
@@ -1039,11 +1039,11 @@ const consumeImageStream = async function* (
 
   try {
     while (true) {
-      const step = await cursor.next();
+      const step = await reader.next();
       if (step.done) break;
       const item = step.value;
       if (!item.ok) {
-        while (!(await cursor.next()).done) {
+        while (!(await reader.next()).done) {
           // Drain stream to native EOF so sub-request usage/perf settle before release.
         }
         if (isAbortedUpstreamStreamError(item.error) || signal.aborted) {
@@ -1076,7 +1076,7 @@ const consumeImageStream = async function* (
       }
     }
   } finally {
-    cursor.discard();
+    reader.discard();
   }
 
   if (terminalError !== null) {
@@ -1139,7 +1139,7 @@ const runImageSubRequestWithRetries = async function* (args: {
       }
       if (answer.outcome.kind === 'stream') {
         const outcome = yield* consumeImageStream(
-          producerCtx.producer.read(answer.outcome.stream),
+          producerCtx.producer.openStream(answer.outcome.stream),
           producerCtx.producer.signal,
         );
         subSettled = true;

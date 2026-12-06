@@ -14,7 +14,7 @@ import type { UpstreamStreamError } from '@floway-dev/upstream';
  * The OpenAI Chat Completions protocol cannot express a stream error in-band:
  * the `finish_reason` enum lacks an 'error' value, and the de-facto
  * `data: {"error":{...}}` chunk pattern is only recognized by some translators.
- * Yielding a terminal stream `Err` and discarding the upstream cursor keeps
+ * Yielding a terminal stream `Err` and discarding the upstream reader keeps
  * abort semantics uniform across every consumer.
  *
  * References:
@@ -59,10 +59,10 @@ export const abortOnToolArgumentWhitespaceStage = space.defineStage({
     const answer = await scope.next(facts);
     if (answer.outcome.kind !== 'stream') return answer;
 
-    const stream = scope.wrapStream(answer.outcome.stream, cursor => (async function* () {
+    const stream = scope.transformStream(answer.outcome.stream, reader => (async function* () {
       const whitespaceByIndex = new Map<number, number>();
       try {
-        for await (const item of cursor) {
+        for await (const item of reader) {
           if (!item.ok) {
             yield item;
             return;
@@ -72,13 +72,13 @@ export const abortOnToolArgumentWhitespaceStage = space.defineStage({
               kind: 'incomplete',
               message: WHITESPACE_ABORT_MESSAGE,
             });
-            cursor.discard();
+            reader.discard();
             return;
           }
           yield item;
         }
       } finally {
-        cursor.discard();
+        reader.discard();
       }
     })());
 

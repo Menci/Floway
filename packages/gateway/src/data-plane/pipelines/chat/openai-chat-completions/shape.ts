@@ -228,12 +228,12 @@ export const shapeOpenAIChatCompletionsBodyPayload = (
 
 export const openaiChatCompletionsShapeBodyStage = openaiChatCompletionsFacts.defineStage({
   name: 'openai-chat-completions:shape-body',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -419,13 +419,13 @@ export const normalizeVendorMistralOutbound = (
 
 export const openaiChatCompletionsShapeEgressStage = openaiChatCompletionsFacts.defineStage({
   name: 'openai-chat-completions:shape-egress',
+  needs: {
+    candidate: required,
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        candidate: required,
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -449,9 +449,9 @@ export const openaiChatCompletionsShapeEgressStage = openaiChatCompletionsFacts.
     const answer = await scope.next(payload === facts.payload ? facts : { ...facts, payload });
     if (!isDeepSeek || answer.outcome.kind !== 'stream') return answer;
 
-    const wrapped = scope.wrapStream(answer.outcome.stream, cursor => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = scope.transformStream(answer.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
-        for await (const item of cursor) {
+        for await (const item of reader) {
           if (!item.ok) {
             yield item;
             return;
@@ -464,7 +464,7 @@ export const openaiChatCompletionsShapeEgressStage = openaiChatCompletionsFacts.
           yield rewritten === item.value ? item : ok(rewritten);
         }
       } finally {
-        cursor.discard();
+        reader.discard();
       }
     })());
 
@@ -549,13 +549,11 @@ export const normalizeOpenAIChatUsageObject = (
 // translation, and client egress all observe canonical OpenAI usage chunks.
 export const openaiChatCompletionsNormalizeUsageStage = openaiChatCompletionsFacts.defineStage({
   name: 'openai-chat-completions:normalize-usage',
+  needs: {
+    upstream: required,
+    model: required,
+  },
   through: {
-    request: {
-      needs: {
-        upstream: required,
-        model: required,
-      },
-    },
     response: {
       needs: { outcome: required },
       provides: { outcome: required },
@@ -568,9 +566,9 @@ export const openaiChatCompletionsNormalizeUsageStage = openaiChatCompletionsFac
     const answer = await scope.next(facts);
     if (answer.outcome.kind !== 'stream') return answer;
 
-    const wrapped = scope.wrapStream(answer.outcome.stream, cursor => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = scope.transformStream(answer.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
-        for await (const item of cursor) {
+        for await (const item of reader) {
           if (!item.ok) {
             yield item;
             return;
@@ -601,7 +599,7 @@ export const openaiChatCompletionsNormalizeUsageStage = openaiChatCompletionsFac
           }
         }
       } finally {
-        cursor.discard();
+        reader.discard();
       }
     })());
 

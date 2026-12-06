@@ -32,7 +32,7 @@ export const CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST = [
 
 const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages', UpstreamServices> => {
   const space = defineUpstreamOpFacts<'anthropicMessages'>();
-  return space.compose({
+  return space.compose('claude-code:anthropicMessages', {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
     stages: [
@@ -52,7 +52,7 @@ const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages'
         'claude-code:anthropicMessages:parse-response',
       ),
     ],
-    ending: httpTerminal,
+    tail: httpTerminal,
   });
 };
 

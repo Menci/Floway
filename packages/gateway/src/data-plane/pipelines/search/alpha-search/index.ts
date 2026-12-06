@@ -29,10 +29,10 @@ import {
   type HttpPipelineEntryOutput,
 } from '../../common/index.ts';
 import {
-  asEntry,
+  compile,
   filterHeaders,
   required,
-  type Entry,
+  type CompiledPipeline,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import {
@@ -162,20 +162,20 @@ const jsonOkOutcome = (body: Record<string, unknown>): AlphaSearchSubRequestOutp
 
 const parseAlphaSearchHttpStage = alphaSearchSpace.defineStage({
   name: 'alphaSearch:parse-http',
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.body': required,
+  },
   through: {
     request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.body': required,
-      },
       consumes: ['http.url', 'http.method', 'http.body'],
       provides: {
         payload: required,
       },
     },
   },
-  return: {
+  returns: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -255,12 +255,12 @@ const encodeAlphaSearchHttpStage = alphaSearchSpace.defineStage({
 
 const routeAlphaSearchHttpStage = alphaSearchSpace.defineStage({
   name: 'alphaSearch:route',
+  needs: {
+    'http.headers': required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        'http.headers': required,
-        payload: required,
-      },
       provides: {
         'http.headers': required,
         candidates: required,
@@ -268,7 +268,7 @@ const routeAlphaSearchHttpStage = alphaSearchSpace.defineStage({
       },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
@@ -336,18 +336,18 @@ const routeAlphaSearchHttpStage = alphaSearchSpace.defineStage({
 
 const resolveAlphaSearchSubRequestStage = alphaSearchSpace.defineStage({
   name: 'alphaSearch:resolve-sub-request',
+  needs: {
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        payload: required,
-      },
       provides: {
         candidates: required,
         payload: required,
       },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
@@ -375,8 +375,8 @@ const resolveAlphaSearchSubRequestStage = alphaSearchSpace.defineStage({
 
 export const createAlphaSearchSubRequestEntry = (
   plugins: readonly UpstreamPlugin[],
-): Entry<AlphaSearchSubRequestInput, AlphaSearchSubRequestOutput, GatewayServices> =>
-  asEntry(alphaSearchSpace.compose({
+): CompiledPipeline<AlphaSearchSubRequestInput, AlphaSearchSubRequestOutput, GatewayServices> =>
+  compile(alphaSearchSpace.compose('gateway:alpha-search:sub-request', {
     entry: {
       'http.headers': required,
       payload: required,
@@ -389,7 +389,7 @@ export const createAlphaSearchSubRequestEntry = (
       resolveAlphaSearchSubRequestStage,
       createFailoverStage<'alphaSearch'>({ name: 'alphaSearch:failover' }),
     ],
-    ending: createDispatchUpstreamStage('alphaSearch', {
+    tail: createDispatchUpstreamStage('alphaSearch', {
       name: 'alphaSearch:dispatch-upstream',
       billable: false,
     }),
@@ -398,8 +398,8 @@ export const createAlphaSearchSubRequestEntry = (
 
 export const createAlphaSearchEntry = (
   plugins: readonly UpstreamPlugin[],
-): Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
-  asEntry(alphaSearchSpace.compose({
+): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+  compile(alphaSearchSpace.compose('gateway:alpha-search', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -408,7 +408,7 @@ export const createAlphaSearchEntry = (
       routeAlphaSearchHttpStage,
       createFailoverStage<'alphaSearch'>({ name: 'alphaSearch:failover' }),
     ],
-    ending: createDispatchUpstreamStage('alphaSearch', {
+    tail: createDispatchUpstreamStage('alphaSearch', {
       name: 'alphaSearch:dispatch-upstream',
       billable: false,
     }),

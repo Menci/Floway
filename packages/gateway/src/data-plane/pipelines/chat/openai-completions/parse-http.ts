@@ -6,13 +6,13 @@ import type { OpenAICompletionsPayload } from '@floway-dev/protocols/openai-comp
 
 export const parseOpenAICompletionsHttpStage = openaiCompletionsFacts.defineStage({
   name: 'openai-completions:parse-http',
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.body': required,
+  },
   through: {
     request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.body': required,
-      },
       consumes: ['http.url', 'http.method', 'http.body'],
       provides: {
         delivery: required,
@@ -21,7 +21,7 @@ export const parseOpenAICompletionsHttpStage = openaiCompletionsFacts.defineStag
       },
     },
   },
-  return: {
+  returns: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,

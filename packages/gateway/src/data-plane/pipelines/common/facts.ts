@@ -2,12 +2,12 @@ import type { GatewayAuth, GatewayServices, PipelineRuntimeBindings } from './se
 import type { TokenUsage, UsageQuantities } from '../../../repo/types.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import {
-  isManagedStream,
-  type Deferred,
+  isStream,
   type FactSpace,
   type FactSpaceOptions,
+  type Future,
   type HttpHeaders,
-  type ManagedStream,
+  type Stream,
 } from '@floway-dev/pipeline';
 import type { AliasRules, PricingRuntimeFacts } from '@floway-dev/protocols/common';
 import {
@@ -59,8 +59,8 @@ export interface GatewayBaseExtraRequestFacts {
 export interface GatewayBaseExtraResponseFacts {
   'http.status': number;
   'http.headers': HttpHeaders;
-  'http.body': Uint8Array | ManagedStream<Uint8Array, HttpResponseStreamError> | null;
-  usage: Deferred<readonly UsageEntry[]>;
+  'http.body': Uint8Array | Stream<Uint8Array, HttpResponseStreamError> | null;
+  usage: Future<readonly UsageEntry[]>;
 }
 
 export type GatewayBaseRequestFacts = MergeSpace<UpstreamBaseRequestFacts, GatewayBaseExtraRequestFacts>;
@@ -75,9 +75,10 @@ export const gatewayBaseFacts: FactSpace<
   GatewayBaseExtraResponseFacts,
   GatewayServices
 >({
-  response: {
-    'http.body': value => (isManagedStream(value) ? value : null),
-    usage: value => value,
+  streams: {
+    response: {
+      'http.body': value => (isStream(value) ? value : null),
+    },
   },
 });
 
@@ -106,8 +107,10 @@ const baseGatewayOpSpace = gatewayBaseFacts.extend<
   { outcome: UpstreamOutcome<UpstreamOp> },
   GatewayServices
 >({
-  response: {
-    outcome: value => (value.kind === 'stream' ? value.stream : null),
+  streams: {
+    response: {
+      outcome: value => (value.kind === 'stream' ? value.stream : null),
+    },
   },
 });
 

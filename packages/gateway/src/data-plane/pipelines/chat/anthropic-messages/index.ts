@@ -48,9 +48,9 @@ import {
   type ChatPeerBodies,
 } from '../common/index.ts';
 import {
-  asEntry,
+  compile,
   required,
-  type Entry,
+  type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import {
   isAnthropicMessagesErrorEvent,
@@ -86,7 +86,7 @@ export interface CreateAnthropicMessagesBodyDeps {
 export const createAnthropicMessagesBody = (
   deps: CreateAnthropicMessagesBodyDeps,
 ): ChatBodyPipeline<'anthropicMessages'> => {
-  const egress = anthropicMessagesFacts.compose({
+  const egress = anthropicMessagesFacts.compose('gateway:anthropic-messages:egress', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [
@@ -101,17 +101,17 @@ export const createAnthropicMessagesBody = (
       anthropicMessagesShapeEgressStage,
       anthropicMessagesStreamCompletenessStage,
     ],
-    ending: createDispatchUpstreamStage('anthropicMessages', {
+    tail: createDispatchUpstreamStage('anthropicMessages', {
       name: 'anthropic-messages:dispatch-upstream',
       billable: true,
     }),
     targets: buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessages'),
   });
 
-  const routeEnding = anthropicMessagesFacts.defineStage({
+  const routeTail = anthropicMessagesFacts.defineStage({
     name: 'anthropic-messages:route-body',
-    request: { needs: CHAT_BODY_ENTRY },
-    return: CHAT_BODY_EXIT,
+    needs: CHAT_BODY_ENTRY,
+    returns: CHAT_BODY_EXIT,
     into: {
       self: {
         response: { needs: CHAT_BODY_EXIT },
@@ -196,7 +196,7 @@ export const createAnthropicMessagesBody = (
     },
   });
 
-  return anthropicMessagesFacts.compose({
+  return anthropicMessagesFacts.compose('gateway:anthropic-messages:body', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [
@@ -204,7 +204,7 @@ export const createAnthropicMessagesBody = (
       anthropicMessagesWebSearchShimStage,
       anthropicMessagesShapeBodyStage,
     ],
-    ending: routeEnding,
+    tail: routeTail,
     targets: {
       self: egress,
       openaiResponses: deps.peerBodies.openaiResponses,
@@ -220,8 +220,8 @@ export interface CreateAnthropicMessagesEntriesDeps extends CreateAnthropicMessa
 }
 
 export interface AnthropicMessagesEntries {
-  readonly generate: Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
-  readonly countTokens: Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
+  readonly generate: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
+  readonly countTokens: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
   readonly panicResponse: (error: unknown) => Response;
 }
 
@@ -232,12 +232,10 @@ export const createAnthropicMessagesEntries = (
 
   const enterBodyStage = anthropicMessagesFacts.defineStage({
     name: 'anthropic-messages:enter-body',
-    request: {
-      needs: {
-        ...CHAT_BODY_ENTRY,
-        modelId: required,
-        attemptTarget: required,
-      },
+    needs: {
+      ...CHAT_BODY_ENTRY,
+      modelId: required,
+      attemptTarget: required,
     },
     into: {
       body: {
@@ -251,7 +249,7 @@ export const createAnthropicMessagesEntries = (
     },
   });
 
-  const generatePipeline = anthropicMessagesFacts.compose({
+  const generatePipeline = anthropicMessagesFacts.compose('gateway:anthropic-messages', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -276,12 +274,12 @@ export const createAnthropicMessagesEntries = (
       }),
       anthropicMessagesAffinityEgressStage,
     ],
-    ending: enterBodyStage,
+    tail: enterBodyStage,
     targets: { body },
   });
 
   return {
-    generate: asEntry(generatePipeline),
+    generate: compile(generatePipeline),
     countTokens: createAnthropicMessagesCountTokensEntry({ plugins: deps.plugins }),
     panicResponse: anthropicMessagesPanicResponse,
   };

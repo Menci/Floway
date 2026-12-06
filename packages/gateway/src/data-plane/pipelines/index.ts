@@ -43,10 +43,10 @@ import {
   createAlphaSearchEntry,
   createAlphaSearchSubRequestEntry,
 } from './search/alpha-search/index.ts';
-import type { Entry } from '@floway-dev/pipeline';
+import type { CompiledPipeline } from '@floway-dev/pipeline';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-type HttpEntry = Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
+type HttpEntry = CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
 
 export interface DataPlanePipelines {
   readonly anthropicMessages: AnthropicMessagesEntries;
@@ -83,7 +83,7 @@ export const createDataPlanePipelines = (
     openaiResponses: () => openaiResponsesBody,
   };
 
-  // Construct every chat body before `asEntry` validates the full mutual-translation graph.
+  // Construct every chat body before `compile` validates the full mutual-translation graph.
   const anthropicMessagesBody: ChatBodyPipeline<'anthropicMessages'> = createAnthropicMessagesBody({
     plugins,
     peerBodies,

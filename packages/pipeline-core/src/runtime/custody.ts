@@ -1,11 +1,11 @@
 import { freezeFactValue } from './assertions.ts';
-import { anchorManagedDeferred, getDeferredInternal } from '../handles/deferred.ts';
-import type { DeferredOwner, DeferredSink } from '../handles/deferred.ts';
-import { discardManagedStream, getStreamInternal } from '../handles/stream.ts';
-import type { StreamInternal, StreamOwner } from '../handles/stream.ts';
+import { anchorFuture } from '../future.ts';
+import type { FutureOwner, FutureSink } from '../future.ts';
 import type { BackgroundSink } from '../lifecycle.ts';
 import { required } from '../spec.ts';
 import type { ExtractorMap, NormalizedSpec, RawExtractor } from '../spec.ts';
+import { discardStream, getStreamInternal } from '../stream.ts';
+import type { StreamInternal, StreamOwner } from '../stream.ts';
 
 export type CallKind = 'through' | 'into' | 'run';
 
@@ -13,10 +13,10 @@ export interface CallRecord {
   readonly kind: CallKind;
   readonly resProvides: NormalizedSpec | null;
   readonly resConsumes: readonly string[] | null;
-  readonly deferredSink: DeferredSink;
+  readonly futureSink: FutureSink;
   state: 'pending' | 'fulfilled' | 'rejected';
   discarded: boolean;
-  // Populated only in strict mode for open-set continuation verification.
+  // Populated only when `assertions` is enabled for open-set handoff verification.
   testAnswer: Record<string, unknown> | null;
   answerExtractors: ExtractorMap | null;
   transferredStreams: Set<StreamInternal> | null;
@@ -24,37 +24,37 @@ export interface CallRecord {
   discardReject: ((reason: unknown) => void) | null;
 }
 
-export interface ScopeState extends StreamOwner, DeferredOwner {
-  readonly strict: boolean;
+export interface ScopeState extends StreamOwner, FutureOwner {
+  readonly assertions: boolean;
   readonly signal: AbortSignal;
   readonly activeCalls: Map<Promise<unknown>, CallRecord>;
   readonly callControllers: WeakMap<Promise<unknown>, AbortController>;
   closed: boolean;
 }
 
-export interface DiscoveredHandles {
+export interface DiscoveredStreams {
   readonly streams: Set<StreamInternal>;
   readonly rawObjects: Set<object>;
 }
 
-const EMPTY_DISCOVERED_HANDLES: DiscoveredHandles = { streams: new Set(), rawObjects: new Set() };
+const EMPTY_DISCOVERED_STREAMS: DiscoveredStreams = { streams: new Set(), rawObjects: new Set() };
 
-const assertStrictValue = (value: unknown): void => {
+const assertFrozenValue = (value: unknown): void => {
   freezeFactValue(value);
 };
 
 export const createScopeState = (
-  strict: boolean,
+  assertions: boolean,
   signal: AbortSignal,
   background: BackgroundSink,
-  deferredSink: DeferredSink | null,
+  futureSink: FutureSink | null,
 ): ScopeState => ({
-  strict,
-  assertValue: strict ? assertStrictValue : null,
+  assertions,
+  assertValue: assertions ? assertFrozenValue : null,
   signal,
   ownedStreams: new Set(),
-  createdDeferreds: new Set(),
-  deferredSink,
+  createdFutures: new Set(),
+  futureSink,
   background,
   activeCalls: new Map(),
   callControllers: new WeakMap(),
@@ -65,27 +65,25 @@ export const assertScopeOpen = (state: ScopeState, op: string): void => {
   if (state.closed) throw new Error(`Cannot call ${op} on an exited or closed scope`);
 };
 
-const classifyHandle = (candidate: unknown, out: DiscoveredHandles): boolean => {
+const classifyStream = (candidate: unknown, out: DiscoveredStreams): boolean => {
   const stream = getStreamInternal(candidate);
-  if (stream !== undefined) {
-    out.streams.add(stream);
-    out.rawObjects.add(candidate as object);
-    return true;
-  }
-  return getDeferredInternal(candidate) !== undefined;
+  if (stream === undefined) return false;
+  out.streams.add(stream);
+  out.rawObjects.add(candidate as object);
+  return true;
 };
 
-const discoverHandles = (facts: Record<string, unknown>, extractors: ExtractorMap): DiscoveredHandles => {
-  const out: DiscoveredHandles = { streams: new Set(), rawObjects: new Set() };
+const discoverStreams = (facts: Record<string, unknown>, extractors: ExtractorMap): DiscoveredStreams => {
+  const out: DiscoveredStreams = { streams: new Set(), rawObjects: new Set() };
   for (const key of Object.keys(facts)) {
     const value = facts[key];
-    if (value === null || value === undefined || classifyHandle(value, out)) continue;
+    if (value === null || value === undefined || classifyStream(value, out)) continue;
 
     const extracted = extractors.get(key)?.(value);
     if (extracted === null || extracted === undefined) continue;
     for (const item of Array.isArray(extracted) ? extracted : [extracted]) {
-      if (item !== null && item !== undefined && !classifyHandle(item, out)) {
-        throw new Error(`HandleExtractor for key "${key}" returned a non-handle value`);
+      if (item !== null && item !== undefined && !classifyStream(item, out)) {
+        throw new Error(`StreamExtractor for key "${key}" returned a non-stream value`);
       }
     }
   }
@@ -124,23 +122,23 @@ export const mergeExtractors = (
   return next ?? active;
 };
 
-export const prepareOutboundFacts = (owner: ScopeState, facts: Record<string, unknown>, extractors: ExtractorMap): DiscoveredHandles => {
-  const discovered = !owner.strict && owner.ownedStreams.size === 0
-    ? EMPTY_DISCOVERED_HANDLES
-    : discoverHandles(facts, extractors);
+export const prepareOutboundFacts = (owner: ScopeState, facts: Record<string, unknown>, extractors: ExtractorMap): DiscoveredStreams => {
+  const discovered = !owner.assertions && owner.ownedStreams.size === 0
+    ? EMPTY_DISCOVERED_STREAMS
+    : discoverStreams(facts, extractors);
 
   for (const stream of discovered.streams) {
-    if (stream.owner !== owner) throw new Error('Cannot transfer ManagedStream: holder does not hold custody');
+    if (stream.owner !== owner) throw new Error('Cannot transfer Stream: holder does not hold custody');
     if (stream.state !== 'unopened') {
-      throw new Error(`Cannot transfer ManagedStream in "${stream.state}" state: only unopened streams may transfer`);
+      throw new Error(`Cannot transfer Stream in "${stream.state}" state: only unopened streams may transfer`);
     }
   }
-  if (owner.strict) freezeFactValue(facts, discovered.rawObjects);
+  if (owner.assertions) freezeFactValue(facts, discovered.rawObjects);
   return discovered;
 };
 
 export const discardStreams = (owner: ScopeState, streams: Iterable<StreamInternal>): void => {
-  for (const stream of streams) discardManagedStream(owner, stream, false);
+  for (const stream of streams) discardStream(owner, stream, false);
 };
 
 export const discardCallRecord = (owner: ScopeState, promise: Promise<unknown>, record: CallRecord): void => {
@@ -165,12 +163,12 @@ export const discardCallRecord = (owner: ScopeState, promise: Promise<unknown>, 
       record.transferredStreams = null;
     }
     // A fulfilled `scope.run()` inside a stage or producer may have handed a
-    // Deferred to its caller; transfer custody upward so reading it later does
-    // not double-report an unread panic.
-    if (record.kind === 'run' && owner.deferredSink !== null) {
-      record.deferredSink.transferTo(owner.deferredSink);
+    // Future to its caller; transfer tracking upward so reading it later does
+    // not double-report an unread rejection.
+    if (record.kind === 'run' && owner.futureSink !== null) {
+      record.futureSink.transferTo(owner.futureSink);
     } else {
-      record.deferredSink.anchorAll();
+      record.futureSink.anchorAll();
     }
   }
 };
@@ -179,8 +177,8 @@ export const cleanupScopeAbnormalExit = (state: ScopeState): void => {
   state.closed = true;
   discardStreams(state, [...state.ownedStreams]);
   for (const [promise, record] of [...state.activeCalls.entries()]) discardCallRecord(state, promise, record);
-  for (const deferred of state.createdDeferreds) anchorManagedDeferred(deferred);
-  state.createdDeferreds.clear();
+  for (const future of state.createdFutures) anchorFuture(future);
+  state.createdFutures.clear();
 };
 
 export const checkProducerNormalExit = (state: ScopeState): void => {
@@ -192,11 +190,11 @@ export const checkProducerNormalExit = (state: ScopeState): void => {
     if (stream.state === 'unopened' || stream.state === 'opened') {
       throw new Error('Producer exited with unfulfilled stream custody');
     }
-    if (stream.state === 'err-delivered') discardManagedStream(state, stream, false);
+    if (stream.state === 'err-delivered') discardStream(state, stream, false);
   }
-  const activeSink = state.deferredSink?.resolve() ?? null;
+  const activeSink = state.futureSink?.resolve() ?? null;
   if (activeSink === null || activeSink.anchored) {
-    for (const deferred of state.createdDeferreds) anchorManagedDeferred(deferred);
+    for (const future of state.createdFutures) anchorFuture(future);
   }
-  state.createdDeferreds.clear();
+  state.createdFutures.clear();
 };

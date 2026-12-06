@@ -20,10 +20,10 @@ import {
   type UsageEntry,
 } from '../common/index.ts';
 import {
-  asEntry,
+  compile,
   optional,
   required,
-  type Entry,
+  type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import {
   isJsonObject,
@@ -67,13 +67,13 @@ const parseDecisionJson = (bytes: Uint8Array): unknown => {
 const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =>
   decisionSpace.defineStage({
     name: `decision:${sourceProtocol}:parse-http`,
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.body': required,
+    },
     through: {
       request: {
-        needs: {
-          'http.url': required,
-          'http.method': required,
-          'http.body': required,
-        },
         consumes: ['http.url', 'http.method', 'http.body'],
         provides: {
           modelId: required,
@@ -81,7 +81,7 @@ const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =>
         },
       },
     },
-    return: {
+    returns: {
       'http.status': required,
       'http.headers': required,
       'http.body': required,
@@ -118,12 +118,10 @@ const encodeDecisionHttpStage = createEncodeScalarHttpStage<'decision'>({
 // still settle a request-only usage entry alongside performance telemetry.
 const computeDecisionUsageStage = decisionSpace.defineStage({
   name: 'decision:compute-usage',
+  needs: {
+    candidate: required,
+  },
   through: {
-    request: {
-      needs: {
-        candidate: required,
-      },
-    },
     response: {
       needs: {
         http: required,
@@ -142,7 +140,7 @@ const computeDecisionUsageStage = decisionSpace.defineStage({
     const { usageModelKey, decisionUsage, ...rest } = answer;
 
     if (decisionUsage === undefined) {
-      const usage = scope.createDeferred<readonly UsageEntry[]>(() => []);
+      const usage = scope.createFuture<readonly UsageEntry[]>(() => []);
       return { ...rest, usage };
     }
 
@@ -159,7 +157,7 @@ const computeDecisionUsageStage = decisionSpace.defineStage({
       dumpTokenUsage: null,
     };
 
-    const usage = scope.createDeferred<readonly UsageEntry[]>(() => [entry]);
+    const usage = scope.createFuture<readonly UsageEntry[]>(() => [entry]);
     return { ...rest, usage };
   },
 });
@@ -171,12 +169,10 @@ const computeDecisionUsageStage = decisionSpace.defineStage({
 const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
   decisionSpace.defineStage({
     name: `decision:${sourceProtocol}:decode-response`,
+    needs: {
+      model: required,
+    },
     through: {
-      request: {
-        needs: {
-          model: required,
-        },
-      },
       response: {
         needs: {
           http: required,
@@ -263,8 +259,8 @@ const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
 export const createDecisionEntry = (
   sourceProtocol: DecisionProtocol,
   plugins: readonly UpstreamPlugin[],
-): Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
-  asEntry(decisionSpace.compose({
+): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+  compile(decisionSpace.compose(`gateway:decision:${sourceProtocol}`, {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -290,7 +286,7 @@ export const createDecisionEntry = (
       computeDecisionUsageStage,
       createDecodeDecisionResponseStage(sourceProtocol),
     ],
-    ending: createDispatchUpstreamStage('decision', {
+    tail: createDispatchUpstreamStage('decision', {
       name: 'decision:dispatch-upstream',
       billable: true,
     }),

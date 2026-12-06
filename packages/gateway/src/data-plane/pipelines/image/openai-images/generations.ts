@@ -22,9 +22,9 @@ import {
   type HttpPipelineEntryOutput,
 } from '../../common/index.ts';
 import {
-  asEntry,
+  compile,
   required,
-  type Entry,
+  type CompiledPipeline,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import {
@@ -53,13 +53,13 @@ export interface OpenAIImagesGenerationsSubRequestOutput {
 
 const parseOpenAIImagesGenerationsHttpStage = generationsSpace.defineStage({
   name: 'openaiImagesGenerations:parse-http',
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.body': required,
+  },
   through: {
     request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.body': required,
-      },
       consumes: ['http.url', 'http.method', 'http.body'],
       provides: {
         modelId: required,
@@ -67,7 +67,7 @@ const parseOpenAIImagesGenerationsHttpStage = generationsSpace.defineStage({
       },
     },
   },
-  return: {
+  returns: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -140,8 +140,8 @@ const createGenerationsCoreStages = () => [
 
 export const createOpenAIImagesGenerationsSubRequestEntry = (
   plugins: readonly UpstreamPlugin[],
-): Entry<OpenAIImagesGenerationsSubRequestInput, OpenAIImagesGenerationsSubRequestOutput, GatewayServices> =>
-  asEntry(generationsSpace.compose({
+): CompiledPipeline<OpenAIImagesGenerationsSubRequestInput, OpenAIImagesGenerationsSubRequestOutput, GatewayServices> =>
+  compile(generationsSpace.compose('gateway:openai-images-generations:sub-request', {
     entry: {
       'http.headers': required,
       modelId: required,
@@ -152,7 +152,7 @@ export const createOpenAIImagesGenerationsSubRequestEntry = (
       outcome: required,
     },
     stages: [...createGenerationsCoreStages()],
-    ending: createDispatchUpstreamStage('openaiImagesGenerations', {
+    tail: createDispatchUpstreamStage('openaiImagesGenerations', {
       name: 'openaiImagesGenerations:dispatch-upstream',
       billable: true,
     }),
@@ -161,8 +161,8 @@ export const createOpenAIImagesGenerationsSubRequestEntry = (
 
 export const createOpenAIImagesGenerationsEntry = (
   plugins: readonly UpstreamPlugin[],
-): Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
-  asEntry(generationsSpace.compose({
+): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+  compile(generationsSpace.compose('gateway:openai-images-generations', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -170,7 +170,7 @@ export const createOpenAIImagesGenerationsEntry = (
       encodeOpenAIImagesGenerationsHttpStage,
       ...createGenerationsCoreStages(),
     ],
-    ending: createDispatchUpstreamStage('openaiImagesGenerations', {
+    tail: createDispatchUpstreamStage('openaiImagesGenerations', {
       name: 'openaiImagesGenerations:dispatch-upstream',
       billable: true,
     }),

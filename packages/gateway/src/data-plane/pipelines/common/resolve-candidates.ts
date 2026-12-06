@@ -22,19 +22,19 @@ export interface ResolveCandidatesStageOptions {
 
 export const createResolveCandidatesStage = <Op extends UpstreamOp>(
   options: ResolveCandidatesStageOptions,
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices, 'through'> => {
+): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
   const space = defineGatewayOpFacts<Op>();
   const stageName = options.name ?? `gateway:resolve-candidates:${options.kind}`;
 
   return space.defineStage({
     name: stageName,
+    needs: { modelId: required },
     through: {
       request: {
-        needs: { modelId: required },
         provides: { candidates: required },
       },
     },
-    return: {
+    returns: {
       http: required,
       outcome: required,
     },

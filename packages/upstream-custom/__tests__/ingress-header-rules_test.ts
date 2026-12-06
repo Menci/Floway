@@ -4,7 +4,7 @@ import { parseCustomUpstreamConfig, type CustomIngressHeaderRule } from '../src/
 import { customUpstreamPlugin } from '../src/index.ts';
 import { filterCustomIngressHeadersStage, resolveCustomHeaders } from '../src/pipelines/index.ts';
 import {
-  asEntry,
+  compile,
   createHostScope,
   getHeader,
   isSecret,
@@ -94,7 +94,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   fetcher: Fetcher,
   onAnswer?: (answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => void | Promise<void>,
 ): Promise<UpstreamPipelineExitFacts<Op>> => {
-  const entry = asEntry(customUpstreamPlugin.pipelines[op]!);
+  const compiled = compile(customUpstreamPlugin.pipelines[op]!);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
@@ -106,12 +106,12 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   let answer!: UpstreamPipelineExitFacts<Op>;
   let completed = false;
   try {
-    call = host.run(entry, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
+    call = host.run(compiled, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
     answer = await call;
     if (onAnswer !== undefined) await onAnswer(answer, host);
     completed = true;
   } finally {
-    if (call !== null) host.abort(call).discard();
+    if (call !== null) host.cancel(call);
     if (completed) host.close();
     else {
       try {
@@ -148,7 +148,7 @@ const upstreamLines = async (rules: CustomIngressHeaderRule[], inbound: HttpHead
     },
     async (answer, host) => {
       if (answer.outcome.kind === 'stream') {
-        for await (const _item of host.read(answer.outcome.stream)) { /* drain */ }
+        for await (const _item of host.openStream(answer.outcome.stream)) { /* drain */ }
       }
     },
   );
@@ -277,7 +277,7 @@ describe('custom ingress header rules', () => {
     const inbound: HttpHeaders = [[HEADER, 'client-a'], ['x-unconfigured', 'drop']];
     const drain = async <Op extends UpstreamOp>(answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => {
       if (answer.outcome.kind === 'stream') {
-        for await (const _item of host.read(answer.outcome.stream)) { /* drain */ }
+        for await (const _item of host.openStream(answer.outcome.stream)) { /* drain */ }
       }
     };
     const messagesPayload = { body: { model: 'chat', max_tokens: 10, messages: [{ role: 'user' as const, content: 'hi' }] }, anthropicBeta: [] };

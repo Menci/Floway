@@ -32,7 +32,7 @@ export {
   applyRulesToOpenAIResponses,
 } from './alias-rules.ts';
 export {
-  collectManagedStream,
+  collectStream,
   type CollectStep,
   type StreamCollector,
 } from './collect.ts';

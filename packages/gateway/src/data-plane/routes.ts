@@ -13,7 +13,7 @@ import { servePipelineHttp } from './pipelines/common/index.ts';
 import { createDataPlanePipelines } from './pipelines/index.ts';
 import { mountPublicRoute } from './public-route.ts';
 import type { AuthedContext, AuthVars } from '../middleware/auth.ts';
-import type { Entry } from '@floway-dev/pipeline';
+import type { CompiledPipeline } from '@floway-dev/pipeline';
 import { PUBLIC_DATA_PLANE_ROUTES } from '@floway-dev/protocols/common';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
@@ -30,7 +30,7 @@ export const mountDataPlane = (
   const resolveBindings = options.resolvePipelineBindings;
 
   const httpRoute = (
-    entry: Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>,
+    entry: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>,
     panicResponse?: (error: unknown) => Response,
   ) => (c: AuthedContext) => servePipelineHttp(c, {
     entry,

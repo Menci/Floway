@@ -1,36 +1,45 @@
-import { validateCompose } from './compose.ts';
 import {
   EMPTY_EXTRACTORS,
-  normalizeDirectionEdge,
+  getInternal,
   normalizeExtractors,
   normalizeIntoEdge,
+  normalizeOutgoingRequest,
+  normalizeResponseEdge,
   normalizeSpec,
   pipelineInternals,
   spaceInternals,
   stageInternals,
 } from './ir.ts';
-import type { FactSpaceInternal, NormalizedIntoEdge, StageInternal, StageInternalKind } from './ir.ts';
+import type {
+  FactSpaceInternal,
+  NormalizedIntoEdge,
+  PipelineInternal,
+  RawTargetRef,
+  StageInternal,
+  StageInternalKind,
+} from './ir.ts';
 import type { StageScope } from '../scope.ts';
 import { DYNAMIC_INTO_BRAND } from '../spec.ts';
 import type {
   ConsumesKey,
   DynamicIntoMarker,
-  DynamicIntoStageKind,
+  DynamicTailTarget,
   EmptyRecord,
   ExactKeySpec,
   FactsFromSpec,
-  HandleExtractors,
   HandoffFacts,
   IntoEdgeTargetMeta,
   KeySpec,
   MergeSpace,
-  NamedIntoStageKind,
+  NamedTailTargets,
   OptionalSpecKeys,
   Pipeline,
   PipelineTarget,
   RequiredSpecKeys,
   Simplify,
   Stage,
+  StreamExtractors,
+  Tail,
 } from '../spec.ts';
 
 declare const FACT_SPACE_BRAND: unique symbol;
@@ -46,16 +55,16 @@ type AnyFactSpaceBrand = {
 
 type ResolveSpace<Space, Default> = Space extends SameSpaceTarget ? Default : Space;
 type EdgeTarget<Edge, Dir extends 'request' | 'response', Fallback> =
-  Edge extends { readonly target: { readonly [FACT_SPACE_BRAND]: Record<Dir, infer T> } } ? T : Fallback;
+  Edge extends { readonly space: { readonly [FACT_SPACE_BRAND]: Record<Dir, infer T> } } ? T : Fallback;
 type EdgeSpec<Edge, Dir extends 'request' | 'response', Field extends 'needs' | 'provides'> =
   Edge extends Record<Dir, Record<Field, infer S>> ? S : EmptyRecord;
 type EdgeConsumes<Edge, Dir extends 'request' | 'response'> =
   Edge extends Record<Dir, { readonly consumes: infer C extends readonly string[] }> ? C : readonly [];
 type AsKeySpec<Space, Spec> = Spec extends KeySpec<Space> ? Spec : EmptyRecord;
-type IsSameSpaceEdge<Edge> = Edge extends { readonly target: AnyFactSpaceBrand } ? false : true;
+type IsSameSpaceEdge<Edge> = Edge extends { readonly space: AnyFactSpaceBrand } ? false : true;
 
 type ValidatedIntoEdge<CallerRq, CallerRs, Edge> = {
-  readonly target?: AnyFactSpaceBrand;
+  readonly space?: AnyFactSpaceBrand;
   readonly request?: {
     readonly needs?: never;
     readonly provides?: ExactKeySpec<EdgeTarget<Edge, 'request', CallerRq>, EdgeSpec<Edge, 'request', 'provides'>>;
@@ -142,8 +151,10 @@ type EdgeExpectedTargetRs<
 type ReturnArmFacts<Rs, Ret> = Ret extends KeySpec<Rs> ? FactsFromSpec<Rs, Ret> : never;
 
 export interface FactSpaceOptions<Rq, Rs> {
-  readonly request?: HandleExtractors<Rq>;
-  readonly response?: HandleExtractors<Rs>;
+  readonly streams?: {
+    readonly request?: StreamExtractors<Rq>;
+    readonly response?: StreamExtractors<Rs>;
+  };
 }
 
 export interface FactSpace<Rq, Rs, S = unknown> {
@@ -153,39 +164,39 @@ export interface FactSpace<Rq, Rs, S = unknown> {
     options?: FactSpaceOptions<MergeSpace<Rq, ExtraRq>, MergeSpace<Rs, ExtraRs>>,
   ): FactSpace<MergeSpace<Rq, ExtraRq>, MergeSpace<Rs, ExtraRs>, ExtS>;
 
-  // Dynamic `into` stage
+  // Dynamic `into` tail
   defineStage<
     const ReqNeeds extends ExactKeySpec<Rq, ReqNeeds> = EmptyRecord,
     const Ret extends ExactKeySpec<Rs, Ret> | undefined = undefined,
     const Edge extends ValidatedIntoEdge<Rq, Rs, Edge> = EmptyRecord,
   >(decl: {
     readonly name: string;
-    readonly request?: { readonly needs?: ReqNeeds };
-    readonly return?: Ret;
+    readonly needs?: ReqNeeds;
+    readonly returns?: Ret;
     readonly into: DynamicIntoMarker<Edge>;
     readonly through?: never;
     readonly execute: (
       facts: FactsFromSpec<Rq, ReqNeeds>,
       scope: StageScope<S, never, Readonly<Record<string, EdgeCallFn<Rq, Rs, ReqNeeds, Edge> | undefined>>>,
     ) => Promise<EdgeHandoffReturn<Rs, Edge> | ReturnArmFacts<Rs, Ret>>;
-  }): Stage<Rq, Rs, S, DynamicIntoStageKind<EdgeTargetMetaOf<Edge>>>;
+  }): Tail<Rq, Rs, S, DynamicTailTarget<EdgeTargetMetaOf<Edge>>>;
 
-  // Named `into` stage
+  // Named `into` tail
   defineStage<
     const ReqNeeds extends ExactKeySpec<Rq, ReqNeeds> = EmptyRecord,
     const Ret extends ExactKeySpec<Rs, Ret> | undefined = undefined,
     const Edges extends ValidatedIntoEdges<Rq, Rs, Edges> = EmptyRecord,
   >(decl: {
     readonly name: string;
-    readonly request?: { readonly needs?: ReqNeeds };
-    readonly return?: Ret;
+    readonly needs?: ReqNeeds;
+    readonly returns?: Ret;
     readonly into: Edges & ValidatedIntoEdges<Rq, Rs, Edges> & { readonly [DYNAMIC_INTO_BRAND]?: never };
     readonly through?: never;
     readonly execute: (
       facts: FactsFromSpec<Rq, ReqNeeds>,
       scope: StageScope<S, never, { readonly [K in keyof Edges]: EdgeCallFn<Rq, Rs, ReqNeeds, Edges[K]> }>,
     ) => Promise<{ [K in keyof Edges]: EdgeHandoffReturn<Rs, Edges[K]> }[keyof Edges] | ReturnArmFacts<Rs, Ret>>;
-  }): Stage<Rq, Rs, S, NamedIntoStageKind<{ readonly [K in keyof Edges & string]: EdgeTargetMetaOf<Edges[K]> }>>;
+  }): Tail<Rq, Rs, S, NamedTailTargets<{ readonly [K in keyof Edges & string]: EdgeTargetMetaOf<Edges[K]> }>>;
 
   // `through` stage
   defineStage<
@@ -198,41 +209,41 @@ export interface FactSpace<Rq, Rs, S = unknown> {
     const Ret extends ExactKeySpec<Rs, Ret> | undefined = undefined,
   >(decl: {
     readonly name: string;
-    readonly request?: never;
-    readonly return?: Ret;
+    readonly needs?: ReqNeeds;
+    readonly returns?: Ret;
     readonly into?: never;
     readonly through: {
-      readonly request?: { readonly needs?: ReqNeeds; readonly provides?: ReqProvides; readonly consumes?: ReqConsumes };
+      readonly request?: { readonly needs?: never; readonly provides?: ReqProvides; readonly consumes?: ReqConsumes };
       readonly response?: { readonly needs?: ResNeeds; readonly provides?: ResProvides; readonly consumes?: ResConsumes };
     };
     readonly execute: (
       facts: FactsFromSpec<Rq, ReqNeeds>,
       scope: StageScope<S, (facts: HandoffFacts<Rq, ReqNeeds, Rq, ReqProvides, ReqConsumes>) => Promise<FactsFromSpec<Rs, ResNeeds>>>,
     ) => Promise<HandoffFacts<Rs, ResNeeds, Rs, ResProvides, ResConsumes> | ReturnArmFacts<Rs, Ret>>;
-  }): Stage<Rq, Rs, S, 'through'>;
+  }): Stage<Rq, Rs, S>;
 
-  // Terminal stage
+  // Return-only tail
   defineStage<
     const ReqNeeds extends ExactKeySpec<Rq, ReqNeeds> = EmptyRecord,
     const Ret extends ExactKeySpec<Rs, Ret> = EmptyRecord,
   >(decl: {
     readonly name: string;
-    readonly request?: { readonly needs?: ReqNeeds };
-    readonly return: Ret;
+    readonly needs?: ReqNeeds;
+    readonly returns: Ret;
     readonly through?: never;
     readonly into?: never;
     readonly execute: (facts: FactsFromSpec<Rq, ReqNeeds>, scope: StageScope<S>) => Promise<FactsFromSpec<Rs, Ret>>;
-  }): Stage<Rq, Rs, S, 'terminal'>;
+  }): Tail<Rq, Rs, S>;
 
-  // Compose terminal pipeline
+  // Compose return-tail pipeline
   compose<
     const EntrySpec extends ExactKeySpec<Rq, EntrySpec>,
     const ExitSpec extends ExactKeySpec<Rs, ExitSpec>,
-  >(spec: {
+  >(name: string, spec: {
     readonly entry: EntrySpec;
     readonly exit: ExitSpec;
-    readonly stages?: readonly Stage<Rq, Rs, S, 'through'>[];
-    readonly ending: Stage<Rq, Rs, S, 'terminal'>;
+    readonly stages?: readonly Stage<Rq, Rs, S>[];
+    readonly tail: Tail<Rq, Rs, S>;
     readonly targets?: never;
   }): Pipeline<FactsFromSpec<Rq, EntrySpec>, FactsFromSpec<Rs, ExitSpec>, S>;
 
@@ -241,11 +252,11 @@ export interface FactSpace<Rq, Rs, S = unknown> {
     const EntrySpec extends ExactKeySpec<Rq, EntrySpec>,
     const ExitSpec extends ExactKeySpec<Rs, ExitSpec>,
     EdgesMeta extends Record<string, IntoEdgeTargetMeta>,
-  >(spec: {
+  >(name: string, spec: {
     readonly entry: EntrySpec;
     readonly exit: ExitSpec;
-    readonly stages?: readonly Stage<Rq, Rs, S, 'through'>[];
-    readonly ending: Stage<Rq, Rs, S, NamedIntoStageKind<EdgesMeta>>;
+    readonly stages?: readonly Stage<Rq, Rs, S>[];
+    readonly tail: Tail<Rq, Rs, S, NamedTailTargets<EdgesMeta>>;
     readonly targets: {
       readonly [K in keyof EdgesMeta]: PipelineTarget<
         EdgeHandedOffRq<EdgesMeta[K], Rq>,
@@ -259,52 +270,112 @@ export interface FactSpace<Rq, Rs, S = unknown> {
   compose<
     const EntrySpec extends ExactKeySpec<Rq, EntrySpec>,
     const ExitSpec extends ExactKeySpec<Rs, ExitSpec>,
-    EndingKind extends DynamicIntoStageKind,
-  >(spec: {
+    TailKind extends DynamicTailTarget,
+  >(name: string, spec: {
     readonly entry: EntrySpec;
     readonly exit: ExitSpec;
-    readonly stages?: readonly Stage<Rq, Rs, S, 'through'>[];
-    readonly ending: Stage<Rq, Rs, S, EndingKind>;
+    readonly stages?: readonly Stage<Rq, Rs, S>[];
+    readonly tail: Tail<Rq, Rs, S, TailKind>;
     readonly targets: Readonly<Record<string, PipelineTarget<
-      EdgeHandedOffRq<EndingKind['edge'], Rq>,
-      UnionToIntersection<EdgeExpectedTargetRs<EndingKind['edge'], Rs>>,
+      EdgeHandedOffRq<TailKind['edge'], Rq>,
+      UnionToIntersection<EdgeExpectedTargetRs<TailKind['edge'], Rs>>,
       S
     >>>;
   }): Pipeline<FactsFromSpec<Rq, EntrySpec>, FactsFromSpec<Rs, ExitSpec>, S>;
 }
 
+const buildPipelineDescriptor = (
+  space: FactSpaceInternal,
+  name: string,
+  rawSpec: Record<string, unknown>,
+): PipelineInternal => {
+  if (typeof name !== 'string' || name.trim().length === 0) {
+    throw new Error('compose requires a non-empty pipeline name');
+  }
+  const entry = normalizeSpec(rawSpec.entry as Record<string, unknown> | undefined, `pipeline "${name}".entry`);
+  const exit = normalizeSpec(rawSpec.exit as Record<string, unknown> | undefined, `pipeline "${name}".exit`);
+
+  const stages: StageInternal[] = [];
+  for (const rawStage of (rawSpec.stages as readonly unknown[] | undefined) ?? []) {
+    const internal = getInternal(stageInternals, rawStage);
+    if (internal === undefined) throw new Error(`Pipeline "${name}" stages contains an invalid stage`);
+    if (internal.detail.kind !== 'through') {
+      throw new Error(`Stage "${internal.name}" in pipeline "${name}" stages must be a through stage`);
+    }
+    stages.push(internal);
+  }
+
+  const tail = getInternal(stageInternals, rawSpec.tail);
+  if (tail === undefined) throw new Error(`Pipeline "${name}" tail must be a valid tail stage`);
+  if (tail.detail.kind === 'through') {
+    throw new Error(`Stage "${tail.name}" in pipeline "${name}" tail cannot be a through stage`);
+  }
+
+  let targets: Readonly<Record<string, RawTargetRef>> | null = null;
+  if (tail.detail.kind === 'return') {
+    if (rawSpec.targets !== undefined) {
+      throw new Error(`Pipeline "${name}" ending with return tail "${tail.name}" must not declare targets`);
+    }
+  } else {
+    const rawTargets = rawSpec.targets as Record<string, unknown> | undefined;
+    if (rawTargets === undefined || typeof rawTargets !== 'object' || rawTargets === null) {
+      throw new Error(`Pipeline "${name}" ending with into tail "${tail.name}" must provide a targets map`);
+    }
+    const targetKeys = Object.keys(rawTargets);
+    if (tail.detail.kind === 'into-named') {
+      for (const edgeKey of tail.detail.edges.keys()) {
+        if (!Object.hasOwn(rawTargets, edgeKey)) {
+          throw new Error(`Missing target for into edge "${edgeKey}" on tail "${tail.name}" in pipeline "${name}"`);
+        }
+      }
+      for (const targetKey of targetKeys) {
+        if (!tail.detail.edges.has(targetKey)) {
+          throw new Error(`Unexpected target "${targetKey}" not declared on into tail "${tail.name}" in pipeline "${name}"`);
+        }
+      }
+    }
+    const targetMap: Record<string, RawTargetRef> = {};
+    for (const targetKey of targetKeys) {
+      const ref = rawTargets[targetKey];
+      if (getInternal(pipelineInternals, ref) === undefined && typeof ref !== 'function') {
+        throw new Error(`Target "${targetKey}" in pipeline "${name}" must be a Pipeline or a thunk returning a Pipeline`);
+      }
+      targetMap[targetKey] = ref as RawTargetRef;
+    }
+    targets = Object.freeze(targetMap);
+  }
+
+  return { name, space, entry, exit, stages: Object.freeze(stages), tail, targets };
+};
+
 const createFactSpace = <Rq, Rs, S>(internal: FactSpaceInternal): FactSpace<Rq, Rs, S> => {
   const space: FactSpace<Rq, Rs, S> = {
     extend(options?: FactSpaceOptions<any, any>) {
       return createFactSpace({
-        requestExtractors: normalizeExtractors(internal.requestExtractors, options?.request as Record<string, unknown> | undefined),
-        responseExtractors: normalizeExtractors(internal.responseExtractors, options?.response as Record<string, unknown> | undefined),
+        requestExtractors: normalizeExtractors(internal.requestExtractors, options?.streams?.request as Record<string, unknown> | undefined),
+        responseExtractors: normalizeExtractors(internal.responseExtractors, options?.streams?.response as Record<string, unknown> | undefined),
       });
     },
 
-    defineStage(rawDecl: Record<string, unknown>): Stage<any, any, any, any> {
+    defineStage(rawDecl: Record<string, unknown>): Stage<any, any, any> | Tail<any, any, any, any> {
       const name = rawDecl.name as string;
       const hasThrough = rawDecl.through !== undefined;
       const hasInto = rawDecl.into !== undefined;
       if (hasThrough && hasInto) throw new Error(`Stage "${name}" cannot declare both through and into`);
 
-      const returnSpec = rawDecl.return !== undefined
-        ? normalizeSpec(rawDecl.return as Record<string, unknown>, `stage "${name}".return`)
+      const needs = normalizeSpec(rawDecl.needs as Record<string, unknown> | undefined, `stage "${name}".needs`);
+      const returnSpec = rawDecl.returns !== undefined
+        ? normalizeSpec(rawDecl.returns as Record<string, unknown>, `stage "${name}".returns`)
         : null;
-      const topReqNeeds = normalizeSpec(
-        (rawDecl.request as Record<string, unknown> | undefined)?.needs as Record<string, unknown> | undefined,
-        `stage "${name}".request.needs`,
-      );
 
-      let requestNeeds = topReqNeeds;
       let detail: StageInternalKind;
       if (hasThrough) {
-        if (rawDecl.request !== undefined) throw new Error(`Through stage "${name}" must declare request inside through.request`);
         const rawThrough = rawDecl.through as Record<string, unknown>;
-        const request = normalizeDirectionEdge(rawThrough.request as Record<string, unknown> | undefined, `stage "${name}".through.request`);
-        const response = normalizeDirectionEdge(rawThrough.response as Record<string, unknown> | undefined, `stage "${name}".through.response`);
-        requestNeeds = request.needs;
-        detail = { kind: 'through', request, response };
+        detail = {
+          kind: 'through',
+          request: normalizeOutgoingRequest(rawThrough.request as Record<string, unknown> | undefined, `stage "${name}".through.request`),
+          response: normalizeResponseEdge(rawThrough.response as Record<string, unknown> | undefined, `stage "${name}".through.response`),
+        };
       } else if (hasInto) {
         const rawInto = rawDecl.into as Record<string, unknown>;
         if (DYNAMIC_INTO_BRAND in rawInto) {
@@ -314,7 +385,7 @@ const createFactSpace = <Rq, Rs, S>(internal: FactSpaceInternal): FactSpace<Rq, 
           };
         } else {
           const edgeNames = Object.keys(rawInto);
-          if (edgeNames.length === 0) throw new Error(`Named into stage "${name}" must declare at least one edge`);
+          if (edgeNames.length === 0) throw new Error(`Named into tail "${name}" must declare at least one edge`);
           const edges = new Map<string, NormalizedIntoEdge>();
           for (const edgeName of edgeNames) {
             edges.set(edgeName, normalizeIntoEdge(rawInto[edgeName] as Record<string, unknown>, `stage "${name}".into.${edgeName}`));
@@ -322,14 +393,14 @@ const createFactSpace = <Rq, Rs, S>(internal: FactSpaceInternal): FactSpace<Rq, 
           detail = { kind: 'into-named', edges };
         }
       } else {
-        if (returnSpec === null) throw new Error(`Terminal stage "${name}" must declare a return spec`);
-        detail = { kind: 'terminal' };
+        if (returnSpec === null) throw new Error(`Return tail "${name}" must declare returns`);
+        detail = { kind: 'return' };
       }
 
-      const stageHandle = Object.freeze({ name }) as unknown as Stage<any, any, any, any>;
+      const stageHandle = Object.freeze({ name }) as unknown as Stage<any, any, any>;
       stageInternals.set(stageHandle, {
         name,
-        requestNeeds,
+        needs,
         returnSpec,
         detail,
         execute: rawDecl.execute as StageInternal['execute'],
@@ -337,9 +408,10 @@ const createFactSpace = <Rq, Rs, S>(internal: FactSpaceInternal): FactSpace<Rq, 
       return stageHandle;
     },
 
-    compose(rawSpec: Record<string, unknown>): Pipeline<any, any, any> {
-      const pipelineHandle = Object.freeze({}) as unknown as Pipeline<any, any, any>;
-      pipelineInternals.set(pipelineHandle, validateCompose(internal, rawSpec));
+    compose(name: string, rawSpec: Record<string, unknown>): Pipeline<any, any, any> {
+      const descriptor = buildPipelineDescriptor(internal, name, rawSpec);
+      const pipelineHandle = Object.freeze({ name: descriptor.name }) as unknown as Pipeline<any, any, any>;
+      pipelineInternals.set(pipelineHandle, descriptor);
       return pipelineHandle;
     },
   } as FactSpace<Rq, Rs, S>;
@@ -351,6 +423,6 @@ const createFactSpace = <Rq, Rs, S>(internal: FactSpaceInternal): FactSpace<Rq, 
 export const defineFacts = <Rq = EmptyRecord, Rs = EmptyRecord, S = unknown>(
   options?: FactSpaceOptions<Rq, Rs>,
 ): FactSpace<Rq, Rs, S> => createFactSpace<Rq, Rs, S>({
-  requestExtractors: normalizeExtractors(EMPTY_EXTRACTORS, options?.request as Record<string, unknown> | undefined),
-  responseExtractors: normalizeExtractors(EMPTY_EXTRACTORS, options?.response as Record<string, unknown> | undefined),
+  requestExtractors: normalizeExtractors(EMPTY_EXTRACTORS, options?.streams?.request as Record<string, unknown> | undefined),
+  responseExtractors: normalizeExtractors(EMPTY_EXTRACTORS, options?.streams?.response as Record<string, unknown> | undefined),
 });

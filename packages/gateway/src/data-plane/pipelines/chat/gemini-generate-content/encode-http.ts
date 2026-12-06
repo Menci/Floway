@@ -13,7 +13,7 @@ import {
   type GatewayServices,
 } from '../../common/index.ts';
 import {
-  collectManagedStream,
+  collectStream,
   defineChatOpFacts,
   type StreamCollector,
 } from '../common/index.ts';
@@ -291,9 +291,9 @@ export const createEncodeGeminiGenerateContentHttpStage = (
 
   return geminiGenerateContentFacts.defineStage({
     name: 'gemini-generate-content:encode-http',
+    needs: { delivery: required },
     through: {
       request: {
-        needs: { delivery: required },
         consumes: ['delivery'],
       },
       response: {
@@ -334,7 +334,7 @@ export const createEncodeGeminiGenerateContentHttpStage = (
       }
 
       if (!delivery.stream) {
-        const collected = await collectManagedStream(
+        const collected = await collectStream(
           scope,
           outcome.stream,
           createGeminiCollector(http, scope.services.dump),
@@ -397,8 +397,7 @@ export const createEncodeGeminiCountTokensHttpStage = (
 ): Stage<
   GatewayOpRequestFacts<'geminiGenerateContentCountTokens'>,
   GatewayOpResponseFacts<'geminiGenerateContentCountTokens'>,
-  GatewayServices,
-  'through'
+  GatewayServices
 > =>
   space.defineStage({
     name: 'gemini-generate-content:count-tokens:encode-http',

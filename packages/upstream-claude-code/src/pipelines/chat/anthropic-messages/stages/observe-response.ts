@@ -94,13 +94,11 @@ const persistClaudeCodeTerminalAccountState = async (
 // persisting both via `scope.detach`.
 export const claudeCodeObserveResponseStage = space.defineStage({
   name: 'claude-code:anthropicMessages:observe-response',
+  needs: {
+    upstream: required,
+    model: required,
+  },
   through: {
-    request: {
-      needs: {
-        upstream: required,
-        model: required,
-      },
-    },
     response: {
       needs: {
         http: required,
@@ -118,9 +116,9 @@ export const claudeCodeObserveResponseStage = space.defineStage({
     if ((status >= 200 && status < 300) || status === 429) {
       const snapshot = parseClaudeCodeQuotaHeaders(new Headers(headersToPlainEntries(headers)));
       if (Object.keys(snapshot.raw).length > 0) {
-        scope.detach(async workerScope => {
+        scope.detach(async services => {
           await persistClaudeCodeQuotaSnapshot(
-            workerScope.services.repo,
+            services.repo,
             facts.upstream.id,
             upstreamModelId,
             snapshot,
@@ -140,9 +138,9 @@ export const claudeCodeObserveResponseStage = space.defineStage({
           upstream_status: status,
           reason: sentinel.reason,
         });
-        scope.detach(async workerScope => {
+        scope.detach(async services => {
           await persistClaudeCodeTerminalAccountState(
-            workerScope.services.repo.upstreams,
+            services.repo.upstreams,
             facts.upstream.id,
             sentinel.message,
             sentinel.reason,

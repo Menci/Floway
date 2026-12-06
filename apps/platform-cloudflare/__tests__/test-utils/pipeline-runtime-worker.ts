@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { Hono, type ExecutionContext } from 'hono';
 
-import { asEntry, createHostScope, defineFacts, required } from '@floway-dev/pipeline';
+import { compile, createHostScope, defineFacts, required } from '@floway-dev/pipeline';
 import { createOAuthFlightRegistry, OAuthRefreshTimeoutError } from '@floway-dev/upstream';
 
 interface UpstreamEnv {
@@ -78,14 +78,14 @@ interface FlightServices {
 
 const flightSpace = defineFacts<FlightRq, FlightRs, FlightServices>({});
 
-const flightEntry = asEntry(flightSpace.compose({
+const flightEntry = compile(flightSpace.compose('cloudflare:runtime-test', {
   entry: { key: required, mode: required, useDetach: required },
   exit: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
   stages: [],
-  ending: flightSpace.defineStage({
+  tail: flightSpace.defineStage({
     name: 'workerd:oauth-flight',
-    request: { needs: { key: required, mode: required, useDetach: required } },
-    return: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
+    needs: { key: required, mode: required, useDetach: required },
+    returns: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
     execute: async (facts, scope) => {
       let inFlightDuringCall = -1;
       const minted = await registry.runSingleFlight({
@@ -159,7 +159,7 @@ export const subjectWorker = {
           inFlightAfter: registry.inFlightSize(),
         });
       } catch (error) {
-        host.abort(call).discard();
+        host.cancel(call);
         if (error instanceof OAuthRefreshTimeoutError) {
           return Response.json({
             error: 'timeout',

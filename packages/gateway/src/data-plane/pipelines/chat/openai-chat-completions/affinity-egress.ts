@@ -6,8 +6,8 @@ import {
 import {
   ok,
   required,
-  type ManagedStream,
   type Result,
+  type Stream,
 } from '@floway-dev/pipeline';
 import {
   isOpenAIChatCompletionsErrorEvent,
@@ -72,10 +72,10 @@ const wrapReasoningDetails = async (value: unknown, options: AffinityEgressOptio
 
 export const wrapOpenAIChatCompletionsAffinityEgress = (
   scope: StreamWrapperScope,
-  source: ManagedStream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>,
+  source: Stream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
-): ManagedStream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError> =>
-  scope.wrapStream(source, cursor => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+): Stream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError> =>
+  scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
     // One choice is one logical assistant element, so its carrier frame before
     // finish_reason (or native completion when finish_reason is absent) is both
     // the turn prefix and final opaque snapshot.
@@ -84,7 +84,7 @@ export const wrapOpenAIChatCompletionsAffinityEgress = (
     let failed = false;
 
     try {
-      for await (const item of cursor) {
+      for await (const item of reader) {
         if (!item.ok) {
           yield item;
           return;
@@ -179,16 +179,14 @@ export const wrapOpenAIChatCompletionsAffinityEgress = (
         }
       }
     } finally {
-      cursor.discard();
+      reader.discard();
     }
   })());
 
 export const openaiChatCompletionsAffinityEgressStage = openaiChatCompletionsFacts.defineStage({
   name: 'openai-chat-completions:affinity-egress',
+  needs: { candidate: required },
   through: {
-    request: {
-      needs: { candidate: required },
-    },
     response: {
       needs: { outcome: required },
       provides: { outcome: required },

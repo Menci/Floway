@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { azureUpstreamPlugin, parseAzureUpstreamConfig } from '../src/index.ts';
 import { anthropicHeaders, openAiHeaders } from '../src/pipelines/index.ts';
 import {
-  asEntry,
+  compile,
   createHostScope,
   getHeader,
   isSecret,
@@ -85,7 +85,7 @@ const runAzurePipeline = async <Op extends UpstreamOp>(
 ): Promise<UpstreamPipelineExitFacts<Op>> => {
   const pipeline = azureUpstreamPlugin.pipelines[op];
   expect(pipeline).toBeDefined();
-  const entry = asEntry(pipeline!);
+  const compiled = compile(pipeline!);
   const bgTasks: Promise<unknown>[] = [];
   const controller = new AbortController();
   const host = createHostScope({
@@ -100,12 +100,12 @@ const runAzurePipeline = async <Op extends UpstreamOp>(
   let answer!: UpstreamPipelineExitFacts<Op>;
   let completed = false;
   try {
-    call = host.run(entry, facts, { services });
+    call = host.run(compiled, facts, { services });
     answer = await call;
     if (onAnswer !== undefined) await onAnswer(answer, host);
     completed = true;
   } finally {
-    if (call !== null) host.abort(call).discard();
+    if (call !== null) host.cancel(call);
     if (completed) {
       host.close();
     } else {
@@ -201,7 +201,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.read(answer.outcome.stream)) {
+        for await (const item of host.openStream(answer.outcome.stream)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -232,7 +232,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.read(answer.outcome.stream)) {
+        for await (const item of host.openStream(answer.outcome.stream)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -291,7 +291,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.read(answer.outcome.stream)) {
+        for await (const item of host.openStream(answer.outcome.stream)) {
           if (!item.ok) errors.push(item.error.kind);
         }
       },
@@ -382,7 +382,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.read(answer.outcome.stream)) {
+        for await (const item of host.openStream(answer.outcome.stream)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -544,7 +544,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.read(answer.outcome.stream)) {
+        for await (const item of host.openStream(answer.outcome.stream)) {
           expect(item.ok).toBe(true);
           if (item.ok) events.push(item.value.event.type);
         }
@@ -649,7 +649,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.read(answer.outcome.stream)) {
+        for await (const item of host.openStream(answer.outcome.stream)) {
           expect(item.ok).toBe(true);
           if (item.ok && 'choices' in item.value) streamChunks.push(item.value.choices[0]?.text ?? '');
         }

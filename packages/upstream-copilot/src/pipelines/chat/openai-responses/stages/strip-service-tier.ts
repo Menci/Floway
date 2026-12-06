@@ -18,13 +18,13 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
  */
 export const createStripServiceTierStage = <Op extends ResponsesOp>(
   op: Op,
-): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices, 'through'> => {
+): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
   const space = defineCopilotOpFacts<Op>();
   return space.defineStage({
     name: `copilot:${op}:strip-service-tier`,
+    needs: { payload: required },
     through: {
       request: {
-        needs: { payload: required },
         provides: { payload: required },
       },
     },

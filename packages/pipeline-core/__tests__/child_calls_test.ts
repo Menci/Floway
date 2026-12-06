@@ -1,32 +1,34 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  asEntry,
+  compile,
   createHostScope,
   defineFacts,
   ok,
   required,
 } from '../src/index.ts';
-import type { BackgroundErrorContext, ManagedStream } from '../src/index.ts';
+import type { BackgroundErrorSource, Stream } from '../src/index.ts';
 
 describe('Floway child calls, failover, cancellation, and leaks', () => {
-  it('discards losing failover candidates holding single and array composite streams via abort(call).discard()', async () => {
+  it('discards losing failover candidates holding single and array composite streams via cancel(call, reason)', async () => {
     interface PrimaryOutcome {
       readonly kind: 'stream' | 'retry';
-      readonly stream: ManagedStream<string, never>;
+      readonly stream: Stream<string, never>;
     }
     interface SideBundle {
-      readonly sideStreams: readonly ManagedStream<number, never>[];
+      readonly sideStreams: readonly Stream<number, never>[];
     }
 
     const space = defineFacts<
       { candidates: readonly string[]; candidate: string },
       { outcome: PrimaryOutcome; bundle: SideBundle }
     >({
-      response: {
-        // Exercises BOTH single-handle return form (`outcome`) and array-handle return form (`bundle`).
-        outcome: v => v.stream,
-        bundle: v => v.sideStreams,
+      streams: {
+        response: {
+          // Exercises BOTH single-stream return form (`outcome`) and array-stream return form (`bundle`).
+          outcome: v => v.stream,
+          bundle: v => v.sideStreams,
+        },
       },
     });
 
@@ -35,8 +37,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
     const failover = space.defineStage({
       name: 'failover',
+      needs: { candidates: required },
       through: {
-        request: { needs: { candidates: required }, provides: { candidate: required }, consumes: ['candidates'] },
+        request: { provides: { candidate: required }, consumes: ['candidates'] },
         response: { needs: { outcome: required, bundle: required } },
       },
       execute: async (facts, scope) => {
@@ -45,7 +48,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
           const call = scope.next({ ...rest, candidate: candidates[i]! });
           const res = await call;
           if (res.outcome.kind === 'retry' && i + 1 < candidates.length) {
-            scope.abort(call, 'retry-next').discard();
+            scope.cancel(call, 'retry-next');
             continue;
           }
           return res;
@@ -56,8 +59,8 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
     const provider = space.defineStage({
       name: 'provider',
-      request: { needs: { candidate: required } },
-      return: { outcome: required, bundle: required },
+      needs: { candidate: required },
+      returns: { outcome: required, bundle: required },
       execute: async (facts, scope) => {
         const primary = scope.createStream(async function* (producer) {
           try {
@@ -93,27 +96,27 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const entry = asEntry(space.compose({
+    const compiled = compile(space.compose('failover-composite', {
       entry: { candidates: required },
       exit: { outcome: required, bundle: required },
       stages: [failover],
-      ending: provider,
+      tail: provider,
     }));
 
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bg.push(p); },
-      strict: true,
+      assertions: true,
     });
 
-    const call = host.run(entry, { candidates: ['first', 'second'] }, { services: {} });
+    const call = host.run(compiled, { candidates: ['first', 'second'] }, { services: {} });
     const res = await call;
     const chunks: string[] = [];
-    for await (const item of host.read(res.outcome.stream)) {
+    for await (const item of host.openStream(res.outcome.stream)) {
       if (item.ok) chunks.push(item.value);
     }
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
     const settled = await Promise.allSettled(bg);
 
@@ -134,11 +137,12 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
     const authRetry = space.defineStage({
       name: 'auth-retry',
+      needs: { token: required, mode: required },
       through: {
-        request: { needs: { token: required, mode: required }, provides: { token: required } },
+        request: { provides: { token: required } },
         response: { needs: { status: required } },
       },
-      return: { status: required, body: required },
+      returns: { status: required, body: required },
       execute: async (facts, scope) => {
         const firstCall = scope.next(facts);
         const firstRes = await firstCall;
@@ -149,15 +153,15 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
           return { status: 429, body: 'rate-limited' };
         }
 
-        scope.abort(firstCall).discard();
+        scope.cancel(firstCall);
         return await scope.next({ ...facts, token: 'refreshed' });
       },
     });
 
     const httpEnd = space.defineStage({
       name: 'http-end',
-      request: { needs: { token: required } },
-      return: { status: required, body: required },
+      needs: { token: required },
+      returns: { status: required, body: required },
       execute: async facts => (
         facts.token === 'expired'
           ? { status: 401, body: 'unauthorized' }
@@ -165,27 +169,27 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       ),
     });
 
-    const entry = asEntry(space.compose({
+    const compiled = compile(space.compose('auth-retry', {
       entry: { token: required, mode: required },
       exit: { status: required, body: required },
       stages: [authRetry],
-      ending: httpEnd,
+      tail: httpEnd,
     }));
 
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
 
-    const callRetry = host.run(entry, { token: 'expired', mode: 'retry-ok' }, { services: {} });
+    const callRetry = host.run(compiled, { token: 'expired', mode: 'retry-ok' }, { services: {} });
     expect(await callRetry).toEqual({ status: 200, body: 'ok:refreshed' });
-    host.abort(callRetry).discard();
+    host.cancel(callRetry);
 
-    const call429 = host.run(entry, { token: 'expired', mode: 'refresh-429' }, { services: {} });
+    const call429 = host.run(compiled, { token: 'expired', mode: 'refresh-429' }, { services: {} });
     expect(await call429).toEqual({ status: 429, body: 'rate-limited' });
-    host.abort(call429).discard();
+    host.cancel(call429);
 
     host.close();
   });
 
-  it('propagates parent cancellation with original reason via AbortSignal.any, releases completed I/O listeners, and makes abort(settledCall) idempotent', async () => {
+  it('propagates parent cancellation with original reason via AbortSignal.any, releases completed I/O listeners, and separates void abort() from cancel()', async () => {
     const space = defineFacts<{ mode: 'hang' | 'fast' }, { ok: boolean }>();
     let activeListeners = 0;
     let observedSignal: AbortSignal | null = null;
@@ -194,8 +198,8 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
     const ioEnd = space.defineStage({
       name: 'fake-io',
-      request: { needs: { mode: required } },
-      return: { ok: required },
+      needs: { mode: required },
+      returns: { ok: required },
       execute: async (facts, scope) => {
         observedSignal = scope.signal;
         const onAbort = (): void => {};
@@ -218,16 +222,16 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const entry = asEntry(space.compose({
+    const compiled = compile(space.compose('io-cancel', {
       entry: { mode: required },
       exit: { ok: required },
-      ending: ioEnd,
+      tail: ioEnd,
     }));
 
-    // 1. Completed child releases listeners; retained unaborted signal reflects later parent abort; abort(settledCall) is idempotent.
+    // 1. Completed child releases listeners; retained unaborted signal reflects later parent abort; abort(settledCall) returns void and is idempotent.
     const parent1 = new AbortController();
-    const host1 = createHostScope({ signal: parent1.signal, waitUntil: () => {}, strict: true });
-    const fastCall = host1.run(entry, { mode: 'fast' }, { services: {} });
+    const host1 = createHostScope({ signal: parent1.signal, waitUntil: () => {}, assertions: true });
+    const fastCall = host1.run(compiled, { mode: 'fast' }, { services: {} });
     releaseFast();
     expect(await fastCall).toEqual({ ok: true });
     expect(activeListeners).toBe(0);
@@ -238,21 +242,21 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     expect(observedSignal!.aborted).toBe(true);
     expect(observedSignal!.reason).toBe(abortReason);
 
-    // Calling abort(settledCall) multiple times is idempotent.
-    host1.abort(fastCall, 'first-reason');
-    host1.abort(fastCall, 'second-reason').discard();
+    // Calling abort(settledCall) multiple times returns void without discarding; cancel() then aborts and discards.
+    expect(host1.abort(fastCall, 'first-reason')).toBeUndefined();
+    host1.cancel(fastCall, 'second-reason');
     host1.close();
 
     // 2. Active child receives parent abort reason directly via AbortSignal.any.
     const parent2 = new AbortController();
-    const host2 = createHostScope({ signal: parent2.signal, waitUntil: () => {}, strict: true });
-    const hangCall = host2.run(entry, { mode: 'hang' }, { services: {} });
+    const host2 = createHostScope({ signal: parent2.signal, waitUntil: () => {}, assertions: true });
+    const hangCall = host2.run(compiled, { mode: 'hang' }, { services: {} });
     const cancelReason = new Error('timeout-abort');
     parent2.abort(cancelReason);
     expect(await hangCall).toEqual({ ok: false });
     expect(observedSignal!.reason).toBe(cancelReason);
     expect(activeListeners).toBe(0);
-    host2.abort(hangCall).discard();
+    host2.cancel(hangCall);
     host2.close();
   });
 
@@ -267,13 +271,13 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
     const childSpace = defineFacts<
       { action: 'pending-panic' | 'pending-late-stream' | 'rejected' },
-      { payload: number; lateStream?: ManagedStream<number, never> }
+      { payload: number; lateStream?: Stream<number, never> }
     >();
 
     const childEnd = childSpace.defineStage({
       name: 'child-end',
-      request: { needs: { action: required } },
-      return: { payload: required, lateStream: required },
+      needs: { action: required },
+      returns: { payload: required, lateStream: required },
       execute: async (facts, scope) => {
         if (facts.action === 'rejected') throw new Error('immediate-reject');
         await pendingGate;
@@ -288,22 +292,23 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
         return { payload: 77, lateStream };
       },
     });
-    const childEntry = asEntry(childSpace.compose({
+    const childCompiled = compile(childSpace.compose('child-discard', {
       entry: { action: required },
       exit: { payload: required, lateStream: required },
-      ending: childEnd,
+      tail: childEnd,
     }));
 
     const driver = space.defineStage({
       name: 'driver',
-      request: { needs: { payload: required, action: required } },
-      return: { payload: required },
+      needs: { payload: required, action: required },
+      returns: { payload: required },
       execute: async (facts, scope) => {
-        const sub = scope.run(childEntry, { action: facts.action }, { services: {} });
+        const sub = scope.run(childCompiled, { action: facts.action }, { services: {} });
         expect(Object.getPrototypeOf(sub)).toBe(Promise.prototype);
 
         // Invalid call key panics.
         expect(() => scope.abort(Promise.resolve({}))).toThrow(/Invalid call key/);
+        expect(() => scope.cancel(Promise.resolve({}))).toThrow(/Invalid call key/);
         expect(() => scope.discard(Promise.resolve({}))).toThrow(/Invalid or already-discarded call/);
 
         if (facts.action === 'rejected') {
@@ -319,47 +324,47 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const entry = asEntry(space.compose({
+    const compiled = compile(space.compose('driver-discard', {
       entry: { payload: required, action: required },
       exit: { payload: required },
-      ending: driver,
+      tail: driver,
     }));
 
     // 1. Already-rejected discard: zero waitUntil tasks and zero background errors.
     const bgRejected: Promise<unknown>[] = [];
-    const errorsRejected: Array<{ error: unknown; context: BackgroundErrorContext }> = [];
+    const errorsRejected: Array<{ error: unknown; source: BackgroundErrorSource }> = [];
     const hostRej = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgRejected.push(p); },
-      strict: true,
-      onBackgroundError: (error, context) => { errorsRejected.push({ error, context }); },
+      assertions: true,
+      onBackgroundError: (error, source) => { errorsRejected.push({ error, source }); },
     });
-    const cRej = hostRej.run(entry, { payload: 'abcd', action: 'rejected' }, { services: {} });
+    const cRej = hostRej.run(compiled, { payload: 'abcd', action: 'rejected' }, { services: {} });
     expect(await cRej).toEqual({ payload: 4 });
-    hostRej.abort(cRej).discard();
+    hostRej.cancel(cRej);
     hostRej.close();
     expect(bgRejected).toHaveLength(0);
     expect(errorsRejected).toHaveLength(0);
 
     // 2. Pending discard followed by late panic -> routed to waitUntil and onBackgroundError with original error.
     const bgPanic: Promise<unknown>[] = [];
-    const errorsPanic: Array<{ error: unknown; context: BackgroundErrorContext }> = [];
+    const errorsPanic: Array<{ error: unknown; source: BackgroundErrorSource }> = [];
     const hostPanic = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgPanic.push(p); },
-      strict: true,
-      onBackgroundError: (error, context) => { errorsPanic.push({ error, context }); },
+      assertions: true,
+      onBackgroundError: (error, source) => { errorsPanic.push({ error, source }); },
     });
-    const cPanic = hostPanic.run(entry, { payload: 'hi', action: 'pending-panic' }, { services: {} });
+    const cPanic = hostPanic.run(compiled, { payload: 'hi', action: 'pending-panic' }, { services: {} });
     expect(await cPanic).toEqual({ payload: 20 });
     releasePending();
-    hostPanic.abort(cPanic).discard();
+    hostPanic.cancel(cPanic);
     hostPanic.close();
     const settledPanic = await Promise.allSettled(bgPanic);
     expect(settledPanic).toEqual([{ status: 'rejected', reason: latePanic }]);
     expect(errorsPanic).toContainEqual({
       error: latePanic,
-      context: 'discarded-call',
+      source: 'discarded-call',
     });
 
     // 3. Pending discard followed by late fulfilled stream -> late stream discarded in place.
@@ -368,12 +373,12 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     const hostLate = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bgLate.push(p); },
-      strict: true,
+      assertions: true,
     });
-    const cLate = hostLate.run(entry, { payload: 'xyz', action: 'pending-late-stream' }, { services: {} });
+    const cLate = hostLate.run(compiled, { payload: 'xyz', action: 'pending-late-stream' }, { services: {} });
     expect(await cLate).toEqual({ payload: 30 });
     releasePending();
-    hostLate.abort(cLate).discard();
+    hostLate.cancel(cLate);
     hostLate.close();
     const settledLate = await Promise.allSettled(bgLate);
     expect(settledLate.every(r => r.status === 'fulfilled')).toBe(true);
@@ -385,10 +390,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     const boom = new Error('unawaited-native-rejection');
     const failing = space.defineStage({
       name: 'failing',
-      return: { ok: required },
+      returns: { ok: required },
       execute: async () => { throw boom; },
     });
-    const entry = asEntry(space.compose({ entry: {}, exit: { ok: required }, ending: failing }));
+    const compiled = compile(space.compose('failing', { entry: {}, exit: { ok: required }, tail: failing }));
 
     const observed: unknown[] = [];
     const onUnhandled = (reason: unknown): void => {
@@ -396,9 +401,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     };
     process.on('unhandledRejection', onUnhandled);
 
-    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
     try {
-      const call = host.run(entry, {}, { services: {} });
+      const call = host.run(compiled, {}, { services: {} });
       // Do NOT await or discard `call` yet; allow microtask + macrotask turn for native unhandledRejection.
       await new Promise(resolve => setTimeout(resolve, 10));
       expect(observed).toContain(boom);
@@ -409,15 +414,15 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     }
   });
 
-  it('panics on normal-exit leaks (N > 1, undiscarded pending/rejected/run, missing return, host close leak)', async () => {
+  it('panics on normal-exit leaks (N > 1, undiscarded pending/rejected/run, missing returns, host close leak)', async () => {
     const space = defineFacts<{ bug: string }, { ok: boolean }>();
-    const subEntry = asEntry(space.compose({
+    const subCompiled = compile(space.compose('sub', {
       entry: { bug: required },
       exit: { ok: required },
-      ending: space.defineStage({
+      tail: space.defineStage({
         name: 'sub-end',
-        request: { needs: { bug: required } },
-        return: { ok: required },
+        needs: { bug: required },
+        returns: { ok: required },
         execute: async facts => {
           if (facts.bug === 'rejected') throw new Error('sub-fail');
           if (facts.bug === 'pending') await new Promise(resolve => setTimeout(resolve, 20));
@@ -428,7 +433,8 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
     const leakyThrough = space.defineStage({
       name: 'leaky-through',
-      through: { request: { needs: { bug: required } }, response: { needs: { ok: required } } },
+      needs: { bug: required },
+      through: { response: { needs: { ok: required } } },
       execute: async (facts, scope) => {
         if (facts.bug === 'two-continuations') {
           await scope.next(facts);
@@ -441,7 +447,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
           return { ok: true };
         }
         if (facts.bug === 'undiscarded-run') {
-          const r = scope.run(subEntry, { bug: 'ok' }, { services: {} });
+          const r = scope.run(subCompiled, { bug: 'ok' }, { services: {} });
           await r;
           return await scope.next(facts);
         }
@@ -460,8 +466,8 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
     const end = space.defineStage({
       name: 'end',
-      request: { needs: { bug: required } },
-      return: { ok: required },
+      needs: { bug: required },
+      returns: { ok: required },
       execute: async facts => {
         if (facts.bug === 'undiscarded-rejected') throw new Error('child-err');
         if (facts.bug === 'undiscarded-pending') await new Promise(resolve => setTimeout(resolve, 5));
@@ -469,16 +475,16 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const entry = asEntry(space.compose({
+    const compiled = compile(space.compose('leaks', {
       entry: { bug: required },
       exit: { ok: required },
       stages: [leakyThrough],
-      ending: end,
+      tail: end,
     }));
 
     const cases: Array<[string, RegExp]> = [
       ['two-continuations', /2 undiscarded fulfilled continuations/],
-      ['no-return-decl', /without a return declaration/],
+      ['no-return-decl', /without a returns declaration/],
       ['undiscarded-run', /undiscarded scope\.run/],
       ['undiscarded-pending', /undiscarded pending child call/],
       ['undiscarded-rejected', /undiscarded rejected child call/],
@@ -486,17 +492,17 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
     for (const [bug, pattern] of cases) {
       const bg: Promise<unknown>[] = [];
-      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, strict: true });
-      const call = host.run(entry, { bug }, { services: {} });
+      const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
+      const call = host.run(compiled, { bug }, { services: {} });
       await expect(call).rejects.toThrow(pattern);
-      host.abort(call).discard();
+      host.cancel(call);
       host.close();
       await Promise.allSettled(bg);
     }
 
     // Undiscarded root run triggers leak panic on host.close().
-    const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, strict: true });
-    const forgotten = hostLeak.run(entry, { bug: 'clean' }, { services: {} });
+    const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const forgotten = hostLeak.run(compiled, { bug: 'clean' }, { services: {} });
     await forgotten;
     expect(() => hostLeak.close()).toThrow(/undiscarded run/);
   });

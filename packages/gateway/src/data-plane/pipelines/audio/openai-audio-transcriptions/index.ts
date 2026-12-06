@@ -30,10 +30,10 @@ import {
   type UsageEntry,
 } from '../../common/index.ts';
 import {
-  asEntry,
+  compile,
   getHeader,
   required,
-  type Entry,
+  type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import {
   eventFrame,
@@ -89,14 +89,14 @@ const usageEntryFromMeasurement = (
 // ingress so no File or Blob objects are carried across pipeline facts.
 const parseOpenAIAudioTranscriptionsHttpStage = audioSpace.defineStage({
   name: 'openaiAudioTranscriptions:parse-http',
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.headers': required,
+    'http.body': required,
+  },
   through: {
     request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
-      },
       consumes: ['http.url', 'http.method', 'http.body'],
       provides: {
         modelId: required,
@@ -104,7 +104,7 @@ const parseOpenAIAudioTranscriptionsHttpStage = audioSpace.defineStage({
       },
     },
   },
-  return: {
+  returns: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -244,10 +244,10 @@ export interface CreateOpenAIAudioTranscriptionsEntryOptions {
 export const createOpenAIAudioTranscriptionsEntry = (
   plugins: readonly UpstreamPlugin[],
   options: CreateOpenAIAudioTranscriptionsEntryOptions = {},
-): Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> => {
+): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return asEntry(audioSpace.compose({
+  return compile(audioSpace.compose('gateway:openai-audio-transcriptions', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -314,7 +314,7 @@ export const createOpenAIAudioTranscriptionsEntry = (
         },
       }),
     ],
-    ending: createDispatchUpstreamStage('openaiAudioTranscriptions', {
+    tail: createDispatchUpstreamStage('openaiAudioTranscriptions', {
       name: 'openaiAudioTranscriptions:dispatch-upstream',
       billable: true,
     }),

@@ -91,9 +91,9 @@ const space = defineCopilotOpFacts<'anthropicMessages'>();
 
 export const stripCacheControlExtensionsStage = space.defineStage({
   name: 'copilot:anthropic-messages:strip-cache-control-extensions',
+  needs: { payload: required },
   through: {
     request: {
-      needs: { payload: required },
       provides: { payload: required },
     },
   },

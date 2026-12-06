@@ -16,7 +16,7 @@ import type {
   ChatGPTUpstreamState,
 } from '../../src/state.ts';
 import { createUpstreamStateRepoStub } from '../upstream-state-repo.ts';
-import { asEntry, createHostScope, getHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { compile, createHostScope, getHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesInputItem,
   OpenAIResponsesCompactionItemEx,
@@ -137,7 +137,7 @@ const runOp = async <Op extends UpstreamOp>(
 }> => {
   const pipeline = chatgptPipelines[op];
   if (pipeline === undefined) throw new Error(`Missing ChatGPT pipeline for ${op}`);
-  const entry = asEntry(pipeline);
+  const compiled = compile(pipeline);
   const bg: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
@@ -145,7 +145,7 @@ const runOp = async <Op extends UpstreamOp>(
   });
 
   const events: OpenAIResponsesStreamEventEx[] = [];
-  const call = host.run(entry, {
+  const call = host.run(compiled, {
     'http.headers': args.headers ?? [],
     upstream: toUpstreamSnapshot(currentRecord),
     model: args.model,
@@ -156,13 +156,13 @@ const runOp = async <Op extends UpstreamOp>(
   try {
     answer = await call;
     if (answer.outcome.kind === 'stream') {
-      for await (const item of host.read(answer.outcome.stream)) {
+      for await (const item of host.openStream(answer.outcome.stream)) {
         if (!item.ok) throw new Error(`Stream failed: ${JSON.stringify(item.error)}`);
         events.push(item.value as OpenAIResponsesStreamEventEx);
       }
     }
   } finally {
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
   }
   const background = await Promise.allSettled(bg);

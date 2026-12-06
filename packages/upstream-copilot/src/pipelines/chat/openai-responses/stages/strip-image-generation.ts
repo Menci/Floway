@@ -97,13 +97,13 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
 export const createStripImageGenerationStage = <Op extends ResponsesOp>(
   op: Op,
-): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices, 'through'> => {
+): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
   const space = defineCopilotOpFacts<Op>();
   return space.defineStage({
     name: `copilot:${op}:strip-image-generation`,
+    needs: { payload: required },
     through: {
       request: {
-        needs: { payload: required },
         provides: { payload: required },
       },
     },

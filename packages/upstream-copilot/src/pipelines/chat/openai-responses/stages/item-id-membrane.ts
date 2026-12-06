@@ -274,13 +274,13 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
 export const createItemIdMembraneStage = <Op extends ResponsesOp>(
   op: Op,
-): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices, 'through'> => {
+): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
   const space = defineCopilotOpFacts<Op>();
   return space.defineStage({
     name: `copilot:${op}:item-id-membrane`,
+    needs: { payload: required },
     through: {
       request: {
-        needs: { payload: required },
         provides: { payload: required },
       },
       response: {
@@ -305,10 +305,10 @@ export const createItemIdMembraneStage = <Op extends ResponsesOp>(
       }
 
       if (answer.outcome.kind === 'stream') {
-        const stream = scope.wrapStream(answer.outcome.stream, cursor => (async function* () {
+        const stream = scope.transformStream(answer.outcome.stream, reader => (async function* () {
           const state: StreamItemState = { items: new Map() };
           try {
-            for await (const item of cursor) {
+            for await (const item of reader) {
               if (!item.ok) {
                 yield item;
                 return;
@@ -316,7 +316,7 @@ export const createItemIdMembraneStage = <Op extends ResponsesOp>(
               yield ok(normalizeStreamEvent(item.value, state));
             }
           } finally {
-            cursor.discard();
+            reader.discard();
           }
         })());
         return {

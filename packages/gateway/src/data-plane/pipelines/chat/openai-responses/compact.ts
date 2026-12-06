@@ -71,15 +71,15 @@ import { applyRulesToOpenAIResponses } from '../common/alias-rules.ts';
 import type { ChatBodyPipeline } from '../common/facts.ts';
 import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
 import {
-  asEntry,
+  compile,
   ok,
   required,
   setHeader,
-  type Entry,
-  type HostScope,
-  type ManagedStream,
-  type ProducerScope,
+  type CompiledPipeline,
   type Result,
+  type Scope,
+  type StageScope,
+  type Stream,
 } from '@floway-dev/pipeline';
 import {
   createRandomOpenAIResponsesItemId,
@@ -104,10 +104,10 @@ import {
 } from '@floway-dev/upstream';
 
 const syntheticStreamFromResult = (
-  scope: ProducerScope<GatewayServices>,
+  scope: StageScope<GatewayServices>,
   result: OpenAIResponsesResultEx,
   terminal?: 'response.completed',
-): ManagedStream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
+): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
   scope.createStream(() =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
       for (const frame of openaiResponsesResultToEvents(result, {
@@ -128,7 +128,7 @@ type GenerateCallOutcome = {
 // Explicitly discards every child call so the caller owns zero lingering calls.
 const runSimulatedCompaction = async (args: {
   readonly originalPayload: CanonicalOpenAIResponsesPayload;
-  readonly scope: Pick<HostScope, 'read' | 'discard' | 'abort'>;
+  readonly scope: Pick<Scope, 'openStream' | 'discard' | 'cancel'>;
   readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload) => Promise<GenerateCallOutcome>;
 }): Promise<
   | { readonly kind: 'ok'; readonly http: HttpResponseFact | null; readonly result: OpenAIResponsesResultEx }
@@ -166,7 +166,7 @@ const runSimulatedCompaction = async (args: {
       return { kind: 'turn', http: answer.http, response: turn.response, text: turn.text };
     } finally {
       if (settled) scope.discard(call);
-      else scope.abort(call).discard();
+      else scope.cancel(call);
     }
   };
 
@@ -228,7 +228,7 @@ const runDecryptCompactionOutput = async <
 >(args: {
   readonly originalModel: string;
   readonly nativeResult: TResult;
-  readonly scope: Pick<HostScope, 'read' | 'discard' | 'abort'>;
+  readonly scope: Pick<Scope, 'openStream' | 'discard' | 'cancel'>;
   readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<GenerateCallOutcome>;
 }): Promise<
   | { readonly kind: 'ok'; readonly result: TResult }
@@ -270,7 +270,7 @@ const runDecryptCompactionOutput = async <
       ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, answer.outcome.stream));
     } finally {
       if (settled) scope.discard(call);
-      else scope.abort(call).discard();
+      else scope.cancel(call);
     }
 
     if (text.length === 0) {
@@ -302,12 +302,12 @@ const runDecryptCompactionOutput = async <
 // RemoteCompactionV2 turns when the compact shim or compact-decrypt is active.
 export const compactTriggerShimStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:compact-shim',
+  needs: {
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -322,7 +322,7 @@ export const compactTriggerShimStage = openaiResponsesBodySpace.defineStage({
       },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
@@ -378,7 +378,7 @@ export const compactTriggerShimStage = openaiResponsesBodySpace.defineStage({
       nativeResponse = await collectSummaryTurnFromStream(scope, nativeAnswer.outcome.stream).then(t => t.response);
     } finally {
       if (nativeSettled) scope.discard(nativeCall);
-      else scope.abort(nativeCall).discard();
+      else scope.cancel(nativeCall);
     }
 
     const decrypted = await runDecryptCompactionOutput({
@@ -401,13 +401,13 @@ export const compactTriggerShimStage = openaiResponsesBodySpace.defineStage({
 
 const parseCompactHttpStage = openaiResponsesCompactSpace.defineStage({
   name: 'openai-responses:compact:parse-http',
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.body': required,
+  },
   through: {
     request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.body': required,
-      },
       consumes: ['http.url', 'http.method', 'http.body'],
       provides: {
         modelId: required,
@@ -416,7 +416,7 @@ const parseCompactHttpStage = openaiResponsesCompactSpace.defineStage({
       },
     },
   },
-  return: {
+  returns: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -455,12 +455,10 @@ const parseCompactHttpStage = openaiResponsesCompactSpace.defineStage({
 
 const encodeCompactHttpStage = openaiResponsesCompactSpace.defineStage({
   name: 'openai-responses:compact:encode-http',
+  needs: {
+    delivery: required,
+  },
   through: {
-    request: {
-      needs: {
-        delivery: required,
-      },
-    },
     response: {
       needs: {
         http: required,
@@ -516,12 +514,10 @@ const compactNativeSpace = defineGatewayOpFacts<'openaiResponsesCompact'>();
 
 const normalizeCompactUsageStage = compactNativeSpace.defineStage({
   name: 'openai-responses:compact:normalize-usage',
+  needs: {
+    candidate: required,
+  },
   through: {
-    request: {
-      needs: {
-        candidate: required,
-      },
-    },
     response: {
       needs: {
         outcome: required,
@@ -552,13 +548,13 @@ const normalizeCompactUsageStage = compactNativeSpace.defineStage({
 
 const shapeCompactNativeRequestStage = compactNativeSpace.defineStage({
   name: 'openai-responses:compact:shape-native-request',
+  needs: {
+    candidate: required,
+    model: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        candidate: required,
-        model: required,
-        payload: required,
-      },
       provides: {
         payload: required,
       },
@@ -591,7 +587,7 @@ const shapeCompactNativeRequestStage = compactNativeSpace.defineStage({
 });
 
 const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
-  compactNativeSpace.compose({
+  compactNativeSpace.compose('gateway:openai-responses:compact:native-egress', {
     entry: {
       'http.headers': required,
       candidate: required,
@@ -620,7 +616,7 @@ const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
       normalizeCompactUsageStage,
       shapeCompactNativeRequestStage,
     ],
-    ending: createDispatchUpstreamStage('openaiResponsesCompact', {
+    tail: createDispatchUpstreamStage('openaiResponsesCompact', {
       name: 'openai-responses:compact:dispatch-upstream',
       billable: true,
     }),
@@ -678,25 +674,23 @@ const lowerCompactInputShims = (
 
 const compactDispatchStage = openaiResponsesCompactSpace.defineStage({
   name: 'openai-responses:compact:dispatch',
-  request: {
-    needs: {
-      'http.headers': required,
-      candidate: required,
-      upstream: required,
-      model: required,
-      payload: required,
-      delivery: required,
-      modelId: required,
-      attemptTarget: required,
-    },
+  needs: {
+    'http.headers': required,
+    candidate: required,
+    upstream: required,
+    model: required,
+    payload: required,
+    delivery: required,
+    modelId: required,
+    attemptTarget: required,
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
   into: {
     native: {
-      target: compactNativeSpace,
+      space: compactNativeSpace,
       request: {
         consumes: ['delivery', 'modelId', 'attemptTarget'],
         provides: { payload: required },
@@ -707,7 +701,7 @@ const compactDispatchStage = openaiResponsesCompactSpace.defineStage({
       },
     },
     generate: {
-      target: openaiResponsesBodySpace,
+      space: openaiResponsesBodySpace,
       request: {
         consumes: ['delivery', 'modelId', 'attemptTarget'],
         provides: { payload: required },
@@ -812,7 +806,7 @@ const compactDispatchStage = openaiResponsesCompactSpace.defineStage({
       nativeResult = restoreNativeResult(nativeAnswer.outcome.value);
     } finally {
       if (nativeSettled) scope.discard(nativeCall);
-      else scope.abort(nativeCall).discard();
+      else scope.cancel(nativeCall);
     }
 
     const decrypted = await runDecryptCompactionOutput({
@@ -840,10 +834,10 @@ export interface CreateOpenAIResponsesCompactEntryDeps {
 
 export const createOpenAIResponsesCompactEntry = (
   deps: CreateOpenAIResponsesCompactEntryDeps,
-): Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> => {
+): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> => {
   const nativeEgress = createCompactNativeEgress(deps.plugins);
 
-  const pipeline = openaiResponsesCompactSpace.compose({
+  const pipeline = openaiResponsesCompactSpace.compose('gateway:openai-responses:compact', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -873,12 +867,12 @@ export const createOpenAIResponsesCompactEntry = (
       }),
       openaiResponsesCompactAffinityEgressStage,
     ],
-    ending: compactDispatchStage,
+    tail: compactDispatchStage,
     targets: {
       native: nativeEgress,
       generate: deps.body,
     },
   });
 
-  return asEntry(pipeline);
+  return compile(pipeline);
 };

@@ -25,9 +25,9 @@ import {
 } from '@floway-dev/upstream';
 
 export const createTranslateEdge = <TargetOp extends ChatTargetApi>(
-  target: GatewayOpFactSpace<TargetOp>,
+  space: GatewayOpFactSpace<TargetOp>,
 ) => ({
-  target,
+  space,
   request: {
     provides: {
       payload: required,
@@ -130,11 +130,11 @@ export const executePairwiseTranslation = async <
   const targetAnswer = await options.callTarget(trip.target);
 
   if (targetAnswer.outcome.kind === 'stream') {
-    const translatedStream = scope.wrapStream(targetAnswer.outcome.stream, cursor =>
+    const translatedStream = scope.transformStream(targetAnswer.outcome.stream, reader =>
       (async function* (): AsyncGenerator<Result<UpstreamStreamEvent<SourceOp>, UpstreamStreamError>> {
         let sourceErr: UpstreamStreamError | null = null;
         const targetFrames = (async function* (): AsyncGenerator<ProtocolFrame<UpstreamStreamEvent<TargetOp>>> {
-          for await (const item of cursor) {
+          for await (const item of reader) {
             if (!item.ok) {
               sourceErr = item.error;
               return;
@@ -167,7 +167,7 @@ export const executePairwiseTranslation = async <
           }
           throw error;
         } finally {
-          cursor.discard();
+          reader.discard();
         }
       })());
 

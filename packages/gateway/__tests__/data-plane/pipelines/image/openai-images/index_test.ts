@@ -87,26 +87,26 @@ const createMockImagesPlugin = (handlers: {
 
   const genPipeline = handlers.generations === undefined
     ? undefined
-    : genSpace.compose({
+    : genSpace.compose('mock:images-generations', {
         entry: UPSTREAM_PIPELINE_ENTRY,
         exit: UPSTREAM_PIPELINE_EXIT,
-        ending: genSpace.defineStage({
+        tail: genSpace.defineStage({
           name: 'mock:images-generations',
-          request: { needs: UPSTREAM_PIPELINE_ENTRY },
-          return: { http: required, outcome: required },
+          needs: UPSTREAM_PIPELINE_ENTRY,
+          returns: { http: required, outcome: required },
           execute: async facts => handlers.generations!(facts.payload),
         }),
       });
 
   const editPipeline = handlers.edits === undefined
     ? undefined
-    : editSpace.compose({
+    : editSpace.compose('mock:images-edits', {
         entry: UPSTREAM_PIPELINE_ENTRY,
         exit: UPSTREAM_PIPELINE_EXIT,
-        ending: editSpace.defineStage({
+        tail: editSpace.defineStage({
           name: 'mock:images-edits',
-          request: { needs: UPSTREAM_PIPELINE_ENTRY },
-          return: { http: required, outcome: required },
+          needs: UPSTREAM_PIPELINE_ENTRY,
+          returns: { http: required, outcome: required },
           execute: async facts => handlers.edits!(facts.payload),
         }),
       });
@@ -217,7 +217,7 @@ describe('pipelines/image/openai-images', () => {
       payload: { model: 'gpt-image-2', prompt: 'sub-request prompt' },
     }, { services: env.services.subRequestServices() });
     const answer = await call;
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
     await Promise.all(subBg);
 
@@ -327,7 +327,7 @@ describe('pipelines/image/openai-images', () => {
       },
     }, { services: env.services.subRequestServices() });
     const subAnswer = await call;
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
 
     await Promise.all([...bg, ...subBg]);

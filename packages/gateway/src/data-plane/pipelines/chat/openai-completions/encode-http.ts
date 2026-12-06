@@ -79,9 +79,9 @@ export const createEncodeOpenAICompletionsHttpStage = (
 
   return openaiCompletionsFacts.defineStage({
     name: 'openai-completions:encode-http',
+    needs: { delivery: required },
     through: {
       request: {
-        needs: { delivery: required },
         consumes: ['delivery'],
       },
       response: {

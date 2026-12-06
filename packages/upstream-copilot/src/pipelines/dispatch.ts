@@ -79,10 +79,8 @@ export const parseCopilotSnapshotAuth = (upstream: UpstreamSnapshot): CopilotAut
 // their dispatch stage below.
 export const copilotQuotaCaptureStage = upstreamBaseFacts.defineStage({
   name: 'copilot:capture-quota',
+  needs: { upstream: required },
   through: {
-    request: {
-      needs: { upstream: required },
-    },
     response: {
       needs: { http: required },
     },
@@ -106,7 +104,7 @@ export interface BuiltCopilotHttpRequest {
 export interface ComposeCopilotBespokePipelineOptions<Op extends UpstreamOp> {
   readonly op: Op;
   readonly name: string;
-  readonly before: readonly Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices, 'through'>[];
+  readonly before: readonly Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices>[];
   readonly buildRequest: (args: {
     readonly upstream: UpstreamSnapshot;
     readonly model: UpstreamModel;
@@ -125,15 +123,15 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
 
   const dispatchStage = space.defineStage({
     name: `${options.name}:dispatch`,
+    needs: {
+      upstream: required,
+      model: required,
+      payload: required,
+      'copilot.rawModelId': required,
+      'copilot.headers': required,
+    },
     through: {
       request: {
-        needs: {
-          upstream: required,
-          model: required,
-          payload: required,
-          'copilot.rawModelId': required,
-          'copilot.headers': required,
-        },
         consumes: ['copilot.rawModelId', 'copilot.headers'],
         provides: {
           'http.url': required,
@@ -152,7 +150,7 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
         },
       },
     },
-    return: {
+    returns: {
       http: required,
       outcome: required,
     },
@@ -219,7 +217,7 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
     },
   });
 
-  return space.compose({
+  return space.compose(options.name, {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
     stages: [
@@ -227,6 +225,6 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
       dispatchStage,
       createParseResponseStage(options.op, options.response, `${options.name}:parse-response`),
     ],
-    ending: httpTerminal,
+    tail: httpTerminal,
   });
 };

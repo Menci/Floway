@@ -434,14 +434,14 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       kind: 'custom',
       defaultFlags: Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults,
       pipelines: {
-        openaiImagesGenerations: imgSpace.compose({
+        openaiImagesGenerations: imgSpace.compose('test:image-stream-upstream', {
           entry: UPSTREAM_PIPELINE_ENTRY,
           exit: UPSTREAM_PIPELINE_EXIT,
           stages: [],
-          ending: imgSpace.defineStage({
+          tail: imgSpace.defineStage({
             name: 'test:image-stream-upstream',
-            request: { needs: UPSTREAM_PIPELINE_ENTRY },
-            return: UPSTREAM_PIPELINE_EXIT,
+            needs: UPSTREAM_PIPELINE_ENTRY,
+            returns: UPSTREAM_PIPELINE_EXIT,
             execute: async (facts, scope) => {
               seenImagePayloads.push(facts.payload);
               const stream = scope.createStream<Result<OpenAIImagesStreamItem, UpstreamStreamError>>(() => (async function* () {

@@ -4,7 +4,7 @@ import { assertOllamaUpstreamRecord } from '../src/config.ts';
 import { ollamaFetchTags } from '../src/fetch.ts';
 import { ollamaUpstreamPlugin } from '../src/index.ts';
 import { ollamaHeaders } from '../src/pipelines/index.ts';
-import { asEntry, createHostScope, isSecret } from '@floway-dev/pipeline';
+import { compile, createHostScope, isSecret } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { sseResponse, stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import { directFetcher, identityWrapUpstreamCall, toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
@@ -51,7 +51,7 @@ describe('Ollama auth headers', () => {
     expect(tagsAuth).toBeNull();
 
     let chatAuth: string | null = 'present';
-    const entry = asEntry(ollamaUpstreamPlugin.pipelines.openaiChatCompletions!);
+    const compiled = compile(ollamaUpstreamPlugin.pipelines.openaiChatCompletions!);
     const bgTasks: Promise<unknown>[] = [];
     const host = createHostScope({
       signal: new AbortController().signal,
@@ -60,7 +60,7 @@ describe('Ollama auth headers', () => {
       },
     });
     const call = host.run(
-      entry,
+      compiled,
       {
         'http.headers': [['x-client-leak', 'drop']],
         upstream: toUpstreamSnapshot(localRecord),
@@ -79,10 +79,10 @@ describe('Ollama auth headers', () => {
     try {
       const answer = await call;
       if (answer.outcome.kind === 'stream') {
-        for await (const _item of host.read(answer.outcome.stream)) { /* drain */ }
+        for await (const _item of host.openStream(answer.outcome.stream)) { /* drain */ }
       }
     } finally {
-      host.abort(call).discard();
+      host.cancel(call);
       host.close();
     }
     expect(chatAuth).toBeNull();

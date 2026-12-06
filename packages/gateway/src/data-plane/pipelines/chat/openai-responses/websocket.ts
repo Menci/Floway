@@ -48,7 +48,7 @@ import {
 import type { ChatBodyPipeline } from '../common/facts.ts';
 import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
 import {
-  asEntry,
+  compile,
   createHostScope,
   createLogger,
   defaultLogSink,
@@ -56,7 +56,7 @@ import {
   optional,
   required,
   withStageLogger,
-  type Entry,
+  type CompiledPipeline,
   type HttpHeaders,
   type LogSink,
   type Result,
@@ -141,7 +141,7 @@ export interface OpenAIResponsesWebSocketEntryOutput {
   outcome: UpstreamOutcome<'openaiResponses'>;
 }
 
-export type OpenAIResponsesWebSocketEntry = Entry<
+export type OpenAIResponsesWebSocketEntry = CompiledPipeline<
   OpenAIResponsesWebSocketEntryInput,
   OpenAIResponsesWebSocketEntryOutput,
   GatewayServices
@@ -149,24 +149,22 @@ export type OpenAIResponsesWebSocketEntry = Entry<
 
 const wsEnterBodyStage = openaiResponsesWebSocketSpace.defineStage({
   name: 'openai-responses:ws-enter-body',
-  request: {
-    needs: {
-      'http.headers': required,
-      candidate: required,
-      upstream: required,
-      model: required,
-      payload: required,
-      delivery: required,
-      modelId: required,
-      attemptTarget: required,
-      'ws.responseId': optional,
-      'ws.sessionId': optional,
-      'ws.warmup': optional,
-    },
+  needs: {
+    'http.headers': required,
+    candidate: required,
+    upstream: required,
+    model: required,
+    payload: required,
+    delivery: required,
+    modelId: required,
+    attemptTarget: required,
+    'ws.responseId': optional,
+    'ws.sessionId': optional,
+    'ws.warmup': optional,
   },
   into: {
     body: {
-      target: openaiResponsesBodySpace,
+      space: openaiResponsesBodySpace,
       request: {
         consumes: ['delivery', 'modelId', 'attemptTarget', 'ws.responseId', 'ws.sessionId', 'ws.warmup'],
       },
@@ -192,7 +190,7 @@ const wsEnterBodyStage = openaiResponsesWebSocketSpace.defineStage({
 export const createOpenAIResponsesWebSocketEntry = (
   body: ChatBodyPipeline<'openaiResponses'>,
 ): OpenAIResponsesWebSocketEntry => {
-  const pipeline = openaiResponsesWebSocketSpace.compose({
+  const pipeline = openaiResponsesWebSocketSpace.compose('gateway:openai-responses:websocket', {
     entry: {
       'http.headers': required,
       modelId: required,
@@ -230,11 +228,11 @@ export const createOpenAIResponsesWebSocketEntry = (
       serializeStreamItemsStage,
       answerWebSocketWarmupStage,
     ],
-    ending: wsEnterBodyStage,
+    tail: wsEnterBodyStage,
     targets: { body },
   });
 
-  return asEntry(pipeline);
+  return compile(pipeline);
 };
 
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L99-L115
@@ -408,14 +406,14 @@ const createDownstreamSequence = (): DownstreamSequence => {
   };
 };
 
-type WsCursorStep = Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>;
+type WsReaderStep = Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>;
 type WsFrameRaceResult =
-  | { readonly type: 'frame'; readonly result: IteratorResult<WsCursorStep, void> }
+  | { readonly type: 'frame'; readonly result: IteratorResult<WsReaderStep, void> }
   | { readonly type: 'next-error'; readonly error: unknown }
   | { readonly type: 'keep-alive' };
 
 const pendingWsFrameResult = (
-  pendingNext: Promise<IteratorResult<WsCursorStep, void>>,
+  pendingNext: Promise<IteratorResult<WsReaderStep, void>>,
 ): Promise<WsFrameRaceResult> =>
   pendingNext.then(
     (result): WsFrameRaceResult => ({ type: 'frame', result }),
@@ -654,14 +652,14 @@ export const createOpenAIResponsesWebSocketHandler = (
           'ws.sessionId': wsSessionId,
           'ws.warmup': payload.generate === false,
         },
-        { services, scopeServices: withStageLogger },
+        { services, deriveServices: withStageLogger },
       );
 
       let answer: OpenAIResponsesWebSocketEntryOutput;
       try {
         answer = await call;
       } catch (error) {
-        host.abort(call).discard();
+        host.cancel(call);
         host.close();
         if (signal.aborted || isClosed()) return;
         // Pre-header internal panics preserve HTTP status 500 on WebSocket.
@@ -672,7 +670,7 @@ export const createOpenAIResponsesWebSocketHandler = (
       }
 
       if (answer.outcome.kind === 'error') {
-        host.abort(call).discard();
+        host.cancel(call);
         host.close();
         const status = protocolErrorStatus(answer.outcome.error, answer.http);
         const headers = protocolErrorHeaders(answer.outcome.error, answer.http);
@@ -684,13 +682,13 @@ export const createOpenAIResponsesWebSocketHandler = (
       }
 
       if (answer.outcome.kind !== 'stream') {
-        host.abort(call).discard();
+        host.cancel(call);
         host.close();
         throw new Error('OpenAI Responses WebSocket expected a stream outcome');
       }
 
-      const cursor = host.read(answer.outcome.stream);
-      let pendingNext = pendingWsFrameResult(cursor.next());
+      const reader = host.openStream(answer.outcome.stream);
+      let pendingNext = pendingWsFrameResult(reader.next());
       let terminalEvent: ClientOpenAIResponsesStreamEvent | undefined;
       let lastResponse: OpenAIResponsesResultEx | undefined;
       const pendingItems = new Map<number, string>();
@@ -767,7 +765,7 @@ export const createOpenAIResponsesWebSocketHandler = (
             throw upstreamStreamErrorToError(step.error);
           }
 
-          pendingNext = pendingWsFrameResult(cursor.next());
+          pendingNext = pendingWsFrameResult(reader.next());
 
           if (turn.interrupted) break;
 
@@ -809,7 +807,7 @@ export const createOpenAIResponsesWebSocketHandler = (
         clearInterruptWarning();
 
         if (turn.interrupted && !turn.terminal) {
-          cursor.discard();
+          reader.discard();
           // https://github.com/openai/codex/blob/12de0e395d3313bc564190d983cb4f5acf0be713/codex-rs/core/tests/suite/pending_input.rs#L1140-L1168
           for (const [outputIndex, itemId] of [...pendingItems].sort(([left], [right]) => left - right)) {
             const interruptedEvent: ClientOpenAIResponsesStreamEvent = {
@@ -887,8 +885,8 @@ export const createOpenAIResponsesWebSocketHandler = (
         clearInterruptWarning();
         turn.requestInterrupt = undefined;
         session.clearTurnCommit(turn.responseId);
-        cursor.discard();
-        host.abort(call).discard();
+        reader.discard();
+        host.cancel(call);
         host.close();
 
         const turnEndedFailed = streamFailed || sawSourceFailure || stoppedByDownstream || !completedNormally;

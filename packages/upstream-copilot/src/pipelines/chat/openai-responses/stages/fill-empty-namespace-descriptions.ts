@@ -26,13 +26,13 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
  */
 export const createFillEmptyNamespaceDescriptionsStage = <Op extends ResponsesOp>(
   op: Op,
-): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices, 'through'> => {
+): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
   const space = defineCopilotOpFacts<Op>();
   return space.defineStage({
     name: `copilot:${op}:fill-empty-namespace-descriptions`,
+    needs: { payload: required },
     through: {
       request: {
-        needs: { payload: required },
         provides: { payload: required },
       },
     },

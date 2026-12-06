@@ -146,14 +146,14 @@ const prepareChatGPTResponsesWire = (args: {
 // Lite-moved fields and recover terminal output omissions.
 export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp>(
   op: Op,
-): Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices, 'through'> => {
+): Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
   const space = defineUpstreamOpFacts<Op>();
 
   return space.defineStage({
     name: `chatgpt:${op}:prepare`,
+    needs: UPSTREAM_PIPELINE_ENTRY,
     through: {
       request: {
-        needs: UPSTREAM_PIPELINE_ENTRY,
         provides: {
           'http.url': required,
           'http.method': required,
@@ -194,17 +194,17 @@ export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp
       let outcome: UpstreamOutcome<Op> = answer.outcome;
       if (op === 'openaiResponses' && outcome.kind === 'stream') {
         const hasMovedFields = Object.keys(prepared.movedFields).length > 0;
-        const wrapped = scope.wrapStream(outcome.stream, cursor => (async function* () {
+        const wrapped = scope.transformStream(outcome.stream, reader => (async function* () {
           try {
             const projected = hasMovedFields
-              ? projectMovedChatGPTResponsesFields(cursor, prepared.movedFields)
-              : cursor;
+              ? projectMovedChatGPTResponsesFields(reader, prepared.movedFields)
+              : reader;
             for await (const item of restoreChatGPTResponsesOutput(projected)) {
               yield item;
               if (!item.ok) return;
             }
           } finally {
-            cursor.discard();
+            reader.discard();
           }
         })());
         outcome = { kind: 'stream', stream: wrapped } as UpstreamOutcome<Op>;

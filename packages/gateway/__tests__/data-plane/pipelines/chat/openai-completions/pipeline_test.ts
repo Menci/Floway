@@ -20,10 +20,10 @@ import {
   createHostScope,
   createLogger,
   err,
-  isManagedStream,
+  isStream,
   ok,
   withStageLogger,
-  type Entry,
+  type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
 } from '@floway-dev/pipeline';
@@ -95,7 +95,7 @@ const makeCompletionsPlugin = (
     },
     scope: {
       readonly services: UpstreamServices;
-      readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').ManagedStream<T, E>;
+      readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').Stream<T, E>;
     },
   ) => Promise<{
     readonly http: import('@floway-dev/upstream').HttpResponseFact | null;
@@ -108,13 +108,13 @@ const makeCompletionsPlugin = (
     kind: 'custom',
     defaultFlags: EMPTY_DEFAULT_FLAGS,
     pipelines: {
-      openaiCompletions: space.compose({
+      openaiCompletions: space.compose('test:upstream:openaiCompletions', {
         entry: UPSTREAM_PIPELINE_ENTRY,
         exit: UPSTREAM_PIPELINE_EXIT,
-        ending: space.defineStage({
+        tail: space.defineStage({
           name: 'test:upstream:openaiCompletions',
-          request: { needs: UPSTREAM_PIPELINE_ENTRY },
-          return: UPSTREAM_PIPELINE_EXIT,
+          needs: UPSTREAM_PIPELINE_ENTRY,
+          returns: UPSTREAM_PIPELINE_EXIT,
           execute: async (facts, scope) => await handler(facts as never, scope as never),
         }),
       }),
@@ -125,7 +125,7 @@ const makeCompletionsPlugin = (
 };
 
 const runHttpEntry = async (
-  entry: Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
+  entry: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
   services: import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
@@ -147,14 +147,14 @@ const runHttpEntry = async (
     'http.body': request.body,
   }, {
     services: rootLog !== undefined ? { ...services, log: rootLog } : services,
-    scopeServices: withStageLogger,
+    deriveServices: withStageLogger,
   });
 
   const answer = await call;
   let bodyBytes: Uint8Array;
-  if (isManagedStream(answer['http.body'])) {
+  if (isStream(answer['http.body'])) {
     const chunks: Uint8Array[] = [];
-    for await (const item of host.read(answer['http.body'])) {
+    for await (const item of host.openStream(answer['http.body'])) {
       if (item.ok) chunks.push(item.value);
     }
     const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
@@ -167,7 +167,7 @@ const runHttpEntry = async (
   } else {
     bodyBytes = answer['http.body'] ?? new Uint8Array(0);
   }
-  host.abort(call).discard();
+  host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
   return {

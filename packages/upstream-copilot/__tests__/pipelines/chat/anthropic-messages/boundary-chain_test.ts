@@ -2,7 +2,7 @@ import { test } from 'vitest';
 
 import { CLAUDE_AGENT_USER_AGENT, clearInProcessCopilotTokenCache } from '../../../../src/auth.ts';
 import { copilotUpstreamPlugin } from '../../../../src/index.ts';
-import { asEntry, createHostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope } from '@floway-dev/pipeline';
 import { assertEquals, jsonResponse, sseResponse, stubUpstreamModel, stubUpstreamRuntimeRepo, stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 
@@ -59,10 +59,10 @@ test('Claude Code SDK compact request: Claude-agent overrides compact intent, st
     }
     throw new Error(`Unhandled fetch ${request.url}`);
   }, async () => {
-    const entry = asEntry(copilotUpstreamPlugin.pipelines.anthropicMessages!);
+    const compiled = compile(copilotUpstreamPlugin.pipelines.anthropicMessages!);
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
-    const call = host.run(entry, {
+    const call = host.run(compiled, {
       'http.headers': [['x-inbound-client', 'must-not-forward']],
       upstream: toUpstreamSnapshot(upstream),
       model,
@@ -79,12 +79,12 @@ test('Claude Code SDK compact request: Claude-agent overrides compact intent, st
     try {
       const exit = await call;
       if (exit.outcome.kind === 'stream') {
-        for await (const _item of host.read(exit.outcome.stream)) {
+        for await (const _item of host.openStream(exit.outcome.stream)) {
           // drain
         }
       }
     } finally {
-      host.abort(call).discard();
+      host.cancel(call);
       host.close();
     }
     await Promise.allSettled(bg);

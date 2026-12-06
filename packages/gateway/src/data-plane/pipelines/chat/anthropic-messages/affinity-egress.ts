@@ -9,8 +9,8 @@ import {
   getHeader,
   ok,
   required,
-  type ManagedStream,
   type Result,
+  type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { StreamWrapperScope, UpstreamStreamError } from '@floway-dev/upstream';
@@ -31,10 +31,10 @@ const isSignatureDeltaEvent = (event: AnthropicMessagesStreamEventEx): event is 
 
 export const wrapAnthropicMessagesAffinityEgress = (
   scope: StreamWrapperScope,
-  source: ManagedStream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
+  source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
-): ManagedStream<AnthropicMessagesStreamEventEx, UpstreamStreamError> =>
-  scope.wrapStream(source, cursor => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+): Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> =>
+  scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
     // Anthropic Messages exposes real block boundaries. A first block that cannot carry a
     // signature is shifted behind one redacted prefix; thinking stays visible
     // while its latest signature waits for content_block_stop. Without a signature
@@ -98,7 +98,7 @@ export const wrapAnthropicMessagesAffinityEgress = (
     };
 
     try {
-      for await (const item of cursor) {
+      for await (const item of reader) {
         if (!item.ok) {
           yield item;
           return;
@@ -189,7 +189,7 @@ export const wrapAnthropicMessagesAffinityEgress = (
         yield item;
       }
     } finally {
-      cursor.discard();
+      reader.discard();
     }
   })());
 
@@ -198,13 +198,11 @@ export const wrapAnthropicMessagesAffinityEgress = (
 // affinity sidecar stamping.
 export const anthropicMessagesAffinityEgressStage = anthropicMessagesFacts.defineStage({
   name: 'anthropic-messages:affinity-egress',
+  needs: {
+    'http.headers': required,
+    candidate: required,
+  },
   through: {
-    request: {
-      needs: {
-        'http.headers': required,
-        candidate: required,
-      },
-    },
     response: {
       needs: { outcome: required },
       provides: { outcome: required },

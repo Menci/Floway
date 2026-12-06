@@ -24,7 +24,7 @@ import {
   makeTestCandidate,
   TEST_SERVER_SECRET,
 } from '../../common/test-fixtures.ts';
-import { asEntry, createHostScope, defineFacts, ok, required, type Result } from '@floway-dev/pipeline';
+import { compile, createHostScope, defineFacts, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -84,18 +84,18 @@ describe('chat/common domain libraries', () => {
     expect(gemUpdated.generationConfig?.thinkingConfig).toEqual({ thinkingLevel: 'MEDIUM' });
   });
 
-  it('stream-compatibility uses readonly FlagId[] and serializes interleaved ManagedStreams', async () => {
+  it('stream-compatibility uses readonly FlagId[] and serializes interleaved Streams', async () => {
     expect(shouldSerializeStreamItems(['serialize-stream-items'], 'openaiResponses', null)).toBe(true);
     expect(shouldSerializeStreamItems([], 'anthropicMessages', 'Anthropic/JS 0.131.0')).toBe(true);
     expect(shouldSerializeStreamItems([], 'openaiResponses', 'Anthropic/JS 0.131.0')).toBe(false);
 
     const space = defineFacts<Record<never, never>, { anth: unknown; resp: unknown }, Record<never, never>>();
-    const pipeline = space.compose({
+    const pipeline = space.compose('test:serialize-streams', {
       entry: {},
       exit: { anth: required, resp: required },
-      ending: space.defineStage({
+      tail: space.defineStage({
         name: 'test:serialize-streams',
-        return: { anth: required, resp: required },
+        returns: { anth: required, resp: required },
         execute: async (_facts, scope) => {
           const anthSource = scope.createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(() => (async function* () {
             yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
@@ -112,11 +112,11 @@ describe('chat/common domain libraries', () => {
           })());
 
           const anthOut: AnthropicMessagesStreamEventEx[] = [];
-          for await (const item of scope.read(serializeAnthropicMessagesStream(scope, anthSource, true))) {
+          for await (const item of scope.openStream(serializeAnthropicMessagesStream(scope, anthSource, true))) {
             if (item.ok) anthOut.push(item.value);
           }
           const respOut: OpenAIResponsesStreamEventEx[] = [];
-          for await (const item of scope.read(serializeOpenAIResponsesStream(scope, respSource, true))) {
+          for await (const item of scope.openStream(serializeOpenAIResponsesStream(scope, respSource, true))) {
             if (item.ok) respOut.push(item.value);
           }
           return { anth: anthOut, resp: respOut };
@@ -125,9 +125,9 @@ describe('chat/common domain libraries', () => {
     });
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
-    const call = host.run(asEntry(pipeline), {}, { services: {} });
+    const call = host.run(compile(pipeline), {}, { services: {} });
     const answer = await call;
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
 
     const anthEvents = answer.anth as Array<{ type: string; index?: number }>;

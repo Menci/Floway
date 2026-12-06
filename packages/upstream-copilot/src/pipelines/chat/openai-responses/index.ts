@@ -25,9 +25,9 @@ const responsesSpace = defineCopilotOpFacts<'openaiResponses'>();
 
 const selectResponsesVariantStage = responsesSpace.defineStage({
   name: 'copilot:openai-responses:select-variant',
+  needs: { model: required, payload: required },
   through: {
     request: {
-      needs: { model: required, payload: required },
       provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
     },
   },
@@ -58,9 +58,9 @@ const compactSpace = defineCopilotOpFacts<'openaiResponsesCompact'>();
 
 const selectCompactVariantStage = compactSpace.defineStage({
   name: 'copilot:openai-responses-compact:select-variant',
+  needs: { model: required, payload: required },
   through: {
     request: {
-      needs: { model: required, payload: required },
       provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
     },
   },

@@ -13,28 +13,28 @@ import {
 } from './custody.ts';
 import type { CallRecord, ScopeState } from './custody.ts';
 import type { Result } from '../base/result.ts';
-import { edgeForTarget, EMPTY_CONSUMES, EMPTY_SPEC, entryInternals } from '../graph/ir.ts';
+import { createFuture } from '../future.ts';
+import type { Future, FutureSink } from '../future.ts';
+import { compiledInternals, edgeForTarget, EMPTY_CONSUMES, EMPTY_SPEC } from '../graph/ir.ts';
 import type {
-  EntryInternal,
+  CompiledPipelineInternal,
   FactSpaceInternal,
   NormalizedIntoEdge,
   PipelineInternal,
   StageInternal,
 } from '../graph/ir.ts';
-import { createManagedDeferred, isDeferred, readManagedDeferred } from '../handles/deferred.ts';
-import type { Deferred, DeferredSink } from '../handles/deferred.ts';
-import {
-  createManagedStream,
-  discardManagedStream,
-  getStreamInternal,
-  isManagedStream,
-  openManagedStream,
-  transferStreamOwnership,
-} from '../handles/stream.ts';
-import type { ManagedStream, StreamCursor, StreamInternal } from '../handles/stream.ts';
 import type { BackgroundSink, ProducerLifecycle } from '../lifecycle.ts';
-import type { HostScope, HostScopeOptions, RootHostScope, RunOptions, WorkerScope } from '../scope.ts';
-import type { Entry, ExtractorMap, NormalizedSpec } from '../spec.ts';
+import type { HostScope, HostScopeOptions, RunOptions, Scope } from '../scope.ts';
+import type { CompiledPipeline, ExtractorMap, NormalizedSpec } from '../spec.ts';
+import {
+  createStream,
+  discardStream,
+  getStreamInternal,
+  isStream,
+  openStream,
+  transferStreamOwnership,
+} from '../stream.ts';
+import type { Stream, StreamInternal, StreamReader } from '../stream.ts';
 
 interface ContinuationContext {
   readonly pipeline: PipelineInternal;
@@ -45,70 +45,69 @@ interface ContinuationContext {
 }
 
 interface RunContext {
-  readonly entryInternal: EntryInternal;
+  readonly compiled: CompiledPipelineInternal;
   readonly services: unknown;
-  readonly scopeServices: ((services: unknown, stageName: string) => unknown) | undefined;
+  readonly deriveServices: ((services: unknown, stageName: string) => unknown) | undefined;
 }
 
-const makeHostMethods = (state: ScopeState): HostScope => {
-  function read<T>(deferred: Deferred<T>): Promise<T>;
-  function read<T, E>(stream: ManagedStream<T, E>): StreamCursor<T, E>;
-  function read(target: Deferred<unknown> | ManagedStream<unknown, unknown>): Promise<unknown> | StreamCursor<unknown, unknown> {
-    assertScopeOpen(state, 'read');
-    if (isDeferred(target)) return readManagedDeferred(target);
-    if (isManagedStream(target)) return openManagedStream(state, target);
-    throw new Error('Invalid target passed to read: expected a Deferred or ManagedStream');
-  }
-
-  const discardCall = (call: Promise<unknown>): void => {
-    assertScopeOpen(state, 'discard');
-    const record = state.activeCalls.get(call);
-    if (record === undefined) throw new Error('Invalid or already-discarded call passed to discard');
-    discardCallRecord(state, call, record);
-  };
-
-  return {
-    signal: state.signal,
-    read,
-    discard: target => {
-      assertScopeOpen(state, 'discard');
-      if (isManagedStream(target)) {
-        const internal = getStreamInternal(target);
-        if (internal === undefined) throw new Error('Invalid ManagedStream passed to discard');
-        discardManagedStream(state, internal, true);
-        return;
-      }
-      if (target instanceof Promise) {
-        discardCall(target);
-        return;
-      }
-      throw new Error('Invalid target passed to discard: expected an active child call Promise or a ManagedStream');
-    },
-    abort: (call, reason) => {
-      assertScopeOpen(state, 'abort');
-      const controller = state.callControllers.get(call);
-      if (controller === undefined) throw new Error('Invalid call key passed to abort');
-      if (reason !== undefined) controller.abort(reason);
-      else controller.abort();
-      return { discard: () => discardCall(call) };
-    },
-    run: (entry, facts, runOptions) => {
-      assertScopeOpen(state, 'run');
-      return startEntryRun(state, entry, facts, runOptions);
-    },
-  };
+const abortCall = (state: ScopeState, call: Promise<unknown>, reason?: unknown): void => {
+  const controller = state.callControllers.get(call);
+  if (controller === undefined) throw new Error('Invalid call key passed to abort');
+  if (reason !== undefined) controller.abort(reason);
+  else controller.abort();
 };
 
-const buildProducerScope = (
+const discardCall = (state: ScopeState, call: Promise<unknown>): void => {
+  const record = state.activeCalls.get(call);
+  if (record === undefined) throw new Error('Invalid or already-discarded call passed to discard');
+  discardCallRecord(state, call, record);
+};
+
+const makeScopeMethods = (state: ScopeState): Scope => ({
+  signal: state.signal,
+  openStream: <T, E>(stream: Stream<T, E>): StreamReader<T, E> => {
+    assertScopeOpen(state, 'openStream');
+    return openStream(state, stream);
+  },
+  discard: target => {
+    assertScopeOpen(state, 'discard');
+    if (isStream(target)) {
+      const internal = getStreamInternal(target);
+      if (internal === undefined) throw new Error('Invalid Stream passed to discard');
+      discardStream(state, internal, true);
+      return;
+    }
+    if (target instanceof Promise) {
+      discardCall(state, target);
+      return;
+    }
+    throw new Error('Invalid target passed to discard: expected an active child call Promise or a Stream');
+  },
+  abort: (call, reason) => {
+    assertScopeOpen(state, 'abort');
+    abortCall(state, call, reason);
+  },
+  cancel: (call, reason) => {
+    assertScopeOpen(state, 'cancel');
+    abortCall(state, call, reason);
+    discardCall(state, call);
+  },
+  run: (pipeline, facts, runOptions) => {
+    assertScopeOpen(state, 'run');
+    return startCompiledRun(state, pipeline, facts, runOptions);
+  },
+});
+
+const buildStageScope = (
   state: ScopeState,
   runContext: RunContext,
   stageServices: unknown,
   continuation: ContinuationContext | null,
 ): Record<string, unknown> => {
   const createChildProducer = (): { scope: Record<string, unknown>; state: ScopeState; lifecycle: ProducerLifecycle } => {
-    const childState = createScopeState(state.strict, state.signal, state.background, state.deferredSink);
+    const childState = createScopeState(state.assertions, state.signal, state.background, state.futureSink);
     return {
-      scope: buildProducerScope(childState, runContext, stageServices, continuation),
+      scope: buildStageScope(childState, runContext, stageServices, continuation),
       state: childState,
       lifecycle: {
         checkNormalExit: () => checkProducerNormalExit(childState),
@@ -118,40 +117,38 @@ const buildProducerScope = (
   };
 
   const scopeObj: Record<string, unknown> = {
-    ...makeHostMethods(state),
+    ...makeScopeMethods(state),
     services: stageServices,
-    detach: (worker: (scope: WorkerScope<unknown>) => void | Promise<void>): void => {
+    detach: (worker: (services: unknown) => void | Promise<void>): void => {
       assertScopeOpen(state, 'detach');
-      const workerScope: WorkerScope<unknown> = Object.freeze({ services: stageServices });
       let armed = false;
-      const work = Promise.resolve().then(() => (armed ? worker(workerScope) : undefined));
+      const work = Promise.resolve().then(() => (armed ? worker(stageServices) : undefined));
       state.background.submitBackground(work, 'detached-worker');
       armed = true;
     },
-    createStream: <T, E>(factory: (scope: unknown) => AsyncIterable<Result<T, E>>): ManagedStream<T, E> => {
+    createStream: <T, E>(factory: (scope: unknown) => AsyncIterable<Result<T, E>>): Stream<T, E> => {
       assertScopeOpen(state, 'createStream');
       const { scope, lifecycle } = createChildProducer();
-      return createManagedStream(state, factory, scope, lifecycle);
+      return createStream(state, factory, scope, lifecycle);
     },
-    wrapStream: <TIn, EIn, TOut, EOut>(
-      source: ManagedStream<TIn, EIn>,
-      factory: (cursor: StreamCursor<TIn, EIn>, scope: unknown) => AsyncIterable<Result<TOut, EOut>>,
-    ): ManagedStream<TOut, EOut> => {
-      assertScopeOpen(state, 'wrapStream');
+    transformStream: <TIn, EIn, TOut, EOut>(
+      source: Stream<TIn, EIn>,
+      factory: (reader: StreamReader<TIn, EIn>, scope: unknown) => AsyncIterable<Result<TOut, EOut>>,
+    ): Stream<TOut, EOut> => {
+      assertScopeOpen(state, 'transformStream');
       const sourceInternal = getStreamInternal(source);
-      if (sourceInternal === undefined) throw new Error('Invalid ManagedStream passed to wrapStream');
+      if (sourceInternal === undefined) throw new Error('Invalid Stream passed to transformStream');
       if (sourceInternal.owner !== state || sourceInternal.state !== 'unopened') {
-        throw new Error('Cannot wrap ManagedStream: holder does not own unopened custody');
+        throw new Error('Cannot transform Stream: holder does not own unopened custody');
       }
       const { scope, state: producerState, lifecycle } = createChildProducer();
       transferStreamOwnership(state, producerState, sourceInternal);
-      const cursor = openManagedStream(producerState, source);
-      return createManagedStream(state, s => factory(cursor, s), scope, lifecycle);
+      const reader = openStream(producerState, source);
+      return createStream(state, s => factory(reader, s), scope, lifecycle);
     },
-    createDeferred: <T>(factory: (scope: unknown) => T | Promise<T>): Deferred<T> => {
-      assertScopeOpen(state, 'createDeferred');
-      const { scope, lifecycle } = createChildProducer();
-      return createManagedDeferred(state, factory, scope, lifecycle);
+    createFuture: <T>(source: Promise<T> | (() => T | Promise<T>)): Future<T> => {
+      assertScopeOpen(state, 'createFuture');
+      return createFuture(state, source);
     },
   };
 
@@ -168,7 +165,7 @@ const buildProducerScope = (
       targetStageIndex: number,
     ) => (nextFacts: Record<string, unknown>): Promise<Record<string, unknown>> => {
       assertScopeOpen(state, label);
-      if (state.strict) {
+      if (state.assertions) {
         assertHandoff(nextFacts, continuation.testInputFacts!, reqProvides, reqConsumes, `stage "${continuation.stage.name}" ${label}()`);
       }
       const updated = mergeExtractors(continuation.reqExtractors, writeSpace.requestExtractors, reqConsumes, reqProvides);
@@ -203,7 +200,7 @@ const buildProducerScope = (
         continuation.stageIndex + 1,
       );
     } else if (detail.kind === 'into-named' || detail.kind === 'into-dynamic') {
-      const targetMap = runContext.entryInternal.resolvedTargets.get(continuation.pipeline)!;
+      const targetMap = runContext.compiled.resolvedTargets.get(continuation.pipeline)!;
       const intoObj: Record<string, (facts: Record<string, unknown>) => Promise<Record<string, unknown>>> = {};
       for (const [targetKey, targetPipeline] of targetMap) {
         const edge: NormalizedIntoEdge = edgeForTarget(detail, targetKey);
@@ -235,18 +232,18 @@ const executeStage = async (
   fromOwner: ScopeState,
   signal: AbortSignal,
   runContext: RunContext,
-  deferredSink: DeferredSink,
+  futureSink: FutureSink,
 ): Promise<StageResult> => {
-  const stage = stageIndex < pipeline.stages.length ? pipeline.stages[stageIndex]! : pipeline.ending;
-  const stageState = createScopeState(fromOwner.strict, signal, fromOwner.background, deferredSink);
-  const stageServices = runContext.scopeServices === undefined
+  const stage = stageIndex < pipeline.stages.length ? pipeline.stages[stageIndex]! : pipeline.tail;
+  const stageState = createScopeState(fromOwner.assertions, signal, fromOwner.background, futureSink);
+  const stageServices = runContext.deriveServices === undefined
     ? runContext.services
-    : runContext.scopeServices(runContext.services, stage.name);
+    : runContext.deriveServices(runContext.services, stage.name);
 
-  const continuation: ContinuationContext | null = stage.detail.kind === 'terminal'
+  const continuation: ContinuationContext | null = stage.detail.kind === 'return'
     ? null
-    : { pipeline, stageIndex, stage, reqExtractors, testInputFacts: fromOwner.strict ? reqFacts : null };
-  const stageScope = buildProducerScope(stageState, runContext, stageServices, continuation);
+    : { pipeline, stageIndex, stage, reqExtractors, testInputFacts: fromOwner.assertions ? reqFacts : null };
+  const stageScope = buildStageScope(stageState, runContext, stageServices, continuation);
 
   try {
     for (const stream of incomingStreams) transferStreamOwnership(fromOwner, stageState, stream);
@@ -274,11 +271,11 @@ const executeStage = async (
 
     let outExtractors: ExtractorMap;
     if (cont === null) {
-      if (stage.returnSpec === null) throw new Error(`Stage "${stage.name}" returned in-place without a return declaration`);
-      if (stageState.strict) assertExactSpec(outFacts, stage.returnSpec, `stage "${stage.name}" return`);
+      if (stage.returnSpec === null) throw new Error(`Stage "${stage.name}" returned in-place without a returns declaration`);
+      if (stageState.assertions) assertExactSpec(outFacts, stage.returnSpec, `stage "${stage.name}" return`);
       outExtractors = pipeline.space.responseExtractors;
     } else {
-      if (stageState.strict) assertHandoff(outFacts, cont.testAnswer!, cont.resProvides!, cont.resConsumes!, `stage "${stage.name}" handoff`);
+      if (stageState.assertions) assertHandoff(outFacts, cont.testAnswer!, cont.resProvides!, cont.resConsumes!, `stage "${stage.name}" handoff`);
       outExtractors = mergeExtractors(cont.answerExtractors!, pipeline.space.responseExtractors, cont.resConsumes!, cont.resProvides!);
     }
 
@@ -288,18 +285,18 @@ const executeStage = async (
       if (stream.state === 'unopened' || stream.state === 'opened') {
         throw new Error(`Stage "${stage.name}" exited with unfulfilled stream custody`);
       }
-      if (stream.state === 'err-delivered') discardManagedStream(stageState, stream, false);
+      if (stream.state === 'err-delivered') discardStream(stageState, stream, false);
     }
 
-    // Transfer handed-off continuation deferreds and remove the call only after
+    // Transfer handed-off continuation futures and remove the call only after
     // outbound validation passes so abnormal exit still cleans it up on throw.
     if (cont !== null) {
-      cont.deferredSink.transferTo(deferredSink);
+      cont.futureSink.transferTo(futureSink);
       stageState.activeCalls.delete(contPromise!);
       cont.testAnswer = null;
       cont.answerExtractors = null;
     }
-    stageState.createdDeferreds.clear();
+    stageState.createdFutures.clear();
 
     return { facts: outFacts, extractors: outExtractors, streamsToTransfer: discovered.streams, fromOwner: stageState };
   } catch (error) {
@@ -308,24 +305,24 @@ const executeStage = async (
   }
 };
 
-const startEntryRun = <I, O, S>(
+const startCompiledRun = <I, O, S>(
   caller: ScopeState,
-  entry: Entry<I, O, S>,
+  pipeline: CompiledPipeline<I, O, S>,
   facts: I,
   runOptions: RunOptions<S>,
 ): Promise<O> => {
-  const entryInternal = typeof entry === 'object' && entry !== null ? entryInternals.get(entry) : undefined;
-  if (entryInternal === undefined) throw new Error('run() expects a checked Entry created by asEntry');
+  const compiled = typeof pipeline === 'object' && pipeline !== null ? compiledInternals.get(pipeline) : undefined;
+  if (compiled === undefined) throw new Error('run() expects a CompiledPipeline created by compile');
 
   const reqFacts = facts as Record<string, unknown>;
-  const reqExtractors = entryInternal.pipeline.space.requestExtractors;
-  if (caller.strict) assertExactSpec(reqFacts, entryInternal.pipeline.entry, 'entry');
+  const reqExtractors = compiled.pipeline.space.requestExtractors;
+  if (caller.assertions) assertExactSpec(reqFacts, compiled.pipeline.entry, `pipeline "${compiled.pipeline.name}" entry`);
   const discovered = prepareOutboundFacts(caller, reqFacts, reqExtractors);
 
   const runContext: RunContext = {
-    entryInternal,
+    compiled,
     services: runOptions.services,
-    scopeServices: runOptions.scopeServices as ((services: unknown, stageName: string) => unknown) | undefined,
+    deriveServices: runOptions.deriveServices as ((services: unknown, stageName: string) => unknown) | undefined,
   };
   return launchChildCall(
     caller,
@@ -333,7 +330,7 @@ const startEntryRun = <I, O, S>(
     null,
     null,
     (childSignal, childSink) => executeStage(
-      entryInternal.pipeline,
+      compiled.pipeline,
       0,
       reqFacts,
       reqExtractors,
@@ -343,7 +340,7 @@ const startEntryRun = <I, O, S>(
       runContext,
       childSink,
     ),
-    entryInternal.pipeline.exit,
+    compiled.pipeline.exit,
   ) as Promise<O>;
 };
 
@@ -368,21 +365,21 @@ const closeHostState = (rootState: ScopeState): void => {
   if (leakError !== null) throw leakError;
 };
 
-export const createHostScope = (options: HostScopeOptions): RootHostScope => {
-  const strict = options.strict === true;
+export const createHostScope = (options: HostScopeOptions): HostScope => {
+  const assertions = options.assertions === true;
   const background: BackgroundSink = {
-    submitBackground: (promise, context) => {
+    submitBackground: (promise, source) => {
       const tracked = promise.catch(error => {
-        options.onBackgroundError?.(error, context);
+        options.onBackgroundError?.(error, source);
         throw error;
       });
       tracked.then(undefined, () => {});
       options.waitUntil(tracked);
     },
   };
-  const rootState = createScopeState(strict, options.signal, background, null);
+  const rootState = createScopeState(assertions, options.signal, background, null);
   return {
-    ...makeHostMethods(rootState),
+    ...makeScopeMethods(rootState),
     close: () => closeHostState(rootState),
   };
 };

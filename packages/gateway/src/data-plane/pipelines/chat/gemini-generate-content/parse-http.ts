@@ -107,13 +107,13 @@ const extractCountTokensPayload = (body: Record<string, unknown>): GeminiGenerat
 
 export const parseGeminiGenerateContentHttpStage = geminiGenerateContentFacts.defineStage({
   name: 'gemini-generate-content:parse-http',
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.body': required,
+  },
   through: {
     request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.body': required,
-      },
       consumes: ['http.url', 'http.method', 'http.body'],
       provides: {
         delivery: required,
@@ -122,7 +122,7 @@ export const parseGeminiGenerateContentHttpStage = geminiGenerateContentFacts.de
       },
     },
   },
-  return: {
+  returns: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -182,18 +182,17 @@ export const createParseGeminiCountTokensHttpStage = (
 ): Stage<
   GatewayOpRequestFacts<'geminiGenerateContentCountTokens'>,
   GatewayOpResponseFacts<'geminiGenerateContentCountTokens'>,
-  GatewayServices,
-  'through'
+  GatewayServices
 > =>
   space.defineStage({
     name: 'gemini-generate-content:count-tokens:parse-http',
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.body': required,
+    },
     through: {
       request: {
-        needs: {
-          'http.url': required,
-          'http.method': required,
-          'http.body': required,
-        },
         consumes: ['http.url', 'http.method', 'http.body'],
         provides: {
           modelId: required,
@@ -201,7 +200,7 @@ export const createParseGeminiCountTokensHttpStage = (
         },
       },
     },
-    return: {
+    returns: {
       'http.status': required,
       'http.headers': required,
       'http.body': required,

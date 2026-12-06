@@ -40,10 +40,8 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
   if (!options.billable) {
     return space.defineStage({
       name: stageName,
-      request: {
-        needs: UPSTREAM_PIPELINE_ENTRY,
-      },
-      return: {
+      needs: UPSTREAM_PIPELINE_ENTRY,
+      returns: {
         http: required,
         outcome: required,
       },
@@ -82,10 +80,8 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
 
   return space.defineStage({
     name: stageName,
-    request: {
-      needs: UPSTREAM_PIPELINE_ENTRY,
-    },
-    return: {
+    needs: UPSTREAM_PIPELINE_ENTRY,
+    returns: {
       http: required,
       outcome: required,
     },

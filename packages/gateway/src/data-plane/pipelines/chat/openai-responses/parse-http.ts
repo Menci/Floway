@@ -53,13 +53,13 @@ export const parseOpenAIResponsesJsonBody = (
 
 export const parseOpenAIResponsesHttpStage = openaiResponsesHttpSpace.defineStage({
   name: 'openai-responses:parse-http',
+  needs: {
+    'http.url': required,
+    'http.method': required,
+    'http.body': required,
+  },
   through: {
     request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.body': required,
-      },
       consumes: ['http.url', 'http.method', 'http.body'],
       provides: {
         modelId: required,
@@ -68,7 +68,7 @@ export const parseOpenAIResponsesHttpStage = openaiResponsesHttpSpace.defineStag
       },
     },
   },
-  return: {
+  returns: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,

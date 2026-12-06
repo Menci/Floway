@@ -14,12 +14,11 @@ import {
   required,
   setHeader,
   type HttpHeaders,
-  type ManagedStream,
-  type ProducerScope,
   type Result,
   type Stage,
   type StageScope,
-  type StreamCursor,
+  type Stream,
+  type StreamReader,
 } from '@floway-dev/pipeline';
 import { isJsonMediaType } from '@floway-dev/protocols/common';
 import {
@@ -171,27 +170,27 @@ export interface SseByteStreamHandlers<TEvent> {
   readonly panicLogMessage: string;
   readonly onEvent: (
     event: TEvent,
-    producer: ProducerScope<GatewayServices>,
+    producer: StageScope<GatewayServices>,
   ) => readonly Uint8Array[];
-  readonly onEof?: (producer: ProducerScope<GatewayServices>) => readonly Uint8Array[];
+  readonly onEof?: (producer: StageScope<GatewayServices>) => readonly Uint8Array[];
   readonly onStreamError: (
     error: Error,
-    producer: ProducerScope<GatewayServices>,
+    producer: StageScope<GatewayServices>,
   ) => readonly Uint8Array[];
   readonly onPanic: (
     panic: unknown,
-    producer: ProducerScope<GatewayServices>,
+    producer: StageScope<GatewayServices>,
   ) => readonly Uint8Array[];
 }
 
 export const wrapSseByteStream = <TEvent>(
   scope: StageScope<GatewayServices>,
-  stream: ManagedStream<TEvent, UpstreamStreamError>,
-  createHandlers: (producer: ProducerScope<GatewayServices>) => SseByteStreamHandlers<TEvent>,
-): ManagedStream<Uint8Array, HttpResponseStreamError> =>
-  scope.wrapStream<TEvent, UpstreamStreamError, Result<Uint8Array, HttpResponseStreamError>>(
+  stream: Stream<TEvent, UpstreamStreamError>,
+  createHandlers: (producer: StageScope<GatewayServices>) => SseByteStreamHandlers<TEvent>,
+): Stream<Uint8Array, HttpResponseStreamError> =>
+  scope.transformStream<TEvent, UpstreamStreamError, Result<Uint8Array, HttpResponseStreamError>>(
     stream,
-    (cursor: StreamCursor<TEvent, UpstreamStreamError>, producer: ProducerScope<GatewayServices>) =>
+    (reader: StreamReader<TEvent, UpstreamStreamError>, producer: StageScope<GatewayServices>) =>
       (async function* () {
         const handlers = createHandlers(producer);
         const keepAliveIntervalMs = handlers.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
@@ -201,7 +200,7 @@ export const wrapSseByteStream = <TEvent>(
 
         try {
           while (true) {
-            pending ??= cursor.next();
+            pending ??= reader.next();
             const raced = await waitForStepOrKeepAlive(pending, signal, keepAliveIntervalMs);
             if (raced.kind === 'keepalive') {
               if (!signal.aborted) yield ok(handlers.keepAliveBytes);
@@ -213,7 +212,7 @@ export const wrapSseByteStream = <TEvent>(
               yield err(signal.reason === undefined
                 ? { kind: 'aborted' }
                 : { kind: 'aborted', reason: signal.reason });
-              cursor.discard();
+              reader.discard();
               return;
             }
 
@@ -234,7 +233,7 @@ export const wrapSseByteStream = <TEvent>(
               if (signal.aborted || isAbortedUpstreamStreamError(item.error)) {
                 const reason = abortedUpstreamStreamReason(item.error, signal);
                 yield err(reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason });
-                cursor.discard();
+                reader.discard();
                 return;
               }
               const streamError = upstreamStreamErrorToError(item.error);
@@ -244,7 +243,7 @@ export const wrapSseByteStream = <TEvent>(
               }
               // Read to native `{ done: true }` so egress metering and performance
               // settle cleanly before host teardown aborts the call scope.
-              while (!(await cursor.next()).done) { /* drain terminal tail */ }
+              while (!(await reader.next()).done) { /* drain terminal tail */ }
               reachedNativeDone = true;
               return;
             }
@@ -261,14 +260,14 @@ export const wrapSseByteStream = <TEvent>(
             for (const chunk of handlers.onPanic(panic, producer)) {
               yield ok(chunk);
             }
-            cursor.discard();
+            reader.discard();
             return;
           }
-          cursor.discard();
+          reader.discard();
           throw panic;
         } finally {
           if (!reachedNativeDone) {
-            cursor.discard();
+            reader.discard();
           }
         }
       })(),
@@ -282,7 +281,7 @@ export interface CreateEncodeScalarHttpStageOptions {
 
 export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
   options: CreateEncodeScalarHttpStageOptions,
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices, 'through'> => {
+): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
   const space = defineGatewayOpFacts<Op>();
   const wrapNonJson = options.wrapNonJson ?? wrapNonJsonApiError;
 

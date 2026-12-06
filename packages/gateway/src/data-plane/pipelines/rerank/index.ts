@@ -20,10 +20,10 @@ import {
   type UsageEntry,
 } from '../common/index.ts';
 import {
-  asEntry,
+  compile,
   optional,
   required,
-  type Entry,
+  type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import {
   parseDecimalString,
@@ -63,13 +63,13 @@ const parseRerankJson = (bytes: Uint8Array): unknown => {
 const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
   rerankSpace.defineStage({
     name: `rerank:${sourceProtocol}:parse-http`,
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.body': required,
+    },
     through: {
       request: {
-        needs: {
-          'http.url': required,
-          'http.method': required,
-          'http.body': required,
-        },
         consumes: ['http.url', 'http.method', 'http.body'],
         provides: {
           modelId: required,
@@ -77,7 +77,7 @@ const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
         },
       },
     },
-    return: {
+    returns: {
       'http.status': required,
       'http.headers': required,
       'http.body': required,
@@ -112,18 +112,18 @@ const encodeRerankHttpStage = createEncodeScalarHttpStage<'rerank'>({
 
 const resolveRerankCandidatesStage = rerankSpace.defineStage({
   name: 'rerank:resolve-candidates',
+  needs: {
+    modelId: required,
+    payload: required,
+  },
   through: {
     request: {
-      needs: {
-        modelId: required,
-        payload: required,
-      },
       provides: {
         candidates: required,
       },
     },
   },
-  return: {
+  returns: {
     http: required,
     outcome: required,
   },
@@ -186,12 +186,10 @@ const resolveRerankCandidatesStage = rerankSpace.defineStage({
 
 const computeRerankUsageStage = rerankSpace.defineStage({
   name: 'rerank:compute-usage',
+  needs: {
+    candidate: required,
+  },
   through: {
-    request: {
-      needs: {
-        candidate: required,
-      },
-    },
     response: {
       needs: {
         http: required,
@@ -210,7 +208,7 @@ const computeRerankUsageStage = rerankSpace.defineStage({
     const { usageModelKey, rerankUsage, ...rest } = answer;
 
     if (rerankUsage === undefined) {
-      const usage = scope.createDeferred<readonly UsageEntry[]>(() => []);
+      const usage = scope.createFuture<readonly UsageEntry[]>(() => []);
       return { ...rest, usage };
     }
 
@@ -230,7 +228,7 @@ const computeRerankUsageStage = rerankSpace.defineStage({
       dumpTokenUsage: null,
     };
 
-    const usage = scope.createDeferred<readonly UsageEntry[]>(() => [entry]);
+    const usage = scope.createFuture<readonly UsageEntry[]>(() => [entry]);
     return { ...rest, usage };
   },
 });
@@ -243,13 +241,11 @@ const computeRerankUsageStage = rerankSpace.defineStage({
 const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =>
   rerankSpace.defineStage({
     name: `rerank:${sourceProtocol}:decode-response`,
+    needs: {
+      model: required,
+      payload: required,
+    },
     through: {
-      request: {
-        needs: {
-          model: required,
-          payload: required,
-        },
-      },
       response: {
         needs: {
           http: required,
@@ -331,8 +327,8 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
 export const createRerankEntry = (
   sourceProtocol: RerankSourceProtocol,
   plugins: readonly UpstreamPlugin[],
-): Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
-  asEntry(rerankSpace.compose({
+): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+  compile(rerankSpace.compose(`gateway:rerank:${sourceProtocol}`, {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -348,7 +344,7 @@ export const createRerankEntry = (
       computeRerankUsageStage,
       createDecodeRerankResponseStage(sourceProtocol),
     ],
-    ending: createDispatchUpstreamStage('rerank', {
+    tail: createDispatchUpstreamStage('rerank', {
       name: 'rerank:dispatch-upstream',
       billable: true,
     }),

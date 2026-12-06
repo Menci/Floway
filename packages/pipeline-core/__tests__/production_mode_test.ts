@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { asEntry, createHostScope, defineFacts, ok, required } from '../src/index.ts';
-import type { Deferred, ManagedStream } from '../src/index.ts';
+import { compile, createHostScope, defineFacts, ok, required } from '../src/index.ts';
+import type { Future, Stream } from '../src/index.ts';
 
-describe('Floway pipeline production mode (strict === false)', () => {
-  it('disables deep-freeze and runtime contract checks, short-circuits zero-handle discovery, preserves cross-space extractors, and retains custody and leak checks', async () => {
+describe('Floway pipeline production mode (assertions === false)', () => {
+  it('disables deep-freeze and runtime contract checks, short-circuits zero-stream discovery, preserves cross-space extractors, and retains custody and leak checks', async () => {
     let extractorCalls = 0;
 
     interface ProdRq {
@@ -12,24 +12,26 @@ describe('Floway pipeline production mode (strict === false)', () => {
       readonly candidate?: string;
     }
     interface ProdRs {
-      readonly outcome: { readonly stream?: ManagedStream<{ n: number }, never>; readonly value?: { x: number } };
+      readonly outcome: { readonly stream?: Stream<{ n: number }, never>; readonly value?: { x: number } };
       readonly future: unknown;
     }
 
     const space = defineFacts<ProdRq, ProdRs>({
-      response: {
-        outcome: v => {
-          extractorCalls += 1;
-          return v.stream ?? null;
+      streams: {
+        response: {
+          outcome: v => {
+            extractorCalls += 1;
+            return v.stream ?? null;
+          },
         },
       },
     });
 
-    // 1. Zero-handle pass-through short-circuits handle discovery completely (0 extractor calls) and leaves values unfrozen.
+    // 1. Zero-stream pass-through short-circuits stream discovery completely (0 extractor calls) and leaves values unfrozen.
     const passStage = space.defineStage({
       name: 'pass',
+      needs: { nested: required },
       through: {
-        request: { needs: { nested: required } },
         response: { needs: { outcome: required } },
       },
       execute: async (facts, scope) => {
@@ -41,52 +43,54 @@ describe('Floway pipeline production mode (strict === false)', () => {
 
     const scalarEnd = space.defineStage({
       name: 'scalar-end',
-      request: { needs: { nested: required } },
-      return: { outcome: required },
+      needs: { nested: required },
+      returns: { outcome: required },
       execute: async facts => ({ outcome: { value: { x: facts.nested.count } } }),
     });
 
-    const scalarEntry = asEntry(space.compose({
+    const scalarPipeline = compile(space.compose('scalar', {
       entry: { nested: required },
       exit: { outcome: required },
       stages: [passStage],
-      ending: scalarEnd,
+      tail: scalarEnd,
     }));
 
     const host = createHostScope({
       signal: new AbortController().signal,
       waitUntil: () => {},
-      strict: false,
+      assertions: false,
     });
 
-    // Runtime entry check is skipped in non-strict mode (extra undeclared key does not throw).
+    // Runtime entry check is skipped when assertions are disabled (extra undeclared key does not throw).
     const inputFacts = { nested: { count: 7 }, extraRuntimeKey: 'allowed-when-unchecked' } as { nested: { count: number } };
-    const call1 = host.run(scalarEntry, inputFacts, { services: {} });
+    const call1 = host.run(scalarPipeline, inputFacts, { services: {} });
     const res1 = await call1;
     expect(Object.isFrozen(res1)).toBe(false);
     expect(Object.isFrozen(res1.outcome)).toBe(false);
     expect(Object.isFrozen(res1.outcome.value)).toBe(false);
     expect(extractorCalls).toBe(0);
-    host.abort(call1).discard();
+    host.cancel(call1);
 
-    // 2. When handles ARE owned, production discovery uses HandleExtractors, leaves frames/deferreds unfrozen, and enforces custody + leaks.
+    // 2. When streams ARE owned, production discovery uses StreamExtractors, leaves frames/futures unfrozen, and enforces custody + leaks.
     let drainedStream = false;
-    const handleSpace = defineFacts<
+    const streamSpace = defineFacts<
       { leak: boolean },
-      { outcome: { stream: ManagedStream<{ n: number }, never> }; d: Deferred<{ z: number }> }
+      { outcome: { stream: Stream<{ n: number }, never> }; future: Future<{ z: number }> }
     >({
-      response: {
-        outcome: v => {
-          extractorCalls += 1;
-          return v.stream;
+      streams: {
+        response: {
+          outcome: v => {
+            extractorCalls += 1;
+            return v.stream;
+          },
         },
       },
     });
 
-    const handleEnd = handleSpace.defineStage({
-      name: 'handle-end',
-      request: { needs: { leak: required } },
-      return: { outcome: required, d: required },
+    const streamEnd = streamSpace.defineStage({
+      name: 'stream-end',
+      needs: { leak: required },
+      returns: { outcome: required, future: required },
       execute: async (facts, scope) => {
         const s = scope.createStream(async function* () {
           try {
@@ -98,52 +102,52 @@ describe('Floway pipeline production mode (strict === false)', () => {
         if (facts.leak) {
           scope.createStream(async function* () { yield ok({ n: 2 }); });
         }
-        const d = scope.createDeferred(async () => ({ z: 9 }));
-        return { outcome: { stream: s }, d };
+        const future = scope.createFuture(async () => ({ z: 9 }));
+        return { outcome: { stream: s }, future };
       },
     });
 
-    const handleEntry = asEntry(handleSpace.compose({
+    const streamPipeline = compile(streamSpace.compose('stream-and-future', {
       entry: { leak: required },
-      exit: { outcome: required, d: required },
-      ending: handleEnd,
+      exit: { outcome: required, future: required },
+      tail: streamEnd,
     }));
 
     const bg: Promise<unknown>[] = [];
     const prodHost = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bg.push(p); },
-      strict: false,
+      assertions: false,
     });
 
-    const call2 = prodHost.run(handleEntry, { leak: false }, { services: {} });
+    const call2 = prodHost.run(streamPipeline, { leak: false }, { services: {} });
     const res2 = await call2;
     expect(extractorCalls).toBeGreaterThan(0);
 
-    const frame = await prodHost.read(res2.outcome.stream).next();
+    const frame = await prodHost.openStream(res2.outcome.stream).next();
     expect(frame.done).toBe(false);
     if (!frame.done && frame.value.ok) {
       expect(Object.isFrozen(frame.value)).toBe(false);
       expect(Object.isFrozen(frame.value.value)).toBe(false);
     }
 
-    const deferredVal = await prodHost.read(res2.d);
-    expect(deferredVal).toEqual({ z: 9 });
-    expect(Object.isFrozen(deferredVal)).toBe(false);
+    const futureVal = await res2.future.read();
+    expect(futureVal).toEqual({ z: 9 });
+    expect(Object.isFrozen(futureVal)).toBe(false);
 
-    prodHost.abort(call2).discard();
+    prodHost.cancel(call2);
 
     // Leak check STILL fires in production mode.
-    const callLeak = prodHost.run(handleEntry, { leak: true }, { services: {} });
+    const callLeak = prodHost.run(streamPipeline, { leak: true }, { services: {} });
     await expect(callLeak).rejects.toThrow(/unfulfilled stream custody/);
-    prodHost.abort(callLeak).discard();
+    prodHost.cancel(callLeak);
 
-    // 3. Cross-space `into` preserves target-space response HandleExtractor in production mode without snapshotting facts.
+    // 3. Cross-space `into` preserves target-space response StreamExtractor in production mode without snapshotting facts.
     let innerCarrierExtractorCalls = 0;
     let drainedInnerResStream = false;
 
     interface InnerCarrier {
-      readonly innerStream: ManagedStream<number, never>;
+      readonly innerStream: Stream<number, never>;
     }
 
     const outerSpace = defineFacts<
@@ -154,21 +158,23 @@ describe('Floway pipeline production mode (strict === false)', () => {
       { trigger: boolean },
       { carrier: InnerCarrier; ok: boolean }
     >({
-      response: {
-        carrier: v => {
-          innerCarrierExtractorCalls += 1;
-          return v.innerStream;
+      streams: {
+        response: {
+          carrier: v => {
+            innerCarrierExtractorCalls += 1;
+            return v.innerStream;
+          },
         },
       },
     });
 
-    const innerPipe = innerSpace.compose({
+    const innerPipe = innerSpace.compose('inner-pipe', {
       entry: { trigger: required },
       exit: { carrier: required, ok: required },
-      ending: innerSpace.defineStage({
+      tail: innerSpace.defineStage({
         name: 'inner-end',
-        request: { needs: { trigger: required } },
-        return: { carrier: required, ok: required },
+        needs: { trigger: required },
+        returns: { carrier: required, ok: required },
         execute: async (_facts, scope) => ({
           ok: true,
           carrier: {
@@ -182,26 +188,26 @@ describe('Floway pipeline production mode (strict === false)', () => {
 
     const outerBridge = outerSpace.defineStage({
       name: 'outer-passthrough-bridge',
-      request: { needs: { trigger: required } },
+      needs: { trigger: required },
       into: {
         toInner: {
-          target: innerSpace,
+          space: innerSpace,
           response: { needs: { ok: required } },
         },
       },
       execute: async (facts, scope) => await scope.into.toInner(facts),
     });
 
-    const crossProdEntry = asEntry(outerSpace.compose({
+    const crossProdPipeline = compile(outerSpace.compose('cross-prod', {
       entry: { trigger: required },
       exit: { carrier: required, ok: required },
-      ending: outerBridge,
+      tail: outerBridge,
       targets: { toInner: innerPipe },
     }));
 
-    const callCross = prodHost.run(crossProdEntry, { trigger: true }, { services: {} });
+    const callCross = prodHost.run(crossProdPipeline, { trigger: true }, { services: {} });
     await callCross;
-    prodHost.abort(callCross).discard();
+    prodHost.cancel(callCross);
 
     prodHost.close();
     host.close();

@@ -14,7 +14,7 @@ const argsDelta = (outputIndex: number, delta: string): OpenAIResponsesStreamEve
     delta,
   }) as OpenAIResponsesStreamEventEx;
 
-test('aborts and emits an error event and discards upstream cursor when whitespace exceeds the threshold', async () => {
+test('aborts and emits an error event and discards upstream reader when whitespace exceeds the threshold', async () => {
   const wsDelta = '\n'.repeat(MAX_CONSECUTIVE_WHITESPACE + 1);
   let tailDrained = false;
 

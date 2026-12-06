@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import type { ChatGPTAccessTokenEntry, ChatGPTUpstreamState } from '../src/state.ts';
 import { chatgptUpstreamPlugin } from '../src/upstream.ts';
-import { asEntry, createHostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope } from '@floway-dev/pipeline';
 import { readJsonRequest, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
   directFetcher,
@@ -138,14 +138,14 @@ describe('chatgptUpstreamPlugin', () => {
 
   test('openaiResponses pipeline preserves developer messages on the Codex wire', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(sseResponse());
-    const entry = asEntry(chatgptUpstreamPlugin.pipelines.openaiResponses!);
+    const compiled = compile(chatgptUpstreamPlugin.pipelines.openaiResponses!);
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bg.push(p); },
     });
 
-    const call = host.run(entry, {
+    const call = host.run(compiled, {
       'http.headers': [],
       upstream: toUpstreamSnapshot(baseRecord),
       model: stubUpstreamModel({ id: 'gpt-5.4', upstreamModelId: 'gpt-5.4', display_name: 'gpt-5.4', endpoints: { openaiResponses: {} } }),
@@ -163,11 +163,11 @@ describe('chatgptUpstreamPlugin', () => {
     const answer = await call;
     expect(answer.outcome.kind).toBe('stream');
     if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.read(answer.outcome.stream)) {
+      for await (const _item of host.openStream(answer.outcome.stream)) {
         // Drain stream to completion.
       }
     }
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
     await Promise.allSettled(bg);
 
@@ -188,14 +188,14 @@ describe('chatgptUpstreamPlugin', () => {
       data: [{ b64_json: 'ZWRpdA==' }],
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
-    const entry = asEntry(chatgptUpstreamPlugin.pipelines.openaiImagesEdits!);
+    const compiled = compile(chatgptUpstreamPlugin.pipelines.openaiImagesEdits!);
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bg.push(p); },
     });
 
-    const call = host.run(entry, {
+    const call = host.run(compiled, {
       'http.headers': [['originator', 'chatgpt_cca']],
       upstream: toUpstreamSnapshot(baseRecord),
       model: stubUpstreamModel({
@@ -219,7 +219,7 @@ describe('chatgptUpstreamPlugin', () => {
     }, { services: stubUpstreamServices({ repo: runtimeRepo }) });
 
     const answer = await call;
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
     await Promise.allSettled(bg);
 

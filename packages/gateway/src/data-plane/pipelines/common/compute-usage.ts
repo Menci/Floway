@@ -87,19 +87,17 @@ export interface ComputeUsageStageOptions<Op extends UpstreamOp> {
 
 export const createComputeUsageStage = <Op extends UpstreamOp>(
   options: ComputeUsageStageOptions<Op>,
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices, 'through'> => {
+): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
   const space = defineGatewayOpFacts<Op>();
   const stageName = options.name ?? 'gateway:compute-usage';
 
   return space.defineStage({
     name: stageName,
+    needs: {
+      candidate: required,
+      payload: required,
+    },
     through: {
-      request: {
-        needs: {
-          candidate: required,
-          payload: required,
-        },
-      },
       response: {
         needs: {
           http: required,
@@ -128,18 +126,18 @@ export const createComputeUsageStage = <Op extends UpstreamOp>(
         const entries = options.extractFromError !== undefined
           ? options.extractFromError(answer.outcome.error, context)
           : [];
-        const usage = scope.createDeferred<readonly UsageEntry[]>(() => entries);
+        const usage = scope.createFuture<readonly UsageEntry[]>(() => entries);
         return { ...rest, usage };
       }
 
       if (answer.outcome.kind === 'result') {
-        // Runs synchronously before creating the Deferred so fail-loud
+        // Runs synchronously before creating the Future so fail-loud
         // validation errors (such as `foldsExclusiveCacheTokens` RangeError)
-        // propagate as stage panics rather than hiding behind a deferred.
+        // propagate as stage panics rather than hiding behind a Future.
         const entries = options.extractFromResult !== undefined
           ? options.extractFromResult(answer.outcome.value, context)
           : [];
-        const usage = scope.createDeferred<readonly UsageEntry[]>(() => entries);
+        const usage = scope.createFuture<readonly UsageEntry[]>(() => entries);
         return { ...rest, usage };
       }
 
@@ -147,7 +145,7 @@ export const createComputeUsageStage = <Op extends UpstreamOp>(
         | ((ctx: ComputeUsageContext<Op>) => StreamUsageAccumulator<UpstreamStreamEvent<Op>>)
         | undefined;
       if (createAccumulator === undefined) {
-        const usage = scope.createDeferred<readonly UsageEntry[]>(() => []);
+        const usage = scope.createFuture<readonly UsageEntry[]>(() => []);
         return { ...rest, usage };
       }
 
@@ -162,14 +160,14 @@ export const createComputeUsageStage = <Op extends UpstreamOp>(
       const usagePromise = new Promise<readonly UsageEntry[]>(resolve => {
         resolveUsage = resolve;
       });
-      const usage = scope.createDeferred<readonly UsageEntry[]>(() => usagePromise);
+      const usage = scope.createFuture<readonly UsageEntry[]>(usagePromise);
 
-      const wrappedStream = scope.wrapStream(answer.outcome.stream, (cursor, producer) => (async function* () {
+      const wrappedStream = scope.transformStream(answer.outcome.stream, (reader, producer) => (async function* () {
         let completedNormally = false;
         let sawNonAbortErr = false;
         let panicked = false;
         try {
-          for await (const item of cursor) {
+          for await (const item of reader) {
             if (!item.ok) {
               const isAbortErr = item.error.kind === 'aborted'
                 || (item.error.kind === 'transport' && item.error.error.kind === 'aborted');
@@ -185,7 +183,7 @@ export const createComputeUsageStage = <Op extends UpstreamOp>(
           panicked = true;
           throw error;
         } finally {
-          // Never reject the sibling Deferred to mirror a stream panic: the
+          // Never reject the sibling Future to mirror a stream panic: the
           // stream itself is the authoritative panic channel, while usage
           // settles with whatever was already observed before failure/abort.
           try {

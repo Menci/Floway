@@ -23,12 +23,12 @@ import {
   defaultLogSink,
   filterHeaders,
   headersToPlainEntries,
-  isManagedStream,
+  isStream,
   withStageLogger,
-  type Entry,
+  type CompiledPipeline,
   type HttpHeaders,
   type LogSink,
-  type ManagedStream,
+  type Stream,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import {
@@ -63,14 +63,14 @@ export interface HttpPipelineEntryInput {
 export interface HttpPipelineEntryOutput {
   'http.status': number;
   'http.headers': HttpHeaders;
-  'http.body': Uint8Array | ManagedStream<Uint8Array, HttpResponseStreamError> | null;
+  'http.body': Uint8Array | Stream<Uint8Array, HttpResponseStreamError> | null;
 }
 
 export interface ServePipelineHttpOptions<
   I extends HttpPipelineEntryInput = HttpPipelineEntryInput,
   O extends HttpPipelineEntryOutput = HttpPipelineEntryOutput,
 > {
-  readonly entry: Entry<I, O, GatewayServices>;
+  readonly entry: CompiledPipeline<I, O, GatewayServices>;
   readonly resolveBindings?: (c: AuthedContext) => PipelineRuntimeBindings;
   readonly panicResponse?: (error: unknown) => Response;
   readonly extraFacts?: (c: AuthedContext) => Omit<I, keyof HttpPipelineEntryInput>;
@@ -218,14 +218,14 @@ export const servePipelineHttp = async <
   const extraFacts = options.extraFacts?.(c);
   const initialFacts = (extraFacts === undefined ? baseFacts : { ...baseFacts, ...extraFacts }) as I;
 
-  const call = host.run(options.entry, initialFacts, { services, scopeServices: withStageLogger });
+  const call = host.run(options.entry, initialFacts, { services, deriveServices: withStageLogger });
 
   let answer: O;
   try {
     answer = await call;
   } catch (error) {
     inboundSignal.removeEventListener('abort', onInboundAbort);
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
 
     const response = (options.panicResponse ?? defaultPanicResponse)(error);
@@ -251,9 +251,9 @@ export const servePipelineHttp = async <
   const responseHeaders = new Headers(wireLines);
   const body = answer['http.body'];
 
-  if (!isManagedStream(body)) {
+  if (!isStream(body)) {
     inboundSignal.removeEventListener('abort', onInboundAbort);
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
 
     const allowedBody = allowsBody(status) ? body : null;
@@ -277,7 +277,7 @@ export const servePipelineHttp = async <
   if (!allowsBody(status)) {
     inboundSignal.removeEventListener('abort', onInboundAbort);
     host.discard(body);
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
     if (dump !== null) {
       submitDumpWrite(dump, {
@@ -293,7 +293,7 @@ export const servePipelineHttp = async <
   }
 
   dump?.setWantsStream(true);
-  const cursor = host.read(body);
+  const reader = host.openStream(body);
   const capturedChunks: Uint8Array[] = [];
   let totalBytes = 0;
   let streamError: string | null = null;
@@ -303,11 +303,11 @@ export const servePipelineHttp = async <
     if (tornDown) return;
     tornDown = true;
     inboundSignal.removeEventListener('abort', onInboundAbort);
-    cursor.discard();
+    reader.discard();
     if (abortReason !== undefined) {
       hostAbortController.abort(abortReason);
     }
-    host.abort(call, abortReason).discard();
+    host.cancel(call, abortReason);
     host.close();
     if (dump !== null) {
       const bytes = concatChunks(capturedChunks, totalBytes);
@@ -328,7 +328,7 @@ export const servePipelineHttp = async <
     pull: async controller => {
       try {
         while (true) {
-          const step = await cursor.next();
+          const step = await reader.next();
           if (step.done) {
             teardown();
             controller.close();

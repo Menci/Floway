@@ -1,7 +1,7 @@
 import {
   ok,
-  type ManagedStream,
   type Result,
+  type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
@@ -33,14 +33,14 @@ interface ItemEvent {
   readonly kind: 'start' | 'delta' | 'end';
 }
 
-const serializeManagedStreamItems = <T>(
+const serializeStreamItems = <T>(
   scope: StreamWrapperScope,
-  source: ManagedStream<T, UpstreamStreamError>,
+  source: Stream<T, UpstreamStreamError>,
   describe: (event: T) => ItemEvent | undefined,
   isError: (event: T) => boolean,
   mapOut?: (event: T, sequence: number) => T,
-): ManagedStream<T, UpstreamStreamError> =>
-  scope.wrapStream(source, cursor => (async function* (): AsyncGenerator<Result<T, UpstreamStreamError>> {
+): Stream<T, UpstreamStreamError> =>
+  scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<T, UpstreamStreamError>> {
     let current: number | undefined;
     let buffered: T[] = [];
     let sequence = 0;
@@ -51,11 +51,11 @@ const serializeManagedStreamItems = <T>(
     };
     let terminated = false;
     try {
-      for await (const item of cursor) {
+      for await (const item of reader) {
         if (!item.ok) {
           buffered = [];
           if (!terminated) yield item;
-          while (!(await cursor.next()).done) {
+          while (!(await reader.next()).done) {
             // Drain to native EOF so egress metering/performance settle cleanly.
           }
           return;
@@ -95,16 +95,16 @@ const serializeManagedStreamItems = <T>(
         throw new Error('Cannot serialize an interleaved stream whose active item never closed');
       }
     } finally {
-      cursor.discard();
+      reader.discard();
     }
   })());
 
 export const serializeAnthropicMessagesStream = (
   scope: StreamWrapperScope,
-  source: ManagedStream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
+  source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
   enabled: boolean,
-): ManagedStream<AnthropicMessagesStreamEventEx, UpstreamStreamError> => (enabled
-  ? serializeManagedStreamItems(
+): Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> => (enabled
+  ? serializeStreamItems(
       scope,
       source,
       event => {
@@ -119,10 +119,10 @@ export const serializeAnthropicMessagesStream = (
 
 export const serializeOpenAIResponsesStream = (
   scope: StreamWrapperScope,
-  source: ManagedStream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   enabled: boolean,
-): ManagedStream<OpenAIResponsesStreamEventEx, UpstreamStreamError> => (enabled
-  ? serializeManagedStreamItems(
+): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> => (enabled
+  ? serializeStreamItems(
       scope,
       source,
       event => {

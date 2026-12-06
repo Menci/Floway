@@ -20,9 +20,9 @@ import {
   ok,
   required,
   type LogEntry,
-  type ManagedStream,
-  type ProducerScope,
   type Result,
+  type StageScope,
+  type Stream,
 } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import { sseFrame } from '@floway-dev/protocols/common';
@@ -108,20 +108,20 @@ const makeTranscriptionForm = (extraFields: readonly [string, string][] = []): F
 const createMockAudioPlugin = (
   handler: (
     payload: OpenAIAudioTranscriptionRequest,
-    scope: ProducerScope<UpstreamServices>,
+    scope: StageScope<UpstreamServices>,
   ) => {
     http: { status: number; statusText: string; headers: [string, string][] } | null;
     outcome: UpstreamOutcome<'openaiAudioTranscriptions'>;
   },
 ): UpstreamPlugin => {
   const space = defineUpstreamOpFacts<'openaiAudioTranscriptions'>();
-  const pipeline = space.compose({
+  const pipeline = space.compose('mock:openaiAudioTranscriptions', {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
-    ending: space.defineStage({
+    tail: space.defineStage({
       name: 'mock:openaiAudioTranscriptions',
-      request: { needs: UPSTREAM_PIPELINE_ENTRY },
-      return: { http: required, outcome: required },
+      needs: UPSTREAM_PIPELINE_ENTRY,
+      returns: { http: required, outcome: required },
       execute: async (facts, scope) => handler(facts.payload, scope),
     }),
   });
@@ -296,7 +296,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     await seedAudioModel(env);
 
     const ssePlugin = createMockAudioPlugin((_payload, scope) => {
-      const stream: ManagedStream<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError> = scope.createStream(() => (async function* () {
+      const stream: Stream<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError> = scope.createStream(() => (async function* () {
         const delta = { type: 'transcript.text.delta', delta: 'hel' };
         yield ok({ frame: sseFrame(JSON.stringify(delta)), event: delta });
         await new Promise(resolve => setTimeout(resolve, 30));

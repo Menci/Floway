@@ -49,12 +49,12 @@ const configFromSnapshot = (upstream: UpstreamSnapshot): CustomUpstreamConfig =>
 // the client's copy is neither admitted nor forwarded.
 export const filterCustomIngressHeadersStage = upstreamBaseFacts.defineStage({
   name: 'custom:filter-headers',
+  needs: {
+    'http.headers': required,
+    upstream: required,
+  },
   through: {
     request: {
-      needs: {
-        'http.headers': required,
-        upstream: required,
-      },
       provides: {
         'http.headers': required,
       },

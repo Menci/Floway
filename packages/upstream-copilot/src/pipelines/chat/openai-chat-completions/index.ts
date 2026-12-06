@@ -16,9 +16,9 @@ const space = defineCopilotOpFacts<'openaiChatCompletions'>();
 
 const selectChatVariantStage = space.defineStage({
   name: 'copilot:openai-chat-completions:select-variant',
+  needs: { model: required, payload: required },
   through: {
     request: {
-      needs: { model: required, payload: required },
       provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
     },
   },

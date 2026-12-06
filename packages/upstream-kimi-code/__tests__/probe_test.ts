@@ -3,9 +3,9 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { config, profile, recentState, record, usage } from './fixtures.ts';
 import { detachKimiCodeProbes, refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask } from '../src/probe.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
-import type { Logger, WorkerScope } from '@floway-dev/pipeline';
+import type { Logger } from '@floway-dev/pipeline';
 import { stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
-import { toUpstreamSnapshot, type Fetcher, type UpstreamRuntimeRepo, type UpstreamServices } from '@floway-dev/upstream';
+import { toUpstreamSnapshot, type Fetcher, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const setupRepo = (initial: unknown = null) => {
   let state = initial;
@@ -95,20 +95,18 @@ test('request-time debounce, opt-out, forced usage refresh and scheduled interva
 
   const runDetached = async (repo: UpstreamRuntimeRepo, forceUsage: boolean): Promise<void> => {
     const tasks: Promise<unknown>[] = [];
-    const workerScope: WorkerScope<UpstreamServices> = {
-      services: stubUpstreamServices({
-        fetcher: (_upstream, options) => {
-          captureFlags.push(options?.capture);
-          return fetcher;
-        },
-        repo,
-        log: noopLogger,
-      }),
-    };
+    const services = stubUpstreamServices({
+      fetcher: (_upstream, options) => {
+        captureFlags.push(options?.capture);
+        return fetcher;
+      },
+      repo,
+      log: noopLogger,
+    });
     detachKimiCodeProbes(
       toUpstreamSnapshot(record()),
       config,
-      { detach: worker => { tasks.push(Promise.resolve().then(() => worker(workerScope))); } },
+      { detach: worker => { tasks.push(Promise.resolve().then(() => worker(services))); } },
       forceUsage,
     );
     await Promise.all(tasks);

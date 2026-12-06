@@ -17,9 +17,9 @@ import {
   type FactsFromSpec,
   type HttpHeaders,
   type Logger,
-  type ManagedStream,
   type Pipeline,
   type Result,
+  type Stream,
 } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type {
@@ -116,7 +116,7 @@ export interface HttpResponseFact {
 
 export interface HttpTransportResponse {
   readonly head: HttpResponseFact;
-  readonly body: ManagedStream<Uint8Array, HttpTransportError> | null;
+  readonly body: Stream<Uint8Array, HttpTransportError> | null;
 }
 
 export type HttpTransportResult = Result<HttpTransportResponse, HttpTransportError>;
@@ -261,7 +261,7 @@ export type UpstreamStreamError = ProtocolStreamError<HttpTransportError>;
 
 export interface UpstreamStreamOutcome<TEvent> {
   readonly kind: 'stream';
-  readonly stream: ManagedStream<TEvent, UpstreamStreamError>;
+  readonly stream: Stream<TEvent, UpstreamStreamError>;
 }
 
 export interface UpstreamResultOutcome<TResult> {
@@ -301,8 +301,10 @@ export const upstreamBaseFacts = defineFacts<
   UpstreamBaseResponseFacts,
   UpstreamServices
 >({
-  response: {
-    'http.result': res => (res.ok ? res.value.body : null),
+  streams: {
+    response: {
+      'http.result': res => (res.ok ? res.value.body : null),
+    },
   },
 });
 
@@ -361,8 +363,10 @@ const baseUpstreamOpSpace = upstreamBaseFacts.extend<
   { outcome: AnyUpstreamOutcome },
   UpstreamServices
 >({
-  response: {
-    outcome: value => (value.kind === 'stream' ? value.stream : null),
+  streams: {
+    response: {
+      outcome: value => (value.kind === 'stream' ? value.stream : null),
+    },
   },
 });
 

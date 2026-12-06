@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { collectManagedStream } from '../../../../../src/data-plane/pipelines/chat/common/collect.ts';
+import { collectStream } from '../../../../../src/data-plane/pipelines/chat/common/collect.ts';
 import { createStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stream-completeness.ts';
 import { defineGatewayOpFacts } from '../../../../../src/data-plane/pipelines/common/facts.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
@@ -27,7 +27,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
         const answer = await scope.next(facts);
         if (answer.outcome.kind !== 'stream') return answer;
         let text = '';
-        const collected = await collectManagedStream(
+        const collected = await collectStream(
           scope,
           answer.outcome.stream,
           {
@@ -147,7 +147,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       }),
       onAnswer: async (answer, host) => {
         if (answer.outcome.kind === 'stream') {
-          for await (const item of host.read(answer.outcome.stream)) truncatedItems.push(item);
+          for await (const item of host.openStream(answer.outcome.stream)) truncatedItems.push(item);
         }
       },
     });
@@ -180,7 +180,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       }),
       onAnswer: async (answer, host) => {
         if (answer.outcome.kind === 'stream') {
-          for await (const item of host.read(answer.outcome.stream)) abortedItems.push(item);
+          for await (const item of host.openStream(answer.outcome.stream)) abortedItems.push(item);
         }
       },
     });

@@ -21,7 +21,7 @@ import {
 import { normalizeOpenAIResponsesUsageObject } from '../../../../../src/data-plane/pipelines/chat/openai-responses/lib/usage.ts';
 import { parseOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/parse-http.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
-import { asEntry, ok, required } from '@floway-dev/pipeline';
+import { compile, ok, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { encodeJsonBody } from '@floway-dev/upstream';
 
@@ -183,17 +183,17 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const env = createTestPipelineEnv({
       runDirectFetch: async () => new Response('ok'),
     });
-    const miniEntry = asEntry(openaiResponsesHttpSpace.compose({
+    const miniEntry = compile(openaiResponsesHttpSpace.compose('test:slow-stream', {
       entry: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
       exit: { 'http.status': required, 'http.headers': required, 'http.body': required },
       stages: [
         parseOpenAIResponsesHttpStage,
         createEncodeOpenAIResponsesHttpStage({ keepAliveIntervalMs: 15 }),
       ],
-      ending: openaiResponsesHttpSpace.defineStage({
+      tail: openaiResponsesHttpSpace.defineStage({
         name: 'test:slow-stream',
-        request: { needs: { payload: required } },
-        return: { http: required, outcome: required },
+        needs: { payload: required },
+        returns: { http: required, outcome: required },
         execute: async (_facts, scope) => {
           const stream = scope.createStream(() => (async function* () {
             await new Promise(resolve => setTimeout(resolve, 45));

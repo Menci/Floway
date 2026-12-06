@@ -66,9 +66,9 @@ const space = defineCopilotOpFacts<'openaiChatCompletions'>();
 
 export const attachCacheControlMarkersStage = space.defineStage({
   name: 'copilot:openai-chat-completions:attach-cache-control-markers',
+  needs: { payload: required },
   through: {
     request: {
-      needs: { payload: required },
       provides: { payload: required },
     },
   },

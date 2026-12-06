@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  asEntry,
+  compile,
   createHostScope,
   createLogger,
   defineFacts,
@@ -91,10 +91,10 @@ describe('Floway pipeline adapters (Secret, HttpHeaders, Logger, withStageLogger
     const cyclicNode: Record<string, unknown> = { label: 'loop' };
     cyclicNode.self = cyclicNode;
 
-    const terminal = space.defineStage({
+    const tail = space.defineStage({
       name: 'logger-stage',
-      request: { needs: { token: required } },
-      return: { ok: required },
+      needs: { token: required },
+      returns: { ok: required },
       execute: async (facts, scope) => {
         scope.services.log.info('handling request', {
           token: facts.token,
@@ -109,10 +109,10 @@ describe('Floway pipeline adapters (Secret, HttpHeaders, Logger, withStageLogger
       },
     });
 
-    const entry = asEntry(space.compose({
+    const compiled = compile(space.compose('logger-demo', {
       entry: { token: required },
       exit: { ok: required },
-      ending: terminal,
+      tail,
     }));
 
     const logs: LogEntry[] = [];
@@ -125,12 +125,12 @@ describe('Floway pipeline adapters (Secret, HttpHeaders, Logger, withStageLogger
     });
 
     const call = host.run(
-      entry,
+      compiled,
       { token: secret('top-secret') },
-      { services: { log: rootLog }, scopeServices: withStageLogger },
+      { services: { log: rootLog }, deriveServices: withStageLogger },
     );
     await call;
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
     await Promise.allSettled(bg);
 

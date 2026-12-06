@@ -1,5 +1,4 @@
-import type { Deferred } from './handles/deferred.ts';
-import type { ManagedStream } from './handles/stream.ts';
+import type { Stream } from './stream.ts';
 
 export const required: unique symbol = Symbol('required');
 export const optional: unique symbol = Symbol('optional');
@@ -52,26 +51,28 @@ export type HandoffFacts<
   & { [K in Exclude<Consumes[number], keyof Provides & string>]?: never }
 >;
 
-export type Handle = ManagedStream<unknown, unknown> | Deferred<unknown>;
-export type ExtractedHandles = Handle | readonly Handle[] | null | undefined;
-export type HandleExtractors<Space> = {
-  readonly [K in keyof Space]?: (value: NonNullable<Space[K]>) => ExtractedHandles;
+export type ExtractedStreams = Stream<unknown, unknown> | readonly Stream<unknown, unknown>[] | null | undefined;
+export type StreamExtractors<Space> = {
+  readonly [K in keyof Space]?: (value: NonNullable<Space[K]>) => ExtractedStreams;
 };
-export type RawExtractor = (value: unknown) => ExtractedHandles;
+export type RawExtractor = (value: unknown) => ExtractedStreams;
 export type ExtractorMap = ReadonlyMap<string, RawExtractor>;
 
 declare const STAGE_BRAND: unique symbol;
+declare const TAIL_BRAND: unique symbol;
 declare const PIPELINE_BRAND: unique symbol;
-declare const ENTRY_BRAND: unique symbol;
+declare const COMPILED_PIPELINE_BRAND: unique symbol;
 
 export const DYNAMIC_INTO_BRAND: unique symbol = Symbol('dynamicInto');
 
 export interface Pipeline<in I, out O, in S> {
+  readonly name: string;
   readonly [PIPELINE_BRAND]: (input: I, services: S) => O;
 }
 
-export interface Entry<in out I, out O, in S> {
-  readonly [ENTRY_BRAND]: {
+export interface CompiledPipeline<in out I, out O, in S> {
+  readonly name: string;
+  readonly [COMPILED_PIPELINE_BRAND]: {
     readonly accept: (input: I, services: S) => O;
     readonly exactInput: () => I;
   };
@@ -97,23 +98,26 @@ export interface IntoEdgeTargetMeta<
   readonly resConsumes: ResConsumes;
 }
 
-export interface NamedIntoStageKind<
+export interface NamedTailTargets<
   Edges extends Record<string, IntoEdgeTargetMeta> = Record<string, IntoEdgeTargetMeta>,
 > {
   readonly kind: 'into-named';
   readonly edges: Edges;
 }
 
-export interface DynamicIntoStageKind<Edge extends IntoEdgeTargetMeta = IntoEdgeTargetMeta> {
+export interface DynamicTailTarget<Edge extends IntoEdgeTargetMeta = IntoEdgeTargetMeta> {
   readonly kind: 'into-dynamic';
   readonly edge: Edge;
 }
 
-export type StageKind = 'through' | 'terminal' | NamedIntoStageKind | DynamicIntoStageKind;
-
-export interface Stage<in Rq, in Rs, in S, out Kind extends StageKind = StageKind> {
+export interface Stage<in Rq, in Rs, in S> {
   readonly name: string;
-  readonly [STAGE_BRAND]: (rq: Rq, rs: Rs, services: S) => Kind;
+  readonly [STAGE_BRAND]: (rq: Rq, rs: Rs, services: S) => void;
+}
+
+export interface Tail<in Rq, in Rs, in S, out Targets = never> {
+  readonly name: string;
+  readonly [TAIL_BRAND]: (rq: Rq, rs: Rs, services: S) => Targets;
 }
 
 export interface DynamicIntoMarker<Edge> {

@@ -47,9 +47,9 @@ const space = defineCopilotOpFacts<'anthropicMessages'>();
 
 export const setClaudeAgentHeadersStage = space.defineStage({
   name: 'copilot:anthropic-messages:set-claude-agent-headers',
+  needs: { payload: required, model: required, 'copilot.headers': required },
   through: {
     request: {
-      needs: { payload: required, model: required, 'copilot.headers': required },
       provides: { 'copilot.headers': required },
     },
   },

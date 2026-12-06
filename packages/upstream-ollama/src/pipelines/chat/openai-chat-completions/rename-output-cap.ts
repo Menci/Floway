@@ -19,9 +19,9 @@ import { defineUpstreamOpFacts } from '@floway-dev/upstream';
  */
 export const renameOutputCapStage = defineUpstreamOpFacts<'openaiChatCompletions'>().defineStage({
   name: 'ollama:openaiChatCompletions:rename-output-cap',
+  needs: { payload: required },
   through: {
     request: {
-      needs: { payload: required },
       provides: { payload: required },
     },
   },

@@ -15,7 +15,7 @@ const baseChunk = (overrides: Partial<OpenAIChatCompletionsStreamEvent>): OpenAI
   ...overrides,
 });
 
-test('yields a terminal stream Err and discards the upstream cursor when whitespace exceeds the threshold', async () => {
+test('yields a terminal stream Err and discards the upstream reader when whitespace exceeds the threshold', async () => {
   const args = '\n'.repeat(MAX_CONSECUTIVE_WHITESPACE + 1);
   let tailDrained = false;
 

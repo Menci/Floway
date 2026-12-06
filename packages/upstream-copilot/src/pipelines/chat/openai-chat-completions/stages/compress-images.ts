@@ -60,9 +60,9 @@ const space = defineCopilotOpFacts<'openaiChatCompletions'>();
 // the Copilot upstream call. Remote https image references are left untouched.
 export const compressImagesStage = space.defineStage({
   name: 'copilot:openai-chat-completions:compress-images',
+  needs: { payload: required, model: required },
   through: {
     request: {
-      needs: { payload: required, model: required },
       provides: { payload: required },
     },
   },

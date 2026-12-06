@@ -11,7 +11,7 @@ import {
   type GatewayServices,
 } from '../../common/index.ts';
 import {
-  collectManagedStream,
+  collectStream,
   defineChatOpFacts,
   type StreamCollector,
 } from '../common/index.ts';
@@ -233,9 +233,9 @@ export const createEncodeAnthropicMessagesHttpStage = (
 
   return anthropicMessagesFacts.defineStage({
     name: 'anthropic-messages:encode-http',
+    needs: { delivery: required },
     through: {
       request: {
-        needs: { delivery: required },
         consumes: ['delivery'],
       },
       response: {
@@ -276,7 +276,7 @@ export const createEncodeAnthropicMessagesHttpStage = (
       }
 
       if (!delivery.stream) {
-        const collected = await collectManagedStream(
+        const collected = await collectStream(
           scope,
           outcome.stream,
           createAnthropicCollector(http, scope.services.dump),
@@ -343,8 +343,7 @@ export const createEncodeAnthropicCountTokensHttpStage = (
 ): Stage<
   GatewayOpRequestFacts<'anthropicMessagesCountTokens'>,
   GatewayOpResponseFacts<'anthropicMessagesCountTokens'>,
-  GatewayServices,
-  'through'
+  GatewayServices
 > =>
   space.defineStage({
     name: 'anthropic-messages:count-tokens:encode-http',

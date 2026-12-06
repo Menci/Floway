@@ -96,9 +96,9 @@ const space = defineCopilotOpFacts<'anthropicMessages'>();
  */
 export const promoteThinkingDisplayStage = space.defineStage({
   name: 'copilot:anthropic-messages:promote-thinking-display',
+  needs: { payload: required, model: required },
   through: {
     request: {
-      needs: { payload: required, model: required },
       provides: { payload: required },
     },
     response: {
@@ -132,9 +132,9 @@ export const promoteThinkingDisplayStage = space.defineStage({
     const answer = await scope.next(nextFacts);
     if (!shouldExposeOmitted || answer.outcome.kind !== 'stream') return answer;
 
-    const stream = scope.wrapStream(answer.outcome.stream, cursor => (async function* () {
+    const stream = scope.transformStream(answer.outcome.stream, reader => (async function* () {
       try {
-        for await (const item of cursor) {
+        for await (const item of reader) {
           if (!item.ok) {
             yield item;
             return;
@@ -143,7 +143,7 @@ export const promoteThinkingDisplayStage = space.defineStage({
           if (omitted !== undefined) yield ok(omitted);
         }
       } finally {
-        cursor.discard();
+        reader.discard();
       }
     })());
 

@@ -29,9 +29,9 @@ const space = defineUpstreamOpFacts<'anthropicMessages'>();
 // 401 retry reuses the exact wire bytes and headers.
 export const claudeCodePrepareStage = space.defineStage({
   name: 'claude-code:anthropicMessages:prepare',
+  needs: UPSTREAM_PIPELINE_ENTRY,
   through: {
     request: {
-      needs: UPSTREAM_PIPELINE_ENTRY,
       provides: {
         'http.url': required,
         'http.method': required,

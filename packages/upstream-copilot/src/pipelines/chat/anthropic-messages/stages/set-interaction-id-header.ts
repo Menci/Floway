@@ -31,9 +31,9 @@ const space = defineCopilotOpFacts<'anthropicMessages'>();
 
 export const setInteractionIdHeaderStage = space.defineStage({
   name: 'copilot:anthropic-messages:set-interaction-id-header',
+  needs: { payload: required, 'copilot.headers': required },
   through: {
     request: {
-      needs: { payload: required, 'copilot.headers': required },
       provides: { 'copilot.headers': required },
     },
   },

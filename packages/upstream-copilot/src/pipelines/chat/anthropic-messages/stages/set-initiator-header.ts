@@ -24,9 +24,9 @@ const space = copilotBaseFacts.extend<{ payload: AnthropicMessagesUpstreamPayloa
  */
 export const setInitiatorHeaderStage = space.defineStage({
   name: 'copilot:anthropic-messages:set-initiator-header',
+  needs: { payload: required, 'copilot.headers': required },
   through: {
     request: {
-      needs: { payload: required, 'copilot.headers': required },
       provides: { 'copilot.headers': required },
     },
   },

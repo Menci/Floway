@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { customUpstreamPlugin } from '../src/index.ts';
-import { asEntry, createHostScope, type HostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope, type HostScope } from '@floway-dev/pipeline';
 import type { ModelPricing } from '@floway-dev/protocols/common';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
 import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
@@ -53,7 +53,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   fetcher: Fetcher,
   onAnswer?: (answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => void | Promise<void>,
 ): Promise<UpstreamPipelineExitFacts<Op>> => {
-  const entry = asEntry(customUpstreamPlugin.pipelines[op]!);
+  const compiled = compile(customUpstreamPlugin.pipelines[op]!);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
@@ -65,12 +65,12 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   let answer!: UpstreamPipelineExitFacts<Op>;
   let completed = false;
   try {
-    call = host.run(entry, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
+    call = host.run(compiled, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
     answer = await call;
     if (onAnswer !== undefined) await onAnswer(answer, host);
     completed = true;
   } finally {
-    if (call !== null) host.abort(call).discard();
+    if (call !== null) host.cancel(call);
     if (completed) host.close();
     else {
       try {
@@ -267,7 +267,7 @@ describe('customUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.read(answer.outcome.stream)) {
+        for await (const item of host.openStream(answer.outcome.stream)) {
           if (!item.ok) chatErrors.push(item.error.kind);
         }
       },
@@ -280,7 +280,7 @@ describe('customUpstreamPlugin', () => {
       fetcher,
       async (answer, host) => {
         if (answer.outcome.kind === 'stream') {
-          for await (const item of host.read(answer.outcome.stream)) expect(item.ok).toBe(true);
+          for await (const item of host.openStream(answer.outcome.stream)) expect(item.ok).toBe(true);
         }
       },
     );
@@ -298,7 +298,7 @@ describe('customUpstreamPlugin', () => {
       fetcher,
       async (answer, host) => {
         if (answer.outcome.kind === 'stream') {
-          for await (const item of host.read(answer.outcome.stream)) expect(item.ok).toBe(true);
+          for await (const item of host.openStream(answer.outcome.stream)) expect(item.ok).toBe(true);
         }
       },
     );

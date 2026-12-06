@@ -2,7 +2,7 @@ import { completeUsage } from './response-resource.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
 import { isJsonObject } from '../../../../../shared/json-helpers.ts';
 import { upstreamStreamErrorToError } from '../facts.ts';
-import type { HostScope, ManagedStream } from '@floway-dev/pipeline';
+import type { Scope, Stream } from '@floway-dev/pipeline';
 import {
   isOpenAIResponsesCompactionItem,
   OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE,
@@ -155,13 +155,13 @@ export const completeOpenAIResponsesCompaction = (
 const streamErrorMessage = (error: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>): string =>
   'message' in error ? error.message : error.error.message;
 
-// Drains a ManagedStream to native `{ done: true }` so egress metering and
+// Drains a Stream to native `{ done: true }` so egress metering and
 // performance settle cleanly before returning the collected OpenAI Responses result.
 export const collectOpenAIResponsesStreamToResult = async (
-  scope: Pick<HostScope, 'read'>,
-  stream: ManagedStream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  scope: Pick<Scope, 'openStream'>,
+  stream: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
 ): Promise<OpenAIResponsesResultEx> => {
-  const cursor = scope.read(stream);
+  const reader = scope.openStream(stream);
   let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
   let terminalEvent: Extract<
     OpenAIResponsesStreamEventEx,
@@ -170,7 +170,7 @@ export const collectOpenAIResponsesStreamToResult = async (
   let streamErr: UpstreamStreamError | undefined;
 
   try {
-    for await (const item of cursor) {
+    for await (const item of reader) {
       if (!item.ok) {
         streamErr = item.error;
         break;
@@ -188,7 +188,7 @@ export const collectOpenAIResponsesStreamToResult = async (
       }
     }
   } finally {
-    cursor.discard();
+    reader.discard();
   }
 
   if (streamErr !== undefined) {
@@ -207,8 +207,8 @@ export const collectOpenAIResponsesStreamToResult = async (
 };
 
 export const collectSummaryTurnFromStream = async (
-  scope: Pick<HostScope, 'read'>,
-  stream: ManagedStream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
+  scope: Pick<Scope, 'openStream'>,
+  stream: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
 ): Promise<{ readonly response: OpenAIResponsesResultEx; readonly text: string }> => {
   const response = await collectOpenAIResponsesStreamToResult(scope, stream);
   return { response, text: summaryTextFrom(response.output) };

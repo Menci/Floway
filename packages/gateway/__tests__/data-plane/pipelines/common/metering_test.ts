@@ -16,7 +16,7 @@ import { recordUsageStage } from '../../../../src/data-plane/pipelines/common/re
 import { foldsExclusiveCacheTokens } from '../../../../src/data-plane/shared/telemetry/usage.ts';
 import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import {
-  asEntry,
+  compile,
   createHostScope,
   err,
   ok,
@@ -47,7 +47,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
     });
 
     const space = defineGatewayOpFacts<'openaiChatCompletions'>();
-    const pipeline = space.compose({
+    const pipeline = space.compose('test:metering-stream', {
       entry: { candidate: required, payload: required },
       exit: { http: required, outcome: required },
       stages: [
@@ -78,10 +78,10 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
           },
         }),
       ],
-      ending: space.defineStage({
+      tail: space.defineStage({
         name: 'test:mock-upstream',
-        request: { needs: { candidate: required } },
-        return: { http: required, outcome: required },
+        needs: { candidate: required },
+        returns: { http: required, outcome: required },
         execute: async (facts, scope) => {
           // Trigger capture fetch so inference dial hook stamps upstreamCallStartedAt.
           await (await scope.services.fetcher(facts.candidate.upstream, { capture: true })('https://upstream.test/chat', { method: 'POST' })).text();
@@ -115,7 +115,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
       waitUntil: p => { bg.push(p); },
     });
     const candidate = makeTestCandidate({ upstream: { id: 'up_1', proxyFallbackList: [{ id: 'direct_fetch' }] } });
-    const call = host.run(asEntry(pipeline), {
+    const call = host.run(compile(pipeline), {
       candidate,
       payload: { model: 'gpt-test', messages: [] },
     }, { services: env.services });
@@ -124,11 +124,11 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
     expect('usage' in answer).toBe(false);
     expect(answer.outcome.kind).toBe('stream');
     if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.read(answer.outcome.stream)) {
+      for await (const _item of host.openStream(answer.outcome.stream)) {
         // drain to native done
       }
     }
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
 
     await dump.writeCaptured({
@@ -164,7 +164,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
     const space = defineGatewayOpFacts<'openaiChatCompletions'>();
     const candidate = makeTestCandidate();
 
-    const makePipeline = (mode: 'local-error' | 'aborted-err' | 'done-then-aborted' | 'inband-error') => space.compose({
+    const makePipeline = (mode: 'local-error' | 'aborted-err' | 'done-then-aborted' | 'inband-error') => space.compose(`test:metering-${mode}`, {
       entry: { candidate: required, payload: required },
       exit: { http: required, outcome: required },
       stages: [
@@ -180,9 +180,9 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
           }),
         }),
       ],
-      ending: space.defineStage({
+      tail: space.defineStage({
         name: `test:${mode}`,
-        return: { http: required, outcome: required },
+        returns: { http: required, outcome: required },
         execute: async (_facts, scope) => {
           if (mode === 'local-error') {
             return { http: null, outcome: { kind: 'error', error: jsonProtocolError(400, {}, 'local') } };
@@ -213,16 +213,16 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
       const bg: Promise<unknown>[] = [];
       const controller = new AbortController();
       const host = createHostScope({ signal: controller.signal, waitUntil: p => { bg.push(p); } });
-      const call = host.run(asEntry(makePipeline(mode)), { candidate, payload: { model: 'm', messages: [] } }, { services: env.services });
+      const call = host.run(compile(makePipeline(mode)), { candidate, payload: { model: 'm', messages: [] } }, { services: env.services });
       const answer = await call;
       if (abortTiming === 'before-read') controller.abort();
       if (answer.outcome.kind === 'stream') {
-        for await (const _item of host.read(answer.outcome.stream)) {
+        for await (const _item of host.openStream(answer.outcome.stream)) {
           // drain
         }
       }
       if (abortTiming === 'after-done') controller.abort();
-      host.abort(call).discard();
+      host.cancel(call);
       host.close();
       await Promise.allSettled(bg);
       return {
@@ -258,7 +258,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
   it('propagates foldsExclusiveCacheTokens RangeError loudly from scalar computeUsage', async () => {
     const env = createTestPipelineEnv();
     const space = defineGatewayOpFacts<'openaiEmbeddings'>();
-    const pipeline = space.compose({
+    const pipeline = space.compose('test:metering-scalar', {
       entry: { candidate: required, payload: required },
       exit: { http: required, outcome: required },
       stages: [
@@ -274,9 +274,9 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
           },
         }),
       ],
-      ending: space.defineStage({
+      tail: space.defineStage({
         name: 'test:scalar',
-        return: { http: required, outcome: required },
+        returns: { http: required, outcome: required },
         execute: async () => ({
           http: { status: 200, statusText: 'OK', headers: [] },
           outcome: { kind: 'result', value: { data: [] } },
@@ -285,12 +285,12 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
     });
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
-    const call = host.run(asEntry(pipeline), {
+    const call = host.run(compile(pipeline), {
       candidate: makeTestCandidate(),
       payload: { model: 'm', input: 'hi' },
     }, { services: env.services });
     await expect(call).rejects.toThrow(RangeError);
-    host.abort(call).discard();
+    host.cancel(call);
     host.close();
   });
 });

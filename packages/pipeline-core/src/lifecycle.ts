@@ -1,12 +1,11 @@
-export type BackgroundErrorContext =
+export type BackgroundErrorSource =
   | 'discarded-call'
   | 'stream-drain'
-  | 'unread-deferred'
-  | 'pending-deferred'
+  | 'unread-future'
   | 'detached-worker';
 
 export interface BackgroundSink {
-  readonly submitBackground: (promise: Promise<unknown>, context: BackgroundErrorContext) => void;
+  readonly submitBackground: (promise: Promise<unknown>, source: BackgroundErrorSource) => void;
 }
 
 export interface ProducerLifecycle {

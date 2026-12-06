@@ -11,7 +11,7 @@ import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-
  *
  * Behaviour: when any single output index's argument deltas accumulate more
  * than `MAX_CONSECUTIVE_WHITESPACE` consecutive whitespace characters, emit an
- * OpenAI Responses `error` event, discard the upstream cursor, and end the
+ * OpenAI Responses `error` event, discard the upstream reader, and end the
  * stream. The OpenAI Responses source layer surfaces `error` events as a stream
  * failure.
  *
@@ -50,10 +50,10 @@ export const abortOnToolArgumentWhitespaceStage = space.defineStage({
     const answer = await scope.next(facts);
     if (answer.outcome.kind !== 'stream') return answer;
 
-    const stream = scope.wrapStream(answer.outcome.stream, (cursor, producer) => (async function* () {
+    const stream = scope.transformStream(answer.outcome.stream, (reader, producer) => (async function* () {
       const whitespaceByIndex = new Map<number, number>();
       try {
-        for await (const item of cursor) {
+        for await (const item of reader) {
           if (!item.ok) {
             yield item;
             return;
@@ -71,14 +71,14 @@ export const abortOnToolArgumentWhitespaceStage = space.defineStage({
           if (exceeded) {
             producer.services.log.warn('Copilot: infinite whitespace detected in OpenAI Responses function call arguments, aborting stream');
             yield ok(errorEvent());
-            cursor.discard();
+            reader.discard();
             return;
           }
 
           yield item;
         }
       } finally {
-        cursor.discard();
+        reader.discard();
       }
     })());
 

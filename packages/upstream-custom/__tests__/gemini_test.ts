@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { customUpstreamPlugin } from '../src/index.ts';
-import { asEntry, createHostScope, type HostScope } from '@floway-dev/pipeline';
+import { compile, createHostScope, type HostScope } from '@floway-dev/pipeline';
 import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import {
   directFetcher,
@@ -48,7 +48,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   fetcher: Fetcher,
   onAnswer?: (answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => void | Promise<void>,
 ): Promise<UpstreamPipelineExitFacts<Op>> => {
-  const entry = asEntry(customUpstreamPlugin.pipelines[op]!);
+  const compiled = compile(customUpstreamPlugin.pipelines[op]!);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
@@ -60,12 +60,12 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   let answer!: UpstreamPipelineExitFacts<Op>;
   let completed = false;
   try {
-    call = host.run(entry, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
+    call = host.run(compiled, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
     answer = await call;
     if (onAnswer !== undefined) await onAnswer(answer, host);
     completed = true;
   } finally {
-    if (call !== null) host.abort(call).discard();
+    if (call !== null) host.cancel(call);
     if (completed) host.close();
     else {
       try {
@@ -110,7 +110,7 @@ describe('custom Gemini support', () => {
       async (result, host) => {
         expect(result.outcome.kind).toBe('stream');
         if (result.outcome.kind !== 'stream') return;
-        for await (const item of host.read(result.outcome.stream)) {
+        for await (const item of host.openStream(result.outcome.stream)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -150,7 +150,7 @@ describe('custom Gemini support', () => {
       },
       async (result, host) => {
         if (result.outcome.kind === 'stream') {
-          for await (const _item of host.read(result.outcome.stream)) { /* drain */ }
+          for await (const _item of host.openStream(result.outcome.stream)) { /* drain */ }
         }
       },
     );

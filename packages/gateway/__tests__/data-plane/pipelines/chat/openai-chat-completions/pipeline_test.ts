@@ -33,10 +33,10 @@ import {
 import {
   createHostScope,
   createLogger,
-  isManagedStream,
-  withStageLogger,
+  isStream,
   ok,
-  type Entry,
+  withStageLogger,
+  type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
 } from '@floway-dev/pipeline';
@@ -103,13 +103,13 @@ const stubUnreachablePeerBody = <Op extends 'anthropicMessages' | 'geminiGenerat
   op: Op,
 ): ChatBodyPipeline<Op> => {
   const space = defineGatewayOpFacts<Op>();
-  return space.compose({
+  return space.compose(`test:stub-peer:${op}`, {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
-    ending: space.defineStage({
+    tail: space.defineStage({
       name: `test:stub-peer:${op}`,
-      request: { needs: CHAT_BODY_ENTRY },
-      return: CHAT_BODY_EXIT,
+      needs: CHAT_BODY_ENTRY,
+      returns: CHAT_BODY_EXIT,
       execute: async () => {
         throw new Error(`Unexpected call to stub peer ${op}`);
       },
@@ -145,7 +145,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
     },
     scope: {
       readonly services: UpstreamServices;
-      readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').ManagedStream<T, E>;
+      readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').Stream<T, E>;
     },
   ) => Promise<{
     readonly http: import('@floway-dev/upstream').HttpResponseFact | null;
@@ -154,20 +154,20 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
   }>,
 ) => {
   const space = defineUpstreamOpFacts<Op>();
-  return space.compose({
+  return space.compose(`test:upstream:${op}`, {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
-    ending: space.defineStage({
+    tail: space.defineStage({
       name: `test:upstream:${op}`,
-      request: { needs: UPSTREAM_PIPELINE_ENTRY },
-      return: UPSTREAM_PIPELINE_EXIT,
+      needs: UPSTREAM_PIPELINE_ENTRY,
+      returns: UPSTREAM_PIPELINE_EXIT,
       execute: async (facts, scope) => await handler(facts as never, scope as never),
     }),
   });
 };
 
 const runHttpEntry = async (
-  entry: Entry<HttpPipelineEntryInput, HttpPipelineEntryOutput, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
+  entry: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
   services: import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
@@ -189,14 +189,14 @@ const runHttpEntry = async (
     'http.body': request.body,
   }, {
     services: rootLog !== undefined ? { ...services, log: rootLog } : services,
-    scopeServices: withStageLogger,
+    deriveServices: withStageLogger,
   });
 
   const answer = await call;
   let bodyBytes: Uint8Array;
-  if (isManagedStream(answer['http.body'])) {
+  if (isStream(answer['http.body'])) {
     const chunks: Uint8Array[] = [];
-    for await (const item of host.read(answer['http.body'])) {
+    for await (const item of host.openStream(answer['http.body'])) {
       if (item.ok) chunks.push(item.value);
     }
     const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
@@ -209,7 +209,7 @@ const runHttpEntry = async (
   } else {
     bodyBytes = answer['http.body'] ?? new Uint8Array(0);
   }
-  host.abort(call).discard();
+  host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
   return {
@@ -339,7 +339,7 @@ describe('chat/openai-chat-completions pipeline', () => {
       peerBodies: makeStubPeerBodies(),
     });
 
-    // Non-streaming: stream panic propagates out of collectManagedStream as stage panic (RangeError).
+    // Non-streaming: stream panic propagates out of collectStream as stage panic (RangeError).
     await expect(runHttpEntry(entries.generate, env.services, {
       body: encodeJsonBody({ model: 'gpt-exclusive', messages: [{ role: 'user', content: 'hi' }] }),
     })).rejects.toThrow(RangeError);
