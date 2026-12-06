@@ -1,9 +1,9 @@
-import { expect, test } from 'vitest';
+import { beforeEach, expect, test } from 'vitest';
 
-import { recordingFetcher, userCredentials, vertexRecord } from './fixtures.ts';
+import { recordingFetcher, userCredentials, vertexRecord, vertexRuntimeRepo } from './fixtures.ts';
+import { clearInProcessVertexTokenCache } from '../src/credentials.ts';
 import { createVertexUpstream, projectVertexModels } from '../src/upstream.ts';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
-import { stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
 import { identityWrapUpstreamCall, type Fetcher, type UpstreamModel, type UpstreamModelConfig } from '@floway-dev/upstream';
 
 const MODELS: UpstreamModelConfig[] = [
@@ -12,20 +12,25 @@ const MODELS: UpstreamModelConfig[] = [
   { kind: 'chat', upstreamModelId: 'meta/llama-4-maverick-17b-128e-instruct-maas', endpoints: { openaiChatCompletions: {} } },
 ];
 
-const setup = (location = 'global') => {
-  const record = vertexRecord({ projectId: 'my-project', location, credentials: userCredentials() });
+beforeEach(() => {
+  clearInProcessVertexTokenCache();
+});
+
+const setup = (location = 'global', initialState: unknown = null) => {
+  const record = vertexRecord({ projectId: 'my-project', location, credentials: userCredentials() }, undefined, initialState);
+  const { repo, getState } = vertexRuntimeRepo(record);
   const upstream = createVertexUpstream(record);
   const models = projectVertexModels(record, MODELS);
   const model = (upstreamModelId: string): UpstreamModel => models.find(candidate => candidate.upstreamModelId === upstreamModelId)!;
   const opts = (fetcher: Fetcher, extra: Partial<{ anthropicBeta: string[]; headers: Headers }> = {}) => ({
     fetcher,
-    repo: stubUpstreamRuntimeRepo(),
+    repo,
     waitUntil: () => {},
     headers: extra.headers ?? new Headers(),
     wrapUpstreamCall: identityWrapUpstreamCall,
     anthropicBeta: extra.anthropicBeta ?? [],
   });
-  return { upstream: upstream.instance, model, opts };
+  return { upstream: upstream.instance, model, opts, repo, getState };
 };
 
 const GEMINI_BODY: GeminiGenerateContentPayload = {
@@ -150,20 +155,39 @@ test('a caller cannot replace the credential headers', async () => {
   expect(api[0]!.headers.get('x-goog-user-project')).toBe('quota-project');
 });
 
-test('a 401 from Vertex drops the cached token so the next request mints a new one', async () => {
+test('a 401 on a cached token invalidates and transparently retries once with a newly minted token', async () => {
+  const staleState = { accessToken: { token: 'ya29.stale-persisted', expiresAt: Date.now() + 3_600_000 } };
+  const { upstream, model, opts } = setup('global', staleState);
+  const { fetcher, api, token } = recordingFetcher(request => (
+    request.headers.get('authorization') === 'Bearer ya29.stale-persisted'
+      ? new Response('{"error":{"code":401}}', { status: 401 })
+      : Response.json({ totalTokens: 7 })
+  ));
+
+  const result = await upstream.callGeminiGenerateContentCountTokens(model('gemini-2.5-pro'), GEMINI_BODY, undefined, opts(fetcher));
+
+  expect(result.http.status).toBe(200);
+  expect(token).toHaveLength(1);
+  expect(api.map(request => request.headers.get('authorization'))).toEqual([
+    'Bearer ya29.stale-persisted',
+    'Bearer ya29.token-1',
+  ]);
+});
+
+test('a 401 on a freshly minted token drops the cached token and returns 401 verbatim without retrying', async () => {
   const { upstream, model, opts } = setup();
-  let status = 401;
-  const { fetcher, api, token } = recordingFetcher(() => new Response('{"error":{"code":401}}', { status }));
+  const { fetcher, api, token } = recordingFetcher(() => new Response('{"error":{"code":401}}', { status: 401 }));
 
   const rejected = await upstream.callGeminiGenerateContent(model('gemini-2.5-pro'), GEMINI_BODY, undefined, opts(fetcher));
   expect(rejected.ok).toBe(false);
   if (!rejected.ok) expect(rejected.http.status).toBe(401);
-  status = 400;
-  await upstream.callGeminiGenerateContent(model('gemini-2.5-pro'), GEMINI_BODY, undefined, opts(fetcher));
-  await upstream.callGeminiGenerateContent(model('gemini-2.5-pro'), GEMINI_BODY, undefined, opts(fetcher));
+  expect(token).toHaveLength(1);
+  expect(api).toHaveLength(1);
 
+  // Subsequent request mints anew instead of reusing the rejected token.
+  await upstream.callGeminiGenerateContent(model('gemini-2.5-pro'), GEMINI_BODY, undefined, opts(fetcher));
   expect(token).toHaveLength(2);
-  expect(api.map(request => request.headers.get('authorization'))).toEqual(['Bearer ya29.token-1', 'Bearer ya29.token-2', 'Bearer ya29.token-2']);
+  expect(api.map(request => request.headers.get('authorization'))).toEqual(['Bearer ya29.token-1', 'Bearer ya29.token-2']);
 });
 
 test('a user credential without quota_project_id bills to the configured project', async () => {
@@ -172,13 +196,14 @@ test('a user credential without quota_project_id bills to the configured project
     location: 'global',
     credentials: userCredentials({ quota_project_id: undefined }),
   });
+  const { repo } = vertexRuntimeRepo(record);
   const upstream = createVertexUpstream(record).instance;
   const gemini = projectVertexModels(record, MODELS)[0]!;
   const { fetcher, api } = recordingFetcher();
 
   await upstream.callGeminiGenerateContent(gemini, GEMINI_BODY, undefined, {
     fetcher,
-    repo: stubUpstreamRuntimeRepo(),
+    repo,
     waitUntil: () => {},
     headers: new Headers(),
     wrapUpstreamCall: identityWrapUpstreamCall,
@@ -188,8 +213,8 @@ test('a user credential without quota_project_id bills to the configured project
 });
 
 test('the catalog is exactly the manual models', async () => {
-  const { upstream } = setup();
-  const models = await upstream.getModels({ fetcher: () => Promise.reject(new Error('no network')), repo: stubUpstreamRuntimeRepo(), manualModels: MODELS });
+  const { upstream, repo } = setup();
+  const models = await upstream.getModels({ fetcher: () => Promise.reject(new Error('no network')), repo, manualModels: MODELS });
   expect(models.map(model => [model.id, model.upstreamModelId, Object.keys(model.endpoints)])).toEqual([
     ['gemini-2.5-pro', 'gemini-2.5-pro', ['geminiGenerateContent', 'openaiChatCompletions']],
     ['claude-sonnet-4-5', 'claude-sonnet-4-5@20250929', ['anthropicMessages']],

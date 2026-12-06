@@ -223,7 +223,7 @@ export function UpstreamWorkspace({
   const leaveModel = () => {
     if (selectedManualIndex !== null && selectedManualIndex >= 0) {
       const model = getValues('manualModels')[selectedManualIndex];
-      if (model && modelValidationIssues(model).length > 0) {
+      if (model && modelValidationIssues(model, record.kind).length > 0) {
         setModelValidationAttempted(true);
         return;
       }
@@ -428,7 +428,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
     // A failed apply keeps the text as the draft, so the message stays attached
     // to the buffer that produced it.
     const applyAndLeave = () => {
-      const parsed = parseModels(text, { allowRerank: record.kind === 'custom' });
+      const parsed = parseModels(text, record.kind);
       if (!parsed.ok) { onYamlDraftChange({ baseline, text, error: parsed.message }); return; }
       replace(parsed.models);
       onYamlDraftChange(null);

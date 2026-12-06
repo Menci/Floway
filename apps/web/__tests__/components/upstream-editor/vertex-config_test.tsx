@@ -13,7 +13,13 @@ import { primeDefaultSession } from '../../test-session';
 
 beforeEach(() => { primeDefaultSession(); });
 
-const credentials = '{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"r","quota_project_id":"quota-project"}';
+const credentials = JSON.stringify({
+  type: 'authorized_user',
+  client_id: 'c',
+  client_secret: 's',
+  refresh_token: 'r',
+  quota_project_id: 'quota-project',
+}, null, 2);
 const showLabel = i18n.t('upstreams.editor.vertex.showCredentials');
 const hideLabel = i18n.t('upstreams.editor.vertex.hideCredentials');
 
@@ -27,11 +33,13 @@ const vertexRecord = (stored: string, id = 'up_vertex') => upstreamRecord(id, {
 const credentialsBox = () => screen.getByRole('textbox', { name: new RegExp(i18n.t('upstreams.editor.vertex.credentials')) }) as HTMLTextAreaElement;
 
 describe('the Vertex AI config section', () => {
-  it('opens a saved credential masked and reveals the document on demand', () => {
+  it('opens a saved multi-line credential masked as read-only and reveals it intact on demand', () => {
     const { container } = renderInApp(<ProviderConfigHarness record={vertexRecord(credentials)} />);
 
     const masked = container.querySelector('input[type="password"]') as HTMLInputElement;
-    expect(masked.value).toBe(credentials);
+    expect(masked.readOnly).toBe(true);
+    expect(masked.value).not.toBe('');
+    expect(masked.value).not.toContain('refresh_token');
     expect(screen.queryByRole('textbox', { name: new RegExp(i18n.t('upstreams.editor.vertex.credentials')) })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: showLabel }));
@@ -41,14 +49,16 @@ describe('the Vertex AI config section', () => {
     expect(container.querySelector('input[type="password"]')).not.toBeNull();
   });
 
-  it('opens a new upstream on the box the document is pasted into and loads a credentials file', async () => {
+  it('opens a new upstream on the box the document is pasted into and loads a multi-line credentials file intact', async () => {
     const { container } = renderInApp(<ProviderConfigHarness record={vertexRecord('', '')} />);
     expect(credentialsBox().value).toBe('');
 
     const file = new File([credentials], 'application_default_credentials.json', { type: 'application/json' });
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
 
-    await waitFor(() => expect((container.querySelector('input[type="password"]') as HTMLInputElement | null)?.value).toBe(credentials));
+    await waitFor(() => expect(container.querySelector('input[type="password"]')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: showLabel }));
+    expect(credentialsBox().value).toBe(credentials);
   });
 
   it('keeps the paste box open when loading a credentials file fails', async () => {
@@ -62,7 +72,7 @@ describe('the Vertex AI config section', () => {
     expect(credentialsBox().value).toBe('');
   });
 
-  it('keeps redacted credentials masked in read-only mode', () => {
+  it('keeps redacted credentials masked without a reveal button in read-only mode', () => {
     const redacted = upstreamRecord('up_vertex', {
       kind: 'vertex',
       config: { projectId: 'quota-project', location: 'global', credentialsSet: true },
@@ -74,7 +84,10 @@ describe('the Vertex AI config section', () => {
       return <FormProvider {...form}><UpstreamKindConfigSection readOnly record={record} onPatch={vi.fn()} /></FormProvider>;
     }
     const { container } = renderInApp(<ReadOnlyHarness record={redacted} />);
-    expect(container.querySelector('input[type="password"]')).not.toBeNull();
+    const masked = container.querySelector('input[type="password"]') as HTMLInputElement;
+    expect(masked).not.toBeNull();
+    expect(masked.value).not.toBe('');
+    expect(screen.queryByRole('button', { name: showLabel })).toBeNull();
     expect(screen.queryByRole('textbox', { name: new RegExp(i18n.t('upstreams.editor.vertex.credentials')) })).toBeNull();
   });
 

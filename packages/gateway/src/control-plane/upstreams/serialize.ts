@@ -12,7 +12,7 @@ import { assertCopilotUpstreamRecord, assertCopilotUpstreamState } from '@floway
 import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
 import { assertKimiCodeUpstreamRecord, readKimiCodeUpstreamState } from '@floway-dev/upstream-kimi-code';
 import { assertOllamaUpstreamRecord, readOllamaUpstreamState } from '@floway-dev/upstream-ollama';
-import { assertVertexUpstreamRecord } from '@floway-dev/upstream-vertex';
+import { assertVertexUpstreamRecord, assertVertexUpstreamState } from '@floway-dev/upstream-vertex';
 
 export type { FullSerializedUpstreamRecord } from './types.ts';
 
@@ -79,12 +79,19 @@ export const upstreamRecordToJson = (
   }
   case 'vertex': {
     const { config } = assertVertexUpstreamRecord(upstream);
+    let state: Extract<RedactedSerializedUpstreamRecord, { kind: 'vertex' }>['state'] = null;
+    if (upstream.state !== null) {
+      assertVertexUpstreamState(upstream.state);
+      state = {
+        accessToken: upstream.state.accessToken === null ? null : { expiresAt: upstream.state.accessToken.expiresAt },
+      };
+    }
     return {
       ...base,
       kind: 'vertex',
       config: { projectId: config.projectId, location: config.location, credentialsSet: hasSecret(config.credentials) },
       manual_models: clone([...manualModels]),
-      state: stateless(upstream),
+      state,
     };
   }
   case 'copilot': {
@@ -184,7 +191,8 @@ export const upstreamRecordToFullJson = (
   }
   case 'vertex': {
     const record = assertVertexUpstreamRecord(upstream);
-    return { ...base, kind: 'vertex', config: clone(record.config), manual_models: clone([...manualModels]), state: stateless(upstream) };
+    if (record.state !== null) assertVertexUpstreamState(record.state);
+    return { ...base, kind: 'vertex', config: clone(record.config), manual_models: clone([...manualModels]), state: clone(record.state) };
   }
   case 'copilot': {
     const record = assertCopilotUpstreamRecord(upstream);

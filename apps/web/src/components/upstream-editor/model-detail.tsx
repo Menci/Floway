@@ -91,7 +91,7 @@ export function ModelDetail({
     updateChat({ reasoning: Object.keys(reasoning).length ? reasoning : undefined });
   };
 
-  const validationIssues = revealValidation ? modelValidationIssues(row.config) : [];
+  const validationIssues = revealValidation ? modelValidationIssues(row.config, record.kind) : [];
   const validationMessage = (field: ModelValidationField) => {
     const issue = validationIssues.find(candidate => candidate.field === field);
     return issue ? t(issue.message) : undefined;

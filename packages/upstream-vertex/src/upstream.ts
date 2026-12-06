@@ -1,4 +1,5 @@
 import { assertVertexUpstreamRecord, type VertexUpstreamConfig } from './config.ts';
+import { parseVertexCredentials } from './credentials.ts';
 import { VERTEX_DEFAULT_FLAGS } from './defaults.ts';
 import { vertexAnthropicCountTokensUrl, vertexAnthropicMessagesUrl, vertexFetch, vertexGeminiUrl, vertexOpenAIChatCompletionsUrl } from './fetch.ts';
 import { assertAnthropicPublisher, splitVertexModelId } from './model-id.ts';
@@ -55,9 +56,10 @@ const unsupported = (operation: string) => () => Promise.reject(new Error(`Verte
 export const createVertexUpstream = (record: UpstreamRecord): Upstream => {
   const vertex = assertVertexUpstreamRecord(record);
   const config: VertexUpstreamConfig = vertex.config;
+  const credentials = parseVertexCredentials(config.credentials);
 
   const post = (url: string, body: object, signal: AbortSignal | undefined, headers: readonly (readonly [string, string])[], opts: UpstreamCallOptions) =>
-    vertexFetch(config, url, { method: 'POST', body: jsonRequestBody(body), signal }, { extraHeaders: headers, fetcher: opts.fetcher, wrapUpstreamCall: opts.wrapUpstreamCall });
+    vertexFetch(vertex.id, config, credentials, url, { method: 'POST', body: jsonRequestBody(body), signal }, { extraHeaders: headers, fetcher: opts.fetcher, repo: opts.repo, wrapUpstreamCall: opts.wrapUpstreamCall });
 
   const instance: UpstreamInstance = {
     runScheduledTask: async () => {},

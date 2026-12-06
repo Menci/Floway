@@ -45,7 +45,7 @@ test('manual models are limited to the surfaces Vertex serves', () => {
 
   expect(() => validateVertexManualModels([])).toThrow('models must be a non-empty array');
   expect(() => validateVertexManualModels([{ upstreamModelId: 'gemini-2.5-pro', endpoints: { openaiResponses: {} } }]))
-    .toThrow('model gemini-2.5-pro declares openaiResponses; Vertex AI serves only geminiGenerateContent, anthropicMessages, openaiChatCompletions');
+    .toThrow('model gemini-2.5-pro declares openaiResponses; Vertex AI serves only openaiChatCompletions, anthropicMessages, geminiGenerateContent');
   expect(() => validateVertexManualModels([{ upstreamModelId: 'text-embedding-005', endpoints: { openaiEmbeddings: {} } }]))
     .toThrow('declares openaiEmbeddings');
   expect(() => validateVertexManualModels([{ upstreamModelId: 'google/gemini-2.5-pro', endpoints: { anthropicMessages: {} } }]))

@@ -1,5 +1,6 @@
 import type { DecisionTarget, ModelEndpoints, ModelKind, RerankTarget } from '@floway-dev/protocols/browser';
 import type { UpstreamKind } from '@floway-dev/upstream/browser';
+import { VERTEX_CHAT_ENDPOINT_KEYS } from '@floway-dev/upstream-vertex/browser';
 
 // Every override the custom provider accepts, in the order the editor lists it:
 // the key the config stores it under, the protocol name shown beside it, and
@@ -20,10 +21,6 @@ export const PATH_OVERRIDE_OPTIONS = [
 
 export const CHAT_ENDPOINT_KEYS = ['openaiCompletions', 'openaiChatCompletions', 'openaiResponses', 'anthropicMessages', 'geminiGenerateContent'] as const satisfies readonly (keyof ModelEndpoints)[];
 export const IMAGE_ENDPOINT_KEYS = ['openaiImagesGenerations', 'openaiImagesEdits'] as const satisfies readonly (keyof ModelEndpoints)[];
-// The Vertex AI upstream serves chat over exactly these three surfaces, and the
-// gateway refuses a Vertex model declaring any other
-// (packages/upstream-vertex/src/config.ts).
-const VERTEX_CHAT_ENDPOINT_KEYS = ['openaiChatCompletions', 'anthropicMessages', 'geminiGenerateContent'] as const satisfies readonly (typeof CHAT_ENDPOINT_KEYS)[number][];
 
 export const chatEndpointKeysFor = (upstreamKind: UpstreamKind): readonly (typeof CHAT_ENDPOINT_KEYS)[number][] =>
   upstreamKind === 'vertex' ? VERTEX_CHAT_ENDPOINT_KEYS : CHAT_ENDPOINT_KEYS;

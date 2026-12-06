@@ -1,6 +1,5 @@
-import { credentialsProjectId, parseVertexCredentials, type VertexCredentials } from './credentials.ts';
-import { assertAnthropicPublisher, assertVertexModelId } from './model-id.ts';
-import type { ModelEndpointKey } from '@floway-dev/protocols/common';
+import { credentialsProjectId, parseVertexCredentials } from './credentials.ts';
+import { assertAnthropicPublisher, assertVertexModelId, isVertexEndpointKey, VERTEX_CHAT_ENDPOINT_KEYS } from './model-id.ts';
 import { type UpstreamModelConfig, type UpstreamRecord, isRecord, modelsField } from '@floway-dev/upstream';
 
 export interface VertexUpstreamConfig {
@@ -56,12 +55,10 @@ export const assertVertexUpstreamRecord = (record: UpstreamRecord): VertexUpstre
   return { ...record, kind: 'vertex', config: parseVertexUpstreamConfig(record.config) };
 };
 
-export const vertexCredentialsOf = (config: VertexUpstreamConfig): VertexCredentials => parseVertexCredentials(config.credentials);
-
-// The Vertex surfaces this upstream calls: Gemini's own generateContent, the
-// Anthropic Messages wire on Claude's rawPredict, and the OpenAI-compatible
-// Chat Completions endpoint.
-export const VERTEX_ENDPOINTS: readonly ModelEndpointKey[] = ['geminiGenerateContent', 'anthropicMessages', 'openaiChatCompletions'];
+// The cached OAuth access token belongs to the stored ADC document, not to
+// location or project overrides, so editing anything else preserves it.
+export const vertexStateSurvivesConfigChange = (previous: unknown, next: VertexUpstreamConfig): boolean =>
+  parseVertexUpstreamConfig(previous).credentials === next.credentials;
 
 export const validateVertexManualModels = (value: unknown): UpstreamModelConfig[] => {
   const models = modelsField(value, 'vertex');
@@ -72,9 +69,9 @@ export const validateVertexManualModels = (value: unknown): UpstreamModelConfig[
     } catch (cause) {
       throw new Error(`Malformed vertex upstream config: ${(cause as Error).message}`, { cause });
     }
-    const unsupported = Object.keys(model.endpoints).filter(key => !VERTEX_ENDPOINTS.includes(key as ModelEndpointKey));
+    const unsupported = Object.keys(model.endpoints).filter(key => !isVertexEndpointKey(key));
     if (unsupported.length > 0) {
-      throw new Error(`Malformed vertex upstream config: model ${model.upstreamModelId} declares ${unsupported.join(', ')}; Vertex AI serves only ${VERTEX_ENDPOINTS.join(', ')}`);
+      throw new Error(`Malformed vertex upstream config: model ${model.upstreamModelId} declares ${unsupported.join(', ')}; Vertex AI serves only ${VERTEX_CHAT_ENDPOINT_KEYS.join(', ')}`);
     }
     if (model.kind !== 'chat') {
       throw new Error(`Malformed vertex upstream config: model ${model.upstreamModelId} has kind ${model.kind}; Vertex AI serves only chat models`);

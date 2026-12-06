@@ -80,7 +80,7 @@ export function UpstreamKindConfigSection({
 }) {
   if (record.kind === 'custom') return <CustomConfig readOnly={readOnly} />;
   if (record.kind === 'azure') return <AzureConfig readOnly={readOnly} />;
-  if (record.kind === 'vertex') return <VertexConfig readOnly={readOnly} />;
+  if (record.kind === 'vertex') return <VertexConfig key={`${record.id}:${record.updated_at}`} readOnly={readOnly} record={record} />;
   if (record.kind === 'ollama') return <OllamaConfig readOnly={readOnly} record={record} />;
   if (record.kind === 'kimi-code') return <KimiCodeConfig readOnly={readOnly} record={record} />;
   if (record.kind === 'copilot') return <CopilotConfig onPatch={onPatch} readOnly={readOnly} record={record} />;
@@ -228,12 +228,13 @@ function AzureConfig({ readOnly }: { readOnly: boolean }) {
   </div>;
 }
 
-function VertexConfig({ readOnly }: { readOnly: boolean }) {
+function VertexConfig({ readOnly, record }: { readOnly: boolean; record: Extract<UpstreamRecord, { kind: 'vertex' }> }) {
   const { t } = useTranslation();
   const { control, getValues, setValue } = useFormContext<ValuesForKind<'vertex'>>();
+  const redacted = record.config.credentials === undefined && record.config.credentialsSet === true;
   // A saved or read-only credential opens masked; a new editable upstream
   // opens on the box the document is pasted into.
-  const [visible, setVisible] = useState(() => !readOnly && !getValues('config.credentials'));
+  const [visible, setVisible] = useState(() => !readOnly && !redacted && !getValues('config.credentials'));
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const loadFile = async (file: File) => {
@@ -257,23 +258,25 @@ function VertexConfig({ readOnly }: { readOnly: boolean }) {
       <Controller
         control={control}
         name="config.credentials"
-        render={({ field }) => visible
+        render={({ field }) => visible && !redacted
           ? <Textarea className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder='{ "type": "authorized_user", … }' readOnly={readOnly} ref={field.ref} rows={8} spellCheck={false} value={field.value ?? ''} />
+          // Single-line password inputs strip newlines per HTML spec, so masked
+          // display stays read-only with a placeholder mask while multi-line
+          // JSON editing happens in the revealed Textarea.
           : <SecretInput
               className="font-mono"
               onBlur={field.onBlur}
-              onChange={(_, data) => field.onChange(data.value)}
-              readOnly={readOnly}
+              readOnly
               revealed={false}
-              value={field.value ?? ''}
+              value={redacted || Boolean(field.value) ? '••••••••••••••••' : ''}
             />}
       />
     </Field>
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
-    <div className="flex flex-wrap items-center gap-2">
-      <Button icon={visible ? <EyeOffRegular /> : <EyeRegular />} onClick={() => setVisible(value => !value)}>
+    {(!redacted || !readOnly) && <div className="flex flex-wrap items-center gap-2">
+      {!redacted && <Button icon={visible ? <EyeOffRegular /> : <EyeRegular />} onClick={() => setVisible(value => !value)}>
         {visible ? t('upstreams.editor.vertex.hideCredentials') : t('upstreams.editor.vertex.showCredentials')}
-      </Button>
+      </Button>}
       {!readOnly && <>
         <Button icon={<FolderOpenRegular />} onClick={() => fileInput.current?.click()}>{t('upstreams.editor.vertex.loadFile')}</Button>
         <input
@@ -288,7 +291,7 @@ function VertexConfig({ readOnly }: { readOnly: boolean }) {
           type="file"
         />
       </>}
-    </div>
+    </div>}
   </div>;
 }
 

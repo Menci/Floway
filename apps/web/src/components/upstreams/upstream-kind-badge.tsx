@@ -8,7 +8,7 @@ import githubCopilotIconUrl from '../../assets/githubcopilot.svg?no-inline';
 import kimiIconUrl from '../../assets/kimi.svg?no-inline';
 import ollamaIconUrl from '../../assets/ollama.svg?no-inline';
 import openaiIconUrl from '../../assets/openai.svg?no-inline';
-import vertexIconUrl from '../../assets/vertexai-color.svg?no-inline';
+import vertexIconUrl from '../../assets/vertexai.svg?no-inline';
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { hueBadgeTone } from '../../lib/hue';

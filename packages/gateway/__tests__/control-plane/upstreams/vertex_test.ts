@@ -75,6 +75,43 @@ test('PATCH /api/upstreams keeps the stored credentials when the patch omits the
   await flushBackground();
 });
 
+test('Vertex persisted access token state is redacted on list, survives location edits, and resets on credential change', async () => {
+  const { repo, adminSession } = await setupAppTest();
+  await repo.upstreams.deleteAll();
+  const created = (await (await requestApp('/api/upstreams', send(adminSession, 'POST', createBody()))).json()) as JsonObject;
+  await flushBackground();
+
+  const expiresAt = Date.now() + 3_600_000;
+  await repo.upstreams.saveState(created.id, () => ({ accessToken: { token: 'ya29.secret-bearer', expiresAt } }));
+
+  const listResponse = await requestApp('/api/upstreams', { headers: { 'x-floway-session': adminSession } });
+  assertEquals(listResponse.status, 200);
+  const listed = ((await listResponse.json()) as JsonObject[]).find(item => item.id === created.id);
+  assertEquals(listed?.state, { accessToken: { expiresAt } });
+
+  // Changing location keeps the cached token bound to the same credentials.
+  const locationPatch = await requestApp(`/api/upstreams/${created.id}`, send(adminSession, 'PATCH', {
+    config: { projectId: 'quota-project', location: 'us-east5', credentials },
+  }));
+  assertEquals(locationPatch.status, 200);
+  assertEquals((await repo.upstreams.getById(created.id))?.state, { accessToken: { token: 'ya29.secret-bearer', expiresAt } });
+
+  // Replacing credentials clears persisted token state.
+  const rotatedCredentials = JSON.stringify({
+    type: 'authorized_user',
+    client_id: 'client-id.apps.googleusercontent.com',
+    client_secret: 'client-secret',
+    refresh_token: 'refresh-token-rotated',
+    quota_project_id: 'quota-project',
+  });
+  const credentialPatch = await requestApp(`/api/upstreams/${created.id}`, send(adminSession, 'PATCH', {
+    config: { projectId: 'quota-project', location: 'us-east5', credentials: rotatedCredentials },
+  }));
+  assertEquals(credentialPatch.status, 200);
+  assertEquals((await repo.upstreams.getById(created.id))?.state, null);
+  await flushBackground();
+});
+
 test('POST /api/upstreams refuses Vertex configs the upstream cannot serve', async () => {
   const { repo, adminSession } = await setupAppTest();
   await repo.upstreams.deleteAll();

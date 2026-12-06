@@ -35,7 +35,7 @@ import { parseCopilotUpstreamConfig, readCopilotUpstreamState } from '@floway-de
 import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
 import { assertKimiCodeUpstreamRecord, kimiCodeStateSurvivesConfigChange, type KimiCodeUpstreamConfig } from '@floway-dev/upstream-kimi-code';
 import { assertOllamaUpstreamRecord } from '@floway-dev/upstream-ollama';
-import { assertVertexUpstreamRecord } from '@floway-dev/upstream-vertex';
+import { assertVertexUpstreamRecord, vertexStateSurvivesConfigChange, type VertexUpstreamConfig } from '@floway-dev/upstream-vertex';
 
 type ChatGPTQuotaProjection = { chatgpt_quota?: ChatGPTQuotaSnapshotMap | null };
 
@@ -521,6 +521,9 @@ export const updateUpstream = async (c: CtxWithJson<typeof updateUpstreamBody, '
   if (!config.ok) return c.json({ error: config.error }, 400);
   next = { ...next, config: config.value };
   if (next.kind === 'kimi-code' && !kimiCodeStateSurvivesConfigChange(existing.config, next.config as KimiCodeUpstreamConfig)) {
+    next = { ...next, state: null };
+  }
+  if (next.kind === 'vertex' && !vertexStateSurvivesConfigChange(existing.config, next.config as VertexUpstreamConfig)) {
     next = { ...next, state: null };
   }
 

@@ -1,7 +1,7 @@
-import { type VertexUpstreamConfig, vertexCredentialsOf } from './config.ts';
-import { credentialsRequestHeaders, forgetVertexAccessToken, vertexAccessToken } from './credentials.ts';
+import type { VertexUpstreamConfig } from './config.ts';
+import { credentialsRequestHeaders, ensureVertexAccessToken, invalidateVertexAccessToken, type VertexCredentials } from './credentials.ts';
 import { splitVertexModelId } from './model-id.ts';
-import type { FetchInit, UpstreamFetchOptions } from '@floway-dev/upstream';
+import type { FetchInit, UpstreamFetchOptions, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // Global, multi-region, and regional endpoints differ by host; the location
 // also appears in the path.
@@ -45,23 +45,55 @@ export const vertexAnthropicCountTokensUrl = (config: VertexUpstreamConfig): str
 export const vertexOpenAIChatCompletionsUrl = (config: VertexUpstreamConfig): string =>
   `${locationUrl(config)}/endpoints/openapi/chat/completions`;
 
-export const vertexFetch = async (
+export interface VertexFetchOptions extends UpstreamFetchOptions {
+  repo: UpstreamRuntimeRepo;
+}
+
+const buildHeaders = (
   config: VertexUpstreamConfig,
-  url: string,
+  credentials: VertexCredentials,
   init: FetchInit,
-  options: UpstreamFetchOptions,
-): Promise<Response> => {
-  const credentials = vertexCredentialsOf(config);
-  const token = await vertexAccessToken(credentials, options.fetcher);
+  extraHeaders: UpstreamFetchOptions['extraHeaders'],
+  token: string,
+): Headers => {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  if (options.extraHeaders) {
-    for (const [key, value] of options.extraHeaders) headers.set(key, value);
+  if (extraHeaders) {
+    for (const [key, value] of extraHeaders) headers.set(key, value);
   }
   // The credential is the gateway's, so nothing a caller sends replaces it.
   for (const [key, value] of credentialsRequestHeaders(credentials, config.projectId)) headers.set(key, value);
   headers.set('Authorization', `Bearer ${token}`);
-  const response = await options.wrapUpstreamCall(() => options.fetcher(url, { ...init, headers }));
-  if (response.status === 401) forgetVertexAccessToken(credentials, token);
-  return response;
+  return headers;
+};
+
+export const vertexFetch = async (
+  upstreamId: string,
+  config: VertexUpstreamConfig,
+  credentials: VertexCredentials,
+  url: string,
+  init: FetchInit,
+  options: VertexFetchOptions,
+): Promise<Response> => {
+  const dispatch = (token: string) => {
+    const headers = buildHeaders(config, credentials, init, options.extraHeaders, token);
+    return options.wrapUpstreamCall(() => options.fetcher(url, { ...init, headers }));
+  };
+
+  const ensured = await ensureVertexAccessToken({ upstreamId, credentials, fetcher: options.fetcher, repo: options.repo });
+  const response = await dispatch(ensured.entry.token);
+  if (response.status !== 401) return response;
+
+  await invalidateVertexAccessToken({ upstreamId, rejectedToken: ensured.entry.token, repo: options.repo });
+  if (ensured.freshlyMinted) return response;
+
+  // Cached token rejected; release the 401 body and retry once with a freshly
+  // minted token. If the retry also returns 401, surface it verbatim.
+  await response.body?.cancel();
+  const refreshed = await ensureVertexAccessToken({ upstreamId, credentials, fetcher: options.fetcher, repo: options.repo });
+  const retryResponse = await dispatch(refreshed.entry.token);
+  if (retryResponse.status === 401) {
+    await invalidateVertexAccessToken({ upstreamId, rejectedToken: refreshed.entry.token, repo: options.repo });
+  }
+  return retryResponse;
 };

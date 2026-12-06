@@ -4,9 +4,9 @@ import { expect, test } from 'vitest';
 
 import { migrationSqlByFilename } from '../repo/test-sqlite.ts';
 
-const MIGRATION = '0105_vertex_upstream_kind.sql';
+const MIGRATION = '0105_drop_upstream_kind_check.sql';
 
-test('migration 0105 admits the vertex kind and keeps every row that references an upstream', () => {
+test('migration 0105 drops the upstreams.kind enum check while preserving referencing rows and cascades', () => {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
   for (const [filename, sql] of migrationSqlByFilename) {
@@ -39,7 +39,8 @@ test('migration 0105 admits the vertex kind and keeps every row that references 
     .toEqual([{ upstream_id: 'up_azure', position: 0, public_model_id: 'gpt' }]);
 
   db.prepare("INSERT INTO upstreams (id, kind, name, created_at, updated_at, config_json, hue) VALUES ('up_vertex', 'vertex', 'Vertex', '', '', '{}', 0)").run();
-  expect(() => db.prepare("INSERT INTO upstreams (id, kind, name, created_at, updated_at, config_json, hue) VALUES ('bad', 'bogus', 'Bad', '', '', '{}', 0)").run()).toThrow();
+  db.prepare("INSERT INTO upstreams (id, kind, name, created_at, updated_at, config_json, hue) VALUES ('up_future', 'future-kind', 'Future', '', '', '{}', 0)").run();
+  expect(() => db.prepare("INSERT INTO upstreams (id, kind, name, created_at, updated_at, config_json, hue) VALUES ('bad', '', 'Bad', '', '', '{}', 0)").run()).toThrow();
 
   // The children still cascade from the rebuilt parent.
   db.prepare("DELETE FROM upstreams WHERE id = 'up_azure'").run();
