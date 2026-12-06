@@ -1,15 +1,14 @@
 import { assertExactSpec } from './assertions.ts';
-import { discardStreams } from './custody.ts';
+import { discardResources } from './custody.ts';
 import type { CallKind, CallRecord, ScopeState } from './custody.ts';
 import { FutureSink } from '../future.ts';
-import type { ExtractorMap, NormalizedSpec } from '../spec.ts';
-import { transferStreamOwnership } from '../stream.ts';
-import type { StreamInternal } from '../stream.ts';
+import { transferResourceOwnership } from '../resource.ts';
+import type { ResourceInternal } from '../resource.ts';
+import type { NormalizedSpec } from '../spec.ts';
 
 export interface StageResult {
   readonly response: Record<string, unknown>;
-  readonly extractors: ExtractorMap;
-  readonly streamsToTransfer: Set<StreamInternal>;
+  readonly resourcesToTransfer: ReadonlySet<ResourceInternal>;
   readonly fromOwner: ScopeState;
 }
 
@@ -40,8 +39,7 @@ export const launchChildCall = (
     state: 'pending',
     discarded: false,
     testAnswer: null,
-    answerExtractors: null,
-    transferredStreams: null,
+    transferredResources: null,
     discardResolve: null,
     discardReject: null,
   };
@@ -61,7 +59,7 @@ export const launchChildCall = (
       try {
         assertExactSpec(result.response, validateRootExitSpec, 'pipeline exit');
       } catch (exitError) {
-        discardStreams(result.fromOwner, result.streamsToTransfer);
+        discardResources(result.fromOwner, result.resourcesToTransfer);
         failCall(exitError);
         return;
       }
@@ -69,23 +67,22 @@ export const launchChildCall = (
 
     record.state = 'fulfilled';
     if (record.discarded) {
-      discardStreams(result.fromOwner, result.streamsToTransfer);
+      discardResources(result.fromOwner, result.resourcesToTransfer);
       record.futureSink.anchorAll();
       record.discardResolve?.();
       resolveCall(result.response);
       return;
     }
 
-    if (result.streamsToTransfer.size > 0) {
-      const transferred = new Set<StreamInternal>();
-      for (const stream of result.streamsToTransfer) {
-        transferStreamOwnership(result.fromOwner, caller, stream);
-        transferred.add(stream);
+    if (result.resourcesToTransfer.size > 0) {
+      const transferred = new Set<ResourceInternal>();
+      for (const resource of result.resourcesToTransfer) {
+        transferResourceOwnership(result.fromOwner, caller, resource);
+        transferred.add(resource);
       }
-      record.transferredStreams = transferred;
+      record.transferredResources = transferred;
     }
     if (caller.assertions) record.testAnswer = result.response;
-    record.answerExtractors = result.extractors;
     resolveCall(result.response);
   }, failCall);
 

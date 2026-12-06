@@ -14,7 +14,9 @@ import {
 import {
   ok,
   required,
+  transformStream,
   type Result,
+  type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
@@ -41,10 +43,10 @@ import { isJsonObject } from '@floway-dev/protocols/common';
 import {
   hasFlag,
   jsonProtocolError,
+  streamOutcome,
   toInternalDebugError,
   type FlagId,
   type ProtocolError,
-  type StreamWrapperScope,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -699,7 +701,7 @@ const runWebSearchStopHandler = async function* (
 };
 
 export const rewriteAnthropicMessagesWebSearchStreamToNative = (
-  scope: StreamWrapperScope,
+  scope: StageScope<any>,
   source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
   state: Exclude<AnthropicMessagesWebSearchShimState, { mode: 'inactive' }>,
   backend?: ActiveAnthropicMessagesWebSearchBackend,
@@ -708,7 +710,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = (
     throw new Error('Active messages web-search rewrite requires a search backend.');
   }
 
-  return scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+  return transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
     const shimState: ShimStreamingState = {
       downstreamIndexOffset: 0,
       currentSearchUseCount: state.priorSearchUseCount,
@@ -977,7 +979,7 @@ export const anthropicMessagesWebSearchShimStage = anthropicMessagesSpace.define
     );
     return {
       ...answer,
-      outcome: { kind: 'stream', stream: rewritten },
+      outcome: streamOutcome(rewritten),
     };
   },
 });

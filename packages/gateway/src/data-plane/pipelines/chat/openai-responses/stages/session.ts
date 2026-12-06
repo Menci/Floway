@@ -25,7 +25,9 @@ import {
   ok,
   optional,
   required,
+  transformStream,
   type Result,
+  type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
@@ -36,7 +38,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { ProtocolError, StreamWrapperScope, UpstreamStreamError } from '@floway-dev/upstream';
+import { streamOutcome, type ProtocolError, type UpstreamStreamError } from '@floway-dev/upstream';
 
 const requireMessageId = (item: OpenAIResponsesOutputItemEx): void => {
   if (item.type === 'message' && (typeof item.id !== 'string' || item.id.length === 0)) {
@@ -122,7 +124,7 @@ const prepareSessionInput = async <
 // separately before a successful terminal frame so an immediate follow-up turn
 // referencing `previous_response_id` always observes the committed snapshot.
 export const wrapOpenAIResponsesSessionOutputStream = (
-  scope: StreamWrapperScope,
+  scope: StageScope<any>,
   source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   options: {
     readonly store: OpenAIResponsesStatefulStore;
@@ -139,7 +141,7 @@ export const wrapOpenAIResponsesSessionOutputStream = (
     stored: store.writesState,
   };
 
-  return scope.transformStream(source, reader =>
+  return transformStream(scope, source, reader =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
       const finalizedOutputIds = new Map<number, string>();
       let sawCompactionItem = false;
@@ -322,16 +324,13 @@ export const openaiResponsesHttpSessionStage = openaiResponsesHttpSpace.defineSt
 
     return {
       ...answer,
-      outcome: {
-        kind: 'stream',
-        stream: wrapOpenAIResponsesSessionOutputStream(scope, answer.outcome.stream, {
-          store: prepared.prepared.store,
-          wsSession: undefined,
-          responseId: createOpenAIResponsesResponseId(),
-          originalRequest: originalPayload,
-          createdAt: facts.delivery.createdAt,
-        }),
-      },
+      outcome: streamOutcome(wrapOpenAIResponsesSessionOutputStream(scope, answer.outcome.stream, {
+        store: prepared.prepared.store,
+        wsSession: undefined,
+        responseId: createOpenAIResponsesResponseId(),
+        originalRequest: originalPayload,
+        createdAt: facts.delivery.createdAt,
+      })),
     };
   },
 });
@@ -435,16 +434,13 @@ export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketSpac
 
     return {
       ...answer,
-      outcome: {
-        kind: 'stream',
-        stream: wrapOpenAIResponsesSessionOutputStream(scope, answer.outcome.stream, {
-          store: prepared.prepared.store,
-          wsSession: prepared.prepared.wsSession,
-          responseId: facts['ws.responseId'] ?? createOpenAIResponsesResponseId(),
-          originalRequest: originalPayload,
-          createdAt: facts.delivery.createdAt,
-        }),
-      },
+      outcome: streamOutcome(wrapOpenAIResponsesSessionOutputStream(scope, answer.outcome.stream, {
+        store: prepared.prepared.store,
+        wsSession: prepared.prepared.wsSession,
+        responseId: facts['ws.responseId'] ?? createOpenAIResponsesResponseId(),
+        originalRequest: originalPayload,
+        createdAt: facts.delivery.createdAt,
+      })),
     };
   },
 });

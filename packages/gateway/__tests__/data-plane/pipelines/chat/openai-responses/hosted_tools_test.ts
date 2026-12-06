@@ -13,7 +13,7 @@ import { createOpenAIImagesGenerationsSubRequestEntry } from '../../../../../src
 import type { LocalWebSearchService } from '../../../../../src/data-plane/tools/web-search/service.ts';
 import type { WebSearchBackend, WebSearchConfig } from '../../../../../src/data-plane/tools/web-search/types.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
-import { ok, type Result } from '@floway-dev/pipeline';
+import { createStream, ok, type Result } from '@floway-dev/pipeline';
 import { sseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIImagesGenerationsPayload, OpenAIImagesStreamItem } from '@floway-dev/protocols/openai-images';
 import type {
@@ -26,6 +26,7 @@ import {
   defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
+  streamOutcome,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
   type FlagDefaults,
@@ -444,7 +445,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
             returns: UPSTREAM_PIPELINE_EXIT,
             execute: async (req, scope) => {
               seenImagePayloads.push(req.payload);
-              const stream = scope.createStream<Result<OpenAIImagesStreamItem, UpstreamStreamError>>(() => (async function* () {
+              const stream = createStream<Result<OpenAIImagesStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
                 const p0 = { type: 'image_generation.partial_image', partial_image_index: 0, b64_json: 'PARTIAL_0', output_format: 'png' };
                 const p1 = { type: 'image_generation.partial_image', partial_image_index: 1, b64_json: 'PARTIAL_1', output_format: 'png' };
                 const done = {
@@ -460,7 +461,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
               })());
               return {
                 http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-                outcome: { kind: 'stream', stream },
+                outcome: streamOutcome(stream),
               };
             },
           }),

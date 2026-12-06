@@ -1,5 +1,5 @@
 import { openaiResponsesBodySpace, openaiResponsesInputProtocolError } from '../space.ts';
-import { ok, required, type Result } from '@floway-dev/pipeline';
+import { ok, required, transformStream, type Result } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesInputItem,
   CanonicalOpenAIResponsesPayload,
@@ -12,6 +12,7 @@ import type {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
+  streamOutcome,
   type ProtocolError,
   type UpstreamModel,
   type UpstreamStreamError,
@@ -474,7 +475,7 @@ export const collaborationShimStage = openaiResponsesBodySpace.defineStage({
     if (answer.outcome.kind !== 'stream') return answer;
 
     const restoreEvent = createClientEventRestorer(rewritten.targetNamespace, rewritten.names);
-    const wrappedStream = scope.transformStream(answer.outcome.stream, reader =>
+    const wrappedStream = transformStream(scope, answer.outcome.stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         try {
           for await (const item of reader) {
@@ -495,7 +496,7 @@ export const collaborationShimStage = openaiResponsesBodySpace.defineStage({
 
     return {
       ...answer,
-      outcome: { kind: 'stream', stream: wrappedStream },
+      outcome: streamOutcome(wrappedStream),
     };
   },
 });

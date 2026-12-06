@@ -109,7 +109,7 @@ const runMessages = async (args: {
   try {
     const answer = await call;
     if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.openStream(answer.outcome.stream)) {
+      for await (const _item of host.open(answer.outcome.stream)) {
         // Drain stream to completion.
       }
     }

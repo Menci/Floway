@@ -1,39 +1,31 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  carryResources,
   compile,
   createHostScope,
   defineSpace,
-  ok,
   required,
 } from '../src/index.ts';
-import type { BackgroundErrorSource, Stream } from '../src/index.ts';
+import type { BackgroundErrorSource, Resource } from '../src/index.ts';
 
 describe('Floway child calls, failover, cancellation, and leaks', () => {
-  it('discards losing failover candidates holding single and array composite streams via cancel(call, reason)', async () => {
+  it('discards losing failover candidates holding single and array composite resources via cancel(call, reason)', async () => {
     interface PrimaryOutcome {
-      readonly kind: 'stream' | 'retry';
-      readonly stream: Stream<string, never>;
+      readonly kind: 'resource' | 'retry';
+      readonly resource: Resource<{ read: () => string }>;
     }
     interface SideBundle {
-      readonly sideStreams: readonly Stream<number, never>[];
+      readonly sideResources: readonly Resource<number>[];
     }
 
     const space = defineSpace<
       { candidates: readonly string[]; candidate: string },
       { outcome: PrimaryOutcome; bundle: SideBundle }
-    >({
-      streams: {
-        response: {
-          // Exercises BOTH single-stream return form (`outcome`) and array-stream return form (`bundle`).
-          outcome: v => v.stream,
-          bundle: v => v.sideStreams,
-        },
-      },
-    });
+    >();
 
     const abortedCandidates: string[] = [];
-    const drained: string[] = [];
+    const disposed: string[] = [];
 
     const failover = space.defineStage({
       name: 'failover',
@@ -62,36 +54,41 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       needs: { candidate: required },
       returns: { outcome: required, bundle: required },
       execute: async (facts, scope) => {
-        const primary = scope.createStream(async function* (producer) {
-          try {
-            yield ok(`${facts.candidate}-chunk`);
-          } finally {
-            if (producer.signal.aborted) abortedCandidates.push(facts.candidate);
-            drained.push(`primary:${facts.candidate}`);
-          }
+        const primary = scope.createResource({
+          setup: ({ scope: childScope, control }) => ({
+            open: () => ({
+              read: () => {
+                control.finish();
+                disposed.push(`primary:${facts.candidate}`);
+                return `${facts.candidate}-chunk`;
+              },
+            }),
+            dispose: () => {
+              if (childScope.signal.aborted) abortedCandidates.push(facts.candidate);
+              disposed.push(`primary:${facts.candidate}`);
+            },
+          }),
         });
-        const aux1 = scope.createStream(async function* () {
-          try {
-            yield ok(1);
-          } finally {
-            drained.push(`aux1:${facts.candidate}`);
-          }
+        const aux1 = scope.createResource({
+          setup: () => ({
+            open: () => 1,
+            dispose: () => { disposed.push(`aux1:${facts.candidate}`); },
+          }),
         });
-        const aux2 = scope.createStream(async function* () {
-          try {
-            yield ok(2);
-          } finally {
-            drained.push(`aux2:${facts.candidate}`);
-          }
+        const aux2 = scope.createResource({
+          setup: () => ({
+            open: () => 2,
+            dispose: () => { disposed.push(`aux2:${facts.candidate}`); },
+          }),
         });
         return {
-          outcome: {
-            kind: facts.candidate === 'first' ? 'retry' : 'stream',
-            stream: primary,
-          },
-          bundle: {
-            sideStreams: [aux1, aux2],
-          },
+          outcome: carryResources({
+            kind: facts.candidate === 'first' ? 'retry' : 'resource',
+            resource: primary,
+          }, primary),
+          bundle: carryResources({
+            sideResources: [aux1, aux2],
+          }, [aux1, aux2]),
         };
       },
     });
@@ -112,17 +109,14 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
     const call = host.run(compiled, { candidates: ['first', 'second'] }, { services: {} });
     const res = await call;
-    const chunks: string[] = [];
-    for await (const item of host.openStream(res.outcome.stream)) {
-      if (item.ok) chunks.push(item.value);
-    }
+    const chunk = host.open(res.outcome.resource).read();
     host.cancel(call);
     host.close();
     const settled = await Promise.allSettled(bg);
 
-    expect(chunks).toEqual(['second-chunk']);
+    expect(chunk).toBe('second-chunk');
     expect(abortedCandidates).toContain('first');
-    expect(drained).toEqual(expect.arrayContaining([
+    expect(disposed).toEqual(expect.arrayContaining([
       'primary:first', 'aux1:first', 'aux2:first',
       'primary:second', 'aux1:second', 'aux2:second',
     ]));
@@ -262,39 +256,41 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
   it('separates per-direction same-named keys and handles plain native Promise call discard across pending, fulfilled, and already-rejected states', async () => {
     // Same key name `payload` has string type in request and number type in response.
-    const space = defineSpace<{ payload: string; action: 'pending-panic' | 'pending-late-stream' | 'rejected' }, { payload: number }>();
+    const space = defineSpace<{ payload: string; action: 'pending-panic' | 'pending-late-resource' | 'rejected' }, { payload: number }>();
 
     const latePanic = new Error('late-pending-panic', { cause: 'io-reset' });
     let releasePending!: () => void;
     let pendingGate = new Promise<void>(resolve => { releasePending = resolve; });
-    let lateStreamDrained = false;
+    let lateResourceDisposed = false;
 
     const childSpace = defineSpace<
-      { action: 'pending-panic' | 'pending-late-stream' | 'rejected' },
-      { payload: number; lateStream?: Stream<number, never> }
+      { action: 'pending-panic' | 'pending-late-resource' | 'rejected' },
+      { payload: number; lateResource?: Resource<number> }
     >();
 
     const childEnd = childSpace.defineStage({
       name: 'child-end',
       needs: { action: required },
-      returns: { payload: required, lateStream: required },
+      returns: { payload: required, lateResource: required },
       execute: async (facts, scope) => {
         if (facts.action === 'rejected') throw new Error('immediate-reject');
         await pendingGate;
         if (facts.action === 'pending-panic') throw latePanic;
-        const lateStream = scope.createStream(async function* () {
-          try {
-            yield ok(1);
-          } finally {
-            lateStreamDrained = true;
-          }
+        const lateResource = scope.createResource({
+          setup: () => ({
+            open: () => 1,
+            dispose: async () => {
+              await Promise.resolve();
+              lateResourceDisposed = true;
+            },
+          }),
         });
-        return { payload: 77, lateStream };
+        return { payload: 77, lateResource };
       },
     });
     const childCompiled = compile(childSpace.compose('child-discard', {
       entry: { action: required },
-      exit: { payload: required, lateStream: required },
+      exit: { payload: required, lateResource: required },
       tail: childEnd,
     }));
 
@@ -367,7 +363,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       source: 'discarded-call',
     });
 
-    // 3. Pending discard followed by late fulfilled stream -> late stream discarded in place.
+    // 3. Pending discard followed by late fulfilled resource -> late resource disposed in place.
     pendingGate = new Promise<void>(resolve => { releasePending = resolve; });
     const bgLate: Promise<unknown>[] = [];
     const hostLate = createHostScope({
@@ -375,14 +371,14 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       waitUntil: p => { bgLate.push(p); },
       assertions: true,
     });
-    const cLate = hostLate.run(compiled, { payload: 'xyz', action: 'pending-late-stream' }, { services: {} });
+    const cLate = hostLate.run(compiled, { payload: 'xyz', action: 'pending-late-resource' }, { services: {} });
     expect(await cLate).toEqual({ payload: 30 });
     releasePending();
     hostLate.cancel(cLate);
     hostLate.close();
     const settledLate = await Promise.allSettled(bgLate);
     expect(settledLate.every(r => r.status === 'fulfilled')).toBe(true);
-    expect(lateStreamDrained).toBe(true);
+    expect(lateResourceDisposed).toBe(true);
   });
 
   it('surfaces unawaited rejection on non-discarded calls via native unhandledRejection', async () => {

@@ -9,11 +9,13 @@ import {
   getHeader,
   ok,
   required,
+  transformStream,
   type Result,
+  type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import type { StreamWrapperScope, UpstreamStreamError } from '@floway-dev/upstream';
+import { streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
 
 interface OpenBlock {
   readonly type: string;
@@ -30,11 +32,11 @@ const isSignatureDeltaEvent = (event: AnthropicMessagesStreamEventEx): event is 
   event.type === 'content_block_delta' && event.delta.type === 'signature_delta';
 
 export const wrapAnthropicMessagesAffinityEgress = (
-  scope: StreamWrapperScope,
+  scope: StageScope<any>,
   source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
 ): Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> =>
-  scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
     // Anthropic Messages exposes real block boundaries. A first block that cannot carry a
     // signature is shifted behind one redacted prefix; thinking stays visible
     // while its latest signature waits for content_block_stop. Without a signature
@@ -225,7 +227,7 @@ export const anthropicMessagesAffinityEgressStage = anthropicMessagesSpace.defin
     });
     return {
       ...answer,
-      outcome: { kind: 'stream', stream: wrapped },
+      outcome: streamOutcome(wrapped),
     };
   },
 });

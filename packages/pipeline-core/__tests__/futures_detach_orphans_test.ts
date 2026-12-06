@@ -5,10 +5,9 @@ import {
   createHostScope,
   defineSpace,
   isFuture,
-  ok,
   required,
 } from '../src/index.ts';
-import type { BackgroundErrorSource, Future, Stream } from '../src/index.ts';
+import type { BackgroundErrorSource, Future, Resource } from '../src/index.ts';
 
 describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
   it('runs scope.detach in the next microtask with derived services independent of cancellation, routing sync throws and async rejections to waitUntil', async () => {
@@ -269,26 +268,38 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
     hostSyncUnread.close();
     expect(await Promise.allSettled(bgSyncUnread)).toEqual([{ status: 'rejected', reason: syncFutureBoom }]);
 
-    // 3d. Future captured inside a returned Stream rejecting BEFORE the stream reads it:
-    //     rejects on stream read with ZERO premature/double background report!
+    // 3d. Future captured inside a returned Resource rejecting BEFORE the resource reads it:
+    //     rejects on resource read with ZERO premature/double background report!
     const capturedBoom = new Error('captured-future-boom');
-    const streamFutureSpace = defineSpace<Record<never, never>, { stream: Stream<number, never> }>();
-    const streamFutureCompiled = compile(streamFutureSpace.compose('stream-captures-future', {
+    const resourceFutureSpace = defineSpace<Record<never, never>, { resource: Resource<{ readFuture: () => Promise<number> }> }>();
+    const resourceFutureCompiled = compile(resourceFutureSpace.compose('resource-captures-future', {
       entry: {},
-      exit: { stream: required },
-      tail: streamFutureSpace.defineStage({
-        name: 'stream-captures-future',
-        returns: { stream: required },
+      exit: { resource: required },
+      tail: resourceFutureSpace.defineStage({
+        name: 'resource-captures-future',
+        returns: { resource: required },
         execute: async (_facts, scope) => {
           const future = scope.createFuture(() => {
             throw capturedBoom;
           });
-          const stream = scope.createStream(async function* () {
-            yield ok(1);
-            const value = await future.read();
-            yield ok(value);
+          const resource = scope.createResource({
+            setup: ({ control }) => ({
+              open: () => ({
+                readFuture: async () => {
+                  try {
+                    const value = await future.read();
+                    control.finish();
+                    return value;
+                  } catch (error) {
+                    control.fail();
+                    throw error;
+                  }
+                },
+              }),
+              dispose: () => {},
+            }),
           });
-          return { stream };
+          return { resource };
         },
       }),
     }));
@@ -301,15 +312,14 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
       assertions: true,
       onBackgroundError: error => { errorsCaptured.push(error); },
     });
-    const cCaptured = hostCaptured.run(streamFutureCompiled, {}, { services: {} });
-    const { stream: capturedStream } = await cCaptured;
-    // Let microtasks run while `future` is already rejected and not yet read by the stream.
+    const cCaptured = hostCaptured.run(resourceFutureCompiled, {}, { services: {} });
+    const { resource: capturedResource } = await cCaptured;
+    // Let microtasks run while `future` is already rejected and not yet read by the resource.
     await Promise.resolve();
     expect(bgCaptured).toHaveLength(0);
     expect(errorsCaptured).toHaveLength(0);
-    const capturedReader = hostCaptured.openStream(capturedStream);
-    expect(await capturedReader.next()).toEqual({ done: false, value: ok(1) });
-    await expect(capturedReader.next()).rejects.toBe(capturedBoom);
+    const capturedHandle = hostCaptured.open(capturedResource);
+    await expect(capturedHandle.readFuture()).rejects.toBe(capturedBoom);
     hostCaptured.cancel(cCaptured);
     hostCaptured.close();
     expect(bgCaptured).toHaveLength(0);
@@ -408,11 +418,11 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
     }
   });
 
-  it('cleans up unopened stream, untransformed wrapped stream, pending child call, and unread future when a stage throws', async () => {
+  it('cleans up unopened resource, moved wrapped resource, pending child call, and unread future when a stage throws', async () => {
     const space = defineSpace<Record<never, never>, { ok: boolean }>();
 
     const stageBoom = new Error('stage-threw-mid-flight');
-    const unopenedStreamPanic = new Error('orphan-unopened-stream-panic');
+    const unopenedResourcePanic = new Error('orphan-unopened-resource-panic');
     const pendingCallPanic = new Error('orphan-pending-call-panic');
     const unreadFuturePanic = new Error('orphan-future-panic');
 
@@ -425,26 +435,33 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
       name: 'throwing-stage',
       through: {},
       execute: async (facts, scope) => {
-        // 1. Unopened stream that panics when drained.
-        scope.createStream(async function* () {
-          await orphanGate;
-          throw unopenedStreamPanic;
+        // 1. Unopened resource that panics when disposed.
+        scope.createResource({
+          setup: () => ({
+            open: () => {},
+            dispose: async () => {
+              await orphanGate;
+              throw unopenedResourcePanic;
+            },
+          }),
         });
 
-        // 2. Untransferred transformed stream wrapping a source stream.
-        const inner = scope.createStream(async function* () {
-          try {
-            yield ok('x');
-          } finally {
-            wrappedSourceCleaned = true;
-          }
+        // 2. Untransferred outer resource wrapping a moved inner resource.
+        const inner = scope.createResource({
+          setup: () => ({
+            open: () => 'x',
+            dispose: () => { wrappedSourceCleaned = true; },
+          }),
         });
-        scope.transformStream(inner, async function* (reader) {
-          try {
-            for await (const item of reader) yield item;
-          } finally {
-            wrappedOuterCleaned = true;
-          }
+        scope.createResource({
+          move: [inner],
+          setup: ({ scope: childScope }) => ({
+            open: () => childScope.open(inner),
+            dispose: () => {
+              childScope.discard(inner);
+              wrappedOuterCleaned = true;
+            },
+          }),
         });
 
         // 3. Pending child call that later panics.
@@ -499,19 +516,19 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
     expect(wrappedSourceCleaned).toBe(true);
     expect(wrappedOuterCleaned).toBe(true);
     expect(rejectedReasons).toEqual(expect.arrayContaining([
-      unopenedStreamPanic,
+      unopenedResourcePanic,
       pendingCallPanic,
       unreadFuturePanic,
     ]));
-    expect(bgErrors).toContain(unopenedStreamPanic);
+    expect(bgErrors).toContain(unopenedResourcePanic);
     expect(bgErrors).toContain(pendingCallPanic);
     expect(bgErrors).toContain(unreadFuturePanic);
   });
 
-  it('transfers Future tracking cleanly across scope.run discard and stream EOF without double-reporting, supports nested Futures in assertions mode, and guards detach when waitUntil throws', async () => {
+  it('transfers Future tracking cleanly across scope.run discard and resource finish without double-reporting, supports nested Futures in assertions mode, and guards detach when waitUntil throws', async () => {
     const runBoom = new Error('sub-run-future-boom');
-    const streamBoom = new Error('stream-yielded-future-boom');
-    const lateDrainBoom = new Error('late-drain-future-boom');
+    const resourceBoom = new Error('resource-yielded-future-boom');
+    const lateDisposeBoom = new Error('late-dispose-future-boom');
 
     // 1. Sub-pipeline created via scope.run returns a rejected Future; caller discards sub-run before reading or skipping.
     const subFutureSpace = defineSpace<Record<never, never>, { future: Future<number> }>();
@@ -580,37 +597,47 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
     expect(await Promise.allSettled(bgUnread)).toEqual([{ status: 'rejected', reason: runBoom }]);
     expect(errorsUnread.filter(e => e === runBoom)).toHaveLength(1);
 
-    // 2. Stream producer yields a Future (which rejects) and hits EOF BEFORE consumer reads it -> ZERO premature/double report.
+    // 2. Resource child scope yields a Future (which rejects) and finishes BEFORE consumer reads it -> ZERO premature/double report.
     //    Also tests nested Future inside Future resolved value in assertions mode.
     const nestedSpace = defineSpace<Record<never, never>, {
-      stream: Stream<{ future: Future<number> }, never>;
+      resource: Resource<{ take: () => { future: Future<number> } }>;
       outerFuture: Future<{ inner: Future<string> }>;
-      lateStream: Stream<number, never>;
+      lateResource: Resource<number>;
     }>();
     const nestedCompiled = compile(nestedSpace.compose('nested-futures', {
       entry: {},
-      exit: { stream: required, outerFuture: required, lateStream: required },
+      exit: { resource: required, outerFuture: required, lateResource: required },
       tail: nestedSpace.defineStage({
         name: 'nested-checks',
-        returns: { stream: required, outerFuture: required, lateStream: required },
+        returns: { resource: required, outerFuture: required, lateResource: required },
         execute: async (_facts, scope) => {
           const syncFut = scope.createFuture(() => 'sync-value');
           const outerFuture = scope.createFuture(async () => ({ inner: syncFut }));
 
-          const stream = scope.createStream(async function* (producer) {
-            const future = producer.createFuture(() => { throw streamBoom; });
-            yield ok({ future });
+          const resource = scope.createResource({
+            setup: ({ scope: childScope, control }) => ({
+              open: () => ({
+                take: () => {
+                  const future = childScope.createFuture(() => { throw resourceBoom; });
+                  control.finish();
+                  return { future };
+                },
+              }),
+              dispose: () => {},
+            }),
           });
 
-          const lateStream = scope.createStream(async function* (producer) {
-            try {
-              yield ok(1);
-            } finally {
-              producer.createFuture(() => { throw lateDrainBoom; });
-            }
+          const lateResource = scope.createResource({
+            setup: ({ scope: childScope }) => ({
+              open: () => 1,
+              dispose: async () => {
+                await Promise.resolve();
+                childScope.createFuture(() => { throw lateDisposeBoom; });
+              },
+            }),
           });
 
-          return { stream, outerFuture, lateStream };
+          return { resource, outerFuture, lateResource };
         },
       }),
     }));
@@ -630,17 +657,12 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
     const outerVal = await nestedRes.outerFuture.read();
     expect(await outerVal.inner.read()).toBe('sync-value');
 
-    // Drain stream completely to EOF BEFORE reading the yielded rejected Future.
-    const streamReader = hostNested.openStream(nestedRes.stream);
-    const firstStep = await streamReader.next();
-    expect(firstStep.done).toBe(false);
-    expect(await streamReader.next()).toEqual({ done: true, value: undefined });
+    // Finish resource completely BEFORE reading the returned rejected Future.
+    const taken = hostNested.open(nestedRes.resource).take();
     expect(bgNested).toHaveLength(0);
-    if (!firstStep.done && firstStep.value.ok) {
-      await expect(firstStep.value.value.future.read()).rejects.toBe(streamBoom);
-    }
+    await expect(taken.future.read()).rejects.toBe(resourceBoom);
 
-    // Discard call (triggers background drain of lateStream whose finally creates an unread rejected Future).
+    // Discard call (triggers background dispose of lateResource which creates an unread rejected Future).
     hostNested.cancel(cNested);
     hostNested.close();
     const settledNested: PromiseSettledResult<unknown>[] = [];
@@ -651,9 +673,9 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
     const rejectedNested = settledNested
       .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
       .map(r => r.reason);
-    expect(rejectedNested).toEqual([lateDrainBoom]);
-    expect(errorsNested.filter(e => e === streamBoom)).toHaveLength(0);
-    expect(errorsNested.filter(e => e === lateDrainBoom)).toHaveLength(1);
+    expect(rejectedNested).toEqual([lateDisposeBoom]);
+    expect(errorsNested.filter(e => e === resourceBoom)).toHaveLength(0);
+    expect(errorsNested.filter(e => e === lateDisposeBoom)).toHaveLength(1);
 
     // 3. When waitUntil throws synchronously, scope.detach must NOT execute the worker callback in a microtask.
     let detachedRanAfterThrow = false;

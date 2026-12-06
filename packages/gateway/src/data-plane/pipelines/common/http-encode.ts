@@ -13,6 +13,7 @@ import {
   ok,
   required,
   setHeader,
+  transformStream,
   type HttpHeaders,
   type Result,
   type Stage,
@@ -188,7 +189,8 @@ export const wrapSseByteStream = <TEvent>(
   stream: Stream<TEvent, UpstreamStreamError>,
   createHandlers: (producer: StageScope<GatewayServices>) => SseByteStreamHandlers<TEvent>,
 ): Stream<Uint8Array, HttpResponseStreamError> =>
-  scope.transformStream<TEvent, UpstreamStreamError, Result<Uint8Array, HttpResponseStreamError>>(
+  transformStream<TEvent, UpstreamStreamError, Result<Uint8Array, HttpResponseStreamError>, StageScope<GatewayServices>>(
+    scope,
     stream,
     (reader: StreamReader<TEvent, UpstreamStreamError>, producer: StageScope<GatewayServices>) =>
       (async function* () {

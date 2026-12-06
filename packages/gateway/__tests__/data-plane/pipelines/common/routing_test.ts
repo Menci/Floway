@@ -19,6 +19,7 @@ import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import {
   compile,
   createHostScope,
+  createStream,
   ok,
   optional,
   required,
@@ -28,6 +29,7 @@ import { runIntoStageContract, runThroughStageContract } from '@floway-dev/test-
 import {
   defineUpstreamOpSpace,
   jsonProtocolError,
+  streamOutcome,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
   type UpstreamPlugin,
@@ -228,18 +230,18 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
             outcome: { kind: 'error' as const, error: jsonProtocolError(502, { err: 'c1' }, 'upstream') },
           };
         }
-        const stream = childScope.createStream(() => (async function* () {
+        const stream = createStream(childScope, () => (async function* () {
           yield ok({ id: '1', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
         })());
         return {
           http: { status: 200, statusText: 'OK', headers: [] },
-          outcome: { kind: 'stream' as const, stream },
+          outcome: streamOutcome(stream),
         };
       },
       onAnswer: async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind === 'stream') {
-          for await (const item of host.openStream(answer.outcome.stream)) {
+          for await (const item of host.open(answer.outcome.stream)) {
             if (item.ok) drainedStreamEvents += 1;
           }
         }

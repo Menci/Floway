@@ -72,6 +72,7 @@ import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
 import type { ChatBodyPipeline } from '../common/space.ts';
 import {
   compile,
+  createStream,
   ok,
   required,
   setHeader,
@@ -96,6 +97,7 @@ import {
 import {
   encodeJsonBody,
   hasFlag,
+  streamOutcome,
   type HttpResponseHead,
   type ProtocolError,
   type UpstreamOutcome,
@@ -108,7 +110,7 @@ const syntheticStreamFromResult = (
   result: OpenAIResponsesResultEx,
   terminal?: 'response.completed',
 ): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
-  scope.createStream(() =>
+  createStream(scope, () =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
       for (const frame of openaiResponsesResultToEvents(result, {
         genericOutputItems: true,
@@ -128,7 +130,7 @@ type GenerateCallOutcome = {
 // Explicitly discards every child call so the caller owns zero lingering calls.
 const runSimulatedCompaction = async (args: {
   readonly originalPayload: CanonicalOpenAIResponsesPayload;
-  readonly scope: Pick<Scope, 'openStream' | 'discard' | 'cancel'>;
+  readonly scope: Pick<Scope, 'open' | 'discard' | 'cancel'>;
   readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload) => Promise<GenerateCallOutcome>;
 }): Promise<
   | { readonly kind: 'ok'; readonly http: HttpResponseHead | null; readonly result: OpenAIResponsesResultEx }
@@ -228,7 +230,7 @@ const runDecryptCompactionOutput = async <
 >(args: {
   readonly originalModel: string;
   readonly nativeResult: TResult;
-  readonly scope: Pick<Scope, 'openStream' | 'discard' | 'cancel'>;
+  readonly scope: Pick<Scope, 'open' | 'discard' | 'cancel'>;
   readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<GenerateCallOutcome>;
 }): Promise<
   | { readonly kind: 'ok'; readonly result: TResult }
@@ -353,7 +355,7 @@ export const compactTriggerShimStage = openaiResponsesBodySpace.defineStage({
       }
       return {
         http: simulated.http,
-        outcome: { kind: 'stream', stream: syntheticStreamFromResult(scope, simulated.result) },
+        outcome: streamOutcome(syntheticStreamFromResult(scope, simulated.result)),
       };
     }
 
@@ -392,7 +394,7 @@ export const compactTriggerShimStage = openaiResponsesBodySpace.defineStage({
     }
     return {
       http: nativeHttp,
-      outcome: { kind: 'stream', stream: syntheticStreamFromResult(scope, decrypted.result) },
+      outcome: streamOutcome(syntheticStreamFromResult(scope, decrypted.result)),
     };
   },
 });

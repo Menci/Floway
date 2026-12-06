@@ -35,6 +35,7 @@ import {
 import {
   compile,
   createHostScope,
+  createStream,
   ok,
   required,
   type CompiledPipeline,
@@ -55,6 +56,7 @@ import {
   defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
+  streamOutcome,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
   type FlagDefaults,
@@ -252,12 +254,12 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
         await (await scope.services.fetcher(req.upstream, { capture: true })('https://upstream.test/v1/responses', { method: 'POST' })).text();
         if (handlers.onGenerate === undefined) {
           const events = makeSimpleResponseEvents({ model: req.model.id });
-          const stream = scope.createStream(() => (async function* () {
+          const stream = createStream(scope, () => (async function* () {
             for (const event of events) yield ok(event);
           })());
           return {
             http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-            outcome: { kind: 'stream', stream },
+            outcome: streamOutcome(stream),
           };
         }
         const handled = await handlers.onGenerate({
@@ -273,14 +275,14 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
         }
         if (handled.outcome.kind === 'generator') {
           const create = handled.outcome.create;
-          const stream = scope.createStream(() => create());
-          return { http, outcome: { kind: 'stream', stream } };
+          const stream = createStream(scope, () => create());
+          return { http, outcome: streamOutcome(stream) };
         }
         const items = handled.outcome.events;
-        const stream = scope.createStream(() => (async function* () {
+        const stream = createStream(scope, () => (async function* () {
           for (const item of items) yield item;
         })());
-        return { http, outcome: { kind: 'stream', stream } };
+        return { http, outcome: streamOutcome(stream) };
       },
     }),
   });
@@ -417,14 +419,14 @@ export const createStubPeerBodies = (
                 usage: { prompt_tokens: 9, completion_tokens: 4, total_tokens: 13 },
               },
             ];
-        const stream = scope.createStream(() => (async function* () {
+        const stream = createStream(scope, () => (async function* () {
           for (const chunk of chunks) {
             yield ok(chunk as unknown as OpenAIChatCompletionsStreamEventEx);
           }
         })());
         return {
           http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-          outcome: { kind: 'stream', stream },
+          outcome: streamOutcome(stream),
         };
       },
     }),

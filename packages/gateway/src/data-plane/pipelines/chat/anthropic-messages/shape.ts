@@ -16,6 +16,7 @@ import {
   type DecodedAffinityBlob,
 } from '../common/index.ts';
 import {
+  createStream,
   getHeader,
   ok,
   required,
@@ -41,6 +42,7 @@ import {
 import { billableServiceTier, type BillableUsage } from '@floway-dev/protocols/common';
 import {
   hasFlag,
+  streamOutcome,
   type AnthropicMessagesUpstreamPayload,
   type FlagId,
   type UpstreamStreamError,
@@ -203,7 +205,7 @@ export const answerClaudeCodeProbeStage = anthropicMessagesSpace.defineStage({
       return await scope.next(facts);
     }
     const model = facts.model.id;
-    const stream = scope.createStream(() => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
+    const stream = createStream(scope, () => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
       yield ok({
         type: 'message_start',
         message: {
@@ -235,7 +237,7 @@ export const answerClaudeCodeProbeStage = anthropicMessagesSpace.defineStage({
 
     return {
       http: null,
-      outcome: { kind: 'stream', stream },
+      outcome: streamOutcome(stream),
     };
   },
 });

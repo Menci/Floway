@@ -18,11 +18,12 @@ import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import {
   compile,
   createHostScope,
+  createStream,
   err,
   ok,
   required,
 } from '@floway-dev/pipeline';
-import { jsonProtocolError } from '@floway-dev/upstream';
+import { jsonProtocolError, streamOutcome } from '@floway-dev/upstream';
 
 describe('egress metering stages (computeUsage, measurePerformance, recordUsage)', () => {
   it('computes streaming usage, stamps TTFT/TPOT, feeds dump, and consumes usage before egress exit', async () => {
@@ -85,7 +86,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
         execute: async (req, scope) => {
           // Trigger capture fetch so inference dial hook stamps upstreamCallStartedAt.
           await (await scope.services.fetcher(req.candidate.upstream, { capture: true })('https://upstream.test/chat', { method: 'POST' })).text();
-          const stream = scope.createStream(() => (async function* () {
+          const stream = createStream(scope, () => (async function* () {
             yield ok({
               id: 'c1',
               object: 'chat.completion.chunk' as const,
@@ -104,7 +105,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
           })());
           return {
             http: { status: 200, statusText: 'OK', headers: [] },
-            outcome: { kind: 'stream', stream },
+            outcome: streamOutcome(stream),
           };
         },
       }),
@@ -124,7 +125,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
     expect('usage' in answer).toBe(false);
     expect(answer.outcome.kind).toBe('stream');
     if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.openStream(answer.outcome.stream)) {
+      for await (const _item of host.open(answer.outcome.stream)) {
         // drain to native done
       }
     }
@@ -187,7 +188,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
           if (mode === 'local-error') {
             return { http: null, outcome: { kind: 'error', error: jsonProtocolError(400, {}, 'local') } };
           }
-          const stream = scope.createStream(() => (async function* () {
+          const stream = createStream(scope, () => (async function* () {
             if (mode === 'aborted-err') {
               yield err({ kind: 'aborted' as const });
               return;
@@ -198,7 +199,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
             }
             yield ok({ id: 'ok', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
           })());
-          return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+          return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
         },
       }),
     });
@@ -217,7 +218,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
       const answer = await call;
       if (abortTiming === 'before-read') controller.abort();
       if (answer.outcome.kind === 'stream') {
-        for await (const _item of host.openStream(answer.outcome.stream)) {
+        for await (const _item of host.open(answer.outcome.stream)) {
           // drain
         }
       }

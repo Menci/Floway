@@ -13,7 +13,6 @@ import {
   type PickSpec,
   type Pipeline,
   type Space,
-  type SpaceOptions,
 } from '@floway-dev/pipeline';
 import type { UpstreamOp, UpstreamRequestPayload } from '@floway-dev/upstream';
 
@@ -100,14 +99,9 @@ export const defineChatOpSpace = <
   Delivery = never,
   TExtraReq = EmptyRecord,
   TExtraRes = EmptyRecord,
->(
-  options?: SpaceOptions<
-    ChatOpRequest<Op, Delivery, TExtraReq>,
-    ChatOpResponse<Op, TExtraRes>
-  >,
-): ChatOpSpace<Op, Delivery, TExtraReq, TExtraRes> =>
+>(): ChatOpSpace<Op, Delivery, TExtraReq, TExtraRes> =>
   defineGatewayOpSpace<
     Op,
     ChatOpExtraRequest<Op, Delivery, TExtraReq>,
     TExtraRes
-  >(options);
+  >();

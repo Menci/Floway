@@ -13,6 +13,7 @@ import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import {
   compile,
+  createStream,
   err,
   ok,
   required,
@@ -144,7 +145,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
           'http.body': required,
         },
         execute: async (_req, scope) => {
-          const stream = scope.createStream(() => (async function* () {
+          const stream = createStream(scope, () => (async function* () {
             yield ok(textEncoder.encode('chunk-1\n'));
             yield ok(new Uint8Array(0));
             yield ok(textEncoder.encode('chunk-2\n'));
@@ -342,7 +343,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         name: 'test:stream-err',
         returns: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async (_req, scope) => {
-          const stream = scope.createStream(() => (async function* () {
+          const stream = createStream(scope, () => (async function* () {
             yield ok(textEncoder.encode('part-1'));
             yield err({ kind: 'stream' as const, message: 'broken pipe' });
           })());

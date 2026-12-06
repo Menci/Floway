@@ -23,6 +23,7 @@ import {
 import {
   ok,
   required,
+  transformStream,
   type Result,
 } from '@floway-dev/pipeline';
 import {
@@ -44,6 +45,7 @@ import {
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   hasFlag,
+  streamOutcome,
   type FlagId,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
@@ -449,7 +451,7 @@ export const openaiChatCompletionsShapeEgressStage = openaiChatCompletionsSpace.
     const answer = await scope.next(payload === facts.payload ? facts : { ...facts, payload });
     if (!isDeepSeek || answer.outcome.kind !== 'stream') return answer;
 
-    const wrapped = scope.transformStream(answer.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = transformStream(scope, answer.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -470,7 +472,7 @@ export const openaiChatCompletionsShapeEgressStage = openaiChatCompletionsSpace.
 
     return {
       ...answer,
-      outcome: { kind: 'stream', stream: wrapped },
+      outcome: streamOutcome(wrapped),
     };
   },
 });
@@ -566,7 +568,7 @@ export const openaiChatCompletionsNormalizeUsageStage = openaiChatCompletionsSpa
     const answer = await scope.next(facts);
     if (answer.outcome.kind !== 'stream') return answer;
 
-    const wrapped = scope.transformStream(answer.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = transformStream(scope, answer.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -605,7 +607,7 @@ export const openaiChatCompletionsNormalizeUsageStage = openaiChatCompletionsSpa
 
     return {
       ...answer,
-      outcome: { kind: 'stream', stream: wrapped },
+      outcome: streamOutcome(wrapped),
     };
   },
 });

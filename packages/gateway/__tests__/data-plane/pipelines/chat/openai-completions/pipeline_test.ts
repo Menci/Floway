@@ -19,6 +19,7 @@ import {
 import {
   createHostScope,
   createLogger,
+  createStream,
   err,
   isStream,
   ok,
@@ -26,6 +27,8 @@ import {
   type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
+  type Result,
+  type StageScope,
 } from '@floway-dev/pipeline';
 import type {
   OpenAICompletionsPayload,
@@ -35,6 +38,7 @@ import {
   defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
+  streamOutcome,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
   type FlagDefaults,
@@ -93,10 +97,7 @@ const makeCompletionsPlugin = (
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
       readonly payload: OpenAICompletionsPayload;
     },
-    scope: {
-      readonly services: UpstreamServices;
-      readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').Stream<T, E>;
-    },
+    scope: StageScope<UpstreamServices>,
   ) => Promise<{
     readonly http: import('@floway-dev/upstream').HttpResponseHead | null;
     readonly outcome: UpstreamOutcome<'openaiCompletions'>;
@@ -115,7 +116,7 @@ const makeCompletionsPlugin = (
           name: 'test:upstream:openaiCompletions',
           needs: UPSTREAM_PIPELINE_ENTRY,
           returns: UPSTREAM_PIPELINE_EXIT,
-          execute: async (req, scope) => await handler(req as never, scope as never),
+          execute: async (req, scope) => await handler(req as never, scope),
         }),
       }),
     },
@@ -154,7 +155,7 @@ const runHttpEntry = async (
   let bodyBytes: Uint8Array;
   if (isStream(answer['http.body'])) {
     const chunks: Uint8Array[] = [];
-    for await (const item of host.openStream(answer['http.body'])) {
+    for await (const item of host.open(answer['http.body'])) {
       if (item.ok) chunks.push(item.value);
     }
     const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
@@ -254,7 +255,7 @@ describe('chat/openai-completions flat pipeline', () => {
     const observedPayloads: OpenAICompletionsPayload[] = [];
     const plugin = makeCompletionsPlugin(async (req, scope) => {
       observedPayloads.push(req.payload);
-      const stream = scope.createStream<OpenAICompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
+      const stream = createStream<Result<OpenAICompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
         yield ok({
           id: 'cmpl_sse_1',
           object: 'text_completion' as const,
@@ -279,7 +280,7 @@ describe('chat/openai-completions flat pipeline', () => {
           usage: { prompt_tokens: 7, completion_tokens: 2, total_tokens: 9 },
         });
       })());
-      return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+      return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
     });
 
     const entries = createOpenAICompletionsEntries({ plugins: [plugin] });
@@ -352,7 +353,7 @@ describe('chat/openai-completions flat pipeline', () => {
           },
         };
       }
-      const stream = scope.createStream<OpenAICompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
+      const stream = createStream<Result<OpenAICompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
         yield ok({
           id: 'cmpl_s',
           object: 'text_completion' as const,
@@ -377,7 +378,7 @@ describe('chat/openai-completions flat pipeline', () => {
           usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60, prompt_tokens_details: { cached_tokens: 20 } },
         });
       })());
-      return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+      return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
     });
 
     const entries = createOpenAICompletionsEntries({ plugins: [plugin] });

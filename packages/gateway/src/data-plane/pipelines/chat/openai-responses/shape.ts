@@ -18,10 +18,12 @@ import {
   shouldSerializeStreamItems,
 } from '../common/stream-compatibility.ts';
 import {
+  createStream,
   getHeader,
   ok,
   optional,
   required,
+  transformStream,
   type Result,
 } from '@floway-dev/pipeline';
 import {
@@ -33,7 +35,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import { hasFlag, type UpstreamStreamError } from '@floway-dev/upstream';
+import { hasFlag, streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
 
 export const normalizeAssistantInputStage = openaiResponsesBodySpace.defineStage({
   name: 'openai-responses:normalize-assistant-input',
@@ -448,7 +450,7 @@ export const normalizeUsageStage = openaiResponsesBodySpace.defineStage({
     const declaredExclusive = hasFlag(facts.candidate.model, 'usage-exclusive-cached-tokens');
     const identity = `${facts.candidate.upstream.id}/${facts.candidate.model.id}`;
 
-    const wrappedStream = scope.transformStream(answer.outcome.stream, reader =>
+    const wrappedStream = transformStream(scope, answer.outcome.stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         try {
           for await (const item of reader) {
@@ -473,7 +475,7 @@ export const normalizeUsageStage = openaiResponsesBodySpace.defineStage({
 
     return {
       ...answer,
-      outcome: { kind: 'stream', stream: wrappedStream },
+      outcome: streamOutcome(wrappedStream),
     };
   },
 });
@@ -564,10 +566,7 @@ export const serializeStreamItemsStage = openaiResponsesBodySpace.defineStage({
     if (!enabled) return answer;
     return {
       ...answer,
-      outcome: {
-        kind: 'stream',
-        stream: serializeOpenAIResponsesStream(scope, answer.outcome.stream, true),
-      },
+      outcome: streamOutcome(serializeOpenAIResponsesStream(scope, answer.outcome.stream, true)),
     };
   },
 });
@@ -611,7 +610,7 @@ export const answerWebSocketWarmupStage = openaiResponsesWebSocketSpace.defineSt
       usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
     };
 
-    const stream = scope.createStream(() =>
+    const stream = createStream(scope, () =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         for (const frame of openaiResponsesResultToEvents(result, { genericOutputItems: true })) {
           yield ok(frame.event);
@@ -620,7 +619,7 @@ export const answerWebSocketWarmupStage = openaiResponsesWebSocketSpace.defineSt
 
     return {
       http: null,
-      outcome: { kind: 'stream', stream },
+      outcome: streamOutcome(stream),
     };
   },
 });

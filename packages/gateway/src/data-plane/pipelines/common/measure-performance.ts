@@ -6,13 +6,14 @@ import {
   type UsageEntry,
 } from './space.ts';
 import { persistPerformanceSample } from '../../shared/telemetry/performance.ts';
-import { optional, required, type Stage } from '@floway-dev/pipeline';
-import type {
-  PerformanceOperation,
-  PerformanceTelemetryContext,
-  UpstreamOp,
-  UpstreamOutcome,
-  UpstreamStreamEvent,
+import { optional, required, transformStream, type Stage } from '@floway-dev/pipeline';
+import {
+  streamOutcome,
+  type PerformanceOperation,
+  type PerformanceTelemetryContext,
+  type UpstreamOp,
+  type UpstreamOutcome,
+  type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
 export interface MeasurePerformanceStageOptions<Op extends UpstreamOp> {
@@ -122,7 +123,7 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOp>(
         | ((event: UpstreamStreamEvent<Op>) => boolean)
         | undefined;
 
-      const wrappedStream = scope.transformStream(answer.outcome.stream, (reader, producer) => (async function* () {
+      const wrappedStream = transformStream(scope, answer.outcome.stream, (reader, producer) => (async function* () {
         let reachedNativeDone = false;
         let sawErr = false;
         let sawNonAbortErr = false;
@@ -193,7 +194,7 @@ export const createMeasurePerformanceStage = <Op extends UpstreamOp>(
 
       return {
         ...answer,
-        outcome: { kind: 'stream', stream: wrappedStream } as UpstreamOutcome<Op>,
+        outcome: streamOutcome(wrappedStream) as UpstreamOutcome<Op>,
       };
     },
   });

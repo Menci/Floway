@@ -148,7 +148,7 @@ const upstreamLines = async (rules: CustomIngressHeaderRule[], inbound: HttpHead
     },
     async (answer, host) => {
       if (answer.outcome.kind === 'stream') {
-        for await (const _item of host.openStream(answer.outcome.stream)) { /* drain */ }
+        for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
       }
     },
   );
@@ -277,7 +277,7 @@ describe('custom ingress header rules', () => {
     const inbound: HttpHeaders = [[HEADER, 'client-a'], ['x-unconfigured', 'drop']];
     const drain = async <Op extends UpstreamOp>(answer: UpstreamPipelineExit<Op>, host: HostScope) => {
       if (answer.outcome.kind === 'stream') {
-        for await (const _item of host.openStream(answer.outcome.stream)) { /* drain */ }
+        for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
       }
     };
     const messagesPayload = { body: { model: 'chat', max_tokens: 10, messages: [{ role: 'user' as const, content: 'hi' }] }, anthropicBeta: [] };

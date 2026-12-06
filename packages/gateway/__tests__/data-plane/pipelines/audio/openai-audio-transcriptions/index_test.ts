@@ -16,6 +16,7 @@ import {
   makeTestUser,
 } from '../../common/test-fixtures.ts';
 import {
+  createStream,
   err,
   ok,
   required,
@@ -30,6 +31,7 @@ import type { OpenAIAudioTranscriptionStreamItem } from '@floway-dev/protocols/o
 import {
   defineUpstreamOpSpace,
   OPTIONAL_FLAG_IDS,
+  streamOutcome,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
   type FlagDefaults,
@@ -296,7 +298,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     await seedAudioModel(env);
 
     const ssePlugin = createMockAudioPlugin((_payload, scope) => {
-      const stream: Stream<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError> = scope.createStream(() => (async function* () {
+      const stream: Stream<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError> = createStream(scope, () => (async function* () {
         const delta = { type: 'transcript.text.delta', delta: 'hel' };
         yield ok({ frame: sseFrame(JSON.stringify(delta)), event: delta });
         await new Promise(resolve => setTimeout(resolve, 30));
@@ -309,7 +311,7 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
       })());
       return {
         http: { status: 201, statusText: 'Created', headers: [['content-type', 'text/event-stream'], ['x-stream-trace', 'tr-sse']] },
-        outcome: { kind: 'stream', stream },
+        outcome: streamOutcome(stream),
       };
     });
 
@@ -342,13 +344,13 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     const bgWireErr: Promise<unknown>[] = [];
     await seedAudioModel(envWireErr);
     const wireErrApp = mountAudioApp(envWireErr, [createMockAudioPlugin((_payload, scope) => {
-      const stream = scope.createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(() => (async function* () {
+      const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
         const errorEvent = { error: { code: 'vendor_failure', message: 'wire boom' } } as unknown as OpenAIAudioTranscriptionStreamItem['event'];
         yield ok({ frame: sseFrame(JSON.stringify(errorEvent)), event: errorEvent });
       })());
       return {
         http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-        outcome: { kind: 'stream', stream },
+        outcome: streamOutcome(stream),
       };
     })], bgWireErr);
 
@@ -369,14 +371,14 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     await seedAudioModel(envErr);
 
     const incompleteApp = mountAudioApp(envErr, [createMockAudioPlugin((_payload, scope) => {
-      const stream = scope.createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(() => (async function* () {
+      const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
         const delta = { type: 'transcript.text.delta', delta: 'partial' };
         yield ok({ frame: sseFrame(JSON.stringify(delta)), event: delta });
         yield err({ kind: 'incomplete', message: 'stream truncated' });
       })());
       return {
         http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-        outcome: { kind: 'stream', stream },
+        outcome: streamOutcome(stream),
       };
     })], bgErr);
 
@@ -396,14 +398,14 @@ describe('pipelines/audio/openai-audio-transcriptions', () => {
     await seedAudioModel(envPanic);
 
     const panicApp = mountAudioApp(envPanic, [createMockAudioPlugin((_payload, scope) => {
-      const stream = scope.createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(() => (async function* () {
+      const stream = createStream<Result<OpenAIAudioTranscriptionStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
         const delta = { type: 'transcript.text.delta', delta: 'before-panic' };
         yield ok({ frame: sseFrame(JSON.stringify(delta)), event: delta });
         throw new Error('decoder exploded mid-stream');
       })());
       return {
         http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-        outcome: { kind: 'stream', stream },
+        outcome: streamOutcome(stream),
       };
     })], bgPanic, { logs });
 

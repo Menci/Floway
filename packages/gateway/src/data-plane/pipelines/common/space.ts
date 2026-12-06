@@ -1,13 +1,11 @@
 import type { GatewayAuth, GatewayServices, PipelineRuntimeBindings } from './services.ts';
 import type { TokenUsage, UsageQuantities } from '../../../repo/types.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
-import {
-  isStream,
-  type Future,
-  type HttpHeaders,
-  type Space,
-  type SpaceOptions,
-  type Stream,
+import type {
+  Future,
+  HttpHeaders,
+  Space,
+  Stream,
 } from '@floway-dev/pipeline';
 import type { AliasRules, PricingRuntimeFacts } from '@floway-dev/protocols/common';
 import {
@@ -74,13 +72,7 @@ export const gatewayBaseSpace: Space<
   GatewayBaseExtraRequest,
   GatewayBaseExtraResponse,
   GatewayServices
->({
-  streams: {
-    response: {
-      'http.body': value => (isStream(value) ? value : null),
-    },
-  },
-});
+>();
 
 export type GatewayOpRequest<
   Op extends UpstreamOp,
@@ -102,32 +94,9 @@ export type GatewayOpSpace<
   GatewayServices
 >;
 
-const baseGatewayOpSpace = gatewayBaseSpace.extend<
-  { payload: unknown },
-  { outcome: UpstreamOutcome<UpstreamOp> },
-  GatewayServices
->({
-  streams: {
-    response: {
-      outcome: value => (value.kind === 'stream' ? value.stream : null),
-    },
-  },
-});
-
 export const defineGatewayOpSpace = <
   Op extends UpstreamOp,
   TExtraReq = EmptyRecord,
   TExtraRes = EmptyRecord,
->(
-  options?: SpaceOptions<
-    GatewayOpRequest<Op, TExtraReq>,
-    GatewayOpResponse<Op, TExtraRes>
-  >,
-): GatewayOpSpace<Op, TExtraReq, TExtraRes> => {
-  if (options === undefined) {
-    return baseGatewayOpSpace as unknown as GatewayOpSpace<Op, TExtraReq, TExtraRes>;
-  }
-  return baseGatewayOpSpace.extend(
-    options as unknown as SpaceOptions<Record<string, unknown>, Record<string, unknown>>,
-  ) as unknown as GatewayOpSpace<Op, TExtraReq, TExtraRes>;
-};
+>(): GatewayOpSpace<Op, TExtraReq, TExtraRes> =>
+  gatewayBaseSpace.extend() as unknown as GatewayOpSpace<Op, TExtraReq, TExtraRes>;

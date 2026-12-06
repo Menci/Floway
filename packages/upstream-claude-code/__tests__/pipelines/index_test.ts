@@ -150,7 +150,7 @@ const runMessages = async (args: {
   try {
     answer = await call;
     if (answer.outcome.kind === 'stream') {
-      for await (const item of host.openStream(answer.outcome.stream)) {
+      for await (const item of host.open(answer.outcome.stream)) {
         if (!item.ok) throw new Error(`Stream error: ${JSON.stringify(item.error)}`);
         events.push(item.value);
       }

@@ -1,11 +1,12 @@
 import { copilotRawModelId } from '../../../../model-name.ts';
 import { defineCopilotOpSpace } from '../../../dispatch.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import { ok, required, transformStream } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesPayload,
   AnthropicMessagesStreamEventEx,
   AnthropicMessagesThinkingDisplay,
 } from '@floway-dev/protocols/anthropic-messages';
+import { streamOutcome } from '@floway-dev/upstream';
 
 const CLAUDE_VERSION_PATTERN = /(?:^|-)(\d+)\.(\d+)(?=-|$)/;
 
@@ -132,7 +133,7 @@ export const promoteThinkingDisplayStage = space.defineStage({
     const answer = await scope.next(nextFacts);
     if (!shouldExposeOmitted || answer.outcome.kind !== 'stream') return answer;
 
-    const stream = scope.transformStream(answer.outcome.stream, reader => (async function* () {
+    const stream = transformStream(scope, answer.outcome.stream, reader => (async function* () {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -149,7 +150,7 @@ export const promoteThinkingDisplayStage = space.defineStage({
 
     return {
       ...answer,
-      outcome: { kind: 'stream', stream },
+      outcome: streamOutcome(stream),
     };
   },
 });

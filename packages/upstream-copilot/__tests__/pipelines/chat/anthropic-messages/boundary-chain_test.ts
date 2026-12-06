@@ -79,7 +79,7 @@ test('Claude Code SDK compact request: Claude-agent overrides compact intent, st
     try {
       const exit = await call;
       if (exit.outcome.kind === 'stream') {
-        for await (const _item of host.openStream(exit.outcome.stream)) {
+        for await (const _item of host.open(exit.outcome.stream)) {
           // drain
         }
       }

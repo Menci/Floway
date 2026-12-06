@@ -1,11 +1,10 @@
-import { freezeValue } from './assertions.ts';
+import { freezeAndVerifyOutbound, freezeValue } from './assertions.ts';
 import { anchorFuture } from '../future.ts';
 import type { FutureOwner, FutureSink } from '../future.ts';
 import type { BackgroundSink } from '../lifecycle.ts';
-import { required } from '../spec.ts';
-import type { ExtractorMap, NormalizedSpec, RawExtractor } from '../spec.ts';
-import { discardStream, getStreamInternal } from '../stream.ts';
-import type { StreamInternal, StreamOwner } from '../stream.ts';
+import { discardResource, getCarriedResources, getResourceInternal } from '../resource.ts';
+import type { ResourceInternal, ResourceOwner } from '../resource.ts';
+import type { NormalizedSpec } from '../spec.ts';
 
 export type CallKind = 'through' | 'into' | 'run';
 
@@ -18,13 +17,12 @@ export interface CallRecord {
   discarded: boolean;
   // Populated only when `assertions` is enabled for open-set handoff verification.
   testAnswer: Record<string, unknown> | null;
-  answerExtractors: ExtractorMap | null;
-  transferredStreams: Set<StreamInternal> | null;
+  transferredResources: Set<ResourceInternal> | null;
   discardResolve: (() => void) | null;
   discardReject: ((reason: unknown) => void) | null;
 }
 
-export interface ScopeState extends StreamOwner, FutureOwner {
+export interface ScopeState extends ResourceOwner, FutureOwner {
   readonly assertions: boolean;
   readonly signal: AbortSignal;
   readonly activeCalls: Map<Promise<unknown>, CallRecord>;
@@ -32,16 +30,7 @@ export interface ScopeState extends StreamOwner, FutureOwner {
   closed: boolean;
 }
 
-export interface DiscoveredStreams {
-  readonly streams: Set<StreamInternal>;
-  readonly rawObjects: Set<object>;
-}
-
-const EMPTY_DISCOVERED_STREAMS: DiscoveredStreams = { streams: new Set(), rawObjects: new Set() };
-
-const assertFrozenValue = (value: unknown): void => {
-  freezeValue(value);
-};
+const EMPTY_RESOURCES: ReadonlySet<ResourceInternal> = new Set();
 
 export const createScopeState = (
   assertions: boolean,
@@ -50,9 +39,9 @@ export const createScopeState = (
   futureSink: FutureSink | null,
 ): ScopeState => ({
   assertions,
-  assertValue: assertions ? assertFrozenValue : null,
+  assertValue: assertions ? freezeValue : null,
   signal,
-  ownedStreams: new Set(),
+  ownedResources: new Set(),
   createdFutures: new Set(),
   futureSink,
   background,
@@ -65,87 +54,50 @@ export const assertScopeOpen = (state: ScopeState, op: string): void => {
   if (state.closed) throw new Error(`Cannot call ${op} on an exited or closed scope`);
 };
 
-const classifyStream = (candidate: unknown, out: DiscoveredStreams): boolean => {
-  const stream = getStreamInternal(candidate);
-  if (stream === undefined) return false;
-  out.streams.add(stream);
-  out.rawObjects.add(candidate as object);
-  return true;
-};
-
-const discoverStreams = (values: Record<string, unknown>, extractors: ExtractorMap): DiscoveredStreams => {
-  const out: DiscoveredStreams = { streams: new Set(), rawObjects: new Set() };
+const discoverResources = (values: Record<string, unknown>): Set<ResourceInternal> => {
+  const resources = new Set<ResourceInternal>();
   for (const key of Object.keys(values)) {
     const value = values[key];
-    if (value === null || value === undefined || classifyStream(value, out)) continue;
-
-    const extracted = extractors.get(key)?.(value);
-    if (extracted === null || extracted === undefined) continue;
-    for (const item of Array.isArray(extracted) ? extracted : [extracted]) {
-      if (item !== null && item !== undefined && !classifyStream(item, out)) {
-        throw new Error(`StreamExtractor for key "${key}" returned a non-stream value`);
+    if (typeof value !== 'object' || value === null) continue;
+    const direct = getResourceInternal(value);
+    if (direct !== undefined) {
+      resources.add(direct);
+      continue;
+    }
+    const carried = getCarriedResources(value);
+    if (carried !== undefined) {
+      for (const handle of carried) {
+        const internal = getResourceInternal(handle);
+        if (internal !== undefined) resources.add(internal);
       }
     }
   }
-  return out;
+  return resources;
 };
 
-export const mergeExtractors = (
-  active: ExtractorMap,
-  writeExtractors: ExtractorMap,
-  consumes: readonly string[],
-  provides: NormalizedSpec,
-  entrySpec?: NormalizedSpec,
-): ExtractorMap => {
-  if (active === writeExtractors) return active;
+export const prepareOutbound = (owner: ScopeState, values: Record<string, unknown>): ReadonlySet<ResourceInternal> => {
+  const discovered = !owner.assertions && owner.ownedResources.size === 0
+    ? EMPTY_RESOURCES
+    : discoverResources(values);
 
-  let next: Map<string, RawExtractor> | null = null;
-  const mutable = (): Map<string, RawExtractor> => (next ??= new Map(active));
-
-  for (const key of consumes) {
-    if (active.has(key) && !provides.has(key)) mutable().delete(key);
-  }
-  for (const [key, presence] of provides) {
-    const replacement = writeExtractors.get(key);
-    if (replacement !== undefined) {
-      if (active.get(key) !== replacement) mutable().set(key, replacement);
-    } else if ((presence === required || consumes.includes(key)) && active.has(key)) {
-      mutable().delete(key);
+  for (const resource of discovered) {
+    if (resource.owner !== owner) throw new Error('Cannot transfer Resource: holder does not hold custody');
+    if (resource.state !== 'unopened') {
+      throw new Error(`Cannot transfer Resource in "${resource.state}" state: only unopened resources may transfer`);
     }
   }
-  if (entrySpec !== undefined) {
-    for (const key of entrySpec.keys()) {
-      const targetFn = writeExtractors.get(key);
-      if (targetFn !== undefined && active.get(key) !== targetFn) mutable().set(key, targetFn);
-    }
-  }
-  return next ?? active;
-};
-
-export const prepareOutbound = (owner: ScopeState, values: Record<string, unknown>, extractors: ExtractorMap): DiscoveredStreams => {
-  const discovered = !owner.assertions && owner.ownedStreams.size === 0
-    ? EMPTY_DISCOVERED_STREAMS
-    : discoverStreams(values, extractors);
-
-  for (const stream of discovered.streams) {
-    if (stream.owner !== owner) throw new Error('Cannot transfer Stream: holder does not hold custody');
-    if (stream.state !== 'unopened') {
-      throw new Error(`Cannot transfer Stream in "${stream.state}" state: only unopened streams may transfer`);
-    }
-  }
-  if (owner.assertions) freezeValue(values, discovered.rawObjects);
+  if (owner.assertions) freezeAndVerifyOutbound(values);
   return discovered;
 };
 
-export const discardStreams = (owner: ScopeState, streams: Iterable<StreamInternal>): void => {
-  for (const stream of streams) discardStream(owner, stream, false);
+export const discardResources = (owner: ScopeState, resources: Iterable<ResourceInternal>): void => {
+  for (const resource of resources) discardResource(owner, resource, false);
 };
 
 export const discardCallRecord = (owner: ScopeState, promise: Promise<unknown>, record: CallRecord): void => {
   owner.activeCalls.delete(promise);
   record.discarded = true;
   record.testAnswer = null;
-  record.answerExtractors = null;
 
   if (record.state === 'pending') {
     promise.then(undefined, () => {});
@@ -158,11 +110,11 @@ export const discardCallRecord = (owner: ScopeState, promise: Promise<unknown>, 
   }
 
   if (record.state === 'fulfilled') {
-    if (record.transferredStreams !== null) {
-      discardStreams(owner, record.transferredStreams);
-      record.transferredStreams = null;
+    if (record.transferredResources !== null) {
+      discardResources(owner, record.transferredResources);
+      record.transferredResources = null;
     }
-    // A fulfilled `scope.run()` inside a stage or producer may have handed a
+    // A fulfilled `scope.run()` inside a stage or resource scope may have handed a
     // Future to its caller; transfer tracking upward so reading it later does
     // not double-report an unread rejection.
     if (record.kind === 'run' && owner.futureSink !== null) {
@@ -175,22 +127,22 @@ export const discardCallRecord = (owner: ScopeState, promise: Promise<unknown>, 
 
 export const cleanupScopeAbnormalExit = (state: ScopeState): void => {
   state.closed = true;
-  discardStreams(state, [...state.ownedStreams]);
+  discardResources(state, [...state.ownedResources]);
   for (const [promise, record] of [...state.activeCalls.entries()]) discardCallRecord(state, promise, record);
   for (const future of state.createdFutures) anchorFuture(future);
   state.createdFutures.clear();
 };
 
-export const checkProducerNormalExit = (state: ScopeState): void => {
+export const checkChildNormalExit = (state: ScopeState): void => {
   state.closed = true;
   if (state.activeCalls.size > 0) {
-    throw new Error(`Producer exited with ${state.activeCalls.size} undiscarded child call(s)`);
+    throw new Error(`Resource scope exited with ${state.activeCalls.size} undiscarded child call(s)`);
   }
-  for (const stream of [...state.ownedStreams]) {
-    if (stream.state === 'unopened' || stream.state === 'opened') {
-      throw new Error('Producer exited with unfulfilled stream custody');
+  for (const resource of [...state.ownedResources]) {
+    if (resource.state === 'unopened' || resource.state === 'opened') {
+      throw new Error('Resource scope exited with unfulfilled resource custody');
     }
-    if (stream.state === 'err-delivered') discardStream(state, stream, false);
+    if (resource.state === 'settled') discardResource(state, resource, false);
   }
   const activeSink = state.futureSink?.resolve() ?? null;
   if (activeSink === null || activeSink.anchored) {

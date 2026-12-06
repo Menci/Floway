@@ -21,9 +21,9 @@ import { normalizeOpenAIResponsesUsageObject } from '../../../../../src/data-pla
 import { parseOpenAIResponsesHttpStage } from '../../../../../src/data-plane/pipelines/chat/openai-responses/parse-http.ts';
 import { openaiResponsesHttpSpace } from '../../../../../src/data-plane/pipelines/chat/openai-responses/space.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
-import { compile, ok, required } from '@floway-dev/pipeline';
+import { compile, createStream, ok, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { encodeJsonBody } from '@floway-dev/upstream';
+import { encodeJsonBody, streamOutcome } from '@floway-dev/upstream';
 
 describe('OpenAI Responses pipeline composition and HTTP transport', () => {
   it('composes HTTP, compact, and WebSocket entries and serves streaming HTTP with metering and reasoning header', async () => {
@@ -195,7 +195,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
         needs: { payload: required },
         returns: { http: required, outcome: required },
         execute: async (_req, scope) => {
-          const stream = scope.createStream(() => (async function* () {
+          const stream = createStream(scope, () => (async function* () {
             await new Promise(resolve => setTimeout(resolve, 45));
             for (const event of makeSimpleResponseEvents({ text: 'after pause' })) {
               yield ok(event);
@@ -203,7 +203,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           })());
           return {
             http: { status: 200, statusText: 'OK', headers: [] },
-            outcome: { kind: 'stream', stream },
+            outcome: streamOutcome(stream),
           };
         },
       }),

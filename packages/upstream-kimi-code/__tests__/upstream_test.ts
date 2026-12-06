@@ -65,7 +65,7 @@ const runPipeline = async <Op extends UpstreamOp>(
     exit = await call;
     if (exit.outcome.kind === 'stream') {
       const stream = exit.outcome.stream as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
-      for await (const item of host.openStream(stream)) events.push(item);
+      for await (const item of host.open(stream)) events.push(item);
     }
   } finally {
     host.cancel(call);

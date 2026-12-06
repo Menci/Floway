@@ -110,7 +110,7 @@ describe('custom Gemini support', () => {
       async (result, host) => {
         expect(result.outcome.kind).toBe('stream');
         if (result.outcome.kind !== 'stream') return;
-        for await (const item of host.openStream(result.outcome.stream)) {
+        for await (const item of host.open(result.outcome.stream)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -150,7 +150,7 @@ describe('custom Gemini support', () => {
       },
       async (result, host) => {
         if (result.outcome.kind === 'stream') {
-          for await (const _item of host.openStream(result.outcome.stream)) { /* drain */ }
+          for await (const _item of host.open(result.outcome.stream)) { /* drain */ }
         }
       },
     );

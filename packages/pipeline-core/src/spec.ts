@@ -1,5 +1,3 @@
-import type { Stream } from './stream.ts';
-
 export const required: unique symbol = Symbol('required');
 export const optional: unique symbol = Symbol('optional');
 
@@ -50,13 +48,6 @@ export type Handoff<
   }
   & { [K in Exclude<Consumes[number], keyof Provides & string>]?: never }
 >;
-
-export type ExtractedStreams = Stream<unknown, unknown> | readonly Stream<unknown, unknown>[] | null | undefined;
-export type StreamExtractors<T> = {
-  readonly [K in keyof T]?: (value: NonNullable<T[K]>) => ExtractedStreams;
-};
-export type RawExtractor = (value: unknown) => ExtractedStreams;
-export type ExtractorMap = ReadonlyMap<string, RawExtractor>;
 
 declare const STAGE_BRAND: unique symbol;
 declare const TAIL_BRAND: unique symbol;

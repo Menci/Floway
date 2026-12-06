@@ -34,12 +34,15 @@ import {
 import {
   createHostScope,
   createLogger,
+  createStream,
   isStream,
   ok,
   withStageLogger,
   type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
+  type Result,
+  type StageScope,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -48,6 +51,7 @@ import {
   encodeJsonBody,
   jsonProtocolError,
   OPTIONAL_FLAG_IDS,
+  streamOutcome,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
   type AnthropicMessagesUpstreamPayload,
@@ -207,10 +211,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
       readonly payload: unknown;
     },
-    scope: {
-      readonly services: UpstreamServices;
-      readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').Stream<T, E>;
-    },
+    scope: StageScope<UpstreamServices>,
   ) => Promise<{
     readonly http: import('@floway-dev/upstream').HttpResponseHead | null;
     readonly outcome: UpstreamOutcome<Op>;
@@ -225,7 +226,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
       name: `test:upstream:${op}`,
       needs: UPSTREAM_PIPELINE_ENTRY,
       returns: UPSTREAM_PIPELINE_EXIT,
-      execute: async (req, scope) => await handler(req as never, scope as never),
+      execute: async (req, scope) => await handler(req as never, scope),
     }),
   });
 };
@@ -262,7 +263,7 @@ const runHttpEntry = async (
   let bodyBytes: Uint8Array;
   if (isStream(answer['http.body'])) {
     const chunks: Uint8Array[] = [];
-    for await (const item of host.openStream(answer['http.body'])) {
+    for await (const item of host.open(answer['http.body'])) {
       if (item.ok) chunks.push(item.value);
     }
     const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
@@ -300,10 +301,10 @@ describe('chat/anthropic-messages pipeline', () => {
         const p = req.payload as AnthropicMessagesUpstreamPayload;
         observedBeta = p.anthropicBeta;
         observedHeaders = req['http.headers'];
-        const stream = scope.createStream<AnthropicMessagesStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           for (const event of makeAnthropicEvents('ok')) yield ok(event);
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 
@@ -382,7 +383,7 @@ describe('chat/anthropic-messages pipeline', () => {
     const plugin = makePlugin('custom', {
       anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (req, scope) => {
         await (await scope.services.fetcher(req.upstream, { capture: true })('https://example.test/messages', { method: 'POST' })).text();
-        const stream = scope.createStream<AnthropicMessagesStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           if (mode === 'in-stream-error') {
             yield ok({ type: 'error', error: { type: 'overloaded_error', message: 'busy' } });
             return;
@@ -398,7 +399,7 @@ describe('chat/anthropic-messages pipeline', () => {
         })());
         return {
           http: { status: 200, statusText: 'OK', headers: [['x-request-id', 'req_1']] },
-          outcome: { kind: 'stream', stream },
+          outcome: streamOutcome(stream),
         };
       }),
     });
@@ -457,14 +458,14 @@ describe('chat/anthropic-messages pipeline', () => {
     let scenario: 'panic' | 'truncated' = 'panic';
     const plugin = makePlugin('custom', {
       anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (_req, scope) => {
-        const stream = scope.createStream<AnthropicMessagesStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok(makeAnthropicEvents()[0]!);
           if (scenario === 'panic') {
             throw new Error('mid-stream boom');
           }
           // truncated: ends without message_stop
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 
@@ -544,7 +545,7 @@ describe('chat/anthropic-messages pipeline', () => {
     const plugin = makePlugin('custom', {
       anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (req, scope) => {
         observedUpstreamPayload = req.payload as AnthropicMessagesUpstreamPayload;
-        const stream = scope.createStream<AnthropicMessagesStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok(makeAnthropicEvents()[0]!);
           yield ok({
             type: 'content_block_start',
@@ -564,7 +565,7 @@ describe('chat/anthropic-messages pipeline', () => {
           });
           yield ok({ type: 'message_stop' });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 
@@ -689,7 +690,7 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const plugin = makePlugin('custom', {
       openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (_req, scope) => {
-        const stream = scope.createStream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({
             id: 'chatcmpl_1',
             object: 'chat.completion.chunk' as const,
@@ -713,7 +714,7 @@ describe('chat/anthropic-messages pipeline', () => {
             usage: { prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 },
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 
@@ -769,7 +770,7 @@ describe('chat/anthropic-messages pipeline', () => {
             outcome: { kind: 'error', error: jsonProtocolError(503, { type: 'error', error: { type: 'overloaded_error', message: 'retry' } }, 'upstream') },
           };
         }
-        const stream = scope.createStream<AnthropicMessagesStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok(makeAnthropicEvents()[0]!);
           yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } });
           yield ok({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'reasoned' } });
@@ -781,7 +782,7 @@ describe('chat/anthropic-messages pipeline', () => {
           yield ok(makeAnthropicEvents()[4]!);
           yield ok({ type: 'message_stop' });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 
@@ -823,7 +824,7 @@ describe('chat/anthropic-messages pipeline', () => {
 
     const plugin = makePlugin('custom', {
       anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (_req, scope) => {
-        const stream = scope.createStream<AnthropicMessagesStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           await new Promise(resolve => { setTimeout(resolve, 25); });
           yield ok(makeAnthropicEvents()[0]!);
           yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
@@ -835,7 +836,7 @@ describe('chat/anthropic-messages pipeline', () => {
           yield ok(makeAnthropicEvents()[4]!);
           yield ok({ type: 'message_stop' });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 

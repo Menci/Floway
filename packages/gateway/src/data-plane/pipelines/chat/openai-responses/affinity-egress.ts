@@ -19,7 +19,9 @@ import {
 import {
   ok,
   required,
+  transformStream,
   type Result,
+  type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
@@ -32,7 +34,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { StreamWrapperScope, UpstreamStreamError } from '@floway-dev/upstream';
+import { streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
 
 interface OpenAIResponsesBlobLocation {
   readonly itemIndex: number;
@@ -345,11 +347,11 @@ const createNaturalItemWrapper = (options: AffinityEgressOptions) => {
 };
 
 export const wrapOpenAIResponsesAffinityStream = (
-  scope: StreamWrapperScope,
+  scope: StageScope<any>,
   source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
 ): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> =>
-  scope.transformStream(source, reader =>
+  transformStream(scope, source, reader =>
     (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
       const { wrapItem, wrapResult } = createNaturalItemWrapper(options);
       const syntheticCarriers = new Map<string, Promise<string>>();
@@ -618,10 +620,7 @@ export const openaiResponsesAffinityEgressStage = openaiResponsesBodySpace.defin
     };
     return {
       ...answer,
-      outcome: {
-        kind: 'stream',
-        stream: wrapOpenAIResponsesAffinityStream(scope, answer.outcome.stream, options),
-      },
+      outcome: streamOutcome(wrapOpenAIResponsesAffinityStream(scope, answer.outcome.stream, options)),
     };
   },
 });

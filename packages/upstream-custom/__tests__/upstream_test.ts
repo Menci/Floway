@@ -267,7 +267,7 @@ describe('customUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.openStream(answer.outcome.stream)) {
+        for await (const item of host.open(answer.outcome.stream)) {
           if (!item.ok) chatErrors.push(item.error.kind);
         }
       },
@@ -280,7 +280,7 @@ describe('customUpstreamPlugin', () => {
       fetcher,
       async (answer, host) => {
         if (answer.outcome.kind === 'stream') {
-          for await (const item of host.openStream(answer.outcome.stream)) expect(item.ok).toBe(true);
+          for await (const item of host.open(answer.outcome.stream)) expect(item.ok).toBe(true);
         }
       },
     );
@@ -298,7 +298,7 @@ describe('customUpstreamPlugin', () => {
       fetcher,
       async (answer, host) => {
         if (answer.outcome.kind === 'stream') {
-          for await (const item of host.openStream(answer.outcome.stream)) expect(item.ok).toBe(true);
+          for await (const item of host.open(answer.outcome.stream)) expect(item.ok).toBe(true);
         }
       },
     );

@@ -24,7 +24,7 @@ import {
   makeTestCandidate,
   TEST_SERVER_SECRET,
 } from '../../common/test-fixtures.ts';
-import { compile, createHostScope, defineSpace, ok, required, type Result } from '@floway-dev/pipeline';
+import { compile, createHostScope, createStream, defineSpace, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -97,14 +97,14 @@ describe('chat/common domain libraries', () => {
         name: 'test:serialize-streams',
         returns: { anth: required, resp: required },
         execute: async (_req, scope) => {
-          const anthSource = scope.createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(() => (async function* () {
+          const anthSource = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
             yield ok({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } });
             yield ok({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'B' } });
             yield ok({ type: 'content_block_stop', index: 0 });
             yield ok({ type: 'content_block_stop', index: 1 });
           })());
-          const respSource = scope.createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(() => (async function* () {
+          const respSource = createStream<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'response.output_item.added' as const, output_index: 0, sequence_number: 0, item: { id: 'i0', type: 'message' as const, role: 'assistant' as const, status: 'in_progress' as const, content: [] } });
             yield ok({ type: 'response.output_item.added' as const, output_index: 1, sequence_number: 1, item: { id: 'i1', type: 'message' as const, role: 'assistant' as const, status: 'in_progress' as const, content: [] } });
             yield ok({ type: 'response.output_item.done' as const, output_index: 0, sequence_number: 2, item: { id: 'i0', type: 'message' as const, role: 'assistant' as const, status: 'completed' as const, content: [] } });
@@ -112,11 +112,11 @@ describe('chat/common domain libraries', () => {
           })());
 
           const anthOut: AnthropicMessagesStreamEventEx[] = [];
-          for await (const item of scope.openStream(serializeAnthropicMessagesStream(scope, anthSource, true))) {
+          for await (const item of scope.open(serializeAnthropicMessagesStream(scope, anthSource, true))) {
             if (item.ok) anthOut.push(item.value);
           }
           const respOut: OpenAIResponsesStreamEventEx[] = [];
-          for await (const item of scope.openStream(serializeOpenAIResponsesStream(scope, respSource, true))) {
+          for await (const item of scope.open(serializeOpenAIResponsesStream(scope, respSource, true))) {
             if (item.ok) respOut.push(item.value);
           }
           return { anth: anthOut, resp: respOut };

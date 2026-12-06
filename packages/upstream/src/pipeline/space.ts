@@ -9,6 +9,7 @@ import type { Fetcher } from '../options.ts';
 import type { UpstreamRuntimeRepo } from '../repo.ts';
 import type { UpstreamScheduledOptions } from '../scheduled.ts';
 import {
+  carryResources,
   defineSpace,
   optional,
   required,
@@ -259,10 +260,18 @@ export type UpstreamStreamEvent<Op extends UpstreamOp> = UpstreamOpMap[Op]['even
 export type UpstreamResult<Op extends UpstreamOp> = UpstreamOpMap[Op]['result'];
 export type UpstreamStreamError = ProtocolStreamError<HttpTransportError>;
 
+declare const STREAM_OUTCOME_BRAND: unique symbol;
+
 export interface UpstreamStreamOutcome<TEvent> {
   readonly kind: 'stream';
   readonly stream: Stream<TEvent, UpstreamStreamError>;
+  readonly [STREAM_OUTCOME_BRAND]: true;
 }
+
+export const streamOutcome = <TEvent>(
+  stream: Stream<TEvent, UpstreamStreamError>,
+): UpstreamStreamOutcome<TEvent> =>
+  carryResources({ kind: 'stream', stream } as UpstreamStreamOutcome<TEvent>, stream);
 
 export interface UpstreamResultOutcome<TResult> {
   readonly kind: 'result';
@@ -300,13 +309,7 @@ export const upstreamBaseSpace = defineSpace<
   UpstreamBaseRequest,
   UpstreamBaseResponse,
   UpstreamServices
->({
-  streams: {
-    response: {
-      'http.result': res => (res.ok ? res.value.body : null),
-    },
-  },
-});
+>();
 
 export interface UpstreamRequest<Op extends UpstreamOp> extends UpstreamBaseRequest {
   payload: UpstreamRequestPayload<Op>;
@@ -353,28 +356,11 @@ export type UpstreamOpSpace<
   S extends UpstreamServices = UpstreamServices,
 > = Space<UpstreamRequest<Op>, UpstreamResponse<Op>, S>;
 
-type AnyUpstreamOutcome =
-  | UpstreamStreamOutcome<unknown>
-  | UpstreamResultOutcome<unknown>
-  | UpstreamErrorOutcome;
-
-const baseUpstreamOpSpace = upstreamBaseSpace.extend<
-  { payload: unknown },
-  { outcome: AnyUpstreamOutcome },
-  UpstreamServices
->({
-  streams: {
-    response: {
-      outcome: value => (value.kind === 'stream' ? value.stream : null),
-    },
-  },
-});
-
 export const defineUpstreamOpSpace = <
   Op extends UpstreamOp,
   S extends UpstreamServices = UpstreamServices,
 >(): UpstreamOpSpace<Op, S> =>
-  baseUpstreamOpSpace as unknown as UpstreamOpSpace<Op, S>;
+  upstreamBaseSpace.extend() as unknown as UpstreamOpSpace<Op, S>;
 
 export type InboundHeaderMatcher = string | RegExp;
 

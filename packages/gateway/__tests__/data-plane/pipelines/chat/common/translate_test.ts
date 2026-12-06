@@ -19,13 +19,14 @@ import {
 import {
   compile,
   createHostScope,
+  createStream,
   err,
   ok,
 } from '@floway-dev/pipeline';
 import { eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { jsonProtocolError } from '@floway-dev/upstream';
+import { jsonProtocolError, streamOutcome } from '@floway-dev/upstream';
 
 describe('chat/common/translate (pairwise cross-space into)', () => {
   it('translates streams across spaces, captures upstream frames + targetApi, and propagates upstream Err without synthetic completion', async () => {
@@ -65,7 +66,7 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
                 },
               };
             }
-            const stream = scope.createStream(() => (async function* () {
+            const stream = createStream(scope, () => (async function* () {
               yield ok({
                 type: 'response.output_text.delta' as const,
                 sequence_number: 0,
@@ -81,7 +82,7 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
             })());
             return {
               http: { status: 200, statusText: 'OK', headers: [] },
-              outcome: { kind: 'stream', stream },
+              outcome: streamOutcome(stream),
             };
           },
         }),
@@ -160,7 +161,7 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
       const answer = await call;
       const items: Array<{ ok: boolean; value?: unknown; error?: unknown }> = [];
       if (answer.outcome.kind === 'stream') {
-        for await (const item of host.openStream(answer.outcome.stream)) {
+        for await (const item of host.open(answer.outcome.stream)) {
           items.push(item);
         }
       }

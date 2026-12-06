@@ -1139,7 +1139,7 @@ const runImageSubRequestWithRetries = async function* (args: {
       }
       if (answer.outcome.kind === 'stream') {
         const outcome = yield* consumeImageStream(
-          producerCtx.producer.openStream(answer.outcome.stream),
+          producerCtx.producer.open(answer.outcome.stream),
           producerCtx.producer.signal,
         );
         subSettled = true;

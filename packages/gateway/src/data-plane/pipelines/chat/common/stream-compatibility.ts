@@ -1,6 +1,8 @@
 import {
   ok,
+  transformStream,
   type Result,
+  type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
@@ -8,7 +10,6 @@ import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-
 import {
   hasFlag,
   type FlagId,
-  type StreamWrapperScope,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -34,13 +35,13 @@ interface ItemEvent {
 }
 
 const serializeStreamItems = <T>(
-  scope: StreamWrapperScope,
+  scope: StageScope<any>,
   source: Stream<T, UpstreamStreamError>,
   describe: (event: T) => ItemEvent | undefined,
   isError: (event: T) => boolean,
   mapOut?: (event: T, sequence: number) => T,
 ): Stream<T, UpstreamStreamError> =>
-  scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<T, UpstreamStreamError>> {
+  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<T, UpstreamStreamError>> {
     let current: number | undefined;
     let buffered: T[] = [];
     let sequence = 0;
@@ -100,7 +101,7 @@ const serializeStreamItems = <T>(
   })());
 
 export const serializeAnthropicMessagesStream = (
-  scope: StreamWrapperScope,
+  scope: StageScope<any>,
   source: Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError>,
   enabled: boolean,
 ): Stream<AnthropicMessagesStreamEventEx, UpstreamStreamError> => (enabled
@@ -118,7 +119,7 @@ export const serializeAnthropicMessagesStream = (
   : source);
 
 export const serializeOpenAIResponsesStream = (
-  scope: StreamWrapperScope,
+  scope: StageScope<any>,
   source: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
   enabled: boolean,
 ): Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError> => (enabled

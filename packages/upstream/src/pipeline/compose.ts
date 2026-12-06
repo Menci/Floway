@@ -7,6 +7,7 @@ import {
 } from './http-terminal.ts';
 import {
   defineUpstreamOpSpace,
+  streamOutcome,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
   upstreamBaseSpace,
@@ -326,10 +327,7 @@ export const createParseResponseStage = <Op extends UpstreamOp>(
           } as UpstreamOutcome<Op>);
         }
         const stream = parseStream(scope, body, (bytes, signal) => spec.decode(bytes, signal, context));
-        return finish(head, {
-          kind: 'stream',
-          stream,
-        } as UpstreamOutcome<Op>);
+        return finish(head, streamOutcome(stream) as UpstreamOutcome<Op>);
       }
 
       if (spec.mode === 'json') {
@@ -349,10 +347,7 @@ export const createParseResponseStage = <Op extends UpstreamOp>(
             } as UpstreamOutcome<Op>);
           }
           const stream = parseStream(scope, body, (bytes, signal) => spec.decode(bytes, signal, context));
-          return finish(head, {
-            kind: 'stream',
-            stream,
-          } as UpstreamOutcome<Op>);
+          return finish(head, streamOutcome(stream) as UpstreamOutcome<Op>);
         }
         return await parseJsonResult(spec.maxBodyBytes ?? DEFAULT_MAX_UPSTREAM_BODY_BYTES, spec.transform);
       }
@@ -365,10 +360,7 @@ export const createParseResponseStage = <Op extends UpstreamOp>(
           } as UpstreamOutcome<Op>);
         }
         const stream = parseStream(scope, body, (bytes, signal) => spec.decode(bytes, signal, context));
-        return finish(head, {
-          kind: 'stream',
-          stream,
-        } as UpstreamOutcome<Op>);
+        return finish(head, streamOutcome(stream) as UpstreamOutcome<Op>);
       }
       return await parseBytesResult(spec.maxBodyBytes ?? DEFAULT_MAX_UPSTREAM_BODY_BYTES);
     },

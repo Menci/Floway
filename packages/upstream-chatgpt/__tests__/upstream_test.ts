@@ -163,7 +163,7 @@ describe('chatgptUpstreamPlugin', () => {
     const answer = await call;
     expect(answer.outcome.kind).toBe('stream');
     if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.openStream(answer.outcome.stream)) {
+      for await (const _item of host.open(answer.outcome.stream)) {
         // Drain stream to completion.
       }
     }

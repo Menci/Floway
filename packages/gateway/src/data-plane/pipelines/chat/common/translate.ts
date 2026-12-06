@@ -8,16 +8,18 @@ import {
   headersToPlainEntries,
   ok,
   required,
+  transformStream,
   type Result,
+  type StageScope,
 } from '@floway-dev/pipeline';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
 import {
   encodeJsonBody,
   headersFromWebHeaders,
+  streamOutcome,
   type HttpResponseHead,
   type ProtocolError,
-  type StreamWrapperScope,
   type UpstreamOutcome,
   type UpstreamRequestPayload,
   type UpstreamStreamError,
@@ -59,7 +61,7 @@ export interface PairwiseTranslationOptions<
   readonly targetApi: TargetOp;
   readonly candidate: GatewayModelCandidate;
   readonly payload: UpstreamRequestPayload<SourceOp>;
-  readonly scope: StreamWrapperScope & { readonly services: GatewayServices };
+  readonly scope: StageScope<GatewayServices>;
   readonly translate: (
     payload: UpstreamRequestPayload<SourceOp>,
     options: TranslateOptions,
@@ -130,7 +132,7 @@ export const executePairwiseTranslation = async <
   const targetAnswer = await options.callTarget(trip.target);
 
   if (targetAnswer.outcome.kind === 'stream') {
-    const translatedStream = scope.transformStream(targetAnswer.outcome.stream, reader =>
+    const translatedStream = transformStream(scope, targetAnswer.outcome.stream, reader =>
       (async function* (): AsyncGenerator<Result<UpstreamStreamEvent<SourceOp>, UpstreamStreamError>> {
         let sourceErr: UpstreamStreamError | null = null;
         const targetFrames = (async function* (): AsyncGenerator<ProtocolFrame<UpstreamStreamEvent<TargetOp>>> {
@@ -175,10 +177,7 @@ export const executePairwiseTranslation = async <
       kind: 'handoff',
       answer: {
         ...targetAnswer,
-        outcome: {
-          kind: 'stream',
-          stream: translatedStream,
-        } as UpstreamOutcome<SourceOp>,
+        outcome: streamOutcome(translatedStream) as UpstreamOutcome<SourceOp>,
       },
     };
   }

@@ -33,12 +33,15 @@ import {
 import {
   createHostScope,
   createLogger,
+  createStream,
   isStream,
   ok,
   withStageLogger,
   type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
+  type Result,
+  type StageScope,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type {
@@ -49,6 +52,7 @@ import {
   defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
+  streamOutcome,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
   type AnthropicMessagesUpstreamPayload,
@@ -143,10 +147,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
       readonly payload: unknown;
     },
-    scope: {
-      readonly services: UpstreamServices;
-      readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').Stream<T, E>;
-    },
+    scope: StageScope<UpstreamServices>,
   ) => Promise<{
     readonly http: import('@floway-dev/upstream').HttpResponseHead | null;
     readonly outcome: UpstreamOutcome<Op>;
@@ -161,7 +162,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
       name: `test:upstream:${op}`,
       needs: UPSTREAM_PIPELINE_ENTRY,
       returns: UPSTREAM_PIPELINE_EXIT,
-      execute: async (req, scope) => await handler(req as never, scope as never),
+      execute: async (req, scope) => await handler(req as never, scope),
     }),
   });
 };
@@ -196,7 +197,7 @@ const runHttpEntry = async (
   let bodyBytes: Uint8Array;
   if (isStream(answer['http.body'])) {
     const chunks: Uint8Array[] = [];
-    for await (const item of host.openStream(answer['http.body'])) {
+    for await (const item of host.open(answer['http.body'])) {
       if (item.ok) chunks.push(item.value);
     }
     const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
@@ -230,7 +231,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     const plugin = makePlugin('custom', {
       openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (req, scope) => {
         observedPayloads.push(req.payload as OpenAIChatCompletionsPayloadEx);
-        const stream = scope.createStream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({
             id: 'chatcmpl_1',
             object: 'chat.completion.chunk' as const,
@@ -248,7 +249,7 @@ describe('chat/openai-chat-completions pipeline', () => {
             usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25, prompt_cache_hit_tokens: 8, reasoning_tokens: 2 } as never,
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 
@@ -312,7 +313,7 @@ describe('chat/openai-chat-completions pipeline', () => {
 
     const plugin = makePlugin('custom', {
       openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (_req, scope) => {
-        const stream = scope.createStream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({
             id: 'chatcmpl_bad',
             object: 'chat.completion.chunk' as const,
@@ -330,7 +331,7 @@ describe('chat/openai-chat-completions pipeline', () => {
             usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, prompt_tokens_details: { cached_tokens: 40 } },
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 
@@ -419,7 +420,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     const plugin = makePlugin('custom', {
       openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (req, scope) => {
         observed.push({ upstreamId: req.upstream.id, payload: req.payload as OpenAIChatCompletionsPayloadEx });
-        const stream = scope.createStream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({
             id: 'chatcmpl_ds',
             object: 'chat.completion.chunk' as const,
@@ -432,7 +433,7 @@ describe('chat/openai-chat-completions pipeline', () => {
             }],
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 
@@ -476,7 +477,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     const plugin = makePlugin('custom', {
       anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (req, scope) => {
         observedBeta = (req.payload as AnthropicMessagesUpstreamPayload).anthropicBeta;
-        const stream = scope.createStream<AnthropicMessagesStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({
             type: 'message_start',
             message: {
@@ -513,7 +514,7 @@ describe('chat/openai-chat-completions pipeline', () => {
           });
           yield ok({ type: 'message_stop' });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 

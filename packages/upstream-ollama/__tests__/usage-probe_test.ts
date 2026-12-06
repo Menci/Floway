@@ -96,7 +96,7 @@ const callChat = async (
     );
     const answer = await call;
     if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.openStream(answer.outcome.stream)) { /* drain */ }
+      for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
     }
   } finally {
     if (call !== null) host.cancel(call);

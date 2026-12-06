@@ -76,7 +76,7 @@ interface FlightServices {
   readonly upstream: UpstreamEnv['UPSTREAM'];
 }
 
-const flightSpace = defineSpace<FlightRq, FlightRs, FlightServices>({});
+const flightSpace = defineSpace<FlightRq, FlightRs, FlightServices>();
 
 const flightEntry = compile(flightSpace.compose('cloudflare:runtime-test', {
   entry: { key: required, mode: required, useDetach: required },

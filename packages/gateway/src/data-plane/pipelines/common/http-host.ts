@@ -293,7 +293,7 @@ export const servePipelineHttp = async <
   }
 
   dump?.setWantsStream(true);
-  const reader = host.openStream(body);
+  const reader = host.open(body);
   const capturedChunks: Uint8Array[] = [];
   let totalBytes = 0;
   let streamError: string | null = null;

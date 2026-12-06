@@ -687,7 +687,7 @@ export const createOpenAIResponsesWebSocketHandler = (
         throw new Error('OpenAI Responses WebSocket expected a stream outcome');
       }
 
-      const reader = host.openStream(answer.outcome.stream);
+      const reader = host.open(answer.outcome.stream);
       let pendingNext = pendingWsFrameResult(reader.next());
       let terminalEvent: ClientOpenAIResponsesStreamEvent | undefined;
       let lastResponse: OpenAIResponsesResultEx | undefined;

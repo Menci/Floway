@@ -1,20 +1,17 @@
 import {
-  EMPTY_EXTRACTORS,
   getInternal,
-  normalizeExtractors,
+  knownSpaces,
   normalizeIntoEdge,
   normalizeOutgoingRequest,
   normalizeResponseEdge,
   normalizeSpec,
   pipelineInternals,
-  spaceInternals,
   stageInternals,
 } from './ir.ts';
 import type {
   NormalizedIntoEdge,
   PipelineInternal,
   RawTargetRef,
-  SpaceInternal,
   StageInternal,
   StageInternalKind,
 } from './ir.ts';
@@ -38,7 +35,6 @@ import type {
   RequiredSpecKeys,
   Simplify,
   Stage,
-  StreamExtractors,
   Tail,
 } from '../spec.ts';
 
@@ -150,19 +146,14 @@ type EdgeExpectedTargetRes<
 
 type ReturnArm<Res, Ret> = Ret extends KeySpec<Res> ? PickSpec<Res, Ret> : never;
 
-export interface SpaceOptions<Req, Res> {
-  readonly streams?: {
-    readonly request?: StreamExtractors<Req>;
-    readonly response?: StreamExtractors<Res>;
-  };
-}
-
 export interface Space<Req, Res, S = unknown> {
   readonly [SPACE_BRAND]: { readonly request: Req; readonly response: Res; readonly services: S };
 
-  extend<ExtraReq = EmptyRecord, ExtraRes = EmptyRecord, ExtS extends S = S>(
-    options?: SpaceOptions<MergeSpace<Req, ExtraReq>, MergeSpace<Res, ExtraRes>>,
-  ): Space<MergeSpace<Req, ExtraReq>, MergeSpace<Res, ExtraRes>, ExtS>;
+  extend<ExtraReq = EmptyRecord, ExtraRes = EmptyRecord, ExtS extends S = S>(): Space<
+    MergeSpace<Req, ExtraReq>,
+    MergeSpace<Res, ExtraRes>,
+    ExtS
+  >;
 
   // Dynamic `into` tail
   defineStage<
@@ -285,7 +276,6 @@ export interface Space<Req, Res, S = unknown> {
 }
 
 const buildPipelineDescriptor = (
-  space: SpaceInternal,
   name: string,
   rawSpec: Record<string, unknown>,
 ): PipelineInternal => {
@@ -345,16 +335,13 @@ const buildPipelineDescriptor = (
     targets = Object.freeze(targetMap);
   }
 
-  return { name, space, entry, exit, stages: Object.freeze(stages), tail, targets };
+  return { name, entry, exit, stages: Object.freeze(stages), tail, targets };
 };
 
-const createSpace = <Req, Res, S>(internal: SpaceInternal): Space<Req, Res, S> => {
+const createSpace = <Req, Res, S>(): Space<Req, Res, S> => {
   const space: Space<Req, Res, S> = {
-    extend(options?: SpaceOptions<any, any>) {
-      return createSpace({
-        requestExtractors: normalizeExtractors(internal.requestExtractors, options?.streams?.request as Record<string, unknown> | undefined),
-        responseExtractors: normalizeExtractors(internal.responseExtractors, options?.streams?.response as Record<string, unknown> | undefined),
-      });
+    extend() {
+      return createSpace();
     },
 
     defineStage(rawDecl: Record<string, unknown>): Stage<any, any, any> | Tail<any, any, any, any> {
@@ -409,20 +396,16 @@ const createSpace = <Req, Res, S>(internal: SpaceInternal): Space<Req, Res, S> =
     },
 
     compose(name: string, rawSpec: Record<string, unknown>): Pipeline<any, any, any> {
-      const descriptor = buildPipelineDescriptor(internal, name, rawSpec);
+      const descriptor = buildPipelineDescriptor(name, rawSpec);
       const pipelineHandle = Object.freeze({ name: descriptor.name }) as unknown as Pipeline<any, any, any>;
       pipelineInternals.set(pipelineHandle, descriptor);
       return pipelineHandle;
     },
   } as Space<Req, Res, S>;
 
-  spaceInternals.set(space, internal);
+  knownSpaces.add(space);
   return space;
 };
 
-export const defineSpace = <Req = EmptyRecord, Res = EmptyRecord, S = unknown>(
-  options?: SpaceOptions<Req, Res>,
-): Space<Req, Res, S> => createSpace<Req, Res, S>({
-  requestExtractors: normalizeExtractors(EMPTY_EXTRACTORS, options?.streams?.request as Record<string, unknown> | undefined),
-  responseExtractors: normalizeExtractors(EMPTY_EXTRACTORS, options?.streams?.response as Record<string, unknown> | undefined),
-});
+export const defineSpace = <Req = EmptyRecord, Res = EmptyRecord, S = unknown>(): Space<Req, Res, S> =>
+  createSpace<Req, Res, S>();

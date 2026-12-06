@@ -8,15 +8,16 @@ import {
 import type { TokenUsage } from '../../../repo/types.ts';
 import { requestOnlyUsageMeasurement, tokenUsageMeasurement } from '../../shared/telemetry/usage.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
-import { optional, required, type Stage } from '@floway-dev/pipeline';
-import type {
-  HttpResponseHead,
-  TelemetryModelIdentity,
-  UpstreamOp,
-  UpstreamOutcome,
-  UpstreamRequestPayload,
-  UpstreamResult,
-  UpstreamStreamEvent,
+import { optional, required, transformStream, type Stage } from '@floway-dev/pipeline';
+import {
+  streamOutcome,
+  type HttpResponseHead,
+  type TelemetryModelIdentity,
+  type UpstreamOp,
+  type UpstreamOutcome,
+  type UpstreamRequestPayload,
+  type UpstreamResult,
+  type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
 export const telemetryIdentityForCandidate = (
@@ -162,7 +163,7 @@ export const createComputeUsageStage = <Op extends UpstreamOp>(
       });
       const usage = scope.createFuture<readonly UsageEntry[]>(usagePromise);
 
-      const wrappedStream = scope.transformStream(answer.outcome.stream, (reader, producer) => (async function* () {
+      const wrappedStream = transformStream(scope, answer.outcome.stream, (reader, producer) => (async function* () {
         let completedNormally = false;
         let sawNonAbortErr = false;
         let panicked = false;
@@ -202,7 +203,7 @@ export const createComputeUsageStage = <Op extends UpstreamOp>(
 
       return {
         ...rest,
-        outcome: { kind: 'stream', stream: wrappedStream } as UpstreamOutcome<Op>,
+        outcome: streamOutcome(wrappedStream) as UpstreamOutcome<Op>,
         usage,
       };
     },

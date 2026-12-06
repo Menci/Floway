@@ -1,5 +1,6 @@
 import { defineCopilotOpSpace } from '../../../dispatch.ts';
-import { ok, required } from '@floway-dev/pipeline';
+import { ok, required, transformStream } from '@floway-dev/pipeline';
+import { streamOutcome } from '@floway-dev/upstream';
 
 /**
  * Anthropic Fast Mode is a per-request opt-in carried by `speed: "fast"` on
@@ -53,7 +54,7 @@ export const handleSpeedFastStage = space.defineStage({
     const answer = await scope.next(nextFacts);
     if (!stampFast || answer.outcome.kind !== 'stream') return answer;
 
-    const stream = scope.transformStream(answer.outcome.stream, reader => (async function* () {
+    const stream = transformStream(scope, answer.outcome.stream, reader => (async function* () {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -80,7 +81,7 @@ export const handleSpeedFastStage = space.defineStage({
 
     return {
       ...answer,
-      outcome: { kind: 'stream', stream },
+      outcome: streamOutcome(stream),
     };
   },
 });

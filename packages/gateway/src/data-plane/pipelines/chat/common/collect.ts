@@ -24,12 +24,12 @@ export interface StreamCollector<TEvent, TResult> {
 // remaining source tail on early terminal completion via `reader.discard()`,
 // and lets live stream panics propagate directly as stage panics.
 export const collectStream = async <TEvent, TResult>(
-  scope: Pick<Scope, 'openStream'>,
+  scope: Pick<Scope, 'open'>,
   stream: Stream<TEvent, UpstreamStreamError>,
   collector: StreamCollector<TEvent, TResult>,
   onStreamError: (error: UpstreamStreamError) => ProtocolError,
 ): Promise<UpstreamResultOutcome<TResult> | UpstreamErrorOutcome> => {
-  const reader = scope.openStream(stream);
+  const reader = scope.open(stream);
   try {
     let errorOutcome: UpstreamErrorOutcome | null = null;
     for await (const item of reader) {

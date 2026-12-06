@@ -1,5 +1,6 @@
 import { defineCopilotOpSpace, type CopilotOpRequest } from '../../src/pipelines/dispatch.ts';
 import {
+  createStream,
   ok,
   required,
   type HttpHeaders,
@@ -8,15 +9,16 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
-import type {
-  UpstreamModel,
-  UpstreamOp,
-  UpstreamOutcome,
-  UpstreamRequestPayload,
-  UpstreamResponse,
-  UpstreamServices,
-  UpstreamStreamError,
-  UpstreamStreamEvent,
+import {
+  streamOutcome,
+  type UpstreamModel,
+  type UpstreamOp,
+  type UpstreamOutcome,
+  type UpstreamRequestPayload,
+  type UpstreamResponse,
+  type UpstreamServices,
+  type UpstreamStreamError,
+  type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
 export interface RunCopilotStageResult<Op extends UpstreamOp> {
@@ -86,7 +88,7 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
       }
       if (options.streamEvents !== undefined) {
         const source = options.streamEvents;
-        const stream = childScope.createStream(() => (async function* () {
+        const stream = createStream(childScope, () => (async function* () {
           if (typeof source === 'function') {
             yield* source();
           } else {
@@ -95,22 +97,22 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
         })());
         return {
           http: { status: 200, statusText: 'OK', headers: [] },
-          outcome: { kind: 'stream', stream } as UpstreamOutcome<Op>,
+          outcome: streamOutcome(stream) as UpstreamOutcome<Op>,
         };
       }
-      const emptyStream = childScope.createStream<Result<UpstreamStreamEvent<Op>, UpstreamStreamError>>(() => (async function* () {})());
+      const emptyStream = createStream<Result<UpstreamStreamEvent<Op>, UpstreamStreamError>>(childScope, () => (async function* () {})());
       return {
         http: { status: 200, statusText: 'OK', headers: [] },
-        outcome: { kind: 'stream', stream: emptyStream } as unknown as UpstreamOutcome<Op>,
+        outcome: streamOutcome(emptyStream) as unknown as UpstreamOutcome<Op>,
       };
     },
     onAnswer: async (answer, host) => {
       if (answer.outcome.kind === 'stream') {
         const stream = answer.outcome.stream as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
         if (options.onStream !== undefined) {
-          await options.onStream(stream, s => host.openStream(s));
+          await options.onStream(stream, s => host.open(s));
         } else {
-          for await (const item of host.openStream(stream)) collected.push(item);
+          for await (const item of host.open(stream)) collected.push(item);
         }
       }
     },

@@ -1,31 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  carryResources,
   compile,
   createHostScope,
   defineSpace,
-  err,
-  isStream,
-  ok,
+  isResource,
   optional,
   required,
 } from '../src/index.ts';
-import type { Result, Stream, StreamExtractors } from '../src/index.ts';
+import type { Resource } from '../src/index.ts';
 import { freezeValue } from '../src/runtime/assertions.ts';
 
 describe('Floway pipeline-core primitives and assertions mode', () => {
-  it('constructs and narrows ok and err Result values', () => {
-    const good: Result<number, string> = ok(42);
-    const bad: Result<number, string> = err('failed');
-
-    expect(good.ok).toBe(true);
-    if (good.ok) expect(good.value).toBe(42);
-
-    expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.error).toBe('failed');
-  });
-
-  it('deep-freezes in assertions mode while skipping visited stream-free subtrees, preserving Proxy order and rawJSON across handoffs, rejecting undeclared streams and silent optional-provides drops, and tolerating Object.prototype keys', async () => {
+  it('deep-freezes in assertions mode while skipping visited resource-free subtrees, preserving Proxy order and rawJSON across handoffs, rejecting undeclared or phantom carried resources and silent optional-provides drops, and tolerating Object.prototype keys', async () => {
     let ownKeysCalls = 0;
     const orderedTarget = { b: 1, a: 2 };
     const orderedProxy = new Proxy(orderedTarget, {
@@ -55,39 +43,33 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
       readonly payload: { proxy: object; raw: object };
       readonly toString: string;
       readonly valueOf: string;
-      readonly constructor: { s: Stream<number, never> } | null;
+      readonly constructor: { r: Resource<number> } | null;
     }
-    const protoExtractorSpace = defineSpace<
+    const protoSpace = defineSpace<
       ProtoReq,
       { echoed: { proxy: object; raw: object }; toString: string }
-    >({
-      streams: {
-        request: Object.assign(Object.create(null) as object, {
-          constructor: (v: { s: Stream<number, never> }) => v.s,
-        }) as unknown as StreamExtractors<ProtoReq>,
-      },
-    });
+    >();
 
-    const passthrough = protoExtractorSpace.defineStage({
+    const passthrough = protoSpace.defineStage({
       name: 'pass-identity',
       needs: { payload: required, toString: required, valueOf: required, constructor: required },
       through: {
         response: { needs: { echoed: required, toString: required } },
       },
-      execute: async (facts, scope) => await scope.next(facts),
+      execute: async (req, scope) => await scope.next(req),
     });
 
-    const echoEnd = protoExtractorSpace.defineStage({
+    const echoEnd = protoSpace.defineStage({
       name: 'echo-end',
       needs: { payload: required, toString: required, valueOf: required, constructor: required },
       returns: { echoed: required, toString: required },
-      execute: async (facts, scope) => {
-        if (facts.constructor !== null) scope.discard(facts.constructor.s);
-        return { echoed: facts.payload, toString: `${facts.toString}:${facts.valueOf}` };
+      execute: async (req, scope) => {
+        if (req.constructor !== null) scope.discard(req.constructor.r);
+        return { echoed: req.payload, toString: `${req.toString}:${req.valueOf}` };
       },
     });
 
-    const handoffPipeline = compile(protoExtractorSpace.compose('proto-handoff', {
+    const handoffPipeline = compile(protoSpace.compose('proto-handoff', {
       entry: { payload: required, toString: required, valueOf: required, constructor: required },
       exit: { echoed: required, toString: required },
       stages: [passthrough],
@@ -107,8 +89,8 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
     expect(hRes.toString).toBe('plain-key:val-key');
     host.cancel(hCall);
 
-    // Exercise live Stream custody transfer under `'constructor'` key via Map-backed StreamExtractors.
-    let ctorStreamDrained = false;
+    // Exercise live Resource custody transfer under `'constructor'` key via carryResources.
+    let ctorDisposed = false;
     const ctorDriverSpace = defineSpace<Record<never, never>, { tag: string }>();
     const ctorDriverPipeline = compile(ctorDriverSpace.compose('ctor-driver', {
       entry: {},
@@ -116,20 +98,31 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
       tail: ctorDriverSpace.defineStage({
         name: 'ctor-driver',
         returns: { tag: required },
-        execute: async (_facts, scope) => {
-          const s = scope.createStream(async function* () {
-            try { yield ok(7); } finally { ctorStreamDrained = true; }
+        execute: async (_req, scope) => {
+          const r = scope.createResource({
+            setup: () => ({
+              open: () => 7,
+              dispose: async () => {
+                await Promise.resolve();
+                ctorDisposed = true;
+              },
+            }),
           });
-          expect(isStream(s)).toBe(true);
-          expect(isStream({})).toBe(false);
+          expect(isResource(r)).toBe(true);
+          expect(isResource({})).toBe(false);
           const sub = scope.run(
             handoffPipeline,
-            { payload: { proxy: orderedProxy, raw }, toString: 'k', valueOf: 'v', constructor: { s } },
+            {
+              payload: { proxy: orderedProxy, raw },
+              toString: 'k',
+              valueOf: 'v',
+              constructor: carryResources({ r }, r),
+            },
             { services: {} },
           );
-          const r = await sub;
+          const res = await sub;
           scope.cancel(sub);
-          return { tag: r.toString };
+          return { tag: res.toString };
         },
       }),
     }));
@@ -140,7 +133,7 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
     ctorHost.cancel(ctorCall);
     ctorHost.close();
     await Promise.allSettled(ctorBg);
-    expect(ctorStreamDrained).toBe(true);
+    expect(ctorDisposed).toBe(true);
 
     // assertHandoff rejects silent deletion of an already-present key declared optional in provides (not consumed).
     const dropSpace = defineSpace<{ keep: string }, { ok: boolean }>();
@@ -148,7 +141,7 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
       name: 'bad-drop-optional-provides',
       needs: { keep: required },
       through: { request: { provides: { keep: optional } } },
-      execute: async (_facts, scope) => await scope.next({} as { keep: string }),
+      execute: async (_req, scope) => await scope.next({} as { keep: string }),
     });
     const dropPipeline = compile(dropSpace.compose('drop-check', {
       entry: { keep: required },
@@ -166,26 +159,44 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
     host.cancel(dropCall);
     host.close();
 
-    // Undeclared stream inside value fails loudly in assertions mode.
-    const sneakySpace = defineSpace<Record<never, never>, { sneaky: { hidden: Stream<number, never> } }>();
-    const sneakyPipeline = compile(sneakySpace.compose('sneaky', {
-      entry: {},
-      exit: { sneaky: required },
-      tail: sneakySpace.defineStage({
-        name: 'sneaky',
-        returns: { sneaky: required },
-        execute: async (_facts, scope) => ({
-          sneaky: { hidden: scope.createStream(async function* () { yield ok(1); }) },
-        }),
+    // Bidirectional carryResources assertions:
+    // (a) Undeclared resource inside composite value fails loudly in assertions mode.
+    const checkSpace = defineSpace<
+      { mode: 'undeclared' | 'phantom' },
+      { box: { hidden?: Resource<number> } }
+    >();
+    const checkPipeline = compile(checkSpace.compose('carrier-check', {
+      entry: { mode: required },
+      exit: { box: required },
+      tail: checkSpace.defineStage({
+        name: 'carrier-check-tail',
+        needs: { mode: required },
+        returns: { box: required },
+        execute: async (req, scope) => {
+          const r = scope.createResource({
+            setup: () => ({ open: () => 1, dispose: () => {} }),
+          });
+          if (req.mode === 'undeclared') {
+            return { box: { hidden: r } };
+          }
+          // Phantom: r declared in carryResources, not reachable inside the returned object.
+          return { box: carryResources({}, r) };
+        },
       }),
     }));
 
     const bg: Promise<unknown>[] = [];
-    const sneakyHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
-    const sCall = sneakyHost.run(sneakyPipeline, {}, { services: {} });
-    await expect(sCall).rejects.toThrow(/Undeclared stream/);
-    sneakyHost.cancel(sCall);
-    sneakyHost.close();
+    const checkHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
+
+    const undeclaredCall = checkHost.run(checkPipeline, { mode: 'undeclared' }, { services: {} });
+    await expect(undeclaredCall).rejects.toThrow(/Undeclared resource/);
+    checkHost.cancel(undeclaredCall);
+
+    const phantomCall = checkHost.run(checkPipeline, { mode: 'phantom' }, { services: {} });
+    await expect(phantomCall).rejects.toThrow(/Carried resource not found/);
+    checkHost.cancel(phantomCall);
+
+    checkHost.close();
     await Promise.allSettled(bg);
   });
 
@@ -213,15 +224,17 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
       tail: probeSpace.defineStage({
         name: 'collection-smuggle-probe',
         returns: { ok: required },
-        execute: async (_facts, scope) => {
-          const s = scope.createStream(async function* () { yield ok(1); });
+        execute: async (_req, scope) => {
+          const r = scope.createResource({
+            setup: () => ({ open: () => 1, dispose: () => {} }),
+          });
           try {
-            mapHolder.map.set('smuggled', s);
-            expect(() => freezeValue(mapHolder)).toThrow(/Undeclared stream/);
-            setHolder.set.add(s);
-            expect(() => freezeValue(setHolder)).toThrow(/Undeclared stream/);
+            mapHolder.map.set('smuggled', r);
+            expect(() => freezeValue(mapHolder)).toThrow(/Undeclared resource/);
+            setHolder.set.add(r);
+            expect(() => freezeValue(setHolder)).toThrow(/Undeclared resource/);
           } finally {
-            scope.discard(s);
+            scope.discard(r);
           }
           return { ok: true };
         },

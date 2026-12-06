@@ -2,13 +2,17 @@ import { describe, expect, it } from 'vitest';
 
 import {
   compile,
-  createHostScope,
+  createStream,
   defineSpace,
   err,
+  isResource,
+  isStream,
   ok,
   required,
+  transformStream,
 } from '../src/index.ts';
 import type { BackgroundErrorSource, Stream } from '../src/index.ts';
+import { createHostScope } from '@floway-dev/pipeline-core';
 
 describe('Floway Stream and StreamReader semantics', () => {
   it('collects incrementally, discards remaining source early to return a scalar while drain runs, and converts live stream panic to stage panic', async () => {
@@ -30,10 +34,13 @@ describe('Floway Stream and StreamReader semantics', () => {
           provides: { text: required },
         },
       },
-      execute: async (facts, scope) => {
-        const res = await scope.next(facts);
+      execute: async (req, scope) => {
+        const res = await scope.next(req);
         const { stream, ...rest } = res;
-        const reader = scope.openStream(stream);
+        expect(isStream(stream)).toBe(true);
+        expect(isResource(stream)).toBe(true);
+        expect(isStream({})).toBe(false);
+        const reader = scope.open(stream);
         const collected: string[] = [];
         try {
           for await (const item of reader) {
@@ -55,11 +62,11 @@ describe('Floway Stream and StreamReader semantics', () => {
       name: 'source',
       needs: { mode: required },
       returns: { stream: required },
-      execute: async (facts, scope) => ({
-        stream: scope.createStream(async function* () {
+      execute: async (req, scope) => ({
+        stream: createStream(scope, async function* () {
           try {
             yield ok('A');
-            if (facts.mode === 'live-panic') throw livePanic;
+            if (req.mode === 'live-panic') throw livePanic;
             yield ok('B');
             sourceYieldedAfterLimit += 1;
             yield ok('C');
@@ -114,9 +121,9 @@ describe('Floway Stream and StreamReader semantics', () => {
         request: { provides: { round: required } },
         response: { needs: { stream: required }, provides: { stream: required } },
       },
-      execute: async (facts, scope) => {
-        const round1 = await scope.next(facts);
-        const folded = scope.transformStream(round1.stream, async function* (reader, producer) {
+      execute: async (req, scope) => {
+        const round1 = await scope.next(req);
+        const folded = transformStream(scope, round1.stream, async function* (reader, producer) {
           let needRound2 = false;
           for await (const item of reader) {
             if (!item.ok) { yield item; return; }
@@ -128,14 +135,14 @@ describe('Floway Stream and StreamReader semantics', () => {
           }
 
           if (needRound2) {
-            const call2 = producer.next({ ...facts, round: 2 });
+            const call2 = producer.next({ ...req, round: 2 });
             try {
               const res2 = await call2;
-              for await (const item2 of producer.openStream(res2.stream)) {
+              for await (const item2 of producer.open(res2.stream)) {
                 yield item2;
               }
             } finally {
-              if (facts.mode !== 'forget-discard') {
+              if (req.mode !== 'forget-discard') {
                 producer.cancel(call2);
               }
             }
@@ -149,13 +156,13 @@ describe('Floway Stream and StreamReader semantics', () => {
       name: 'upstream',
       needs: { round: required, mode: required },
       returns: { stream: required },
-      execute: async (facts, scope) => {
-        if (facts.round === 2 && facts.mode === 'round2-panic') {
+      execute: async (req, scope) => {
+        if (req.round === 2 && req.mode === 'round2-panic') {
           throw round2Panic;
         }
         return {
-          stream: scope.createStream(async function* () {
-            if (facts.round === 1) {
+          stream: createStream(scope, async function* () {
+            if (req.round === 1) {
               yield ok('r1-part');
               yield ok('TOOL_CALL');
             } else {
@@ -178,7 +185,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     const callOk = hostOk.run(compiled, { round: 1, mode: 'ok' }, { services: {} });
     const resOk = await callOk;
     const chunks: string[] = [];
-    for await (const item of hostOk.openStream(resOk.stream)) {
+    for await (const item of hostOk.open(resOk.stream)) {
       if (item.ok) chunks.push(item.value);
     }
     hostOk.cancel(callOk);
@@ -189,7 +196,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     const hostPanic = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
     const callPanic = hostPanic.run(compiled, { round: 1, mode: 'round2-panic' }, { services: {} });
     const resPanic = await callPanic;
-    const readerPanic = hostPanic.openStream(resPanic.stream);
+    const readerPanic = hostPanic.open(resPanic.stream);
     expect(await readerPanic.next()).toEqual({ done: false, value: ok('r1-part') });
     await expect(readerPanic.next()).rejects.toBe(round2Panic);
     hostPanic.cancel(callPanic);
@@ -200,7 +207,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgLeak.push(p); }, assertions: true });
     const callLeak = hostLeak.run(compiled, { round: 1, mode: 'forget-discard' }, { services: {} });
     const resLeak = await callLeak;
-    const readerLeak = hostLeak.openStream(resLeak.stream);
+    const readerLeak = hostLeak.open(resLeak.stream);
     expect(await readerLeak.next()).toEqual({ done: false, value: ok('r1-part') });
     expect(await readerLeak.next()).toEqual({ done: false, value: ok('r2-final') });
     await expect(readerLeak.next()).rejects.toThrow(/undiscarded child call/);
@@ -217,9 +224,9 @@ describe('Floway Stream and StreamReader semantics', () => {
         name: 'into-target',
         needs: { seed: required },
         returns: { stream: required },
-        execute: async (facts, scope) => ({
-          stream: scope.createStream(async function* () {
-            yield ok(`target:${facts.seed}`);
+        execute: async (req, scope) => ({
+          stream: createStream(scope, async function* () {
+            yield ok(`target:${req.seed}`);
           }),
         }),
       }),
@@ -237,13 +244,13 @@ describe('Floway Stream and StreamReader semantics', () => {
             response: { needs: { stream: required } },
           },
         },
-        execute: async (facts, scope) => ({
-          stream: scope.createStream(async function* (producer) {
-            yield ok(`head:${facts.seed}`);
-            const subCall = producer.into.branch({ seed: `${facts.seed}+1` });
+        execute: async (req, scope) => ({
+          stream: createStream(scope, async function* (producer) {
+            yield ok(`head:${req.seed}`);
+            const subCall = producer.into.branch({ seed: `${req.seed}+1` });
             try {
               const subRes = await subCall;
-              for await (const item of producer.openStream(subRes.stream)) {
+              for await (const item of producer.open(subRes.stream)) {
                 yield item;
               }
             } finally {
@@ -259,7 +266,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     const callInto = hostInto.run(intoProducerCompiled, { seed: 'A' }, { services: {} });
     const resInto = await callInto;
     const intoChunks: string[] = [];
-    for await (const item of hostInto.openStream(resInto.stream)) {
+    for await (const item of hostInto.open(resInto.stream)) {
       if (item.ok) intoChunks.push(item.value);
     }
     hostInto.cancel(callInto);
@@ -276,9 +283,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       through: {
         response: { needs: { stream: required }, provides: { stream: required } },
       },
-      execute: async (facts, scope) => {
-        const res = await scope.next(facts);
-        const encoded = scope.transformStream(res.stream, async function* (reader) {
+      execute: async (req, scope) => {
+        const res = await scope.next(req);
+        const encoded = transformStream(scope, res.stream, async function* (reader) {
           for await (const item of reader) {
             if (!item.ok) {
               yield ok(`ERR_BYTES:${item.error}`);
@@ -297,9 +304,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       through: {
         response: { needs: { stream: required }, provides: { stream: required } },
       },
-      execute: async (facts, scope) => {
-        const res = await scope.next(facts);
-        const guarded = scope.transformStream(res.stream, async function* (reader) {
+      execute: async (req, scope) => {
+        const res = await scope.next(req);
+        const guarded = transformStream(scope, res.stream, async function* (reader) {
           try {
             for await (const item of reader) {
               if (!item.ok) { yield item; return; }
@@ -322,8 +329,8 @@ describe('Floway Stream and StreamReader semantics', () => {
     const source = space.defineStage({
       name: 'source',
       returns: { stream: required },
-      execute: async (_facts, scope) => ({
-        stream: scope.createStream(async function* () {
+      execute: async (_req, scope) => ({
+        stream: createStream(scope, async function* () {
           try {
             yield ok('good');
             yield ok('BAD');
@@ -348,7 +355,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     const res = await call;
 
     const output: string[] = [];
-    const reader = host.openStream(res.stream);
+    const reader = host.open(res.stream);
     for await (const item of reader) {
       expect(item.ok).toBe(true);
       if (item.ok) output.push(item.value);
@@ -372,10 +379,10 @@ describe('Floway Stream and StreamReader semantics', () => {
       through: {
         response: { needs: { stream: required }, consumes: ['stream'], provides: { scalar: required } },
       },
-      execute: async (facts, scope) => {
-        const res = await scope.next(facts);
+      execute: async (req, scope) => {
+        const res = await scope.next(req);
         const { stream, ...rest } = res;
-        const reader = scope.openStream(stream);
+        const reader = scope.open(stream);
         const first = await reader.next();
         reader.discard();
         return { ...rest, scalar: !first.done && first.value.ok ? first.value.value : -1 };
@@ -385,8 +392,8 @@ describe('Floway Stream and StreamReader semantics', () => {
     const source = space.defineStage({
       name: 'source',
       returns: { stream: required },
-      execute: async (_facts, scope) => ({
-        stream: scope.createStream(async function* () {
+      execute: async (_req, scope) => ({
+        stream: createStream(scope, async function* () {
           yield ok(10);
           throw drainBoom;
         }),
@@ -416,7 +423,7 @@ describe('Floway Stream and StreamReader semantics', () => {
 
     const settled = await Promise.allSettled(bg);
     expect(settled).toEqual([{ status: 'rejected', reason: drainBoom }]);
-    expect(bgErrors.some(e => e.error === drainBoom && (e.error as Error).cause === cause && e.source === 'stream-drain')).toBe(true);
+    expect(bgErrors.some(e => e.error === drainBoom && (e.error as Error).cause === cause && e.source === 'resource-dispose')).toBe(true);
   });
 
   it('delivers queued reader.next() reads normally after discard, drains afterward, and fails subsequent reads on custody', async () => {
@@ -429,8 +436,8 @@ describe('Floway Stream and StreamReader semantics', () => {
     const source = space.defineStage({
       name: 'queued-source',
       returns: { stream: required },
-      execute: async (_facts, scope) => ({
-        stream: scope.createStream(async function* () {
+      execute: async (_req, scope) => ({
+        stream: createStream(scope, async function* () {
           try {
             await gate;
             pulled.push(1);
@@ -452,7 +459,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
     const call = host.run(compiled, {}, { services: {} });
     const { stream } = await call;
-    const reader = host.openStream(stream);
+    const reader = host.open(stream);
 
     // Queue read BEFORE discard, then discard, then attempt a subsequent read.
     const queuedRead = reader.next();
@@ -484,8 +491,8 @@ describe('Floway Stream and StreamReader semantics', () => {
       tail: space.defineStage({
         name: 'panic-source',
         returns: { stream: required },
-        execute: async (_facts, scope) => ({
-          stream: scope.createStream(async function* () {
+        execute: async (_req, scope) => ({
+          stream: createStream(scope, async function* () {
             await panicGate;
             throw queuedPanic;
           }),
@@ -503,7 +510,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     });
     const callPanic = hostPanic.run(panicCompiled, {}, { services: {} });
     const { stream: panicStream } = await callPanic;
-    const panicReader = hostPanic.openStream(panicStream);
+    const panicReader = hostPanic.open(panicStream);
     const p1 = panicReader.next();
     panicReader.discard();
     releasePanic();
@@ -524,8 +531,8 @@ describe('Floway Stream and StreamReader semantics', () => {
       tail: space.defineStage({
         name: 'two-queued-source',
         returns: { stream: required },
-        execute: async (_facts, scope) => ({
-          stream: scope.createStream(async function* () {
+        execute: async (_req, scope) => ({
+          stream: createStream(scope, async function* () {
             await twoGate;
             throw twoBoom;
           }),
@@ -536,7 +543,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     const hostTwo = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
     const callTwo = hostTwo.run(twoCompiled, {}, { services: {} });
     const { stream: twoStream } = await callTwo;
-    const twoReader = hostTwo.openStream(twoStream);
+    const twoReader = hostTwo.open(twoStream);
     const firstRead = twoReader.next();
     const secondRead = twoReader.next();
     releaseTwo();
@@ -556,25 +563,25 @@ describe('Floway Stream and StreamReader semantics', () => {
       name: 'yield-after-err',
       needs: { mode: required },
       returns: { ok: required },
-      execute: async (facts, scope) => {
-        if (facts.mode === 'yield-after-err') {
-          const s = scope.createStream(async function* () {
+      execute: async (req, scope) => {
+        if (req.mode === 'yield-after-err') {
+          const s = createStream(scope, async function* () {
             yield err('first-err');
             yield ok(2);
           });
-          const reader = scope.openStream(s);
+          const reader = scope.open(s);
           expect(await reader.next()).toEqual({ done: false, value: err('first-err') });
           await reader.next();
           return { ok: true };
         }
 
-        if (facts.mode === 'early-break-leak') {
-          const s = scope.createStream(async function* () {
+        if (req.mode === 'early-break-leak') {
+          const s = createStream(scope, async function* () {
             yield ok(1);
             yield ok(2);
           });
           let finallyRan = false;
-          const reader = scope.openStream(s);
+          const reader = scope.open(s);
           try {
             for await (const item of reader) {
               expect(item).toEqual(ok(1));
@@ -589,10 +596,10 @@ describe('Floway Stream and StreamReader semantics', () => {
         }
 
         // Attempt to transfer an already-opened stream into transformStream -> panics.
-        const s = scope.createStream(async function* () { yield ok(1); });
-        const reader = scope.openStream(s);
+        const s = createStream(scope, async function* () { yield ok(1); });
+        const reader = scope.open(s);
         try {
-          scope.transformStream(s, async function* (inner) {
+          transformStream(scope, s, async function* (inner) {
             for await (const item of inner) yield item;
           });
         } finally {
@@ -610,7 +617,7 @@ describe('Floway Stream and StreamReader semantics', () => {
 
     const cases: Array<['yield-after-err' | 'early-break-leak' | 'transfer-opened', RegExp]> = [
       ['yield-after-err', /after terminal Err/],
-      ['early-break-leak', /unfulfilled stream custody/],
+      ['early-break-leak', /unfulfilled resource custody/],
       ['transfer-opened', /unopened custody/],
     ];
 

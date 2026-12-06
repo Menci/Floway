@@ -6,7 +6,9 @@ import {
 import {
   ok,
   required,
+  transformStream,
   type Result,
+  type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import { captureExtras } from '@floway-dev/protocols/common';
@@ -21,7 +23,7 @@ import {
   type GeminiGenerateContentResult as WireResult,
   type GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { StreamWrapperScope, UpstreamStreamError } from '@floway-dev/upstream';
+import { streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
 
 interface GeminiGenerateContentCandidateWithParts extends WireCandidate {
   index: number;
@@ -44,11 +46,11 @@ interface GeminiGenerateContentResult extends Omit<WireResult, 'candidates'> {
 // https://github.com/langchain-ai/langchain/blob/7bf8fe22163e5dadce365169e2df6b91233de9c4/libs/core/langchain_core/utils/_merge.py#L6-L70
 // https://github.com/googleapis/go-genai/blob/dc282483e1a68eaeb64faa9fa9877dd4a7ad1887/chats.go#L49-L75
 export const wrapGeminiGenerateContentAffinityEgress = (
-  scope: StreamWrapperScope,
+  scope: StageScope<any>,
   source: Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError>,
   options: AffinityEgressOptions,
 ): Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError> =>
-  scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
+  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
     const anchoredCandidates = new Set<number>();
     const suppressedEvents = new WeakSet<GeminiGenerateContentResult>();
     let pending: GeminiGenerateContentResult | undefined;
@@ -483,7 +485,7 @@ export const geminiGenerateContentAffinityEgressStage = geminiGenerateContentSpa
     });
     return {
       ...answer,
-      outcome: { kind: 'stream', stream: wrapped },
+      outcome: streamOutcome(wrapped),
     };
   },
 });

@@ -16,6 +16,7 @@ import {
   err,
   ok,
   required,
+  transformStream,
   withStageLogger,
   type CompiledPipeline,
   type HttpHeaders,
@@ -47,6 +48,7 @@ import {
 import type { SidecarCodec } from '@floway-dev/translate';
 import {
   internalDebugErrorFields,
+  streamOutcome,
   toInternalDebugError,
   type HttpResponseHead,
   type OpenAIImagesEditsRequest,
@@ -1345,7 +1347,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
         ? turn1Payload.max_tool_calls
         : undefined;
 
-      const wrappedStream = scope.transformStream(firstAnswer.outcome.stream, (turn1Reader, producer) =>
+      const wrappedStream = transformStream(scope, firstAnswer.outcome.stream, (turn1Reader, producer) =>
         (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
           const activeReaders = new Set<StreamReader<OpenAIResponsesStreamEventEx, UpstreamStreamError>>([turn1Reader]);
           const activeCalls = new Set<Promise<unknown>>();
@@ -1567,7 +1569,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                 throw new Error('Hosted tools expected a stream outcome from continuation round');
               }
 
-              const nextReader = producer.openStream(nextAnswer.outcome.stream);
+              const nextReader = producer.open(nextAnswer.outcome.stream);
               activeReaders.add(nextReader);
               currentReader = nextReader;
             }
@@ -1583,7 +1585,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
 
       return {
         ...firstAnswer,
-        outcome: { kind: 'stream', stream: wrappedStream },
+        outcome: streamOutcome(wrappedStream),
       };
     },
   });

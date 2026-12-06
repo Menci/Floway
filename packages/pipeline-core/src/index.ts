@@ -1,11 +1,18 @@
-export { err, ok } from './base/result.ts';
-export type { Err, Ok, Result } from './base/result.ts';
 export { isFuture } from './future.ts';
 export type { Future } from './future.ts';
 export { compile } from './graph/compile.ts';
 export { defineSpace } from './graph/space.ts';
-export type { Space, SpaceOptions } from './graph/space.ts';
+export type { Space } from './graph/space.ts';
 export type { BackgroundErrorSource } from './lifecycle.ts';
+export { carryResources, isResource } from './resource.ts';
+export type {
+  CarriedResources,
+  Resource,
+  ResourceControl,
+  ResourceInit,
+  ResourceSetupContext,
+  ResourceSetupResult,
+} from './resource.ts';
 export { createHostScope } from './runtime/host.ts';
 export type {
   HostScope,
@@ -23,8 +30,5 @@ export type {
   PickSpec,
   Pipeline,
   Stage,
-  StreamExtractors,
   Tail,
 } from './spec.ts';
-export { isStream } from './stream.ts';
-export type { Stream, StreamReader } from './stream.ts';

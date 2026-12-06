@@ -19,7 +19,9 @@ import {
 import {
   ok,
   required,
+  transformStream,
   type Result,
+  type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import type { BillableUsage } from '@floway-dev/protocols/common';
@@ -35,7 +37,7 @@ import {
   type GeminiGenerateContentStreamEvent,
   type GeminiGenerateContentToolGroup,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { StreamWrapperScope, UpstreamStreamError } from '@floway-dev/upstream';
+import { streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
 
 export const geminiGenerateContentGenerateTarget = chatTargetPicker([
   'geminiGenerateContent',
@@ -267,10 +269,10 @@ const hasEventPayload = (event: GeminiGenerateContentStreamEvent): boolean => {
 };
 
 export const suppressThoughtPartsStream = (
-  scope: StreamWrapperScope,
+  scope: StageScope<any>,
   source: Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError>,
 ): Stream<GeminiGenerateContentStreamEvent, UpstreamStreamError> =>
-  scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
+  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>> {
     try {
       for await (const item of reader) {
         if (!item.ok) {
@@ -333,10 +335,7 @@ export const geminiGenerateContentShapeBodyStage = geminiGenerateContentSpace.de
 
     return {
       ...answer,
-      outcome: {
-        kind: 'stream',
-        stream: suppressThoughtPartsStream(scope, answer.outcome.stream),
-      },
+      outcome: streamOutcome(suppressThoughtPartsStream(scope, answer.outcome.stream)),
     };
   },
 });

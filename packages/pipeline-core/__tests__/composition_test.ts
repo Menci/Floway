@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  carryResources,
   compile,
   createHostScope,
   defineSpace,
   dynamic,
-  ok,
   optional,
   required,
 } from '../src/index.ts';
@@ -13,8 +13,8 @@ import type {
   CompiledPipeline,
   PickSpec,
   Pipeline,
+  Resource,
   Stage,
-  Stream,
   Tail,
 } from '../src/index.ts';
 
@@ -512,60 +512,30 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     }))).not.toThrow();
   });
 
-  it('forwards caller-space StreamExtractors across cross-space into without type-collision corruption in both passing and leak paths', async () => {
+  it('carries composite resources across cross-space into without key-name collisions in both passing and leak paths', async () => {
     interface CallerCarrier {
-      readonly callerStream: Stream<string, never>;
+      readonly callerResource: Resource<{ read: () => string }>;
     }
     interface TargetCarrier {
-      readonly targetStream: Stream<number, never>;
+      readonly targetResource: Resource<{ read: () => number }>;
     }
 
-    let callerExtractorCalls = 0;
-    let targetReqExtractorCalls = 0;
-    let targetResExtractorCalls = 0;
-
     const baseCaller = defineSpace<
-      { passCarrier: CallerCarrier; payload: { aStream: Stream<string, never> } },
+      { passCarrier: CallerCarrier; payload: { aResource: Resource<{ read: () => string }> } },
       { outcome: string }
-    >({
-      streams: {
-        request: {
-          passCarrier: v => {
-            callerExtractorCalls += 1;
-            return v.callerStream;
-          },
-          payload: v => v.aStream,
-        },
-      },
-    });
+    >();
 
-    // Inherit extractors via .extend() shallow merge.
-    const callerSpace = baseCaller.extend<{ extra: number }>({});
+    const callerSpace = baseCaller.extend<{ extra: number }>();
 
     // Target space reuses BOTH key names `passCarrier` and `payload` with completely different shapes.
     const targetSpace = defineSpace<
       { passCarrier: TargetCarrier; payload: { plainText: string } },
       { outcome: { text: string }; targetResCarrier: TargetCarrier }
-    >({
-      streams: {
-        request: {
-          passCarrier: v => {
-            targetReqExtractorCalls += 1;
-            return v.targetStream;
-          },
-        },
-        response: {
-          targetResCarrier: v => {
-            targetResExtractorCalls += 1;
-            return v.targetStream;
-          },
-        },
-      },
-    });
+    >();
 
-    // (a) Passing path: target produces `targetResCarrier.targetStream` which crosses back through `into` to caller and is discarded by caller's `cancel(subCall)`.
-    let drainedPassingTargetStream = false;
-    let drainedPayloadStream = false;
+    // (a) Passing path: target produces `targetResCarrier.targetResource` which crosses back through `into` to caller and is discarded by caller's `cancel(subCall)`.
+    let disposedPassingTarget = false;
+    let disposedPayload = false;
     let reachedPostSubCallDiscard = false;
 
     const targetPassingPipe = targetSpace.compose('target-passing-pipe', {
@@ -575,14 +545,18 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         name: 'target-passing',
         needs: { payload: required },
         returns: { outcome: required, targetResCarrier: required },
-        execute: async (facts, scope) => ({
-          outcome: { text: facts.payload.plainText.toUpperCase() },
-          targetResCarrier: {
-            targetStream: scope.createStream(async function* () {
-              try { yield ok(99); } finally { drainedPassingTargetStream = true; }
+        execute: async (facts, scope) => {
+          const targetResource = scope.createResource({
+            setup: () => ({
+              open: () => ({ read: () => 99 }),
+              dispose: () => { disposedPassingTarget = true; },
             }),
-          },
-        }),
+          });
+          return {
+            outcome: { text: facts.payload.plainText.toUpperCase() },
+            targetResCarrier: carryResources({ targetResource }, targetResource),
+          };
+        },
       }),
     });
 
@@ -598,7 +572,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       },
       execute: async (facts, scope) => {
         const { payload, extra, ...rest } = facts;
-        scope.discard(payload.aStream);
+        scope.discard(payload.aResource);
         const res = await scope.into.toTarget({ ...rest, payload: { plainText: `converted-${extra}` } });
         const { outcome, ...resRest } = res;
         return { ...resRest, outcome: outcome.text };
@@ -621,12 +595,19 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         name: 'runner-passing',
         returns: { text: required },
         execute: async (_facts, scope) => {
-          const payloadStream = scope.createStream(async function* () {
-            try { yield ok('payload'); } finally { drainedPayloadStream = true; }
+          const payloadResource = scope.createResource({
+            setup: () => ({
+              open: () => ({ read: () => 'payload' }),
+              dispose: () => { disposedPayload = true; },
+            }),
           });
-          const subCall = scope.run(passingCompiled, { payload: { aStream: payloadStream }, extra: 5 }, { services: {} });
+          const subCall = scope.run(
+            passingCompiled,
+            { payload: carryResources({ aResource: payloadResource }, payloadResource), extra: 5 },
+            { services: {} },
+          );
           const subRes = await subCall;
-          // Must discover `targetResCarrier.targetStream` via preserved target response extractor and discard cleanly!
+          // Must discover `targetResCarrier.targetResource` via carried resources and discard cleanly.
           scope.cancel(subCall);
           reachedPostSubCallDiscard = true;
           return { text: subRes.outcome };
@@ -643,12 +624,11 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     await Promise.allSettled(bg1);
 
     expect(reachedPostSubCallDiscard).toBe(true);
-    expect(drainedPayloadStream).toBe(true);
-    expect(drainedPassingTargetStream).toBe(true);
-    expect(targetResExtractorCalls).toBeGreaterThan(0);
+    expect(disposedPayload).toBe(true);
+    expect(disposedPassingTarget).toBe(true);
 
-    // (b) Unconsumed caller-space request composite stream forwarded across cross-space `into` without colliding with target's `passCarrier` extractor.
-    let drainedPassStream = false;
+    // (b) Unconsumed caller-space request composite resource forwarded across cross-space `into` without colliding with target's `passCarrier` key.
+    let disposedPass = false;
     const leakCompiled = compile(callerWithTargetRes.compose('leak-outer', {
       entry: { passCarrier: required, payload: required, extra: required },
       exit: { outcome: required, targetResCarrier: required },
@@ -663,13 +643,25 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         name: 'runner-leak',
         returns: { text: required },
         execute: async (_facts, scope) => {
-          const passStream = scope.createStream(async function* () {
-            try { yield ok('pass'); } finally { drainedPassStream = true; }
+          const passResource = scope.createResource({
+            setup: () => ({
+              open: () => ({ read: () => 'pass' }),
+              dispose: () => { disposedPass = true; },
+            }),
           });
-          const payloadStream = scope.createStream(async function* () { yield ok('p'); });
+          const payloadResource = scope.createResource({
+            setup: () => ({
+              open: () => ({ read: () => 'p' }),
+              dispose: () => {},
+            }),
+          });
           const sub = scope.run(
             leakCompiled,
-            { passCarrier: { callerStream: passStream }, payload: { aStream: payloadStream }, extra: 1 },
+            {
+              passCarrier: carryResources({ callerResource: passResource }, passResource),
+              payload: carryResources({ aResource: payloadResource }, payloadResource),
+              extra: 1,
+            },
             { services: {} },
           );
           try {
@@ -685,14 +677,12 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     const bg2: Promise<unknown>[] = [];
     const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg2.push(p); }, assertions: true });
     const c2 = host2.run(leakRunnerCompiled, {}, { services: {} });
-    await expect(c2).rejects.toThrow(/unfulfilled stream custody/);
+    await expect(c2).rejects.toThrow(/unfulfilled resource custody/);
     host2.cancel(c2);
     host2.close();
     await Promise.allSettled(bg2);
 
-    expect(callerExtractorCalls).toBeGreaterThan(0);
-    expect(targetReqExtractorCalls).toBe(0);
-    expect(drainedPassStream).toBe(true);
+    expect(disposedPass).toBe(true);
 
     // Static cross-space into validation: target-side keys must belong to targetSpace, caller-side keys to callerSpace.
     const _badTargetKey = (): void => {

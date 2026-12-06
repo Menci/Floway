@@ -6,7 +6,9 @@ import {
 import {
   ok,
   required,
+  transformStream,
   type Result,
+  type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
@@ -16,7 +18,7 @@ import {
   type OpenAIChatCompletionsStreamEvent,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
-import type { StreamWrapperScope, UpstreamStreamError } from '@floway-dev/upstream';
+import { streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
 
 export interface EncryptedReasoningDetail extends Record<string, unknown> {
   type: 'reasoning.encrypted';
@@ -71,11 +73,11 @@ const wrapReasoningDetails = async (value: unknown, options: AffinityEgressOptio
 };
 
 export const wrapOpenAIChatCompletionsAffinityEgress = (
-  scope: StreamWrapperScope,
+  scope: StageScope<any>,
   source: Stream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>,
   options: AffinityEgressOptions,
 ): Stream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError> =>
-  scope.transformStream(source, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+  transformStream(scope, source, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
     // One choice is one logical assistant element, so its carrier frame before
     // finish_reason (or native completion when finish_reason is absent) is both
     // the turn prefix and final opaque snapshot.
@@ -202,7 +204,7 @@ export const openaiChatCompletionsAffinityEgressStage = openaiChatCompletionsSpa
     });
     return {
       ...answer,
-      outcome: { kind: 'stream', stream: wrapped },
+      outcome: streamOutcome(wrapped),
     };
   },
 });

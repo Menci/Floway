@@ -33,12 +33,15 @@ import {
 import {
   createHostScope,
   createLogger,
+  createStream,
   isStream,
   ok,
   withStageLogger,
   type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
+  type Result,
+  type StageScope,
 } from '@floway-dev/pipeline';
 import type {
   GeminiGenerateContentPayload,
@@ -49,6 +52,7 @@ import {
   defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
+  streamOutcome,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
   type FlagDefaults,
@@ -143,10 +147,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
       readonly payload: unknown;
     },
-    scope: {
-      readonly services: UpstreamServices;
-      readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').Stream<T, E>;
-    },
+    scope: StageScope<UpstreamServices>,
   ) => Promise<{
     readonly http: import('@floway-dev/upstream').HttpResponseHead | null;
     readonly outcome: UpstreamOutcome<Op>;
@@ -161,7 +162,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
       name: `test:upstream:${op}`,
       needs: UPSTREAM_PIPELINE_ENTRY,
       returns: UPSTREAM_PIPELINE_EXIT,
-      execute: async (req, scope) => await handler(req as never, scope as never),
+      execute: async (req, scope) => await handler(req as never, scope),
     }),
   });
 };
@@ -198,7 +199,7 @@ const runHttpEntry = async (
   let bodyBytes: Uint8Array;
   if (isStream(answer['http.body'])) {
     const chunks: Uint8Array[] = [];
-    for await (const item of host.openStream(answer['http.body'])) {
+    for await (const item of host.open(answer['http.body'])) {
       if (item.ok) chunks.push(item.value);
     }
     const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
@@ -230,7 +231,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const plugin = makePlugin('custom', {
       geminiGenerateContent: makeUpstreamStagePipeline('geminiGenerateContent', async (_req, scope) => {
-        const stream = scope.createStream<GeminiGenerateContentStreamEvent, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({
             candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Hello ' }] } }],
           });
@@ -241,7 +242,7 @@ describe('chat/gemini-generate-content pipeline', () => {
         })());
         return {
           http: { status: 200, statusText: 'OK', headers: [['x-goog-request-id', 'r_gem_1']] },
-          outcome: { kind: 'stream', stream },
+          outcome: streamOutcome(stream),
         };
       }),
       geminiGenerateContentCountTokens: makeUpstreamStagePipeline('geminiGenerateContentCountTokens', async () => ({
@@ -341,7 +342,7 @@ describe('chat/gemini-generate-content pipeline', () => {
             },
           };
         }
-        const stream = scope.createStream<GeminiGenerateContentStreamEvent, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>>(scope, () => (async function* () {
           await new Promise(resolve => { setTimeout(resolve, 25); });
           yield ok({
             candidates: [{
@@ -357,7 +358,7 @@ describe('chat/gemini-generate-content pipeline', () => {
             }],
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 
@@ -416,11 +417,11 @@ describe('chat/gemini-generate-content pipeline', () => {
             },
           };
         }
-        const stream = scope.createStream<GeminiGenerateContentStreamEvent, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<GeminiGenerateContentStreamEvent, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({ candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'partial' }] } }] });
           if (mode === 'panic') throw new Error('gemini stream panic');
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 
@@ -493,7 +494,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     const plugin = makePlugin('custom', {
       openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (_req, scope) => {
-        const stream = scope.createStream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
+        const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({
             id: 'chatcmpl_gem_1',
             object: 'chat.completion.chunk' as const,
@@ -509,7 +510,7 @@ describe('chat/gemini-generate-content pipeline', () => {
             choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
           });
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream', stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       }),
     });
 

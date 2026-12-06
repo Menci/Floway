@@ -158,10 +158,10 @@ const streamErrorMessage = (error: Extract<OpenAIResponsesStreamEventEx, { type:
 // Drains a Stream to native `{ done: true }` so egress metering and
 // performance settle cleanly before returning the collected OpenAI Responses result.
 export const collectOpenAIResponsesStreamToResult = async (
-  scope: Pick<Scope, 'openStream'>,
+  scope: Pick<Scope, 'open'>,
   stream: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
 ): Promise<OpenAIResponsesResultEx> => {
-  const reader = scope.openStream(stream);
+  const reader = scope.open(stream);
   let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
   let terminalEvent: Extract<
     OpenAIResponsesStreamEventEx,
@@ -207,7 +207,7 @@ export const collectOpenAIResponsesStreamToResult = async (
 };
 
 export const collectSummaryTurnFromStream = async (
-  scope: Pick<Scope, 'openStream'>,
+  scope: Pick<Scope, 'open'>,
   stream: Stream<OpenAIResponsesStreamEventEx, UpstreamStreamError>,
 ): Promise<{ readonly response: OpenAIResponsesResultEx; readonly text: string }> => {
   const response = await collectOpenAIResponsesStreamToResult(scope, stream);

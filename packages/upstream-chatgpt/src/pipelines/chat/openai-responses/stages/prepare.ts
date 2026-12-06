@@ -25,11 +25,12 @@ import {
   type ChatGPTRequestIdentity,
   type ChatGPTTurnMetadataOptions,
 } from '../../../common/lib/codex-request.ts';
-import { optional, required, type HttpHeaders, type Stage } from '@floway-dev/pipeline';
+import { optional, required, transformStream, type HttpHeaders, type Stage } from '@floway-dev/pipeline';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
   defineUpstreamOpSpace,
   encodeJsonBody,
+  streamOutcome,
   UPSTREAM_PIPELINE_ENTRY,
   type UpstreamModel,
   type UpstreamOutcome,
@@ -194,7 +195,7 @@ export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp
       let outcome: UpstreamOutcome<Op> = answer.outcome;
       if (op === 'openaiResponses' && outcome.kind === 'stream') {
         const hasMovedFields = Object.keys(prepared.movedFields).length > 0;
-        const wrapped = scope.transformStream(outcome.stream, reader => (async function* () {
+        const wrapped = transformStream(scope, outcome.stream, reader => (async function* () {
           try {
             const projected = hasMovedFields
               ? projectMovedChatGPTResponsesFields(reader, prepared.movedFields)
@@ -207,7 +208,7 @@ export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp
             reader.discard();
           }
         })());
-        outcome = { kind: 'stream', stream: wrapped } as UpstreamOutcome<Op>;
+        outcome = streamOutcome(wrapped) as UpstreamOutcome<Op>;
       }
 
       const dispatchedModelKey = facts.model.id;

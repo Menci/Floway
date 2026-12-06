@@ -197,7 +197,7 @@ export const createEncodeOpenAIResponsesHttpStage = (
         let terminalResponse: OpenAIResponsesResultEx | undefined;
         let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
         let streamErr: UpstreamStreamError | undefined;
-        const reader = scope.openStream(outcome.stream);
+        const reader = scope.open(outcome.stream);
         try {
           // Drain through native `{ done: true }` so egress metering and
           // performance settle cleanly before host teardown abort.

@@ -1,6 +1,6 @@
 import { defineCopilotOpSpace, type CopilotOpRequest } from '../../../dispatch.ts';
 import { unwrapCopilotItemId, wrapCopilotItemId } from '../lib/item-id-carrier.ts';
-import { ok, required, type Stage } from '@floway-dev/pipeline';
+import { ok, required, transformStream, type Stage } from '@floway-dev/pipeline';
 import { encodeHex } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
@@ -10,7 +10,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamOutcome, UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
+import { streamOutcome, type UpstreamOutcome, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
 
 // OpenAI's published examples establish these item-specific prefixes. Keeping
 // the Copilot output inventory closed prevents a new upstream item kind from
@@ -305,7 +305,7 @@ export const createItemIdMembraneStage = <Op extends ResponsesOp>(
       }
 
       if (answer.outcome.kind === 'stream') {
-        const stream = scope.transformStream(answer.outcome.stream, reader => (async function* () {
+        const stream = transformStream(scope, answer.outcome.stream, reader => (async function* () {
           const state: StreamItemState = { items: new Map() };
           try {
             for await (const item of reader) {
@@ -321,7 +321,7 @@ export const createItemIdMembraneStage = <Op extends ResponsesOp>(
         })());
         return {
           ...answer,
-          outcome: { kind: 'stream', stream } as UpstreamOutcome<Op>,
+          outcome: streamOutcome(stream) as UpstreamOutcome<Op>,
         };
       }
 

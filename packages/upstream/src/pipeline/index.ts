@@ -23,6 +23,7 @@ export type {
 export {
   defineUpstreamOpSpace,
   jsonProtocolError,
+  streamOutcome,
   textProtocolError,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_ENTRY,
@@ -74,7 +75,6 @@ export {
   readUpstreamBody,
 } from './http-terminal.ts';
 export type {
-  StreamWrapperScope,
   UpstreamBodyReadError,
   UpstreamStreamDecoder,
 } from './http-terminal.ts';

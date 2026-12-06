@@ -6,12 +6,15 @@ import {
   createLogger,
   defineSpace,
   deleteHeader,
+  err,
   filterHeaders,
   getHeader,
   getHeaders,
   hasHeader,
   headersToPlainEntries,
+  isResult,
   isSecret,
+  ok,
   required,
   secret,
   setHeader,
@@ -22,7 +25,18 @@ import { unwrapSecret } from '../src/transport.ts';
 
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
 
-describe('Floway pipeline adapters (Secret, HttpHeaders, Logger, withStageLogger)', () => {
+describe('Floway pipeline adapters (Result, Secret, HttpHeaders, Logger, withStageLogger)', () => {
+  it('constructs and distinguishes ok and err Result values', () => {
+    const a = ok(42);
+    const b = err('boom');
+    expect(a).toEqual({ ok: true, value: 42 });
+    expect(b).toEqual({ ok: false, error: 'boom' });
+    expect(isResult(a)).toBe(true);
+    expect(isResult(b)).toBe(true);
+    expect(isResult({ ok: true })).toBe(false);
+    expect(isResult(null)).toBe(false);
+  });
+
   it('preserves secrecy through Secret.map and redacts across string, JSON, and inspect', () => {
     const token = secret('sk-live-secret-123');
     const bearer = token.map(value => `Bearer ${value}`);

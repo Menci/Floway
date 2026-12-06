@@ -238,7 +238,7 @@ describe('ollamaUpstreamPlugin', () => {
       async (result, host) => {
         expect(result.outcome.kind).toBe('stream');
         if (result.outcome.kind !== 'stream') return;
-        for await (const item of host.openStream(result.outcome.stream)) {
+        for await (const item of host.open(result.outcome.stream)) {
           if (!item.ok) errors.push(item.error.kind);
         }
       },
@@ -320,7 +320,7 @@ describe('ollamaUpstreamPlugin', () => {
 
     const drain = async <Op extends UpstreamOp>(answer: UpstreamPipelineExit<Op>, host: HostScope) => {
       if (answer.outcome.kind === 'stream') {
-        for await (const item of host.openStream(answer.outcome.stream)) expect(item.ok).toBe(true);
+        for await (const item of host.open(answer.outcome.stream)) expect(item.ok).toBe(true);
       }
     };
 

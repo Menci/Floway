@@ -48,7 +48,7 @@ export const openaiResponsesWebSocketSpace = defineChatOpSpace<
   'openaiResponses',
   OpenAIResponsesWebSocketDelivery,
   OpenAIResponsesWebSocketExtraRequest
->({});
+>();
 
 // Covers both generate and compact: every non-Responses target is reachable
 // via the compact shim, which pivots compact to generate dispatch.

@@ -4,10 +4,10 @@ import { collectStream } from '../../../../../src/data-plane/pipelines/chat/comm
 import { createStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stream-completeness.ts';
 import { defineGatewayOpSpace } from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
-import { ok, required, type Result } from '@floway-dev/pipeline';
+import { createStream, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { runThroughStageContract } from '@floway-dev/test-utils';
-import { jsonProtocolError, type UpstreamStreamError } from '@floway-dev/upstream';
+import { jsonProtocolError, streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
 
 describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
@@ -70,7 +70,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       request: {},
       services: env.services,
       next: async (_req, scope) => {
-        const stream = scope.createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(() => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           try {
             yield ok({ type: 'content_block_delta' as const, index: 0, delta: { type: 'text_delta' as const, text: 'hello' } });
             yield ok({ type: 'message_stop' as const });
@@ -80,7 +80,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
             drainedRemainder = true;
           }
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream' as const, stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       },
     });
 
@@ -101,11 +101,11 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       request: {},
       services: env.services,
       next: async (_req, scope) => {
-        const stream = scope.createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(() => (async function* () {
+        const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           yield ok({ type: 'ping' as const });
           throw new Error('live stream boom');
         })());
-        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: { kind: 'stream' as const, stream } };
+        return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
       },
     })).rejects.toThrow('live stream boom');
   });
@@ -138,16 +138,15 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       request: {},
       services: env.services,
       next: async (_req, scope) => ({
-        outcome: {
-          kind: 'stream' as const,
-          stream: scope.createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(() => (async function* () {
+        outcome: streamOutcome(
+          createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'ping' as const });
           })()),
-        },
+        ),
       }),
       onAnswer: async (answer, host) => {
         if (answer.outcome.kind === 'stream') {
-          for await (const item of host.openStream(answer.outcome.stream)) truncatedItems.push(item);
+          for await (const item of host.open(answer.outcome.stream)) truncatedItems.push(item);
         }
       },
     });
@@ -170,17 +169,16 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       services: env.services,
       signal: controller.signal,
       next: async (_req, scope) => ({
-        outcome: {
-          kind: 'stream' as const,
-          stream: scope.createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(() => (async function* () {
+        outcome: streamOutcome(
+          createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'ping' as const });
             controller.abort('client-gone');
           })()),
-        },
+        ),
       }),
       onAnswer: async (answer, host) => {
         if (answer.outcome.kind === 'stream') {
-          for await (const item of host.openStream(answer.outcome.stream)) abortedItems.push(item);
+          for await (const item of host.open(answer.outcome.stream)) abortedItems.push(item);
         }
       },
     });

@@ -201,7 +201,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.openStream(answer.outcome.stream)) {
+        for await (const item of host.open(answer.outcome.stream)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -232,7 +232,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.openStream(answer.outcome.stream)) {
+        for await (const item of host.open(answer.outcome.stream)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -291,7 +291,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.openStream(answer.outcome.stream)) {
+        for await (const item of host.open(answer.outcome.stream)) {
           if (!item.ok) errors.push(item.error.kind);
         }
       },
@@ -382,7 +382,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.openStream(answer.outcome.stream)) {
+        for await (const item of host.open(answer.outcome.stream)) {
           expect(item.ok).toBe(true);
         }
       },
@@ -544,7 +544,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.openStream(answer.outcome.stream)) {
+        for await (const item of host.open(answer.outcome.stream)) {
           expect(item.ok).toBe(true);
           if (item.ok) events.push(item.value.event.type);
         }
@@ -649,7 +649,7 @@ describe('azureUpstreamPlugin', () => {
       async (answer, host) => {
         expect(answer.outcome.kind).toBe('stream');
         if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.openStream(answer.outcome.stream)) {
+        for await (const item of host.open(answer.outcome.stream)) {
           expect(item.ok).toBe(true);
           if (item.ok && 'choices' in item.value) streamChunks.push(item.value.choices[0]?.text ?? '');
         }

@@ -1,14 +1,8 @@
 import { optional, required } from '../spec.ts';
-import type { ExtractorMap, NormalizedSpec, Pipeline, Presence, RawExtractor } from '../spec.ts';
+import type { NormalizedSpec, Pipeline, Presence } from '../spec.ts';
 
 export const EMPTY_SPEC: NormalizedSpec = new Map();
 export const EMPTY_CONSUMES: readonly string[] = Object.freeze([]);
-export const EMPTY_EXTRACTORS: ExtractorMap = new Map();
-
-export interface SpaceInternal {
-  readonly requestExtractors: ExtractorMap;
-  readonly responseExtractors: ExtractorMap;
-}
 
 export interface OutgoingRequestEdge {
   readonly provides: NormalizedSpec;
@@ -22,7 +16,6 @@ export interface NormalizedResponseEdge {
 }
 
 export interface NormalizedIntoEdge {
-  readonly targetSpace: SpaceInternal | null;
   readonly request: OutgoingRequestEdge;
   readonly response: NormalizedResponseEdge;
 }
@@ -45,7 +38,6 @@ export type RawTargetRef = Pipeline<any, any, any> | (() => Pipeline<any, any, a
 
 export interface PipelineInternal {
   readonly name: string;
-  readonly space: SpaceInternal;
   readonly entry: NormalizedSpec;
   readonly exit: NormalizedSpec;
   readonly stages: readonly StageInternal[];
@@ -58,7 +50,7 @@ export interface CompiledPipelineInternal {
   readonly resolvedTargets: ReadonlyMap<PipelineInternal, ReadonlyMap<string, PipelineInternal>>;
 }
 
-export const spaceInternals = new WeakMap<object, SpaceInternal>();
+export const knownSpaces = new WeakSet<object>();
 export const stageInternals = new WeakMap<object, StageInternal>();
 export const pipelineInternals = new WeakMap<object, PipelineInternal>();
 export const compiledInternals = new WeakMap<object, CompiledPipelineInternal>();
@@ -108,26 +100,11 @@ export const normalizeResponseEdge = (raw: Record<string, unknown> | undefined, 
       };
 
 export const normalizeIntoEdge = (raw: Record<string, unknown>, context: string): NormalizedIntoEdge => {
-  let targetSpace: SpaceInternal | null = null;
-  if (raw.space !== undefined) {
-    targetSpace = getInternal(spaceInternals, raw.space) ?? null;
-    if (targetSpace === null) throw new Error(`Invalid target space in ${context}`);
+  if (raw.space !== undefined && (typeof raw.space !== 'object' || raw.space === null || !knownSpaces.has(raw.space))) {
+    throw new Error(`Invalid target space in ${context}`);
   }
   return {
-    targetSpace,
     request: normalizeOutgoingRequest(raw.request as Record<string, unknown> | undefined, `${context}.request`),
     response: normalizeResponseEdge(raw.response as Record<string, unknown> | undefined, `${context}.response`),
   };
-};
-
-export const normalizeExtractors = (parent: ExtractorMap, overrides: Record<string, unknown> | undefined): ExtractorMap => {
-  if (overrides === undefined) return parent;
-  const merged = new Map<string, RawExtractor>(parent);
-  for (const key of Object.keys(overrides)) {
-    const fn = overrides[key];
-    if (fn === undefined) continue;
-    if (typeof fn !== 'function') throw new Error(`StreamExtractor for key "${key}" must be a function`);
-    merged.set(key, fn as RawExtractor);
-  }
-  return merged;
 };

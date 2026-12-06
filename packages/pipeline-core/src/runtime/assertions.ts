@@ -1,14 +1,41 @@
-import { createDeepFreezer } from '../base/freeze.ts';
+import { createDeepFreezer } from './freeze.ts';
+import { getCarriedResources, isResource } from '../resource.ts';
 import { required } from '../spec.ts';
 import type { NormalizedSpec } from '../spec.ts';
-import { isStream } from '../stream.ts';
 
-const freezeValueGraph = createDeepFreezer(isStream);
+const freezeValueGraph = createDeepFreezer(isResource);
 
-export const freezeValue = (value: unknown, allowedStreams?: ReadonlySet<object>): void => {
-  freezeValueGraph(value, node => {
-    if (!allowedStreams?.has(node)) throw new Error('Undeclared stream discovered inside value');
+export const freezeValue = (value: unknown): void => {
+  freezeValueGraph(value, () => {
+    throw new Error('Undeclared resource discovered inside value');
   });
+};
+
+export const freezeAndVerifyOutbound = (values: Record<string, unknown>): void => {
+  for (const key of Object.keys(values)) {
+    const value = values[key];
+    if (typeof value !== 'object' || value === null || isResource(value)) continue;
+
+    const carried = getCarriedResources(value);
+    const allowed = carried !== undefined ? new Set<object>(carried) : null;
+    const found = new Set<object>();
+
+    freezeValueGraph(value, node => {
+      if (!allowed?.has(node)) {
+        throw new Error(`Undeclared resource discovered inside value at key "${key}"`);
+      }
+      found.add(node);
+    });
+
+    if (allowed !== null) {
+      for (const handle of allowed) {
+        if (!found.has(handle)) {
+          throw new Error(`Carried resource not found inside value at key "${key}"`);
+        }
+      }
+    }
+  }
+  Object.freeze(values);
 };
 
 export const isPlainObject = (value: unknown): value is Record<string, unknown> => {
