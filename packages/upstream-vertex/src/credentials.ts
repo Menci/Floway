@@ -1,11 +1,11 @@
 import { readVertexUpstreamState, type VertexAccessTokenEntry, type VertexUpstreamState } from './state.ts';
-import { base64ToBytes, bytesToBase64, type Fetcher, isRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { base64ToBytes, bytesToBase64, type Fetcher, isRecord, sha256JsonHex, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
-// The two credential documents `application_default_credentials.json` holds
-// for a key the gateway can use on its own: the user credential that
-// `gcloud auth application-default login` writes, and a service account key.
-// Workload identity federation (`external_account`) and impersonation need a
-// local token source or a second credential, so they are refused by name.
+// Self-contained `application_default_credentials.json` types the gateway can
+// exchange directly: `authorized_user` (written by
+// `gcloud auth application-default login`) and `service_account` keys.
+// Types requiring a local token source or secondary credential (such as
+// `external_account` and impersonation) are not supported.
 // https://cloud.google.com/docs/authentication/application-default-credentials
 export type VertexCredentials =
   | {
@@ -36,13 +36,12 @@ const ALLOWED_GOOGLE_TOKEN_URIS = new Set([
   'https://accounts.google.com/o/oauth2/token',
 ]);
 
-// Vertex AI authorizes the cloud-platform scope.
-// https://docs.cloud.google.com/vertex-ai/docs/reference/rest/v1/projects.locations.publishers.models/generateContent#authorization-scopes
+// https://developers.google.com/identity/protocols/oauth2/scopes#aiplatform
 const CLOUD_PLATFORM_SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
 
 // A credential outside the default universe addresses other hosts than the
 // ones this upstream builds.
-// https://cloud.google.com/docs/authentication/application-default-credentials#personal
+// https://github.com/googleapis/google-auth-library-nodejs/blob/a95b8272197f35453d1647eed85be475d51474c9/src/auth/authclient.ts#L151
 const DEFAULT_UNIVERSE_DOMAIN = 'googleapis.com';
 
 const PKCS8_PEM = /^-----BEGIN PRIVATE KEY-----([\s\S]+?)-----END PRIVATE KEY-----\s*$/;
@@ -125,9 +124,6 @@ export const parseVertexCredentials = (raw: string): VertexCredentials => {
   throw new Error(`Malformed ${LABEL}: type must be authorized_user or service_account, got ${typeof type === 'string' ? type : typeof type}`);
 };
 
-// The project a credential document names, used when the operator leaves the
-// project blank: a service account belongs to one, and a user credential
-// carries the quota project gcloud recorded beside it.
 export const credentialsProjectId = (credentials: VertexCredentials): string | undefined =>
   credentials.type === 'service_account' ? credentials.projectId : credentials.quotaProjectId;
 
@@ -135,20 +131,17 @@ export const credentialsProjectId = (credentials: VertexCredentials): string | u
 // from this header; when the ADC document names none, fall back to the
 // configured Vertex project so Google does not reject the call with 403.
 // https://cloud.google.com/docs/authentication/rest#set-billing-project
-export const credentialsRequestHeaders = (credentials: VertexCredentials, fallbackProjectId?: string): [string, string][] => {
-  if (credentials.type !== 'authorized_user') return [];
-  const quotaProject = credentials.quotaProjectId ?? fallbackProjectId;
-  return quotaProject !== undefined ? [['x-goog-user-project', quotaProject]] : [];
-};
+export const credentialsRequestHeaders = (credentials: VertexCredentials, projectId: string): [string, string][] =>
+  credentials.type === 'authorized_user'
+    ? [['x-goog-user-project', credentials.quotaProjectId ?? projectId]]
+    : [];
 
 const base64Url = (bytes: Uint8Array): string =>
   bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 const base64UrlJson = (value: object): string => base64Url(new TextEncoder().encode(JSON.stringify(value)));
 
-// The JWT a service account signs to exchange for an access token: RS256 over
-// its PKCS #8 key, issued by the account, for the cloud-platform scope, valid
-// for the one hour Google accepts.
+// Maximum service-account JWT assertion lifetime Google accepts (1 hour).
 // https://developers.google.com/identity/protocols/oauth2/service-account#httprest
 const JWT_LIFETIME_SECONDS = 3600;
 
@@ -203,43 +196,29 @@ export class VertexTokenExchangeError extends Error {
   }
 }
 
-export interface EnsuredVertexAccessToken {
+interface EnsuredVertexAccessToken {
   entry: VertexAccessTokenEntry;
   freshlyMinted: boolean;
 }
 
-// A token within this much of its expiry is minted again rather than racing
-// Google's clock mid-request.
 const REFRESH_SKEW_MS = 5 * 60 * 1000;
 
-// Two-level Vertex access token cache: an in-process 60s memo keyed by upstream
-// id (and verified against a SHA-256 credential digest so credential edits take
-// effect immediately without storing raw secrets as map keys), backed by
-// per-upstream `state_json.accessToken` for cross-isolate and restart reuse.
+// Two-level Vertex access token cache: an in-process memo keyed by upstream id
+// (verified against a SHA-256 credential digest so credential edits take effect
+// immediately without storing raw secrets as map keys), backed by per-upstream
+// `state_json.accessToken` for cross-isolate and restart reuse.
 const IN_PROCESS_TTL_MS = 60_000;
 const inProcessTokenCache = new Map<string, { entry: VertexAccessTokenEntry; cachedAt: number; credentialDigest: string }>();
 const inFlightTokens = new Map<string, Promise<EnsuredVertexAccessToken>>();
-const credentialDigests = new WeakMap<VertexCredentials, Promise<string>>();
-
-export const clearInProcessVertexTokenCache = (): void => {
-  inProcessTokenCache.clear();
-};
 
 const isAccessTokenFresh = (entry: VertexAccessTokenEntry): boolean =>
-  entry.token !== '' && entry.expiresAt > Date.now() + REFRESH_SKEW_MS;
+  entry.expiresAt > Date.now() + REFRESH_SKEW_MS;
 
-const credentialDigestOf = (credentials: VertexCredentials): Promise<string> => {
-  let digest = credentialDigests.get(credentials);
-  if (!digest) {
-    const material = credentials.type === 'authorized_user'
-      ? JSON.stringify([credentials.type, credentials.tokenUri, credentials.clientId, credentials.clientSecret, credentials.refreshToken])
-      : JSON.stringify([credentials.type, credentials.tokenUri, credentials.clientEmail, credentials.privateKey]);
-    digest = crypto.subtle.digest('SHA-256', new TextEncoder().encode(material))
-      .then(buffer => bytesToBase64(new Uint8Array(buffer)));
-    credentialDigests.set(credentials, digest);
-  }
-  return digest;
-};
+const credentialDigestOf = (credentials: VertexCredentials): string => sha256JsonHex(
+  credentials.type === 'authorized_user'
+    ? [credentials.type, credentials.tokenUri, credentials.clientId, credentials.clientSecret, credentials.refreshToken]
+    : [credentials.type, credentials.tokenUri, credentials.clientEmail, credentials.privateKey],
+);
 
 const mintAccessToken = async (credentials: VertexCredentials, fetcher: Fetcher): Promise<VertexAccessTokenEntry> => {
   const now = Date.now();
@@ -269,7 +248,7 @@ const mintAccessToken = async (credentials: VertexCredentials, fetcher: Fetcher)
   return { token: payload.access_token, expiresAt: now + payload.expires_in * 1000 };
 };
 
-export interface EnsureVertexAccessTokenArgs {
+interface EnsureVertexAccessTokenArgs {
   upstreamId: string;
   credentials: VertexCredentials;
   fetcher: Fetcher;
@@ -282,12 +261,11 @@ export const ensureVertexAccessToken = async ({
   fetcher,
   repo,
 }: EnsureVertexAccessTokenArgs): Promise<EnsuredVertexAccessToken> => {
-  const credentialDigest = await credentialDigestOf(credentials);
+  const credentialDigest = credentialDigestOf(credentials);
   const now = Date.now();
   const cached = inProcessTokenCache.get(upstreamId);
   if (
-    cached
-    && cached.credentialDigest === credentialDigest
+    cached?.credentialDigest === credentialDigest
     && isAccessTokenFresh(cached.entry)
     && now - cached.cachedAt < IN_PROCESS_TTL_MS
   ) {
@@ -295,50 +273,50 @@ export const ensureVertexAccessToken = async ({
   }
 
   const flightKey = `${upstreamId}:${credentialDigest}`;
-  let pending = inFlightTokens.get(flightKey);
-  if (!pending) {
-    pending = (async () => {
-      try {
-        const fresh = await repo.upstreams.getById(upstreamId);
-        if (!fresh) throw new Error(`Vertex upstream ${upstreamId} disappeared mid-token-refresh`);
-        const persisted = readVertexUpstreamState(fresh.state).accessToken;
-        if (persisted && isAccessTokenFresh(persisted)) {
-          inProcessTokenCache.set(upstreamId, { entry: persisted, cachedAt: Date.now(), credentialDigest });
-          return { entry: persisted, freshlyMinted: false };
-        }
+  const existing = inFlightTokens.get(flightKey);
+  if (existing) return await existing;
 
-        const entry = await mintAccessToken(credentials, fetcher);
-        inProcessTokenCache.set(upstreamId, { entry, cachedAt: Date.now(), credentialDigest });
-        // Best-effort persistence: the live request can proceed with the minted
-        // token even if storage fails, costing only a re-mint on the next cold
-        // isolate.
-        try {
-          await repo.upstreams.saveState(upstreamId, current => ({
-            ...readVertexUpstreamState(current),
-            accessToken: entry,
-          } satisfies VertexUpstreamState));
-        } catch (err) {
-          console.warn(`Failed to persist Vertex access token for ${upstreamId}:`, err);
-        }
-        return { entry, freshlyMinted: true };
-      } finally {
-        if (inFlightTokens.get(flightKey) === pending) inFlightTokens.delete(flightKey);
-      }
-    })();
-    inFlightTokens.set(flightKey, pending);
+  const pending = (async (): Promise<EnsuredVertexAccessToken> => {
+    const fresh = await repo.upstreams.getById(upstreamId);
+    if (!fresh) throw new Error(`Vertex upstream ${upstreamId} disappeared mid-token-refresh`);
+    const persisted = readVertexUpstreamState(fresh.state).accessToken;
+    if (persisted && isAccessTokenFresh(persisted)) {
+      inProcessTokenCache.set(upstreamId, { entry: persisted, cachedAt: Date.now(), credentialDigest });
+      return { entry: persisted, freshlyMinted: false };
+    }
+
+    const entry = await mintAccessToken(credentials, fetcher);
+    inProcessTokenCache.set(upstreamId, { entry, cachedAt: Date.now(), credentialDigest });
+    // Best-effort persistence: the live request can proceed with the minted
+    // token even if storage fails, costing only a re-mint once the in-process
+    // memo expires or on a cold isolate.
+    try {
+      await repo.upstreams.saveState(upstreamId, current => ({
+        ...readVertexUpstreamState(current),
+        accessToken: entry,
+      } satisfies VertexUpstreamState));
+    } catch (err) {
+      console.warn(`Failed to persist Vertex access token for ${upstreamId}:`, err);
+    }
+    return { entry, freshlyMinted: true };
+  })();
+
+  inFlightTokens.set(flightKey, pending);
+  try {
+    return await pending;
+  } finally {
+    inFlightTokens.delete(flightKey);
   }
-  return await pending;
 };
 
-export interface InvalidateVertexAccessTokenArgs {
+interface InvalidateVertexAccessTokenArgs {
   upstreamId: string;
   rejectedToken: string;
   repo: UpstreamRuntimeRepo;
 }
 
-// Drop a token Vertex rejected with 401 from both the isolate memo and
-// persisted state. Matching the rejected token prevents a delayed 401 from
-// evicting a newer token minted by a concurrent request.
+// Match `rejectedToken` before clearing so a delayed 401 cannot evict a newer
+// token minted by a concurrent request.
 export const invalidateVertexAccessToken = async ({
   upstreamId,
   rejectedToken,

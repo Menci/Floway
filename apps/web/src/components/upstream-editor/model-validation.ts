@@ -10,23 +10,26 @@ export interface ModelValidationIssue {
   message: string;
 }
 
-export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind?: UpstreamKind): ModelValidationIssue[] => {
+export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind: UpstreamKind): ModelValidationIssue[] => {
   const issues: ModelValidationIssue[] = [];
-  if (model.upstreamModelId.trim() === '') {
+  const hasUpstreamModelId = model.upstreamModelId.trim() !== '';
+  if (!hasUpstreamModelId) {
     issues.push({ field: 'upstreamModelId', message: 'models.editor.upstreamIdRequired' });
-  } else if (upstreamKind === 'vertex' && !isValidVertexModelId(model.upstreamModelId)) {
-    issues.push({ field: 'upstreamModelId', message: 'models.editor.vertexModelIdInvalid' });
   }
   if (Object.keys(model.endpoints).length === 0) {
     issues.push({ field: 'endpoints', message: 'models.editor.endpointsRequired' });
   }
 
   if (upstreamKind === 'vertex') {
+    const validVertexId = hasUpstreamModelId && isValidVertexModelId(model.upstreamModelId);
+    if (hasUpstreamModelId && !validVertexId) {
+      issues.push({ field: 'upstreamModelId', message: 'models.editor.vertexModelIdInvalid' });
+    }
     if (model.kind !== 'chat') {
       issues.push({ field: 'configuration', message: 'models.editor.vertexChatOnly' });
     } else if (Object.keys(model.endpoints).some(key => !isVertexEndpointKey(key))) {
       issues.push({ field: 'endpoints', message: 'models.editor.vertexEndpointsInvalid' });
-    } else if (model.endpoints.anthropicMessages !== undefined && isValidVertexModelId(model.upstreamModelId) && !isAnthropicVertexModelId(model.upstreamModelId)) {
+    } else if (model.endpoints.anthropicMessages !== undefined && validVertexId && !isAnthropicVertexModelId(model.upstreamModelId)) {
       issues.push({ field: 'endpoints', message: 'models.editor.vertexAnthropicPublisher' });
     }
   }
@@ -66,5 +69,5 @@ export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind?:
   return issues;
 };
 
-export const modelsAreValid = (models: readonly UpstreamModelConfig[], upstreamKind?: UpstreamKind) =>
+export const modelsAreValid = (models: readonly UpstreamModelConfig[], upstreamKind: UpstreamKind) =>
   models.every(model => modelValidationIssues(model, upstreamKind).length === 0);

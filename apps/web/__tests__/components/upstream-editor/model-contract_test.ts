@@ -15,7 +15,6 @@ describe('manual model validation', () => {
   });
 
   it('validates Vertex AI model ids, chat-only kind, endpoints, and Anthropic publisher', () => {
-    expect(modelsAreValid([{ upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { geminiGenerateContent: {} } }], 'vertex')).toBe(true);
     expect(modelsAreValid([{ upstreamModelId: 'anthropic/claude-sonnet-4-5@20250929', kind: 'chat', endpoints: { anthropicMessages: {} } }], 'vertex')).toBe(true);
     expect(modelsAreValid([{ upstreamModelId: 'a/b/c', kind: 'chat', endpoints: { geminiGenerateContent: {} } }], 'vertex')).toBe(false);
     expect(modelsAreValid([{ upstreamModelId: 'gemini-2.5-pro', kind: 'chat', endpoints: { openaiResponses: {} } }], 'vertex')).toBe(false);

@@ -46,7 +46,7 @@ const projectManualEntries = (
   manualModels: readonly UpstreamModelConfig[],
 ): UpstreamModelEntry[] => {
   if (hasLocalManualCatalog(record.kind)) {
-    return projectLocalManualCatalog({ ...record, kind: record.kind }, manualModels).map(model => ({ source: 'manual', model }));
+    return projectLocalManualCatalog(record, manualModels).map(model => ({ source: 'manual', model }));
   }
   if (record.kind === 'custom') {
     return projectCustomManualModels(record, manualModels).map(model => ({ source: 'manual', model }));

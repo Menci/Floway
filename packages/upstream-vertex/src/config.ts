@@ -1,13 +1,14 @@
-import { credentialsProjectId, parseVertexCredentials } from './credentials.ts';
-import { assertAnthropicPublisher, assertVertexModelId, isVertexEndpointKey, VERTEX_CHAT_ENDPOINT_KEYS } from './model-id.ts';
+import { credentialsProjectId, parseVertexCredentials, type VertexCredentials } from './credentials.ts';
+import { assertVertexManualModel } from './model-id.ts';
 import { type UpstreamModelConfig, type UpstreamRecord, isRecord, modelsField } from '@floway-dev/upstream';
 
 export interface VertexUpstreamConfig {
-  // The Google Cloud project whose Vertex AI quota serves the calls.
+  // Target Google Cloud project for Vertex resource paths, and fallback quota
+  // project when an `authorized_user` credential omits `quota_project_id`.
   projectId: string;
-  // `global`, a multi-region (`us`, `eu`), or a region such as `us-east5`.
+  // `global`, a multi-region, or a regional location such as `us-east5`.
   location: string;
-  // The verbatim text of application_default_credentials.json.
+  // Trimmed JSON text of an ADC (`authorized_user`) or service account (`service_account`) document.
   credentials: string;
 }
 
@@ -18,7 +19,7 @@ export type VertexUpstreamRecord = UpstreamRecord & {
 
 // Project ids are 6-30 characters of lowercase letters, digits, and hyphens,
 // optionally behind the `domain:` prefix of a domain-scoped project.
-// https://cloud.google.com/resource-manager/docs/creating-managing-projects#identifying_projects
+// https://cloud.google.com/resource-manager/docs/creating-managing-projects#identifiers
 const PROJECT_ID = /^(?:[a-z0-9.-]+:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 // A location is one DNS label: it becomes part of the regional host name.
 const LOCATION = /^[a-z][a-z0-9-]*[a-z0-9]$/;
@@ -30,7 +31,7 @@ const optionalTrimmedString = (value: unknown, label: string): string | undefine
   return trimmed === '' ? undefined : trimmed;
 };
 
-export const parseVertexUpstreamConfig = (value: unknown): VertexUpstreamConfig => {
+const parseVertexConfig = (value: unknown): { config: VertexUpstreamConfig; credentials: VertexCredentials } => {
   if (!isRecord(value)) throw new Error('Malformed vertex upstream config: config must be an object');
 
   const rawCredentials = optionalTrimmedString(value.credentials, 'credentials');
@@ -47,41 +48,31 @@ export const parseVertexUpstreamConfig = (value: unknown): VertexUpstreamConfig 
   }
   if (!PROJECT_ID.test(projectId)) throw new Error(`Malformed vertex upstream config: projectId ${projectId} is not a Google Cloud project id`);
 
-  return { projectId, location, credentials: rawCredentials };
+  return { config: { projectId, location, credentials: rawCredentials }, credentials };
 };
 
-export const assertVertexUpstreamRecord = (record: UpstreamRecord): VertexUpstreamRecord => {
+export const parseVertexUpstreamRecord = (record: UpstreamRecord): { record: VertexUpstreamRecord; credentials: VertexCredentials } => {
   if (record.kind !== 'vertex') throw new Error(`Expected vertex upstream record, got ${record.kind}`);
-  return { ...record, kind: 'vertex', config: parseVertexUpstreamConfig(record.config) };
+  const { config, credentials } = parseVertexConfig(record.config);
+  return { record: { ...record, kind: 'vertex', config }, credentials };
 };
+
+export const assertVertexUpstreamRecord = (record: UpstreamRecord): VertexUpstreamRecord =>
+  parseVertexUpstreamRecord(record).record;
 
 // The cached OAuth access token belongs to the stored ADC document, not to
 // location or project overrides, so editing anything else preserves it.
 export const vertexStateSurvivesConfigChange = (previous: unknown, next: VertexUpstreamConfig): boolean =>
-  parseVertexUpstreamConfig(previous).credentials === next.credentials;
+  parseVertexConfig(previous).config.credentials === next.credentials;
 
 export const validateVertexManualModels = (value: unknown): UpstreamModelConfig[] => {
   const models = modelsField(value, 'vertex');
   if (models.length === 0) throw new Error('Malformed vertex upstream config: models must be a non-empty array');
   for (const model of models) {
     try {
-      assertVertexModelId(model.upstreamModelId);
+      assertVertexManualModel(model);
     } catch (cause) {
       throw new Error(`Malformed vertex upstream config: ${(cause as Error).message}`, { cause });
-    }
-    const unsupported = Object.keys(model.endpoints).filter(key => !isVertexEndpointKey(key));
-    if (unsupported.length > 0) {
-      throw new Error(`Malformed vertex upstream config: model ${model.upstreamModelId} declares ${unsupported.join(', ')}; Vertex AI serves only ${VERTEX_CHAT_ENDPOINT_KEYS.join(', ')}`);
-    }
-    if (model.kind !== 'chat') {
-      throw new Error(`Malformed vertex upstream config: model ${model.upstreamModelId} has kind ${model.kind}; Vertex AI serves only chat models`);
-    }
-    if (model.endpoints.anthropicMessages !== undefined) {
-      try {
-        assertAnthropicPublisher(model.upstreamModelId);
-      } catch (cause) {
-        throw new Error(`Malformed vertex upstream config: ${(cause as Error).message}`, { cause });
-      }
     }
   }
   return models;

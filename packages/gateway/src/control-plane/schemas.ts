@@ -211,9 +211,9 @@ const azureConfigSchema = z.object({
   apiKey: z.string().exactOptional(),
 });
 
-// `credentials` is the verbatim application_default_credentials.json; the
-// provider parses it. A blank project falls back to the one the credentials
-// name.
+// `credentials` is the JSON text of application_default_credentials.json,
+// parsed by `@floway-dev/upstream-vertex`. A blank `projectId` falls back to
+// the project named in the credentials.
 const vertexConfigSchema = z.object({
   projectId: z.string().exactOptional(),
   location: z.string().min(1),

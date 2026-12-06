@@ -147,7 +147,6 @@ export function ModelDetail({
             </Field>
             <Field className="min-w-0" label={t('models.editor.kind')}>
               <Dropdown readOnly={fieldsReadOnly} selectedOptions={[row.config.kind]} value={modelKindLabel(row.config.kind)} onOptionSelect={(_, data) => data.optionValue !== undefined && setKind(data.optionValue as UpstreamModelConfig['kind'])}>
-                {/* A kind is offered only where the upstream can save it. */}
                 {modelKindsFor(record.kind).map(kind => <Option key={kind} value={kind}>{modelKindLabel(kind)}</Option>)}
               </Dropdown>
             </Field>

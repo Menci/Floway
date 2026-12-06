@@ -85,9 +85,10 @@ export const configuredEndpoints = (configured: ModelEndpoints): ModelEndpoints 
 // conversion. Chat and image models may be served by more than one endpoint, so
 // a selection already made inside the family is kept and only an empty one
 // falls back to the family default.
-// `providerKind` decides which per-model targets the operator may author: only a
-// custom upstream leaves the wire dialect open, so Azure, Ollama, and Copilot
-// rows never carry one.
+// `upstreamKind` decides both the chat endpoint family kept for chat models
+// (Vertex restricts chat models to `VERTEX_CHAT_ENDPOINT_KEYS`) and whether a
+// `decision` row carries a `decisionTarget` (only a custom upstream leaves the
+// wire dialect open).
 export const shapeForKind = (
   kind: ModelKind,
   current: { endpoints: ModelEndpoints; rerankTarget?: RerankTarget; decisionTarget?: DecisionTarget },

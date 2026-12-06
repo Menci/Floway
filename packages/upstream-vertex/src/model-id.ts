@@ -1,16 +1,16 @@
 // Pure Vertex model identity and endpoint rules shared with the browser editor.
 
+import type { UpstreamModelConfig } from '@floway-dev/upstream/browser';
+
 export const VERTEX_CHAT_ENDPOINT_KEYS = [
   'openaiChatCompletions',
   'anthropicMessages',
   'geminiGenerateContent',
 ] as const;
 
-export type VertexEndpointKey = (typeof VERTEX_CHAT_ENDPOINT_KEYS)[number];
-
 const VERTEX_ENDPOINT_SET = new Set<string>(VERTEX_CHAT_ENDPOINT_KEYS);
 
-export const isVertexEndpointKey = (key: string): key is VertexEndpointKey => VERTEX_ENDPOINT_SET.has(key);
+export const isVertexEndpointKey = (key: string): boolean => VERTEX_ENDPOINT_SET.has(key);
 
 // An operator may write a model as `publisher/model`, the form the
 // OpenAI-compatible endpoint takes, or bare.
@@ -22,29 +22,43 @@ export const splitVertexModelId = (upstreamModelId: string): { publisher: string
     : { publisher: upstreamModelId.slice(0, slash), model: upstreamModelId.slice(slash + 1) };
 };
 
-export const isValidVertexModelId = (upstreamModelId: string): boolean => {
-  const { publisher, model } = splitVertexModelId(upstreamModelId);
-  return !((publisher !== undefined && publisher.trim() === '') || model.trim() === '' || model.includes('/'));
-};
+const isValidParts = ({ publisher, model }: { publisher: string | undefined; model: string }): boolean =>
+  !((publisher !== undefined && publisher.trim() === '') || model.trim() === '' || model.includes('/'));
 
-export const assertVertexModelId = (upstreamModelId: string): { publisher: string | undefined; model: string } => {
-  if (!isValidVertexModelId(upstreamModelId)) {
+export const isValidVertexModelId = (upstreamModelId: string): boolean =>
+  isValidParts(splitVertexModelId(upstreamModelId));
+
+const assertVertexModelId = (upstreamModelId: string): { publisher: string | undefined; model: string } => {
+  const parts = splitVertexModelId(upstreamModelId);
+  if (!isValidParts(parts)) {
     throw new Error(`Vertex model id ${upstreamModelId} must be a bare model id or publisher/model`);
   }
-  return splitVertexModelId(upstreamModelId);
+  return parts;
 };
 
-// Claude is Anthropic's publisher model, so only a bare id or an `anthropic/`
-// one reaches the Anthropic Messages surface.
 export const isAnthropicVertexModelId = (upstreamModelId: string): boolean => {
-  if (!isValidVertexModelId(upstreamModelId)) return false;
-  const { publisher } = splitVertexModelId(upstreamModelId);
-  return publisher === undefined || publisher === 'anthropic';
+  const parts = splitVertexModelId(upstreamModelId);
+  return isValidParts(parts) && (parts.publisher === undefined || parts.publisher === 'anthropic');
 };
 
-export const assertAnthropicPublisher = (upstreamModelId: string): void => {
-  const { publisher } = assertVertexModelId(upstreamModelId);
+export const assertAnthropicPublisher = (upstreamModelId: string): string => {
+  const { publisher, model } = assertVertexModelId(upstreamModelId);
   if (publisher !== undefined && publisher !== 'anthropic') {
     throw new Error(`Vertex model ${upstreamModelId} is published by ${publisher}, not anthropic, so it has no Anthropic Messages surface`);
+  }
+  return model;
+};
+
+export const assertVertexManualModel = (model: Pick<UpstreamModelConfig, 'upstreamModelId' | 'kind' | 'endpoints'>): void => {
+  assertVertexModelId(model.upstreamModelId);
+  const unsupported = Object.keys(model.endpoints).filter(key => !isVertexEndpointKey(key));
+  if (unsupported.length > 0) {
+    throw new Error(`model ${model.upstreamModelId} declares ${unsupported.join(', ')}; Vertex AI serves only ${VERTEX_CHAT_ENDPOINT_KEYS.join(', ')}`);
+  }
+  if (model.kind !== 'chat') {
+    throw new Error(`model ${model.upstreamModelId} has kind ${model.kind}; Vertex AI serves only chat models`);
+  }
+  if (model.endpoints.anthropicMessages !== undefined) {
+    assertAnthropicPublisher(model.upstreamModelId);
   }
 };

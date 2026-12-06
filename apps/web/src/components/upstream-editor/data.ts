@@ -109,7 +109,7 @@ export const loadEditorAux = async (upstreamId?: string): Promise<EditorAuxData>
 
 // Kinds whose catalog is exactly the operator's manual models, so there is no
 // upstream listing to fetch or a cache to report on.
-export const hasLocalManualCatalog = (record: UpstreamRecord): boolean =>
+export const hasLocalManualCatalog = (record: UpstreamRecord): record is Extract<UpstreamRecord, { kind: 'azure' | 'vertex' }> =>
   record.kind === 'azure' || record.kind === 'vertex';
 
 // Whether a saved upstream has what it takes to fetch its model catalog.
@@ -141,7 +141,7 @@ export const modelsEditable = (editLevel: UpstreamEditLevel): boolean => editLev
 // For other kinds the catalog is the provider's, and the editor can only
 // enable and disable what it lists.
 export const manualModelsSupported = (record: UpstreamRecord): record is Extract<UpstreamRecord, { kind: 'custom' | 'azure' | 'vertex' | 'ollama' }> =>
-  record.kind === 'custom' || record.kind === 'azure' || record.kind === 'vertex' || record.kind === 'ollama';
+  record.kind === 'custom' || record.kind === 'ollama' || hasLocalManualCatalog(record);
 
 export interface ModelCatalogFetch {
   /** Null when the request produced no new catalog. */
@@ -223,9 +223,9 @@ export const valuesFromRecord = (record: UpstreamRecord): UpstreamEditorValues =
     : record.kind === 'azure' || record.kind === 'ollama' || record.kind === 'kimi-code'
       ? withApiKeyField(record.config)
       : record.kind === 'vertex'
-        // The credentials field registers `config.credentials` and the project
-        // field `config.projectId`, so both open present, like the API key.
-        ? { ...structuredClone(record.config), projectId: record.config.projectId ?? '', credentials: record.config.credentials ?? '' }
+        // Redacted Vertex records omit `config.credentials` while the editor
+        // registers it, so seed an empty string like `withApiKeyField`.
+        ? { ...structuredClone(record.config), credentials: record.config.credentials ?? '' }
         : structuredClone(record.config);
   const manualModels = manualModelsSupported(record) ? structuredClone(record.manual_models) : [];
   return {
@@ -251,9 +251,10 @@ const configFromValues = (record: UpstreamRecord, values: UpstreamEditorValues):
   // it would let the config merge restore the stored key.
   if (typeof config.apiKey === 'string') config.apiKey = config.apiKey.trim();
   if (record.kind === 'vertex') {
-    for (const field of ['projectId', 'location', 'credentials'] as const) {
-      if (typeof config[field] === 'string') config[field] = config[field].trim();
-    }
+    const vertex = config as unknown as Extract<UpstreamRecord, { kind: 'vertex' }>['config'];
+    vertex.projectId = vertex.projectId.trim();
+    vertex.location = vertex.location.trim();
+    if (vertex.credentials !== undefined) vertex.credentials = vertex.credentials.trim();
   }
   if (record.kind === 'custom') {
     const custom = config as Record<string, unknown>;

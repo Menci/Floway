@@ -23,9 +23,13 @@ export const hasLocalManualCatalog = (kind: UpstreamRecord['kind']): kind is 'az
 export const supportsManualModels = (kind: UpstreamRecord['kind']): kind is 'custom' | 'azure' | 'vertex' | 'ollama' =>
   kind === 'custom' || kind === 'ollama' || hasLocalManualCatalog(kind);
 
-// Projects a local manual catalog without touching the network.
-export const projectLocalManualCatalog = (record: UpstreamRecord & { kind: 'azure' | 'vertex' }, manualModels: readonly UpstreamModelConfig[]): UpstreamModel[] =>
-  record.kind === 'azure' ? projectAzureModels(record, manualModels) : projectVertexModels(record, manualModels);
+export const projectLocalManualCatalog = (record: UpstreamRecord, manualModels: readonly UpstreamModelConfig[]): UpstreamModel[] => {
+  switch (record.kind) {
+  case 'azure': return projectAzureModels(record, manualModels);
+  case 'vertex': return projectVertexModels(record, manualModels);
+  default: throw new Error(`Upstream kind ${record.kind} does not have a local manual catalog`);
+  }
+};
 
 export const upstreamRequiresNetworkForModels = (record: Pick<UpstreamRecord, 'kind' | 'config'>): boolean => {
   if (hasLocalManualCatalog(record.kind)) return false;
@@ -194,7 +198,7 @@ const runSavedRefresh = async (input: {
   try {
     if (!requiresNetwork) {
       models = hasLocalManualCatalog(record.kind)
-        ? projectLocalManualCatalog({ ...record, kind: record.kind }, manualModels)
+        ? projectLocalManualCatalog(record, manualModels)
         : projectCustomModels(record, manualModels);
     } else {
       const createFetcher = input.mode === 'explicit' ? createValidatedPerRequestFetcher : createPerRequestFetcher;

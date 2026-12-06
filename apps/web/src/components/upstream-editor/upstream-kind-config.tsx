@@ -232,8 +232,6 @@ function VertexConfig({ readOnly, record }: { readOnly: boolean; record: Extract
   const { t } = useTranslation();
   const { control, getValues, setValue } = useFormContext<ValuesForKind<'vertex'>>();
   const redacted = record.config.credentials === undefined && record.config.credentialsSet === true;
-  // A saved or read-only credential opens masked; a new editable upstream
-  // opens on the box the document is pasted into.
   const [visible, setVisible] = useState(() => !readOnly && !redacted && !getValues('config.credentials'));
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -258,7 +256,7 @@ function VertexConfig({ readOnly, record }: { readOnly: boolean; record: Extract
       <Controller
         control={control}
         name="config.credentials"
-        render={({ field }) => visible && !redacted
+        render={({ field }) => visible
           ? <Textarea className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder='{ "type": "authorized_user", … }' readOnly={readOnly} ref={field.ref} rows={8} spellCheck={false} value={field.value ?? ''} />
           // Single-line password inputs strip newlines per HTML spec, so masked
           // display stays read-only with a placeholder mask while multi-line

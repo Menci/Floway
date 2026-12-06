@@ -1,12 +1,11 @@
 -- Replace the enumerated `upstreams.kind` CHECK constraint with a non-empty
--- check so adding a new upstream kind no longer forces rebuilding `upstreams`
+-- check so adding a new upstream kind does not require rebuilding `upstreams`
 -- and its referencing tables; valid kinds are enforced in application code.
 --
--- SQLite cannot alter a CHECK constraint in place, so `upstreams` is rebuilt
--- one last time. Under `PRAGMA foreign_keys = ON` dropping it runs an implicit
--- DELETE that cascades into every table referencing `upstreams(id)`, so those
--- children are snapshotted first and restored, indexes included, after the
--- rebuild.
+-- SQLite cannot alter a CHECK constraint in place, so `upstreams` is rebuilt.
+-- Under `PRAGMA foreign_keys = ON`, dropping it runs an implicit DELETE that
+-- cascades into every table referencing `upstreams(id)`, so those children
+-- are snapshotted, dropped, and restored (indexes included) around the rebuild.
 
 CREATE TABLE _migration_0105_proxy_upstream_backoffs AS
 SELECT proxy_id, upstream_id, fail_count, expires_at, last_error, last_error_at

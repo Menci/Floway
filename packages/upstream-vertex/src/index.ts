@@ -7,5 +7,5 @@ export const vertexUpstreamModule: UpstreamModule = {
   defaultFlags: VERTEX_DEFAULT_FLAGS,
 };
 export { assertVertexUpstreamRecord, validateVertexManualModels, vertexStateSurvivesConfigChange, type VertexUpstreamConfig } from './config.ts';
-export { assertVertexUpstreamState, emptyVertexUpstreamState, readVertexUpstreamState, type VertexAccessTokenEntry, type VertexUpstreamState } from './state.ts';
+export { assertVertexUpstreamState, type VertexUpstreamState } from './state.ts';
 export { projectVertexModels } from './upstream.ts';

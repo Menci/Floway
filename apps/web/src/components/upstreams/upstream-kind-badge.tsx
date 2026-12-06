@@ -127,7 +127,6 @@ const upstreamKindIconUrls: Record<Exclude<UpstreamKind, 'custom'>, string> = {
 // ServerRegular's 16px height inside a 20px box.
 const upstreamKindIconMaskSizes: Record<Exclude<UpstreamKind, 'custom'>, string> = {
   azure: '85% 85%',
-  // The mark spans its whole 24-unit viewBox height, so 16/20 of the box.
   vertex: '80% 80%',
   copilot: '100% 100%',
   chatgpt: '80% 80%',

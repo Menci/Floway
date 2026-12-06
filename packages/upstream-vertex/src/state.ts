@@ -1,6 +1,5 @@
-// Gateway-managed Vertex AI upstream state, persisted in upstreams.state_json.
-// Holds the minted OAuth access token so cold isolates and worker restarts
-// reuse a valid bearer instead of exchanging credentials on every cold start.
+// Gateway-managed Vertex AI state persisted in `upstreams.state_json` so
+// minted OAuth access tokens survive worker restarts and cold isolates.
 
 import { isRecord } from '@floway-dev/upstream';
 
@@ -22,18 +21,18 @@ const ALLOWED_TOKEN_KEYS: Record<keyof VertexAccessTokenEntry, true> = {
   expiresAt: true,
 };
 
-const assertVertexAccessTokenEntry = (value: unknown, where: string): void => {
-  if (!isRecord(value)) throw new TypeError(`${where} must be a plain object`);
+const assertVertexAccessTokenEntry = (value: unknown): void => {
+  if (!isRecord(value)) throw new TypeError('VertexUpstreamState.accessToken must be a plain object');
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(ALLOWED_TOKEN_KEYS, key)) {
-      throw new TypeError(`${where} has unexpected key '${key}'`);
+      throw new TypeError(`VertexUpstreamState.accessToken has unexpected key '${key}'`);
     }
   }
   if (typeof value.token !== 'string' || value.token === '') {
-    throw new TypeError(`${where}.token must be a non-empty string`);
+    throw new TypeError('VertexUpstreamState.accessToken.token must be a non-empty string');
   }
   if (typeof value.expiresAt !== 'number' || !Number.isFinite(value.expiresAt)) {
-    throw new TypeError(`${where}.expiresAt must be a finite number`);
+    throw new TypeError('VertexUpstreamState.accessToken.expiresAt must be a finite number');
   }
 };
 
@@ -45,16 +44,12 @@ export function assertVertexUpstreamState(value: unknown): asserts value is Vert
     }
   }
   if (value.accessToken !== null && value.accessToken !== undefined) {
-    assertVertexAccessTokenEntry(value.accessToken, 'VertexUpstreamState.accessToken');
+    assertVertexAccessTokenEntry(value.accessToken);
   }
 }
 
-export const emptyVertexUpstreamState = (): VertexUpstreamState => ({
-  accessToken: null,
-});
-
 export const readVertexUpstreamState = (raw: unknown): VertexUpstreamState => {
-  if (raw === null || raw === undefined) return emptyVertexUpstreamState();
+  if (raw === null || raw === undefined) return { accessToken: null };
   assertVertexUpstreamState(raw);
   return {
     accessToken: raw.accessToken ?? null,

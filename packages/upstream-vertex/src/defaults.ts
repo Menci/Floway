@@ -20,9 +20,6 @@ export const VERTEX_DEFAULT_FLAGS: FlagDefaults = {
   'rewrite-disallowed-mid-conv-system-to-user': false,
   'rewrite-developer-to-system': false,
   'rewrite-system-to-developer': false,
-  // `x-anthropic-billing-header:` from Claude Code clients is meaningful only
-  // to the Anthropic subscription endpoint; strip it so it does not pollute
-  // the Vertex prompt-cache key.
   'strip-billing-attribution': true,
   'strip-prompt-cache-key': false,
   'usage-exclusive-cached-tokens': false,

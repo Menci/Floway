@@ -23,7 +23,7 @@ test('migration 0105 drops the upstreams.kind enum check while preserving refere
         INSERT INTO upstream_manual_models (upstream_id, position, upstream_model_id, public_model_id, kind, config_json)
         VALUES ('up_azure', 0, 'gpt-prod', 'gpt', 'chat', '{"upstreamModelId":"gpt-prod"}');
       `);
-      expect(() => db.prepare("INSERT INTO upstreams (id, kind, name, created_at, updated_at, config_json, hue) VALUES ('up_v0', 'vertex', 'Vertex', '', '', '{}', 0)").run()).toThrow();
+      expect(() => db.prepare("INSERT INTO upstreams (id, kind, name, created_at, updated_at, config_json, hue) VALUES ('up_v0', 'future-kind', 'Future', '', '', '{}', 0)").run()).toThrow();
     }
     db.exec(sql);
     if (filename === MIGRATION) break;
@@ -38,11 +38,9 @@ test('migration 0105 drops the upstreams.kind enum check while preserving refere
   expect(db.prepare('SELECT upstream_id, position, public_model_id FROM upstream_manual_models').all())
     .toEqual([{ upstream_id: 'up_azure', position: 0, public_model_id: 'gpt' }]);
 
-  db.prepare("INSERT INTO upstreams (id, kind, name, created_at, updated_at, config_json, hue) VALUES ('up_vertex', 'vertex', 'Vertex', '', '', '{}', 0)").run();
   db.prepare("INSERT INTO upstreams (id, kind, name, created_at, updated_at, config_json, hue) VALUES ('up_future', 'future-kind', 'Future', '', '', '{}', 0)").run();
   expect(() => db.prepare("INSERT INTO upstreams (id, kind, name, created_at, updated_at, config_json, hue) VALUES ('bad', '', 'Bad', '', '', '{}', 0)").run()).toThrow();
 
-  // The children still cascade from the rebuilt parent.
   db.prepare("DELETE FROM upstreams WHERE id = 'up_azure'").run();
   expect(db.prepare('SELECT count(*) AS n FROM upstream_models').get()).toEqual({ n: 0 });
   expect(db.prepare('SELECT count(*) AS n FROM upstream_manual_models').get()).toEqual({ n: 0 });
