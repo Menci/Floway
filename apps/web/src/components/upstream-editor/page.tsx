@@ -99,7 +99,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
   }).superRefine((values, ctx) => {
     if (values.modelPrefix && !modelPrefixIsValid(values.modelPrefix.prefix)) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.prefixInvalid', path: ['modelPrefix'] });
     if (values.modelPrefix?.addressable.length === 0) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.prefix', path: ['modelPrefix'] });
-    if (!modelsAreValid(values.manualModels)) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.models', path: ['manualModels'] });
+    if (!modelsAreValid(values.manualModels, record.kind)) ctx.addIssue({ code: 'custom', message: 'upstreams.editor.validation.models', path: ['manualModels'] });
     if (record.kind === 'custom') {
       const config = values.config as Extract<UpstreamRecord, { kind: 'custom' }>['config'];
       refineCustomIngressHeaderRules(config.ingressHeadersRules, ctx);
@@ -233,7 +233,7 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     }
     let yamlModelsChanged = false;
     if (modelsYamlDraft !== null) {
-      const parsed = parseModels(modelsYamlDraft.text, { allowRerank: record.kind === 'custom' });
+      const parsed = parseModels(modelsYamlDraft.text, record.kind);
       if (!parsed.ok) {
         setModelsYamlDraft({ ...modelsYamlDraft, error: parsed.message });
         return;

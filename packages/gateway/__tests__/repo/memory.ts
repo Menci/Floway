@@ -105,6 +105,7 @@ import { serializeStoredState } from '../../src/repo/upstream-json.ts';
 import { usageMetricRows } from '../../src/repo/usage-metrics.ts';
 import { bucketForTtftMs, bucketForTpotUs } from '../../src/shared/performance-histogram.ts';
 import { assertWebSearchBackendName, type WebSearchConfig } from '../../src/shared/web-search-backends.ts';
+import { hasLocalManualCatalog } from '../../src/upstreams/models-refresh.ts';
 import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
 import { addDecimalStrings, canonicalPricingSelectorKey, canonicalizePricingSelector, defaultUserPreferences, multiplyDecimalStrings, parseUserPreferences, tokenUsageUnattributedUserId, usageUpstreamDimensionValue, type BillingMetric, type DecimalString, type ModelKind, type PricingSelector, type UserPreferences } from '@floway-dev/protocols/common';
 import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, UpstreamGoneError, type UpstreamModel, type UpstreamModelConfig, type UpstreamModelSource, type UpstreamRecord } from '@floway-dev/upstream';
@@ -1144,7 +1145,7 @@ const dedupeMemoryModels = (entries: readonly UpstreamModelEntry[]): UpstreamMod
 };
 
 const memoryRequiresNetwork = (record: StoredUpstreamRecord): boolean => {
-  if (record.kind === 'azure') return false;
+  if (hasLocalManualCatalog(record.kind)) return false;
   if (record.kind === 'custom') {
     const cfg = record.config as { modelsFetch?: { enabled?: unknown } } | null;
     return cfg?.modelsFetch?.enabled !== false;

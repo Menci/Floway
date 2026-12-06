@@ -6,11 +6,13 @@ import { copilotUpstreamModule } from '@floway-dev/upstream-copilot';
 import { customUpstreamModule } from '@floway-dev/upstream-custom';
 import { kimiCodeUpstreamModule } from '@floway-dev/upstream-kimi-code';
 import { ollamaUpstreamModule } from '@floway-dev/upstream-ollama';
+import { vertexUpstreamModule } from '@floway-dev/upstream-vertex';
 
 const upstreamsByKind: Record<UpstreamKind, UpstreamModule> = {
   copilot: copilotUpstreamModule,
   custom: customUpstreamModule,
   azure: azureUpstreamModule,
+  vertex: vertexUpstreamModule,
   chatgpt: chatgptUpstreamModule,
   'claude-code': claudeCodeUpstreamModule,
   'kimi-code': kimiCodeUpstreamModule,

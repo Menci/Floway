@@ -517,7 +517,7 @@ export class SqlUpstreamRepo implements UpstreamRepo {
              models_cache_revision IS NOT ?
              OR models_cache_fetched_at IS NULL
              OR (
-               kind != 'azure'
+               kind NOT IN ('azure', 'vertex')
                AND NOT (kind = 'custom' AND coalesce(json_extract(config_json, '$.modelsFetch.enabled'), 1) = 0)
                AND models_cache_fetched_at <= ?
              )

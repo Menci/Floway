@@ -145,6 +145,10 @@ const en = {
           label: 'Azure',
           description: 'Azure OpenAI or Foundry',
         },
+        vertex: {
+          label: 'Vertex AI',
+          description: 'Google Cloud Vertex AI',
+        },
         copilot: {
           label: 'Copilot',
           description: 'GitHub Copilot account',
@@ -612,6 +616,17 @@ const en = {
           interval: 'Refresh interval (minutes)',
           invalid: 'Enter a nonnegative whole number of minutes.',
         },
+        vertex: {
+          projectId: 'Project ID',
+          projectIdHint: 'Google Cloud project addressed by Vertex requests, and fallback quota project when user credentials omit `quota_project_id`. Leave it blank to use the project named in the credentials.',
+          location: 'Location',
+          locationHint: '`global`, the `us` or `eu` multi-region, or a region such as `us-east5`.',
+          credentials: 'Application Default Credentials',
+          credentialsHint: 'Paste the contents of `application_default_credentials.json`. `gcloud auth application-default login` writes it to `~/.config/gcloud` on Linux and macOS and to `%APPDATA%\\gcloud` on Windows. A service account key file also works.',
+          loadFile: 'Load from file',
+          showCredentials: 'Show credentials',
+          hideCredentials: 'Hide credentials',
+        },
         kimiCode: {
           region: 'Region',
           regions: {
@@ -1017,6 +1032,10 @@ const en = {
         invalidEffort: 'Reasoning effort must include at least one supported level, and its default must be one of those levels.',
         invalidBudget: 'Maximum reasoning budget must be greater than or equal to the minimum.',
         upstreamIdRequired: 'Enter an upstream model ID.',
+        vertexModelIdInvalid: 'Enter a bare model ID or `publisher/model`.',
+        vertexChatOnly: 'Vertex AI supports only chat models.',
+        vertexEndpointsInvalid: 'Vertex AI supports only OpenAI Chat Completions, Anthropic Messages, and Gemini GenerateContent.',
+        vertexAnthropicPublisher: 'Anthropic Messages on Vertex AI requires a bare model ID or an `anthropic/` publisher prefix.',
         endpointsRequired: 'Select at least one supported endpoint.',
         rerankTargetRequired: 'Select a Rerank target for this endpoint.',
         rerankTargetUnexpected: 'Remove the Rerank target from a model that does not use the Rerank endpoint.',

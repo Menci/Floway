@@ -4,6 +4,7 @@ import {
   ChevronDown12Regular,
   EyeOffRegular,
   EyeRegular,
+  FolderOpenRegular,
   PlugConnectedRegular,
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState } from 'react';
@@ -31,6 +32,7 @@ import { ChoiceGroup } from '../ui/choice-group';
 import { Input, Switch, Textarea } from '../ui/fluent-form-controls';
 import { infoLabelSlot } from '../ui/info-label';
 import { CHECKBOX_LIST_CLASS, TWO_COLUMN_FORM_CLASS } from '../ui/layout';
+import { InlineMarkdown } from '../ui/markdown';
 import { OutcomeMessageBar } from '../ui/outcome-message-bar';
 import { SecretInput } from '../ui/secret-input';
 import { SwitchSetting } from '../ui/switch-setting';
@@ -79,6 +81,7 @@ export function UpstreamKindConfigSection({
 }) {
   if (record.kind === 'custom') return <CustomConfig readOnly={readOnly} />;
   if (record.kind === 'azure') return <AzureConfig readOnly={readOnly} />;
+  if (record.kind === 'vertex') return <VertexConfig key={`${record.id}:${record.updated_at}`} readOnly={readOnly} record={record} />;
   if (record.kind === 'ollama') return <OllamaConfig readOnly={readOnly} record={record} />;
   if (record.kind === 'kimi-code') return <KimiCodeConfig readOnly={readOnly} record={record} />;
   if (record.kind === 'copilot') return <CopilotConfig onPatch={onPatch} readOnly={readOnly} record={record} />;
@@ -223,6 +226,71 @@ function AzureConfig({ readOnly }: { readOnly: boolean }) {
       <Controller control={control} name="config.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder="https://resource.openai.azure.com/openai/v1" readOnly={readOnly} ref={field.ref} value={field.value} />} />
     </Field>
     <SecretField readOnly={readOnly} />
+  </div>;
+}
+
+function VertexConfig({ readOnly, record }: { readOnly: boolean; record: Extract<UpstreamRecord, { kind: 'vertex' }> }) {
+  const { t } = useTranslation();
+  const { control, getValues, setValue } = useFormContext<ValuesForKind<'vertex'>>();
+  const redacted = record.config.credentials === undefined && record.config.credentialsSet === true;
+  const [visible, setVisible] = useState(() => !readOnly && !redacted && !getValues('config.credentials'));
+  const [error, setError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const loadFile = async (file: File) => {
+    setError(null);
+    try {
+      const text = await file.text();
+      setValue('config.credentials', text, { shouldDirty: true });
+      setVisible(false);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+  return <div className="grid gap-4">
+    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.projectId'), <InlineMarkdown>{t('upstreams.editor.vertex.projectIdHint')}</InlineMarkdown>) }}>
+      <Controller control={control} name="config.projectId" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder="my-project" readOnly={readOnly} ref={field.ref} value={field.value} />} />
+    </Field>
+    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.location'), <InlineMarkdown>{t('upstreams.editor.vertex.locationHint')}</InlineMarkdown>) }}>
+      <Controller control={control} name="config.location" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder="global" readOnly={readOnly} ref={field.ref} value={field.value} />} />
+    </Field>
+    <Field label={{ children: infoLabelSlot(t('upstreams.editor.vertex.credentials'), <InlineMarkdown>{t('upstreams.editor.vertex.credentialsHint')}</InlineMarkdown>) }}>
+      <Controller
+        control={control}
+        name="config.credentials"
+        render={({ field }) => visible
+          ? <Textarea className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder='{ "type": "authorized_user", … }' readOnly={readOnly} ref={field.ref} rows={8} spellCheck={false} value={field.value ?? ''} />
+          // Single-line password inputs strip newlines per HTML spec, so masked
+          // display stays read-only with a placeholder mask while multi-line
+          // JSON editing happens in the revealed Textarea.
+          : <SecretInput
+              className="font-mono"
+              onBlur={field.onBlur}
+              readOnly
+              revealed={false}
+              value={redacted || Boolean(field.value) ? '••••••••••••••••' : ''}
+            />}
+      />
+    </Field>
+    {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
+    {(!redacted || !readOnly) && <div className="flex flex-wrap items-center gap-2">
+      {!redacted && <Button icon={visible ? <EyeOffRegular /> : <EyeRegular />} onClick={() => setVisible(value => !value)}>
+        {visible ? t('upstreams.editor.vertex.hideCredentials') : t('upstreams.editor.vertex.showCredentials')}
+      </Button>}
+      {!readOnly && <>
+        <Button icon={<FolderOpenRegular />} onClick={() => fileInput.current?.click()}>{t('upstreams.editor.vertex.loadFile')}</Button>
+        <input
+          accept=".json,application/json"
+          className="hidden"
+          onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) void loadFile(file);
+          }}
+          ref={fileInput}
+          type="file"
+        />
+      </>}
+    </div>}
   </div>;
 }
 

@@ -193,6 +193,9 @@ importers:
       '@floway-dev/upstream-ollama':
         specifier: workspace:*
         version: link:../../packages/upstream-ollama
+      '@floway-dev/upstream-vertex':
+        specifier: workspace:*
+        version: link:../../packages/upstream-vertex
       '@fluentui/react-charts':
         specifier: ^9.3.22
         version: 9.3.22(patch_hash=417a079919ce252b1c003999de6ff7a4279810d4a351e194b20141bc13b0bcba)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(scheduler@0.27.0)
@@ -420,6 +423,9 @@ importers:
       '@floway-dev/upstream-ollama':
         specifier: workspace:*
         version: link:../upstream-ollama
+      '@floway-dev/upstream-vertex':
+        specifier: workspace:*
+        version: link:../upstream-vertex
       '@hono/zod-validator':
         specifier: ^0.8.0
         version: 0.8.0(hono@4.13.21)(zod@4.4.3)
@@ -702,6 +708,19 @@ importers:
       '@floway-dev/interceptor':
         specifier: workspace:*
         version: link:../interceptor
+      '@floway-dev/protocols':
+        specifier: workspace:*
+        version: link:../protocols
+      '@floway-dev/upstream':
+        specifier: workspace:*
+        version: link:../upstream
+    devDependencies:
+      '@floway-dev/test-utils':
+        specifier: workspace:*
+        version: link:../test-utils
+
+  packages/upstream-vertex:
+    dependencies:
       '@floway-dev/protocols':
         specifier: workspace:*
         version: link:../protocols

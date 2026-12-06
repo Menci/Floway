@@ -3,12 +3,12 @@ import type { UpstreamChatModelConfig } from './model-config.ts';
 import type { ModelPrefixConfig } from './model-prefix.ts';
 import type { AliasSelection, AliasTarget, DecisionTarget, ModelKind, ModelEndpoints, ModelPricing, OpaqueBlobCompatibilityScope, PublicModelLimits, RerankTarget } from '@floway-dev/protocols/common';
 
-export const ALL_UPSTREAM_KINDS = ['copilot', 'custom', 'azure', 'chatgpt', 'claude-code', 'kimi-code', 'ollama'] as const;
+export const ALL_UPSTREAM_KINDS = ['copilot', 'custom', 'azure', 'vertex', 'chatgpt', 'claude-code', 'kimi-code', 'ollama'] as const;
 export type UpstreamKind = typeof ALL_UPSTREAM_KINDS[number];
 
-// Runtime narrow of an unvalidated string to `UpstreamKind`. The
-// DB CHECK constraint mirrors `ALL_UPSTREAM_KINDS`, but the type system
-// does not know that — narrow at every wire/DB boundary.
+// `upstreams.kind` only enforces `length(kind) > 0` in SQLite, so valid
+// `UpstreamKind` values are enforced in application code at every wire/DB
+// boundary.
 export const assertUpstreamKind = (kind: string): UpstreamKind => {
   if ((ALL_UPSTREAM_KINDS as readonly string[]).includes(kind)) return kind as UpstreamKind;
   throw new TypeError(`Invalid upstream kind: ${kind}`);
