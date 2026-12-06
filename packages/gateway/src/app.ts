@@ -5,7 +5,7 @@ import { logger } from 'hono/logger';
 
 import { AGENT_SETUP_ROUTE_PATH, agentSetupPublicRoutes } from './control-plane/agent-setup.ts';
 import { controlPlaneRoutes } from './control-plane/routes.ts';
-import type { PipelineRuntimeBindings } from './data-plane/pipelines/common/facts.ts';
+import type { PipelineRuntimeBindings } from './data-plane/pipelines/common/space.ts';
 import { mountDataPlane } from './data-plane/routes.ts';
 import { type AuthVars, authMiddleware } from './middleware/auth.ts';
 import { internalErrorResponse } from './middleware/internal-error-response.ts';

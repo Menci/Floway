@@ -2,16 +2,16 @@ import { jsonrepair } from 'jsonrepair';
 
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
-import type { GatewayServices } from '../../../../common/facts.ts';
+import type { GatewayServices } from '../../../../common/space.ts';
 import { SidecarDomain } from '../../../common/sidecar-codec.ts';
+import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
   isAbortedUpstreamStreamError,
   openaiResponsesBodySpace,
   openaiResponsesInputProtocolError,
   upstreamStreamErrorMessage,
   upstreamStreamErrorToError,
-} from '../../facts.ts';
-import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
+} from '../../space.ts';
 import {
   err,
   ok,
@@ -48,7 +48,7 @@ import type { SidecarCodec } from '@floway-dev/translate';
 import {
   internalDebugErrorFields,
   toInternalDebugError,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type OpenAIImagesEditsRequest,
   type ProtocolError,
   type UpstreamModel,
@@ -59,17 +59,17 @@ import {
 export interface HostedToolsSubRequestEntries {
   readonly imageGenerations: CompiledPipeline<
     { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesGenerationsPayload },
-    { http: HttpResponseFact | null; outcome: UpstreamOutcome<'openaiImagesGenerations'> },
+    { http: HttpResponseHead | null; outcome: UpstreamOutcome<'openaiImagesGenerations'> },
     GatewayServices
   >;
   readonly imageEdits: CompiledPipeline<
     { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesEditsRequest },
-    { http: HttpResponseFact | null; outcome: UpstreamOutcome<'openaiImagesEdits'> },
+    { http: HttpResponseHead | null; outcome: UpstreamOutcome<'openaiImagesEdits'> },
     GatewayServices
   >;
   readonly alphaSearch: CompiledPipeline<
     { 'http.headers': HttpHeaders; payload: Record<string, unknown> },
-    { http: HttpResponseFact | null; outcome: UpstreamOutcome<'alphaSearch'> },
+    { http: HttpResponseHead | null; outcome: UpstreamOutcome<'alphaSearch'> },
     GatewayServices
   >;
 }

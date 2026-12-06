@@ -1,9 +1,9 @@
 import {
-  defineGatewayOpFacts,
-  type GatewayOpRequestFacts,
-  type GatewayOpResponseFacts,
+  defineGatewayOpSpace,
+  type GatewayOpRequest,
+  type GatewayOpResponse,
   type GatewayServices,
-} from './facts.ts';
+} from './space.ts';
 import {
   enumerateModelCandidates,
   type GatewayModelCandidate,
@@ -22,8 +22,8 @@ export interface ResolveCandidatesStageOptions {
 
 export const createResolveCandidatesStage = <Op extends UpstreamOp>(
   options: ResolveCandidatesStageOptions,
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
-  const space = defineGatewayOpFacts<Op>();
+): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
+  const space = defineGatewayOpSpace<Op>();
   const stageName = options.name ?? `gateway:resolve-candidates:${options.kind}`;
 
   return space.defineStage({

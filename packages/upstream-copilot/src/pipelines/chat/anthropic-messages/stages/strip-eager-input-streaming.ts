@@ -1,7 +1,7 @@
-import { defineCopilotOpFacts } from '../../../dispatch.ts';
+import { defineCopilotOpSpace } from '../../../dispatch.ts';
 import { required } from '@floway-dev/pipeline';
 
-const space = defineCopilotOpFacts<'anthropicMessages'>();
+const space = defineCopilotOpSpace<'anthropicMessages'>();
 
 /**
  * `eager_input_streaming` is a per-tool property in the Anthropic Messages API

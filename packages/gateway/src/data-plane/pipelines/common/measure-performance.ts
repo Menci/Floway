@@ -1,10 +1,10 @@
 import {
-  defineGatewayOpFacts,
-  type GatewayOpRequestFacts,
-  type GatewayOpResponseFacts,
+  defineGatewayOpSpace,
+  type GatewayOpRequest,
+  type GatewayOpResponse,
   type GatewayServices,
   type UsageEntry,
-} from './facts.ts';
+} from './space.ts';
 import { persistPerformanceSample } from '../../shared/telemetry/performance.ts';
 import { optional, required, type Stage } from '@floway-dev/pipeline';
 import type {
@@ -37,8 +37,8 @@ const sumOutputTokens = (entries: readonly UsageEntry[]): number => {
 
 export const createMeasurePerformanceStage = <Op extends UpstreamOp>(
   options: MeasurePerformanceStageOptions<Op>,
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
-  const space = defineGatewayOpFacts<Op>();
+): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
+  const space = defineGatewayOpSpace<Op>();
   const stageName = options.name ?? `gateway:measure-performance:${options.operation}`;
 
   return space.defineStage({

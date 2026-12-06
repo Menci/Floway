@@ -10,7 +10,7 @@ import {
 } from '../../common/index.ts';
 import {
   collectStream,
-  defineChatOpFacts,
+  defineChatOpSpace,
   type StreamCollector,
 } from '../common/index.ts';
 import {
@@ -37,7 +37,7 @@ import {
   encodeJsonBody,
   jsonProtocolError,
   toInternalDebugError,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type ProtocolError,
 } from '@floway-dev/upstream';
 
@@ -46,7 +46,7 @@ export interface OpenAIChatCompletionsDelivery {
   readonly includeUsageChunk: boolean;
 }
 
-export const openaiChatCompletionsFacts = defineChatOpFacts<
+export const openaiChatCompletionsSpace = defineChatOpSpace<
   'openaiChatCompletions',
   OpenAIChatCompletionsDelivery
 >();
@@ -94,7 +94,7 @@ export const openaiChatCompletionsPanicResponse = (error: unknown): Response =>
 
 export const renderOpenAIChatCompletionsError = (
   error: ProtocolError,
-  http: HttpResponseFact | null,
+  http: HttpResponseHead | null,
 ) => renderUpstreamErrorResponse(error, {
   http,
   wrapNonJson: (text, status) => ({
@@ -116,7 +116,7 @@ const encodeOpenAISseFailure = (
   return textEncoder.encode(serializeSseFrame(sseFrame(JSON.stringify(payload))));
 };
 
-const jsonHeadersFromUpstream = (http: HttpResponseFact | null): HttpHeaders => {
+const jsonHeadersFromUpstream = (http: HttpResponseHead | null): HttpHeaders => {
   const filtered = http === null ? [] : filterResponseHeaders(http.headers, { stripContentType: true });
   return setHeader(filtered, 'content-type', 'application/json');
 };
@@ -166,7 +166,7 @@ export const createEncodeOpenAIChatCompletionsHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return openaiChatCompletionsFacts.defineStage({
+  return openaiChatCompletionsSpace.defineStage({
     name: 'openai-chat-completions:encode-http',
     needs: { delivery: required },
     through: {

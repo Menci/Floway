@@ -21,41 +21,41 @@ export type {
 } from './compose.ts';
 
 export {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   jsonProtocolError,
   textProtocolError,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
-  upstreamBaseFacts,
+  upstreamBaseSpace,
   upstreamHttpProtocolError,
-} from './facts.ts';
+} from './space.ts';
 export type {
   AnthropicMessagesUpstreamPayload,
   FetcherOptions,
-  HttpResponseFact,
+  HttpResponseHead,
   HttpTransportError,
   HttpTransportResponse,
   HttpTransportResult,
   InboundHeaderMatcher,
   OpenAIAudioTranscriptionStreamItem,
   ProtocolError,
-  UpstreamBaseRequestFacts,
-  UpstreamBaseResponseFacts,
+  UpstreamBaseRequest,
+  UpstreamBaseResponse,
   UpstreamErrorOutcome,
   UpstreamGetModelsOptions,
   UpstreamOp,
-  UpstreamOpFactSpace,
   UpstreamOpMap,
+  UpstreamOpSpace,
   UpstreamOutcome,
   UpstreamPipeline,
-  UpstreamPipelineEntryFacts,
-  UpstreamPipelineExitFacts,
+  UpstreamPipelineEntry,
+  UpstreamPipelineExit,
   UpstreamPipelineMap,
   UpstreamPlugin,
-  UpstreamRequestFacts,
+  UpstreamRequest,
   UpstreamRequestPayload,
-  UpstreamResponseFacts,
+  UpstreamResponse,
   UpstreamResult,
   UpstreamResultOutcome,
   UpstreamServices,
@@ -63,7 +63,7 @@ export type {
   UpstreamStreamError,
   UpstreamStreamEvent,
   UpstreamStreamOutcome,
-} from './facts.ts';
+} from './space.ts';
 
 export {
   DEFAULT_MAX_UPSTREAM_BODY_BYTES,

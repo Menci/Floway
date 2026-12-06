@@ -1,4 +1,4 @@
-import { openaiChatCompletionsFacts } from './encode-http.ts';
+import { openaiChatCompletionsSpace } from './encode-http.ts';
 import {
   affinityIdentityForCandidate,
   type AffinityEgressOptions,
@@ -183,7 +183,7 @@ export const wrapOpenAIChatCompletionsAffinityEgress = (
     }
   })());
 
-export const openaiChatCompletionsAffinityEgressStage = openaiChatCompletionsFacts.defineStage({
+export const openaiChatCompletionsAffinityEgressStage = openaiChatCompletionsSpace.defineStage({
   name: 'openai-chat-completions:affinity-egress',
   needs: { candidate: required },
   through: {

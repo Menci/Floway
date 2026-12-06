@@ -1,11 +1,11 @@
 import {
-  openaiResponsesHttpSpace,
-  wrapNonJsonOpenAIResponsesError,
-} from './facts.ts';
-import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from './lib/items.ts';
+import {
+  openaiResponsesHttpSpace,
+  wrapNonJsonOpenAIResponsesError,
+} from './space.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../shared/sse.ts';
 import { filterResponseHeaders, renderUpstreamErrorResponse } from '../../common/errors.ts';
 import {
@@ -37,7 +37,7 @@ import {
   encodeJsonBody,
   internalDebugErrorFields,
   toInternalDebugError,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
@@ -125,7 +125,7 @@ const buildJsonHeaders = (upstreamHeaders: HttpHeaders | undefined): HttpHeaders
   return headers;
 };
 
-const buildSseHeaders = (http: Pick<HttpResponseFact, 'headers'> | null): HttpHeaders => setHeader(
+const buildSseHeaders = (http: Pick<HttpResponseHead, 'headers'> | null): HttpHeaders => setHeader(
   sseResponseHeaders(http),
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,

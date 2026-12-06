@@ -25,12 +25,12 @@ import {
 import {
   directFetcher,
   toUpstreamSnapshot,
-  upstreamBaseFacts,
+  upstreamBaseSpace,
   type Fetcher,
   type UpstreamModelConfig,
   type UpstreamOp,
-  type UpstreamPipelineEntryFacts,
-  type UpstreamPipelineExitFacts,
+  type UpstreamPipelineEntry,
+  type UpstreamPipelineExit,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -90,10 +90,10 @@ const EXPECTED: Record<string, Record<string, string[]>> = {
 
 const runCustomPipeline = async <Op extends UpstreamOp>(
   op: Op,
-  facts: UpstreamPipelineEntryFacts<Op>,
+  facts: UpstreamPipelineEntry<Op>,
   fetcher: Fetcher,
-  onAnswer?: (answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineExitFacts<Op>> => {
+  onAnswer?: (answer: UpstreamPipelineExit<Op>, host: HostScope) => void | Promise<void>,
+): Promise<UpstreamPipelineExit<Op>> => {
   const compiled = compile(customUpstreamPlugin.pipelines[op]!);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
@@ -102,8 +102,8 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
       bgTasks.push(promise);
     },
   });
-  let call: Promise<UpstreamPipelineExitFacts<Op>> | null = null;
-  let answer!: UpstreamPipelineExitFacts<Op>;
+  let call: Promise<UpstreamPipelineExit<Op>> | null = null;
+  let answer!: UpstreamPipelineExit<Op>;
   let completed = false;
   try {
     call = host.run(compiled, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
@@ -182,13 +182,13 @@ describe('custom ingress header rules', () => {
     let forwardedHeaders: HttpHeaders = [];
 
     await runThroughStageContract({
-      space: upstreamBaseFacts,
+      space: upstreamBaseSpace,
       stage: filterCustomIngressHeadersStage,
       entry: { 'http.headers': required, upstream: required },
       exit: { http: required },
       childNeeds: { 'http.headers': required },
       childReturns: { http: required },
-      facts: {
+      request: {
         'http.headers': [
           ['X-Route', 'from-client'],
           ['x-configured', 'client-spoof'],
@@ -275,7 +275,7 @@ describe('custom ingress header rules', () => {
     };
 
     const inbound: HttpHeaders = [[HEADER, 'client-a'], ['x-unconfigured', 'drop']];
-    const drain = async <Op extends UpstreamOp>(answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => {
+    const drain = async <Op extends UpstreamOp>(answer: UpstreamPipelineExit<Op>, host: HostScope) => {
       if (answer.outcome.kind === 'stream') {
         for await (const _item of host.openStream(answer.outcome.stream)) { /* drain */ }
       }

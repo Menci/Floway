@@ -6,17 +6,6 @@ import {
 } from './affinity-egress.ts';
 import { OPENAI_RESPONSES_KEEP_ALIVE_INTERVAL_MS } from './encode-http.ts';
 import {
-  isAbortedUpstreamStreamError,
-  openaiResponsesBodySpace,
-  openaiResponsesMissingModelError,
-  openaiResponsesRoutingUnavailableError,
-  openaiResponsesTarget,
-  openaiResponsesUnsupportedModelError,
-  openaiResponsesWebSocketSpace,
-  upstreamStreamErrorToError,
-  type OpenAIResponsesWebSocketDelivery,
-} from './facts.ts';
-import {
   createOpenAIResponsesResponseId,
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
@@ -29,6 +18,17 @@ import {
   type OpenAIResponsesWsSession,
 } from './lib/session-store.ts';
 import { answerWebSocketWarmupStage, serializeStreamItemsStage } from './shape.ts';
+import {
+  isAbortedUpstreamStreamError,
+  openaiResponsesBodySpace,
+  openaiResponsesMissingModelError,
+  openaiResponsesRoutingUnavailableError,
+  openaiResponsesTarget,
+  openaiResponsesUnsupportedModelError,
+  openaiResponsesWebSocketSpace,
+  upstreamStreamErrorToError,
+  type OpenAIResponsesWebSocketDelivery,
+} from './space.ts';
 import { openaiResponsesWebSocketSessionStage } from './stages/session.ts';
 import { DumpAccumulator } from '../../../../dump/accumulator.ts';
 import { apiKeyFromContext, type AuthedContext } from '../../../../middleware/auth.ts';
@@ -36,7 +36,6 @@ import type { ApiKey, Repo, User } from '../../../../repo/types.ts';
 import { backgroundSchedulerFromContext } from '../../../../runtime/background.ts';
 import { getRuntimeLocation } from '../../../../runtime/runtime-info.ts';
 import { protocolErrorHeaders, protocolErrorStatus } from '../../common/errors.ts';
-import type { GatewayAuth, GatewayServices, PipelineRuntimeBindings } from '../../common/facts.ts';
 import { createFailoverStage } from '../../common/failover.ts';
 import { stripFlowayAuthHeaders } from '../../common/http-host.ts';
 import { createResolveCandidatesStage } from '../../common/resolve-candidates.ts';
@@ -45,8 +44,9 @@ import {
   resolveDefaultPipelineBindings,
   type CreateGatewayServicesOptions,
 } from '../../common/services.ts';
-import type { ChatBodyPipeline } from '../common/facts.ts';
+import type { GatewayAuth, GatewayServices, PipelineRuntimeBindings } from '../../common/space.ts';
 import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
+import type { ChatBodyPipeline } from '../common/space.ts';
 import {
   compile,
   createHostScope,
@@ -78,7 +78,7 @@ import {
   headersFromWebHeaders,
   internalDebugErrorFields,
   toInternalDebugError,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type UpstreamOutcome,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
@@ -137,7 +137,7 @@ export interface OpenAIResponsesWebSocketEntryInput {
 }
 
 export interface OpenAIResponsesWebSocketEntryOutput {
-  http: HttpResponseFact | null;
+  http: HttpResponseHead | null;
   outcome: UpstreamOutcome<'openaiResponses'>;
 }
 

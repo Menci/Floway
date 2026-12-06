@@ -9,7 +9,7 @@ import {
   discardCallRecord,
   discardStreams,
   mergeExtractors,
-  prepareOutboundFacts,
+  prepareOutbound,
 } from './custody.ts';
 import type { CallRecord, ScopeState } from './custody.ts';
 import type { Result } from '../base/result.ts';
@@ -18,9 +18,9 @@ import type { Future, FutureSink } from '../future.ts';
 import { compiledInternals, edgeForTarget, EMPTY_CONSUMES, EMPTY_SPEC } from '../graph/ir.ts';
 import type {
   CompiledPipelineInternal,
-  FactSpaceInternal,
   NormalizedIntoEdge,
   PipelineInternal,
+  SpaceInternal,
   StageInternal,
 } from '../graph/ir.ts';
 import type { BackgroundSink, ProducerLifecycle } from '../lifecycle.ts';
@@ -41,7 +41,7 @@ interface ContinuationContext {
   readonly stageIndex: number;
   readonly stage: StageInternal;
   readonly reqExtractors: ExtractorMap;
-  readonly testInputFacts: Record<string, unknown> | null;
+  readonly testInput: Record<string, unknown> | null;
 }
 
 interface RunContext {
@@ -92,9 +92,9 @@ const makeScopeMethods = (state: ScopeState): Scope => ({
     abortCall(state, call, reason);
     discardCall(state, call);
   },
-  run: (pipeline, facts, runOptions) => {
+  run: (pipeline, input, runOptions) => {
     assertScopeOpen(state, 'run');
-    return startCompiledRun(state, pipeline, facts, runOptions);
+    return startCompiledRun(state, pipeline, input, runOptions);
   },
 });
 
@@ -160,23 +160,23 @@ const buildStageScope = (
       reqConsumes: readonly string[],
       resProvides: NormalizedSpec,
       resConsumes: readonly string[],
-      writeSpace: FactSpaceInternal,
+      writeSpace: SpaceInternal,
       targetPipeline: PipelineInternal,
       targetStageIndex: number,
-    ) => (nextFacts: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    ) => (nextReq: Record<string, unknown>): Promise<Record<string, unknown>> => {
       assertScopeOpen(state, label);
       if (state.assertions) {
-        assertHandoff(nextFacts, continuation.testInputFacts!, reqProvides, reqConsumes, `stage "${continuation.stage.name}" ${label}()`);
+        assertHandoff(nextReq, continuation.testInput!, reqProvides, reqConsumes, `stage "${continuation.stage.name}" ${label}()`);
       }
       const updated = mergeExtractors(continuation.reqExtractors, writeSpace.requestExtractors, reqConsumes, reqProvides);
       const childExtractors = callKind === 'into'
         ? mergeExtractors(updated, targetPipeline.space.requestExtractors, EMPTY_CONSUMES, EMPTY_SPEC, targetPipeline.entry)
         : updated;
-      const discovered = prepareOutboundFacts(state, nextFacts, childExtractors);
+      const discovered = prepareOutbound(state, nextReq, childExtractors);
       return launchChildCall(state, callKind, resProvides, resConsumes, (childSignal, childSink) => executeStage(
         targetPipeline,
         targetStageIndex,
-        nextFacts,
+        nextReq,
         childExtractors,
         discovered.streams,
         state,
@@ -201,7 +201,7 @@ const buildStageScope = (
       );
     } else if (detail.kind === 'into-named' || detail.kind === 'into-dynamic') {
       const targetMap = runContext.compiled.resolvedTargets.get(continuation.pipeline)!;
-      const intoObj: Record<string, (facts: Record<string, unknown>) => Promise<Record<string, unknown>>> = {};
+      const intoObj: Record<string, (req: Record<string, unknown>) => Promise<Record<string, unknown>>> = {};
       for (const [targetKey, targetPipeline] of targetMap) {
         const edge: NormalizedIntoEdge = edgeForTarget(detail, targetKey);
         intoObj[targetKey] = bindCall(
@@ -226,7 +226,7 @@ const buildStageScope = (
 const executeStage = async (
   pipeline: PipelineInternal,
   stageIndex: number,
-  reqFacts: Record<string, unknown>,
+  req: Record<string, unknown>,
   reqExtractors: ExtractorMap,
   incomingStreams: ReadonlySet<StreamInternal>,
   fromOwner: ScopeState,
@@ -242,17 +242,17 @@ const executeStage = async (
 
   const continuation: ContinuationContext | null = stage.detail.kind === 'return'
     ? null
-    : { pipeline, stageIndex, stage, reqExtractors, testInputFacts: fromOwner.assertions ? reqFacts : null };
+    : { pipeline, stageIndex, stage, reqExtractors, testInput: fromOwner.assertions ? req : null };
   const stageScope = buildStageScope(stageState, runContext, stageServices, continuation);
 
   try {
     for (const stream of incomingStreams) transferStreamOwnership(fromOwner, stageState, stream);
 
-    const execution = stage.execute(reqFacts, stageScope);
+    const execution = stage.execute(req, stageScope);
     // Drop the parameter binding before suspending so this async frame does
     // not pin request payloads across downstream awaits in production mode.
-    reqFacts = undefined as never;
-    const outFacts = await execution;
+    req = undefined as never;
+    const res = await execution;
     stageState.closed = true;
 
     let contPromise: Promise<unknown> | null = null;
@@ -272,14 +272,14 @@ const executeStage = async (
     let outExtractors: ExtractorMap;
     if (cont === null) {
       if (stage.returnSpec === null) throw new Error(`Stage "${stage.name}" returned in-place without a returns declaration`);
-      if (stageState.assertions) assertExactSpec(outFacts, stage.returnSpec, `stage "${stage.name}" return`);
+      if (stageState.assertions) assertExactSpec(res, stage.returnSpec, `stage "${stage.name}" return`);
       outExtractors = pipeline.space.responseExtractors;
     } else {
-      if (stageState.assertions) assertHandoff(outFacts, cont.testAnswer!, cont.resProvides!, cont.resConsumes!, `stage "${stage.name}" handoff`);
+      if (stageState.assertions) assertHandoff(res, cont.testAnswer!, cont.resProvides!, cont.resConsumes!, `stage "${stage.name}" handoff`);
       outExtractors = mergeExtractors(cont.answerExtractors!, pipeline.space.responseExtractors, cont.resConsumes!, cont.resProvides!);
     }
 
-    const discovered = prepareOutboundFacts(stageState, outFacts, outExtractors);
+    const discovered = prepareOutbound(stageState, res, outExtractors);
     for (const stream of [...stageState.ownedStreams]) {
       if (discovered.streams.has(stream)) continue;
       if (stream.state === 'unopened' || stream.state === 'opened') {
@@ -298,7 +298,7 @@ const executeStage = async (
     }
     stageState.createdFutures.clear();
 
-    return { facts: outFacts, extractors: outExtractors, streamsToTransfer: discovered.streams, fromOwner: stageState };
+    return { response: res, extractors: outExtractors, streamsToTransfer: discovered.streams, fromOwner: stageState };
   } catch (error) {
     cleanupScopeAbnormalExit(stageState);
     throw error;
@@ -308,16 +308,16 @@ const executeStage = async (
 const startCompiledRun = <I, O, S>(
   caller: ScopeState,
   pipeline: CompiledPipeline<I, O, S>,
-  facts: I,
+  input: I,
   runOptions: RunOptions<S>,
 ): Promise<O> => {
   const compiled = typeof pipeline === 'object' && pipeline !== null ? compiledInternals.get(pipeline) : undefined;
   if (compiled === undefined) throw new Error('run() expects a CompiledPipeline created by compile');
 
-  const reqFacts = facts as Record<string, unknown>;
+  const req = input as Record<string, unknown>;
   const reqExtractors = compiled.pipeline.space.requestExtractors;
-  if (caller.assertions) assertExactSpec(reqFacts, compiled.pipeline.entry, `pipeline "${compiled.pipeline.name}" entry`);
-  const discovered = prepareOutboundFacts(caller, reqFacts, reqExtractors);
+  if (caller.assertions) assertExactSpec(req, compiled.pipeline.entry, `pipeline "${compiled.pipeline.name}" entry`);
+  const discovered = prepareOutbound(caller, req, reqExtractors);
 
   const runContext: RunContext = {
     compiled,
@@ -332,7 +332,7 @@ const startCompiledRun = <I, O, S>(
     (childSignal, childSink) => executeStage(
       compiled.pipeline,
       0,
-      reqFacts,
+      req,
       reqExtractors,
       discovered.streams,
       caller,

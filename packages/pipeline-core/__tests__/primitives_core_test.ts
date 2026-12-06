@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compile,
   createHostScope,
-  defineFacts,
+  defineSpace,
   err,
   isStream,
   ok,
@@ -11,7 +11,7 @@ import {
   required,
 } from '../src/index.ts';
 import type { Result, Stream, StreamExtractors } from '../src/index.ts';
-import { freezeFactValue } from '../src/runtime/assertions.ts';
+import { freezeValue } from '../src/runtime/assertions.ts';
 
 describe('Floway pipeline-core primitives and assertions mode', () => {
   it('constructs and narrows ok and err Result values', () => {
@@ -25,7 +25,7 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
     if (!bad.ok) expect(bad.error).toBe('failed');
   });
 
-  it('deep-freezes in assertions mode while skipping visited stream-free subtrees, preserving Proxy order and rawJSON across handoffs, rejecting undeclared streams and silent optional-provides drops, and tolerating Object.prototype fact keys', async () => {
+  it('deep-freezes in assertions mode while skipping visited stream-free subtrees, preserving Proxy order and rawJSON across handoffs, rejecting undeclared streams and silent optional-provides drops, and tolerating Object.prototype keys', async () => {
     let ownKeysCalls = 0;
     const orderedTarget = { b: 1, a: 2 };
     const orderedProxy = new Proxy(orderedTarget, {
@@ -40,7 +40,7 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
     const raw = (JSON as unknown as { rawJSON: (source: string) => object }).rawJSON('9007199254740993');
     const sharedSubtree = { proxy: orderedProxy, bytes, emptyBytes, raw };
 
-    freezeFactValue(sharedSubtree);
+    freezeValue(sharedSubtree);
     expect(Object.isFrozen(sharedSubtree)).toBe(true);
     expect(Object.isFrozen(orderedProxy)).toBe(true);
     expect(Object.isFrozen(bytes)).toBe(false);
@@ -48,23 +48,23 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
     expect(Reflect.ownKeys(orderedProxy)).toEqual(['b', 'a']);
 
     const callsAfterFirstFreeze = ownKeysCalls;
-    freezeFactValue({ wrapper: sharedSubtree });
+    freezeValue({ wrapper: sharedSubtree });
     expect(ownKeysCalls).toBe(callsAfterFirstFreeze);
 
-    interface ProtoRq {
+    interface ProtoReq {
       readonly payload: { proxy: object; raw: object };
       readonly toString: string;
       readonly valueOf: string;
       readonly constructor: { s: Stream<number, never> } | null;
     }
-    const protoExtractorSpace = defineFacts<
-      ProtoRq,
+    const protoExtractorSpace = defineSpace<
+      ProtoReq,
       { echoed: { proxy: object; raw: object }; toString: string }
     >({
       streams: {
         request: Object.assign(Object.create(null) as object, {
           constructor: (v: { s: Stream<number, never> }) => v.s,
-        }) as unknown as StreamExtractors<ProtoRq>,
+        }) as unknown as StreamExtractors<ProtoReq>,
       },
     });
 
@@ -109,7 +109,7 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
 
     // Exercise live Stream custody transfer under `'constructor'` key via Map-backed StreamExtractors.
     let ctorStreamDrained = false;
-    const ctorDriverSpace = defineFacts<Record<never, never>, { tag: string }>();
+    const ctorDriverSpace = defineSpace<Record<never, never>, { tag: string }>();
     const ctorDriverPipeline = compile(ctorDriverSpace.compose('ctor-driver', {
       entry: {},
       exit: { tag: required },
@@ -143,7 +143,7 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
     expect(ctorStreamDrained).toBe(true);
 
     // assertHandoff rejects silent deletion of an already-present key declared optional in provides (not consumed).
-    const dropSpace = defineFacts<{ keep: string }, { ok: boolean }>();
+    const dropSpace = defineSpace<{ keep: string }, { ok: boolean }>();
     const badDropStage = dropSpace.defineStage({
       name: 'bad-drop-optional-provides',
       needs: { keep: required },
@@ -166,8 +166,8 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
     host.cancel(dropCall);
     host.close();
 
-    // Undeclared stream inside fact value fails loudly in assertions mode.
-    const sneakySpace = defineFacts<Record<never, never>, { sneaky: { hidden: Stream<number, never> } }>();
+    // Undeclared stream inside value fails loudly in assertions mode.
+    const sneakySpace = defineSpace<Record<never, never>, { sneaky: { hidden: Stream<number, never> } }>();
     const sneakyPipeline = compile(sneakySpace.compose('sneaky', {
       entry: {},
       exit: { sneaky: required },
@@ -197,16 +197,16 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
       cursor.next = next;
       cursor = next;
     }
-    freezeFactValue(deepRoot);
+    freezeValue(deepRoot);
     expect(Object.isFrozen(deepRoot)).toBe(true);
     expect(Object.isFrozen(cursor)).toBe(true);
 
     const mapHolder = { map: new Map<string, unknown>() };
     const setHolder = { set: new Set<unknown>() };
-    freezeFactValue(mapHolder);
-    freezeFactValue(setHolder);
+    freezeValue(mapHolder);
+    freezeValue(setHolder);
 
-    const probeSpace = defineFacts<Record<never, never>, { ok: boolean }>();
+    const probeSpace = defineSpace<Record<never, never>, { ok: boolean }>();
     const probePipeline = compile(probeSpace.compose('collection-smuggle', {
       entry: {},
       exit: { ok: required },
@@ -217,9 +217,9 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
           const s = scope.createStream(async function* () { yield ok(1); });
           try {
             mapHolder.map.set('smuggled', s);
-            expect(() => freezeFactValue(mapHolder)).toThrow(/Undeclared stream/);
+            expect(() => freezeValue(mapHolder)).toThrow(/Undeclared stream/);
             setHolder.set.add(s);
-            expect(() => freezeFactValue(setHolder)).toThrow(/Undeclared stream/);
+            expect(() => freezeValue(setHolder)).toThrow(/Undeclared stream/);
           } finally {
             scope.discard(s);
           }

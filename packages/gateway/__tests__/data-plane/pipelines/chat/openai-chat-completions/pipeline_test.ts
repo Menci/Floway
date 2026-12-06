@@ -17,7 +17,7 @@ import {
   normalizeVendorQwenOutbound,
 } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/shape.ts';
 import {
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   type HttpPipelineEntryInput,
   type HttpPipelineEntryOutput,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
@@ -46,7 +46,7 @@ import type {
   OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_ENTRY,
@@ -102,7 +102,7 @@ const seedUpstream = async (
 const stubUnreachablePeerBody = <Op extends 'anthropicMessages' | 'geminiGenerateContent' | 'openaiResponses'>(
   op: Op,
 ): ChatBodyPipeline<Op> => {
-  const space = defineGatewayOpFacts<Op>();
+  const space = defineGatewayOpSpace<Op>();
   return space.compose(`test:stub-peer:${op}`, {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
@@ -137,7 +137,7 @@ const makePlugin = (kind: UpstreamPlugin['kind'], pipelines: UpstreamPipelineMap
 const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
   op: Op,
   handler: (
-    facts: {
+    req: {
       readonly 'http.headers': HttpHeaders;
       readonly upstream: ReturnType<typeof makeTestUpstreamSnapshot>;
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
@@ -148,12 +148,12 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
       readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').Stream<T, E>;
     },
   ) => Promise<{
-    readonly http: import('@floway-dev/upstream').HttpResponseFact | null;
+    readonly http: import('@floway-dev/upstream').HttpResponseHead | null;
     readonly outcome: UpstreamOutcome<Op>;
     readonly usageModelKey?: string;
   }>,
 ) => {
-  const space = defineUpstreamOpFacts<Op>();
+  const space = defineUpstreamOpSpace<Op>();
   return space.compose(`test:upstream:${op}`, {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
@@ -161,7 +161,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
       name: `test:upstream:${op}`,
       needs: UPSTREAM_PIPELINE_ENTRY,
       returns: UPSTREAM_PIPELINE_EXIT,
-      execute: async (facts, scope) => await handler(facts as never, scope as never),
+      execute: async (req, scope) => await handler(req as never, scope as never),
     }),
   });
 };
@@ -228,8 +228,8 @@ describe('chat/openai-chat-completions pipeline', () => {
 
     const observedPayloads: OpenAIChatCompletionsPayloadEx[] = [];
     const plugin = makePlugin('custom', {
-      openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (facts, scope) => {
-        observedPayloads.push(facts.payload as OpenAIChatCompletionsPayloadEx);
+      openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (req, scope) => {
+        observedPayloads.push(req.payload as OpenAIChatCompletionsPayloadEx);
         const stream = scope.createStream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
           yield ok({
             id: 'chatcmpl_1',
@@ -311,7 +311,7 @@ describe('chat/openai-chat-completions pipeline', () => {
     ]);
 
     const plugin = makePlugin('custom', {
-      openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (_facts, scope) => {
+      openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (_req, scope) => {
         const stream = scope.createStream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
           yield ok({
             id: 'chatcmpl_bad',
@@ -417,8 +417,8 @@ describe('chat/openai-chat-completions pipeline', () => {
 
     const observed: Array<{ upstreamId: string; payload: OpenAIChatCompletionsPayloadEx }> = [];
     const plugin = makePlugin('custom', {
-      openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (facts, scope) => {
-        observed.push({ upstreamId: facts.upstream.id, payload: facts.payload as OpenAIChatCompletionsPayloadEx });
+      openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (req, scope) => {
+        observed.push({ upstreamId: req.upstream.id, payload: req.payload as OpenAIChatCompletionsPayloadEx });
         const stream = scope.createStream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
           yield ok({
             id: 'chatcmpl_ds',
@@ -474,8 +474,8 @@ describe('chat/openai-chat-completions pipeline', () => {
 
     let observedBeta: readonly string[] | undefined;
     const plugin = makePlugin('custom', {
-      anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (facts, scope) => {
-        observedBeta = (facts.payload as AnthropicMessagesUpstreamPayload).anthropicBeta;
+      anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (req, scope) => {
+        observedBeta = (req.payload as AnthropicMessagesUpstreamPayload).anthropicBeta;
         const stream = scope.createStream<AnthropicMessagesStreamEventEx, UpstreamStreamError>(() => (async function* () {
           yield ok({
             type: 'message_start',

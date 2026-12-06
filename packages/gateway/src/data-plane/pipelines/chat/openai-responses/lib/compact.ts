@@ -1,7 +1,7 @@
 import { completeUsage } from './response-resource.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../../../../shared/base64url-json.ts';
 import { isJsonObject } from '../../../../../shared/json-helpers.ts';
-import { upstreamStreamErrorToError } from '../facts.ts';
+import { upstreamStreamErrorToError } from '../space.ts';
 import type { Scope, Stream } from '@floway-dev/pipeline';
 import {
   isOpenAIResponsesCompactionItem,

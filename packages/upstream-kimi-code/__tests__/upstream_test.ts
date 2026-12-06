@@ -10,7 +10,7 @@ import {
   toUpstreamSnapshot,
   type UpstreamModel,
   type UpstreamOp,
-  type UpstreamPipelineExitFacts,
+  type UpstreamPipelineExit,
   type UpstreamRecord,
   type UpstreamRequestPayload,
   type UpstreamRuntimeRepo,
@@ -36,7 +36,7 @@ const runPipeline = async <Op extends UpstreamOp>(
     readonly repo?: UpstreamRuntimeRepo;
   } = {},
 ): Promise<{
-  readonly exit: UpstreamPipelineExitFacts<Op>;
+  readonly exit: UpstreamPipelineExit<Op>;
   readonly events: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[];
   readonly backgroundCount: number;
 }> => {
@@ -60,7 +60,7 @@ const runPipeline = async <Op extends UpstreamOp>(
     payload,
   }, { services });
   const events: Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[] = [];
-  let exit!: UpstreamPipelineExitFacts<Op>;
+  let exit!: UpstreamPipelineExit<Op>;
   try {
     exit = await call;
     if (exit.outcome.kind === 'stream') {

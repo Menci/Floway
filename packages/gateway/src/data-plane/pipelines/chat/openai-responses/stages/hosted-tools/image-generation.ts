@@ -14,12 +14,12 @@ import {
   isAbortedUpstreamStreamError,
   upstreamStreamErrorToError,
 } from '../../../../common/http-encode.ts';
-import { openaiResponsesTarget, upstreamStreamErrorMessage } from '../../facts.ts';
 import {
   createExternalImageFetcher,
   type ExternalImageFetcher,
   type ExternalImageFetchResult,
 } from '../../lib/external-image-fetcher.ts';
+import { openaiResponsesTarget, upstreamStreamErrorMessage } from '../../space.ts';
 import {
   getHeader,
   type HttpHeaders,

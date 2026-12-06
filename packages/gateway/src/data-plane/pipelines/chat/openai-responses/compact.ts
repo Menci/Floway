@@ -3,16 +3,6 @@ import {
   openaiResponsesCompactAffinityEgressStage,
 } from './affinity-egress.ts';
 import {
-  openaiResponsesBodySpace,
-  openaiResponsesCompactSpace,
-  openaiResponsesInputProtocolError,
-  openaiResponsesMissingModelError,
-  openaiResponsesRoutingUnavailableError,
-  openaiResponsesTarget,
-  openaiResponsesUnsupportedModelError,
-  wrapNonJsonOpenAIResponsesError,
-} from './facts.ts';
-import {
   buildCompactionEnvelope,
   CACHE_SHARING_SUMMARIZATION_PROMPT,
   collectSummaryTurnFromStream,
@@ -47,6 +37,16 @@ import {
   applyVendorQwenNormalize,
 } from './shape.ts';
 import {
+  openaiResponsesBodySpace,
+  openaiResponsesCompactSpace,
+  openaiResponsesInputProtocolError,
+  openaiResponsesMissingModelError,
+  openaiResponsesRoutingUnavailableError,
+  openaiResponsesTarget,
+  openaiResponsesUnsupportedModelError,
+  wrapNonJsonOpenAIResponsesError,
+} from './space.ts';
+import {
   restoreCollaborationCompactionOutput,
   rewriteCollaborationShimPayload,
 } from './stages/collaboration-shim.ts';
@@ -60,16 +60,16 @@ import {
 } from '../../common/compute-usage.ts';
 import { buildUpstreamTargetsForOp, createDispatchUpstreamStage } from '../../common/dispatch-upstream.ts';
 import { filterResponseHeaders, renderUpstreamErrorResponse } from '../../common/errors.ts';
-import { defineGatewayOpFacts, type GatewayServices } from '../../common/facts.ts';
 import { createFailoverStage } from '../../common/failover.ts';
 import { HTTP_PIPELINE_ENTRY, HTTP_PIPELINE_EXIT } from '../../common/http-encode.ts';
 import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../common/http-host.ts';
 import { createMeasurePerformanceStage } from '../../common/measure-performance.ts';
 import { recordUsageStage } from '../../common/record-usage.ts';
 import { createResolveCandidatesStage } from '../../common/resolve-candidates.ts';
+import { defineGatewayOpSpace, type GatewayServices } from '../../common/space.ts';
 import { applyRulesToOpenAIResponses } from '../common/alias-rules.ts';
-import type { ChatBodyPipeline } from '../common/facts.ts';
 import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
+import type { ChatBodyPipeline } from '../common/space.ts';
 import {
   compile,
   ok,
@@ -96,7 +96,7 @@ import {
 import {
   encodeJsonBody,
   hasFlag,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type ProtocolError,
   type UpstreamOutcome,
   type UpstreamPlugin,
@@ -119,7 +119,7 @@ const syntheticStreamFromResult = (
     })());
 
 type GenerateCallOutcome = {
-  readonly http: HttpResponseFact | null;
+  readonly http: HttpResponseHead | null;
   readonly outcome: UpstreamOutcome<'openaiResponses'>;
 };
 
@@ -131,8 +131,8 @@ const runSimulatedCompaction = async (args: {
   readonly scope: Pick<Scope, 'openStream' | 'discard' | 'cancel'>;
   readonly runGenerate: (payload: CanonicalOpenAIResponsesPayload) => Promise<GenerateCallOutcome>;
 }): Promise<
-  | { readonly kind: 'ok'; readonly http: HttpResponseFact | null; readonly result: OpenAIResponsesResultEx }
-  | { readonly kind: 'error'; readonly http: HttpResponseFact | null; readonly error: ProtocolError }
+  | { readonly kind: 'ok'; readonly http: HttpResponseHead | null; readonly result: OpenAIResponsesResultEx }
+  | { readonly kind: 'error'; readonly http: HttpResponseHead | null; readonly error: ProtocolError }
 > => {
   const { originalPayload, scope, runGenerate } = args;
   const historyItems = originalPayload.input.filter(item => item.type !== 'compaction_trigger');
@@ -140,8 +140,8 @@ const runSimulatedCompaction = async (args: {
   const callGenerate = async (
     input: CanonicalOpenAIResponsesInputItem[],
   ): Promise<
-    | { readonly kind: 'turn'; readonly http: HttpResponseFact | null; readonly response: OpenAIResponsesResultEx; readonly text: string }
-    | { readonly kind: 'error'; readonly http: HttpResponseFact | null; readonly error: ProtocolError }
+    | { readonly kind: 'turn'; readonly http: HttpResponseHead | null; readonly response: OpenAIResponsesResultEx; readonly text: string }
+    | { readonly kind: 'error'; readonly http: HttpResponseHead | null; readonly error: ProtocolError }
   > => {
     const call = runGenerate({ ...originalPayload, input, store: false });
     let settled = false;
@@ -232,7 +232,7 @@ const runDecryptCompactionOutput = async <
   readonly runReplay: (payload: CanonicalOpenAIResponsesPayload) => Promise<GenerateCallOutcome>;
 }): Promise<
   | { readonly kind: 'ok'; readonly result: TResult }
-  | { readonly kind: 'error'; readonly http: HttpResponseFact | null; readonly error: ProtocolError }
+  | { readonly kind: 'error'; readonly http: HttpResponseHead | null; readonly error: ProtocolError }
 > => {
   const { originalModel, nativeResult, scope, runReplay } = args;
   let usage = nativeResult.usage;
@@ -363,7 +363,7 @@ export const compactTriggerShimStage = openaiResponsesBodySpace.defineStage({
 
     const nativeCall = scope.next(expandedFacts);
     let nativeSettled = false;
-    let nativeHttp: HttpResponseFact | null;
+    let nativeHttp: HttpResponseHead | null;
     let nativeResponse: OpenAIResponsesResultEx;
     try {
       const nativeAnswer = await nativeCall;
@@ -510,7 +510,7 @@ const encodeCompactHttpStage = openaiResponsesCompactSpace.defineStage({
   },
 });
 
-const compactNativeSpace = defineGatewayOpFacts<'openaiResponsesCompact'>();
+const compactNativeSpace = defineGatewayOpSpace<'openaiResponsesCompact'>();
 
 const normalizeCompactUsageStage = compactNativeSpace.defineStage({
   name: 'openai-responses:compact:normalize-usage',
@@ -794,7 +794,7 @@ const compactDispatchStage = openaiResponsesCompactSpace.defineStage({
       payload: nativePayload as CanonicalOpenAIResponsesCompactPayload,
     });
     let nativeSettled = false;
-    let nativeHttp: HttpResponseFact | null;
+    let nativeHttp: HttpResponseHead | null;
     let nativeResult: OpenAIResponsesCompactionResultEx;
     try {
       const nativeAnswer = await nativeCall;

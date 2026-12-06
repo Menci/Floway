@@ -26,23 +26,6 @@ export {
   type RenderUpstreamErrorOptions,
 } from './errors.ts';
 export {
-  defineGatewayOpFacts,
-  gatewayBaseFacts,
-  type AttemptTarget,
-  type GatewayAuth,
-  type GatewayBaseExtraRequestFacts,
-  type GatewayBaseExtraResponseFacts,
-  type GatewayBaseRequestFacts,
-  type GatewayBaseResponseFacts,
-  type GatewayOpFactSpace,
-  type GatewayOpRequestFacts,
-  type GatewayOpResponseFacts,
-  type GatewayServices,
-  type HttpResponseStreamError,
-  type PipelineRuntimeBindings,
-  type UsageEntry,
-} from './facts.ts';
-export {
   createFailoverStage,
   type FailoverSource,
   type FailoverStageOptions,
@@ -86,3 +69,20 @@ export {
   type CreateGatewayServicesOptions,
   type SubRequestServicesOverrides,
 } from './services.ts';
+export {
+  defineGatewayOpSpace,
+  gatewayBaseSpace,
+  type AttemptTarget,
+  type GatewayAuth,
+  type GatewayBaseExtraRequest,
+  type GatewayBaseExtraResponse,
+  type GatewayBaseRequest,
+  type GatewayBaseResponse,
+  type GatewayOpRequest,
+  type GatewayOpResponse,
+  type GatewayOpSpace,
+  type GatewayServices,
+  type HttpResponseStreamError,
+  type PipelineRuntimeBindings,
+  type UsageEntry,
+} from './space.ts';

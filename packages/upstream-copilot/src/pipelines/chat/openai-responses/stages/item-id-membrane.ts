@@ -1,4 +1,4 @@
-import { defineCopilotOpFacts, type CopilotOpRequestFacts } from '../../../dispatch.ts';
+import { defineCopilotOpSpace, type CopilotOpRequest } from '../../../dispatch.ts';
 import { unwrapCopilotItemId, wrapCopilotItemId } from '../lib/item-id-carrier.ts';
 import { ok, required, type Stage } from '@floway-dev/pipeline';
 import { encodeHex } from '@floway-dev/protocols/common';
@@ -10,7 +10,7 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamOutcome, UpstreamResponseFacts, UpstreamServices } from '@floway-dev/upstream';
+import type { UpstreamOutcome, UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
 
 // OpenAI's published examples establish these item-specific prefixes. Keeping
 // the Copilot output inventory closed prevents a new upstream item kind from
@@ -274,8 +274,8 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
 export const createItemIdMembraneStage = <Op extends ResponsesOp>(
   op: Op,
-): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
-  const space = defineCopilotOpFacts<Op>();
+): Stage<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = defineCopilotOpSpace<Op>();
   return space.defineStage({
     name: `copilot:${op}:item-id-membrane`,
     needs: { payload: required },

@@ -11,7 +11,7 @@ import {
   openaiResponsesBodySpace,
   openaiResponsesHttpSpace,
   openaiResponsesWebSocketSpace,
-} from '../../../../../src/data-plane/pipelines/chat/openai-responses/facts.ts';
+} from '../../../../../src/data-plane/pipelines/chat/openai-responses/space.ts';
 import {
   initOpenAIResponsesWebSocketUpgradeResolver,
   KEEP_ALIVE_EVENT_TYPE,

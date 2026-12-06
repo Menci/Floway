@@ -1,4 +1,4 @@
-import { defineCopilotOpFacts } from '../../../dispatch.ts';
+import { defineCopilotOpSpace } from '../../../dispatch.ts';
 import { checkWhitespaceOverflow } from '../../common/whitespace-overflow.ts';
 import { err, required } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent, type OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -45,7 +45,7 @@ const isWhitespaceExceeded = (
   return false;
 };
 
-const space = defineCopilotOpFacts<'openaiChatCompletions'>();
+const space = defineCopilotOpSpace<'openaiChatCompletions'>();
 
 export const abortOnToolArgumentWhitespaceStage = space.defineStage({
   name: 'copilot:openai-chat-completions:abort-on-tool-argument-whitespace',

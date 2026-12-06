@@ -12,7 +12,7 @@ import {
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   encodeJsonBody,
   headersForAnthropicMessagesCall,
   UPSTREAM_PIPELINE_ENTRY,
@@ -20,7 +20,7 @@ import {
 
 export const ANTHROPIC_MESSAGES_ENDPOINT = 'https://api.anthropic.com/v1/messages?beta=true';
 
-const space = defineUpstreamOpFacts<'anthropicMessages'>();
+const space = defineUpstreamOpSpace<'anthropicMessages'>();
 
 // Detects whether an inbound request already carries a real Claude Code
 // fingerprint: shaped traffic preserves caller system blocks and allowlisted

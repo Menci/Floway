@@ -1,8 +1,8 @@
-import { copilotBaseFacts } from '../../../dispatch.ts';
+import { copilotBaseSpace } from '../../../dispatch.ts';
 import { required, setHeader } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
-const space = copilotBaseFacts.extend<{ payload: { readonly input: readonly CanonicalOpenAIResponsesInputItem[] } }>();
+const space = copilotBaseSpace.extend<{ payload: { readonly input: readonly CanonicalOpenAIResponsesInputItem[] } }>();
 
 /**
  * Copilot's `x-initiator` header distinguishes user-triggered turns from

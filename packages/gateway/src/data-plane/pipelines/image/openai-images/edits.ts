@@ -10,7 +10,7 @@ import {
   createFailoverStage,
   createMeasurePerformanceStage,
   createResolveCandidatesStage,
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
   localApiError,
@@ -35,7 +35,7 @@ import {
 } from '@floway-dev/protocols/openai-images';
 import {
   isBase64ImageDataUrl,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type OpenAIImagesEditsRequest,
   type OpenAIImagesEditsSource,
   type UploadedFile,
@@ -44,7 +44,7 @@ import {
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
-const editsSpace = defineGatewayOpFacts<'openaiImagesEdits'>();
+const editsSpace = defineGatewayOpSpace<'openaiImagesEdits'>();
 
 export interface OpenAIImagesEditsSubRequestInput {
   'http.headers': HttpHeaders;
@@ -53,7 +53,7 @@ export interface OpenAIImagesEditsSubRequestInput {
 }
 
 export interface OpenAIImagesEditsSubRequestOutput {
-  http: HttpResponseFact | null;
+  http: HttpResponseHead | null;
   outcome: UpstreamOutcome<'openaiImagesEdits'>;
 }
 

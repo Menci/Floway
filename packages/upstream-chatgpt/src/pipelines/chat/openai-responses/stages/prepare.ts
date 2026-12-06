@@ -28,13 +28,13 @@ import {
 import { optional, required, type HttpHeaders, type Stage } from '@floway-dev/pipeline';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   encodeJsonBody,
   UPSTREAM_PIPELINE_ENTRY,
   type UpstreamModel,
   type UpstreamOutcome,
-  type UpstreamRequestFacts,
-  type UpstreamResponseFacts,
+  type UpstreamRequest,
+  type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
@@ -146,8 +146,8 @@ const prepareChatGPTResponsesWire = (args: {
 // Lite-moved fields and recover terminal output omissions.
 export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp>(
   op: Op,
-): Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
-  const space = defineUpstreamOpFacts<Op>();
+): Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = defineUpstreamOpSpace<Op>();
 
   return space.defineStage({
     name: `chatgpt:${op}:prepare`,

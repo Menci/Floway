@@ -7,14 +7,14 @@ import {
   sseResponseHeaders,
   upstreamStreamErrorToError,
   wrapSseByteStream,
-  type GatewayOpFactSpace,
-  type GatewayOpRequestFacts,
-  type GatewayOpResponseFacts,
+  type GatewayOpRequest,
+  type GatewayOpResponse,
+  type GatewayOpSpace,
   type GatewayServices,
 } from '../../common/index.ts';
 import {
   collectStream,
-  defineChatOpFacts,
+  defineChatOpSpace,
   type StreamCollector,
 } from '../common/index.ts';
 import {
@@ -39,7 +39,7 @@ import {
   internalDebugErrorFields,
   jsonProtocolError,
   toInternalDebugError,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type InternalDebugError,
   type ProtocolError,
 } from '@floway-dev/upstream';
@@ -48,7 +48,7 @@ export interface GeminiGenerateContentDelivery {
   readonly stream: boolean;
 }
 
-export const geminiGenerateContentFacts = defineChatOpFacts<
+export const geminiGenerateContentSpace = defineChatOpSpace<
   'geminiGenerateContent',
   GeminiGenerateContentDelivery
 >();
@@ -190,7 +190,7 @@ const parseJsonSilent = (value: string): unknown => {
 
 export const renderGeminiGenerateContentError = (
   error: ProtocolError,
-  http: HttpResponseFact | null,
+  http: HttpResponseHead | null,
 ): { readonly status: number; readonly headers: HttpHeaders; readonly body: Uint8Array } => {
   if (error.source === 'local') {
     return renderUpstreamErrorResponse(error, {
@@ -238,13 +238,13 @@ const encodeGeminiSseFailure = (
   return textEncoder.encode(serializeSseFrame(geminiGenerateContentProtocolFrameToSSEFrame(frame)!));
 };
 
-const jsonHeadersFromUpstream = (http: HttpResponseFact | null): HttpHeaders => {
+const jsonHeadersFromUpstream = (http: HttpResponseHead | null): HttpHeaders => {
   const filtered = http === null ? [] : filterResponseHeaders(http.headers, { stripContentType: true });
   return setHeader(filtered, 'content-type', 'application/json');
 };
 
 const createGeminiCollector = (
-  http: HttpResponseFact | null,
+  http: HttpResponseHead | null,
   dump: GatewayServices['dump'],
 ): StreamCollector<GeminiGenerateContentStreamEvent, GeminiGenerateContentResult> => {
   const accumulator = createGeminiGenerateContentEventAccumulator();
@@ -289,7 +289,7 @@ export const createEncodeGeminiGenerateContentHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return geminiGenerateContentFacts.defineStage({
+  return geminiGenerateContentSpace.defineStage({
     name: 'gemini-generate-content:encode-http',
     needs: { delivery: required },
     through: {
@@ -393,10 +393,10 @@ export const createEncodeGeminiGenerateContentHttpStage = (
 };
 
 export const createEncodeGeminiCountTokensHttpStage = (
-  space: GatewayOpFactSpace<'geminiGenerateContentCountTokens'>,
+  space: GatewayOpSpace<'geminiGenerateContentCountTokens'>,
 ): Stage<
-  GatewayOpRequestFacts<'geminiGenerateContentCountTokens'>,
-  GatewayOpResponseFacts<'geminiGenerateContentCountTokens'>,
+  GatewayOpRequest<'geminiGenerateContentCountTokens'>,
+  GatewayOpResponse<'geminiGenerateContentCountTokens'>,
   GatewayServices
 > =>
   space.defineStage({

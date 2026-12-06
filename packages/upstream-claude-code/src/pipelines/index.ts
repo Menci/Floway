@@ -5,7 +5,7 @@ import { claudeCodePrepareStage } from './chat/anthropic-messages/stages/prepare
 import {
   createHeaderFilterStage,
   createParseResponseStage,
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   httpTerminal,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
@@ -31,7 +31,7 @@ export const CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST = [
 ] as const;
 
 const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages', UpstreamServices> => {
-  const space = defineUpstreamOpFacts<'anthropicMessages'>();
+  const space = defineUpstreamOpSpace<'anthropicMessages'>();
   return space.compose('claude-code:anthropicMessages', {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,

@@ -1,4 +1,4 @@
-import { copilotBaseFacts } from '../../../dispatch.ts';
+import { copilotBaseSpace } from '../../../dispatch.ts';
 import { required, setHeader } from '@floway-dev/pipeline';
 import type { AnthropicMessagesAssistantMessage, AnthropicMessagesUserMessage } from '@floway-dev/protocols/anthropic-messages';
 import type { AnthropicMessagesUpstreamPayload } from '@floway-dev/upstream';
@@ -26,7 +26,7 @@ const contentHasImage = (content: AnthropicMessagesUserMessage['content'] | Anth
   });
 };
 
-const space = copilotBaseFacts.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
+const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
 
 export const setVisionHeaderStage = space.defineStage({
   name: 'copilot:anthropic-messages:set-vision-header',

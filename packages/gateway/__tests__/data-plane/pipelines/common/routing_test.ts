@@ -11,9 +11,9 @@ import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
 } from '../../../../src/data-plane/pipelines/common/dispatch-upstream.ts';
-import { defineGatewayOpFacts } from '../../../../src/data-plane/pipelines/common/facts.ts';
 import { createFailoverStage } from '../../../../src/data-plane/pipelines/common/failover.ts';
 import { createResolveCandidatesStage } from '../../../../src/data-plane/pipelines/common/resolve-candidates.ts';
+import { defineGatewayOpSpace } from '../../../../src/data-plane/pipelines/common/space.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import {
@@ -26,7 +26,7 @@ import {
 } from '@floway-dev/pipeline';
 import { runIntoStageContract, runThroughStageContract } from '@floway-dev/test-utils';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   jsonProtocolError,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
@@ -72,7 +72,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       models: [{ source: 'auto', model: makeTestUpstreamModel({ id: 'embed-1', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }) }],
     });
 
-    const space = defineGatewayOpFacts<'openaiChatCompletions'>();
+    const space = defineGatewayOpSpace<'openaiChatCompletions'>();
     const stage = createResolveCandidatesStage<'openaiChatCompletions'>({
       kind: 'chat',
       missingModelError: model => jsonProtocolError(404, { error: { message: `missing:${model}` } }, 'local'),
@@ -86,7 +86,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       exit: { http: required, outcome: required },
       childNeeds: { modelId: required, candidates: required },
       childReturns: { http: required, outcome: required },
-      facts: { modelId: 'unknown-model' },
+      request: { modelId: 'unknown-model' },
       services: env.services,
       allowInPlaceReturn: true,
       next: async () => { throw new Error('should not call next'); },
@@ -103,7 +103,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       exit: { http: required, outcome: required },
       childNeeds: { modelId: required, candidates: required },
       childReturns: { http: required, outcome: required },
-      facts: { modelId: 'embed-1' },
+      request: { modelId: 'embed-1' },
       services: env.services,
       allowInPlaceReturn: true,
       next: async () => { throw new Error('should not call next'); },
@@ -122,7 +122,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const c2 = makeTestCandidate({ upstream: { id: 'up_2' }, model: { id: 'm2' } });
     let analyzeCalls = 0;
 
-    const space = defineGatewayOpFacts<'openaiChatCompletions'>();
+    const space = defineGatewayOpSpace<'openaiChatCompletions'>();
     const stage = createResolveAffinityStage<'openaiChatCompletions'>({
       analyze: async payload => {
         analyzeCalls += 1;
@@ -145,11 +145,11 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       exit: { http: required, outcome: required },
       childNeeds: { payload: required, attemptTargets: required },
       childReturns: { http: required, outcome: required },
-      facts: { candidates: [c1, c2], payload: { model: 'm', messages: [] } },
+      request: { candidates: [c1, c2], payload: { model: 'm', messages: [] } },
       services: env.services,
       allowInPlaceReturn: true,
-      next: async childFacts => {
-        seenTargets = childFacts.attemptTargets;
+      next: async childReq => {
+        seenTargets = childReq.attemptTargets;
         return { http: null, outcome: { kind: 'error' as const, error: jsonProtocolError(500, {}, 'upstream') } };
       },
     });
@@ -169,7 +169,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const c2 = makeTestCandidate({ upstream: { id: 'up_2' } });
     const c3 = makeTestCandidate({ upstream: { id: 'up_3' } });
 
-    const space = defineGatewayOpFacts<'openaiChatCompletions'>();
+    const space = defineGatewayOpSpace<'openaiChatCompletions'>();
     const failover = createFailoverStage<'openaiChatCompletions'>();
 
     // Case 1: All fail with Retry-After -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins.
@@ -180,17 +180,17 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       exit: { http: required, outcome: required },
       childNeeds: { candidate: required, upstream: required, model: required },
       childReturns: { http: required, outcome: required },
-      facts: { candidates: [c1, c2, c3] },
+      request: { candidates: [c1, c2, c3] },
       services: env.services,
       allowInPlaceReturn: true,
-      next: async childFacts => {
-        if (childFacts.upstream.id === 'up_1') {
+      next: async childReq => {
+        if (childReq.upstream.id === 'up_1') {
           return {
             http: { status: 429, statusText: 'Too Many Requests', headers: [['retry-after', '60']] satisfies HttpHeaders },
             outcome: { kind: 'error' as const, error: jsonProtocolError(429, { id: 'c1' }, 'upstream', [['retry-after', '60']]) },
           };
         }
-        if (childFacts.upstream.id === 'up_2') {
+        if (childReq.upstream.id === 'up_2') {
           return {
             http: { status: 429, statusText: 'Too Many Requests', headers: [['retry-after', '5']] satisfies HttpHeaders },
             outcome: { kind: 'error' as const, error: jsonProtocolError(429, { id: 'c2' }, 'upstream', [['retry-after', '5']]) },
@@ -217,12 +217,12 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       exit: { http: required, outcome: required },
       childNeeds: { candidate: required, upstream: required, model: required },
       childReturns: { http: required, outcome: required },
-      facts: { candidates: [c1, c2, c3] },
+      request: { candidates: [c1, c2, c3] },
       services: env.services,
       allowInPlaceReturn: true,
-      next: async (childFacts, childScope) => {
-        attempted.push(childFacts.upstream.id);
-        if (childFacts.upstream.id === 'up_1') {
+      next: async (childReq, childScope) => {
+        attempted.push(childReq.upstream.id);
+        if (childReq.upstream.id === 'up_1') {
           return {
             http: { status: 502, statusText: 'Bad Gateway', headers: [] },
             outcome: { kind: 'error' as const, error: jsonProtocolError(502, { err: 'c1' }, 'upstream') },
@@ -253,7 +253,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const env = createTestPipelineEnv();
     const candidate = makeTestCandidate({ upstream: { id: 'up_custom', kind: 'custom' } });
 
-    const upstreamOpSpace = defineUpstreamOpFacts<'anthropicMessagesCountTokens'>();
+    const upstreamOpSpace = defineUpstreamOpSpace<'anthropicMessagesCountTokens'>();
     const mockPlugin: UpstreamPlugin = {
       kind: 'custom',
       defaultFlags: {} as UpstreamPlugin['defaultFlags'],
@@ -278,7 +278,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     };
 
     const targets = buildUpstreamTargetsForOp([mockPlugin], 'anthropicMessagesCountTokens');
-    const gwSpace = defineGatewayOpFacts<'anthropicMessagesCountTokens'>();
+    const gwSpace = defineGatewayOpSpace<'anthropicMessagesCountTokens'>();
     const pipeline = gwSpace.compose('test:dispatch-upstream', {
       entry: UPSTREAM_PIPELINE_ENTRY,
       exit: { http: required, outcome: required },
@@ -304,11 +304,11 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     // Empty plugin map `{}` compiles and returns local 400 in-place.
     const emptyStage = createDispatchUpstreamStage('openaiEmbeddings', { billable: true });
     const emptyResult = await runIntoStageContract({
-      space: defineGatewayOpFacts<'openaiEmbeddings'>(),
+      space: defineGatewayOpSpace<'openaiEmbeddings'>(),
       stage: emptyStage,
       entry: UPSTREAM_PIPELINE_ENTRY,
       exit: { http: required, outcome: required, usageModelKey: optional },
-      facts: {
+      request: {
         'http.headers': [],
         upstream: candidate.upstream,
         model: candidate.model,

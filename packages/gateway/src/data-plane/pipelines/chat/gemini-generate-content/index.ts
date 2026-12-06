@@ -2,12 +2,12 @@ import { geminiGenerateContentAffinityEgressStage } from './affinity-egress.ts';
 import { createGeminiGenerateContentCountTokensPipeline } from './count-tokens.ts';
 import {
   createEncodeGeminiGenerateContentHttpStage,
-  geminiGenerateContentFacts,
   geminiGenerateContentInputError,
   geminiGenerateContentMissingModelError,
   geminiGenerateContentPanicResponse,
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentRpcErrorPayload,
+  geminiGenerateContentSpace,
   geminiGenerateContentUnsupportedModelError,
   type EncodeGeminiGenerateContentHttpOptions,
 } from './encode-http.ts';
@@ -29,8 +29,8 @@ import {
   createFailoverStage,
   createMeasurePerformanceStage,
   createResolveCandidatesStage,
-  defineGatewayOpFacts,
-  gatewayBaseFacts,
+  defineGatewayOpSpace,
+  gatewayBaseSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
   recordUsageStage,
@@ -75,8 +75,8 @@ import {
 } from '@floway-dev/upstream';
 
 export {
-  geminiGenerateContentFacts,
   geminiGenerateContentPanicResponse,
+  geminiGenerateContentSpace,
   type GeminiGenerateContentDelivery,
 } from './encode-http.ts';
 export { parseGeminiGenerateContentUrl } from './parse-http.ts';
@@ -86,9 +86,9 @@ export {
   geminiGenerateContentCountTokensTarget,
 } from './count-tokens.ts';
 
-const openaiChatCompletionsTargetSpace = defineGatewayOpFacts<'openaiChatCompletions'>();
-const anthropicMessagesTargetSpace = defineGatewayOpFacts<'anthropicMessages'>();
-const openaiResponsesTargetSpace = defineGatewayOpFacts<'openaiResponses'>();
+const openaiChatCompletionsTargetSpace = defineGatewayOpSpace<'openaiChatCompletions'>();
+const anthropicMessagesTargetSpace = defineGatewayOpSpace<'anthropicMessages'>();
+const openaiResponsesTargetSpace = defineGatewayOpSpace<'openaiResponses'>();
 
 export interface CreateGeminiGenerateContentBodyDeps {
   readonly plugins: readonly UpstreamPlugin[];
@@ -98,7 +98,7 @@ export interface CreateGeminiGenerateContentBodyDeps {
 export const createGeminiGenerateContentBody = (
   deps: CreateGeminiGenerateContentBodyDeps,
 ): ChatBodyPipeline<'geminiGenerateContent'> => {
-  const egress = geminiGenerateContentFacts.compose('gateway:gemini-generate-content:egress', {
+  const egress = geminiGenerateContentSpace.compose('gateway:gemini-generate-content:egress', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [
@@ -120,7 +120,7 @@ export const createGeminiGenerateContentBody = (
     targets: buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContent'),
   });
 
-  const routeTail = geminiGenerateContentFacts.defineStage({
+  const routeTail = geminiGenerateContentSpace.defineStage({
     name: 'gemini-generate-content:route-body',
     needs: CHAT_BODY_ENTRY,
     returns: CHAT_BODY_EXIT,
@@ -207,7 +207,7 @@ export const createGeminiGenerateContentBody = (
     },
   });
 
-  return geminiGenerateContentFacts.compose('gateway:gemini-generate-content:body', {
+  return geminiGenerateContentSpace.compose('gateway:gemini-generate-content:body', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [geminiGenerateContentShapeBodyStage],
@@ -238,7 +238,7 @@ export const createGeminiGenerateContentEntries = (
 ): GeminiGenerateContentEntries => {
   const body = deps.body ?? createGeminiGenerateContentBody(deps);
 
-  const enterBodyStage = geminiGenerateContentFacts.defineStage({
+  const enterBodyStage = geminiGenerateContentSpace.defineStage({
     name: 'gemini-generate-content:enter-body',
     needs: {
       ...CHAT_BODY_ENTRY,
@@ -257,7 +257,7 @@ export const createGeminiGenerateContentEntries = (
     },
   });
 
-  const generatePipeline = geminiGenerateContentFacts.compose('gateway:gemini-generate-content', {
+  const generatePipeline = geminiGenerateContentSpace.compose('gateway:gemini-generate-content', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
@@ -288,10 +288,10 @@ export const createGeminiGenerateContentEntries = (
 
   const countTokensPipeline = createGeminiGenerateContentCountTokensPipeline({ plugins: deps.plugins });
 
-  const actionRouterPipeline = gatewayBaseFacts.compose('gateway:gemini-generate-content:action', {
+  const actionRouterPipeline = gatewayBaseSpace.compose('gateway:gemini-generate-content:action', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
-    tail: gatewayBaseFacts.defineStage({
+    tail: gatewayBaseSpace.defineStage({
       name: 'gemini-generate-content:route-action',
       needs: HTTP_PIPELINE_ENTRY,
       returns: HTTP_PIPELINE_EXIT,

@@ -1,6 +1,6 @@
 import { CONTEXT_1M_BETA, copilotModelSupportsFastVariant } from '../../../model-selection.ts';
 import { rawModelFor, type CopilotUpstreamData } from '../../../models.ts';
-import { composeCopilotBespokePipeline, defineCopilotOpFacts } from '../../dispatch.ts';
+import { composeCopilotBespokePipeline, defineCopilotOpSpace } from '../../dispatch.ts';
 import { applyTopLevelCacheControlStage } from './stages/apply-top-level-cache-control.ts';
 import { compressImagesStage } from './stages/compress-images.ts';
 import { handleSpeedFastStage } from './stages/handle-speed-fast.ts';
@@ -26,7 +26,7 @@ const applyAnthropicBetaHeader = (headers: HttpHeaders, anthropicBeta: readonly 
     ? setHeader(headers, 'anthropic-beta', anthropicBeta.join(','))
     : deleteHeader(headers, 'anthropic-beta');
 
-const messagesSpace = defineCopilotOpFacts<'anthropicMessages'>();
+const messagesSpace = defineCopilotOpSpace<'anthropicMessages'>();
 
 const selectMessagesVariantStage = messagesSpace.defineStage({
   name: 'copilot:anthropic-messages:select-variant',
@@ -85,7 +85,7 @@ const selectMessagesVariantStage = messagesSpace.defineStage({
   },
 });
 
-const countTokensSpace = defineCopilotOpFacts<'anthropicMessagesCountTokens'>();
+const countTokensSpace = defineCopilotOpSpace<'anthropicMessagesCountTokens'>();
 
 const selectCountTokensVariantStage = countTokensSpace.defineStage({
   name: 'copilot:anthropic-messages-count-tokens:select-variant',

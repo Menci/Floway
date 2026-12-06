@@ -35,7 +35,7 @@ import {
   type WebSearchOperation,
 } from '../../../../../tools/web-search/operations.ts';
 import { protocolErrorStatus } from '../../../../common/errors.ts';
-import { openaiResponsesTarget } from '../../facts.ts';
+import { openaiResponsesTarget } from '../../space.ts';
 import {
   collectOpenAIResponsesToolEntries,
   createRandomOpenAIResponsesItemId,

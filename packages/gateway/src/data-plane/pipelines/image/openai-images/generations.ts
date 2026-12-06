@@ -10,7 +10,7 @@ import {
   createFailoverStage,
   createMeasurePerformanceStage,
   createResolveCandidatesStage,
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
   localApiError,
@@ -32,13 +32,13 @@ import {
   type OpenAIImagesGenerationsPayload,
 } from '@floway-dev/protocols/openai-images';
 import type {
-  HttpResponseFact,
+  HttpResponseHead,
   UpstreamOutcome,
   UpstreamPlugin,
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
-const generationsSpace = defineGatewayOpFacts<'openaiImagesGenerations'>();
+const generationsSpace = defineGatewayOpSpace<'openaiImagesGenerations'>();
 
 export interface OpenAIImagesGenerationsSubRequestInput {
   'http.headers': HttpHeaders;
@@ -47,7 +47,7 @@ export interface OpenAIImagesGenerationsSubRequestInput {
 }
 
 export interface OpenAIImagesGenerationsSubRequestOutput {
-  http: HttpResponseFact | null;
+  http: HttpResponseHead | null;
   outcome: UpstreamOutcome<'openaiImagesGenerations'>;
 }
 

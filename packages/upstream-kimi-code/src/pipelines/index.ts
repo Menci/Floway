@@ -17,7 +17,7 @@ import {
   composeUpstreamPipeline,
   encodeJsonBody,
   jsonProtocolError,
-  upstreamBaseFacts,
+  upstreamBaseSpace,
   type ProtocolError,
   type UpstreamModel,
   type UpstreamPipelineMap,
@@ -73,7 +73,7 @@ const selectMessagesModel = (
   return ok(selection);
 };
 
-const kimiCodeActiveProbeStage = upstreamBaseFacts.defineStage({
+const kimiCodeActiveProbeStage = upstreamBaseSpace.defineStage({
   name: 'kimi-code:active-probe',
   needs: { upstream: required },
   through: {

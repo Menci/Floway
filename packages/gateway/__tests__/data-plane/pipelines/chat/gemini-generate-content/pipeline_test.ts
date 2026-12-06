@@ -17,7 +17,7 @@ import {
 } from '../../../../../src/data-plane/pipelines/chat/gemini-generate-content/shape.ts';
 import { createOpenAIChatCompletionsBody } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/index.ts';
 import {
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   type HttpPipelineEntryInput,
   type HttpPipelineEntryOutput,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
@@ -46,7 +46,7 @@ import type {
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_ENTRY,
@@ -102,7 +102,7 @@ const seedUpstream = async (
 const stubUnreachablePeerBody = <Op extends 'anthropicMessages' | 'openaiChatCompletions' | 'openaiResponses'>(
   op: Op,
 ): ChatBodyPipeline<Op> => {
-  const space = defineGatewayOpFacts<Op>();
+  const space = defineGatewayOpSpace<Op>();
   return space.compose(`test:stub-peer:${op}`, {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
@@ -137,7 +137,7 @@ const makePlugin = (kind: UpstreamPlugin['kind'], pipelines: UpstreamPipelineMap
 const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
   op: Op,
   handler: (
-    facts: {
+    req: {
       readonly 'http.headers': HttpHeaders;
       readonly upstream: ReturnType<typeof makeTestUpstreamSnapshot>;
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
@@ -148,12 +148,12 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
       readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').Stream<T, E>;
     },
   ) => Promise<{
-    readonly http: import('@floway-dev/upstream').HttpResponseFact | null;
+    readonly http: import('@floway-dev/upstream').HttpResponseHead | null;
     readonly outcome: UpstreamOutcome<Op>;
     readonly usageModelKey?: string;
   }>,
 ) => {
-  const space = defineUpstreamOpFacts<Op>();
+  const space = defineUpstreamOpSpace<Op>();
   return space.compose(`test:upstream:${op}`, {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
@@ -161,7 +161,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
       name: `test:upstream:${op}`,
       needs: UPSTREAM_PIPELINE_ENTRY,
       returns: UPSTREAM_PIPELINE_EXIT,
-      execute: async (facts, scope) => await handler(facts as never, scope as never),
+      execute: async (req, scope) => await handler(req as never, scope as never),
     }),
   });
 };
@@ -229,7 +229,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     ]);
 
     const plugin = makePlugin('custom', {
-      geminiGenerateContent: makeUpstreamStagePipeline('geminiGenerateContent', async (_facts, scope) => {
+      geminiGenerateContent: makeUpstreamStagePipeline('geminiGenerateContent', async (_req, scope) => {
         const stream = scope.createStream<GeminiGenerateContentStreamEvent, UpstreamStreamError>(() => (async function* () {
           yield ok({
             candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Hello ' }] } }],
@@ -330,9 +330,9 @@ describe('chat/gemini-generate-content pipeline', () => {
     const dialed: string[] = [];
     let failA = true;
     const plugin = makePlugin('custom', {
-      geminiGenerateContent: makeUpstreamStagePipeline('geminiGenerateContent', async (facts, scope) => {
-        dialed.push(facts.upstream.id);
-        if (failA && facts.upstream.id === 'up_gem_a') {
+      geminiGenerateContent: makeUpstreamStagePipeline('geminiGenerateContent', async (req, scope) => {
+        dialed.push(req.upstream.id);
+        if (failA && req.upstream.id === 'up_gem_a') {
           return {
             http: { status: 503, statusText: 'Unavailable', headers: [] },
             outcome: {
@@ -349,8 +349,8 @@ describe('chat/gemini-generate-content pipeline', () => {
               content: {
                 role: 'model',
                 parts: [
-                  { text: 'thinking', thought: true, thoughtSignature: `sig_${facts.upstream.id}` },
-                  { text: `reply from ${facts.upstream.id}` },
+                  { text: 'thinking', thought: true, thoughtSignature: `sig_${req.upstream.id}` },
+                  { text: `reply from ${req.upstream.id}` },
                 ],
               },
               finishReason: 'STOP',
@@ -401,7 +401,7 @@ describe('chat/gemini-generate-content pipeline', () => {
 
     let mode: 'rpc-array-error' | 'truncated' | 'panic' = 'rpc-array-error';
     const plugin = makePlugin('custom', {
-      geminiGenerateContent: makeUpstreamStagePipeline('geminiGenerateContent', async (_facts, scope) => {
+      geminiGenerateContent: makeUpstreamStagePipeline('geminiGenerateContent', async (_req, scope) => {
         if (mode === 'rpc-array-error') {
           return {
             http: { status: 400, statusText: 'Bad Request', headers: [['request-id', 'req_rpc_412']] },
@@ -492,7 +492,7 @@ describe('chat/gemini-generate-content pipeline', () => {
     ]);
 
     const plugin = makePlugin('custom', {
-      openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (_facts, scope) => {
+      openaiChatCompletions: makeUpstreamStagePipeline('openaiChatCompletions', async (_req, scope) => {
         const stream = scope.createStream<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
           yield ok({
             id: 'chatcmpl_gem_1',

@@ -1,4 +1,4 @@
-import { copilotBaseFacts } from '../../../dispatch.ts';
+import { copilotBaseSpace } from '../../../dispatch.ts';
 import { required, setHeader } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 
@@ -20,7 +20,7 @@ const itemHasImage = (item: CanonicalOpenAIResponsesInputItem): boolean => {
   return Array.isArray(content) && content.some(part => part.type === 'input_image');
 };
 
-const space = copilotBaseFacts.extend<{ payload: { readonly input: readonly CanonicalOpenAIResponsesInputItem[] } }>();
+const space = copilotBaseSpace.extend<{ payload: { readonly input: readonly CanonicalOpenAIResponsesInputItem[] } }>();
 
 export const setVisionHeaderStage = space.defineStage({
   name: 'copilot:openai-responses:set-vision-header',

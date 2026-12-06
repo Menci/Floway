@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compile,
   createHostScope,
-  defineFacts,
+  defineSpace,
   isFuture,
   ok,
   required,
@@ -17,7 +17,7 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
       readonly stage?: string;
     }
 
-    const space = defineFacts<Record<never, never>, { ok: boolean }, Services>();
+    const space = defineSpace<Record<never, never>, { ok: boolean }, Services>();
     const syncErr = new Error('detach-sync-throw', { cause: 'sync-cause' });
     const asyncErr = new Error('detach-async-reject', { cause: 'async-cause' });
     const events: string[] = [];
@@ -84,7 +84,7 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
   });
 
   it('supports multi-read Future from factory or Promise with single frozen settlement, native unawaited read() rejection, unread panic routing once, and non-leaking omission', async () => {
-    const space = defineFacts<
+    const space = defineSpace<
       { mode: 'multi-read' | 'direct-promise' | 'unread-discard' | 'unread-close' | 'omitted' | 'unawaited-read' },
       { future: Future<{ nested: { count: number } }>; stageSeen: number }
     >();
@@ -236,7 +236,7 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
 
     // 3c. Synchronous throw inside createFuture factory settles the Future as rejected (read & unread paths).
     const syncFutureBoom = new Error('sync-future-throw');
-    const syncFutureSpace = defineFacts<{ readIt: boolean }, { future: Future<number> }>();
+    const syncFutureSpace = defineSpace<{ readIt: boolean }, { future: Future<number> }>();
     const syncFutureCompiled = compile(syncFutureSpace.compose('sync-future-throw', {
       entry: { readIt: required },
       exit: { future: required },
@@ -272,7 +272,7 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
     // 3d. Future captured inside a returned Stream rejecting BEFORE the stream reads it:
     //     rejects on stream read with ZERO premature/double background report!
     const capturedBoom = new Error('captured-future-boom');
-    const streamFutureSpace = defineFacts<Record<never, never>, { stream: Stream<number, never> }>();
+    const streamFutureSpace = defineSpace<Record<never, never>, { stream: Stream<number, never> }>();
     const streamFutureCompiled = compile(streamFutureSpace.compose('stream-captures-future', {
       entry: {},
       exit: { stream: required },
@@ -319,7 +319,7 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
     const pendingReadBoom = new Error('pending-child-reads-future');
     let releaseChildRead!: () => void;
     const childReadGate = new Promise<void>(resolve => { releaseChildRead = resolve; });
-    const pendingFutureSpace = defineFacts<Record<never, never>, { ok: boolean }>();
+    const pendingFutureSpace = defineSpace<Record<never, never>, { ok: boolean }>();
     const pendingFutureCompiled = compile(pendingFutureSpace.compose('pending-reader', {
       entry: {},
       exit: { ok: required },
@@ -357,7 +357,7 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
 
     // 3f. Root exit validation failure anchors subtree futures unconditionally.
     const exitFailFutureBoom = new Error('root-exit-fail-future');
-    const exitFailSpace = defineFacts<Record<never, never>, { ok: boolean }>();
+    const exitFailSpace = defineSpace<Record<never, never>, { ok: boolean }>();
     const exitFailCompiled = compile(exitFailSpace.compose('exit-fail-future', {
       entry: {},
       exit: { ok: required },
@@ -409,7 +409,7 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
   });
 
   it('cleans up unopened stream, untransformed wrapped stream, pending child call, and unread future when a stage throws', async () => {
-    const space = defineFacts<Record<never, never>, { ok: boolean }>();
+    const space = defineSpace<Record<never, never>, { ok: boolean }>();
 
     const stageBoom = new Error('stage-threw-mid-flight');
     const unopenedStreamPanic = new Error('orphan-unopened-stream-panic');
@@ -514,7 +514,7 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
     const lateDrainBoom = new Error('late-drain-future-boom');
 
     // 1. Sub-pipeline created via scope.run returns a rejected Future; caller discards sub-run before reading or skipping.
-    const subFutureSpace = defineFacts<Record<never, never>, { future: Future<number> }>();
+    const subFutureSpace = defineSpace<Record<never, never>, { future: Future<number> }>();
     const subFutureCompiled = compile(subFutureSpace.compose('sub-future', {
       entry: {},
       exit: { future: required },
@@ -527,7 +527,7 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
       }),
     }));
 
-    const parentSpace = defineFacts<{ readFuture: boolean }, { caught: boolean }>();
+    const parentSpace = defineSpace<{ readFuture: boolean }, { caught: boolean }>();
     const parentCompiled = compile(parentSpace.compose('parent-run-consumer', {
       entry: { readFuture: required },
       exit: { caught: required },
@@ -582,7 +582,7 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
 
     // 2. Stream producer yields a Future (which rejects) and hits EOF BEFORE consumer reads it -> ZERO premature/double report.
     //    Also tests nested Future inside Future resolved value in assertions mode.
-    const nestedSpace = defineFacts<Record<never, never>, {
+    const nestedSpace = defineSpace<Record<never, never>, {
       stream: Stream<{ future: Future<number> }, never>;
       outerFuture: Future<{ inner: Future<string> }>;
       lateStream: Stream<number, never>;
@@ -657,7 +657,7 @@ describe('Floway detach, Future, and abnormal-exit orphan cleanup', () => {
 
     // 3. When waitUntil throws synchronously, scope.detach must NOT execute the worker callback in a microtask.
     let detachedRanAfterThrow = false;
-    const detachThrowSpace = defineFacts<Record<never, never>, { ok: boolean }>();
+    const detachThrowSpace = defineSpace<Record<never, never>, { ok: boolean }>();
     const detachThrowCompiled = compile(detachThrowSpace.compose('detach-waituntil-throws', {
       entry: {},
       exit: { ok: required },

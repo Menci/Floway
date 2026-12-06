@@ -1,8 +1,8 @@
 import {
   createEncodeOpenAICompletionsHttpStage,
-  openaiCompletionsFacts,
   openaiCompletionsMissingModelError,
   openaiCompletionsPanicResponse,
+  openaiCompletionsSpace,
   openaiCompletionsUnsupportedModelError,
   type EncodeOpenAICompletionsHttpOptions,
 } from './encode-http.ts';
@@ -29,8 +29,8 @@ import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-comp
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
 export {
-  openaiCompletionsFacts,
   openaiCompletionsPanicResponse,
+  openaiCompletionsSpace,
   type OpenAICompletionsDelivery,
 } from './encode-http.ts';
 export { tokenUsageFromOpenAICompletionsUsage } from './usage.ts';
@@ -50,7 +50,7 @@ export interface OpenAICompletionsEntries {
 export const createOpenAICompletionsEntries = (
   deps: CreateOpenAICompletionsEntriesDeps,
 ): OpenAICompletionsEntries => {
-  const pipeline = openaiCompletionsFacts.compose('gateway:openai-completions', {
+  const pipeline = openaiCompletionsSpace.compose('gateway:openai-completions', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [

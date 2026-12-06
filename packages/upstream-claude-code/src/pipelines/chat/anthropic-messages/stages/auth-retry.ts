@@ -16,7 +16,7 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   isOAuthTokenRateLimitError,
   jsonProtocolError,
   OAuthRefreshTimeoutError,
@@ -25,7 +25,7 @@ import {
   type ProtocolError,
 } from '@floway-dev/upstream';
 
-const space = defineUpstreamOpFacts<'anthropicMessages'>();
+const space = defineUpstreamOpSpace<'anthropicMessages'>();
 
 const claudeCodeSynthetic503 = (message: string): ProtocolError =>
   jsonProtocolError(

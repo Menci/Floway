@@ -18,7 +18,7 @@ import {
 import { required } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_ENTRY,
@@ -84,7 +84,7 @@ const createMockEmbeddingsPlugin = (
     usageModelKey?: string;
   },
 ): UpstreamPlugin => {
-  const space = defineUpstreamOpFacts<'openaiEmbeddings'>();
+  const space = defineUpstreamOpSpace<'openaiEmbeddings'>();
   const pipeline = space.compose('mock:openaiEmbeddings', {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
@@ -92,10 +92,10 @@ const createMockEmbeddingsPlugin = (
       name: 'mock:openaiEmbeddings',
       needs: UPSTREAM_PIPELINE_ENTRY,
       returns: { http: required, outcome: required },
-      execute: async facts => handler({
-        upstream: facts.upstream,
-        model: facts.model,
-        payload: facts.payload,
+      execute: async req => handler({
+        upstream: req.upstream,
+        model: req.model,
+        payload: req.payload,
       }),
     }),
   });

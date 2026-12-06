@@ -8,7 +8,7 @@ import type {
 } from '../../../../tools/web-search/types.ts';
 import { chatTargetPicker } from '../../common/index.ts';
 import {
-  anthropicMessagesFacts,
+  anthropicMessagesSpace,
   internalAnthropicMessagesErrorPayload,
 } from '../encode-http.ts';
 import {
@@ -898,7 +898,7 @@ export const shouldRunWebSearchShim = (
 // search via `scope.services.localWebSearch`, and rewrites the response stream
 // back into Anthropic's native `server_tool_use` / `web_search_tool_result`
 // shape.
-export const anthropicMessagesWebSearchShimStage = anthropicMessagesFacts.defineStage({
+export const anthropicMessagesWebSearchShimStage = anthropicMessagesSpace.defineStage({
   name: 'anthropic-messages:web-search-shim',
   needs: {
     model: required,

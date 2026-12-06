@@ -1,4 +1,4 @@
-import type { ProtocolError } from './facts.ts';
+import type { ProtocolError } from './space.ts';
 import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 
 // Bounded well below workerd's 30-second waitUntil ceiling so a hung refresh

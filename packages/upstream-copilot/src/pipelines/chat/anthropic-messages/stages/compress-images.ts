@@ -1,4 +1,4 @@
-import { copilotBaseFacts } from '../../../dispatch.ts';
+import { copilotBaseSpace } from '../../../dispatch.ts';
 import { memoizedBase64Compressor } from '../../common/image-compression.ts';
 import { required } from '@floway-dev/pipeline';
 import { type ImageProcessor, type ImageSizeCalculator, type SizeCaps, fitWithin } from '@floway-dev/platform';
@@ -115,7 +115,7 @@ const compressInlineImages = async (
   };
 };
 
-const space = copilotBaseFacts.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
+const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
 
 // Recompresses every inline base64 image in the outgoing Anthropic Messages payload to
 // WebP before the Copilot upstream call. Shared by both the streaming Anthropic

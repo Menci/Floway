@@ -1,6 +1,6 @@
 import { COMPACTION_TRIGGER, compactionResponse } from '../../../compaction.ts';
 import { rawModelFor } from '../../../models.ts';
-import { composeCopilotBespokePipeline, defineCopilotOpFacts } from '../../dispatch.ts';
+import { composeCopilotBespokePipeline, defineCopilotOpSpace } from '../../dispatch.ts';
 import { abortOnToolArgumentWhitespaceStage } from './stages/abort-on-tool-argument-whitespace.ts';
 import { createCompressImagesStage } from './stages/compress-images.ts';
 import { createFillEmptyNamespaceDescriptionsStage } from './stages/fill-empty-namespace-descriptions.ts';
@@ -21,7 +21,7 @@ import { encodeJsonBody, textProtocolError } from '@floway-dev/upstream';
 const openaiResponsesReasoningEffort = (body: CanonicalOpenAIResponsesPayload): string | undefined =>
   body.reasoning?.effort && body.reasoning.effort !== 'none' ? body.reasoning.effort : undefined;
 
-const responsesSpace = defineCopilotOpFacts<'openaiResponses'>();
+const responsesSpace = defineCopilotOpSpace<'openaiResponses'>();
 
 const selectResponsesVariantStage = responsesSpace.defineStage({
   name: 'copilot:openai-responses:select-variant',
@@ -54,7 +54,7 @@ const selectResponsesVariantStage = responsesSpace.defineStage({
   },
 });
 
-const compactSpace = defineCopilotOpFacts<'openaiResponsesCompact'>();
+const compactSpace = defineCopilotOpSpace<'openaiResponsesCompact'>();
 
 const selectCompactVariantStage = compactSpace.defineStage({
   name: 'copilot:openai-responses-compact:select-variant',

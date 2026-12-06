@@ -1,4 +1,4 @@
-import { openaiResponsesHttpSpace, openaiResponsesInputProtocolError } from './facts.ts';
+import { openaiResponsesHttpSpace, openaiResponsesInputProtocolError } from './space.ts';
 import { required } from '@floway-dev/pipeline';
 import {
   canonicalizeOpenAIResponsesPayload,

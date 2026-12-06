@@ -4,7 +4,7 @@ import {
   compile,
   createHostScope,
   createLogger,
-  defineFacts,
+  defineSpace,
   deleteHeader,
   filterHeaders,
   getHeader,
@@ -82,7 +82,7 @@ describe('Floway pipeline adapters (Secret, HttpHeaders, Logger, withStageLogger
   });
 
   it('redacts Secret values in structured logs via withStageLogger, preserves error identity, distinguishes DAG from cycles, and routes background errors through createHostScope', async () => {
-    const space = defineFacts<{ token: ReturnType<typeof secret<string>> }, { ok: boolean }, LoggedServices>();
+    const space = defineSpace<{ token: ReturnType<typeof secret<string>> }, { ok: boolean }, LoggedServices>();
     const cause = new Error('root-cause');
     const boom = new Error('outer-error', { cause });
     const bgBoom = new Error('detached-boom');

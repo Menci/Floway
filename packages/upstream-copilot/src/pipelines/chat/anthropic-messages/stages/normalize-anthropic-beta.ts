@@ -1,4 +1,4 @@
-import { copilotBaseFacts } from '../../../dispatch.ts';
+import { copilotBaseSpace } from '../../../dispatch.ts';
 import { required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesUpstreamPayload } from '@floway-dev/upstream';
 
@@ -10,7 +10,7 @@ const ALLOWED_ANTHROPIC_BETAS = new Set([
 const INTERLEAVED_THINKING_BETA = 'interleaved-thinking-2025-05-14';
 const CONTEXT_MANAGEMENT_BETA = 'context-management-2025-06-27';
 
-const space = copilotBaseFacts.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
+const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
 
 // Copilot rejects unknown beta values. Preserve the supported subset of the
 // caller's Anthropic Messages beta intent, synthesize VS Code's thinking default only

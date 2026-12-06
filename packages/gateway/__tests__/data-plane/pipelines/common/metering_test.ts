@@ -10,9 +10,9 @@ import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
 } from '../../../../src/data-plane/pipelines/common/compute-usage.ts';
-import { defineGatewayOpFacts } from '../../../../src/data-plane/pipelines/common/facts.ts';
 import { createMeasurePerformanceStage } from '../../../../src/data-plane/pipelines/common/measure-performance.ts';
 import { recordUsageStage } from '../../../../src/data-plane/pipelines/common/record-usage.ts';
+import { defineGatewayOpSpace } from '../../../../src/data-plane/pipelines/common/space.ts';
 import { foldsExclusiveCacheTokens } from '../../../../src/data-plane/shared/telemetry/usage.ts';
 import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import {
@@ -46,7 +46,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
       runDirectFetch: async () => new Response('ok'),
     });
 
-    const space = defineGatewayOpFacts<'openaiChatCompletions'>();
+    const space = defineGatewayOpSpace<'openaiChatCompletions'>();
     const pipeline = space.compose('test:metering-stream', {
       entry: { candidate: required, payload: required },
       exit: { http: required, outcome: required },
@@ -82,9 +82,9 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
         name: 'test:mock-upstream',
         needs: { candidate: required },
         returns: { http: required, outcome: required },
-        execute: async (facts, scope) => {
+        execute: async (req, scope) => {
           // Trigger capture fetch so inference dial hook stamps upstreamCallStartedAt.
-          await (await scope.services.fetcher(facts.candidate.upstream, { capture: true })('https://upstream.test/chat', { method: 'POST' })).text();
+          await (await scope.services.fetcher(req.candidate.upstream, { capture: true })('https://upstream.test/chat', { method: 'POST' })).text();
           const stream = scope.createStream(() => (async function* () {
             yield ok({
               id: 'c1',
@@ -161,7 +161,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
 
   it('applies the abort-first three-state rule and excludes local errors from performance recording', async () => {
     const env = createTestPipelineEnv();
-    const space = defineGatewayOpFacts<'openaiChatCompletions'>();
+    const space = defineGatewayOpSpace<'openaiChatCompletions'>();
     const candidate = makeTestCandidate();
 
     const makePipeline = (mode: 'local-error' | 'aborted-err' | 'done-then-aborted' | 'inband-error') => space.compose(`test:metering-${mode}`, {
@@ -183,7 +183,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
       tail: space.defineStage({
         name: `test:${mode}`,
         returns: { http: required, outcome: required },
-        execute: async (_facts, scope) => {
+        execute: async (_req, scope) => {
           if (mode === 'local-error') {
             return { http: null, outcome: { kind: 'error', error: jsonProtocolError(400, {}, 'local') } };
           }
@@ -257,7 +257,7 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
 
   it('propagates foldsExclusiveCacheTokens RangeError loudly from scalar computeUsage', async () => {
     const env = createTestPipelineEnv();
-    const space = defineGatewayOpFacts<'openaiEmbeddings'>();
+    const space = defineGatewayOpSpace<'openaiEmbeddings'>();
     const pipeline = space.compose('test:metering-scalar', {
       entry: { candidate: required, payload: required },
       exit: { http: required, outcome: required },

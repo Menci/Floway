@@ -7,7 +7,7 @@ import { transferStreamOwnership } from '../stream.ts';
 import type { StreamInternal } from '../stream.ts';
 
 export interface StageResult {
-  readonly facts: Record<string, unknown>;
+  readonly response: Record<string, unknown>;
   readonly extractors: ExtractorMap;
   readonly streamsToTransfer: Set<StreamInternal>;
   readonly fromOwner: ScopeState;
@@ -59,7 +59,7 @@ export const launchChildCall = (
   void executeChild(childSignal, futureSink).then(result => {
     if (validateRootExitSpec !== undefined && caller.assertions) {
       try {
-        assertExactSpec(result.facts, validateRootExitSpec, 'pipeline exit');
+        assertExactSpec(result.response, validateRootExitSpec, 'pipeline exit');
       } catch (exitError) {
         discardStreams(result.fromOwner, result.streamsToTransfer);
         failCall(exitError);
@@ -72,7 +72,7 @@ export const launchChildCall = (
       discardStreams(result.fromOwner, result.streamsToTransfer);
       record.futureSink.anchorAll();
       record.discardResolve?.();
-      resolveCall(result.facts);
+      resolveCall(result.response);
       return;
     }
 
@@ -84,9 +84,9 @@ export const launchChildCall = (
       }
       record.transferredStreams = transferred;
     }
-    if (caller.assertions) record.testAnswer = result.facts;
+    if (caller.assertions) record.testAnswer = result.response;
     record.answerExtractors = result.extractors;
-    resolveCall(result.facts);
+    resolveCall(result.response);
   }, failCall);
 
   return callPromise;

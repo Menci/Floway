@@ -1,5 +1,5 @@
-import { openaiResponsesBodySpace, openaiResponsesCompactSpace } from './facts.ts';
 import { isOpenAIResponsesCompactShimItem } from './lib/compact.ts';
+import { openaiResponsesBodySpace, openaiResponsesCompactSpace } from './space.ts';
 import type { GatewayModelCandidate } from '../../../upstreams/resolution.ts';
 import {
   affinityIdentityForCandidate,

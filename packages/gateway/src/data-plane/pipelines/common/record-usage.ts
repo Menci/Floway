@@ -1,10 +1,10 @@
 import {
-  gatewayBaseFacts,
-  type GatewayBaseRequestFacts,
-  type GatewayBaseResponseFacts,
+  gatewayBaseSpace,
+  type GatewayBaseRequest,
+  type GatewayBaseResponse,
   type GatewayServices,
   type UsageEntry,
-} from './facts.ts';
+} from './space.ts';
 import type { TokenUsage } from '../../../repo/types.ts';
 import { recordUsage } from '../../shared/telemetry/usage.ts';
 import { required, type Stage } from '@floway-dev/pipeline';
@@ -42,10 +42,10 @@ const mergeDumpTokenUsages = (entries: readonly UsageEntry[]): TokenUsage | null
 // Consumes `usage` inside egress, feeds the per-run dump collector directly,
 // and persists every UsageEntry via `scope.detach` against `gatewayRepo`.
 export const recordUsageStage: Stage<
-  GatewayBaseRequestFacts,
-  GatewayBaseResponseFacts,
+  GatewayBaseRequest,
+  GatewayBaseResponse,
   GatewayServices
-> = gatewayBaseFacts.defineStage({
+> = gatewayBaseSpace.defineStage({
   name: 'gateway:record-usage',
   through: {
     response: {

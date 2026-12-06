@@ -9,16 +9,16 @@ import type { Fetcher } from '../options.ts';
 import type { UpstreamRuntimeRepo } from '../repo.ts';
 import type { UpstreamScheduledOptions } from '../scheduled.ts';
 import {
-  defineFacts,
+  defineSpace,
   optional,
   required,
   setHeader,
-  type FactSpace,
-  type FactsFromSpec,
   type HttpHeaders,
   type Logger,
+  type PickSpec,
   type Pipeline,
   type Result,
+  type Space,
   type Stream,
 } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
@@ -60,7 +60,7 @@ import type {
 import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
 
 // Immutable operator configuration snapshot for a single upstream. Excludes
-// volatile runtime state and live services so facts remain pure data.
+// volatile runtime state and live services so request fields remain pure data.
 export interface UpstreamSnapshot {
   readonly id: string;
   readonly kind: UpstreamKind;
@@ -108,14 +108,14 @@ export type HttpTransportError =
   | { readonly kind: 'aborted'; readonly reason?: unknown }
   | { readonly kind: 'transport'; readonly message: string; readonly cause?: unknown };
 
-export interface HttpResponseFact {
+export interface HttpResponseHead {
   readonly status: number;
   readonly statusText: string;
   readonly headers: HttpHeaders;
 }
 
 export interface HttpTransportResponse {
-  readonly head: HttpResponseFact;
+  readonly head: HttpResponseHead;
   readonly body: Stream<Uint8Array, HttpTransportError> | null;
 }
 
@@ -159,7 +159,7 @@ export const textProtocolError = (
 });
 
 export const upstreamHttpProtocolError = (
-  head: HttpResponseFact,
+  head: HttpResponseHead,
   body: Uint8Array | null,
 ): ProtocolError => ({
   status: head.status,
@@ -281,7 +281,7 @@ export type UpstreamOutcome<Op extends UpstreamOp> =
       | UpstreamResultOutcome<UpstreamResult<Op>>
       | UpstreamErrorOutcome;
 
-export interface UpstreamBaseRequestFacts {
+export interface UpstreamBaseRequest {
   'http.headers': HttpHeaders;
   'http.url': string;
   'http.method': string;
@@ -290,15 +290,15 @@ export interface UpstreamBaseRequestFacts {
   model: UpstreamModel;
 }
 
-export interface UpstreamBaseResponseFacts {
+export interface UpstreamBaseResponse {
   'http.result': HttpTransportResult;
-  http: HttpResponseFact | null;
+  http: HttpResponseHead | null;
   usageModelKey: string;
 }
 
-export const upstreamBaseFacts = defineFacts<
-  UpstreamBaseRequestFacts,
-  UpstreamBaseResponseFacts,
+export const upstreamBaseSpace = defineSpace<
+  UpstreamBaseRequest,
+  UpstreamBaseResponse,
   UpstreamServices
 >({
   streams: {
@@ -308,11 +308,11 @@ export const upstreamBaseFacts = defineFacts<
   },
 });
 
-export interface UpstreamRequestFacts<Op extends UpstreamOp> extends UpstreamBaseRequestFacts {
+export interface UpstreamRequest<Op extends UpstreamOp> extends UpstreamBaseRequest {
   payload: UpstreamRequestPayload<Op>;
 }
 
-export interface UpstreamResponseFacts<Op extends UpstreamOp> extends UpstreamBaseResponseFacts {
+export interface UpstreamResponse<Op extends UpstreamOp> extends UpstreamBaseResponse {
   outcome: UpstreamOutcome<Op>;
 }
 
@@ -329,36 +329,36 @@ export const UPSTREAM_PIPELINE_EXIT = {
   usageModelKey: optional,
 } as const;
 
-export type UpstreamPipelineEntryFacts<Op extends UpstreamOp> = FactsFromSpec<
-  UpstreamRequestFacts<Op>,
+export type UpstreamPipelineEntry<Op extends UpstreamOp> = PickSpec<
+  UpstreamRequest<Op>,
   typeof UPSTREAM_PIPELINE_ENTRY
 >;
 
-export type UpstreamPipelineExitFacts<Op extends UpstreamOp> = FactsFromSpec<
-  UpstreamResponseFacts<Op>,
+export type UpstreamPipelineExit<Op extends UpstreamOp> = PickSpec<
+  UpstreamResponse<Op>,
   typeof UPSTREAM_PIPELINE_EXIT
 >;
 
 export type UpstreamPipeline<
   Op extends UpstreamOp,
   S extends UpstreamServices = UpstreamServices,
-> = Pipeline<UpstreamPipelineEntryFacts<Op>, UpstreamPipelineExitFacts<Op>, S>;
+> = Pipeline<UpstreamPipelineEntry<Op>, UpstreamPipelineExit<Op>, S>;
 
 export type UpstreamPipelineMap = {
   readonly [Op in UpstreamOp]?: UpstreamPipeline<Op, UpstreamServices>;
 };
 
-export type UpstreamOpFactSpace<
+export type UpstreamOpSpace<
   Op extends UpstreamOp,
   S extends UpstreamServices = UpstreamServices,
-> = FactSpace<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, S>;
+> = Space<UpstreamRequest<Op>, UpstreamResponse<Op>, S>;
 
 type AnyUpstreamOutcome =
   | UpstreamStreamOutcome<unknown>
   | UpstreamResultOutcome<unknown>
   | UpstreamErrorOutcome;
 
-const baseUpstreamOpSpace = upstreamBaseFacts.extend<
+const baseUpstreamOpSpace = upstreamBaseSpace.extend<
   { payload: unknown },
   { outcome: AnyUpstreamOutcome },
   UpstreamServices
@@ -370,11 +370,11 @@ const baseUpstreamOpSpace = upstreamBaseFacts.extend<
   },
 });
 
-export const defineUpstreamOpFacts = <
+export const defineUpstreamOpSpace = <
   Op extends UpstreamOp,
   S extends UpstreamServices = UpstreamServices,
->(): UpstreamOpFactSpace<Op, S> =>
-  baseUpstreamOpSpace as unknown as UpstreamOpFactSpace<Op, S>;
+>(): UpstreamOpSpace<Op, S> =>
+  baseUpstreamOpSpace as unknown as UpstreamOpSpace<Op, S>;
 
 export type InboundHeaderMatcher = string | RegExp;
 

@@ -3,7 +3,7 @@ import {
   isAbortedUpstreamStreamError,
   upstreamStreamErrorToError,
 } from '../../common/http-encode.ts';
-import { defineChatOpFacts } from '../common/facts.ts';
+import { defineChatOpSpace } from '../common/space.ts';
 import { chatTargetPicker } from '../common/target-picker.ts';
 import { jsonProtocolError, type ProtocolError, type UpstreamStreamError } from '@floway-dev/upstream';
 
@@ -22,32 +22,32 @@ export interface OpenAIResponsesWebSocketDelivery {
   readonly createdAt: number;
 }
 
-export interface OpenAIResponsesWebSocketExtraRequestFacts {
+export interface OpenAIResponsesWebSocketExtraRequest {
   'ws.responseId': string;
   'ws.sessionId': string;
   'ws.warmup': boolean;
 }
 
 // Body space shared by native OpenAI Responses turns and translated peer chat calls.
-export const openaiResponsesBodySpace = defineChatOpFacts<'openaiResponses'>();
+export const openaiResponsesBodySpace = defineChatOpSpace<'openaiResponses'>();
 
 // HTTP `/v1/responses` space carrying required streaming & creation-timestamp delivery preferences.
-export const openaiResponsesHttpSpace = defineChatOpFacts<
+export const openaiResponsesHttpSpace = defineChatOpSpace<
   'openaiResponses',
   OpenAIResponsesHttpDelivery
 >();
 
 // HTTP `/v1/responses/compact` space carrying creation timestamp without a dummy `stream` flag.
-export const openaiResponsesCompactSpace = defineChatOpFacts<
+export const openaiResponsesCompactSpace = defineChatOpSpace<
   'openaiResponsesCompact',
   OpenAIResponsesCompactDelivery
 >();
 
-// WebSocket `/v1/responses` space extending Responses with scalar `ws.*` facts exclusively here.
-export const openaiResponsesWebSocketSpace = defineChatOpFacts<
+// WebSocket `/v1/responses` space extending Responses with scalar `ws.*` slots exclusively here.
+export const openaiResponsesWebSocketSpace = defineChatOpSpace<
   'openaiResponses',
   OpenAIResponsesWebSocketDelivery,
-  OpenAIResponsesWebSocketExtraRequestFacts
+  OpenAIResponsesWebSocketExtraRequest
 >({});
 
 // Covers both generate and compact: every non-Responses target is reachable

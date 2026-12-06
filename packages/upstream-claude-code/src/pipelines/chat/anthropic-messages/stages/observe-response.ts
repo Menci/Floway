@@ -10,13 +10,13 @@ import {
 import { claudeCodeQuotaMetrics } from '../../../../upstream-metrics.ts';
 import { headersToPlainEntries, required } from '@floway-dev/pipeline';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   recordUpstreamMetrics,
   type UpstreamRuntimeRepo,
   type UpstreamsRepoSlim,
 } from '@floway-dev/upstream';
 
-const space = defineUpstreamOpFacts<'anthropicMessages'>();
+const space = defineUpstreamOpSpace<'anthropicMessages'>();
 const textDecoder = new TextDecoder();
 
 const persistClaudeCodeQuotaSnapshot = async (

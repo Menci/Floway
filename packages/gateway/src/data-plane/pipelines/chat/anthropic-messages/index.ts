@@ -1,11 +1,11 @@
 import { anthropicMessagesAffinityEgressStage } from './affinity-egress.ts';
 import { createAnthropicMessagesCountTokensEntry } from './count-tokens.ts';
 import {
-  anthropicMessagesFacts,
   anthropicMessagesInputError,
   anthropicMessagesMissingModelError,
   anthropicMessagesPanicResponse,
   anthropicMessagesRoutingUnavailableError,
+  anthropicMessagesSpace,
   anthropicMessagesUnsupportedModelError,
   createEncodeAnthropicMessagesHttpStage,
   type EncodeAnthropicMessagesHttpOptions,
@@ -29,7 +29,7 @@ import {
   createFailoverStage,
   createMeasurePerformanceStage,
   createResolveCandidatesStage,
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
   recordUsageStage,
@@ -70,13 +70,13 @@ import {
 } from '@floway-dev/translate';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-export { anthropicMessagesFacts, anthropicMessagesPanicResponse, type AnthropicMessagesDelivery } from './encode-http.ts';
+export { anthropicMessagesPanicResponse, anthropicMessagesSpace, type AnthropicMessagesDelivery } from './encode-http.ts';
 export { anthropicMessagesGenerateTarget } from './stages/web-search-shim.ts';
 export { anthropicMessagesCountTokensTarget, createAnthropicMessagesCountTokensEntry } from './count-tokens.ts';
 
-const openaiResponsesTargetSpace = defineGatewayOpFacts<'openaiResponses'>();
-const openaiChatCompletionsTargetSpace = defineGatewayOpFacts<'openaiChatCompletions'>();
-const geminiGenerateContentTargetSpace = defineGatewayOpFacts<'geminiGenerateContent'>();
+const openaiResponsesTargetSpace = defineGatewayOpSpace<'openaiResponses'>();
+const openaiChatCompletionsTargetSpace = defineGatewayOpSpace<'openaiChatCompletions'>();
+const geminiGenerateContentTargetSpace = defineGatewayOpSpace<'geminiGenerateContent'>();
 
 export interface CreateAnthropicMessagesBodyDeps {
   readonly plugins: readonly UpstreamPlugin[];
@@ -86,7 +86,7 @@ export interface CreateAnthropicMessagesBodyDeps {
 export const createAnthropicMessagesBody = (
   deps: CreateAnthropicMessagesBodyDeps,
 ): ChatBodyPipeline<'anthropicMessages'> => {
-  const egress = anthropicMessagesFacts.compose('gateway:anthropic-messages:egress', {
+  const egress = anthropicMessagesSpace.compose('gateway:anthropic-messages:egress', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [
@@ -108,7 +108,7 @@ export const createAnthropicMessagesBody = (
     targets: buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessages'),
   });
 
-  const routeTail = anthropicMessagesFacts.defineStage({
+  const routeTail = anthropicMessagesSpace.defineStage({
     name: 'anthropic-messages:route-body',
     needs: CHAT_BODY_ENTRY,
     returns: CHAT_BODY_EXIT,
@@ -196,7 +196,7 @@ export const createAnthropicMessagesBody = (
     },
   });
 
-  return anthropicMessagesFacts.compose('gateway:anthropic-messages:body', {
+  return anthropicMessagesSpace.compose('gateway:anthropic-messages:body', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [
@@ -230,7 +230,7 @@ export const createAnthropicMessagesEntries = (
 ): AnthropicMessagesEntries => {
   const body = deps.body ?? createAnthropicMessagesBody(deps);
 
-  const enterBodyStage = anthropicMessagesFacts.defineStage({
+  const enterBodyStage = anthropicMessagesSpace.defineStage({
     name: 'anthropic-messages:enter-body',
     needs: {
       ...CHAT_BODY_ENTRY,
@@ -249,7 +249,7 @@ export const createAnthropicMessagesEntries = (
     },
   });
 
-  const generatePipeline = anthropicMessagesFacts.compose('gateway:anthropic-messages', {
+  const generatePipeline = anthropicMessagesSpace.compose('gateway:anthropic-messages', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [

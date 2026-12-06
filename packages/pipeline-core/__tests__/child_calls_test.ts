@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compile,
   createHostScope,
-  defineFacts,
+  defineSpace,
   ok,
   required,
 } from '../src/index.ts';
@@ -19,7 +19,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       readonly sideStreams: readonly Stream<number, never>[];
     }
 
-    const space = defineFacts<
+    const space = defineSpace<
       { candidates: readonly string[]; candidate: string },
       { outcome: PrimaryOutcome; bundle: SideBundle }
     >({
@@ -130,7 +130,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
   });
 
   it('supports 401 retry discarding prior call before retrying or returning in-place', async () => {
-    const space = defineFacts<
+    const space = defineSpace<
       { token: string; mode: 'retry-ok' | 'refresh-429' },
       { status: number; body: string }
     >();
@@ -190,7 +190,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
   });
 
   it('propagates parent cancellation with original reason via AbortSignal.any, releases completed I/O listeners, and separates void abort() from cancel()', async () => {
-    const space = defineFacts<{ mode: 'hang' | 'fast' }, { ok: boolean }>();
+    const space = defineSpace<{ mode: 'hang' | 'fast' }, { ok: boolean }>();
     let activeListeners = 0;
     let observedSignal: AbortSignal | null = null;
     let releaseFast!: () => void;
@@ -262,14 +262,14 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
   it('separates per-direction same-named keys and handles plain native Promise call discard across pending, fulfilled, and already-rejected states', async () => {
     // Same key name `payload` has string type in request and number type in response.
-    const space = defineFacts<{ payload: string; action: 'pending-panic' | 'pending-late-stream' | 'rejected' }, { payload: number }>();
+    const space = defineSpace<{ payload: string; action: 'pending-panic' | 'pending-late-stream' | 'rejected' }, { payload: number }>();
 
     const latePanic = new Error('late-pending-panic', { cause: 'io-reset' });
     let releasePending!: () => void;
     let pendingGate = new Promise<void>(resolve => { releasePending = resolve; });
     let lateStreamDrained = false;
 
-    const childSpace = defineFacts<
+    const childSpace = defineSpace<
       { action: 'pending-panic' | 'pending-late-stream' | 'rejected' },
       { payload: number; lateStream?: Stream<number, never> }
     >();
@@ -386,7 +386,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
   });
 
   it('surfaces unawaited rejection on non-discarded calls via native unhandledRejection', async () => {
-    const space = defineFacts<Record<never, never>, { ok: boolean }>();
+    const space = defineSpace<Record<never, never>, { ok: boolean }>();
     const boom = new Error('unawaited-native-rejection');
     const failing = space.defineStage({
       name: 'failing',
@@ -415,7 +415,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
   });
 
   it('panics on normal-exit leaks (N > 1, undiscarded pending/rejected/run, missing returns, host close leak)', async () => {
-    const space = defineFacts<{ bug: string }, { ok: boolean }>();
+    const space = defineSpace<{ bug: string }, { ok: boolean }>();
     const subCompiled = compile(space.compose('sub', {
       entry: { bug: required },
       exit: { ok: required },

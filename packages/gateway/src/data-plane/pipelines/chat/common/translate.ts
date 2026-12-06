@@ -1,8 +1,8 @@
-import type { ChatTargetApi } from './facts.ts';
 import { SidecarDomain } from './sidecar-codec.ts';
+import type { ChatTargetApi } from './space.ts';
 import type { GatewayModelCandidate } from '../../../upstreams/resolution.ts';
 import { protocolErrorHeaders, protocolErrorStatus } from '../../common/errors.ts';
-import type { GatewayOpFactSpace, GatewayServices } from '../../common/facts.ts';
+import type { GatewayOpSpace, GatewayServices } from '../../common/space.ts';
 import {
   err,
   headersToPlainEntries,
@@ -15,7 +15,7 @@ import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@flow
 import {
   encodeJsonBody,
   headersFromWebHeaders,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type ProtocolError,
   type StreamWrapperScope,
   type UpstreamOutcome,
@@ -25,7 +25,7 @@ import {
 } from '@floway-dev/upstream';
 
 export const createTranslateEdge = <TargetOp extends ChatTargetApi>(
-  space: GatewayOpFactSpace<TargetOp>,
+  space: GatewayOpSpace<TargetOp>,
 ) => ({
   space,
   request: {
@@ -46,7 +46,7 @@ export const createTranslateEdge = <TargetOp extends ChatTargetApi>(
 } as const);
 
 export interface TranslationTargetAnswer<TargetOp extends ChatTargetApi> {
-  readonly http: HttpResponseFact | null;
+  readonly http: HttpResponseHead | null;
   readonly outcome: UpstreamOutcome<TargetOp>;
 }
 
@@ -77,7 +77,7 @@ export interface PairwiseTranslationOptions<
 
 export type PairwiseTranslationResult<
   SourceOp extends ChatTargetApi,
-  TargetAnswer extends { readonly http: HttpResponseFact | null },
+  TargetAnswer extends { readonly http: HttpResponseHead | null },
 > =
   | {
     readonly kind: 'in-place';

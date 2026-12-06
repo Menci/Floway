@@ -21,7 +21,7 @@ import type {
 } from '@floway-dev/protocols/common';
 import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
@@ -89,7 +89,7 @@ const createMockRerankPlugin = (
     outcome: UpstreamOutcome<'rerank'>;
   },
 ): UpstreamPlugin => {
-  const space = defineUpstreamOpFacts<'rerank'>();
+  const space = defineUpstreamOpSpace<'rerank'>();
   const pipeline = space.compose('mock:rerank', {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
@@ -97,9 +97,9 @@ const createMockRerankPlugin = (
       name: 'mock:rerank',
       needs: UPSTREAM_PIPELINE_ENTRY,
       returns: { http: required, outcome: required },
-      execute: async facts => handler({
-        upstream: facts.upstream,
-        payload: facts.payload,
+      execute: async req => handler({
+        upstream: req.upstream,
+        payload: req.payload,
       }),
     }),
   });

@@ -4,9 +4,9 @@ import { createShapeChatGPTResponsesStage } from '../../../../../src/pipelines/c
 import { required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
-import { defineUpstreamOpFacts, UPSTREAM_PIPELINE_ENTRY, UPSTREAM_PIPELINE_EXIT } from '@floway-dev/upstream';
+import { defineUpstreamOpSpace, UPSTREAM_PIPELINE_ENTRY, UPSTREAM_PIPELINE_EXIT } from '@floway-dev/upstream';
 
-const space = defineUpstreamOpFacts<'openaiResponses'>();
+const space = defineUpstreamOpSpace<'openaiResponses'>();
 const stage = createShapeChatGPTResponsesStage('openaiResponses');
 
 const runShape = async (
@@ -21,7 +21,7 @@ const runShape = async (
     exit: UPSTREAM_PIPELINE_EXIT,
     childNeeds: { payload: required },
     childReturns: { http: required, outcome: required },
-    facts: {
+    request: {
       'http.headers': [],
       upstream: stubUpstreamSnapshot({ kind: 'chatgpt' }),
       model: stubUpstreamModel({

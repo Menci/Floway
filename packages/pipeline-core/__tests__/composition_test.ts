@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compile,
   createHostScope,
-  defineFacts,
+  defineSpace,
   dynamic,
   ok,
   optional,
@@ -11,7 +11,7 @@ import {
 } from '../src/index.ts';
 import type {
   CompiledPipeline,
-  FactsFromSpec,
+  PickSpec,
   Pipeline,
   Stage,
   Stream,
@@ -20,12 +20,12 @@ import type {
 
 describe('Floway pipeline static typing, composition, and whole-graph compilation', () => {
   it('enforces marker derivation, exact key checks in defineStage/compose, variance, non-widening CompiledPipeline, and parent-space stage reuse', async () => {
-    interface BaseRq {
+    interface BaseReq {
       base: string;
       opt?: number;
       flag: number;
     }
-    interface BaseRs {
+    interface BaseRes {
       out: string;
       extra: number;
     }
@@ -37,7 +37,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     }
 
     // Marker derivation under exactOptionalPropertyTypes.
-    type Derived = FactsFromSpec<{ a: string; b: number; c: string | undefined }, {
+    type Derived = PickSpec<{ a: string; b: number; c: string | undefined }, {
       a: typeof required;
       b: typeof optional;
       c: typeof optional;
@@ -81,20 +81,20 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     void _badNarrowCompiled;
 
     // Parent-space stage reuse into extended space.
-    const baseSpace = defineFacts<BaseRq, BaseRs, BaseServices>();
+    const baseSpace = defineSpace<BaseReq, BaseRes, BaseServices>();
     const extSpace = baseSpace.extend<{ added: boolean }, { extOut: boolean }, ExtServices>();
 
     // ExactKeySpec rejects typo keys across defineStage and compose, and Stage vs Tail are disjoint.
     const _typoChecks = (): void => {
       baseSpace.defineStage({
         name: 'typo-through',
-        // @ts-expect-error `typoProv` is not in BaseRq
+        // @ts-expect-error `typoProv` is not in BaseReq
         through: { request: { provides: { typoProv: required } } },
         execute: async () => ({} as never),
       });
       baseSpace.defineStage({
         name: 'typo-need',
-        // @ts-expect-error `typoNeed` is not in BaseRq
+        // @ts-expect-error `typoNeed` is not in BaseReq
         needs: { typoNeed: required },
         returns: { out: required },
         execute: async () => ({} as never),
@@ -102,32 +102,32 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       baseSpace.defineStage({
         name: 'typo-tail',
         needs: { base: required },
-        // @ts-expect-error `typoOut` is not in BaseRs
+        // @ts-expect-error `typoOut` is not in BaseRes
         returns: { typoOut: required },
         execute: async () => ({} as never),
       });
-      const validTail: Tail<BaseRq, BaseRs, BaseServices> = baseSpace.defineStage({
+      const validTail: Tail<BaseReq, BaseRes, BaseServices> = baseSpace.defineStage({
         name: 'valid-tail',
         needs: { base: required },
         returns: { out: required },
         execute: async facts => ({ out: facts.base }),
       });
       baseSpace.compose('typo-entry', {
-        // @ts-expect-error `typoEntry` is not in BaseRq
+        // @ts-expect-error `typoEntry` is not in BaseReq
         entry: { base: required, typoEntry: optional },
         exit: { out: required },
         tail: validTail,
       });
       baseSpace.compose('typo-exit', {
         entry: { base: required },
-        // @ts-expect-error `typoExit` is not in BaseRs
+        // @ts-expect-error `typoExit` is not in BaseRes
         exit: { out: required, typoExit: optional },
         tail: validTail,
       });
     };
     void _typoChecks;
 
-    const baseStage: Stage<BaseRq, BaseRs, BaseServices> = baseSpace.defineStage({
+    const baseStage: Stage<BaseReq, BaseRes, BaseServices> = baseSpace.defineStage({
       name: 'base-tagger',
       needs: { base: required, flag: optional },
       through: {
@@ -141,7 +141,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     });
 
     // @ts-expect-error extended-space stage cannot compose into parent space
-    const _badReverseStage: Stage<BaseRq, BaseRs, BaseServices> = extSpace.defineStage({
+    const _badReverseStage: Stage<BaseReq, BaseRes, BaseServices> = extSpace.defineStage({
       name: 'ext-only',
       needs: { added: required },
       through: {},
@@ -176,7 +176,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
   });
 
   it('validates pipeline name structurally at compose time and checks consumption order, required needs, in-place returns, and unified optional exit keys at compile time', () => {
-    const space = defineFacts<
+    const space = defineSpace<
       { raw: string; parsed: number; headers: string; optHint: string },
       { http: number; outcome: string; usageModelKey: string; temp: number }
     >();
@@ -298,7 +298,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
   });
 
   it('supports mutually recursive thunk into targets and homogeneous dynamic(edge) maps including {}', async () => {
-    const space = defineFacts<{ hops: number; provider: string }, { result: string }>();
+    const space = defineSpace<{ hops: number; provider: string }, { result: string }>();
 
     const finish = space.defineStage({
       name: 'finish',
@@ -396,7 +396,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
   });
 
   it('propagates opaqueOuterKeys across into boundaries, rejecting both target optional entry collisions and internal stage optional needs', () => {
-    const space = defineFacts<{ x: number; shadow: string }, { ok: boolean }>();
+    const space = defineSpace<{ x: number; shadow: string }, { ok: boolean }>();
 
     const leafWithOptionalShadow = space.compose('leaf-opt-shadow', {
       entry: { x: required, shadow: optional },
@@ -524,7 +524,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     let targetReqExtractorCalls = 0;
     let targetResExtractorCalls = 0;
 
-    const baseCaller = defineFacts<
+    const baseCaller = defineSpace<
       { passCarrier: CallerCarrier; payload: { aStream: Stream<string, never> } },
       { outcome: string }
     >({
@@ -543,7 +543,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     const callerSpace = baseCaller.extend<{ extra: number }>({});
 
     // Target space reuses BOTH key names `passCarrier` and `payload` with completely different shapes.
-    const targetSpace = defineFacts<
+    const targetSpace = defineSpace<
       { passCarrier: TargetCarrier; payload: { plainText: string } },
       { outcome: { text: string }; targetResCarrier: TargetCarrier }
     >({
@@ -613,7 +613,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       targets: { toTarget: targetPassingPipe },
     }));
 
-    const runnerSpace = defineFacts<Record<never, never>, { text: string }>();
+    const runnerSpace = defineSpace<Record<never, never>, { text: string }>();
     const runnerCompiled = compile(runnerSpace.compose('runner-passing', {
       entry: {},
       exit: { text: required },
@@ -714,8 +714,8 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
 
     // Static bidirectional cross-space into soundness: colliding pass-through request or response types fail at compose time.
     const _crossSpaceSoundness = (): void => {
-      const leftSpace = defineFacts<{ x: string; shadow: number }, { ok: boolean; extra: string }>();
-      const rightSpace = defineFacts<{ x: string; shadow: string }, { ok: boolean; extra: number; foreign: boolean }>();
+      const leftSpace = defineSpace<{ x: string; shadow: number }, { ok: boolean; extra: string }>();
+      const rightSpace = defineSpace<{ x: string; shadow: string }, { ok: boolean; extra: number; foreign: boolean }>();
 
       const bridge = leftSpace.defineStage({
         name: 'soundness-bridge',
@@ -808,7 +808,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     void _crossSpaceSoundness;
 
     // Runtime opaque-outer-key guard in compile also rejects non-consumed optional `provides` colliding with an opaque outer key.
-    const opaqueSpace = defineFacts<{ x: number; shadow: string }, { ok: boolean }>();
+    const opaqueSpace = defineSpace<{ x: number; shadow: string }, { ok: boolean }>();
     const opaqueOptProvidesTarget = opaqueSpace.compose('opaque-opt-provides-target', {
       entry: { x: required },
       exit: { ok: required },

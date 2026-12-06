@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compile,
   createHostScope,
-  defineFacts,
+  defineSpace,
   err,
   ok,
   required,
@@ -12,7 +12,7 @@ import type { BackgroundErrorSource, Stream } from '../src/index.ts';
 
 describe('Floway Stream and StreamReader semantics', () => {
   it('collects incrementally, discards remaining source early to return a scalar while drain runs, and converts live stream panic to stage panic', async () => {
-    const space = defineFacts<
+    const space = defineSpace<
       { mode: 'early-discard' | 'live-panic' },
       { stream: Stream<string, string>; text: string }
     >();
@@ -100,7 +100,7 @@ describe('Floway Stream and StreamReader semantics', () => {
   });
 
   it('folds multi-round ReAct calls inside a stream producer using polymorphic next, enforces producer child call discard, and propagates round-2 panics as stream panics', async () => {
-    const space = defineFacts<
+    const space = defineSpace<
       { round: number; mode: 'ok' | 'round2-panic' | 'forget-discard' },
       { stream: Stream<string, never> }
     >();
@@ -209,7 +209,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     await Promise.allSettled(bgLeak);
 
     // 4. Polymorphic `producer.into` inside a stream producer.
-    const intoSpace = defineFacts<{ seed: string }, { stream: Stream<string, never> }>();
+    const intoSpace = defineSpace<{ seed: string }, { stream: Stream<string, never> }>();
     const targetPipe = intoSpace.compose('into-target', {
       entry: { seed: required },
       exit: { stream: required },
@@ -268,7 +268,7 @@ describe('Floway Stream and StreamReader semantics', () => {
   });
 
   it('drains guard tail after yield Err -> reader.discard() when encoder returns normally on terminal Err', async () => {
-    const space = defineFacts<Record<never, never>, { stream: Stream<string, string> }>();
+    const space = defineSpace<Record<never, never>, { stream: Stream<string, string> }>();
     const trace: string[] = [];
 
     const encoder = space.defineStage({
@@ -363,7 +363,7 @@ describe('Floway Stream and StreamReader semantics', () => {
   });
 
   it('delivers background drain panic to waitUntil and onBackgroundError with original error while client delivery succeeds', async () => {
-    const space = defineFacts<Record<never, never>, { stream: Stream<number, never>; scalar: number }>();
+    const space = defineSpace<Record<never, never>, { stream: Stream<number, never>; scalar: number }>();
     const cause = new Error('tcp-reset');
     const drainBoom = new Error('background-drain-panic', { cause });
 
@@ -420,7 +420,7 @@ describe('Floway Stream and StreamReader semantics', () => {
   });
 
   it('delivers queued reader.next() reads normally after discard, drains afterward, and fails subsequent reads on custody', async () => {
-    const space = defineFacts<Record<never, never>, { stream: Stream<number, never> }>();
+    const space = defineSpace<Record<never, never>, { stream: Stream<number, never> }>();
     let releaseFirst!: () => void;
     const gate = new Promise<void>(resolve => { releaseFirst = resolve; });
     const pulled: number[] = [];
@@ -550,7 +550,7 @@ describe('Floway Stream and StreamReader semantics', () => {
   });
 
   it('panics on yielding after Err, enforces for-await early break cleanup vs holder-exit leak panic, and rejects transforming opened streams', async () => {
-    const space = defineFacts<{ mode: 'yield-after-err' | 'early-break-leak' | 'transfer-opened' }, { ok: boolean; stream?: Stream<number, string> }>();
+    const space = defineSpace<{ mode: 'yield-after-err' | 'early-break-leak' | 'transfer-opened' }, { ok: boolean; stream?: Stream<number, string> }>();
 
     const yieldAfterErrStage = space.defineStage({
       name: 'yield-after-err',

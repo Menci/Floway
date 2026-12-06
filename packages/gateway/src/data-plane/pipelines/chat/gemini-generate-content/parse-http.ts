@@ -1,11 +1,11 @@
 import {
-  geminiGenerateContentFacts,
   geminiGenerateContentRpcErrorPayload,
+  geminiGenerateContentSpace,
 } from './encode-http.ts';
 import type {
-  GatewayOpFactSpace,
-  GatewayOpRequestFacts,
-  GatewayOpResponseFacts,
+  GatewayOpRequest,
+  GatewayOpResponse,
+  GatewayOpSpace,
   GatewayServices,
 } from '../../common/index.ts';
 import {
@@ -105,7 +105,7 @@ const extractCountTokensPayload = (body: Record<string, unknown>): GeminiGenerat
   return { contents: shape.contents ?? [] };
 };
 
-export const parseGeminiGenerateContentHttpStage = geminiGenerateContentFacts.defineStage({
+export const parseGeminiGenerateContentHttpStage = geminiGenerateContentSpace.defineStage({
   name: 'gemini-generate-content:parse-http',
   needs: {
     'http.url': required,
@@ -178,10 +178,10 @@ export const parseGeminiGenerateContentHttpStage = geminiGenerateContentFacts.de
 });
 
 export const createParseGeminiCountTokensHttpStage = (
-  space: GatewayOpFactSpace<'geminiGenerateContentCountTokens'>,
+  space: GatewayOpSpace<'geminiGenerateContentCountTokens'>,
 ): Stage<
-  GatewayOpRequestFacts<'geminiGenerateContentCountTokens'>,
-  GatewayOpResponseFacts<'geminiGenerateContentCountTokens'>,
+  GatewayOpRequest<'geminiGenerateContentCountTokens'>,
+  GatewayOpResponse<'geminiGenerateContentCountTokens'>,
   GatewayServices
 > =>
   space.defineStage({

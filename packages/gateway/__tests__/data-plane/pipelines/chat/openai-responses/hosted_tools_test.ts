@@ -23,7 +23,7 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_ENTRY,
@@ -299,7 +299,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const entries = buildTestResponsesEntries({
       plugins: [plugin],
       subRequests: createStubSubRequests({
-        onAlphaSearch: async (_facts, services) => {
+        onAlphaSearch: async (_req, services) => {
           observedSubRequestDumps.push(services.dump);
           return {
             http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
@@ -372,10 +372,10 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const entries = buildTestResponsesEntries({
       plugins: [plugin],
       subRequests: createStubSubRequests({
-        onImageGenerations: async (facts, services) => {
+        onImageGenerations: async (req, services) => {
           observedImageRequests.push({
-            modelId: facts.modelId,
-            prompt: facts.payload.prompt,
+            modelId: req.modelId,
+            prompt: req.payload.prompt,
             dump: services.dump,
           });
           return {
@@ -429,7 +429,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     const seenImagePayloads: OpenAIImagesGenerationsPayload[] = [];
-    const imgSpace = defineUpstreamOpFacts<'openaiImagesGenerations'>();
+    const imgSpace = defineUpstreamOpSpace<'openaiImagesGenerations'>();
     const imagePlugin: UpstreamPlugin = {
       kind: 'custom',
       defaultFlags: Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults,
@@ -442,8 +442,8 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
             name: 'test:image-stream-upstream',
             needs: UPSTREAM_PIPELINE_ENTRY,
             returns: UPSTREAM_PIPELINE_EXIT,
-            execute: async (facts, scope) => {
-              seenImagePayloads.push(facts.payload);
+            execute: async (req, scope) => {
+              seenImagePayloads.push(req.payload);
               const stream = scope.createStream<Result<OpenAIImagesStreamItem, UpstreamStreamError>>(() => (async function* () {
                 const p0 = { type: 'image_generation.partial_image', partial_image_index: 0, b64_json: 'PARTIAL_0', output_format: 'png' };
                 const p1 = { type: 'image_generation.partial_image', partial_image_index: 1, b64_json: 'PARTIAL_1', output_format: 'png' };

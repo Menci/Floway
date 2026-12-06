@@ -1,4 +1,4 @@
-import { openaiChatCompletionsFacts } from './encode-http.ts';
+import { openaiChatCompletionsSpace } from './encode-http.ts';
 import { openaiApiErrorBytes } from '../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
@@ -6,7 +6,7 @@ import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/opena
 
 const textDecoder = new TextDecoder();
 
-export const parseOpenAIChatCompletionsHttpStage = openaiChatCompletionsFacts.defineStage({
+export const parseOpenAIChatCompletionsHttpStage = openaiChatCompletionsSpace.defineStage({
   name: 'openai-chat-completions:parse-http',
   needs: {
     'http.url': required,

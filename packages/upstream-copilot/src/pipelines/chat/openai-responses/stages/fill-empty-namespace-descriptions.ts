@@ -1,11 +1,11 @@
-import { defineCopilotOpFacts, type CopilotOpRequestFacts } from '../../../dispatch.ts';
+import { defineCopilotOpSpace, type CopilotOpRequest } from '../../../dispatch.ts';
 import { required, type Stage } from '@floway-dev/pipeline';
 import {
   mapOpenAIResponsesTools,
   type CanonicalOpenAIResponsesPayload,
   type OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
-import type { UpstreamResponseFacts, UpstreamServices } from '@floway-dev/upstream';
+import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
 
 const fillEmptyNamespaceDescription = (tool: OpenAIResponsesTool): OpenAIResponsesTool =>
   tool.type === 'namespace' && tool.description === ''
@@ -26,8 +26,8 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
  */
 export const createFillEmptyNamespaceDescriptionsStage = <Op extends ResponsesOp>(
   op: Op,
-): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
-  const space = defineCopilotOpFacts<Op>();
+): Stage<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = defineCopilotOpSpace<Op>();
   return space.defineStage({
     name: `copilot:${op}:fill-empty-namespace-descriptions`,
     needs: { payload: required },

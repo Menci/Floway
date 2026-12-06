@@ -5,13 +5,13 @@ import {
   httpTerminal,
   NON_BILLABLE_UPSTREAM_OPS,
   textProtocolError,
-  upstreamBaseFacts,
-  type HttpResponseFact,
+  upstreamBaseSpace,
+  type HttpResponseHead,
   type PreparedUpstreamHttpRequest,
   type UpstreamOp,
   type UpstreamPipeline,
-  type UpstreamPipelineEntryFacts,
-  type UpstreamPipelineExitFacts,
+  type UpstreamPipelineEntry,
+  type UpstreamPipelineExit,
   type UpstreamServices,
   type UpstreamStreamError,
 } from '../src/pipeline/index.ts';
@@ -41,14 +41,14 @@ const textDecoder = new TextDecoder();
 
 const runUpstreamPipeline = async <Op extends UpstreamOp>(
   pipeline: UpstreamPipeline<Op, UpstreamServices>,
-  facts: UpstreamPipelineEntryFacts<Op>,
+  facts: UpstreamPipelineEntry<Op>,
   services: UpstreamServices,
   options: {
     readonly signal?: AbortSignal;
-    readonly onAnswer?: (answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => void | Promise<void>;
+    readonly onAnswer?: (answer: UpstreamPipelineExit<Op>, host: HostScope) => void | Promise<void>;
   } = {},
 ): Promise<{
-  readonly answer: UpstreamPipelineExitFacts<Op>;
+  readonly answer: UpstreamPipelineExit<Op>;
   readonly background: readonly PromiseSettledResult<unknown>[];
 }> => {
   const compiled = compile(pipeline);
@@ -61,8 +61,8 @@ const runUpstreamPipeline = async <Op extends UpstreamOp>(
     },
   });
 
-  let call: Promise<UpstreamPipelineExitFacts<Op>> | null = null;
-  let answer!: UpstreamPipelineExitFacts<Op>;
+  let call: Promise<UpstreamPipelineExit<Op>> | null = null;
+  let answer!: UpstreamPipelineExit<Op>;
   let completed = false;
   try {
     call = host.run(compiled, facts, { services });
@@ -117,10 +117,10 @@ describe('httpTerminal', () => {
     });
 
     const receivedChunks: Uint8Array[] = [];
-    let receivedHead: HttpResponseFact | null = null;
+    let receivedHead: HttpResponseHead | null = null;
 
     const { background } = await runTerminalStageContract({
-      space: upstreamBaseFacts,
+      space: upstreamBaseSpace,
       stage: httpTerminal,
       entry: {
         'http.url': required,
@@ -132,7 +132,7 @@ describe('httpTerminal', () => {
       exit: {
         'http.result': required,
       },
-      facts: {
+      request: {
         'http.url': 'https://api.example.test/v1/test',
         'http.method': 'POST',
         'http.headers': [
@@ -215,7 +215,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('preserves already-received HttpResponseFact on post-header body abort', async () => {
+  test('preserves already-received HttpResponseHead on post-header body abort', async () => {
     const controller = new AbortController();
     const pipeline = composeUpstreamPipeline({
       op: 'rerank',

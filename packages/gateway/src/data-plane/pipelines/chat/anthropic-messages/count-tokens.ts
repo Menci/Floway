@@ -22,7 +22,7 @@ import {
   createFailoverStage,
   createMeasurePerformanceStage,
   createResolveCandidatesStage,
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
   type GatewayServices,
@@ -50,8 +50,8 @@ export const anthropicMessagesCountTokensTarget = chatTargetPicker([
   'geminiGenerateContent',
 ]);
 
-const anthropicCountTokensFacts = defineGatewayOpFacts<'anthropicMessagesCountTokens'>();
-const geminiCountTokensFacts = defineGatewayOpFacts<'geminiGenerateContentCountTokens'>();
+const anthropicCountTokensSpace = defineGatewayOpSpace<'anthropicMessagesCountTokens'>();
+const geminiCountTokensSpace = defineGatewayOpSpace<'geminiGenerateContentCountTokens'>();
 
 const COUNT_TOKENS_TARGET_ENTRY = {
   'http.headers': required,
@@ -69,11 +69,11 @@ const COUNT_TOKENS_TARGET_EXIT = {
 export const createAnthropicMessagesCountTokensEntry = (deps: {
   readonly plugins: readonly UpstreamPlugin[];
 }): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> => {
-  const nativeEgress = anthropicCountTokensFacts.compose('gateway:anthropic-messages:count-tokens:native-egress', {
+  const nativeEgress = anthropicCountTokensSpace.compose('gateway:anthropic-messages:count-tokens:native-egress', {
     entry: COUNT_TOKENS_TARGET_ENTRY,
     exit: COUNT_TOKENS_TARGET_EXIT,
     stages: [
-      anthropicCountTokensFacts.defineStage({
+      anthropicCountTokensSpace.defineStage({
         name: 'anthropic-messages:count-tokens:shape-egress',
         needs: {
           candidate: required,
@@ -108,11 +108,11 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
     targets: buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessagesCountTokens'),
   });
 
-  const translatedGeminiEgress = geminiCountTokensFacts.compose('gateway:anthropic-messages:count-tokens:gemini-egress', {
+  const translatedGeminiEgress = geminiCountTokensSpace.compose('gateway:anthropic-messages:count-tokens:gemini-egress', {
     entry: COUNT_TOKENS_TARGET_ENTRY,
     exit: COUNT_TOKENS_TARGET_EXIT,
     stages: [
-      geminiCountTokensFacts.defineStage({
+      geminiCountTokensSpace.defineStage({
         name: 'anthropic-messages:count-tokens:gemini-apply-rules',
         needs: {
           candidate: required,
@@ -143,7 +143,7 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
     targets: buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContentCountTokens'),
   });
 
-  const dispatchStage = anthropicCountTokensFacts.defineStage({
+  const dispatchStage = anthropicCountTokensSpace.defineStage({
     name: 'anthropic-messages:count-tokens:route',
     needs: {
       ...COUNT_TOKENS_TARGET_ENTRY,
@@ -162,7 +162,7 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
         },
       },
       geminiGenerateContent: {
-        space: geminiCountTokensFacts,
+        space: geminiCountTokensSpace,
         request: {
           consumes: ['modelId', 'attemptTarget'],
           provides: { payload: required },
@@ -233,12 +233,12 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
     },
   });
 
-  const pipeline = anthropicCountTokensFacts.compose('gateway:anthropic-messages:count-tokens', {
+  const pipeline = anthropicCountTokensSpace.compose('gateway:anthropic-messages:count-tokens', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
-      createParseAnthropicCountTokensHttpStage(anthropicCountTokensFacts),
-      createEncodeAnthropicCountTokensHttpStage(anthropicCountTokensFacts),
+      createParseAnthropicCountTokensHttpStage(anthropicCountTokensSpace),
+      createEncodeAnthropicCountTokensHttpStage(anthropicCountTokensSpace),
       createResolveCandidatesStage<'anthropicMessagesCountTokens'>({
         name: 'anthropic-messages:count-tokens:resolve-candidates',
         kind: 'chat',

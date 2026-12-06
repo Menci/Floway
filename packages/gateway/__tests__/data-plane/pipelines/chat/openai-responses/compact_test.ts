@@ -7,7 +7,7 @@ import {
   makeSimpleResponseEvents,
   seedUpstreamModel,
 } from './fixtures.ts';
-import { openaiResponsesCompactSpace } from '../../../../../src/data-plane/pipelines/chat/openai-responses/facts.ts';
+import { openaiResponsesCompactSpace } from '../../../../../src/data-plane/pipelines/chat/openai-responses/space.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { ok } from '@floway-dev/pipeline';
 import type {
@@ -310,8 +310,8 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
 
     const seenCompactPayloads: Record<string, unknown>[] = [];
     const plugin = createStubResponsesPlugin({
-      onCompact: async facts => {
-        seenCompactPayloads.push(facts.payload as unknown as Record<string, unknown>);
+      onCompact: async req => {
+        seenCompactPayloads.push(req.payload as unknown as Record<string, unknown>);
         return {
           http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
           outcome: {

@@ -1,4 +1,4 @@
-import { defineCopilotOpFacts } from '../../../dispatch.ts';
+import { defineCopilotOpSpace } from '../../../dispatch.ts';
 import { required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 
@@ -87,7 +87,7 @@ const stripCacheControlExtensions = (body: AnthropicMessagesPayload): AnthropicM
   };
 };
 
-const space = defineCopilotOpFacts<'anthropicMessages'>();
+const space = defineCopilotOpSpace<'anthropicMessages'>();
 
 export const stripCacheControlExtensionsStage = space.defineStage({
   name: 'copilot:anthropic-messages:strip-cache-control-extensions',

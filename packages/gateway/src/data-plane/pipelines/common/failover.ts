@@ -1,12 +1,12 @@
 import parseHttpDate from 'http-dates';
 
 import {
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   type AttemptTarget,
-  type GatewayOpRequestFacts,
-  type GatewayOpResponseFacts,
+  type GatewayOpRequest,
+  type GatewayOpResponse,
   type GatewayServices,
-} from './facts.ts';
+} from './space.ts';
 import type { DumpTranslationSnapshot } from '../../../dump/accumulator.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import {
@@ -16,7 +16,7 @@ import {
   type Stage,
 } from '@floway-dev/pipeline';
 import type {
-  HttpResponseFact,
+  HttpResponseHead,
   UpstreamOp,
   UpstreamOutcome,
   UpstreamRequestPayload,
@@ -30,7 +30,7 @@ export interface FailoverStageOptions {
 }
 
 interface FailoverAnswer<Op extends UpstreamOp> {
-  readonly http: HttpResponseFact | null;
+  readonly http: HttpResponseHead | null;
   readonly outcome: UpstreamOutcome<Op>;
 }
 
@@ -164,8 +164,8 @@ const runFailoverLoop = async <
 
 export const createFailoverStage = <Op extends UpstreamOp>(
   options: FailoverStageOptions = {},
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
-  const space = defineGatewayOpFacts<Op>();
+): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
+  const space = defineGatewayOpSpace<Op>();
   const source = options.source ?? 'candidates';
   const stageName = options.name ?? `gateway:failover:${source}`;
 

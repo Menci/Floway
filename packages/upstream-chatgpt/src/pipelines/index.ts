@@ -29,7 +29,7 @@ import { decodeOpenAIResponsesStream } from '@floway-dev/protocols/openai-respon
 import {
   createHeaderFilterStage,
   createParseResponseStage,
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   encodeJsonBody,
   httpTerminal,
   serializeOpenAIImagesEditsJsonPayload,
@@ -37,8 +37,8 @@ import {
   UPSTREAM_PIPELINE_EXIT,
   type UpstreamPipeline,
   type UpstreamPipelineMap,
-  type UpstreamRequestFacts,
-  type UpstreamResponseFacts,
+  type UpstreamRequest,
+  type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
@@ -59,7 +59,7 @@ export const CHATGPT_INBOUND_HEADER_ALLOWLIST = [
 ] as const;
 
 const createOpenAIResponsesPipeline = (): UpstreamPipeline<'openaiResponses', UpstreamServices> => {
-  const space = defineUpstreamOpFacts<'openaiResponses'>();
+  const space = defineUpstreamOpSpace<'openaiResponses'>();
   return space.compose('chatgpt:openaiResponses', {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
@@ -85,7 +85,7 @@ const createOpenAIResponsesPipeline = (): UpstreamPipeline<'openaiResponses', Up
 };
 
 const createOpenAIResponsesCompactPipeline = (): UpstreamPipeline<'openaiResponsesCompact', UpstreamServices> => {
-  const space = defineUpstreamOpFacts<'openaiResponsesCompact'>();
+  const space = defineUpstreamOpSpace<'openaiResponsesCompact'>();
   return space.compose('chatgpt:openaiResponsesCompact', {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
@@ -105,7 +105,7 @@ const createOpenAIResponsesCompactPipeline = (): UpstreamPipeline<'openaiRespons
 };
 
 const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamServices> => {
-  const space = defineUpstreamOpFacts<'alphaSearch'>();
+  const space = defineUpstreamOpSpace<'alphaSearch'>();
   const prepareStage = space.defineStage({
     name: 'chatgpt:alphaSearch:prepare',
     needs: UPSTREAM_PIPELINE_ENTRY,
@@ -178,9 +178,9 @@ const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImage
   op: Op,
   path: string,
   encodeBody: (payload: Op extends 'openaiImagesEdits' ? Parameters<typeof serializeOpenAIImagesEditsJsonPayload>[0] : Record<string, unknown>, modelId: string) => Uint8Array,
-  parseResponseStage: Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices>,
+  parseResponseStage: Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>,
 ): UpstreamPipeline<Op, UpstreamServices> => {
-  const space = defineUpstreamOpFacts<Op>();
+  const space = defineUpstreamOpSpace<Op>();
   const prepareStage = space.defineStage({
     name: `chatgpt:${op}:prepare`,
     needs: UPSTREAM_PIPELINE_ENTRY,

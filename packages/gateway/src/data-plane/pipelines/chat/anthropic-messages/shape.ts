@@ -1,4 +1,4 @@
-import { anthropicMessagesFacts } from './encode-http.ts';
+import { anthropicMessagesSpace } from './encode-http.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
 import {
   createComputeUsageStage,
@@ -186,7 +186,7 @@ export const isClaudeCodeProbe = (payload: AnthropicMessagesPayload, headers: Ht
   return prompt !== null && PROBE_PROMPTS.has(prompt);
 };
 
-export const answerClaudeCodeProbeStage = anthropicMessagesFacts.defineStage({
+export const answerClaudeCodeProbeStage = anthropicMessagesSpace.defineStage({
   name: 'anthropic-messages:answer-claude-code-probe',
   needs: {
     'http.headers': required,
@@ -390,7 +390,7 @@ export const shapeAnthropicMessagesSharedPayload = (
     : { ...stripped, body: normalizedTools };
 };
 
-export const anthropicMessagesShapeBodyStage = anthropicMessagesFacts.defineStage({
+export const anthropicMessagesShapeBodyStage = anthropicMessagesSpace.defineStage({
   name: 'anthropic-messages:shape-body',
   needs: {
     model: required,
@@ -413,7 +413,7 @@ export const anthropicMessagesShapeBodyStage = anthropicMessagesFacts.defineStag
   },
 });
 
-export const anthropicMessagesShapeEgressStage = anthropicMessagesFacts.defineStage({
+export const anthropicMessagesShapeEgressStage = anthropicMessagesSpace.defineStage({
   name: 'anthropic-messages:shape-egress',
   needs: {
     candidate: required,

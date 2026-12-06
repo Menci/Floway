@@ -10,20 +10,20 @@ import type {
   CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
 import { runThroughStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
-import { defineUpstreamOpFacts } from '@floway-dev/upstream';
+import { defineUpstreamOpSpace } from '@floway-dev/upstream';
 
 describe('Azure OpenAI Responses empty namespace description stage', () => {
   test('fills empty namespace descriptions in top-level tools and additional_tools input without mutating input facts', async () => {
     let forwarded: CanonicalOpenAIResponsesPayload | undefined;
 
     await runThroughStageContract({
-      space: defineUpstreamOpFacts<'openaiResponses'>(),
+      space: defineUpstreamOpSpace<'openaiResponses'>(),
       stage: fillEmptyNamespaceDescriptionsStage,
       entry: { payload: required },
       exit: { http: required, outcome: required },
       childNeeds: { payload: required },
       childReturns: { http: required, outcome: required },
-      facts: {
+      request: {
         payload: {
           model: 'gpt-prod',
           tools: [
@@ -84,13 +84,13 @@ describe('Azure OpenAI Responses empty namespace description stage', () => {
     let forwarded: CanonicalOpenAIResponsesCompactPayload | undefined;
 
     await runThroughStageContract({
-      space: defineUpstreamOpFacts<'openaiResponsesCompact'>(),
+      space: defineUpstreamOpSpace<'openaiResponsesCompact'>(),
       stage: fillEmptyNamespaceDescriptionsCompactStage,
       entry: { payload: required },
       exit: { http: required, outcome: required },
       childNeeds: { payload: required },
       childReturns: { http: required, outcome: required },
-      facts: {
+      request: {
         payload: {
           model: 'gpt-prod',
           input: [{

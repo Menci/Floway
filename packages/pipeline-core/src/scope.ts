@@ -22,7 +22,7 @@ export interface Scope {
   readonly discard: (target: Promise<unknown> | Stream<unknown, unknown>) => void;
   readonly abort: (call: Promise<unknown>, reason?: unknown) => void;
   readonly cancel: (call: Promise<unknown>, reason?: unknown) => void;
-  readonly run: <I, O, S>(pipeline: CompiledPipeline<I, O, S>, facts: NoInfer<I>, options: RunOptions<NoInfer<S>>) => Promise<O>;
+  readonly run: <I, O, S>(pipeline: CompiledPipeline<I, O, S>, input: NoInfer<I>, options: RunOptions<NoInfer<S>>) => Promise<O>;
 }
 
 export interface HostScope extends Scope {

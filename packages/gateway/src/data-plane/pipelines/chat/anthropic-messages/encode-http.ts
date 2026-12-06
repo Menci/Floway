@@ -5,14 +5,14 @@ import {
   sseResponseHeaders,
   upstreamStreamErrorToError,
   wrapSseByteStream,
-  type GatewayOpFactSpace,
-  type GatewayOpRequestFacts,
-  type GatewayOpResponseFacts,
+  type GatewayOpRequest,
+  type GatewayOpResponse,
+  type GatewayOpSpace,
   type GatewayServices,
 } from '../../common/index.ts';
 import {
   collectStream,
-  defineChatOpFacts,
+  defineChatOpSpace,
   type StreamCollector,
 } from '../common/index.ts';
 import {
@@ -37,7 +37,7 @@ import {
   internalDebugErrorFields,
   jsonProtocolError,
   toInternalDebugError,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type InternalDebugError,
   type ProtocolError,
 } from '@floway-dev/upstream';
@@ -46,7 +46,7 @@ export interface AnthropicMessagesDelivery {
   readonly stream: boolean;
 }
 
-export const anthropicMessagesFacts = defineChatOpFacts<
+export const anthropicMessagesSpace = defineChatOpSpace<
   'anthropicMessages',
   AnthropicMessagesDelivery
 >();
@@ -154,14 +154,14 @@ const encodeAnthropicSseFailure = (
   return textEncoder.encode(serializeSseFrame(sseFrame(JSON.stringify(event), 'error')));
 };
 
-const jsonHeadersFromUpstream = (http: HttpResponseFact | null): HttpHeaders => {
+const jsonHeadersFromUpstream = (http: HttpResponseHead | null): HttpHeaders => {
   const filtered = http === null ? [] : filterResponseHeaders(http.headers, { stripContentType: true });
   return setHeader(filtered, 'content-type', 'application/json');
 };
 
 export const renderAnthropicMessagesError = (
   error: ProtocolError,
-  http: HttpResponseFact | null,
+  http: HttpResponseHead | null,
 ) => renderUpstreamErrorResponse(error, {
   http,
   wrapNonJson: (text, status) => anthropicMessagesErrorBody(
@@ -171,7 +171,7 @@ export const renderAnthropicMessagesError = (
 });
 
 const createAnthropicCollector = (
-  http: HttpResponseFact | null,
+  http: HttpResponseHead | null,
   dump: GatewayServices['dump'],
 ): StreamCollector<AnthropicMessagesStreamEventEx, AnthropicMessagesResult> => {
   const accumulator = createAnthropicMessagesEventAccumulator();
@@ -231,7 +231,7 @@ export const createEncodeAnthropicMessagesHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return anthropicMessagesFacts.defineStage({
+  return anthropicMessagesSpace.defineStage({
     name: 'anthropic-messages:encode-http',
     needs: { delivery: required },
     through: {
@@ -339,10 +339,10 @@ export const createEncodeAnthropicMessagesHttpStage = (
 };
 
 export const createEncodeAnthropicCountTokensHttpStage = (
-  space: GatewayOpFactSpace<'anthropicMessagesCountTokens'>,
+  space: GatewayOpSpace<'anthropicMessagesCountTokens'>,
 ): Stage<
-  GatewayOpRequestFacts<'anthropicMessagesCountTokens'>,
-  GatewayOpResponseFacts<'anthropicMessagesCountTokens'>,
+  GatewayOpRequest<'anthropicMessagesCountTokens'>,
+  GatewayOpResponse<'anthropicMessagesCountTokens'>,
   GatewayServices
 > =>
   space.defineStage({

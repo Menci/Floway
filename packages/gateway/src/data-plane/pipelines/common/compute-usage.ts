@@ -1,16 +1,16 @@
 import {
-  defineGatewayOpFacts,
-  type GatewayOpRequestFacts,
-  type GatewayOpResponseFacts,
+  defineGatewayOpSpace,
+  type GatewayOpRequest,
+  type GatewayOpResponse,
   type GatewayServices,
   type UsageEntry,
-} from './facts.ts';
+} from './space.ts';
 import type { TokenUsage } from '../../../repo/types.ts';
 import { requestOnlyUsageMeasurement, tokenUsageMeasurement } from '../../shared/telemetry/usage.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import { optional, required, type Stage } from '@floway-dev/pipeline';
 import type {
-  HttpResponseFact,
+  HttpResponseHead,
   TelemetryModelIdentity,
   UpstreamOp,
   UpstreamOutcome,
@@ -67,7 +67,7 @@ export interface ComputeUsageContext<Op extends UpstreamOp> {
   readonly candidate: GatewayModelCandidate;
   readonly identity: TelemetryModelIdentity;
   readonly payload: UpstreamRequestPayload<Op>;
-  readonly http: HttpResponseFact | null;
+  readonly http: HttpResponseHead | null;
 }
 
 export interface ComputeUsageStageOptions<Op extends UpstreamOp> {
@@ -87,8 +87,8 @@ export interface ComputeUsageStageOptions<Op extends UpstreamOp> {
 
 export const createComputeUsageStage = <Op extends UpstreamOp>(
   options: ComputeUsageStageOptions<Op>,
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
-  const space = defineGatewayOpFacts<Op>();
+): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
+  const space = defineGatewayOpSpace<Op>();
   const stageName = options.name ?? 'gateway:compute-usage';
 
   return space.defineStage({

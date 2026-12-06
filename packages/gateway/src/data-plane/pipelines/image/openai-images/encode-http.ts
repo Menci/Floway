@@ -2,7 +2,7 @@ import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../shared/sse.ts';
 import { tokenUsageFromOpenAIImagesBody } from '../../../shared/telemetry/usage.ts';
 import {
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   jsonResponseHeaders,
   renderUpstreamErrorResponse,
   sseResponseHeaders,
@@ -51,7 +51,7 @@ export const createEncodeOpenAIImagesHttpStage = <Op extends OpenAIImagesOp>(opt
   readonly name: string;
   readonly keepAliveIntervalMs?: number;
 }) => {
-  const space = defineGatewayOpFacts<Op>();
+  const space = defineGatewayOpSpace<Op>();
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
   return space.defineStage({

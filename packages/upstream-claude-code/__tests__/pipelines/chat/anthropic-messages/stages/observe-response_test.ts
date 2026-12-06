@@ -5,7 +5,7 @@ import type { ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../..
 import { required, type HttpHeaders } from '@floway-dev/pipeline';
 import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_EXIT,
   type UpstreamRecord,
@@ -72,7 +72,7 @@ beforeEach(() => {
   };
 });
 
-const space = defineUpstreamOpFacts<'anthropicMessages'>();
+const space = defineUpstreamOpSpace<'anthropicMessages'>();
 
 describe('claudeCodeObserveResponseStage', () => {
   test('passively detects 400 organization disabled sentinel from outcome.error and persists via detach', async () => {
@@ -84,7 +84,7 @@ describe('claudeCodeObserveResponseStage', () => {
       exit: UPSTREAM_PIPELINE_EXIT,
       childNeeds: { upstream: required, model: required },
       childReturns: { http: required, outcome: required },
-      facts: {
+      request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
@@ -126,7 +126,7 @@ describe('claudeCodeObserveResponseStage', () => {
       exit: UPSTREAM_PIPELINE_EXIT,
       childNeeds: { upstream: required, model: required },
       childReturns: { http: required, outcome: required },
-      facts: {
+      request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
@@ -158,7 +158,7 @@ describe('claudeCodeObserveResponseStage', () => {
       exit: UPSTREAM_PIPELINE_EXIT,
       childNeeds: { upstream: required, model: required },
       childReturns: { http: required, outcome: required },
-      facts: {
+      request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },
@@ -188,7 +188,7 @@ describe('claudeCodeObserveResponseStage', () => {
       exit: UPSTREAM_PIPELINE_EXIT,
       childNeeds: { upstream: required, model: required },
       childReturns: { http: required, outcome: required },
-      facts: {
+      request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
       },

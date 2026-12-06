@@ -34,7 +34,7 @@ import {
   joinBaseAndPath,
   serializeModelFieldOpenAIAudioTranscriptionRequest,
   serializeOpenAIImagesEditsRequest,
-  upstreamBaseFacts,
+  upstreamBaseSpace,
   type UpstreamPipelineMap,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -47,7 +47,7 @@ const configFromSnapshot = (upstream: UpstreamSnapshot): CustomUpstreamConfig =>
 // Admission only carries inbound headers whose value comes from the client
 // (`value === null`). A configured rule supplies its own value in `prepare`, so
 // the client's copy is neither admitted nor forwarded.
-export const filterCustomIngressHeadersStage = upstreamBaseFacts.defineStage({
+export const filterCustomIngressHeadersStage = upstreamBaseSpace.defineStage({
   name: 'custom:filter-headers',
   needs: {
     'http.headers': required,

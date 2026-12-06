@@ -3,13 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   CHAT_BODY_ENTRY,
   CHAT_BODY_EXIT,
-  defineChatOpFacts,
-} from '../../../../../src/data-plane/pipelines/chat/common/facts.ts';
+  defineChatOpSpace,
+} from '../../../../../src/data-plane/pipelines/chat/common/space.ts';
 import {
   createTranslateEdge,
   executePairwiseTranslation,
 } from '../../../../../src/data-plane/pipelines/chat/common/translate.ts';
-import { defineGatewayOpFacts } from '../../../../../src/data-plane/pipelines/common/facts.ts';
+import { defineGatewayOpSpace } from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import {
   createTestPipelineEnv,
@@ -44,8 +44,8 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
     const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
     const candidate = makeTestCandidate();
 
-    const chatSpace = defineChatOpFacts<'openaiChatCompletions'>();
-    const responsesSpace = defineGatewayOpFacts<'openaiResponses'>();
+    const chatSpace = defineChatOpSpace<'openaiChatCompletions'>();
+    const responsesSpace = defineGatewayOpSpace<'openaiResponses'>();
 
     const runScenario = async (targetMode: 'ok' | 'stream-err' | 'upstream-api-error' | 'input-error') => {
       const targetBody = responsesSpace.compose('target:responses', {
@@ -55,7 +55,7 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
           name: 'target:responses',
           needs: CHAT_BODY_ENTRY,
           returns: CHAT_BODY_EXIT,
-          execute: async (_facts, scope) => {
+          execute: async (_req, scope) => {
             if (targetMode === 'upstream-api-error') {
               return {
                 http: { status: 429, statusText: 'Too Many Requests', headers: [['content-type', 'application/json']] },
@@ -97,12 +97,12 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
           into: {
             openaiResponses: createTranslateEdge(responsesSpace),
           },
-          execute: async (facts, scope) => {
+          execute: async (req, scope) => {
             const translated = await executePairwiseTranslation({
               sourceApi: 'openaiChatCompletions',
               targetApi: 'openaiResponses',
-              candidate: facts.candidate,
-              payload: facts.payload,
+              candidate: req.candidate,
+              payload: req.payload,
               scope,
               translate: async payload => {
                 if (targetMode === 'input-error') {
@@ -141,7 +141,7 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
                 };
               },
               renderInputError: inputErr => jsonProtocolError(400, { error: { message: inputErr.message } }, 'local'),
-              callTarget: targetPayload => scope.into.openaiResponses({ ...facts, payload: targetPayload }),
+              callTarget: targetPayload => scope.into.openaiResponses({ ...req, payload: targetPayload }),
             });
             return translated.answer;
           },

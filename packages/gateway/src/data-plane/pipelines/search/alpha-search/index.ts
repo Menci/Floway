@@ -19,7 +19,7 @@ import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createFailoverStage,
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   filterResponseHeaders,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
@@ -38,13 +38,13 @@ import {
 import {
   encodeJsonBody,
   jsonProtocolError,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type UpstreamOutcome,
   type UpstreamPlugin,
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
-const alphaSearchSpace = defineGatewayOpFacts<'alphaSearch'>();
+const alphaSearchSpace = defineGatewayOpSpace<'alphaSearch'>();
 
 const domainListSchema = z.array(z.string());
 
@@ -91,7 +91,7 @@ export interface AlphaSearchSubRequestInput {
 }
 
 export interface AlphaSearchSubRequestOutput {
-  http: HttpResponseFact | null;
+  http: HttpResponseHead | null;
   outcome: UpstreamOutcome<'alphaSearch'>;
 }
 

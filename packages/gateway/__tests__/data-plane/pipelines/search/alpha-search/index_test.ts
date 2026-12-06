@@ -28,7 +28,7 @@ import {
 } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_ENTRY,
@@ -158,7 +158,7 @@ const createMockAlphaSearchPlugin = (
     usageModelKey?: string;
   },
 ): UpstreamPlugin => {
-  const space = defineUpstreamOpFacts<'alphaSearch'>();
+  const space = defineUpstreamOpSpace<'alphaSearch'>();
   const pipeline = space.compose('mock:alphaSearch', {
     entry: UPSTREAM_PIPELINE_ENTRY,
     exit: UPSTREAM_PIPELINE_EXIT,
@@ -166,9 +166,9 @@ const createMockAlphaSearchPlugin = (
       name: 'mock:alphaSearch',
       needs: UPSTREAM_PIPELINE_ENTRY,
       returns: UPSTREAM_PIPELINE_EXIT,
-      execute: async facts => handler({
-        headers: facts['http.headers'],
-        payload: facts.payload,
+      execute: async req => handler({
+        headers: req['http.headers'],
+        payload: req.payload,
       }),
     }),
   });

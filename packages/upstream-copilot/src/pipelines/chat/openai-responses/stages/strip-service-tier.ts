@@ -1,6 +1,6 @@
-import { defineCopilotOpFacts, type CopilotOpRequestFacts } from '../../../dispatch.ts';
+import { defineCopilotOpSpace, type CopilotOpRequest } from '../../../dispatch.ts';
 import { required, type Stage } from '@floway-dev/pipeline';
-import type { UpstreamResponseFacts, UpstreamServices } from '@floway-dev/upstream';
+import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
 
 type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
@@ -18,8 +18,8 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
  */
 export const createStripServiceTierStage = <Op extends ResponsesOp>(
   op: Op,
-): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
-  const space = defineCopilotOpFacts<Op>();
+): Stage<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = defineCopilotOpSpace<Op>();
   return space.defineStage({
     name: `copilot:${op}:strip-service-tier`,
     needs: { payload: required },

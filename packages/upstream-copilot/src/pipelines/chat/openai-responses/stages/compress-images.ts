@@ -1,4 +1,4 @@
-import { defineCopilotOpFacts, type CopilotOpRequestFacts } from '../../../dispatch.ts';
+import { defineCopilotOpSpace, type CopilotOpRequest } from '../../../dispatch.ts';
 import { memoizedDataUrlCompressor } from '../../common/image-compression.ts';
 import { targetSizeForOpenAIResponsesChat } from '../../common/image-size.ts';
 import { required, type Stage } from '@floway-dev/pipeline';
@@ -11,7 +11,7 @@ import type {
   OpenAIResponsesOutputRefusal,
   OpenAIResponsesToolOutputContent,
 } from '@floway-dev/protocols/openai-responses';
-import { isBase64ImageDataUrl, type UpstreamResponseFacts, type UpstreamServices } from '@floway-dev/upstream';
+import { isBase64ImageDataUrl, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
 
 // A single client request can reach this boundary more than once — a
 // fallback candidate attempt, or another turn of the OpenAI Responses server-tool
@@ -95,8 +95,8 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 // references are left untouched.
 export const createCompressImagesStage = <Op extends ResponsesOp>(
   op: Op,
-): Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
-  const space = defineCopilotOpFacts<Op>();
+): Stage<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = defineCopilotOpSpace<Op>();
   return space.defineStage({
     name: `copilot:${op}:compress-images`,
     needs: { payload: required, model: required },

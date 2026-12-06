@@ -11,7 +11,7 @@ import {
 } from '../src/usage-probe.ts';
 import { compile, createHostScope } from '@floway-dev/pipeline';
 import { stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher, toUpstreamSnapshot, type Fetcher, type UpstreamPipelineExitFacts, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { directFetcher, toUpstreamSnapshot, type Fetcher, type UpstreamPipelineExit, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_ollama_usage';
 
@@ -82,7 +82,7 @@ const callChat = async (
     return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
   };
 
-  let call: Promise<UpstreamPipelineExitFacts<'openaiChatCompletions'>> | null = null;
+  let call: Promise<UpstreamPipelineExit<'openaiChatCompletions'>> | null = null;
   try {
     call = host.run(
       compiled,

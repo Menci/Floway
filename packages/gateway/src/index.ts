@@ -1,5 +1,5 @@
 export { createApp, type CreateAppOptions } from './app.ts';
-export type { PipelineRuntimeBindings } from './data-plane/pipelines/common/facts.ts';
+export type { PipelineRuntimeBindings } from './data-plane/pipelines/common/space.ts';
 export { initRepo } from './repo/index.ts';
 export { FileDumpStore } from './repo/dump-store.ts';
 export { SqlRepo } from './repo/sql.ts';

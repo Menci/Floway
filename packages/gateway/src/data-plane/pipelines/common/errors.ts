@@ -7,7 +7,7 @@ import {
 import { isJsonMediaType } from '@floway-dev/protocols/common';
 import {
   encodeJsonBody,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type ProtocolError,
 } from '@floway-dev/upstream';
 
@@ -64,14 +64,14 @@ export const isJsonBytes = (bytes: Uint8Array | null, contentType?: string | nul
   }
 };
 
-export const protocolErrorStatus = (error: ProtocolError, http: HttpResponseFact | null): number =>
+export const protocolErrorStatus = (error: ProtocolError, http: HttpResponseHead | null): number =>
   error.status ?? http?.status ?? 502;
 
-export const protocolErrorHeaders = (error: ProtocolError, http: HttpResponseFact | null): HttpHeaders =>
+export const protocolErrorHeaders = (error: ProtocolError, http: HttpResponseHead | null): HttpHeaders =>
   error.headers ?? http?.headers ?? [];
 
 export interface RenderUpstreamErrorOptions {
-  readonly http?: HttpResponseFact | null;
+  readonly http?: HttpResponseHead | null;
   readonly wrapNonJson: (text: string, status: number) => unknown;
 }
 

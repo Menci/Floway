@@ -4,12 +4,12 @@ import {
 } from './affinity.ts';
 import type { ChatTargetApi } from './target-picker.ts';
 import {
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   type AttemptTarget,
-  type GatewayOpRequestFacts,
-  type GatewayOpResponseFacts,
+  type GatewayOpRequest,
+  type GatewayOpResponse,
   type GatewayServices,
-} from '../../common/facts.ts';
+} from '../../common/space.ts';
 import { required, type Scope, type Stage } from '@floway-dev/pipeline';
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
 import type { ProtocolError, UpstreamOp, UpstreamOutcome, UpstreamRequestPayload } from '@floway-dev/upstream';
@@ -33,13 +33,13 @@ export interface ResolveAffinityStageOptions<Op extends UpstreamOp, THint = unkn
 // verification or AST walks per attempt.
 export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknown>(
   options: ResolveAffinityStageOptions<Op, THint>,
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
-  const space = defineGatewayOpFacts<Op>();
+): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
+  const space = defineGatewayOpSpace<Op>();
   const stageName = options.name ?? 'gateway:resolve-affinity';
 
   const buildAttemptTargets = async (
     facts: {
-      readonly candidates: GatewayOpRequestFacts<Op>['candidates'];
+      readonly candidates: GatewayOpRequest<Op>['candidates'];
       readonly payload: UpstreamRequestPayload<Op>;
       readonly affinityHint?: unknown;
     },

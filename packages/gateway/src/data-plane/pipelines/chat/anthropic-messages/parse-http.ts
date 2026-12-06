@@ -1,11 +1,11 @@
 import {
   anthropicMessagesErrorBody,
-  anthropicMessagesFacts,
+  anthropicMessagesSpace,
 } from './encode-http.ts';
 import type {
-  GatewayOpFactSpace,
-  GatewayOpRequestFacts,
-  GatewayOpResponseFacts,
+  GatewayOpRequest,
+  GatewayOpResponse,
+  GatewayOpSpace,
   GatewayServices,
 } from '../../common/index.ts';
 import {
@@ -121,7 +121,7 @@ export const parseAnthropicMessagesHttpBody = (
   };
 };
 
-export const parseAnthropicMessagesHttpStage = anthropicMessagesFacts.defineStage({
+export const parseAnthropicMessagesHttpStage = anthropicMessagesSpace.defineStage({
   name: 'anthropic-messages:parse-http',
   needs: {
     'http.url': required,
@@ -175,10 +175,10 @@ export const parseAnthropicMessagesHttpStage = anthropicMessagesFacts.defineStag
 });
 
 export const createParseAnthropicCountTokensHttpStage = (
-  space: GatewayOpFactSpace<'anthropicMessagesCountTokens'>,
+  space: GatewayOpSpace<'anthropicMessagesCountTokens'>,
 ): Stage<
-  GatewayOpRequestFacts<'anthropicMessagesCountTokens'>,
-  GatewayOpResponseFacts<'anthropicMessagesCountTokens'>,
+  GatewayOpRequest<'anthropicMessagesCountTokens'>,
+  GatewayOpResponse<'anthropicMessagesCountTokens'>,
   GatewayServices
 > =>
   space.defineStage({

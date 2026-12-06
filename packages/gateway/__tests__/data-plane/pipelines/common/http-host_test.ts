@@ -2,13 +2,13 @@ import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
 import { createTestPipelineEnv, makeTestApiKey, makeTestUser } from './test-fixtures.ts';
-import { gatewayBaseFacts } from '../../../../src/data-plane/pipelines/common/facts.ts';
 import {
   allowsBody,
   FLOWAY_AUTH_HEADERS,
   servePipelineHttp,
   stripFlowayAuthHeaders,
 } from '../../../../src/data-plane/pipelines/common/http-host.ts';
+import { gatewayBaseSpace } from '../../../../src/data-plane/pipelines/common/space.ts';
 import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import {
@@ -46,7 +46,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     let observedHeaders: HttpHeaders = [];
     let observedBody: string | null = null;
 
-    const entry = compile(gatewayBaseFacts.compose('test:echo', {
+    const entry = compile(gatewayBaseSpace.compose('test:echo', {
       entry: {
         'http.url': required,
         'http.method': required,
@@ -58,7 +58,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         'http.headers': required,
         'http.body': required,
       },
-      tail: gatewayBaseFacts.defineStage({
+      tail: gatewayBaseSpace.defineStage({
         name: 'test:echo',
         needs: {
           'http.headers': required,
@@ -69,9 +69,9 @@ describe('servePipelineHttp & DumpAccumulator', () => {
           'http.headers': required,
           'http.body': required,
         },
-        execute: async (facts, scope) => {
-          observedHeaders = facts['http.headers'];
-          observedBody = facts['http.body'] === null ? null : new TextDecoder().decode(facts['http.body']);
+        execute: async (req, scope) => {
+          observedHeaders = req['http.headers'];
+          observedBody = req['http.body'] === null ? null : new TextDecoder().decode(req['http.body']);
           scope.services.dump?.requestedModel('gpt-test');
           return {
             'http.status': 200,
@@ -124,7 +124,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
 
-    const entry = compile(gatewayBaseFacts.compose('test:stream', {
+    const entry = compile(gatewayBaseSpace.compose('test:stream', {
       entry: {
         'http.url': required,
         'http.method': required,
@@ -136,14 +136,14 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         'http.headers': required,
         'http.body': required,
       },
-      tail: gatewayBaseFacts.defineStage({
+      tail: gatewayBaseSpace.defineStage({
         name: 'test:stream',
         returns: {
           'http.status': required,
           'http.headers': required,
           'http.body': required,
         },
-        execute: async (_facts, scope) => {
+        execute: async (_req, scope) => {
           const stream = scope.createStream(() => (async function* () {
             yield ok(textEncoder.encode('chunk-1\n'));
             yield ok(new Uint8Array(0));
@@ -192,10 +192,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
 
-    const noContentEntry = compile(gatewayBaseFacts.compose('test:204', {
+    const noContentEntry = compile(gatewayBaseSpace.compose('test:204', {
       entry: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
       exit: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      tail: gatewayBaseFacts.defineStage({
+      tail: gatewayBaseSpace.defineStage({
         name: 'test:204',
         returns: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async () => ({
@@ -216,10 +216,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(res204.status).toBe(204);
     expect(await res204.text()).toBe('');
 
-    const panicEntry = compile(gatewayBaseFacts.compose('test:panic', {
+    const panicEntry = compile(gatewayBaseSpace.compose('test:panic', {
       entry: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
       exit: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      tail: gatewayBaseFacts.defineStage({
+      tail: gatewayBaseSpace.defineStage({
         name: 'test:panic',
         returns: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async () => {
@@ -258,10 +258,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const bg: Promise<unknown>[] = [];
     const logs: LogEntry[] = [];
 
-    const entry = compile(gatewayBaseFacts.compose('test:ok', {
+    const entry = compile(gatewayBaseSpace.compose('test:ok', {
       entry: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
       exit: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      tail: gatewayBaseFacts.defineStage({
+      tail: gatewayBaseSpace.defineStage({
         name: 'test:ok',
         returns: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async () => ({
@@ -335,13 +335,13 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
 
-    const entry = compile(gatewayBaseFacts.compose('test:stream-err', {
+    const entry = compile(gatewayBaseSpace.compose('test:stream-err', {
       entry: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
       exit: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      tail: gatewayBaseFacts.defineStage({
+      tail: gatewayBaseSpace.defineStage({
         name: 'test:stream-err',
         returns: { 'http.status': required, 'http.headers': required, 'http.body': required },
-        execute: async (_facts, scope) => {
+        execute: async (_req, scope) => {
           const stream = scope.createStream(() => (async function* () {
             yield ok(textEncoder.encode('part-1'));
             yield err({ kind: 'stream' as const, message: 'broken pipe' });

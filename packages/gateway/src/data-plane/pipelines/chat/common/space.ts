@@ -1,19 +1,19 @@
 import type { ChatTargetApi } from './target-picker.ts';
 import {
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   type AttemptTarget,
   type EmptyRecord,
-  type GatewayOpRequestFacts,
-  type GatewayOpResponseFacts,
+  type GatewayOpRequest,
+  type GatewayOpResponse,
   type GatewayServices,
   type MergeSpace,
-} from '../../common/facts.ts';
+} from '../../common/space.ts';
 import {
   required,
-  type FactSpace,
-  type FactSpaceOptions,
-  type FactsFromSpec,
+  type PickSpec,
   type Pipeline,
+  type Space,
+  type SpaceOptions,
 } from '@floway-dev/pipeline';
 import type { UpstreamOp, UpstreamRequestPayload } from '@floway-dev/upstream';
 
@@ -32,19 +32,19 @@ export const CHAT_BODY_EXIT = {
   outcome: required,
 } as const;
 
-export type ChatBodyEntryFacts<Op extends ChatTargetApi> = FactsFromSpec<
-  GatewayOpRequestFacts<Op>,
+export type ChatBodyEntry<Op extends ChatTargetApi> = PickSpec<
+  GatewayOpRequest<Op>,
   typeof CHAT_BODY_ENTRY
 >;
 
-export type ChatBodyExitFacts<Op extends ChatTargetApi> = FactsFromSpec<
-  GatewayOpResponseFacts<Op>,
+export type ChatBodyExit<Op extends ChatTargetApi> = PickSpec<
+  GatewayOpResponse<Op>,
   typeof CHAT_BODY_EXIT
 >;
 
 export type ChatBodyPipeline<Op extends ChatTargetApi> = Pipeline<
-  ChatBodyEntryFacts<Op>,
-  ChatBodyExitFacts<Op>,
+  ChatBodyEntry<Op>,
+  ChatBodyExit<Op>,
   GatewayServices
 >;
 
@@ -59,55 +59,55 @@ type DeliverySlot<Delivery> = [Delivery] extends [never]
   ? EmptyRecord
   : { delivery: Delivery };
 
-type ChatOpExtraRequestFacts<
+type ChatOpExtraRequest<
   Op extends UpstreamOp,
   Delivery = never,
-  TExtraRq = EmptyRecord,
+  TExtraReq = EmptyRecord,
 > = MergeSpace<
   {
     attemptTargets: readonly AttemptTarget<UpstreamRequestPayload<Op>>[];
     attemptTarget: AttemptTarget<UpstreamRequestPayload<Op>>;
   } & DeliverySlot<Delivery>,
-  TExtraRq
+  TExtraReq
 >;
 
-export type ChatOpRequestFacts<
+export type ChatOpRequest<
   Op extends UpstreamOp,
   Delivery = never,
-  TExtraRq = EmptyRecord,
-> = GatewayOpRequestFacts<Op, ChatOpExtraRequestFacts<Op, Delivery, TExtraRq>>;
+  TExtraReq = EmptyRecord,
+> = GatewayOpRequest<Op, ChatOpExtraRequest<Op, Delivery, TExtraReq>>;
 
-export type ChatOpResponseFacts<
+export type ChatOpResponse<
   Op extends UpstreamOp,
-  TExtraRs = EmptyRecord,
-> = GatewayOpResponseFacts<Op, TExtraRs>;
+  TExtraRes = EmptyRecord,
+> = GatewayOpResponse<Op, TExtraRes>;
 
-export type ChatOpFactSpace<
+export type ChatOpSpace<
   Op extends UpstreamOp,
   Delivery = never,
-  TExtraRq = EmptyRecord,
-  TExtraRs = EmptyRecord,
-> = FactSpace<
-  ChatOpRequestFacts<Op, Delivery, TExtraRq>,
-  ChatOpResponseFacts<Op, TExtraRs>,
+  TExtraReq = EmptyRecord,
+  TExtraRes = EmptyRecord,
+> = Space<
+  ChatOpRequest<Op, Delivery, TExtraReq>,
+  ChatOpResponse<Op, TExtraRes>,
   GatewayServices
 >;
 
-// Parameterized chat operation fact space derived directly from gatewayBaseFacts
-// via defineGatewayOpFacts.
-export const defineChatOpFacts = <
+// Parameterized chat operation space derived directly from gatewayBaseSpace
+// via defineGatewayOpSpace.
+export const defineChatOpSpace = <
   Op extends UpstreamOp,
   Delivery = never,
-  TExtraRq = EmptyRecord,
-  TExtraRs = EmptyRecord,
+  TExtraReq = EmptyRecord,
+  TExtraRes = EmptyRecord,
 >(
-  options?: FactSpaceOptions<
-    ChatOpRequestFacts<Op, Delivery, TExtraRq>,
-    ChatOpResponseFacts<Op, TExtraRs>
+  options?: SpaceOptions<
+    ChatOpRequest<Op, Delivery, TExtraReq>,
+    ChatOpResponse<Op, TExtraRes>
   >,
-): ChatOpFactSpace<Op, Delivery, TExtraRq, TExtraRs> =>
-  defineGatewayOpFacts<
+): ChatOpSpace<Op, Delivery, TExtraReq, TExtraRes> =>
+  defineGatewayOpSpace<
     Op,
-    ChatOpExtraRequestFacts<Op, Delivery, TExtraRq>,
-    TExtraRs
+    ChatOpExtraRequest<Op, Delivery, TExtraReq>,
+    TExtraRes
   >(options);

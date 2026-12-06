@@ -1,4 +1,4 @@
-import { geminiGenerateContentFacts } from './encode-http.ts';
+import { geminiGenerateContentSpace } from './encode-http.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
 import {
   createComputeUsageStage,
@@ -300,7 +300,7 @@ export const suppressThoughtPartsStream = (
     }
   })());
 
-export const geminiGenerateContentShapeBodyStage = geminiGenerateContentFacts.defineStage({
+export const geminiGenerateContentShapeBodyStage = geminiGenerateContentSpace.defineStage({
   name: 'gemini-generate-content:shape-body',
   needs: {
     model: required,
@@ -341,7 +341,7 @@ export const geminiGenerateContentShapeBodyStage = geminiGenerateContentFacts.de
   },
 });
 
-export const geminiGenerateContentShapeEgressStage = geminiGenerateContentFacts.defineStage({
+export const geminiGenerateContentShapeEgressStage = geminiGenerateContentSpace.defineStage({
   name: 'gemini-generate-content:shape-egress',
   needs: {
     candidate: required,

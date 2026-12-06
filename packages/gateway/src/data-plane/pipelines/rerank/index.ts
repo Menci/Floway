@@ -6,7 +6,7 @@ import {
   createEncodeScalarHttpStage,
   createFailoverStage,
   createMeasurePerformanceStage,
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   filterResponseHeaders,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
@@ -45,10 +45,10 @@ import {
   type UpstreamPlugin,
 } from '@floway-dev/upstream';
 
-type RerankUsageFact = Pick<CanonicalRerankResponse, 'searchUnits' | 'totalTokens'>;
+type RerankUsage = Pick<CanonicalRerankResponse, 'searchUnits' | 'totalTokens'>;
 
 const textDecoder = new TextDecoder();
-const rerankSpace = defineGatewayOpFacts<'rerank', Record<never, never>, { rerankUsage: RerankUsageFact }>();
+const rerankSpace = defineGatewayOpSpace<'rerank', Record<never, never>, { rerankUsage: RerankUsage }>();
 
 const apiErrorProtocolError = localApiError;
 
@@ -292,7 +292,7 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
         }
       }
 
-      let measuredUsage: RerankUsageFact = {};
+      let measuredUsage: RerankUsage = {};
       try {
         const upstreamBody = JSON.parse(textDecoder.decode(bytes)) as unknown;
         measuredUsage = parseRerankUsage(target.protocol, upstreamBody);

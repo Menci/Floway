@@ -12,7 +12,7 @@ import {
   createFailoverStage,
   createMeasurePerformanceStage,
   createResolveCandidatesStage,
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   filterResponseHeaders,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
@@ -56,7 +56,7 @@ const SOURCE_API = '/audio/transcriptions';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
-const audioSpace = defineGatewayOpFacts<'openaiAudioTranscriptions'>();
+const audioSpace = defineGatewayOpSpace<'openaiAudioTranscriptions'>();
 
 const toArrayBufferBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
   if (bytes.buffer instanceof ArrayBuffer) {

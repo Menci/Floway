@@ -5,7 +5,7 @@ export const EMPTY_SPEC: NormalizedSpec = new Map();
 export const EMPTY_CONSUMES: readonly string[] = Object.freeze([]);
 export const EMPTY_EXTRACTORS: ExtractorMap = new Map();
 
-export interface FactSpaceInternal {
+export interface SpaceInternal {
   readonly requestExtractors: ExtractorMap;
   readonly responseExtractors: ExtractorMap;
 }
@@ -22,7 +22,7 @@ export interface NormalizedResponseEdge {
 }
 
 export interface NormalizedIntoEdge {
-  readonly targetSpace: FactSpaceInternal | null;
+  readonly targetSpace: SpaceInternal | null;
   readonly request: OutgoingRequestEdge;
   readonly response: NormalizedResponseEdge;
 }
@@ -38,14 +38,14 @@ export interface StageInternal {
   readonly needs: NormalizedSpec;
   readonly returnSpec: NormalizedSpec | null;
   readonly detail: StageInternalKind;
-  readonly execute: (facts: Record<string, unknown>, scope: unknown) => Promise<Record<string, unknown>>;
+  readonly execute: (req: Record<string, unknown>, scope: unknown) => Promise<Record<string, unknown>>;
 }
 
 export type RawTargetRef = Pipeline<any, any, any> | (() => Pipeline<any, any, any>);
 
 export interface PipelineInternal {
   readonly name: string;
-  readonly space: FactSpaceInternal;
+  readonly space: SpaceInternal;
   readonly entry: NormalizedSpec;
   readonly exit: NormalizedSpec;
   readonly stages: readonly StageInternal[];
@@ -58,7 +58,7 @@ export interface CompiledPipelineInternal {
   readonly resolvedTargets: ReadonlyMap<PipelineInternal, ReadonlyMap<string, PipelineInternal>>;
 }
 
-export const spaceInternals = new WeakMap<object, FactSpaceInternal>();
+export const spaceInternals = new WeakMap<object, SpaceInternal>();
 export const stageInternals = new WeakMap<object, StageInternal>();
 export const pipelineInternals = new WeakMap<object, PipelineInternal>();
 export const compiledInternals = new WeakMap<object, CompiledPipelineInternal>();
@@ -108,10 +108,10 @@ export const normalizeResponseEdge = (raw: Record<string, unknown> | undefined, 
       };
 
 export const normalizeIntoEdge = (raw: Record<string, unknown>, context: string): NormalizedIntoEdge => {
-  let targetSpace: FactSpaceInternal | null = null;
+  let targetSpace: SpaceInternal | null = null;
   if (raw.space !== undefined) {
     targetSpace = getInternal(spaceInternals, raw.space) ?? null;
-    if (targetSpace === null) throw new Error(`Invalid target fact space in ${context}`);
+    if (targetSpace === null) throw new Error(`Invalid target space in ${context}`);
   }
   return {
     targetSpace,

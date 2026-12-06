@@ -1,7 +1,7 @@
 import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../shared/sse.ts';
 import {
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   filterResponseHeaders,
   renderUpstreamErrorResponse,
   sseResponseHeaders,
@@ -25,7 +25,7 @@ import {
   encodeJsonBody,
   jsonProtocolError,
   toInternalDebugError,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type ProtocolError,
 } from '@floway-dev/upstream';
 
@@ -33,7 +33,7 @@ export interface OpenAICompletionsDelivery {
   readonly includeUsageChunk: boolean;
 }
 
-export const openaiCompletionsFacts = defineGatewayOpFacts<
+export const openaiCompletionsSpace = defineGatewayOpSpace<
   'openaiCompletions',
   { delivery: OpenAICompletionsDelivery }
 >();
@@ -63,7 +63,7 @@ const encodeOpenAISseFailure = (
   return textEncoder.encode(serializeSseFrame(sseFrame(JSON.stringify(payload))));
 };
 
-const jsonHeadersFromUpstream = (http: HttpResponseFact | null): HttpHeaders => {
+const jsonHeadersFromUpstream = (http: HttpResponseHead | null): HttpHeaders => {
   const filtered = http === null ? [] : filterResponseHeaders(http.headers, { stripContentType: true });
   return setHeader(filtered, 'content-type', 'application/json');
 };
@@ -77,7 +77,7 @@ export const createEncodeOpenAICompletionsHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return openaiCompletionsFacts.defineStage({
+  return openaiCompletionsSpace.defineStage({
     name: 'openai-completions:encode-http',
     needs: { delivery: required },
     through: {

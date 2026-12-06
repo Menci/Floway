@@ -19,7 +19,7 @@ import {
   encodeJsonBody,
   joinBaseAndPath,
   serializeModelFieldOpenAIAudioTranscriptionRequest,
-  upstreamBaseFacts,
+  upstreamBaseSpace,
   type UpstreamPipelineMap,
   type UpstreamServices,
   type UpstreamSnapshot,
@@ -80,7 +80,7 @@ const runOllamaActiveProbes = async (
 // Cloud inference arms a paired usage/balance refresh (1m debounce) and account
 // identity probe (24h debounce) via detached work once an HTTP response lands —
 // including rate-limited responses so balances explaining the refusal surface.
-const armOllamaProbesStage = upstreamBaseFacts.defineStage({
+const armOllamaProbesStage = upstreamBaseSpace.defineStage({
   name: 'ollama:arm-probes',
   needs: { upstream: required },
   through: {

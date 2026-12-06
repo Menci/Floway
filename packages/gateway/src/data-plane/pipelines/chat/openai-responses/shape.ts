@@ -1,15 +1,15 @@
 import {
-  openaiResponsesBodySpace,
-  openaiResponsesInputProtocolError,
-  openaiResponsesTarget,
-  openaiResponsesWebSocketSpace,
-} from './facts.ts';
-import {
   lowerAgentMessageContent,
   lowerStandaloneToolOutputContent,
   normalizeAssistantInputText,
 } from './lib/items.ts';
 import { rewriteOpenAIResponsesInboundUsageEvent } from './lib/usage.ts';
+import {
+  openaiResponsesBodySpace,
+  openaiResponsesInputProtocolError,
+  openaiResponsesTarget,
+  openaiResponsesWebSocketSpace,
+} from './space.ts';
 import { recordUsage } from '../../../shared/telemetry/usage.ts';
 import { telemetryIdentityForCandidate } from '../../common/compute-usage.ts';
 import { applyRulesToOpenAIResponses } from '../common/alias-rules.ts';

@@ -1,4 +1,3 @@
-import type { HttpResponseStreamError } from './facts.ts';
 import {
   createGatewayServices,
   resolveDefaultPipelineBindings,
@@ -7,6 +6,7 @@ import {
   type GatewayServices,
   type PipelineRuntimeBindings,
 } from './services.ts';
+import type { HttpResponseStreamError } from './space.ts';
 import { DumpAccumulator } from '../../../dump/accumulator.ts';
 import {
   apiKeyFromContext,

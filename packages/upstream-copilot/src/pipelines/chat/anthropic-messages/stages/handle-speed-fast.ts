@@ -1,4 +1,4 @@
-import { defineCopilotOpFacts } from '../../../dispatch.ts';
+import { defineCopilotOpSpace } from '../../../dispatch.ts';
 import { ok, required } from '@floway-dev/pipeline';
 
 /**
@@ -26,7 +26,7 @@ import { ok, required } from '@floway-dev/pipeline';
  * - https://docs.claude.com/en/api/service-tiers
  */
 
-const space = defineCopilotOpFacts<'anthropicMessages'>();
+const space = defineCopilotOpSpace<'anthropicMessages'>();
 
 export const handleSpeedFastStage = space.defineStage({
   name: 'copilot:anthropic-messages:handle-speed-fast',

@@ -3,18 +3,18 @@ import type { TokenUsage, UsageQuantities } from '../../../repo/types.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import {
   isStream,
-  type FactSpace,
-  type FactSpaceOptions,
   type Future,
   type HttpHeaders,
+  type Space,
+  type SpaceOptions,
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AliasRules, PricingRuntimeFacts } from '@floway-dev/protocols/common';
 import {
-  upstreamBaseFacts,
+  upstreamBaseSpace,
   type TelemetryModelIdentity,
-  type UpstreamBaseRequestFacts,
-  type UpstreamBaseResponseFacts,
+  type UpstreamBaseRequest,
+  type UpstreamBaseResponse,
   type UpstreamOp,
   type UpstreamOutcome,
   type UpstreamRequestPayload,
@@ -47,7 +47,7 @@ export interface AttemptTarget<TPayload = unknown> {
   readonly degrades?: boolean;
 }
 
-export interface GatewayBaseExtraRequestFacts {
+export interface GatewayBaseExtraRequest {
   modelId: string;
   candidates: readonly GatewayModelCandidate[];
   candidate: GatewayModelCandidate;
@@ -56,23 +56,23 @@ export interface GatewayBaseExtraRequestFacts {
   affinityHint: unknown;
 }
 
-export interface GatewayBaseExtraResponseFacts {
+export interface GatewayBaseExtraResponse {
   'http.status': number;
   'http.headers': HttpHeaders;
   'http.body': Uint8Array | Stream<Uint8Array, HttpResponseStreamError> | null;
   usage: Future<readonly UsageEntry[]>;
 }
 
-export type GatewayBaseRequestFacts = MergeSpace<UpstreamBaseRequestFacts, GatewayBaseExtraRequestFacts>;
-export type GatewayBaseResponseFacts = MergeSpace<UpstreamBaseResponseFacts, GatewayBaseExtraResponseFacts>;
+export type GatewayBaseRequest = MergeSpace<UpstreamBaseRequest, GatewayBaseExtraRequest>;
+export type GatewayBaseResponse = MergeSpace<UpstreamBaseResponse, GatewayBaseExtraResponse>;
 
-export const gatewayBaseFacts: FactSpace<
-  GatewayBaseRequestFacts,
-  GatewayBaseResponseFacts,
+export const gatewayBaseSpace: Space<
+  GatewayBaseRequest,
+  GatewayBaseResponse,
   GatewayServices
-> = upstreamBaseFacts.extend<
-  GatewayBaseExtraRequestFacts,
-  GatewayBaseExtraResponseFacts,
+> = upstreamBaseSpace.extend<
+  GatewayBaseExtraRequest,
+  GatewayBaseExtraResponse,
   GatewayServices
 >({
   streams: {
@@ -82,27 +82,27 @@ export const gatewayBaseFacts: FactSpace<
   },
 });
 
-export type GatewayOpRequestFacts<
+export type GatewayOpRequest<
   Op extends UpstreamOp,
-  TExtraRq = EmptyRecord,
-> = MergeSpace<GatewayBaseRequestFacts, MergeSpace<{ payload: UpstreamRequestPayload<Op> }, TExtraRq>>;
+  TExtraReq = EmptyRecord,
+> = MergeSpace<GatewayBaseRequest, MergeSpace<{ payload: UpstreamRequestPayload<Op> }, TExtraReq>>;
 
-export type GatewayOpResponseFacts<
+export type GatewayOpResponse<
   Op extends UpstreamOp,
-  TExtraRs = EmptyRecord,
-> = MergeSpace<GatewayBaseResponseFacts, MergeSpace<{ outcome: UpstreamOutcome<Op> }, TExtraRs>>;
+  TExtraRes = EmptyRecord,
+> = MergeSpace<GatewayBaseResponse, MergeSpace<{ outcome: UpstreamOutcome<Op> }, TExtraRes>>;
 
-export type GatewayOpFactSpace<
+export type GatewayOpSpace<
   Op extends UpstreamOp,
-  TExtraRq = EmptyRecord,
-  TExtraRs = EmptyRecord,
-> = FactSpace<
-  GatewayOpRequestFacts<Op, TExtraRq>,
-  GatewayOpResponseFacts<Op, TExtraRs>,
+  TExtraReq = EmptyRecord,
+  TExtraRes = EmptyRecord,
+> = Space<
+  GatewayOpRequest<Op, TExtraReq>,
+  GatewayOpResponse<Op, TExtraRes>,
   GatewayServices
 >;
 
-const baseGatewayOpSpace = gatewayBaseFacts.extend<
+const baseGatewayOpSpace = gatewayBaseSpace.extend<
   { payload: unknown },
   { outcome: UpstreamOutcome<UpstreamOp> },
   GatewayServices
@@ -114,20 +114,20 @@ const baseGatewayOpSpace = gatewayBaseFacts.extend<
   },
 });
 
-export const defineGatewayOpFacts = <
+export const defineGatewayOpSpace = <
   Op extends UpstreamOp,
-  TExtraRq = EmptyRecord,
-  TExtraRs = EmptyRecord,
+  TExtraReq = EmptyRecord,
+  TExtraRes = EmptyRecord,
 >(
-  options?: FactSpaceOptions<
-    GatewayOpRequestFacts<Op, TExtraRq>,
-    GatewayOpResponseFacts<Op, TExtraRs>
+  options?: SpaceOptions<
+    GatewayOpRequest<Op, TExtraReq>,
+    GatewayOpResponse<Op, TExtraRes>
   >,
-): GatewayOpFactSpace<Op, TExtraRq, TExtraRs> => {
+): GatewayOpSpace<Op, TExtraReq, TExtraRes> => {
   if (options === undefined) {
-    return baseGatewayOpSpace as unknown as GatewayOpFactSpace<Op, TExtraRq, TExtraRs>;
+    return baseGatewayOpSpace as unknown as GatewayOpSpace<Op, TExtraReq, TExtraRes>;
   }
   return baseGatewayOpSpace.extend(
-    options as unknown as FactSpaceOptions<Record<string, unknown>, Record<string, unknown>>,
-  ) as unknown as GatewayOpFactSpace<Op, TExtraRq, TExtraRs>;
+    options as unknown as SpaceOptions<Record<string, unknown>, Record<string, unknown>>,
+  ) as unknown as GatewayOpSpace<Op, TExtraReq, TExtraRes>;
 };

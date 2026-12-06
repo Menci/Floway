@@ -1,4 +1,4 @@
-import { defineCopilotOpFacts, type CopilotOpRequestFacts } from '../../src/pipelines/dispatch.ts';
+import { defineCopilotOpSpace, type CopilotOpRequest } from '../../src/pipelines/dispatch.ts';
 import {
   ok,
   required,
@@ -13,7 +13,7 @@ import type {
   UpstreamOp,
   UpstreamOutcome,
   UpstreamRequestPayload,
-  UpstreamResponseFacts,
+  UpstreamResponse,
   UpstreamServices,
   UpstreamStreamError,
   UpstreamStreamEvent,
@@ -28,7 +28,7 @@ export interface RunCopilotStageResult<Op extends UpstreamOp> {
 
 export const runCopilotStage = async <Op extends UpstreamOp>(options: {
   readonly op: Op;
-  readonly stage: Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices>;
+  readonly stage: Stage<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
   readonly payload: UpstreamRequestPayload<Op>;
   readonly headers?: HttpHeaders;
   readonly model?: UpstreamModel;
@@ -37,7 +37,7 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
   readonly outcome?: UpstreamOutcome<Op>;
   readonly onStream?: (stream: Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>, read: <T, E>(s: Stream<T, E>) => AsyncIterable<Result<T, E>>) => Promise<void>;
 }): Promise<RunCopilotStageResult<Op>> => {
-  const space = defineCopilotOpFacts<Op>();
+  const space = defineCopilotOpSpace<Op>();
   let forwardedPayload!: UpstreamRequestPayload<Op>;
   let forwardedHeaders!: HttpHeaders;
   const collected: Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[] = [];
@@ -69,7 +69,7 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
       http: required,
       outcome: required,
     },
-    facts: {
+    request: {
       'http.headers': [],
       upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
       model: options.model ?? stubUpstreamModel({ id: 'test-model' }),

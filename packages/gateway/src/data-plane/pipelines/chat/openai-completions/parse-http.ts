@@ -1,10 +1,10 @@
-import { openaiCompletionsFacts } from './encode-http.ts';
+import { openaiCompletionsSpace } from './encode-http.ts';
 import { prepareJsonModelRequest } from '../../../shared/passthrough-request.ts';
 import { openaiApiErrorBytes } from '../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
 import type { OpenAICompletionsPayload } from '@floway-dev/protocols/openai-completions';
 
-export const parseOpenAICompletionsHttpStage = openaiCompletionsFacts.defineStage({
+export const parseOpenAICompletionsHttpStage = openaiCompletionsSpace.defineStage({
   name: 'openai-completions:parse-http',
   needs: {
     'http.url': required,

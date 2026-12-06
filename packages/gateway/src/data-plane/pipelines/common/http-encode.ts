@@ -1,11 +1,11 @@
 import { filterResponseHeaders, renderUpstreamErrorResponse } from './errors.ts';
 import {
-  defineGatewayOpFacts,
-  type GatewayOpRequestFacts,
-  type GatewayOpResponseFacts,
+  defineGatewayOpSpace,
+  type GatewayOpRequest,
+  type GatewayOpResponse,
   type GatewayServices,
   type HttpResponseStreamError,
-} from './facts.ts';
+} from './space.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../shared/sse.ts';
 import {
   err,
@@ -24,7 +24,7 @@ import { isJsonMediaType } from '@floway-dev/protocols/common';
 import {
   encodeJsonBody,
   jsonProtocolError,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type ProtocolError,
   type UpstreamOp,
   type UpstreamStreamError,
@@ -89,7 +89,7 @@ export const upstreamStreamErrorToError = (error: UpstreamStreamError): Error =>
   }
 };
 
-export const sseResponseHeaders = (http: Pick<HttpResponseFact, 'headers'> | null): HttpHeaders => setHeader(
+export const sseResponseHeaders = (http: Pick<HttpResponseHead, 'headers'> | null): HttpHeaders => setHeader(
   setHeader(
     filterResponseHeaders(http?.headers ?? [], { stripContentType: true }),
     'content-type',
@@ -99,7 +99,7 @@ export const sseResponseHeaders = (http: Pick<HttpResponseFact, 'headers'> | nul
   'no-cache',
 );
 
-export const jsonResponseHeaders = (http: HttpResponseFact | null): HttpHeaders => {
+export const jsonResponseHeaders = (http: HttpResponseHead | null): HttpHeaders => {
   const filtered = filterResponseHeaders(http?.headers ?? []);
   const contentType = getHeader(filtered, 'content-type') ?? null;
   return contentType !== null && isJsonMediaType(contentType)
@@ -281,8 +281,8 @@ export interface CreateEncodeScalarHttpStageOptions {
 
 export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
   options: CreateEncodeScalarHttpStageOptions,
-): Stage<GatewayOpRequestFacts<Op>, GatewayOpResponseFacts<Op>, GatewayServices> => {
-  const space = defineGatewayOpFacts<Op>();
+): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
+  const space = defineGatewayOpSpace<Op>();
   const wrapNonJson = options.wrapNonJson ?? wrapNonJsonApiError;
 
   return space.defineStage({

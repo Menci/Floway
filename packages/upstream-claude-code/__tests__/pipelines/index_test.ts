@@ -13,7 +13,7 @@ import { readJsonRequest, stubUpstreamModel, stubUpstreamServices, testFetcher }
 import {
   toUpstreamSnapshot,
   type UpstreamModel,
-  type UpstreamPipelineExitFacts,
+  type UpstreamPipelineExit,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -120,7 +120,7 @@ const runMessages = async (args: {
   readonly body?: Partial<AnthropicMessagesPayload>;
   readonly anthropicBeta?: readonly string[];
 } = {}): Promise<{
-  readonly answer: UpstreamPipelineExitFacts<'anthropicMessages'>;
+  readonly answer: UpstreamPipelineExit<'anthropicMessages'>;
   readonly events: AnthropicMessagesStreamEventEx[];
   readonly background: readonly PromiseSettledResult<unknown>[];
 }> => {
@@ -146,7 +146,7 @@ const runMessages = async (args: {
     payload: { body, anthropicBeta: args.anthropicBeta ?? [] },
   }, { services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }) });
 
-  let answer!: UpstreamPipelineExitFacts<'anthropicMessages'>;
+  let answer!: UpstreamPipelineExit<'anthropicMessages'>;
   try {
     answer = await call;
     if (answer.outcome.kind === 'stream') {

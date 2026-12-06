@@ -6,7 +6,7 @@ import {
   createFailoverStage,
   createMeasurePerformanceStage,
   createResolveCandidatesStage,
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   filterResponseHeaders,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
@@ -45,12 +45,12 @@ import {
   type UpstreamPlugin,
 } from '@floway-dev/upstream';
 
-interface DecisionUsageFact {
+interface DecisionUsage {
   readonly inputTokens?: number;
 }
 
 const textDecoder = new TextDecoder();
-const decisionSpace = defineGatewayOpFacts<'decision', Record<never, never>, { decisionUsage: DecisionUsageFact }>();
+const decisionSpace = defineGatewayOpSpace<'decision', Record<never, never>, { decisionUsage: DecisionUsage }>();
 
 const apiErrorProtocolError = localApiError;
 
@@ -220,7 +220,7 @@ const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
         };
       }
 
-      let measuredUsage: DecisionUsageFact = {};
+      let measuredUsage: DecisionUsage = {};
       try {
         const upstreamBody = parseJSONWithRawNumbers(textDecoder.decode(bytes));
         if (!isJsonObject(upstreamBody)) {

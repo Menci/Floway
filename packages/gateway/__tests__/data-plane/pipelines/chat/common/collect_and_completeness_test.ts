@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { collectStream } from '../../../../../src/data-plane/pipelines/chat/common/collect.ts';
 import { createStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stream-completeness.ts';
-import { defineGatewayOpFacts } from '../../../../../src/data-plane/pipelines/common/facts.ts';
+import { defineGatewayOpSpace } from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
@@ -12,7 +12,7 @@ import { jsonProtocolError, type UpstreamStreamError } from '@floway-dev/upstrea
 describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
     const env = createTestPipelineEnv();
-    const space = defineGatewayOpFacts<'anthropicMessages'>();
+    const space = defineGatewayOpSpace<'anthropicMessages'>();
     let drainedRemainder = false;
 
     const collectStage = space.defineStage({
@@ -23,8 +23,8 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           provides: { outcome: required },
         },
       },
-      execute: async (facts, scope) => {
-        const answer = await scope.next(facts);
+      execute: async (req, scope) => {
+        const answer = await scope.next(req);
         if (answer.outcome.kind !== 'stream') return answer;
         let text = '';
         const collected = await collectStream(
@@ -67,9 +67,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       exit: { http: required, outcome: required },
       childNeeds: {},
       childReturns: { http: required, outcome: required },
-      facts: {},
+      request: {},
       services: env.services,
-      next: async (_facts, scope) => {
+      next: async (_req, scope) => {
         const stream = scope.createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(() => (async function* () {
           try {
             yield ok({ type: 'content_block_delta' as const, index: 0, delta: { type: 'text_delta' as const, text: 'hello' } });
@@ -98,9 +98,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       exit: { http: required, outcome: required },
       childNeeds: {},
       childReturns: { http: required, outcome: required },
-      facts: {},
+      request: {},
       services: env.services,
-      next: async (_facts, scope) => {
+      next: async (_req, scope) => {
         const stream = scope.createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(() => (async function* () {
           yield ok({ type: 'ping' as const });
           throw new Error('live stream boom');
@@ -112,7 +112,7 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
 
   it('stream-completeness emits Err(incomplete) on truncated 2xx EOF and Err(aborted) when aborted', async () => {
     const env = createTestPipelineEnv();
-    const space = defineGatewayOpFacts<'anthropicMessages'>();
+    const space = defineGatewayOpSpace<'anthropicMessages'>();
     const completeness = createStreamCompletenessStage<'anthropicMessages'>({
       missingTerminalMessage: 'Missing message_stop',
       createTracker: () => {
@@ -135,9 +135,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       exit: { outcome: required },
       childNeeds: {},
       childReturns: { outcome: required },
-      facts: {},
+      request: {},
       services: env.services,
-      next: async (_facts, scope) => ({
+      next: async (_req, scope) => ({
         outcome: {
           kind: 'stream' as const,
           stream: scope.createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(() => (async function* () {
@@ -166,10 +166,10 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       exit: { outcome: required },
       childNeeds: {},
       childReturns: { outcome: required },
-      facts: {},
+      request: {},
       services: env.services,
       signal: controller.signal,
-      next: async (_facts, scope) => ({
+      next: async (_req, scope) => ({
         outcome: {
           kind: 'stream' as const,
           stream: scope.createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(() => (async function* () {

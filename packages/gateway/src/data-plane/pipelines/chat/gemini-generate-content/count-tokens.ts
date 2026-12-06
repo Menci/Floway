@@ -17,7 +17,7 @@ import {
   createFailoverStage,
   createMeasurePerformanceStage,
   createResolveCandidatesStage,
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
   type GatewayServices,
@@ -52,8 +52,8 @@ export const geminiGenerateContentCountTokensTarget = chatTargetPicker([
   'anthropicMessages',
 ]);
 
-const geminiCountTokensFacts = defineGatewayOpFacts<'geminiGenerateContentCountTokens'>();
-const anthropicCountTokensFacts = defineGatewayOpFacts<'anthropicMessagesCountTokens'>();
+const geminiCountTokensSpace = defineGatewayOpSpace<'geminiGenerateContentCountTokens'>();
+const anthropicCountTokensSpace = defineGatewayOpSpace<'anthropicMessagesCountTokens'>();
 
 const COUNT_TOKENS_TARGET_ENTRY = {
   'http.headers': required,
@@ -71,11 +71,11 @@ const COUNT_TOKENS_TARGET_EXIT = {
 export const createGeminiGenerateContentCountTokensPipeline = (deps: {
   readonly plugins: readonly UpstreamPlugin[];
 }): Pipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> => {
-  const nativeEgress = geminiCountTokensFacts.compose('gateway:gemini-generate-content:count-tokens:native-egress', {
+  const nativeEgress = geminiCountTokensSpace.compose('gateway:gemini-generate-content:count-tokens:native-egress', {
     entry: COUNT_TOKENS_TARGET_ENTRY,
     exit: COUNT_TOKENS_TARGET_EXIT,
     stages: [
-      geminiCountTokensFacts.defineStage({
+      geminiCountTokensSpace.defineStage({
         name: 'gemini-generate-content:count-tokens:shape-egress',
         needs: {
           candidate: required,
@@ -106,11 +106,11 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     targets: buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContentCountTokens'),
   });
 
-  const translatedAnthropicEgress = anthropicCountTokensFacts.compose('gateway:gemini-generate-content:count-tokens:anthropic-egress', {
+  const translatedAnthropicEgress = anthropicCountTokensSpace.compose('gateway:gemini-generate-content:count-tokens:anthropic-egress', {
     entry: COUNT_TOKENS_TARGET_ENTRY,
     exit: COUNT_TOKENS_TARGET_EXIT,
     stages: [
-      anthropicCountTokensFacts.defineStage({
+      anthropicCountTokensSpace.defineStage({
         name: 'gemini-generate-content:count-tokens:anthropic-shape',
         needs: {
           candidate: required,
@@ -160,7 +160,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     targets: buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessagesCountTokens'),
   });
 
-  const dispatchStage = geminiCountTokensFacts.defineStage({
+  const dispatchStage = geminiCountTokensSpace.defineStage({
     name: 'gemini-generate-content:count-tokens:route',
     needs: {
       ...COUNT_TOKENS_TARGET_ENTRY,
@@ -179,7 +179,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
         },
       },
       anthropicMessages: {
-        space: anthropicCountTokensFacts,
+        space: anthropicCountTokensSpace,
         request: {
           consumes: ['modelId', 'attemptTarget'],
           provides: { payload: required },
@@ -242,12 +242,12 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     },
   });
 
-  return geminiCountTokensFacts.compose('gateway:gemini-generate-content:count-tokens', {
+  return geminiCountTokensSpace.compose('gateway:gemini-generate-content:count-tokens', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [
-      createParseGeminiCountTokensHttpStage(geminiCountTokensFacts),
-      createEncodeGeminiCountTokensHttpStage(geminiCountTokensFacts),
+      createParseGeminiCountTokensHttpStage(geminiCountTokensSpace),
+      createEncodeGeminiCountTokensHttpStage(geminiCountTokensSpace),
       createResolveCandidatesStage<'geminiGenerateContentCountTokens'>({
         name: 'gemini-generate-content:count-tokens:resolve-candidates',
         kind: 'chat',

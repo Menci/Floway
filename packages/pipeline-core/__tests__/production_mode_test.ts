@@ -1,22 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
-import { compile, createHostScope, defineFacts, ok, required } from '../src/index.ts';
+import { compile, createHostScope, defineSpace, ok, required } from '../src/index.ts';
 import type { Future, Stream } from '../src/index.ts';
 
 describe('Floway pipeline production mode (assertions === false)', () => {
   it('disables deep-freeze and runtime contract checks, short-circuits zero-stream discovery, preserves cross-space extractors, and retains custody and leak checks', async () => {
     let extractorCalls = 0;
 
-    interface ProdRq {
+    interface ProdReq {
       readonly nested: { count: number };
       readonly candidate?: string;
     }
-    interface ProdRs {
+    interface ProdRes {
       readonly outcome: { readonly stream?: Stream<{ n: number }, never>; readonly value?: { x: number } };
       readonly future: unknown;
     }
 
-    const space = defineFacts<ProdRq, ProdRs>({
+    const space = defineSpace<ProdReq, ProdRes>({
       streams: {
         response: {
           outcome: v => {
@@ -73,7 +73,7 @@ describe('Floway pipeline production mode (assertions === false)', () => {
 
     // 2. When streams ARE owned, production discovery uses StreamExtractors, leaves frames/futures unfrozen, and enforces custody + leaks.
     let drainedStream = false;
-    const streamSpace = defineFacts<
+    const streamSpace = defineSpace<
       { leak: boolean },
       { outcome: { stream: Stream<{ n: number }, never> }; future: Future<{ z: number }> }
     >({
@@ -150,11 +150,11 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       readonly innerStream: Stream<number, never>;
     }
 
-    const outerSpace = defineFacts<
+    const outerSpace = defineSpace<
       { trigger: boolean },
       { carrier: InnerCarrier; ok: boolean }
     >();
-    const innerSpace = defineFacts<
+    const innerSpace = defineSpace<
       { trigger: boolean },
       { carrier: InnerCarrier; ok: boolean }
     >({

@@ -4,58 +4,58 @@ import { detachCopilotQuotaCapture } from '../quota.ts';
 import {
   optional,
   required,
-  type FactSpace,
   type HeaderValue,
   type HttpHeaders,
+  type Space,
   type Stage,
 } from '@floway-dev/pipeline';
 import {
   createParseResponseStage,
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   httpTerminal,
   NON_BILLABLE_UPSTREAM_OPS,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
-  upstreamBaseFacts,
+  upstreamBaseSpace,
   type ParseResponseSpec,
   type UpstreamModel,
   type UpstreamOp,
   type UpstreamOutcome,
   type UpstreamPipeline,
-  type UpstreamRequestFacts,
+  type UpstreamRequest,
   type UpstreamRequestPayload,
-  type UpstreamResponseFacts,
+  type UpstreamResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export interface CopilotExtraRequestFacts {
+export interface CopilotExtraRequest {
   'copilot.rawModelId': string;
   'copilot.headers': HttpHeaders;
 }
 
-export type CopilotOpRequestFacts<Op extends UpstreamOp> = UpstreamRequestFacts<Op> & CopilotExtraRequestFacts;
+export type CopilotOpRequest<Op extends UpstreamOp> = UpstreamRequest<Op> & CopilotExtraRequest;
 
-export const copilotBaseFacts = upstreamBaseFacts.extend<
-  CopilotExtraRequestFacts,
+export const copilotBaseSpace = upstreamBaseSpace.extend<
+  CopilotExtraRequest,
   Record<never, never>,
   UpstreamServices
 >();
 
-const copilotBaseOpSpace = defineUpstreamOpFacts<UpstreamOp>().extend<
-  CopilotExtraRequestFacts,
+const copilotBaseOpSpace = defineUpstreamOpSpace<UpstreamOp>().extend<
+  CopilotExtraRequest,
   Record<never, never>,
   UpstreamServices
 >();
 
-export const defineCopilotOpFacts = <Op extends UpstreamOp>(): FactSpace<
-  CopilotOpRequestFacts<Op>,
-  UpstreamResponseFacts<Op>,
+export const defineCopilotOpSpace = <Op extends UpstreamOp>(): Space<
+  CopilotOpRequest<Op>,
+  UpstreamResponse<Op>,
   UpstreamServices
 > =>
-  copilotBaseOpSpace as unknown as FactSpace<
-    CopilotOpRequestFacts<Op>,
-    UpstreamResponseFacts<Op>,
+  copilotBaseOpSpace as unknown as Space<
+    CopilotOpRequest<Op>,
+    UpstreamResponse<Op>,
     UpstreamServices
   >;
 
@@ -77,7 +77,7 @@ export const parseCopilotSnapshotAuth = (upstream: UpstreamSnapshot): CopilotAut
 // Shared quota-harvest stage for standard table-driven Copilot pipelines in
 // src/pipelines/index.ts. Bespoke chat pipelines perform the same harvest in
 // their dispatch stage below.
-export const copilotQuotaCaptureStage = upstreamBaseFacts.defineStage({
+export const copilotQuotaCaptureStage = upstreamBaseSpace.defineStage({
   name: 'copilot:capture-quota',
   needs: { upstream: required },
   through: {
@@ -104,7 +104,7 @@ export interface BuiltCopilotHttpRequest {
 export interface ComposeCopilotBespokePipelineOptions<Op extends UpstreamOp> {
   readonly op: Op;
   readonly name: string;
-  readonly before: readonly Stage<CopilotOpRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices>[];
+  readonly before: readonly Stage<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>[];
   readonly buildRequest: (args: {
     readonly upstream: UpstreamSnapshot;
     readonly model: UpstreamModel;
@@ -118,7 +118,7 @@ export interface ComposeCopilotBespokePipelineOptions<Op extends UpstreamOp> {
 export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
   options: ComposeCopilotBespokePipelineOptions<Op>,
 ): UpstreamPipeline<Op, UpstreamServices> => {
-  const space = defineCopilotOpFacts<Op>();
+  const space = defineCopilotOpSpace<Op>();
   const isBillable = !NON_BILLABLE_UPSTREAM_OPS.has(options.op);
 
   const dispatchStage = space.defineStage({

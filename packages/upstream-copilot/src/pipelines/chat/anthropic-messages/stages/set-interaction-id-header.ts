@@ -1,6 +1,6 @@
 import { v4 } from 'uuid';
 
-import { defineCopilotOpFacts } from '../../../dispatch.ts';
+import { defineCopilotOpSpace } from '../../../dispatch.ts';
 import { parseUserIdMetadata } from '../lib/claude-code-metadata.ts';
 import { required, setHeader } from '@floway-dev/pipeline';
 
@@ -27,7 +27,7 @@ const sessionUuid = async (input: string): Promise<string> => {
   return v4({ random: new Uint8Array(await crypto.subtle.digest('SHA-256', data)) });
 };
 
-const space = defineCopilotOpFacts<'anthropicMessages'>();
+const space = defineCopilotOpSpace<'anthropicMessages'>();
 
 export const setInteractionIdHeaderStage = space.defineStage({
   name: 'copilot:anthropic-messages:set-interaction-id-header',

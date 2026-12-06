@@ -1,4 +1,4 @@
-import { freezeFactValue } from './assertions.ts';
+import { freezeValue } from './assertions.ts';
 import { anchorFuture } from '../future.ts';
 import type { FutureOwner, FutureSink } from '../future.ts';
 import type { BackgroundSink } from '../lifecycle.ts';
@@ -40,7 +40,7 @@ export interface DiscoveredStreams {
 const EMPTY_DISCOVERED_STREAMS: DiscoveredStreams = { streams: new Set(), rawObjects: new Set() };
 
 const assertFrozenValue = (value: unknown): void => {
-  freezeFactValue(value);
+  freezeValue(value);
 };
 
 export const createScopeState = (
@@ -73,10 +73,10 @@ const classifyStream = (candidate: unknown, out: DiscoveredStreams): boolean => 
   return true;
 };
 
-const discoverStreams = (facts: Record<string, unknown>, extractors: ExtractorMap): DiscoveredStreams => {
+const discoverStreams = (values: Record<string, unknown>, extractors: ExtractorMap): DiscoveredStreams => {
   const out: DiscoveredStreams = { streams: new Set(), rawObjects: new Set() };
-  for (const key of Object.keys(facts)) {
-    const value = facts[key];
+  for (const key of Object.keys(values)) {
+    const value = values[key];
     if (value === null || value === undefined || classifyStream(value, out)) continue;
 
     const extracted = extractors.get(key)?.(value);
@@ -122,10 +122,10 @@ export const mergeExtractors = (
   return next ?? active;
 };
 
-export const prepareOutboundFacts = (owner: ScopeState, facts: Record<string, unknown>, extractors: ExtractorMap): DiscoveredStreams => {
+export const prepareOutbound = (owner: ScopeState, values: Record<string, unknown>, extractors: ExtractorMap): DiscoveredStreams => {
   const discovered = !owner.assertions && owner.ownedStreams.size === 0
     ? EMPTY_DISCOVERED_STREAMS
-    : discoverStreams(facts, extractors);
+    : discoverStreams(values, extractors);
 
   for (const stream of discovered.streams) {
     if (stream.owner !== owner) throw new Error('Cannot transfer Stream: holder does not hold custody');
@@ -133,7 +133,7 @@ export const prepareOutboundFacts = (owner: ScopeState, facts: Record<string, un
       throw new Error(`Cannot transfer Stream in "${stream.state}" state: only unopened streams may transfer`);
     }
   }
-  if (owner.assertions) freezeFactValue(facts, discovered.rawObjects);
+  if (owner.assertions) freezeValue(values, discovered.rawObjects);
   return discovered;
 };
 

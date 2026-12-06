@@ -1,8 +1,8 @@
-import { copilotBaseFacts } from '../../../dispatch.ts';
+import { copilotBaseSpace } from '../../../dispatch.ts';
 import { required, setHeader } from '@floway-dev/pipeline';
 import type { AnthropicMessagesUpstreamPayload } from '@floway-dev/upstream';
 
-const space = copilotBaseFacts.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
+const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
 
 /**
  * Copilot's `x-initiator` header distinguishes turns that the human user just

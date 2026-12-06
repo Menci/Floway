@@ -10,7 +10,7 @@ import { getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pip
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_EXIT,
   type UpstreamRecord,
@@ -86,7 +86,7 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-const space = defineUpstreamOpFacts<'anthropicMessages'>();
+const space = defineUpstreamOpSpace<'anthropicMessages'>();
 
 describe('claudeCodeAuthAndRetryStage', () => {
   test('rejects non-active account pre-dial with synthetic 503', async () => {
@@ -101,7 +101,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required, model: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
@@ -146,7 +146,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required, model: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
@@ -183,7 +183,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required, model: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
@@ -243,7 +243,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required, model: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
@@ -280,7 +280,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required, model: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
@@ -337,7 +337,7 @@ describe('claudeCodeAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required, model: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,

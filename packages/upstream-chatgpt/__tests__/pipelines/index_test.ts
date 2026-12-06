@@ -27,7 +27,7 @@ import { readJsonRequest, stubUpstreamModel, stubUpstreamServices, testFetcher }
 import {
   toUpstreamSnapshot,
   type UpstreamOp,
-  type UpstreamPipelineExitFacts,
+  type UpstreamPipelineExit,
   type UpstreamRecord,
   type UpstreamRequestPayload,
   type UpstreamRuntimeRepo,
@@ -131,7 +131,7 @@ const runOp = async <Op extends UpstreamOp>(
     readonly payload: UpstreamRequestPayload<Op>;
   },
 ): Promise<{
-  readonly answer: UpstreamPipelineExitFacts<Op>;
+  readonly answer: UpstreamPipelineExit<Op>;
   readonly events: OpenAIResponsesStreamEventEx[];
   readonly background: readonly PromiseSettledResult<unknown>[];
 }> => {
@@ -152,7 +152,7 @@ const runOp = async <Op extends UpstreamOp>(
     payload: args.payload,
   }, { services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }) });
 
-  let answer!: UpstreamPipelineExitFacts<Op>;
+  let answer!: UpstreamPipelineExit<Op>;
   try {
     answer = await call;
     if (answer.outcome.kind === 'stream') {

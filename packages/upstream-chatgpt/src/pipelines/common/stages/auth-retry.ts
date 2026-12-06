@@ -36,18 +36,18 @@ import {
   type Stage,
 } from '@floway-dev/pipeline';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   isOAuthTokenRateLimitError,
   OAuthRefreshTimeoutError,
   textProtocolError,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type OAuthDetach,
   type OAuthTokenResolution,
   type ProtocolError,
   type UpstreamOp,
   type UpstreamOutcome,
-  type UpstreamRequestFacts,
-  type UpstreamResponseFacts,
+  type UpstreamRequest,
+  type UpstreamResponse,
   type UpstreamServices,
 } from '@floway-dev/upstream';
 
@@ -83,8 +83,8 @@ const abortedProtocolError = (signal: AbortSignal): ProtocolError => {
 export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
   op: Op,
   options: ChatGPTAuthAndRetryOptions,
-): Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
-  const space = defineUpstreamOpFacts<Op>();
+): Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = defineUpstreamOpSpace<Op>();
 
   return space.defineStage({
     name: `chatgpt:${op}:auth-retry`,
@@ -197,7 +197,7 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
         return next;
       };
 
-      const observeQuota = (http: HttpResponseFact | null): void => {
+      const observeQuota = (http: HttpResponseHead | null): void => {
         if (http === null) return;
         const isOk = http.status >= 200 && http.status < 300;
         const isRateLimited = http.status === 429;

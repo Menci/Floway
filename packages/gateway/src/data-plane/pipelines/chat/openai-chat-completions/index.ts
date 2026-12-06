@@ -1,11 +1,11 @@
 import { openaiChatCompletionsAffinityEgressStage } from './affinity-egress.ts';
 import {
   createEncodeOpenAIChatCompletionsHttpStage,
-  openaiChatCompletionsFacts,
   openaiChatCompletionsInputError,
   openaiChatCompletionsMissingModelError,
   openaiChatCompletionsPanicResponse,
   openaiChatCompletionsRoutingUnavailableError,
+  openaiChatCompletionsSpace,
   openaiChatCompletionsUnsupportedModelError,
   type EncodeOpenAIChatCompletionsHttpOptions,
 } from './encode-http.ts';
@@ -24,7 +24,7 @@ import {
   createFailoverStage,
   createMeasurePerformanceStage,
   createResolveCandidatesStage,
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
   recordUsageStage,
@@ -66,15 +66,15 @@ import type {
 } from '@floway-dev/upstream';
 
 export {
-  openaiChatCompletionsFacts,
   openaiChatCompletionsPanicResponse,
+  openaiChatCompletionsSpace,
   type OpenAIChatCompletionsDelivery,
 } from './encode-http.ts';
 export { openaiChatCompletionsTarget } from './shape.ts';
 
-const anthropicMessagesTargetSpace = defineGatewayOpFacts<'anthropicMessages'>();
-const openaiResponsesTargetSpace = defineGatewayOpFacts<'openaiResponses'>();
-const geminiGenerateContentTargetSpace = defineGatewayOpFacts<'geminiGenerateContent'>();
+const anthropicMessagesTargetSpace = defineGatewayOpSpace<'anthropicMessages'>();
+const openaiResponsesTargetSpace = defineGatewayOpSpace<'openaiResponses'>();
+const geminiGenerateContentTargetSpace = defineGatewayOpSpace<'geminiGenerateContent'>();
 
 export interface CreateOpenAIChatCompletionsBodyDeps {
   readonly plugins: readonly UpstreamPlugin[];
@@ -87,7 +87,7 @@ export const createOpenAIChatCompletionsBody = (
   // OpenAI Chat Completions omits a separate stream-completeness stage because
   // `[DONE]` / `expectedChoices` validation lives inside
   // `decodeOpenAIChatCompletionsStream`.
-  const egress = openaiChatCompletionsFacts.compose('gateway:openai-chat-completions:egress', {
+  const egress = openaiChatCompletionsSpace.compose('gateway:openai-chat-completions:egress', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [
@@ -109,7 +109,7 @@ export const createOpenAIChatCompletionsBody = (
     targets: buildUpstreamTargetsForOp(deps.plugins, 'openaiChatCompletions'),
   });
 
-  const routeTail = openaiChatCompletionsFacts.defineStage({
+  const routeTail = openaiChatCompletionsSpace.defineStage({
     name: 'openai-chat-completions:route-body',
     needs: CHAT_BODY_ENTRY,
     returns: CHAT_BODY_EXIT,
@@ -206,7 +206,7 @@ export const createOpenAIChatCompletionsBody = (
     },
   });
 
-  return openaiChatCompletionsFacts.compose('gateway:openai-chat-completions:body', {
+  return openaiChatCompletionsSpace.compose('gateway:openai-chat-completions:body', {
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [openaiChatCompletionsShapeBodyStage],
@@ -235,7 +235,7 @@ export const createOpenAIChatCompletionsEntries = (
 ): OpenAIChatCompletionsEntries => {
   const body = deps.body ?? createOpenAIChatCompletionsBody(deps);
 
-  const enterBodyStage = openaiChatCompletionsFacts.defineStage({
+  const enterBodyStage = openaiChatCompletionsSpace.defineStage({
     name: 'openai-chat-completions:enter-body',
     needs: {
       ...CHAT_BODY_ENTRY,
@@ -254,7 +254,7 @@ export const createOpenAIChatCompletionsEntries = (
     },
   });
 
-  const generatePipeline = openaiChatCompletionsFacts.compose('gateway:openai-chat-completions', {
+  const generatePipeline = openaiChatCompletionsSpace.compose('gateway:openai-chat-completions', {
     entry: HTTP_PIPELINE_ENTRY,
     exit: HTTP_PIPELINE_EXIT,
     stages: [

@@ -24,7 +24,7 @@ import {
   makeTestCandidate,
   TEST_SERVER_SECRET,
 } from '../../common/test-fixtures.ts';
-import { compile, createHostScope, defineFacts, ok, required, type Result } from '@floway-dev/pipeline';
+import { compile, createHostScope, defineSpace, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
@@ -89,14 +89,14 @@ describe('chat/common domain libraries', () => {
     expect(shouldSerializeStreamItems([], 'anthropicMessages', 'Anthropic/JS 0.131.0')).toBe(true);
     expect(shouldSerializeStreamItems([], 'openaiResponses', 'Anthropic/JS 0.131.0')).toBe(false);
 
-    const space = defineFacts<Record<never, never>, { anth: unknown; resp: unknown }, Record<never, never>>();
+    const space = defineSpace<Record<never, never>, { anth: unknown; resp: unknown }, Record<never, never>>();
     const pipeline = space.compose('test:serialize-streams', {
       entry: {},
       exit: { anth: required, resp: required },
       tail: space.defineStage({
         name: 'test:serialize-streams',
         returns: { anth: required, resp: required },
-        execute: async (_facts, scope) => {
+        execute: async (_req, scope) => {
           const anthSource = scope.createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(() => (async function* () {
             yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
             yield ok({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '', citations: null } });

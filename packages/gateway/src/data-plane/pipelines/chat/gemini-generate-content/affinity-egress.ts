@@ -1,4 +1,4 @@
-import { geminiGenerateContentFacts } from './encode-http.ts';
+import { geminiGenerateContentSpace } from './encode-http.ts';
 import {
   affinityIdentityForCandidate,
   type AffinityEgressOptions,
@@ -464,7 +464,7 @@ const transferCandidateMetadataForward = (
   }
 };
 
-export const geminiGenerateContentAffinityEgressStage = geminiGenerateContentFacts.defineStage({
+export const geminiGenerateContentAffinityEgressStage = geminiGenerateContentSpace.defineStage({
   name: 'gemini-generate-content:affinity-egress',
   needs: { candidate: required },
   through: {

@@ -1,4 +1,4 @@
-import { defineCopilotOpFacts } from '../../../dispatch.ts';
+import { defineCopilotOpSpace } from '../../../dispatch.ts';
 import { checkWhitespaceOverflow } from '../../common/whitespace-overflow.ts';
 import { ok, required } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
@@ -36,7 +36,7 @@ const errorEvent = (): OpenAIResponsesStreamEventEx =>
     code: 'api_error',
   }) as OpenAIResponsesStreamEventEx;
 
-const space = defineCopilotOpFacts<'openaiResponses'>();
+const space = defineCopilotOpSpace<'openaiResponses'>();
 
 export const abortOnToolArgumentWhitespaceStage = space.defineStage({
   name: 'copilot:openai-responses:abort-on-tool-argument-whitespace',

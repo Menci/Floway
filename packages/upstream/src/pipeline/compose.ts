@@ -1,35 +1,35 @@
 import {
-  defineUpstreamOpFacts,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
-  upstreamBaseFacts,
-  upstreamHttpProtocolError,
-  type HttpResponseFact,
-  type HttpTransportError,
-  type InboundHeaderMatcher,
-  type ProtocolError,
-  type UpstreamBaseRequestFacts,
-  type UpstreamBaseResponseFacts,
-  type UpstreamOp,
-  type UpstreamOutcome,
-  type UpstreamPipeline,
-  type UpstreamPipelineEntryFacts,
-  type UpstreamRequestFacts,
-  type UpstreamRequestPayload,
-  type UpstreamResponseFacts,
-  type UpstreamResult,
-  type UpstreamServices,
-  type UpstreamSnapshot,
-  type UpstreamStreamError,
-  type UpstreamStreamEvent,
-} from './facts.ts';
-import {
   DEFAULT_MAX_UPSTREAM_BODY_BYTES,
   httpTerminal,
   parseStream,
   readUpstreamBody,
   type UpstreamBodyReadError,
 } from './http-terminal.ts';
+import {
+  defineUpstreamOpSpace,
+  UPSTREAM_PIPELINE_ENTRY,
+  UPSTREAM_PIPELINE_EXIT,
+  upstreamBaseSpace,
+  upstreamHttpProtocolError,
+  type HttpResponseHead,
+  type HttpTransportError,
+  type InboundHeaderMatcher,
+  type ProtocolError,
+  type UpstreamBaseRequest,
+  type UpstreamBaseResponse,
+  type UpstreamOp,
+  type UpstreamOutcome,
+  type UpstreamPipeline,
+  type UpstreamPipelineEntry,
+  type UpstreamRequest,
+  type UpstreamRequestPayload,
+  type UpstreamResponse,
+  type UpstreamResult,
+  type UpstreamServices,
+  type UpstreamSnapshot,
+  type UpstreamStreamError,
+  type UpstreamStreamEvent,
+} from './space.ts';
 import type { UpstreamModel } from '../model.ts';
 import {
   filterHeaders,
@@ -51,7 +51,7 @@ const NON_SSE_SNIPPET_CHARS = 1024;
 export const createHeaderFilterStage = (
   allowlist: readonly InboundHeaderMatcher[],
   name = 'upstream:filter-headers',
-): Stage<UpstreamBaseRequestFacts, UpstreamBaseResponseFacts, UpstreamServices> => {
+): Stage<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> => {
   const exactNames = new Set<string>();
   const patterns: RegExp[] = [];
   for (const matcher of allowlist) {
@@ -59,7 +59,7 @@ export const createHeaderFilterStage = (
     else patterns.push(matcher);
   }
 
-  return upstreamBaseFacts.defineStage({
+  return upstreamBaseSpace.defineStage({
     name,
     needs: { 'http.headers': required },
     through: {
@@ -89,7 +89,7 @@ export interface UpstreamParseContext<Op extends UpstreamOp> {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly payload: UpstreamRequestPayload<Op>;
-  readonly head: HttpResponseFact;
+  readonly head: HttpResponseHead;
 }
 
 export type UpstreamContextStreamDecoder<Op extends UpstreamOp> = (
@@ -111,7 +111,7 @@ export interface ParseJsonResponseSpec<Op extends UpstreamOp> {
   readonly maxErrorBodyBytes?: number;
   readonly transform?: (
     parsed: unknown,
-    head: HttpResponseFact,
+    head: HttpResponseHead,
     context: UpstreamParseContext<Op>,
   ) => Result<UpstreamResult<Op>, ProtocolError>;
 }
@@ -129,7 +129,7 @@ export interface ParseStreamOrJsonResponseSpec<Op extends UpstreamOp> {
   readonly maxErrorBodyBytes?: number;
   readonly transform?: (
     parsed: unknown,
-    head: HttpResponseFact,
+    head: HttpResponseHead,
     context: UpstreamParseContext<Op>,
   ) => Result<UpstreamResult<Op>, ProtocolError>;
 }
@@ -182,15 +182,15 @@ const formatBodySnippet = (bytes: Uint8Array | null): string => {
     : text;
 };
 
-const responseContentType = (head: HttpResponseFact): string =>
+const responseContentType = (head: HttpResponseHead): string =>
   getHeader(head.headers, 'content-type') ?? '';
 
 export const createParseResponseStage = <Op extends UpstreamOp>(
   op: Op,
   spec: ParseResponseSpec<Op>,
   name = `upstream:${op}:parse-response`,
-): Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, UpstreamServices> => {
-  const space = defineUpstreamOpFacts<Op>();
+): Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = defineUpstreamOpSpace<Op>();
 
   return space.defineStage({
     name,
@@ -213,7 +213,7 @@ export const createParseResponseStage = <Op extends UpstreamOp>(
       const answer = await scope.next(facts);
       const { 'http.result': httpResult, ...rest } = answer;
 
-      const finish = (http: HttpResponseFact | null, outcome: UpstreamOutcome<Op>) => ({
+      const finish = (http: HttpResponseHead | null, outcome: UpstreamOutcome<Op>) => ({
         ...rest,
         http,
         outcome,
@@ -255,7 +255,7 @@ export const createParseResponseStage = <Op extends UpstreamOp>(
         maxBodyBytes: number,
         transform?: (
           parsed: unknown,
-          responseHead: HttpResponseFact,
+          responseHead: HttpResponseHead,
           parseContext: UpstreamParseContext<Op>,
         ) => Result<UpstreamResult<Op>, ProtocolError>,
       ) => {
@@ -416,13 +416,13 @@ export interface ComposeUpstreamPipelineOptions<
   readonly op: Op;
   readonly name?: string;
   readonly headerAllowlist?: readonly InboundHeaderMatcher[];
-  readonly before?: readonly Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, S>[];
+  readonly before?: readonly Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, S>[];
   readonly prepare: (
-    facts: UpstreamPipelineEntryFacts<Op>,
+    facts: UpstreamPipelineEntry<Op>,
     scope: UpstreamPrepareScope<S>,
   ) => PrepareUpstreamRequestResult<Op> | Promise<PrepareUpstreamRequestResult<Op>>;
   readonly response: ParseResponseSpec<Op>;
-  readonly tail?: Tail<UpstreamBaseRequestFacts, UpstreamBaseResponseFacts, S>;
+  readonly tail?: Tail<UpstreamBaseRequest, UpstreamBaseResponse, S>;
 }
 
 const isPreparedResult = <Op extends UpstreamOp>(
@@ -436,7 +436,7 @@ export const composeUpstreamPipeline = <
 >(
   options: ComposeUpstreamPipelineOptions<Op, S>,
 ): UpstreamPipeline<Op, S> => {
-  const space = defineUpstreamOpFacts<Op, S>();
+  const space = defineUpstreamOpSpace<Op, S>();
   const prefix = options.name ?? `upstream:${options.op}`;
   const isBillable = !NON_BILLABLE_UPSTREAM_OPS.has(options.op);
 
@@ -508,7 +508,7 @@ export const composeUpstreamPipeline = <
     },
   });
 
-  const stages: Stage<UpstreamRequestFacts<Op>, UpstreamResponseFacts<Op>, S>[] = [];
+  const stages: Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, S>[] = [];
   if (options.headerAllowlist !== undefined) {
     stages.push(createHeaderFilterStage(options.headerAllowlist, `${prefix}:filter-headers`));
   }

@@ -9,15 +9,15 @@ import {
 } from '@floway-dev/pipeline';
 import type {
   DynamicTailTarget,
-  FactSpace,
-  FactsFromSpec,
   HostScope,
   KeySpec,
   LogEntry,
   LoggedServices,
   LogSink,
   NamedTailTargets,
+  PickSpec,
   Pipeline,
+  Space,
   Stage,
   StageScope,
   Tail,
@@ -26,7 +26,7 @@ import type {
 const CANARY_KEY = '__floway_stage_contract_canary__';
 type CanaryResponse = { readonly [CANARY_KEY]: symbol };
 type DynamicRecord = Record<string, unknown>;
-type AnySpace<S> = FactSpace<DynamicRecord, DynamicRecord, S>;
+type AnySpace<S> = Space<DynamicRecord, DynamicRecord, S>;
 
 interface StageContractResult<O> {
   readonly answer: O;
@@ -34,15 +34,15 @@ interface StageContractResult<O> {
   readonly background: readonly PromiseSettledResult<unknown>[];
 }
 
-interface BaseContractOptions<Rq, Rs, S, EntrySpec extends KeySpec<Rq>, ExitSpec extends KeySpec<Rs>> {
-  readonly space: FactSpace<Rq, Rs, S>;
+interface BaseContractOptions<Req, Res, S, EntrySpec extends KeySpec<Req>, ExitSpec extends KeySpec<Res>> {
+  readonly space: Space<Req, Res, S>;
   readonly entry: EntrySpec;
   readonly exit: ExitSpec;
-  readonly facts: FactsFromSpec<Rq, EntrySpec>;
+  readonly request: PickSpec<Req, EntrySpec>;
   readonly services: S;
   readonly signal?: AbortSignal;
   readonly log?: LogSink;
-  readonly onAnswer?: (answer: FactsFromSpec<Rs, ExitSpec>, host: HostScope) => void | Promise<void>;
+  readonly onAnswer?: (answer: PickSpec<Res, ExitSpec>, host: HostScope) => void | Promise<void>;
 }
 
 const hasLogger = (value: unknown): value is LoggedServices =>
@@ -55,7 +55,7 @@ const hasLogger = (value: unknown): value is LoggedServices =>
 
 const runContractPipeline = async <I, O, S>(
   pipeline: Pipeline<I, DynamicRecord, S>,
-  facts: I,
+  input: I,
   services: S,
   options: {
     readonly signal?: AbortSignal;
@@ -85,7 +85,7 @@ const runContractPipeline = async <I, O, S>(
   let cleanAnswer!: O;
   let completed = false;
   try {
-    call = host.run(compiled, facts, {
+    call = host.run(compiled, input, {
       services: runServices,
       ...(logged ? { deriveServices: withStageLogger as unknown as (s: S, stageName: string) => S } : {}),
     });
@@ -110,40 +110,40 @@ const runContractPipeline = async <I, O, S>(
 };
 
 interface ThroughStageContractOptions<
-  Rq, Rs, S,
-  EntrySpec extends KeySpec<Rq>,
-  ExitSpec extends KeySpec<Rs>,
-  ChildNeeds extends KeySpec<Rq>,
-  ChildReturns extends KeySpec<Rs>,
-> extends BaseContractOptions<Rq, Rs, S, EntrySpec, ExitSpec> {
-  readonly stage: Stage<Rq, Rs, S>;
+  Req, Res, S,
+  EntrySpec extends KeySpec<Req>,
+  ExitSpec extends KeySpec<Res>,
+  ChildNeeds extends KeySpec<Req>,
+  ChildReturns extends KeySpec<Res>,
+> extends BaseContractOptions<Req, Res, S, EntrySpec, ExitSpec> {
+  readonly stage: Stage<Req, Res, S>;
   readonly childNeeds: ChildNeeds;
   readonly childReturns: ChildReturns;
   readonly next: (
-    facts: FactsFromSpec<Rq, ChildNeeds>,
+    req: PickSpec<Req, ChildNeeds>,
     scope: StageScope<S>,
-  ) => Promise<FactsFromSpec<Rs, ChildReturns>>;
+  ) => Promise<PickSpec<Res, ChildReturns>>;
   readonly allowInPlaceReturn?: boolean;
 }
 
 // Injects a fresh undeclared canary key into every child response so single-call
 // continuation handoffs are verified even when the runtime open remainder is empty.
 export const runThroughStageContract = async <
-  Rq, Rs, S,
-  const EntrySpec extends KeySpec<Rq>,
-  const ExitSpec extends KeySpec<Rs>,
-  const ChildNeeds extends KeySpec<Rq>,
-  const ChildReturns extends KeySpec<Rs>,
+  Req, Res, S,
+  const EntrySpec extends KeySpec<Req>,
+  const ExitSpec extends KeySpec<Res>,
+  const ChildNeeds extends KeySpec<Req>,
+  const ChildReturns extends KeySpec<Res>,
 >(
-  options: ThroughStageContractOptions<Rq, Rs, S, EntrySpec, ExitSpec, ChildNeeds, ChildReturns>,
-): Promise<StageContractResult<FactsFromSpec<Rs, ExitSpec>>> => {
+  options: ThroughStageContractOptions<Req, Res, S, EntrySpec, ExitSpec, ChildNeeds, ChildReturns>,
+): Promise<StageContractResult<PickSpec<Res, ExitSpec>>> => {
   const canarySpace = options.space.extend<Record<never, never>, CanaryResponse>() as unknown as AnySpace<S>;
   const canaryChild = canarySpace.defineStage({
     name: 'floway:test-canary-child',
     needs: options.childNeeds as KeySpec<DynamicRecord>,
     returns: { ...(options.childReturns as KeySpec<DynamicRecord>), [CANARY_KEY]: required },
-    execute: async (childFacts, childScope) => ({
-      ...(await options.next(childFacts as FactsFromSpec<Rq, ChildNeeds>, childScope) as DynamicRecord),
+    execute: async (childReq, childScope) => ({
+      ...(await options.next(childReq as PickSpec<Req, ChildNeeds>, childScope) as DynamicRecord),
       [CANARY_KEY]: Symbol('floway.stage.canary'),
     }),
   });
@@ -156,37 +156,37 @@ export const runThroughStageContract = async <
     },
     stages: [options.stage as unknown as Stage<DynamicRecord, DynamicRecord, S>],
     tail: canaryChild,
-  }) as unknown as Pipeline<FactsFromSpec<Rq, EntrySpec>, DynamicRecord, S>;
+  }) as unknown as Pipeline<PickSpec<Req, EntrySpec>, DynamicRecord, S>;
 
-  return await runContractPipeline(pipeline, options.facts, options.services, options);
+  return await runContractPipeline(pipeline, options.request, options.services, options);
 };
 
-interface IntoTargetContractSpec<TargetRq, TargetRs, S> {
-  readonly space?: FactSpace<TargetRq, TargetRs, S>;
-  readonly entry: KeySpec<TargetRq>;
-  readonly exit: KeySpec<TargetRs>;
-  readonly execute: (facts: DynamicRecord, scope: StageScope<S>) => Promise<DynamicRecord>;
+interface IntoTargetContractSpec<TargetReq, TargetRes, S> {
+  readonly space?: Space<TargetReq, TargetRes, S>;
+  readonly entry: KeySpec<TargetReq>;
+  readonly exit: KeySpec<TargetRes>;
+  readonly execute: (req: DynamicRecord, scope: StageScope<S>) => Promise<DynamicRecord>;
 }
 
 interface IntoStageContractOptions<
-  Rq, Rs, S,
-  EntrySpec extends KeySpec<Rq>,
-  ExitSpec extends KeySpec<Rs>,
+  Req, Res, S,
+  EntrySpec extends KeySpec<Req>,
+  ExitSpec extends KeySpec<Res>,
   Targets extends NamedTailTargets<any> | DynamicTailTarget<any>,
-> extends BaseContractOptions<Rq, Rs, S, EntrySpec, ExitSpec> {
-  readonly stage: Tail<Rq, Rs, S, Targets>;
+> extends BaseContractOptions<Req, Res, S, EntrySpec, ExitSpec> {
+  readonly stage: Tail<Req, Res, S, Targets>;
   readonly targets: Readonly<Record<string, IntoTargetContractSpec<any, any, S>>>;
   readonly allowInPlaceReturn?: boolean;
 }
 
 export const runIntoStageContract = async <
-  Rq, Rs, S,
-  const EntrySpec extends KeySpec<Rq>,
-  const ExitSpec extends KeySpec<Rs>,
+  Req, Res, S,
+  const EntrySpec extends KeySpec<Req>,
+  const ExitSpec extends KeySpec<Res>,
   Targets extends NamedTailTargets<any> | DynamicTailTarget<any>,
 >(
-  options: IntoStageContractOptions<Rq, Rs, S, EntrySpec, ExitSpec, Targets>,
-): Promise<StageContractResult<FactsFromSpec<Rs, ExitSpec>>> => {
+  options: IntoStageContractOptions<Req, Res, S, EntrySpec, ExitSpec, Targets>,
+): Promise<StageContractResult<PickSpec<Res, ExitSpec>>> => {
   const canarySpace = options.space.extend<Record<never, never>, CanaryResponse>() as unknown as AnySpace<S>;
   const targetPipelines: Record<string, Pipeline<DynamicRecord, DynamicRecord, S>> = {};
 
@@ -201,8 +201,8 @@ export const runIntoStageContract = async <
         name: `floway:test-canary-target:${key}`,
         needs: spec.entry as KeySpec<DynamicRecord>,
         returns: exit,
-        execute: async (targetFacts, targetScope) => ({
-          ...(await spec.execute(targetFacts, targetScope)),
+        execute: async (targetReq, targetScope) => ({
+          ...(await spec.execute(targetReq, targetScope)),
           [CANARY_KEY]: Symbol(`floway.into.canary:${key}`),
         }),
       }),
@@ -212,7 +212,7 @@ export const runIntoStageContract = async <
   const composeAny = canarySpace.compose as unknown as (
     name: string,
     spec: DynamicRecord,
-  ) => Pipeline<FactsFromSpec<Rq, EntrySpec>, DynamicRecord, S>;
+  ) => Pipeline<PickSpec<Req, EntrySpec>, DynamicRecord, S>;
 
   const pipeline = composeAny('floway:test-canary-into', {
     entry: options.entry,
@@ -224,30 +224,30 @@ export const runIntoStageContract = async <
     targets: targetPipelines,
   });
 
-  return await runContractPipeline(pipeline, options.facts, options.services, options);
+  return await runContractPipeline(pipeline, options.request, options.services, options);
 };
 
 interface TerminalStageContractOptions<
-  Rq, Rs, S,
-  EntrySpec extends KeySpec<Rq>,
-  ExitSpec extends KeySpec<Rs>,
-> extends BaseContractOptions<Rq, Rs, S, EntrySpec, ExitSpec> {
-  readonly stage: Tail<Rq, Rs, S>;
+  Req, Res, S,
+  EntrySpec extends KeySpec<Req>,
+  ExitSpec extends KeySpec<Res>,
+> extends BaseContractOptions<Req, Res, S, EntrySpec, ExitSpec> {
+  readonly stage: Tail<Req, Res, S>;
 }
 
 export const runTerminalStageContract = async <
-  Rq, Rs, S,
-  const EntrySpec extends KeySpec<Rq>,
-  const ExitSpec extends KeySpec<Rs>,
+  Req, Res, S,
+  const EntrySpec extends KeySpec<Req>,
+  const ExitSpec extends KeySpec<Res>,
 >(
-  options: TerminalStageContractOptions<Rq, Rs, S, EntrySpec, ExitSpec>,
-): Promise<StageContractResult<FactsFromSpec<Rs, ExitSpec>>> => {
+  options: TerminalStageContractOptions<Req, Res, S, EntrySpec, ExitSpec>,
+): Promise<StageContractResult<PickSpec<Res, ExitSpec>>> => {
   const anySpace = options.space as unknown as AnySpace<S>;
   const pipeline = anySpace.compose('floway:test-canary-tail', {
     entry: options.entry as KeySpec<DynamicRecord>,
     exit: options.exit as KeySpec<DynamicRecord>,
     tail: options.stage as unknown as Tail<DynamicRecord, DynamicRecord, S>,
-  }) as unknown as Pipeline<FactsFromSpec<Rq, EntrySpec>, DynamicRecord, S>;
+  }) as unknown as Pipeline<PickSpec<Req, EntrySpec>, DynamicRecord, S>;
 
-  return await runContractPipeline(pipeline, options.facts, options.services, options);
+  return await runContractPipeline(pipeline, options.request, options.services, options);
 };

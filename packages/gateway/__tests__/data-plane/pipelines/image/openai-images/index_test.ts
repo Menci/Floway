@@ -21,7 +21,7 @@ import {
 import { createHostScope, required } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
@@ -82,8 +82,8 @@ const createMockImagesPlugin = (handlers: {
     outcome: UpstreamOutcome<'openaiImagesEdits'>;
   };
 }): UpstreamPlugin => {
-  const genSpace = defineUpstreamOpFacts<'openaiImagesGenerations'>();
-  const editSpace = defineUpstreamOpFacts<'openaiImagesEdits'>();
+  const genSpace = defineUpstreamOpSpace<'openaiImagesGenerations'>();
+  const editSpace = defineUpstreamOpSpace<'openaiImagesEdits'>();
 
   const genPipeline = handlers.generations === undefined
     ? undefined
@@ -94,7 +94,7 @@ const createMockImagesPlugin = (handlers: {
           name: 'mock:images-generations',
           needs: UPSTREAM_PIPELINE_ENTRY,
           returns: { http: required, outcome: required },
-          execute: async facts => handlers.generations!(facts.payload),
+          execute: async req => handlers.generations!(req.payload),
         }),
       });
 
@@ -107,7 +107,7 @@ const createMockImagesPlugin = (handlers: {
           name: 'mock:images-edits',
           needs: UPSTREAM_PIPELINE_ENTRY,
           returns: { http: required, outcome: required },
-          execute: async facts => handlers.edits!(facts.payload),
+          execute: async req => handlers.edits!(req.payload),
         }),
       });
 
@@ -225,7 +225,7 @@ describe('pipelines/image/openai-images', () => {
     expect((await env.repo.usage.listAll())[0]!.requests).toBe(2);
   });
 
-  it('parses JSON edits (inline data URL vs reference) and multipart edits into byte-valued UploadedFile facts', async () => {
+  it('parses JSON edits (inline data URL vs reference) and multipart edits into byte-valued UploadedFile values', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     await seedImageModel(env, makeTestUpstreamModel({

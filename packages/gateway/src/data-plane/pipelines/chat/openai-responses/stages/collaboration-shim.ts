@@ -1,4 +1,4 @@
-import { openaiResponsesBodySpace, openaiResponsesInputProtocolError } from '../facts.ts';
+import { openaiResponsesBodySpace, openaiResponsesInputProtocolError } from '../space.ts';
 import { ok, required, type Result } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesInputItem,

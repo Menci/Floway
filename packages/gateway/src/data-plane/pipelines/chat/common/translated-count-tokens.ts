@@ -11,7 +11,7 @@ import {
   encodeJsonBody,
   headersFromWebHeaders,
   jsonProtocolError,
-  type HttpResponseFact,
+  type HttpResponseHead,
   type UpstreamOutcome,
 } from '@floway-dev/upstream';
 
@@ -38,12 +38,12 @@ export const reshapeTranslatedCountTokens = <
   TargetOp extends CountTokensUpstreamOp,
 >(
   targetAnswer: {
-    readonly http: HttpResponseFact | null;
+    readonly http: HttpResponseHead | null;
     readonly outcome: UpstreamOutcome<TargetOp>;
   },
   options: ReshapeTranslatedCountTokensOptions,
 ): {
-  readonly http: HttpResponseFact | null;
+  readonly http: HttpResponseHead | null;
   readonly outcome: UpstreamOutcome<SourceOp>;
 } => {
   if (targetAnswer.outcome.kind === 'error') {

@@ -37,19 +37,6 @@ export {
   type StreamCollector,
 } from './collect.ts';
 export {
-  CHAT_BODY_ENTRY,
-  CHAT_BODY_EXIT,
-  defineChatOpFacts,
-  type ChatBodyEntryFacts,
-  type ChatBodyExitFacts,
-  type ChatBodyPipeline,
-  type ChatOpFactSpace,
-  type ChatOpRequestFacts,
-  type ChatOpResponseFacts,
-  type ChatPeerBodies,
-  type ChatTargetApi,
-} from './facts.ts';
-export {
   isAnthropicMessagesFirstOutputToken,
   isFirstOutputTokenEvent,
   isGeminiGenerateContentFirstOutputToken,
@@ -67,6 +54,19 @@ export {
   SidecarDomain,
   type SidecarCodecFactory,
 } from './sidecar-codec.ts';
+export {
+  CHAT_BODY_ENTRY,
+  CHAT_BODY_EXIT,
+  defineChatOpSpace,
+  type ChatBodyEntry,
+  type ChatBodyExit,
+  type ChatBodyPipeline,
+  type ChatOpRequest,
+  type ChatOpResponse,
+  type ChatOpSpace,
+  type ChatPeerBodies,
+  type ChatTargetApi,
+} from './space.ts';
 export {
   serializeAnthropicMessagesStream,
   serializeOpenAIResponsesStream,

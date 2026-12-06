@@ -8,7 +8,7 @@ import {
   createFailoverStage,
   createMeasurePerformanceStage,
   createResolveCandidatesStage,
-  defineGatewayOpFacts,
+  defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
   localApiError,
@@ -28,7 +28,7 @@ import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embed
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
-const embeddingsSpace = defineGatewayOpFacts<'openaiEmbeddings'>();
+const embeddingsSpace = defineGatewayOpSpace<'openaiEmbeddings'>();
 
 export const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | null => {
   if (!body || typeof body !== 'object') return null;

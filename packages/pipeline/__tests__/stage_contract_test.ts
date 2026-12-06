@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { defineFacts, required } from '../src/index.ts';
+import { defineSpace, required } from '../src/index.ts';
 import {
   runIntoStageContract,
   runTerminalStageContract,
@@ -9,7 +9,7 @@ import {
 
 describe('Floway stage contract test helpers', () => {
   it('verifies stage continuation handoffs with the @floway-dev/test-utils canary utility even when open remainder is empty', async () => {
-    const space = defineFacts<{ value: number }, { answer: number }>();
+    const space = defineSpace<{ value: number }, { answer: number }>();
 
     const goodStage = space.defineStage({
       name: 'good-handoff',
@@ -42,7 +42,7 @@ describe('Floway stage contract test helpers', () => {
       exit: { answer: required },
       childNeeds: { value: required },
       childReturns: { answer: required },
-      facts: { value: 21 },
+      request: { value: 21 },
       services: {},
       next: async req => ({ answer: req.value }),
     });
@@ -55,7 +55,7 @@ describe('Floway stage contract test helpers', () => {
       exit: { answer: required },
       childNeeds: { value: required },
       childReturns: { answer: required },
-      facts: { value: 21 },
+      request: { value: 21 },
       services: {},
       next: async req => ({ answer: req.value }),
     })).rejects.toThrow(/Non-consumed key "__floway_stage_contract_canary__" was dropped/);
@@ -71,7 +71,7 @@ describe('Floway stage contract test helpers', () => {
       stage: intoStage,
       entry: { value: required },
       exit: { answer: required },
-      facts: { value: 9 },
+      request: { value: 9 },
       services: {},
       targets: {
         branch: {
@@ -94,7 +94,7 @@ describe('Floway stage contract test helpers', () => {
       stage: tailStage,
       entry: { value: required },
       exit: { answer: required },
-      facts: { value: 10 },
+      request: { value: 10 },
       services: {},
     });
     expect(tailRes.answer).toEqual({ answer: 15 });

@@ -1,4 +1,4 @@
-import { anthropicMessagesFacts } from './encode-http.ts';
+import { anthropicMessagesSpace } from './encode-http.ts';
 import {
   affinityIdentityForCandidate,
   serializeAnthropicMessagesStream,
@@ -196,7 +196,7 @@ export const wrapAnthropicMessagesAffinityEgress = (
 // Mounted directly below failover on the client-facing Anthropic Messages path
 // so both native and translated turns apply client stream serialization before
 // affinity sidecar stamping.
-export const anthropicMessagesAffinityEgressStage = anthropicMessagesFacts.defineStage({
+export const anthropicMessagesAffinityEgressStage = anthropicMessagesSpace.defineStage({
   name: 'anthropic-messages:affinity-egress',
   needs: {
     'http.headers': required,

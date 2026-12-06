@@ -25,8 +25,8 @@ import {
   type Fetcher,
   type UpstreamModelConfig,
   type UpstreamOp,
-  type UpstreamPipelineEntryFacts,
-  type UpstreamPipelineExitFacts,
+  type UpstreamPipelineEntry,
+  type UpstreamPipelineExit,
   type UpstreamRecord,
   type UpstreamServices,
 } from '@floway-dev/upstream';
@@ -79,10 +79,10 @@ const azureRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord =>
 
 const runAzurePipeline = async <Op extends UpstreamOp>(
   op: Op,
-  facts: UpstreamPipelineEntryFacts<Op>,
+  facts: UpstreamPipelineEntry<Op>,
   fetcher: Fetcher,
-  onAnswer?: (answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineExitFacts<Op>> => {
+  onAnswer?: (answer: UpstreamPipelineExit<Op>, host: HostScope) => void | Promise<void>,
+): Promise<UpstreamPipelineExit<Op>> => {
   const pipeline = azureUpstreamPlugin.pipelines[op];
   expect(pipeline).toBeDefined();
   const compiled = compile(pipeline!);
@@ -96,8 +96,8 @@ const runAzurePipeline = async <Op extends UpstreamOp>(
   });
   const services: UpstreamServices = stubUpstreamServices({ fetcher: () => fetcher });
 
-  let call: Promise<UpstreamPipelineExitFacts<Op>> | null = null;
-  let answer!: UpstreamPipelineExitFacts<Op>;
+  let call: Promise<UpstreamPipelineExit<Op>> | null = null;
+  let answer!: UpstreamPipelineExit<Op>;
   let completed = false;
   try {
     call = host.run(compiled, facts, { services });

@@ -8,8 +8,8 @@ import {
   toUpstreamSnapshot,
   type Fetcher,
   type UpstreamOp,
-  type UpstreamPipelineEntryFacts,
-  type UpstreamPipelineExitFacts,
+  type UpstreamPipelineEntry,
+  type UpstreamPipelineExit,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -67,10 +67,10 @@ const tagsAndShow = async (request: Request): Promise<Response> => {
 
 const runOllamaPipeline = async <Op extends UpstreamOp>(
   op: Op,
-  facts: UpstreamPipelineEntryFacts<Op>,
+  facts: UpstreamPipelineEntry<Op>,
   fetcher: Fetcher,
-  onAnswer?: (answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineExitFacts<Op>> => {
+  onAnswer?: (answer: UpstreamPipelineExit<Op>, host: HostScope) => void | Promise<void>,
+): Promise<UpstreamPipelineExit<Op>> => {
   const compiled = compile(ollamaUpstreamPlugin.pipelines[op]!);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
@@ -79,8 +79,8 @@ const runOllamaPipeline = async <Op extends UpstreamOp>(
       bgTasks.push(promise);
     },
   });
-  let call: Promise<UpstreamPipelineExitFacts<Op>> | null = null;
-  let answer!: UpstreamPipelineExitFacts<Op>;
+  let call: Promise<UpstreamPipelineExit<Op>> | null = null;
+  let answer!: UpstreamPipelineExit<Op>;
   let completed = false;
   try {
     call = host.run(compiled, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
@@ -318,7 +318,7 @@ describe('ollamaUpstreamPlugin', () => {
       return jsonResponse({ ok: true });
     };
 
-    const drain = async <Op extends UpstreamOp>(answer: UpstreamPipelineExitFacts<Op>, host: HostScope) => {
+    const drain = async <Op extends UpstreamOp>(answer: UpstreamPipelineExit<Op>, host: HostScope) => {
       if (answer.outcome.kind === 'stream') {
         for await (const item of host.openStream(answer.outcome.stream)) expect(item.ok).toBe(true);
       }

@@ -1,4 +1,4 @@
-import { defineGatewayOpFacts } from './facts.ts';
+import { defineGatewayOpSpace } from './space.ts';
 import { dynamic, required } from '@floway-dev/pipeline';
 import {
   jsonProtocolError,
@@ -34,7 +34,7 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
   op: Op,
   options: DispatchUpstreamStageOptions,
 ) => {
-  const space = defineGatewayOpFacts<Op>();
+  const space = defineGatewayOpSpace<Op>();
   const stageName = options.name ?? `gateway:dispatch-upstream:${op}`;
 
   if (!options.billable) {

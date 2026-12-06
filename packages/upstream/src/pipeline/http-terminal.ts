@@ -1,9 +1,9 @@
 import {
-  upstreamBaseFacts,
-  type HttpResponseFact,
+  upstreamBaseSpace,
+  type HttpResponseHead,
   type HttpTransportError,
   type UpstreamStreamError,
-} from './facts.ts';
+} from './space.ts';
 import type { FetchInit } from '../options.ts';
 import {
   err,
@@ -73,7 +73,7 @@ const toTransportError = (error: unknown, signal: AbortSignal): HttpTransportErr
   };
 };
 
-export const httpTerminal = upstreamBaseFacts.defineStage({
+export const httpTerminal = upstreamBaseSpace.defineStage({
   name: 'upstream:http-terminal',
   needs: {
     'http.url': required,
@@ -111,7 +111,7 @@ export const httpTerminal = upstreamBaseFacts.defineStage({
       return { 'http.result': err(toTransportError(error, scope.signal)) };
     }
 
-    const head: HttpResponseFact = {
+    const head: HttpResponseHead = {
       status: response.status,
       statusText: response.statusText,
       headers: headersFromWebHeaders(response.headers),

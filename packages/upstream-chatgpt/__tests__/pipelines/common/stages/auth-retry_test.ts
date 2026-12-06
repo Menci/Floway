@@ -12,7 +12,7 @@ import { getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pip
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_EXIT,
   type UpstreamRecord,
@@ -83,8 +83,8 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-const compactSpace = defineUpstreamOpFacts<'openaiResponsesCompact'>();
-const imageSpace = defineUpstreamOpFacts<'openaiImagesGenerations'>();
+const compactSpace = defineUpstreamOpSpace<'openaiResponsesCompact'>();
+const imageSpace = defineUpstreamOpSpace<'openaiImagesGenerations'>();
 
 describe('createChatGPTAuthAndRetryStage', () => {
   test('wraps Authorization in Secret, attaches chatgpt-account-id, and persists quota via detach', async () => {
@@ -97,7 +97,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [['content-type', 'application/json']],
         upstream: toUpstreamSnapshot(currentRecord),
       },
@@ -154,7 +154,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
       },
@@ -217,7 +217,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
       },
@@ -254,7 +254,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
       },
@@ -294,7 +294,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
       },
@@ -341,7 +341,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
       },
@@ -392,7 +392,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required, model: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
         model: stubUpstreamModel({ id: 'gpt-image-2', upstreamModelId: 'gpt-image-2', kind: 'image' }),
@@ -450,7 +450,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
       },
@@ -491,7 +491,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       childNeeds: { 'http.headers': required, upstream: required },
       childReturns: { http: required, outcome: required },
       allowInPlaceReturn: true,
-      facts: {
+      request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
       },

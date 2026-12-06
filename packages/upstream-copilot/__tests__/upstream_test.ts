@@ -23,7 +23,7 @@ import {
   toUpstreamSnapshot,
   type UpstreamModel,
   type UpstreamOp,
-  type UpstreamPipelineExitFacts,
+  type UpstreamPipelineExit,
   type UpstreamRecord,
   type UpstreamRequestPayload,
   type UpstreamRuntimeRepo,
@@ -97,7 +97,7 @@ const runCopilotPipeline = async <Op extends UpstreamOp>(
   payload: UpstreamRequestPayload<Op>,
   options: { readonly headers?: HttpHeaders } = {},
 ): Promise<{
-  readonly exit: UpstreamPipelineExitFacts<Op>;
+  readonly exit: UpstreamPipelineExit<Op>;
   readonly events: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[];
 }> => {
   const pipeline = copilotUpstreamPlugin.pipelines[op];
@@ -120,7 +120,7 @@ const runCopilotPipeline = async <Op extends UpstreamOp>(
     payload,
   }, { services });
   const events: Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[] = [];
-  let exit!: UpstreamPipelineExitFacts<Op>;
+  let exit!: UpstreamPipelineExit<Op>;
   try {
     exit = await call;
     if (exit.outcome.kind === 'stream') {

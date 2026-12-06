@@ -1,10 +1,5 @@
 import type { StoredOpenAIResponsesItem } from '../../../../../repo/types.ts';
-import type { GatewayServices } from '../../../common/facts.ts';
-import {
-  openaiResponsesCompactSpace,
-  openaiResponsesHttpSpace,
-  openaiResponsesWebSocketSpace,
-} from '../facts.ts';
+import type { GatewayServices } from '../../../common/space.ts';
 import {
   createOpenAIResponsesResponseId,
   hashOpenAIResponsesItem,
@@ -21,6 +16,11 @@ import {
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWsSession,
 } from '../lib/session-store.ts';
+import {
+  openaiResponsesCompactSpace,
+  openaiResponsesHttpSpace,
+  openaiResponsesWebSocketSpace,
+} from '../space.ts';
 import {
   ok,
   optional,

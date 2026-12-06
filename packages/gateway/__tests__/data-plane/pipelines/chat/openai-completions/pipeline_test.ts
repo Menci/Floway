@@ -32,7 +32,7 @@ import type {
   OpenAICompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-completions';
 import {
-  defineUpstreamOpFacts,
+  defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_ENTRY,
@@ -87,7 +87,7 @@ const EMPTY_DEFAULT_FLAGS = Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, 
 
 const makeCompletionsPlugin = (
   handler: (
-    facts: {
+    req: {
       readonly 'http.headers': HttpHeaders;
       readonly upstream: ReturnType<typeof makeTestUpstreamSnapshot>;
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
@@ -98,12 +98,12 @@ const makeCompletionsPlugin = (
       readonly createStream: <T, E>(factory: () => AsyncIterable<import('@floway-dev/pipeline').Result<T, E>>) => import('@floway-dev/pipeline').Stream<T, E>;
     },
   ) => Promise<{
-    readonly http: import('@floway-dev/upstream').HttpResponseFact | null;
+    readonly http: import('@floway-dev/upstream').HttpResponseHead | null;
     readonly outcome: UpstreamOutcome<'openaiCompletions'>;
     readonly usageModelKey?: string;
   }>,
 ): UpstreamPlugin => {
-  const space = defineUpstreamOpFacts<'openaiCompletions'>();
+  const space = defineUpstreamOpSpace<'openaiCompletions'>();
   return {
     kind: 'custom',
     defaultFlags: EMPTY_DEFAULT_FLAGS,
@@ -115,7 +115,7 @@ const makeCompletionsPlugin = (
           name: 'test:upstream:openaiCompletions',
           needs: UPSTREAM_PIPELINE_ENTRY,
           returns: UPSTREAM_PIPELINE_EXIT,
-          execute: async (facts, scope) => await handler(facts as never, scope as never),
+          execute: async (req, scope) => await handler(req as never, scope as never),
         }),
       }),
     },
@@ -252,8 +252,8 @@ describe('chat/openai-completions flat pipeline', () => {
     ]);
 
     const observedPayloads: OpenAICompletionsPayload[] = [];
-    const plugin = makeCompletionsPlugin(async (facts, scope) => {
-      observedPayloads.push(facts.payload);
+    const plugin = makeCompletionsPlugin(async (req, scope) => {
+      observedPayloads.push(req.payload);
       const stream = scope.createStream<OpenAICompletionsStreamEventEx, UpstreamStreamError>(() => (async function* () {
         yield ok({
           id: 'cmpl_sse_1',
@@ -335,7 +335,7 @@ describe('chat/openai-completions flat pipeline', () => {
     ]);
 
     let mode: 'json-bad-flag' | 'sse-bad-flag' | 'sse-incomplete' | 'sse-native-error' = 'json-bad-flag';
-    const plugin = makeCompletionsPlugin(async (_facts, scope) => {
+    const plugin = makeCompletionsPlugin(async (_req, scope) => {
       if (mode === 'json-bad-flag') {
         return {
           http: { status: 200, statusText: 'OK', headers: [] },
