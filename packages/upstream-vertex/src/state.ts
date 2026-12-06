@@ -21,7 +21,7 @@ const ALLOWED_TOKEN_KEYS: Record<keyof VertexAccessTokenEntry, true> = {
   expiresAt: true,
 };
 
-const assertVertexAccessTokenEntry = (value: unknown): void => {
+const readVertexAccessTokenEntry = (value: unknown): VertexAccessTokenEntry => {
   if (!isRecord(value)) throw new TypeError('VertexUpstreamState.accessToken must be a plain object');
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(ALLOWED_TOKEN_KEYS, key)) {
@@ -34,24 +34,18 @@ const assertVertexAccessTokenEntry = (value: unknown): void => {
   if (typeof value.expiresAt !== 'number' || !Number.isFinite(value.expiresAt)) {
     throw new TypeError('VertexUpstreamState.accessToken.expiresAt must be a finite number');
   }
+  return { token: value.token, expiresAt: value.expiresAt };
 };
 
-export function assertVertexUpstreamState(value: unknown): asserts value is VertexUpstreamState {
-  if (!isRecord(value)) throw new TypeError('VertexUpstreamState must be a plain object');
-  for (const key of Object.keys(value)) {
+export const readVertexUpstreamState = (raw: unknown): VertexUpstreamState => {
+  if (raw === null) return { accessToken: null };
+  if (!isRecord(raw)) throw new TypeError('VertexUpstreamState must be a plain object');
+  for (const key of Object.keys(raw)) {
     if (!Object.hasOwn(ALLOWED_STATE_KEYS, key)) {
       throw new TypeError(`VertexUpstreamState has unexpected key '${key}'`);
     }
   }
-  if (value.accessToken !== null && value.accessToken !== undefined) {
-    assertVertexAccessTokenEntry(value.accessToken);
-  }
-}
-
-export const readVertexUpstreamState = (raw: unknown): VertexUpstreamState => {
-  if (raw === null || raw === undefined) return { accessToken: null };
-  assertVertexUpstreamState(raw);
   return {
-    accessToken: raw.accessToken ?? null,
+    accessToken: raw.accessToken === null ? null : readVertexAccessTokenEntry(raw.accessToken),
   };
 };

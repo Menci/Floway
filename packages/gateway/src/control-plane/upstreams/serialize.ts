@@ -12,7 +12,7 @@ import { assertCopilotUpstreamRecord, assertCopilotUpstreamState } from '@floway
 import { assertCustomUpstreamRecord } from '@floway-dev/upstream-custom';
 import { assertKimiCodeUpstreamRecord, readKimiCodeUpstreamState } from '@floway-dev/upstream-kimi-code';
 import { assertOllamaUpstreamRecord, readOllamaUpstreamState } from '@floway-dev/upstream-ollama';
-import { assertVertexUpstreamRecord, assertVertexUpstreamState } from '@floway-dev/upstream-vertex';
+import { assertVertexUpstreamRecord, readVertexUpstreamState } from '@floway-dev/upstream-vertex';
 
 export type { FullSerializedUpstreamRecord } from './types.ts';
 
@@ -79,13 +79,10 @@ export const upstreamRecordToJson = (
   }
   case 'vertex': {
     const { config } = assertVertexUpstreamRecord(upstream);
-    let state: Extract<RedactedSerializedUpstreamRecord, { kind: 'vertex' }>['state'] = null;
-    if (upstream.state !== null) {
-      assertVertexUpstreamState(upstream.state);
-      state = {
-        accessToken: upstream.state.accessToken === null ? null : { expiresAt: upstream.state.accessToken.expiresAt },
-      };
-    }
+    const parsedState = upstream.state === null ? null : readVertexUpstreamState(upstream.state);
+    const state = parsedState === null
+      ? null
+      : { accessToken: parsedState.accessToken === null ? null : { expiresAt: parsedState.accessToken.expiresAt } };
     return {
       ...base,
       kind: 'vertex',
@@ -191,8 +188,13 @@ export const upstreamRecordToFullJson = (
   }
   case 'vertex': {
     const record = assertVertexUpstreamRecord(upstream);
-    if (record.state !== null) assertVertexUpstreamState(record.state);
-    return { ...base, kind: 'vertex', config: clone(record.config), manual_models: clone([...manualModels]), state: clone(record.state) };
+    return {
+      ...base,
+      kind: 'vertex',
+      config: clone(record.config),
+      manual_models: clone([...manualModels]),
+      state: upstream.state === null ? null : readVertexUpstreamState(upstream.state),
+    };
   }
   case 'copilot': {
     const record = assertCopilotUpstreamRecord(upstream);

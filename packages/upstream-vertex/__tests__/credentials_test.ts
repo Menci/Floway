@@ -8,7 +8,8 @@ import {
   parseVertexCredentials,
   VertexTokenExchangeError,
 } from '../src/credentials.ts';
-import type { VertexUpstreamState } from '../src/state.ts';
+import { readVertexUpstreamState, type VertexUpstreamState } from '../src/state.ts';
+import { stubUpstreamRuntimeRepo } from '@floway-dev/test-utils';
 
 const base64UrlDecode = (value: string): Uint8Array<ArrayBuffer> => Uint8Array.from(Buffer.from(value, 'base64url'));
 
@@ -164,6 +165,9 @@ test('invalidating a rejected token clears both isolate and persisted state with
   const credentials = parseVertexCredentials(raw);
   const { fetcher, token } = recordingFetcher();
 
+  await invalidateVertexAccessToken({ upstreamId: record.id, rejectedToken: 'ya29.missing', repo });
+  expect(getState()).toBeNull();
+
   const firstToken = (await ensureVertexAccessToken({ upstreamId: record.id, credentials, fetcher, repo })).entry.token;
   await invalidateVertexAccessToken({ upstreamId: record.id, rejectedToken: firstToken, repo });
   expect((getState() as VertexUpstreamState).accessToken).toBeNull();
@@ -177,4 +181,18 @@ test('invalidating a rejected token clears both isolate and persisted state with
   expect(stillFresh.entry.token).toBe('ya29.token-2');
   expect((getState() as VertexUpstreamState).accessToken?.token).toBe('ya29.token-2');
   expect(token).toHaveLength(2);
+
+  const failingRepo = stubUpstreamRuntimeRepo({
+    upstreams: {
+      ...repo.upstreams,
+      saveState: () => Promise.reject(new Error('storage offline')),
+    },
+  });
+  await expect(invalidateVertexAccessToken({ upstreamId: record.id, rejectedToken: 'ya29.token-2', repo: failingRepo }))
+    .rejects.toThrow('storage offline');
+});
+
+test('readVertexUpstreamState rejects missing accessToken and undefined', () => {
+  expect(() => readVertexUpstreamState({})).toThrow(TypeError);
+  expect(() => readVertexUpstreamState(undefined)).toThrow(TypeError);
 });

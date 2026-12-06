@@ -325,14 +325,10 @@ export const invalidateVertexAccessToken = async ({
   if (inProcessTokenCache.get(upstreamId)?.entry.token === rejectedToken) {
     inProcessTokenCache.delete(upstreamId);
   }
-  try {
-    await repo.upstreams.saveState(upstreamId, current => {
-      const state = readVertexUpstreamState(current);
-      return state.accessToken?.token === rejectedToken
-        ? { ...state, accessToken: null }
-        : state;
-    });
-  } catch (err) {
-    console.warn(`Failed to clear Vertex access token for ${upstreamId}:`, err);
-  }
+  await repo.upstreams.saveState(upstreamId, current => {
+    const state = readVertexUpstreamState(current);
+    return state.accessToken?.token === rejectedToken
+      ? { ...state, accessToken: null }
+      : current;
+  });
 };

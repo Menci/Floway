@@ -28,6 +28,7 @@ test('malformed configs are refused', () => {
   expect(() => assertVertexUpstreamRecord(vertexRecord({ projectId: 'my-project', credentials }))).toThrow();
   expect(() => assertVertexUpstreamRecord(vertexRecord({ projectId: 'my-project', location: 'evil.example.com/', credentials }))).toThrow();
   expect(() => assertVertexUpstreamRecord(vertexRecord({ projectId: 'My Project', location: 'global', credentials }))).toThrow();
+  expect(() => assertVertexUpstreamRecord(vertexRecord({ projectId: null, location: 'global', credentials: userCredentials() }))).toThrow();
   expect(() => assertVertexUpstreamRecord({ ...vertexRecord({ projectId: 'my-project', location: 'global', credentials }), kind: 'azure' })).toThrow();
 });
 

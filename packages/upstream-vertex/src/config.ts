@@ -25,7 +25,7 @@ const PROJECT_ID = /^(?:[a-z0-9.-]+:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const LOCATION = /^[a-z][a-z0-9-]*[a-z0-9]$/;
 
 const optionalTrimmedString = (value: unknown, label: string): string | undefined => {
-  if (value === undefined || value === null) return undefined;
+  if (value === undefined) return undefined;
   if (typeof value !== 'string') throw new Error(`Malformed vertex upstream config: ${label} must be a string`);
   const trimmed = value.trim();
   return trimmed === '' ? undefined : trimmed;
