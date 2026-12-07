@@ -92,18 +92,18 @@ const persistClaudeCodeTerminalAccountState = async (
 // `outcome.error` bodies for org-disabled/banned sentinels (zero stream cloning)
 // and parses `anthropic-ratelimit-unified-*` headers on 2xx/429 responses,
 // persisting both via `scope.detach`.
-export const claudeCodeObserveResponseStage = space.defineStage({
+export const claudeCodeObserveResponseStage = space.stage.step({
   name: 'claude-code:anthropicMessages:observe-response',
-  needs: {
-    upstream: required,
-    model: required,
+  request: {
+    needs: {
+      upstream: required,
+      model: required,
+    },
   },
-  through: {
-    response: {
-      needs: {
-        http: required,
-        outcome: required,
-      },
+  response: {
+    needs: {
+      http: required,
+      outcome: required,
     },
   },
   execute: async (facts, scope) => {

@@ -106,7 +106,7 @@ export const detachKimiCodeProbes = (
   forceUsage: boolean,
 ): void => {
   if (upstream.id === '') return;
-  scope.detach(async services => {
+  scope.detach(async (services, log) => {
     const repo = services.repo;
     const saved = await repo.upstreams.getById(upstream.id);
     if (saved === null) return;
@@ -121,7 +121,7 @@ export const detachKimiCodeProbes = (
     if (forceUsage || state.usageProbe === null || now - state.usageProbe.attemptedAt >= USAGE_INTERVAL_MS) {
       tasks.push(
         refreshKimiCodeUsageProbe(upstream.id, config, fetcher, repo).catch((error: unknown) => {
-          services.log.warn(`Failed to refresh Kimi Code usage for ${upstream.id}`, { error });
+          log.warn(`Failed to refresh Kimi Code usage for ${upstream.id}`, { error });
         }),
       );
     }
@@ -129,7 +129,7 @@ export const detachKimiCodeProbes = (
     if (state.accountProbe === null || now - state.accountProbe.attemptedAt >= ACCOUNT_INTERVAL_MS) {
       tasks.push(
         refreshKimiCodeAccountProbe(upstream.id, config, fetcher, repo).catch((error: unknown) => {
-          services.log.warn(`Failed to refresh Kimi Code account for ${upstream.id}`, { error });
+          log.warn(`Failed to refresh Kimi Code account for ${upstream.id}`, { error });
         }),
       );
     }

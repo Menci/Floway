@@ -38,21 +38,21 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
   const stageName = options.name ?? `gateway:dispatch-upstream:${op}`;
 
   if (!options.billable) {
-    return space.defineStage({
+    return space.stage.branch({
       name: stageName,
-      needs: UPSTREAM_PIPELINE_ENTRY,
-      returns: {
+      request: UPSTREAM_PIPELINE_ENTRY,
+      shortCircuit: {
         http: required,
         outcome: required,
       },
-      into: dynamic({
+      to: dynamic({
         response: {
           needs: UPSTREAM_PIPELINE_EXIT,
           consumes: ['usageModelKey'],
         },
       }),
       execute: async (facts, scope) => {
-        const target = scope.into[facts.upstream.kind];
+        const target = scope.to[facts.upstream.kind];
         if (target === undefined) {
           return {
             http: null,
@@ -78,20 +78,20 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
     });
   }
 
-  return space.defineStage({
+  return space.stage.branch({
     name: stageName,
-    needs: UPSTREAM_PIPELINE_ENTRY,
-    returns: {
+    request: UPSTREAM_PIPELINE_ENTRY,
+    shortCircuit: {
       http: required,
       outcome: required,
     },
-    into: dynamic({
+    to: dynamic({
       response: {
         needs: UPSTREAM_PIPELINE_EXIT,
       },
     }),
     execute: async (facts, scope) => {
-      const target = scope.into[facts.upstream.kind];
+      const target = scope.to[facts.upstream.kind];
       if (target === undefined) {
         return {
           http: null,

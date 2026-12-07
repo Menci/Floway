@@ -4,6 +4,12 @@ import type { NormalizedSpec, Pipeline, Presence } from '../spec.ts';
 export const EMPTY_SPEC: NormalizedSpec = new Map();
 export const EMPTY_CONSUMES: readonly string[] = Object.freeze([]);
 
+export interface NormalizedRequestEdge {
+  readonly needs: NormalizedSpec;
+  readonly provides: NormalizedSpec;
+  readonly consumes: readonly string[];
+}
+
 export interface OutgoingRequestEdge {
   readonly provides: NormalizedSpec;
   readonly consumes: readonly string[];
@@ -15,34 +21,56 @@ export interface NormalizedResponseEdge {
   readonly consumes: readonly string[];
 }
 
-export interface NormalizedIntoEdge {
+export interface NormalizedBranchEdge {
   readonly request: OutgoingRequestEdge;
   readonly response: NormalizedResponseEdge;
 }
 
-export type StageInternalKind =
-  | { readonly kind: 'return' }
-  | { readonly kind: 'through'; readonly request: OutgoingRequestEdge; readonly response: NormalizedResponseEdge }
-  | { readonly kind: 'into-named'; readonly edges: ReadonlyMap<string, NormalizedIntoEdge> }
-  | { readonly kind: 'into-dynamic'; readonly edge: NormalizedIntoEdge };
-
-export interface StageInternal {
+export interface StepInternal {
+  readonly kind: 'step';
   readonly name: string;
-  readonly needs: NormalizedSpec;
-  readonly returnSpec: NormalizedSpec | null;
-  readonly detail: StageInternalKind;
+  readonly request: NormalizedRequestEdge;
+  readonly response: NormalizedResponseEdge;
+  readonly shortCircuitSpec: NormalizedSpec | null;
+  readonly execute: (req: Record<string, unknown>, scope: unknown) => Promise<Record<string, unknown>>;
+}
+
+export interface TerminalInternal {
+  readonly kind: 'terminal';
+  readonly name: string;
+  readonly requestNeeds: NormalizedSpec;
+  readonly responseSpec: NormalizedSpec;
+  readonly execute: (req: Record<string, unknown>, scope: unknown) => Promise<Record<string, unknown>>;
+}
+
+export type BranchEdgesInternal =
+  | { readonly kind: 'named'; readonly edges: ReadonlyMap<string, NormalizedBranchEdge> }
+  | { readonly kind: 'dynamic'; readonly edge: NormalizedBranchEdge };
+
+export interface BranchInternal {
+  readonly name: string;
+  readonly requestNeeds: NormalizedSpec;
+  readonly shortCircuitSpec: NormalizedSpec | null;
+  readonly branchEdges: BranchEdgesInternal;
   readonly execute: (req: Record<string, unknown>, scope: unknown) => Promise<Record<string, unknown>>;
 }
 
 export type RawTargetRef = Pipeline<any, any, any> | (() => Pipeline<any, any, any>);
 
+export interface BoundBranchInternal {
+  readonly kind: 'branch';
+  readonly branch: BranchInternal;
+  readonly targets: Readonly<Record<string, RawTargetRef>>;
+}
+
+export type TailInternal = TerminalInternal | BoundBranchInternal;
+
 export interface PipelineInternal {
   readonly name: string;
-  readonly entry: NormalizedSpec;
-  readonly exit: NormalizedSpec;
-  readonly stages: readonly StageInternal[];
-  readonly tail: StageInternal;
-  readonly targets: Readonly<Record<string, RawTargetRef>> | null;
+  readonly request: NormalizedSpec;
+  readonly response: NormalizedSpec;
+  readonly steps: readonly StepInternal[];
+  readonly tail: TailInternal;
 }
 
 export interface CompiledPipelineInternal {
@@ -51,7 +79,9 @@ export interface CompiledPipelineInternal {
 }
 
 export const knownSpaces = new WeakSet<object>();
-export const stageInternals = new WeakMap<object, StageInternal>();
+export const stepInternals = new WeakMap<object, StepInternal>();
+export const branchInternals = new WeakMap<object, BranchInternal>();
+export const tailInternals = new WeakMap<object, TailInternal>();
 export const pipelineInternals = new WeakMap<object, PipelineInternal>();
 export const compiledInternals = new WeakMap<object, CompiledPipelineInternal>();
 
@@ -59,9 +89,9 @@ export const getInternal = <T>(map: WeakMap<object, T>, handle: unknown): T | un
   typeof handle === 'object' && handle !== null ? map.get(handle) : undefined;
 
 export const edgeForTarget = (
-  detail: Extract<StageInternalKind, { kind: 'into-named' | 'into-dynamic' }>,
+  branchEdges: BranchEdgesInternal,
   targetKey: string,
-): NormalizedIntoEdge => (detail.kind === 'into-named' ? detail.edges.get(targetKey)! : detail.edge);
+): NormalizedBranchEdge => (branchEdges.kind === 'named' ? branchEdges.edges.get(targetKey)! : branchEdges.edge);
 
 export const normalizeSpec = (raw: Record<string, unknown> | undefined, context: string): NormalizedSpec => {
   if (raw === undefined) return EMPTY_SPEC;
@@ -79,10 +109,22 @@ export const normalizeSpec = (raw: Record<string, unknown> | undefined, context:
 export const normalizeConsumes = (raw: readonly string[] | undefined): readonly string[] =>
   raw === undefined || raw.length === 0 ? EMPTY_CONSUMES : Object.freeze([...new Set(raw)]);
 
-export const normalizeOutgoingRequest = (raw: Record<string, unknown> | undefined, context: string): OutgoingRequestEdge => {
+export const normalizeStepRequest = (raw: Record<string, unknown> | undefined, context: string): NormalizedRequestEdge =>
+  raw === undefined
+    ? { needs: EMPTY_SPEC, provides: EMPTY_SPEC, consumes: EMPTY_CONSUMES }
+    : {
+        needs: normalizeSpec(raw.needs as Record<string, unknown> | undefined, `${context}.needs`),
+        provides: normalizeSpec(raw.provides as Record<string, unknown> | undefined, `${context}.provides`),
+        consumes: normalizeConsumes(raw.consumes as readonly string[] | undefined),
+      };
+
+export const normalizeBranchOutgoingRequest = (
+  raw: Record<string, unknown> | undefined,
+  context: string,
+): OutgoingRequestEdge => {
   if (raw === undefined) return { provides: EMPTY_SPEC, consumes: EMPTY_CONSUMES };
   if (raw.needs !== undefined) {
-    throw new Error(`Request edge "${context}" must declare needs at top-level stage.needs`);
+    throw new Error(`Branch edge "${context}" must declare request needs at top-level branch.request`);
   }
   return {
     provides: normalizeSpec(raw.provides as Record<string, unknown> | undefined, `${context}.provides`),
@@ -99,12 +141,12 @@ export const normalizeResponseEdge = (raw: Record<string, unknown> | undefined, 
         consumes: normalizeConsumes(raw.consumes as readonly string[] | undefined),
       };
 
-export const normalizeIntoEdge = (raw: Record<string, unknown>, context: string): NormalizedIntoEdge => {
+export const normalizeBranchEdge = (raw: Record<string, unknown>, context: string): NormalizedBranchEdge => {
   if (raw.space !== undefined && (typeof raw.space !== 'object' || raw.space === null || !knownSpaces.has(raw.space))) {
     throw new Error(`Invalid target space in ${context}`);
   }
   return {
-    request: normalizeOutgoingRequest(raw.request as Record<string, unknown> | undefined, `${context}.request`),
+    request: normalizeBranchOutgoingRequest(raw.request as Record<string, unknown> | undefined, `${context}.request`),
     response: normalizeResponseEdge(raw.response as Record<string, unknown> | undefined, `${context}.response`),
   };
 };

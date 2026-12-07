@@ -91,11 +91,11 @@ describe('chat/common domain libraries', () => {
 
     const space = defineSpace<Record<never, never>, { anth: unknown; resp: unknown }, Record<never, never>>();
     const pipeline = space.compose('test:serialize-streams', {
-      entry: {},
-      exit: { anth: required, resp: required },
-      tail: space.defineStage({
+      request: {},
+      response: { anth: required, resp: required },
+      stages: [space.stage.terminal({
         name: 'test:serialize-streams',
-        returns: { anth: required, resp: required },
+        response: { anth: required, resp: required },
         execute: async (_req, scope) => {
           const anthSource = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
             yield ok({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '', citations: null } });
@@ -121,11 +121,11 @@ describe('chat/common domain libraries', () => {
           }
           return { anth: anthOut, resp: respOut };
         },
-      }),
+      })],
     });
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
-    const call = host.run(compile(pipeline), {}, { services: {} });
+    const call = host.run(compile(pipeline), {}, {});
     const answer = await call;
     host.cancel(call);
     host.close();

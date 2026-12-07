@@ -36,23 +36,21 @@ export const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | 
   return typeof promptTokens === 'number' ? tokenUsage({ input: promptTokens }) : null;
 };
 
-const parseOpenAIEmbeddingsHttpStage = embeddingsSpace.defineStage({
+const parseOpenAIEmbeddingsHttpStage = embeddingsSpace.stage.step({
   name: 'openaiEmbeddings:parse-http',
-  needs: {
-    'http.url': required,
-    'http.method': required,
-    'http.body': required,
-  },
-  through: {
-    request: {
-      consumes: ['http.url', 'http.method', 'http.body'],
-      provides: {
-        modelId: required,
-        payload: required,
-      },
+  request: {
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.body': required,
+    },
+    consumes: ['http.url', 'http.method', 'http.body'],
+    provides: {
+      modelId: required,
+      payload: required,
     },
   },
-  returns: {
+  shortCircuit: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -99,8 +97,8 @@ export const createOpenAIEmbeddingsEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
   compile(embeddingsSpace.compose('gateway:openai-embeddings', {
-    entry: HTTP_PIPELINE_ENTRY,
-    exit: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_ENTRY,
+    response: HTTP_PIPELINE_EXIT,
     stages: [
       parseOpenAIEmbeddingsHttpStage,
       encodeOpenAIEmbeddingsHttpStage,
@@ -123,10 +121,9 @@ export const createOpenAIEmbeddingsEntry = (
           ],
         },
       }),
+      createDispatchUpstreamStage('openaiEmbeddings', {
+        name: 'openaiEmbeddings:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(plugins, 'openaiEmbeddings')),
     ],
-    tail: createDispatchUpstreamStage('openaiEmbeddings', {
-      name: 'openaiEmbeddings:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(plugins, 'openaiEmbeddings'),
   }));

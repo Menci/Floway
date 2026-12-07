@@ -85,24 +85,22 @@ const usageEntryFromMeasurement = (
 
 // Parses multipart uploads into ordered byte-valued UploadedFile entries at
 // ingress so no File or Blob objects are carried across pipeline facts.
-const parseOpenAIAudioTranscriptionsHttpStage = audioSpace.defineStage({
+const parseOpenAIAudioTranscriptionsHttpStage = audioSpace.stage.step({
   name: 'openaiAudioTranscriptions:parse-http',
-  needs: {
-    'http.url': required,
-    'http.method': required,
-    'http.headers': required,
-    'http.body': required,
-  },
-  through: {
-    request: {
-      consumes: ['http.url', 'http.method', 'http.body'],
-      provides: {
-        modelId: required,
-        payload: required,
-      },
+  request: {
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.headers': required,
+      'http.body': required,
+    },
+    consumes: ['http.url', 'http.method', 'http.body'],
+    provides: {
+      modelId: required,
+      payload: required,
     },
   },
-  returns: {
+  shortCircuit: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -163,20 +161,18 @@ const parseOpenAIAudioTranscriptionsHttpStage = audioSpace.defineStage({
 });
 
 const createEncodeOpenAIAudioTranscriptionsHttpStage = (keepAliveIntervalMs: number) =>
-  audioSpace.defineStage({
+  audioSpace.stage.step({
     name: 'openaiAudioTranscriptions:encode-http',
-    through: {
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        consumes: ['http', 'outcome'],
-        provides: {
-          'http.status': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      consumes: ['http', 'outcome'],
+      provides: {
+        'http.status': required,
+        'http.headers': required,
+        'http.body': required,
       },
     },
     execute: async (facts, scope) => {
@@ -246,8 +242,8 @@ export const createOpenAIAudioTranscriptionsEntry = (
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
   return compile(audioSpace.compose('gateway:openai-audio-transcriptions', {
-    entry: HTTP_PIPELINE_ENTRY,
-    exit: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_ENTRY,
+    response: HTTP_PIPELINE_EXIT,
     stages: [
       parseOpenAIAudioTranscriptionsHttpStage,
       createEncodeOpenAIAudioTranscriptionsHttpStage(keepAliveIntervalMs),
@@ -309,11 +305,10 @@ export const createOpenAIAudioTranscriptionsEntry = (
           },
         },
       }),
+      createDispatchUpstreamStage('openaiAudioTranscriptions', {
+        name: 'openaiAudioTranscriptions:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(plugins, 'openaiAudioTranscriptions')),
     ],
-    tail: createDispatchUpstreamStage('openaiAudioTranscriptions', {
-      name: 'openaiAudioTranscriptions:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(plugins, 'openaiAudioTranscriptions'),
   }));
 };

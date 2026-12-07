@@ -23,13 +23,11 @@ const space = defineCopilotOpSpace<'anthropicMessages'>();
  * substring set here (`Request body is too large...`) is disjoint from
  * the OpenAI Responses/OpenAI Chat Completions shapes those pairs match on.
  */
-export const rewriteContextWindowErrorStage = space.defineStage({
+export const rewriteContextWindowErrorStage = space.stage.step({
   name: 'copilot:anthropic-messages:rewrite-context-window-error',
-  through: {
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
-    },
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);

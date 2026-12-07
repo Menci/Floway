@@ -88,27 +88,27 @@ const createMockImagesPlugin = (handlers: {
   const genPipeline = handlers.generations === undefined
     ? undefined
     : genSpace.compose('mock:images-generations', {
-        entry: UPSTREAM_PIPELINE_ENTRY,
-        exit: UPSTREAM_PIPELINE_EXIT,
-        tail: genSpace.defineStage({
+        request: UPSTREAM_PIPELINE_ENTRY,
+        response: UPSTREAM_PIPELINE_EXIT,
+        stages: [genSpace.stage.terminal({
           name: 'mock:images-generations',
-          needs: UPSTREAM_PIPELINE_ENTRY,
-          returns: { http: required, outcome: required },
+          request: UPSTREAM_PIPELINE_ENTRY,
+          response: { http: required, outcome: required },
           execute: async req => handlers.generations!(req.payload),
-        }),
+        })],
       });
 
   const editPipeline = handlers.edits === undefined
     ? undefined
     : editSpace.compose('mock:images-edits', {
-        entry: UPSTREAM_PIPELINE_ENTRY,
-        exit: UPSTREAM_PIPELINE_EXIT,
-        tail: editSpace.defineStage({
+        request: UPSTREAM_PIPELINE_ENTRY,
+        response: UPSTREAM_PIPELINE_EXIT,
+        stages: [editSpace.stage.terminal({
           name: 'mock:images-edits',
-          needs: UPSTREAM_PIPELINE_ENTRY,
-          returns: { http: required, outcome: required },
+          request: UPSTREAM_PIPELINE_ENTRY,
+          response: { http: required, outcome: required },
           execute: async req => handlers.edits!(req.payload),
-        }),
+        })],
       });
 
   return {
@@ -215,7 +215,7 @@ describe('pipelines/image/openai-images', () => {
       'http.headers': [],
       modelId: 'gpt-image-2',
       payload: { model: 'gpt-image-2', prompt: 'sub-request prompt' },
-    }, { services: env.services.subRequestServices() });
+    }, env.services.subRequestServices());
     const answer = await call;
     host.cancel(call);
     host.close();
@@ -325,7 +325,7 @@ describe('pipelines/image/openai-images', () => {
         images: [{ type: 'upload', file: { name: 'in.png', mediaType: 'image/png', bytes: new Uint8Array([4, 5]) } }],
         parameters: { prompt: 'sub-edit' },
       },
-    }, { services: env.services.subRequestServices() });
+    }, env.services.subRequestServices());
     const subAnswer = await call;
     host.cancel(call);
     host.close();

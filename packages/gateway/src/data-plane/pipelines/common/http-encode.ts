@@ -16,8 +16,8 @@ import {
   transformStream,
   type HttpHeaders,
   type Result,
-  type Stage,
   type StageScope,
+  type Step,
   type Stream,
   type StreamReader,
 } from '@floway-dev/pipeline';
@@ -257,7 +257,7 @@ export const wrapSseByteStream = <TEvent>(
         } catch (panic) {
           if (pending !== null) void pending.catch(() => {});
           if (!signal.aborted) {
-            producer.services.log.error(handlers.panicLogMessage, panic);
+            producer.log.error(handlers.panicLogMessage, panic);
             producer.services.dump?.failed(panic);
             for (const chunk of handlers.onPanic(panic, producer)) {
               yield ok(chunk);
@@ -283,24 +283,22 @@ export interface CreateEncodeScalarHttpStageOptions {
 
 export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
   options: CreateEncodeScalarHttpStageOptions,
-): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
+): Step<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
   const space = defineGatewayOpSpace<Op>();
   const wrapNonJson = options.wrapNonJson ?? wrapNonJsonApiError;
 
-  return space.defineStage({
+  return space.stage.step({
     name: options.name,
-    through: {
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        consumes: ['http', 'outcome'],
-        provides: {
-          'http.status': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      consumes: ['http', 'outcome'],
+      provides: {
+        'http.status': required,
+        'http.headers': required,
+        'http.body': required,
       },
     },
     execute: async (facts, scope) => {

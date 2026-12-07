@@ -29,17 +29,15 @@ import { streamOutcome } from '@floway-dev/upstream';
 
 const space = defineCopilotOpSpace<'anthropicMessages'>();
 
-export const handleSpeedFastStage = space.defineStage({
+export const handleSpeedFastStage = space.stage.step({
   name: 'copilot:anthropic-messages:handle-speed-fast',
-  needs: { payload: required },
-  through: {
-    request: {
-      provides: { payload: required },
-    },
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
-    },
+  request: {
+    needs: { payload: required },
+    provides: { payload: required },
+  },
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
   },
   execute: async (facts, scope) => {
     const speed = facts.payload.body.speed;

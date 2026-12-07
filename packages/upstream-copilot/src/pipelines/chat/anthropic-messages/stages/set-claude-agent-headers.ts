@@ -45,13 +45,11 @@ const UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY = new Set(['claude-opus-4-8']);
 
 const space = defineCopilotOpSpace<'anthropicMessages'>();
 
-export const setClaudeAgentHeadersStage = space.defineStage({
+export const setClaudeAgentHeadersStage = space.stage.step({
   name: 'copilot:anthropic-messages:set-claude-agent-headers',
-  needs: { payload: required, model: required, 'copilot.headers': required },
-  through: {
-    request: {
-      provides: { 'copilot.headers': required },
-    },
+  request: {
+    needs: { payload: required, model: required, 'copilot.headers': required },
+    provides: { 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     if (UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY.has(facts.model.id)) {

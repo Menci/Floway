@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import { claudeCodeObserveResponseStage } from '../../../../../src/pipelines/chat/anthropic-messages/stages/observe-response.ts';
 import type { ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../../../../../src/state.ts';
 import { required, type HttpHeaders } from '@floway-dev/pipeline';
-import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
+import { runStepStageContract, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
   defineUpstreamOpSpace,
   toUpstreamSnapshot,
@@ -77,13 +77,13 @@ const space = defineUpstreamOpSpace<'anthropicMessages'>();
 describe('claudeCodeObserveResponseStage', () => {
   test('passively detects 400 organization disabled sentinel from outcome.error and persists via detach', async () => {
     const upstreamBody = { error: { type: 'invalid_request_error', message: 'This organization has been disabled' } };
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space,
       stage: claudeCodeObserveResponseStage,
-      entry: { upstream: required, model: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
+      requestSpec: { upstream: required, model: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
       request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
@@ -119,13 +119,13 @@ describe('claudeCodeObserveResponseStage', () => {
     const upstreamBody = {
       error: { type: 'permission_error', message: 'OAuth authentication is currently not allowed for this organization' },
     };
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space,
       stage: claudeCodeObserveResponseStage,
-      entry: { upstream: required, model: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
+      requestSpec: { upstream: required, model: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
       request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
@@ -151,13 +151,13 @@ describe('claudeCodeObserveResponseStage', () => {
   });
 
   test('unrelated 400 passes through without detaching or flipping account state', async () => {
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space,
       stage: claudeCodeObserveResponseStage,
-      entry: { upstream: required, model: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
+      requestSpec: { upstream: required, model: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
       request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
@@ -181,13 +181,13 @@ describe('claudeCodeObserveResponseStage', () => {
   });
 
   test('persists anthropic-ratelimit-unified headers on 2xx via detach', async () => {
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space,
       stage: claudeCodeObserveResponseStage,
-      entry: { upstream: required, model: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
+      requestSpec: { upstream: required, model: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
       request: {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,

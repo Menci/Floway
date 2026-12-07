@@ -14,13 +14,11 @@ const chatReasoningEffort = (body: OpenAIChatCompletionsPayloadEx): string | und
 
 const space = defineCopilotOpSpace<'openaiChatCompletions'>();
 
-const selectChatVariantStage = space.defineStage({
+const selectChatVariantStage = space.stage.step({
   name: 'copilot:openai-chat-completions:select-variant',
-  needs: { model: required, payload: required },
-  through: {
-    request: {
-      provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
-    },
+  request: {
+    needs: { model: required, payload: required },
+    provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     // No accelerated-lane hint here on purpose. Copilot's /chat/completions

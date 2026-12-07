@@ -28,15 +28,13 @@ const applyAnthropicBetaHeader = (headers: HttpHeaders, anthropicBeta: readonly 
 
 const messagesSpace = defineCopilotOpSpace<'anthropicMessages'>();
 
-const selectMessagesVariantStage = messagesSpace.defineStage({
+const selectMessagesVariantStage = messagesSpace.stage.step({
   name: 'copilot:anthropic-messages:select-variant',
-  needs: { model: required, payload: required },
-  through: {
-    request: {
-      provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
-    },
+  request: {
+    needs: { model: required, payload: required },
+    provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
   },
-  returns: {
+  shortCircuit: {
     http: required,
     outcome: required,
   },
@@ -87,13 +85,11 @@ const selectMessagesVariantStage = messagesSpace.defineStage({
 
 const countTokensSpace = defineCopilotOpSpace<'anthropicMessagesCountTokens'>();
 
-const selectCountTokensVariantStage = countTokensSpace.defineStage({
+const selectCountTokensVariantStage = countTokensSpace.stage.step({
   name: 'copilot:anthropic-messages-count-tokens:select-variant',
-  needs: { model: required, payload: required },
-  through: {
-    request: {
-      provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
-    },
+  request: {
+    needs: { model: required, payload: required },
+    provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     const { body, anthropicBeta } = facts.payload;

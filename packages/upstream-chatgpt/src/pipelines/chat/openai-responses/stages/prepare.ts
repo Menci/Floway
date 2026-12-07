@@ -25,7 +25,7 @@ import {
   type ChatGPTRequestIdentity,
   type ChatGPTTurnMetadataOptions,
 } from '../../../common/lib/codex-request.ts';
-import { optional, required, transformStream, type HttpHeaders, type Stage } from '@floway-dev/pipeline';
+import { optional, required, transformStream, type HttpHeaders, type Step } from '@floway-dev/pipeline';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import {
   defineUpstreamOpSpace,
@@ -147,30 +147,28 @@ const prepareChatGPTResponsesWire = (args: {
 // Lite-moved fields and recover terminal output omissions.
 export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp>(
   op: Op,
-): Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = defineUpstreamOpSpace<Op>();
 
-  return space.defineStage({
+  return space.stage.step({
     name: `chatgpt:${op}:prepare`,
-    needs: UPSTREAM_PIPELINE_ENTRY,
-    through: {
-      request: {
-        provides: {
-          'http.url': required,
-          'http.method': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+    request: {
+      needs: UPSTREAM_PIPELINE_ENTRY,
+      provides: {
+        'http.url': required,
+        'http.method': required,
+        'http.headers': required,
+        'http.body': required,
       },
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        provides: {
-          outcome: required,
-          usageModelKey: optional,
-        },
+    },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      provides: {
+        outcome: required,
+        usageModelKey: optional,
       },
     },
     execute: async (facts, scope) => {

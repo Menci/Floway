@@ -93,17 +93,17 @@ const createMockDecisionPlugin = (
 ): UpstreamPlugin => {
   const space = defineUpstreamOpSpace<'decision'>();
   const pipeline = space.compose('mock:decision', {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    tail: space.defineStage({
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
+    stages: [space.stage.terminal({
       name: 'mock:decision',
-      needs: UPSTREAM_PIPELINE_ENTRY,
-      returns: { http: required, outcome: required },
+      request: UPSTREAM_PIPELINE_ENTRY,
+      response: { http: required, outcome: required },
       execute: async req => handler({
         payload: req.payload,
         target: req.model.decisionTarget!,
       }),
-    }),
+    })],
   });
   return {
     kind: 'custom',

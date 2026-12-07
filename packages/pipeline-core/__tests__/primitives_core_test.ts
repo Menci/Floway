@@ -9,10 +9,10 @@ import {
   optional,
   required,
 } from '../src/index.ts';
-import type { Resource } from '../src/index.ts';
+import type { LogEntry, Resource } from '../src/index.ts';
 import { freezeValue } from '../src/runtime/assertions.ts';
 
-describe('Floway pipeline-core primitives and assertions mode', () => {
+describe('Floway pipeline-core primitives, logging, and assertions mode', () => {
   it('deep-freezes in assertions mode while skipping visited resource-free subtrees, preserving Proxy order and rawJSON across handoffs, rejecting undeclared or phantom carried resources and silent optional-provides drops, and tolerating Object.prototype keys', async () => {
     let ownKeysCalls = 0;
     const orderedTarget = { b: 1, a: 2 };
@@ -50,19 +50,19 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
       { echoed: { proxy: object; raw: object }; toString: string }
     >();
 
-    const passthrough = protoSpace.defineStage({
+    const passthrough = protoSpace.stage.step({
       name: 'pass-identity',
-      needs: { payload: required, toString: required, valueOf: required, constructor: required },
-      through: {
-        response: { needs: { echoed: required, toString: required } },
+      request: {
+        needs: { payload: required, toString: required, valueOf: required, constructor: required },
       },
+      response: { needs: { echoed: required, toString: required } },
       execute: async (req, scope) => await scope.next(req),
     });
 
-    const echoEnd = protoSpace.defineStage({
+    const echoEnd = protoSpace.stage.terminal({
       name: 'echo-end',
-      needs: { payload: required, toString: required, valueOf: required, constructor: required },
-      returns: { echoed: required, toString: required },
+      request: { payload: required, toString: required, valueOf: required, constructor: required },
+      response: { echoed: required, toString: required },
       execute: async (req, scope) => {
         if (req.constructor !== null) scope.discard(req.constructor.r);
         return { echoed: req.payload, toString: `${req.toString}:${req.valueOf}` };
@@ -70,17 +70,16 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
     });
 
     const handoffPipeline = compile(protoSpace.compose('proto-handoff', {
-      entry: { payload: required, toString: required, valueOf: required, constructor: required },
-      exit: { echoed: required, toString: required },
-      stages: [passthrough],
-      tail: echoEnd,
+      request: { payload: required, toString: required, valueOf: required, constructor: required },
+      response: { echoed: required, toString: required },
+      stages: [passthrough, echoEnd],
     }));
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
     const hCall = host.run(
       handoffPipeline,
       { payload: { proxy: orderedProxy, raw }, toString: 'plain-key', valueOf: 'val-key', constructor: null },
-      { services: {} },
+      {},
     );
     const hRes = await hCall;
     expect(hRes.echoed.proxy).toBe(orderedProxy);
@@ -93,11 +92,11 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
     let ctorDisposed = false;
     const ctorDriverSpace = defineSpace<Record<never, never>, { tag: string }>();
     const ctorDriverPipeline = compile(ctorDriverSpace.compose('ctor-driver', {
-      entry: {},
-      exit: { tag: required },
-      tail: ctorDriverSpace.defineStage({
+      request: {},
+      response: { tag: required },
+      stages: [ctorDriverSpace.stage.terminal({
         name: 'ctor-driver',
-        returns: { tag: required },
+        response: { tag: required },
         execute: async (_req, scope) => {
           const r = scope.createResource({
             setup: () => ({
@@ -118,17 +117,17 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
               valueOf: 'v',
               constructor: carryResources({ r }, r),
             },
-            { services: {} },
+            {},
           );
           const res = await sub;
           scope.cancel(sub);
           return { tag: res.toString };
         },
-      }),
+      })],
     }));
     const ctorBg: Promise<unknown>[] = [];
     const ctorHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { ctorBg.push(p); }, assertions: true });
-    const ctorCall = ctorHost.run(ctorDriverPipeline, {}, { services: {} });
+    const ctorCall = ctorHost.run(ctorDriverPipeline, {}, {});
     expect(await ctorCall).toEqual({ tag: 'k:v' });
     ctorHost.cancel(ctorCall);
     ctorHost.close();
@@ -137,24 +136,25 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
 
     // assertHandoff rejects silent deletion of an already-present key declared optional in provides (not consumed).
     const dropSpace = defineSpace<{ keep: string }, { ok: boolean }>();
-    const badDropStage = dropSpace.defineStage({
+    const badDropStage = dropSpace.stage.step({
       name: 'bad-drop-optional-provides',
-      needs: { keep: required },
-      through: { request: { provides: { keep: optional } } },
-      execute: async (_req, scope) => await scope.next({} as { keep: string }),
+      request: { needs: { keep: required }, provides: { keep: optional } },
+      execute: async (_req, scope) => await scope.next({} as never),
     });
     const dropPipeline = compile(dropSpace.compose('drop-check', {
-      entry: { keep: required },
-      exit: { ok: required },
-      stages: [badDropStage],
-      tail: dropSpace.defineStage({
-        name: 'drop-end',
-        needs: { keep: required },
-        returns: { ok: required },
-        execute: async () => ({ ok: true }),
-      }),
+      request: { keep: required },
+      response: { ok: required },
+      stages: [
+        badDropStage,
+        dropSpace.stage.terminal({
+          name: 'drop-end',
+          request: { keep: required },
+          response: { ok: required },
+          execute: async () => ({ ok: true }),
+        }),
+      ],
     }));
-    const dropCall = host.run(dropPipeline, { keep: 'must-stay' }, { services: {} });
+    const dropCall = host.run(dropPipeline, { keep: 'must-stay' }, {});
     await expect(dropCall).rejects.toThrow(/Non-consumed key "keep" was dropped/);
     host.cancel(dropCall);
     host.close();
@@ -166,12 +166,12 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
       { box: { hidden?: Resource<number> } }
     >();
     const checkPipeline = compile(checkSpace.compose('carrier-check', {
-      entry: { mode: required },
-      exit: { box: required },
-      tail: checkSpace.defineStage({
+      request: { mode: required },
+      response: { box: required },
+      stages: [checkSpace.stage.terminal({
         name: 'carrier-check-tail',
-        needs: { mode: required },
-        returns: { box: required },
+        request: { mode: required },
+        response: { box: required },
         execute: async (req, scope) => {
           const r = scope.createResource({
             setup: () => ({ open: () => 1, dispose: () => {} }),
@@ -182,17 +182,17 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
           // Phantom: r declared in carryResources, not reachable inside the returned object.
           return { box: carryResources({}, r) };
         },
-      }),
+      })],
     }));
 
     const bg: Promise<unknown>[] = [];
     const checkHost = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
 
-    const undeclaredCall = checkHost.run(checkPipeline, { mode: 'undeclared' }, { services: {} });
+    const undeclaredCall = checkHost.run(checkPipeline, { mode: 'undeclared' }, {});
     await expect(undeclaredCall).rejects.toThrow(/Undeclared resource/);
     checkHost.cancel(undeclaredCall);
 
-    const phantomCall = checkHost.run(checkPipeline, { mode: 'phantom' }, { services: {} });
+    const phantomCall = checkHost.run(checkPipeline, { mode: 'phantom' }, {});
     await expect(phantomCall).rejects.toThrow(/Carried resource not found/);
     checkHost.cancel(phantomCall);
 
@@ -219,11 +219,11 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
 
     const probeSpace = defineSpace<Record<never, never>, { ok: boolean }>();
     const probePipeline = compile(probeSpace.compose('collection-smuggle', {
-      entry: {},
-      exit: { ok: required },
-      tail: probeSpace.defineStage({
+      request: {},
+      response: { ok: required },
+      stages: [probeSpace.stage.terminal({
         name: 'collection-smuggle-probe',
-        returns: { ok: required },
+        response: { ok: required },
         execute: async (_req, scope) => {
           const r = scope.createResource({
             setup: () => ({ open: () => 1, dispose: () => {} }),
@@ -238,15 +238,116 @@ describe('Floway pipeline-core primitives and assertions mode', () => {
           }
           return { ok: true };
         },
-      }),
+      })],
     }));
 
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
-    const call = host.run(probePipeline, {}, { services: {} });
+    const call = host.run(probePipeline, {}, {});
     expect(await call).toEqual({ ok: true });
     host.cancel(call);
     host.close();
     await Promise.allSettled(bg);
+  });
+
+  it('stamps stage names onto scope.log entries across steps, branches, child resources, and nested scope.run while keeping HostScope free of .log', async () => {
+    const space = defineSpace<{ n: number }, { out: number }>();
+    const boom = new Error('sample-err');
+
+    const innerCompiled = compile(space.compose('inner-log', {
+      request: { n: required },
+      response: { out: required },
+      stages: [space.stage.terminal({
+        name: 'inner:terminal',
+        request: { n: required },
+        response: { out: required },
+        execute: async (req, scope) => {
+          scope.log.error('inner failure', boom, { n: req.n });
+          return { out: req.n * 2 };
+        },
+      })],
+    }));
+
+    const branchTarget = space.compose('branch-log-target', {
+      request: { n: required },
+      response: { out: required },
+      stages: [space.stage.terminal({
+        name: 'target:terminal',
+        request: { n: required },
+        response: { out: required },
+        execute: async (req, scope) => {
+          const r = scope.createResource({
+            setup: ({ scope: childScope, control }) => ({
+              open: () => {
+                childScope.log.debug('resource opened');
+                control.finish();
+                return req.n + 1;
+              },
+              dispose: () => {},
+            }),
+          });
+          const value = scope.open(r);
+          const sub = scope.run(innerCompiled, { n: value }, {});
+          const subRes = await sub;
+          scope.cancel(sub);
+          return subRes;
+        },
+      })],
+    });
+
+    const stepStage = space.stage.step({
+      name: 'outer:step',
+      request: { needs: { n: required } },
+      response: { needs: { out: required } },
+      execute: async (req, scope) => {
+        expect(Object.keys(scope.log).sort()).toEqual(['debug', 'error', 'info', 'warn']);
+        scope.log.info('step entering', { n: req.n });
+        return await scope.next(req);
+      },
+    });
+
+    const branchStage = space.stage.branch({
+      name: 'outer:branch',
+      request: { n: required },
+      to: { go: { response: { needs: { out: required } } } },
+      execute: async (req, scope) => {
+        scope.log.warn('branch routing');
+        return await scope.to.go(req);
+      },
+    });
+
+    const outerCompiled = compile(space.compose('outer-log', {
+      request: { n: required },
+      response: { out: required },
+      stages: [stepStage, branchStage.to({ go: branchTarget })],
+    }));
+
+    const entries: LogEntry[] = [];
+    const host = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: () => {},
+      onLog: entry => { entries.push(entry); },
+      assertions: true,
+    });
+    expect('log' in host).toBe(false);
+
+    const call = host.run(outerCompiled, { n: 3 }, {});
+    expect(await call).toEqual({ out: 8 });
+    host.cancel(call);
+    host.close();
+
+    expect(entries).toEqual([
+      { level: 'info', stage: 'outer:step', message: 'step entering', fields: { n: 3 } },
+      { level: 'warn', stage: 'outer:branch', message: 'branch routing' },
+      { level: 'debug', stage: 'target:terminal', message: 'resource opened' },
+      { level: 'error', stage: 'inner:terminal', message: 'inner failure', error: boom, fields: { n: 4 } },
+    ]);
+
+    // Omitting onLog produces a silent no-op logger without throwing.
+    const quietHost = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const quietCall = quietHost.run(outerCompiled, { n: 1 }, {});
+    expect(await quietCall).toEqual({ out: 4 });
+    quietHost.cancel(quietCall);
+    quietHost.close();
   });
 });

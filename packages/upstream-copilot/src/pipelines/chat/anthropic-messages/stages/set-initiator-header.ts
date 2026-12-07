@@ -22,13 +22,11 @@ const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayloa
  * References:
  * - https://github.com/caozhiyuan/copilot-api/blob/master/src/services/copilot/create-chat-completions.ts
  */
-export const setInitiatorHeaderStage = space.defineStage({
+export const setInitiatorHeaderStage = space.stage.step({
   name: 'copilot:anthropic-messages:set-initiator-header',
-  needs: { payload: required, 'copilot.headers': required },
-  through: {
-    request: {
-      provides: { 'copilot.headers': required },
-    },
+  request: {
+    needs: { payload: required, 'copilot.headers': required },
+    provides: { 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     const lastMessage = facts.payload.body.messages.at(-1);

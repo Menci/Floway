@@ -83,7 +83,6 @@ const noopLogger: Logger = {
   info: () => {},
   warn: () => {},
   error: () => {},
-  child: () => noopLogger,
 };
 
 test('request-time debounce, opt-out, forced usage refresh and scheduled intervals issue only due reads', async () => {
@@ -101,12 +100,11 @@ test('request-time debounce, opt-out, forced usage refresh and scheduled interva
         return fetcher;
       },
       repo,
-      log: noopLogger,
     });
     detachKimiCodeProbes(
       toUpstreamSnapshot(record()),
       config,
-      { detach: worker => { tasks.push(Promise.resolve().then(() => worker(services))); } },
+      { detach: worker => { tasks.push(Promise.resolve().then(() => worker(services, noopLogger))); } },
       forceUsage,
     );
     await Promise.all(tasks);

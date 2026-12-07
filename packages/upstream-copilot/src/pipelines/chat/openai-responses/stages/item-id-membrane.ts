@@ -1,6 +1,6 @@
 import { defineCopilotOpSpace, type CopilotOpRequest } from '../../../dispatch.ts';
 import { unwrapCopilotItemId, wrapCopilotItemId } from '../lib/item-id-carrier.ts';
-import { ok, required, transformStream, type Stage } from '@floway-dev/pipeline';
+import { ok, required, transformStream, type Step } from '@floway-dev/pipeline';
 import { encodeHex } from '@floway-dev/protocols/common';
 import {
   isOpenAIResponsesCompactionItem,
@@ -274,19 +274,17 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
 export const createItemIdMembraneStage = <Op extends ResponsesOp>(
   op: Op,
-): Stage<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = defineCopilotOpSpace<Op>();
-  return space.defineStage({
+  return space.stage.step({
     name: `copilot:${op}:item-id-membrane`,
-    needs: { payload: required },
-    through: {
-      request: {
-        provides: { payload: required },
-      },
-      response: {
-        needs: { outcome: required },
-        provides: { outcome: required },
-      },
+    request: {
+      needs: { payload: required },
+      provides: { payload: required },
+    },
+    response: {
+      needs: { outcome: required },
+      provides: { outcome: required },
     },
     execute: async (facts, scope) => {
       const payload = restoreInputItemIds(facts.payload);

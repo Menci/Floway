@@ -58,7 +58,7 @@ const runPipeline = async <Op extends UpstreamOp>(
     upstream: toUpstreamSnapshot(upstreamRecord),
     model,
     payload,
-  }, { services });
+  }, services);
   const events: Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[] = [];
   let exit!: UpstreamPipelineExit<Op>;
   try {

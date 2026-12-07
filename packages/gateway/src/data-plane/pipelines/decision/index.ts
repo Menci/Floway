@@ -65,23 +65,21 @@ const parseDecisionJson = (bytes: Uint8Array): unknown => {
 };
 
 const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =>
-  decisionSpace.defineStage({
+  decisionSpace.stage.step({
     name: `decision:${sourceProtocol}:parse-http`,
-    needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.body': required,
-    },
-    through: {
-      request: {
-        consumes: ['http.url', 'http.method', 'http.body'],
-        provides: {
-          modelId: required,
-          payload: required,
-        },
+    request: {
+      needs: {
+        'http.url': required,
+        'http.method': required,
+        'http.body': required,
+      },
+      consumes: ['http.url', 'http.method', 'http.body'],
+      provides: {
+        modelId: required,
+        payload: required,
       },
     },
-    returns: {
+    shortCircuit: {
       'http.status': required,
       'http.headers': required,
       'http.body': required,
@@ -116,21 +114,21 @@ const encodeDecisionHttpStage = createEncodeScalarHttpStage<'decision'>({
 
 // Floway bills decision models on input tokens only; responses without usage
 // still settle a request-only usage entry alongside performance telemetry.
-const decisionMeteringStage = decisionSpace.defineStage({
+const decisionMeteringStage = decisionSpace.stage.step({
   name: 'decision:metering',
-  needs: {
-    candidate: required,
-  },
-  through: {
-    response: {
-      needs: {
-        http: required,
-        outcome: required,
-        usageModelKey: optional,
-        decisionUsage: optional,
-      },
-      consumes: ['usageModelKey', 'decisionUsage'],
+  request: {
+    needs: {
+      candidate: required,
     },
+  },
+  response: {
+    needs: {
+      http: required,
+      outcome: required,
+      usageModelKey: optional,
+      decisionUsage: optional,
+    },
+    consumes: ['usageModelKey', 'decisionUsage'],
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);
@@ -167,21 +165,21 @@ const decisionMeteringStage = decisionSpace.defineStage({
 // ordinary 502 upstream errors so performance settles as failed while any
 // already-parsed upstream usage is still billed.
 const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
-  decisionSpace.defineStage({
+  decisionSpace.stage.step({
     name: `decision:${sourceProtocol}:decode-response`,
-    needs: {
-      model: required,
+    request: {
+      needs: {
+        model: required,
+      },
     },
-    through: {
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        provides: {
-          outcome: required,
-          decisionUsage: optional,
-        },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      provides: {
+        outcome: required,
+        decisionUsage: optional,
       },
     },
     execute: async (facts, scope) => {
@@ -201,14 +199,14 @@ const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
         try {
           upstreamBody = parseJSONWithRawNumbers(textDecoder.decode(bytes));
         } catch (error) {
-          scope.services.log.warn(
+          scope.log.warn(
             `decision: failed to parse 2xx upstream body for ${facts.model.id}; usage row will be request-only`,
             { error },
           );
           return { ...answer, decisionUsage: {} };
         }
         if (!isJsonObject(upstreamBody)) {
-          scope.services.log.warn(
+          scope.log.warn(
             `decision: non-object 2xx upstream body for ${facts.model.id}; usage row will be request-only`,
           );
           return { ...answer, decisionUsage: {} };
@@ -261,8 +259,8 @@ export const createDecisionEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
   compile(decisionSpace.compose(`gateway:decision:${sourceProtocol}`, {
-    entry: HTTP_PIPELINE_ENTRY,
-    exit: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_ENTRY,
+    response: HTTP_PIPELINE_EXIT,
     stages: [
       createParseDecisionHttpStage(sourceProtocol),
       encodeDecisionHttpStage,
@@ -280,10 +278,9 @@ export const createDecisionEntry = (
       createFailoverStage<'decision'>({ name: 'decision:failover' }),
       decisionMeteringStage,
       createDecodeDecisionResponseStage(sourceProtocol),
+      createDispatchUpstreamStage('decision', {
+        name: 'decision:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(plugins, 'decision')),
     ],
-    tail: createDispatchUpstreamStage('decision', {
-      name: 'decision:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(plugins, 'decision'),
   }));

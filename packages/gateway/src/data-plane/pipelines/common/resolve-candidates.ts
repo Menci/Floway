@@ -8,7 +8,7 @@ import {
   enumerateModelCandidates,
   type GatewayModelCandidate,
 } from '../../upstreams/resolution.ts';
-import { required, type Stage } from '@floway-dev/pipeline';
+import { required, type Step } from '@floway-dev/pipeline';
 import type { ModelKind } from '@floway-dev/protocols/common';
 import type { ProtocolError, UpstreamOp, UpstreamOutcome } from '@floway-dev/upstream';
 
@@ -22,19 +22,17 @@ export interface ResolveCandidatesStageOptions {
 
 export const createResolveCandidatesStage = <Op extends UpstreamOp>(
   options: ResolveCandidatesStageOptions,
-): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
+): Step<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
   const space = defineGatewayOpSpace<Op>();
   const stageName = options.name ?? `gateway:resolve-candidates:${options.kind}`;
 
-  return space.defineStage({
+  return space.stage.step({
     name: stageName,
-    needs: { modelId: required },
-    through: {
-      request: {
-        provides: { candidates: required },
-      },
+    request: {
+      needs: { modelId: required },
+      provides: { candidates: required },
     },
-    returns: {
+    shortCircuit: {
       http: required,
       outcome: required,
     },

@@ -302,22 +302,20 @@ export const suppressThoughtPartsStream = (
     }
   })());
 
-export const geminiGenerateContentShapeBodyStage = geminiGenerateContentSpace.defineStage({
+export const geminiGenerateContentShapeBodyStage = geminiGenerateContentSpace.stage.step({
   name: 'gemini-generate-content:shape-body',
-  needs: {
-    model: required,
-    payload: required,
+  request: {
+    needs: {
+      model: required,
+      payload: required,
+    },
+    provides: {
+      payload: required,
+    },
   },
-  through: {
-    request: {
-      provides: {
-        payload: required,
-      },
-    },
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
-    },
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
   },
   execute: async (facts, scope) => {
     const targetApi = geminiGenerateContentGenerateTarget.pick(facts.model.endpoints);
@@ -340,17 +338,15 @@ export const geminiGenerateContentShapeBodyStage = geminiGenerateContentSpace.de
   },
 });
 
-export const geminiGenerateContentShapeEgressStage = geminiGenerateContentSpace.defineStage({
+export const geminiGenerateContentShapeEgressStage = geminiGenerateContentSpace.stage.step({
   name: 'gemini-generate-content:shape-egress',
-  needs: {
-    candidate: required,
-    payload: required,
-  },
-  through: {
-    request: {
-      provides: {
-        payload: required,
-      },
+  request: {
+    needs: {
+      candidate: required,
+      payload: required,
+    },
+    provides: {
+      payload: required,
     },
   },
   execute: async (facts, scope) => {

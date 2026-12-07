@@ -67,14 +67,12 @@ describe('Ollama auth headers', () => {
         model: stubUpstreamModel({ upstreamModelId: 'llama3' }),
         payload: { model: 'llama3', messages: [{ role: 'user', content: 'hi' }] },
       },
-      {
-        services: stubUpstreamServices({
-          fetcher: () => async (_url, init) => {
-            chatAuth = new Headers(init.headers).get('Authorization');
-            return sseResponse('data: [DONE]\n\n');
-          },
-        }),
-      },
+      stubUpstreamServices({
+        fetcher: () => async (_url, init) => {
+          chatAuth = new Headers(init.headers).get('Authorization');
+          return sseResponse('data: [DONE]\n\n');
+        },
+      }),
     );
     try {
       const answer = await call;

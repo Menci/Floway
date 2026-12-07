@@ -92,7 +92,7 @@ const callChat = async (
         model: stubUpstreamModel({ upstreamModelId: 'gpt-oss:120b' }),
         payload: { model: 'gpt-oss:120b', messages: [] },
       },
-      { services: stubUpstreamServices({ fetcher: () => fetcher, repo }) },
+      stubUpstreamServices({ fetcher: () => fetcher, repo }),
     );
     const answer = await call;
     if (answer.outcome.kind === 'stream') {
@@ -186,15 +186,13 @@ describe('Ollama usage probe', () => {
           anthropicBeta: [],
         },
       },
-      {
-        services: stubUpstreamServices({
-          repo: withStateRepo(null).repo,
-          fetcher: () => async url => {
-            seenPaths.push(new URL(url).pathname);
-            return Response.json({ input_tokens: 5 });
-          },
-        }),
-      },
+      stubUpstreamServices({
+        repo: withStateRepo(null).repo,
+        fetcher: () => async url => {
+          seenPaths.push(new URL(url).pathname);
+          return Response.json({ input_tokens: 5 });
+        },
+      }),
     );
     try {
       const answer = await call;

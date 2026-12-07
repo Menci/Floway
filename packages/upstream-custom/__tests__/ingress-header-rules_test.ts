@@ -17,7 +17,7 @@ import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
 import {
   jsonResponse,
-  runThroughStageContract,
+  runStepStageContract,
   sseResponse,
   stubUpstreamRuntimeRepo,
   stubUpstreamServices,
@@ -106,7 +106,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   let answer!: UpstreamPipelineExit<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, facts, { services: stubUpstreamServices({ fetcher: () => fetcher }) });
+    call = host.run(compiled, facts, stubUpstreamServices({ fetcher: () => fetcher }));
     answer = await call;
     if (onAnswer !== undefined) await onAnswer(answer, host);
     completed = true;
@@ -181,13 +181,13 @@ describe('custom ingress header rules', () => {
     ]);
     let forwardedHeaders: HttpHeaders = [];
 
-    await runThroughStageContract({
+    await runStepStageContract({
       space: upstreamBaseSpace,
       stage: filterCustomIngressHeadersStage,
-      entry: { 'http.headers': required, upstream: required },
-      exit: { http: required },
-      childNeeds: { 'http.headers': required },
-      childReturns: { http: required },
+      requestSpec: { 'http.headers': required, upstream: required },
+      responseSpec: { http: required },
+      childRequestSpec: { 'http.headers': required },
+      childResponseSpec: { http: required },
       request: {
         'http.headers': [
           ['X-Route', 'from-client'],

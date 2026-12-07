@@ -17,8 +17,8 @@ import {
   optional,
   required,
   transformStream,
-  type Stage,
   type StageScope,
+  type Step,
 } from '@floway-dev/pipeline';
 import {
   streamOutcome,
@@ -233,12 +233,14 @@ export const recordScalarMetering = (
 
 export const createMeteringStage = <Op extends UpstreamOp>(
   options: MeteringStageOptions<Op>,
-): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
+): Step<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
   const space = defineGatewayOpSpace<Op>();
   const stageName = options.name ?? `gateway:metering:${options.operation}`;
   const usageOptions = options.usage;
 
-  const executeMetering = async (
+  const executeMetering = async <
+    TRest extends { readonly http: HttpResponseHead | null; readonly outcome: UpstreamOutcome<Op> },
+  >(
     facts: { readonly candidate: GatewayModelCandidate; readonly payload: UpstreamRequestPayload<Op> },
     answer: {
       readonly http: HttpResponseHead | null;
@@ -246,12 +248,12 @@ export const createMeteringStage = <Op extends UpstreamOp>(
       readonly usageModelKey?: string;
     },
     usageModelKey: string | undefined,
-    rest: Record<string, unknown>,
+    rest: TRest,
     scope: StageScope<GatewayServices>,
     getUpstreamCallStartedAt: () => number | null,
     markFirstOutputToken: () => number,
     getFirstOutputTokenAt: () => number | null,
-  ) => {
+  ): Promise<Omit<TRest, 'outcome'> & { readonly outcome: UpstreamOutcome<Op> }> => {
     const telemetry = performanceTelemetryForCandidate(
       facts.candidate,
       options.operation,
@@ -411,21 +413,21 @@ export const createMeteringStage = <Op extends UpstreamOp>(
   };
 
   if (usageOptions === undefined) {
-    return space.defineStage({
+    return space.stage.step({
       name: stageName,
-      needs: {
-        candidate: required,
-        payload: required,
+      request: {
+        needs: {
+          candidate: required,
+          payload: required,
+        },
       },
-      through: {
-        response: {
-          needs: {
-            http: required,
-            outcome: required,
-          },
-          provides: {
-            outcome: required,
-          },
+      response: {
+        needs: {
+          http: required,
+          outcome: required,
+        },
+        provides: {
+          outcome: required,
         },
       },
       execute: async (facts, scope) => {
@@ -449,28 +451,28 @@ export const createMeteringStage = <Op extends UpstreamOp>(
             return firstOutputTokenAt;
           },
           () => firstOutputTokenAt,
-        ) as typeof answer;
+        );
       },
     });
   }
 
-  return space.defineStage({
+  return space.stage.step({
     name: stageName,
-    needs: {
-      candidate: required,
-      payload: required,
+    request: {
+      needs: {
+        candidate: required,
+        payload: required,
+      },
     },
-    through: {
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-          usageModelKey: optional,
-        },
-        consumes: ['usageModelKey'],
-        provides: {
-          outcome: required,
-        },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+        usageModelKey: optional,
+      },
+      consumes: ['usageModelKey'],
+      provides: {
+        outcome: required,
       },
     },
     execute: async (facts, scope) => {
@@ -495,7 +497,7 @@ export const createMeteringStage = <Op extends UpstreamOp>(
           return firstOutputTokenAt;
         },
         () => firstOutputTokenAt,
-      ) as typeof rest;
+      );
     },
   });
 };

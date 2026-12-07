@@ -54,20 +54,18 @@ export const createEncodeOpenAIImagesHttpStage = <Op extends OpenAIImagesOp>(opt
   const space = defineGatewayOpSpace<Op>();
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return space.defineStage({
+  return space.stage.step({
     name: options.name,
-    through: {
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        consumes: ['http', 'outcome'],
-        provides: {
-          'http.status': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      consumes: ['http', 'outcome'],
+      provides: {
+        'http.status': required,
+        'http.headers': required,
+        'http.body': required,
       },
     },
     execute: async (facts, scope) => {

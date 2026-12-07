@@ -10,7 +10,7 @@ import type {
 } from '../../common/index.ts';
 import {
   required,
-  type Stage,
+  type Step,
 } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type {
@@ -105,24 +105,22 @@ const extractCountTokensPayload = (body: Record<string, unknown>): GeminiGenerat
   return { contents: shape.contents ?? [] };
 };
 
-export const parseGeminiGenerateContentHttpStage = geminiGenerateContentSpace.defineStage({
+export const parseGeminiGenerateContentHttpStage = geminiGenerateContentSpace.stage.step({
   name: 'gemini-generate-content:parse-http',
-  needs: {
-    'http.url': required,
-    'http.method': required,
-    'http.body': required,
-  },
-  through: {
-    request: {
-      consumes: ['http.url', 'http.method', 'http.body'],
-      provides: {
-        delivery: required,
-        modelId: required,
-        payload: required,
-      },
+  request: {
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.body': required,
+    },
+    consumes: ['http.url', 'http.method', 'http.body'],
+    provides: {
+      delivery: required,
+      modelId: required,
+      payload: required,
     },
   },
-  returns: {
+  shortCircuit: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -179,28 +177,26 @@ export const parseGeminiGenerateContentHttpStage = geminiGenerateContentSpace.de
 
 export const createParseGeminiCountTokensHttpStage = (
   space: GatewayOpSpace<'geminiGenerateContentCountTokens'>,
-): Stage<
+): Step<
   GatewayOpRequest<'geminiGenerateContentCountTokens'>,
   GatewayOpResponse<'geminiGenerateContentCountTokens'>,
   GatewayServices
 > =>
-  space.defineStage({
+  space.stage.step({
     name: 'gemini-generate-content:count-tokens:parse-http',
-    needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.body': required,
-    },
-    through: {
-      request: {
-        consumes: ['http.url', 'http.method', 'http.body'],
-        provides: {
-          modelId: required,
-          payload: required,
-        },
+    request: {
+      needs: {
+        'http.url': required,
+        'http.method': required,
+        'http.body': required,
+      },
+      consumes: ['http.url', 'http.method', 'http.body'],
+      provides: {
+        modelId: required,
+        payload: required,
       },
     },
-    returns: {
+    shortCircuit: {
       'http.status': required,
       'http.headers': required,
       'http.body': required,

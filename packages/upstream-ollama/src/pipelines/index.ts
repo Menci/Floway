@@ -7,6 +7,7 @@ import {
   required,
   secret,
   type HttpHeaders,
+  type Logger,
 } from '@floway-dev/pipeline';
 import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-messages';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
@@ -48,6 +49,7 @@ const runOllamaActiveProbes = async (
   upstream: UpstreamSnapshot,
   config: OllamaUpstreamConfig,
   services: UpstreamServices,
+  log: Logger,
 ): Promise<void> => {
   const row = await services.repo.upstreams.getById(upstream.id);
   if (row === null) return;
@@ -61,7 +63,7 @@ const runOllamaActiveProbes = async (
       refreshOllamaUsageProbe(upstream.id, config, fetcher, services.repo)
         .then(() => undefined)
         .catch((error: unknown) => {
-          services.log.warn(`Failed to refresh Ollama usage for ${upstream.id}`, { error });
+          log.warn(`Failed to refresh Ollama usage for ${upstream.id}`, { error });
         }),
     );
   }
@@ -70,7 +72,7 @@ const runOllamaActiveProbes = async (
       refreshOllamaAccount(upstream.id, config, fetcher, services.repo)
         .then(() => undefined)
         .catch((error: unknown) => {
-          services.log.warn(`Failed to refresh Ollama account for ${upstream.id}`, { error });
+          log.warn(`Failed to refresh Ollama account for ${upstream.id}`, { error });
         }),
     );
   }
@@ -80,13 +82,13 @@ const runOllamaActiveProbes = async (
 // Cloud inference arms a paired usage/balance refresh (1m debounce) and account
 // identity probe (24h debounce) via detached work once an HTTP response lands —
 // including rate-limited responses so balances explaining the refusal surface.
-const armOllamaProbesStage = upstreamBaseSpace.defineStage({
+const armOllamaProbesStage = upstreamBaseSpace.stage.step({
   name: 'ollama:arm-probes',
-  needs: { upstream: required },
-  through: {
-    response: {
-      needs: { http: required },
-    },
+  request: {
+    needs: { upstream: required },
+  },
+  response: {
+    needs: { http: required },
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);
@@ -94,8 +96,8 @@ const armOllamaProbesStage = upstreamBaseSpace.defineStage({
       const config = configFromSnapshot(facts.upstream);
       if (isOllamaUsageEnabled(config)) {
         const upstream = facts.upstream;
-        scope.detach(async services => {
-          await runOllamaActiveProbes(upstream, config, services);
+        scope.detach(async (services, log) => {
+          await runOllamaActiveProbes(upstream, config, services, log);
         });
       }
     }

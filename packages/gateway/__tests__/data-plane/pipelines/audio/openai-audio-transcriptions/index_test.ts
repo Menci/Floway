@@ -118,14 +118,14 @@ const createMockAudioPlugin = (
 ): UpstreamPlugin => {
   const space = defineUpstreamOpSpace<'openaiAudioTranscriptions'>();
   const pipeline = space.compose('mock:openaiAudioTranscriptions', {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    tail: space.defineStage({
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
+    stages: [space.stage.terminal({
       name: 'mock:openaiAudioTranscriptions',
-      needs: UPSTREAM_PIPELINE_ENTRY,
-      returns: { http: required, outcome: required },
+      request: UPSTREAM_PIPELINE_ENTRY,
+      response: { http: required, outcome: required },
       execute: async (req, scope) => handler(req.payload, scope),
-    }),
+    })],
   });
   return {
     kind: 'custom',
@@ -159,7 +159,7 @@ const mountAudioApp = (
     entry,
     resolveBindings: () => env.bindings,
     waitUntil: () => p => { bg.push(p); },
-    ...(options.logs !== undefined ? { log: entryLog => { options.logs!.push(entryLog); } } : {}),
+    ...(options.logs !== undefined ? { onLog: entryLog => { options.logs!.push(entryLog); } } : {}),
     serviceOverrides: () => ({ externalResourceFetcher: async () => new Response(null, { status: 404 }) }),
   }));
   return app;

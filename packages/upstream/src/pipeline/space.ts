@@ -15,7 +15,6 @@ import {
   required,
   setHeader,
   type HttpHeaders,
-  type Logger,
   type PickSpec,
   type Pipeline,
   type Result,
@@ -101,7 +100,6 @@ export interface FetcherOptions {
 export interface UpstreamServices {
   readonly fetcher: (upstream: UpstreamSnapshot, options?: FetcherOptions) => Fetcher;
   readonly repo: UpstreamRuntimeRepo;
-  readonly log: Logger;
   readonly imageProcessor?: ImageProcessor;
 }
 

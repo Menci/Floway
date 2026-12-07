@@ -75,7 +75,7 @@ test('Claude Code SDK compact request: Claude-agent overrides compact intent, st
         },
         anthropicBeta: [],
       },
-    }, { services: stubUpstreamServices({ fetcher: () => testFetcher, repo }) });
+    }, stubUpstreamServices({ fetcher: () => testFetcher, repo }));
     try {
       const exit = await call;
       if (exit.outcome.kind === 'stream') {

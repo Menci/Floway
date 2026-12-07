@@ -1130,11 +1130,9 @@ const runImageSubRequestWithRetries = async function* (args: {
         });
 
     let retryDelayMs: number | null = null;
-    let subSettled = false;
     try {
       const { answer } = sub;
       if (answer.outcome.kind === 'result') {
-        subSettled = true;
         return imageTerminal(prompt, action, extractImageOutcomeFromResult(answer.outcome.value));
       }
       if (answer.outcome.kind === 'stream') {
@@ -1142,13 +1140,11 @@ const runImageSubRequestWithRetries = async function* (args: {
           producerCtx.producer.open(answer.outcome.stream),
           producerCtx.producer.signal,
         );
-        subSettled = true;
         return imageTerminal(prompt, action, outcome);
       }
 
       const status = protocolErrorStatus(answer.outcome.error, answer.http);
       const headers = protocolErrorHeaders(answer.outcome.error, answer.http);
-      subSettled = true;
       if (status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) {
         return imageTerminal(prompt, action, imageOutcomeFromProtocolError(answer.outcome.error, status));
       }
@@ -1157,7 +1153,7 @@ const runImageSubRequestWithRetries = async function* (args: {
       const backoffMs = base + Math.random() * base * 0.25;
       retryDelayMs = Math.min(parseRetryAfterMs(headers) ?? backoffMs, RETRY_CAP_MS);
     } finally {
-      sub.release(!subSettled);
+      sub.release();
     }
 
     await sleep(retryDelayMs, producerCtx.producer.signal);

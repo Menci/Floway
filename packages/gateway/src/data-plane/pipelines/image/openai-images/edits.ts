@@ -184,24 +184,22 @@ const prepareMultipartOpenAIImagesEdit = async (
   };
 };
 
-const parseOpenAIImagesEditsHttpStage = editsSpace.defineStage({
+const parseOpenAIImagesEditsHttpStage = editsSpace.stage.step({
   name: 'openaiImagesEdits:parse-http',
-  needs: {
-    'http.url': required,
-    'http.method': required,
-    'http.headers': required,
-    'http.body': required,
-  },
-  through: {
-    request: {
-      consumes: ['http.url', 'http.method', 'http.body'],
-      provides: {
-        modelId: required,
-        payload: required,
-      },
+  request: {
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.headers': required,
+      'http.body': required,
+    },
+    consumes: ['http.url', 'http.method', 'http.body'],
+    provides: {
+      modelId: required,
+      payload: required,
     },
   },
-  returns: {
+  shortCircuit: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -280,37 +278,37 @@ export const createOpenAIImagesEditsSubRequestEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<OpenAIImagesEditsSubRequestInput, OpenAIImagesEditsSubRequestOutput, GatewayServices> =>
   compile(editsSpace.compose('gateway:openai-images-edits:sub-request', {
-    entry: {
+    request: {
       'http.headers': required,
       modelId: required,
       payload: required,
     },
-    exit: {
+    response: {
       http: required,
       outcome: required,
     },
-    stages: [...createEditsCoreStages()],
-    tail: createDispatchUpstreamStage('openaiImagesEdits', {
-      name: 'openaiImagesEdits:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(plugins, 'openaiImagesEdits'),
+    stages: [
+      ...createEditsCoreStages(),
+      createDispatchUpstreamStage('openaiImagesEdits', {
+        name: 'openaiImagesEdits:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(plugins, 'openaiImagesEdits')),
+    ],
   }));
 
 export const createOpenAIImagesEditsEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
   compile(editsSpace.compose('gateway:openai-images-edits', {
-    entry: HTTP_PIPELINE_ENTRY,
-    exit: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_ENTRY,
+    response: HTTP_PIPELINE_EXIT,
     stages: [
       parseOpenAIImagesEditsHttpStage,
       encodeOpenAIImagesEditsHttpStage,
       ...createEditsCoreStages(),
+      createDispatchUpstreamStage('openaiImagesEdits', {
+        name: 'openaiImagesEdits:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(plugins, 'openaiImagesEdits')),
     ],
-    tail: createDispatchUpstreamStage('openaiImagesEdits', {
-      name: 'openaiImagesEdits:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(plugins, 'openaiImagesEdits'),
   }));

@@ -7,7 +7,7 @@ import {
   type HeaderValue,
   type HttpHeaders,
   type Space,
-  type Stage,
+  type Step,
 } from '@floway-dev/pipeline';
 import {
   createParseResponseStage,
@@ -77,13 +77,13 @@ export const parseCopilotSnapshotAuth = (upstream: UpstreamSnapshot): CopilotAut
 // Shared quota-harvest stage for standard table-driven Copilot pipelines in
 // src/pipelines/index.ts. Bespoke chat pipelines perform the same harvest in
 // their dispatch stage below.
-export const copilotQuotaCaptureStage = upstreamBaseSpace.defineStage({
+export const copilotQuotaCaptureStage = upstreamBaseSpace.stage.step({
   name: 'copilot:capture-quota',
-  needs: { upstream: required },
-  through: {
-    response: {
-      needs: { http: required },
-    },
+  request: {
+    needs: { upstream: required },
+  },
+  response: {
+    needs: { http: required },
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);
@@ -104,7 +104,7 @@ export interface BuiltCopilotHttpRequest {
 export interface ComposeCopilotBespokePipelineOptions<Op extends UpstreamOp> {
   readonly op: Op;
   readonly name: string;
-  readonly before: readonly Stage<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>[];
+  readonly before: readonly Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>[];
   readonly buildRequest: (args: {
     readonly upstream: UpstreamSnapshot;
     readonly model: UpstreamModel;
@@ -121,36 +121,34 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
   const space = defineCopilotOpSpace<Op>();
   const isBillable = !NON_BILLABLE_UPSTREAM_OPS.has(options.op);
 
-  const dispatchStage = space.defineStage({
+  const dispatchStage = space.stage.step({
     name: `${options.name}:dispatch`,
-    needs: {
-      upstream: required,
-      model: required,
-      payload: required,
-      'copilot.rawModelId': required,
-      'copilot.headers': required,
-    },
-    through: {
-      request: {
-        consumes: ['copilot.rawModelId', 'copilot.headers'],
-        provides: {
-          'http.url': required,
-          'http.method': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+    request: {
+      needs: {
+        upstream: required,
+        model: required,
+        payload: required,
+        'copilot.rawModelId': required,
+        'copilot.headers': required,
       },
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        provides: {
-          usageModelKey: optional,
-        },
+      consumes: ['copilot.rawModelId', 'copilot.headers'],
+      provides: {
+        'http.url': required,
+        'http.method': required,
+        'http.headers': required,
+        'http.body': required,
       },
     },
-    returns: {
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      provides: {
+        usageModelKey: optional,
+      },
+    },
+    shortCircuit: {
       http: required,
       outcome: required,
     },
@@ -218,13 +216,13 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
   });
 
   return space.compose(options.name, {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
     stages: [
       ...options.before,
       dispatchStage,
       createParseResponseStage(options.op, options.response, `${options.name}:parse-response`),
+      httpTerminal,
     ],
-    tail: httpTerminal,
   });
 };

@@ -27,26 +27,24 @@ const space = defineUpstreamOpSpace<'anthropicMessages'>();
 // headers verbatim, while unshaped traffic runs the re-mimicry transforms and
 // pins the full Claude Code header surface. Prepared above `auth-retry` so a
 // 401 retry reuses the exact wire bytes and headers.
-export const claudeCodePrepareStage = space.defineStage({
+export const claudeCodePrepareStage = space.stage.step({
   name: 'claude-code:anthropicMessages:prepare',
-  needs: UPSTREAM_PIPELINE_ENTRY,
-  through: {
-    request: {
-      provides: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
-      },
+  request: {
+    needs: UPSTREAM_PIPELINE_ENTRY,
+    provides: {
+      'http.url': required,
+      'http.method': required,
+      'http.headers': required,
+      'http.body': required,
     },
-    response: {
-      needs: {
-        http: required,
-        outcome: required,
-      },
-      provides: {
-        usageModelKey: optional,
-      },
+  },
+  response: {
+    needs: {
+      http: required,
+      outcome: required,
+    },
+    provides: {
+      usageModelKey: optional,
     },
   },
   execute: async (facts, scope) => {

@@ -23,13 +23,11 @@ const openaiResponsesReasoningEffort = (body: CanonicalOpenAIResponsesPayload): 
 
 const responsesSpace = defineCopilotOpSpace<'openaiResponses'>();
 
-const selectResponsesVariantStage = responsesSpace.defineStage({
+const selectResponsesVariantStage = responsesSpace.stage.step({
   name: 'copilot:openai-responses:select-variant',
-  needs: { model: required, payload: required },
-  through: {
-    request: {
-      provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
-    },
+  request: {
+    needs: { model: required, payload: required },
+    provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     // `service_tier` naming the accelerated lane — `priority`, or its
@@ -56,13 +54,11 @@ const selectResponsesVariantStage = responsesSpace.defineStage({
 
 const compactSpace = defineCopilotOpSpace<'openaiResponsesCompact'>();
 
-const selectCompactVariantStage = compactSpace.defineStage({
+const selectCompactVariantStage = compactSpace.stage.step({
   name: 'copilot:openai-responses-compact:select-variant',
-  needs: { model: required, payload: required },
-  through: {
-    request: {
-      provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
-    },
+  request: {
+    needs: { model: required, payload: required },
+    provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     const rawModel = rawModelFor(facts.model, 'openaiResponses', {

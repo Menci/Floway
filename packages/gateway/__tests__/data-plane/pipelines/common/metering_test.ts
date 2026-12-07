@@ -47,8 +47,8 @@ describe('egress metering stage', () => {
 
     const space = defineGatewayOpSpace<'openaiChatCompletions'>();
     const pipeline = space.compose('test:metering-stream', {
-      entry: { candidate: required, payload: required },
-      exit: { http: required, outcome: required },
+      request: { candidate: required, payload: required },
+      response: { http: required, outcome: required },
       stages: [
         createMeteringStage<'openaiChatCompletions'>({
           operation: 'chat',
@@ -75,37 +75,37 @@ describe('egress metering stage', () => {
             },
           },
         }),
+        space.stage.terminal({
+          name: 'test:mock-upstream',
+          request: { candidate: required },
+          response: { http: required, outcome: required },
+          execute: async (req, scope) => {
+            // Trigger capture fetch so inference dial hook stamps upstreamCallStartedAt.
+            await (await scope.services.fetcher(req.candidate.upstream, { capture: true })('https://upstream.test/chat', { method: 'POST' })).text();
+            const stream = createStream(scope, () => (async function* () {
+              yield ok({
+                id: 'c1',
+                object: 'chat.completion.chunk' as const,
+                created: 0,
+                model: 'gpt-test',
+                choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: null }],
+              });
+              yield ok({
+                id: 'c2',
+                object: 'chat.completion.chunk' as const,
+                created: 0,
+                model: 'gpt-test',
+                choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+                usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+              });
+            })());
+            return {
+              http: { status: 200, statusText: 'OK', headers: [] },
+              outcome: streamOutcome(stream),
+            };
+          },
+        }),
       ],
-      tail: space.defineStage({
-        name: 'test:mock-upstream',
-        needs: { candidate: required },
-        returns: { http: required, outcome: required },
-        execute: async (req, scope) => {
-          // Trigger capture fetch so inference dial hook stamps upstreamCallStartedAt.
-          await (await scope.services.fetcher(req.candidate.upstream, { capture: true })('https://upstream.test/chat', { method: 'POST' })).text();
-          const stream = createStream(scope, () => (async function* () {
-            yield ok({
-              id: 'c1',
-              object: 'chat.completion.chunk' as const,
-              created: 0,
-              model: 'gpt-test',
-              choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: null }],
-            });
-            yield ok({
-              id: 'c2',
-              object: 'chat.completion.chunk' as const,
-              created: 0,
-              model: 'gpt-test',
-              choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-              usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
-            });
-          })());
-          return {
-            http: { status: 200, statusText: 'OK', headers: [] },
-            outcome: streamOutcome(stream),
-          };
-        },
-      }),
     });
 
     const host = createHostScope({
@@ -116,7 +116,7 @@ describe('egress metering stage', () => {
     const call = host.run(compile(pipeline), {
       candidate,
       payload: { model: 'gpt-test', messages: [] },
-    }, { services: env.services });
+    }, env.services);
     const answer = await call;
 
     expect('usage' in answer).toBe(false);
@@ -163,8 +163,8 @@ describe('egress metering stage', () => {
     const candidate = makeTestCandidate();
 
     const makePipeline = (mode: 'local-error' | 'aborted-err' | 'done-then-aborted' | 'inband-error') => space.compose(`test:metering-${mode}`, {
-      entry: { candidate: required, payload: required },
-      exit: { http: required, outcome: required },
+      request: { candidate: required, payload: required },
+      response: { http: required, outcome: required },
       stages: [
         createMeteringStage<'openaiChatCompletions'>({
           operation: 'chat',
@@ -176,28 +176,28 @@ describe('egress metering stage', () => {
             }),
           },
         }),
+        space.stage.terminal({
+          name: `test:${mode}`,
+          response: { http: required, outcome: required },
+          execute: async (_req, scope) => {
+            if (mode === 'local-error') {
+              return { http: null, outcome: { kind: 'error', error: jsonProtocolError(400, {}, 'local') } };
+            }
+            const stream = createStream(scope, () => (async function* () {
+              if (mode === 'aborted-err') {
+                yield err({ kind: 'aborted' as const });
+                return;
+              }
+              if (mode === 'inband-error') {
+                yield ok({ error: { message: 'boom' }, id: 'e', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
+                return;
+              }
+              yield ok({ id: 'ok', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
+            })());
+            return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
+          },
+        }),
       ],
-      tail: space.defineStage({
-        name: `test:${mode}`,
-        returns: { http: required, outcome: required },
-        execute: async (_req, scope) => {
-          if (mode === 'local-error') {
-            return { http: null, outcome: { kind: 'error', error: jsonProtocolError(400, {}, 'local') } };
-          }
-          const stream = createStream(scope, () => (async function* () {
-            if (mode === 'aborted-err') {
-              yield err({ kind: 'aborted' as const });
-              return;
-            }
-            if (mode === 'inband-error') {
-              yield ok({ error: { message: 'boom' }, id: 'e', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
-              return;
-            }
-            yield ok({ id: 'ok', object: 'chat.completion.chunk' as const, created: 0, model: 'm', choices: [] });
-          })());
-          return { http: { status: 200, statusText: 'OK', headers: [] }, outcome: streamOutcome(stream) };
-        },
-      }),
     });
 
     const runCase = async (
@@ -210,7 +210,7 @@ describe('egress metering stage', () => {
       const bg: Promise<unknown>[] = [];
       const controller = new AbortController();
       const host = createHostScope({ signal: controller.signal, waitUntil: p => { bg.push(p); } });
-      const call = host.run(compile(makePipeline(mode)), { candidate, payload: { model: 'm', messages: [] } }, { services: env.services });
+      const call = host.run(compile(makePipeline(mode)), { candidate, payload: { model: 'm', messages: [] } }, env.services);
       const answer = await call;
       if (abortTiming === 'before-read') controller.abort();
       if (answer.outcome.kind === 'stream') {
@@ -256,8 +256,8 @@ describe('egress metering stage', () => {
     const env = createTestPipelineEnv();
     const space = defineGatewayOpSpace<'openaiEmbeddings'>();
     const pipeline = space.compose('test:metering-scalar', {
-      entry: { candidate: required, payload: required },
-      exit: { http: required, outcome: required },
+      request: { candidate: required, payload: required },
+      response: { http: required, outcome: required },
       stages: [
         createMeteringStage<'openaiEmbeddings'>({
           operation: 'embeddings',
@@ -272,22 +272,22 @@ describe('egress metering stage', () => {
             },
           },
         }),
-      ],
-      tail: space.defineStage({
-        name: 'test:scalar',
-        returns: { http: required, outcome: required },
-        execute: async () => ({
-          http: { status: 200, statusText: 'OK', headers: [] },
-          outcome: { kind: 'result', value: { data: [] } },
+        space.stage.terminal({
+          name: 'test:scalar',
+          response: { http: required, outcome: required },
+          execute: async () => ({
+            http: { status: 200, statusText: 'OK', headers: [] },
+            outcome: { kind: 'result', value: { data: [] } },
+          }),
         }),
-      }),
+      ],
     });
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call = host.run(compile(pipeline), {
       candidate: makeTestCandidate(),
       payload: { model: 'm', input: 'hi' },
-    }, { services: env.services });
+    }, env.services);
     await expect(call).rejects.toThrow(RangeError);
     host.cancel(call);
     host.close();

@@ -18,12 +18,10 @@ import {
 } from '../../common/test-fixtures.ts';
 import {
   createHostScope,
-  createLogger,
   createStream,
   err,
   isStream,
   ok,
-  withStageLogger,
   type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
@@ -110,14 +108,16 @@ const makeCompletionsPlugin = (
     defaultFlags: EMPTY_DEFAULT_FLAGS,
     pipelines: {
       openaiCompletions: space.compose('test:upstream:openaiCompletions', {
-        entry: UPSTREAM_PIPELINE_ENTRY,
-        exit: UPSTREAM_PIPELINE_EXIT,
-        tail: space.defineStage({
-          name: 'test:upstream:openaiCompletions',
-          needs: UPSTREAM_PIPELINE_ENTRY,
-          returns: UPSTREAM_PIPELINE_EXIT,
-          execute: async (req, scope) => await handler(req as never, scope),
-        }),
+        request: UPSTREAM_PIPELINE_ENTRY,
+        response: UPSTREAM_PIPELINE_EXIT,
+        stages: [
+          space.stage.terminal({
+            name: 'test:upstream:openaiCompletions',
+            request: UPSTREAM_PIPELINE_ENTRY,
+            response: UPSTREAM_PIPELINE_EXIT,
+            execute: async (req, scope) => await handler(req as never, scope),
+          }),
+        ],
       }),
     },
     getModels: async () => [],
@@ -135,21 +135,17 @@ const runHttpEntry = async (
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
   const bg: Promise<unknown>[] = [];
-  const rootLog = options.logs !== undefined ? createLogger(entryLog => { options.logs!.push(entryLog); }) : undefined;
   const host = createHostScope({
     signal: new AbortController().signal,
     waitUntil: p => { bg.push(p); },
-    ...(rootLog !== undefined ? { log: rootLog } : {}),
+    ...(options.logs !== undefined ? { onLog: logEntry => { options.logs!.push(logEntry); } } : {}),
   });
   const call = host.run(entry, {
     'http.url': 'http://localhost/v1/completions',
     'http.method': 'POST',
     'http.headers': request.headers ?? [['content-type', 'application/json']],
     'http.body': request.body,
-  }, {
-    services: rootLog !== undefined ? { ...services, log: rootLog } : services,
-    deriveServices: withStageLogger,
-  });
+  }, services);
 
   const answer = await call;
   let bodyBytes: Uint8Array;

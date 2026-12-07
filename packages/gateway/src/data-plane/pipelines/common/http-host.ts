@@ -19,12 +19,9 @@ import { getRuntimeLocation } from '../../../runtime/runtime-info.ts';
 import { readRequestBody } from '../../shared/request-body.ts';
 import {
   createHostScope,
-  createLogger,
-  defaultLogSink,
   filterHeaders,
   headersToPlainEntries,
   isStream,
-  withStageLogger,
   type CompiledPipeline,
   type HttpHeaders,
   type LogSink,
@@ -74,7 +71,7 @@ export interface ServePipelineHttpOptions<
   readonly resolveBindings?: (c: AuthedContext) => PipelineRuntimeBindings;
   readonly panicResponse?: (error: unknown) => Response;
   readonly extraFacts?: (c: AuthedContext) => Omit<I, keyof HttpPipelineEntryInput>;
-  readonly log?: LogSink;
+  readonly onLog?: LogSink;
   readonly signal?: (c: AuthedContext) => AbortSignal;
   readonly waitUntil?: (c: AuthedContext) => BackgroundScheduler;
   readonly serviceOverrides?: (c: AuthedContext) => Partial<CreateGatewayServicesOptions>;
@@ -120,6 +117,7 @@ const submitDumpWrite = (
     if (logSink !== undefined) {
       logSink({
         level: 'error',
+        stage: 'gateway:http-host',
         message: 'Dump archive write failed',
         error,
       });
@@ -176,33 +174,20 @@ export const servePipelineHttp = async <
         },
       );
 
-  const rootLog = createLogger(options.log ?? defaultLogSink);
-
   const services = createGatewayServices({
     auth,
     startedAt,
     runtimeLocation,
     bindings,
     dump,
-    log: rootLog,
     ...options.serviceOverrides?.(c),
   });
 
   const inboundSignal = options.signal?.(c) ?? c.req.raw.signal;
-  const hostAbortController = new AbortController();
-  const onInboundAbort = (): void => {
-    hostAbortController.abort(inboundSignal.reason);
-  };
-  if (inboundSignal.aborted) {
-    hostAbortController.abort(inboundSignal.reason);
-  } else {
-    inboundSignal.addEventListener('abort', onInboundAbort, { once: true });
-  }
-
   const host = createHostScope({
-    signal: hostAbortController.signal,
+    signal: inboundSignal,
     waitUntil,
-    log: rootLog,
+    ...(options.onLog === undefined ? {} : { onLog: options.onLog }),
   });
 
   const initialBody: Uint8Array | null = c.req.raw.body === null ? null : requestBody.bytes;
@@ -218,13 +203,12 @@ export const servePipelineHttp = async <
   const extraFacts = options.extraFacts?.(c);
   const initialFacts = (extraFacts === undefined ? baseFacts : { ...baseFacts, ...extraFacts }) as I;
 
-  const call = host.run(options.entry, initialFacts, { services, deriveServices: withStageLogger });
+  const call = host.run(options.entry, initialFacts, services);
 
   let answer: O;
   try {
     answer = await call;
   } catch (error) {
-    inboundSignal.removeEventListener('abort', onInboundAbort);
     host.cancel(call);
     host.close();
 
@@ -241,7 +225,7 @@ export const servePipelineHttp = async <
         bytes: responseBytes,
         payloadBytes: responseBytes.byteLength,
         streamError: null,
-      }, waitUntil, options.log);
+      }, waitUntil, options.onLog);
     }
     return response;
   }
@@ -252,7 +236,6 @@ export const servePipelineHttp = async <
   const body = answer['http.body'];
 
   if (!isStream(body)) {
-    inboundSignal.removeEventListener('abort', onInboundAbort);
     host.cancel(call);
     host.close();
 
@@ -266,7 +249,7 @@ export const servePipelineHttp = async <
         bytes: capturedBytes,
         payloadBytes: capturedBytes.byteLength,
         streamError: null,
-      }, waitUntil, options.log);
+      }, waitUntil, options.onLog);
     }
     return new Response(
       allowedBody === null ? null : toOwnedBodyInit(allowedBody),
@@ -275,7 +258,6 @@ export const servePipelineHttp = async <
   }
 
   if (!allowsBody(status)) {
-    inboundSignal.removeEventListener('abort', onInboundAbort);
     host.discard(body);
     host.cancel(call);
     host.close();
@@ -287,7 +269,7 @@ export const servePipelineHttp = async <
         bytes: new Uint8Array(0),
         payloadBytes: 0,
         streamError: null,
-      }, waitUntil, options.log);
+      }, waitUntil, options.onLog);
     }
     return new Response(null, { status, headers: responseHeaders });
   }
@@ -299,15 +281,11 @@ export const servePipelineHttp = async <
   let streamError: string | null = null;
   let tornDown = false;
 
-  const teardown = (abortReason?: unknown): void => {
+  const teardown = (): void => {
     if (tornDown) return;
     tornDown = true;
-    inboundSignal.removeEventListener('abort', onInboundAbort);
     reader.discard();
-    if (abortReason !== undefined) {
-      hostAbortController.abort(abortReason);
-    }
-    host.cancel(call, abortReason);
+    host.cancel(call);
     host.close();
     if (dump !== null) {
       const bytes = concatChunks(capturedChunks, totalBytes);
@@ -319,7 +297,7 @@ export const servePipelineHttp = async <
         bytes,
         payloadBytes: totalBytes,
         streamError,
-      }, waitUntil, options.log);
+      }, waitUntil, options.onLog);
     }
   };
 
@@ -338,7 +316,7 @@ export const servePipelineHttp = async <
           if (!item.ok) {
             if (item.error.kind === 'aborted') {
               streamError = 'Stream aborted';
-              teardown(item.error.reason);
+              teardown();
               controller.close();
               return;
             }
@@ -360,7 +338,7 @@ export const servePipelineHttp = async <
         }
       } catch (error) {
         streamError = error instanceof Error ? error.message : String(error);
-        if (!hostAbortController.signal.aborted) {
+        if (!tornDown && !inboundSignal.aborted) {
           dump?.failed(error);
         }
         teardown();
@@ -373,7 +351,7 @@ export const servePipelineHttp = async <
         : reason !== undefined
           ? String(reason)
           : 'Client cancelled response stream';
-      teardown(reason ?? new DOMException('Client cancelled response stream', 'AbortError'));
+      teardown();
     },
   }, { highWaterMark: 0 });
 

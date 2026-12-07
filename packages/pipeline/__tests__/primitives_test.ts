@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   compile,
   createHostScope,
-  createLogger,
   defineSpace,
   deleteHeader,
   err,
@@ -18,14 +17,13 @@ import {
   required,
   secret,
   setHeader,
-  withStageLogger,
 } from '../src/index.ts';
-import type { HttpHeaders, LogEntry, LoggedServices } from '../src/index.ts';
+import type { HttpHeaders, LogEntry } from '../src/index.ts';
 import { unwrapSecret } from '../src/transport.ts';
 
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
 
-describe('Floway pipeline adapters (Result, Secret, HttpHeaders, Logger, withStageLogger)', () => {
+describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)', () => {
   it('constructs and distinguishes ok and err Result values', () => {
     const a = ok(42);
     const b = err('boom');
@@ -95,8 +93,8 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, Logger, withSta
     ]);
   });
 
-  it('redacts Secret values in structured logs via withStageLogger, preserves error identity, distinguishes DAG from cycles, and routes background errors through createHostScope', async () => {
-    const space = defineSpace<{ token: ReturnType<typeof secret<string>> }, { ok: boolean }, LoggedServices>();
+  it('redacts Secret values in scope.log entries, preserves error identity, distinguishes DAG from cycles, and routes background errors through createHostScope', async () => {
+    const space = defineSpace<{ token: ReturnType<typeof secret<string>> }, { ok: boolean }>();
     const cause = new Error('root-cause');
     const boom = new Error('outer-error', { cause });
     const bgBoom = new Error('detached-boom');
@@ -105,65 +103,62 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, Logger, withSta
     const cyclicNode: Record<string, unknown> = { label: 'loop' };
     cyclicNode.self = cyclicNode;
 
-    const tail = space.defineStage({
+    const tail = space.stage.terminal({
       name: 'logger-stage',
-      needs: { token: required },
-      returns: { ok: required },
+      request: { token: required },
+      response: { ok: required },
       execute: async (facts, scope) => {
-        scope.services.log.info('handling request', {
+        scope.log.info('handling request', {
           token: facts.token,
           nested: { auth: facts.token, items: [facts.token, 'visible'] },
           dag: { first: sharedDagNode, second: sharedDagNode },
           cycle: cyclicNode,
         });
-        scope.services.log.error('reported error', boom, { credential: facts.token });
-        scope.services.log.error('reported plain object error', thrownPlainObject);
+        scope.log.error('reported error', boom, { credential: facts.token });
+        scope.log.error('reported plain object error', thrownPlainObject);
         scope.detach(() => { throw bgBoom; });
         return { ok: true };
       },
     });
 
     const compiled = compile(space.compose('logger-demo', {
-      entry: { token: required },
-      exit: { ok: required },
-      tail,
+      request: { token: required },
+      response: { ok: required },
+      stages: [tail],
     }));
 
     const logs: LogEntry[] = [];
     const bg: Promise<unknown>[] = [];
-    const rootLog = createLogger(entryLog => { logs.push(entryLog); });
     const host = createHostScope({
       signal: new AbortController().signal,
       waitUntil: p => { bg.push(p); },
-      log: rootLog,
+      onLog: entryLog => { logs.push(entryLog); },
     });
 
-    const call = host.run(
-      compiled,
-      { token: secret('top-secret') },
-      { services: { log: rootLog }, deriveServices: withStageLogger },
-    );
+    const call = host.run(compiled, { token: secret('top-secret') }, {});
     await call;
     host.cancel(call);
     host.close();
     await Promise.allSettled(bg);
 
     expect(logs).toHaveLength(4);
+    expect(logs[0]?.stage).toBe('logger-stage');
     expect(logs[0]?.fields).toEqual({
-      stage: 'logger-stage',
       token: '[REDACTED]',
       nested: { auth: '[REDACTED]', items: ['[REDACTED]', 'visible'] },
       dag: { first: { id: 1, tag: 'shared' }, second: { id: 1, tag: 'shared' } },
       cycle: { label: 'loop', self: '[Circular]' },
     });
+    expect(logs[1]?.stage).toBe('logger-stage');
     expect(logs[1]?.error).toBe(boom);
     expect((logs[1]?.error as Error).cause).toBe(cause);
     expect(logs[1]?.fields).toEqual({
-      stage: 'logger-stage',
       credential: '[REDACTED]',
     });
+    expect(logs[2]?.stage).toBe('logger-stage');
     expect(logs[2]?.error).toBe(thrownPlainObject);
-    expect(logs[2]?.fields).toEqual({ stage: 'logger-stage' });
+    expect(logs[2]?.fields).toBeUndefined();
+    expect(logs[3]?.stage).toBe('pipeline:host');
     expect(logs[3]?.error).toBe(bgBoom);
     expect(logs[3]?.message).toBe('Background detached worker failed');
   });

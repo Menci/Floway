@@ -150,7 +150,7 @@ const runOp = async <Op extends UpstreamOp>(
     upstream: toUpstreamSnapshot(currentRecord),
     model: args.model,
     payload: args.payload,
-  }, { services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }) });
+  }, stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }));
 
   let answer!: UpstreamPipelineExit<Op>;
   try {

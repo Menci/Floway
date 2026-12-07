@@ -1,5 +1,5 @@
 import { chatgptModelUsesResponsesLite } from '../../../../models.ts';
-import { required, type Stage } from '@floway-dev/pipeline';
+import { required, type Step } from '@floway-dev/pipeline';
 import {
   defineUpstreamOpSpace,
   type UpstreamModel,
@@ -62,20 +62,18 @@ export const stripChatGPTUnsupportedFields = <TPayload extends object>(payload: 
 
 export const createShapeChatGPTResponsesStage = <Op extends ChatGPTResponsesOp>(
   op: Op,
-): Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = defineUpstreamOpSpace<Op>();
 
-  return space.defineStage({
+  return space.stage.step({
     name: `chatgpt:${op}:shape`,
-    needs: {
-      model: required,
-      payload: required,
-    },
-    through: {
-      request: {
-        provides: {
-          payload: required,
-        },
+    request: {
+      needs: {
+        model: required,
+        payload: required,
+      },
+      provides: {
+        payload: required,
       },
     },
     execute: async (facts, scope) => {

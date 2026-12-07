@@ -280,29 +280,27 @@ const persistCompactionOutput = async (
 // Consolidated stateful session stages sharing one input-preparation and
 // output-persistence implementation across HTTP generate, HTTP compact, and
 // WebSocket turns.
-export const openaiResponsesHttpSessionStage = openaiResponsesHttpSpace.defineStage({
+export const openaiResponsesHttpSessionStage = openaiResponsesHttpSpace.stage.step({
   name: 'openai-responses:session',
-  needs: {
-    payload: required,
-    delivery: required,
-  },
-  through: {
-    request: {
-      provides: {
-        payload: required,
-      },
+  request: {
+    needs: {
+      payload: required,
+      delivery: required,
     },
-    response: {
-      needs: {
-        http: required,
-        outcome: required,
-      },
-      provides: {
-        outcome: required,
-      },
+    provides: {
+      payload: required,
     },
   },
-  returns: {
+  response: {
+    needs: {
+      http: required,
+      outcome: required,
+    },
+    provides: {
+      outcome: required,
+    },
+  },
+  shortCircuit: {
     http: required,
     outcome: required,
   },
@@ -335,28 +333,26 @@ export const openaiResponsesHttpSessionStage = openaiResponsesHttpSpace.defineSt
   },
 });
 
-export const openaiResponsesCompactSessionStage = openaiResponsesCompactSpace.defineStage({
+export const openaiResponsesCompactSessionStage = openaiResponsesCompactSpace.stage.step({
   name: 'openai-responses:compact:session',
-  needs: {
-    payload: required,
-  },
-  through: {
-    request: {
-      provides: {
-        payload: required,
-      },
+  request: {
+    needs: {
+      payload: required,
     },
-    response: {
-      needs: {
-        http: required,
-        outcome: required,
-      },
-      provides: {
-        outcome: required,
-      },
+    provides: {
+      payload: required,
     },
   },
-  returns: {
+  response: {
+    needs: {
+      http: required,
+      outcome: required,
+    },
+    provides: {
+      outcome: required,
+    },
+  },
+  shortCircuit: {
     http: required,
     outcome: required,
   },
@@ -388,31 +384,29 @@ export const openaiResponsesCompactSessionStage = openaiResponsesCompactSpace.de
   },
 });
 
-export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketSpace.defineStage({
+export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketSpace.stage.step({
   name: 'openai-responses:ws-session',
-  needs: {
-    payload: required,
-    delivery: required,
-    'ws.responseId': optional,
-    'ws.sessionId': optional,
-  },
-  through: {
-    request: {
-      provides: {
-        payload: required,
-      },
+  request: {
+    needs: {
+      payload: required,
+      delivery: required,
+      'ws.responseId': optional,
+      'ws.sessionId': optional,
     },
-    response: {
-      needs: {
-        http: required,
-        outcome: required,
-      },
-      provides: {
-        outcome: required,
-      },
+    provides: {
+      payload: required,
     },
   },
-  returns: {
+  response: {
+    needs: {
+      http: required,
+      outcome: required,
+    },
+    provides: {
+      outcome: required,
+    },
+  },
+  shortCircuit: {
     http: required,
     outcome: required,
   },

@@ -39,13 +39,11 @@ const errorEvent = (): OpenAIResponsesStreamEventEx =>
 
 const space = defineCopilotOpSpace<'openaiResponses'>();
 
-export const abortOnToolArgumentWhitespaceStage = space.defineStage({
+export const abortOnToolArgumentWhitespaceStage = space.stage.step({
   name: 'copilot:openai-responses:abort-on-tool-argument-whitespace',
-  through: {
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
-    },
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);
@@ -70,7 +68,7 @@ export const abortOnToolArgumentWhitespaceStage = space.defineStage({
           whitespaceByIndex.set(event.output_index, count);
 
           if (exceeded) {
-            producer.services.log.warn('Copilot: infinite whitespace detected in OpenAI Responses function call arguments, aborting stream');
+            producer.log.warn('Copilot: infinite whitespace detected in OpenAI Responses function call arguments, aborting stream');
             yield ok(errorEvent());
             reader.discard();
             return;

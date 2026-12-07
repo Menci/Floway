@@ -47,17 +47,15 @@ const configFromSnapshot = (upstream: UpstreamSnapshot): CustomUpstreamConfig =>
 // Admission only carries inbound headers whose value comes from the client
 // (`value === null`). A configured rule supplies its own value in `prepare`, so
 // the client's copy is neither admitted nor forwarded.
-export const filterCustomIngressHeadersStage = upstreamBaseSpace.defineStage({
+export const filterCustomIngressHeadersStage = upstreamBaseSpace.stage.step({
   name: 'custom:filter-headers',
-  needs: {
-    'http.headers': required,
-    upstream: required,
-  },
-  through: {
-    request: {
-      provides: {
-        'http.headers': required,
-      },
+  request: {
+    needs: {
+      'http.headers': required,
+      upstream: required,
+    },
+    provides: {
+      'http.headers': required,
     },
   },
   execute: async (facts, scope) => {

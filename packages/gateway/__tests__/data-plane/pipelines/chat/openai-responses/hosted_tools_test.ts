@@ -436,35 +436,36 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       defaultFlags: Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults,
       pipelines: {
         openaiImagesGenerations: imgSpace.compose('test:image-stream-upstream', {
-          entry: UPSTREAM_PIPELINE_ENTRY,
-          exit: UPSTREAM_PIPELINE_EXIT,
-          stages: [],
-          tail: imgSpace.defineStage({
-            name: 'test:image-stream-upstream',
-            needs: UPSTREAM_PIPELINE_ENTRY,
-            returns: UPSTREAM_PIPELINE_EXIT,
-            execute: async (req, scope) => {
-              seenImagePayloads.push(req.payload);
-              const stream = createStream<Result<OpenAIImagesStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
-                const p0 = { type: 'image_generation.partial_image', partial_image_index: 0, b64_json: 'PARTIAL_0', output_format: 'png' };
-                const p1 = { type: 'image_generation.partial_image', partial_image_index: 1, b64_json: 'PARTIAL_1', output_format: 'png' };
-                const done = {
-                  type: 'image_generation.completed',
-                  b64_json: 'FINAL_IMAGE_B64',
-                  output_format: 'png',
-                  size: '1024x1024',
-                  usage: { input_tokens: 15, output_tokens: 40 },
+          request: UPSTREAM_PIPELINE_ENTRY,
+          response: UPSTREAM_PIPELINE_EXIT,
+          stages: [
+            imgSpace.stage.terminal({
+              name: 'test:image-stream-upstream',
+              request: UPSTREAM_PIPELINE_ENTRY,
+              response: UPSTREAM_PIPELINE_EXIT,
+              execute: async (req, scope) => {
+                seenImagePayloads.push(req.payload);
+                const stream = createStream<Result<OpenAIImagesStreamItem, UpstreamStreamError>>(scope, () => (async function* () {
+                  const p0 = { type: 'image_generation.partial_image', partial_image_index: 0, b64_json: 'PARTIAL_0', output_format: 'png' };
+                  const p1 = { type: 'image_generation.partial_image', partial_image_index: 1, b64_json: 'PARTIAL_1', output_format: 'png' };
+                  const done = {
+                    type: 'image_generation.completed',
+                    b64_json: 'FINAL_IMAGE_B64',
+                    output_format: 'png',
+                    size: '1024x1024',
+                    usage: { input_tokens: 15, output_tokens: 40 },
+                  };
+                  yield ok({ frame: sseFrame(JSON.stringify(p0), 'image_generation.partial_image'), event: p0 });
+                  yield ok({ frame: sseFrame(JSON.stringify(p1), 'image_generation.partial_image'), event: p1 });
+                  yield ok({ frame: sseFrame(JSON.stringify(done), 'image_generation.completed'), event: done });
+                })());
+                return {
+                  http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
+                  outcome: streamOutcome(stream),
                 };
-                yield ok({ frame: sseFrame(JSON.stringify(p0), 'image_generation.partial_image'), event: p0 });
-                yield ok({ frame: sseFrame(JSON.stringify(p1), 'image_generation.partial_image'), event: p1 });
-                yield ok({ frame: sseFrame(JSON.stringify(done), 'image_generation.completed'), event: done });
-              })());
-              return {
-                http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-                outcome: streamOutcome(stream),
-              };
-            },
-          }),
+              },
+            }),
+          ],
         }),
       },
       getModels: async () => [],
@@ -549,7 +550,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(imageUsageRows[0]!.metrics.find(m => m.metric === 'output_tokens')?.quantity).toBe('40');
   });
 
-  it('propagates a second-round producer.next child panic cleanly as a stream panic while discarding the child call', async () => {
+  it('propagates a second-round producer.next child panic cleanly as a stream panic while cancelling the child call', async () => {
     const env = createTestPipelineEnv({
       runDirectFetch: async () => new Response('ok'),
     });
@@ -597,13 +598,13 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     // Headers already flushed after round 1 emitted response.created; encode-http catches the
-    // propagated stream panic cleanly (no undiscarded child call error!) and emits error + response.failed + [DONE].
+    // propagated stream panic cleanly (no uncancelled child call error!) and emits error + response.failed + [DONE].
     expect(response.status).toBe(200);
     const frames = parseSseEvents(bodyText);
     const errFrame = frames.find(f => f.event === 'error');
     expect(errFrame).toBeDefined();
     expect(errFrame!.data).toContain('round 2 upstream panic boom');
-    expect(errFrame!.data).not.toContain('undiscarded');
+    expect(errFrame!.data).not.toContain('uncancelled');
     expect(frames.some(f => f.event === 'response.failed')).toBe(true);
     expect(frames.at(-1)?.data).toBe('[DONE]');
   });

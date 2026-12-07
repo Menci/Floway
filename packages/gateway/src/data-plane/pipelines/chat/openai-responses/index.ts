@@ -71,7 +71,7 @@ import {
 } from '../common/space.ts';
 import { createStreamCompletenessStage } from '../common/stream-completeness.ts';
 import { createTranslateEdge, executePairwiseTranslation } from '../common/translate.ts';
-import { compile, required, type CompiledPipeline } from '@floway-dev/pipeline';
+import { compile, type CompiledPipeline } from '@floway-dev/pipeline';
 import type { BillableUsage, ProtocolFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEvent } from '@floway-dev/protocols/openai-chat-completions';
 import {
@@ -110,8 +110,8 @@ export const createOpenAIResponsesEgress = (
   plugins: readonly UpstreamPlugin[],
 ): ChatBodyPipeline<'openaiResponses'> =>
   openaiResponsesBodySpace.compose('gateway:openai-responses:egress', {
-    entry: CHAT_BODY_ENTRY,
-    exit: CHAT_BODY_EXIT,
+    request: CHAT_BODY_ENTRY,
+    response: CHAT_BODY_EXIT,
     stages: [
       createMeteringStage<'openaiResponses'>({
         name: 'openai-responses:metering',
@@ -158,19 +158,18 @@ export const createOpenAIResponsesEgress = (
           };
         },
       }),
+      createDispatchUpstreamStage('openaiResponses', {
+        name: 'openai-responses:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(plugins, 'openaiResponses')),
     ],
-    tail: createDispatchUpstreamStage('openaiResponses', {
-      name: 'openai-responses:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(plugins, 'openaiResponses'),
   });
 
-const dispatchTargetStage = openaiResponsesBodySpace.defineStage({
+const dispatchTargetStage = openaiResponsesBodySpace.stage.branch({
   name: 'openai-responses:route-body',
-  needs: CHAT_BODY_ENTRY,
-  returns: CHAT_BODY_EXIT,
-  into: {
+  request: CHAT_BODY_ENTRY,
+  shortCircuit: CHAT_BODY_EXIT,
+  to: {
     self: {
       response: {
         needs: CHAT_BODY_EXIT,
@@ -183,7 +182,7 @@ const dispatchTargetStage = openaiResponsesBodySpace.defineStage({
   execute: async (facts, scope) => {
     const targetApi = openaiResponsesTarget.pick(facts.model.endpoints);
     if (targetApi === 'openaiResponses') {
-      return await scope.into.self(facts);
+      return await scope.to.self(facts);
     }
 
     if (targetApi === 'anthropicMessages') {
@@ -199,7 +198,7 @@ const dispatchTargetStage = openaiResponsesBodySpace.defineStage({
           return { ...trip, target: { body: trip.target, anthropicBeta: [] } };
         },
         renderInputError: error => openaiResponsesInputProtocolError(error),
-        callTarget: targetPayload => scope.into.anthropicMessages({ ...facts, payload: targetPayload }),
+        callTarget: targetPayload => scope.to.anthropicMessages({ ...facts, payload: targetPayload }),
       });
       return translated.answer;
     }
@@ -218,7 +217,7 @@ const dispatchTargetStage = openaiResponsesBodySpace.defineStage({
           return { ...trip, target };
         },
         renderInputError: error => openaiResponsesInputProtocolError(error),
-        callTarget: targetPayload => scope.into.geminiGenerateContent({ ...facts, payload: targetPayload }),
+        callTarget: targetPayload => scope.to.geminiGenerateContent({ ...facts, payload: targetPayload }),
       });
       return translated.answer;
     }
@@ -240,7 +239,7 @@ const dispatchTargetStage = openaiResponsesBodySpace.defineStage({
         };
       },
       renderInputError: error => openaiResponsesInputProtocolError(error),
-      callTarget: targetPayload => scope.into.openaiChatCompletions({ ...facts, payload: targetPayload }),
+      callTarget: targetPayload => scope.to.openaiChatCompletions({ ...facts, payload: targetPayload }),
     });
     return translated.answer;
   },
@@ -252,8 +251,8 @@ export const createOpenAIResponsesBody = (
   const egress = createOpenAIResponsesEgress(deps.plugins);
 
   return openaiResponsesBodySpace.compose('gateway:openai-responses:body', {
-    entry: CHAT_BODY_ENTRY,
-    exit: CHAT_BODY_EXIT,
+    request: CHAT_BODY_ENTRY,
+    response: CHAT_BODY_EXIT,
     stages: [
       normalizeAssistantInputStage,
       agentMessageShimStage,
@@ -264,49 +263,28 @@ export const createOpenAIResponsesBody = (
       disableReasoningOnForcedToolChoiceStage,
       normalizeEmptyToolsToolChoiceStage,
       stripPromptCacheKeyStage,
+      dispatchTargetStage.to({
+        self: egress,
+        anthropicMessages: deps.peerBodies.anthropicMessages,
+        geminiGenerateContent: deps.peerBodies.geminiGenerateContent,
+        openaiChatCompletions: deps.peerBodies.openaiChatCompletions,
+      }),
     ],
-    tail: dispatchTargetStage,
-    targets: {
-      self: egress,
-      anthropicMessages: deps.peerBodies.anthropicMessages,
-      geminiGenerateContent: deps.peerBodies.geminiGenerateContent,
-      openaiChatCompletions: deps.peerBodies.openaiChatCompletions,
-    },
   });
 };
 
-const httpEnterBodyStage = openaiResponsesHttpSpace.defineStage({
+const httpEnterBodyStage = openaiResponsesHttpSpace.stage.branch({
   name: 'openai-responses:enter-body',
-  needs: {
-    'http.headers': required,
-    candidate: required,
-    upstream: required,
-    model: required,
-    payload: required,
-    delivery: required,
-    modelId: required,
-    attemptTarget: required,
-  },
-  into: {
+  request: CHAT_BODY_ENTRY,
+  to: {
     body: {
       space: openaiResponsesBodySpace,
-      request: {
-        consumes: ['delivery', 'modelId', 'attemptTarget'],
-      },
       response: {
         needs: CHAT_BODY_EXIT,
       },
     },
   },
-  execute: async (facts, scope) => {
-    const {
-      delivery: _delivery,
-      modelId: _modelId,
-      attemptTarget: _attemptTarget,
-      ...bodyFacts
-    } = facts;
-    return await scope.into.body(bodyFacts);
-  },
+  execute: async (facts, scope) => await scope.to.body(facts),
 });
 
 export const createOpenAIResponsesEntries = (
@@ -315,8 +293,8 @@ export const createOpenAIResponsesEntries = (
   const body = deps.body ?? createOpenAIResponsesBody(deps);
 
   const httpPipeline = openaiResponsesHttpSpace.compose('gateway:openai-responses', {
-    entry: HTTP_PIPELINE_ENTRY,
-    exit: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_ENTRY,
+    response: HTTP_PIPELINE_EXIT,
     stages: [
       parseOpenAIResponsesHttpStage,
       encodeOpenAIResponsesHttpStage,
@@ -341,9 +319,8 @@ export const createOpenAIResponsesEntries = (
       }),
       openaiResponsesAffinityEgressStage,
       serializeStreamItemsStage,
+      httpEnterBodyStage.to({ body }),
     ],
-    tail: httpEnterBodyStage,
-    targets: { body },
   });
 
   const httpEntry = compile(httpPipeline);

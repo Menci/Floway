@@ -25,13 +25,11 @@ const space = copilotBaseSpace.extend<{ payload: { readonly input: readonly Cano
  * - https://github.com/caozhiyuan/copilot-api/blob/cd8207cb70ede07771bf37a04accfbf2af76d980/src/routes/responses/utils.ts#L75-L87
  *   (`hasAgentInitiator`)
  */
-export const setInitiatorHeaderStage = space.defineStage({
+export const setInitiatorHeaderStage = space.stage.step({
   name: 'copilot:openai-responses:set-initiator-header',
-  needs: { payload: required, 'copilot.headers': required },
-  through: {
-    request: {
-      provides: { 'copilot.headers': required },
-    },
+  request: {
+    needs: { payload: required, 'copilot.headers': required },
+    provides: { 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     const lastItem: CanonicalOpenAIResponsesInputItem | undefined = facts.payload.input.at(-1);

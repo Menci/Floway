@@ -48,7 +48,6 @@ import {
 } from '../common/index.ts';
 import {
   compile,
-  required,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import {
@@ -86,8 +85,8 @@ export const createAnthropicMessagesBody = (
   deps: CreateAnthropicMessagesBodyDeps,
 ): ChatBodyPipeline<'anthropicMessages'> => {
   const egress = anthropicMessagesSpace.compose('gateway:anthropic-messages:egress', {
-    entry: CHAT_BODY_ENTRY,
-    exit: CHAT_BODY_EXIT,
+    request: CHAT_BODY_ENTRY,
+    response: CHAT_BODY_EXIT,
     stages: [
       createMeteringStage<'anthropicMessages'>({
         name: 'anthropic-messages:metering',
@@ -98,19 +97,18 @@ export const createAnthropicMessagesBody = (
       }),
       anthropicMessagesShapeEgressStage,
       anthropicMessagesStreamCompletenessStage,
+      createDispatchUpstreamStage('anthropicMessages', {
+        name: 'anthropic-messages:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessages')),
     ],
-    tail: createDispatchUpstreamStage('anthropicMessages', {
-      name: 'anthropic-messages:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(deps.plugins, 'anthropicMessages'),
   });
 
-  const routeTail = anthropicMessagesSpace.defineStage({
+  const routeTail = anthropicMessagesSpace.stage.branch({
     name: 'anthropic-messages:route-body',
-    needs: CHAT_BODY_ENTRY,
-    returns: CHAT_BODY_EXIT,
-    into: {
+    request: CHAT_BODY_ENTRY,
+    shortCircuit: CHAT_BODY_EXIT,
+    to: {
       self: {
         response: { needs: CHAT_BODY_EXIT },
       },
@@ -121,7 +119,7 @@ export const createAnthropicMessagesBody = (
     execute: async (facts, scope) => {
       const targetApi = anthropicMessagesGenerateTarget.pick(facts.model.endpoints);
       if (targetApi === 'anthropicMessages') {
-        return await scope.into.self(facts);
+        return await scope.to.self(facts);
       }
 
       if (targetApi === 'openaiResponses') {
@@ -136,7 +134,7 @@ export const createAnthropicMessagesBody = (
             options,
           ),
           renderInputError: anthropicMessagesInputError,
-          callTarget: targetPayload => scope.into.openaiResponses({ ...facts, payload: targetPayload }),
+          callTarget: targetPayload => scope.to.openaiResponses({ ...facts, payload: targetPayload }),
         });
         return translated.answer;
       }
@@ -164,7 +162,7 @@ export const createAnthropicMessagesBody = (
             >;
           },
           renderInputError: anthropicMessagesInputError,
-          callTarget: targetPayload => scope.into.openaiChatCompletions({ ...facts, payload: targetPayload }),
+          callTarget: targetPayload => scope.to.openaiChatCompletions({ ...facts, payload: targetPayload }),
         });
         return translated.answer;
       }
@@ -188,27 +186,26 @@ export const createAnthropicMessagesBody = (
           };
         },
         renderInputError: anthropicMessagesInputError,
-        callTarget: targetPayload => scope.into.geminiGenerateContent({ ...facts, payload: targetPayload }),
+        callTarget: targetPayload => scope.to.geminiGenerateContent({ ...facts, payload: targetPayload }),
       });
       return translated.answer;
     },
   });
 
   return anthropicMessagesSpace.compose('gateway:anthropic-messages:body', {
-    entry: CHAT_BODY_ENTRY,
-    exit: CHAT_BODY_EXIT,
+    request: CHAT_BODY_ENTRY,
+    response: CHAT_BODY_EXIT,
     stages: [
       answerClaudeCodeProbeStage,
       anthropicMessagesWebSearchShimStage,
       anthropicMessagesShapeBodyStage,
+      routeTail.to({
+        self: egress,
+        openaiResponses: deps.peerBodies.openaiResponses,
+        openaiChatCompletions: deps.peerBodies.openaiChatCompletions,
+        geminiGenerateContent: deps.peerBodies.geminiGenerateContent,
+      }),
     ],
-    tail: routeTail,
-    targets: {
-      self: egress,
-      openaiResponses: deps.peerBodies.openaiResponses,
-      openaiChatCompletions: deps.peerBodies.openaiChatCompletions,
-      geminiGenerateContent: deps.peerBodies.geminiGenerateContent,
-    },
   });
 };
 
@@ -228,28 +225,16 @@ export const createAnthropicMessagesEntries = (
 ): AnthropicMessagesEntries => {
   const body = deps.body ?? createAnthropicMessagesBody(deps);
 
-  const enterBodyStage = anthropicMessagesSpace.defineStage({
+  const enterBodyStage = anthropicMessagesSpace.stage.branch({
     name: 'anthropic-messages:enter-body',
-    needs: {
-      ...CHAT_BODY_ENTRY,
-      modelId: required,
-      attemptTarget: required,
-    },
-    into: {
-      body: {
-        request: { consumes: ['modelId', 'attemptTarget'] },
-        response: { needs: CHAT_BODY_EXIT },
-      },
-    },
-    execute: async (facts, scope) => {
-      const { modelId: _modelId, attemptTarget: _attemptTarget, ...bodyFacts } = facts;
-      return await scope.into.body(bodyFacts);
-    },
+    request: CHAT_BODY_ENTRY,
+    to: { body: { response: { needs: CHAT_BODY_EXIT } } },
+    execute: async (facts, scope) => await scope.to.body(facts),
   });
 
   const generatePipeline = anthropicMessagesSpace.compose('gateway:anthropic-messages', {
-    entry: HTTP_PIPELINE_ENTRY,
-    exit: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_ENTRY,
+    response: HTTP_PIPELINE_EXIT,
     stages: [
       parseAnthropicMessagesHttpStage,
       createEncodeAnthropicMessagesHttpStage(deps.encodeOptions),
@@ -271,9 +256,8 @@ export const createAnthropicMessagesEntries = (
         source: 'attemptTargets',
       }),
       anthropicMessagesAffinityEgressStage,
+      enterBodyStage.to({ body }),
     ],
-    tail: enterBodyStage,
-    targets: { body },
   });
 
   return {

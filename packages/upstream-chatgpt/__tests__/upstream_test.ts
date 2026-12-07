@@ -158,7 +158,7 @@ describe('chatgptUpstreamPlugin', () => {
         ],
         stream: true,
       },
-    }, { services: stubUpstreamServices({ repo: runtimeRepo }) });
+    }, stubUpstreamServices({ repo: runtimeRepo }));
 
     const answer = await call;
     expect(answer.outcome.kind).toBe('stream');
@@ -216,7 +216,7 @@ describe('chatgptUpstreamPlugin', () => {
         }],
         parameters: { prompt: 'make it blue' },
       },
-    }, { services: stubUpstreamServices({ repo: runtimeRepo }) });
+    }, stubUpstreamServices({ repo: runtimeRepo }));
 
     const answer = await call;
     host.cancel(call);

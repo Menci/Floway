@@ -184,29 +184,29 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       runDirectFetch: async () => new Response('ok'),
     });
     const miniEntry = compile(openaiResponsesHttpSpace.compose('test:slow-stream', {
-      entry: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      exit: { 'http.status': required, 'http.headers': required, 'http.body': required },
+      request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
+      response: { 'http.status': required, 'http.headers': required, 'http.body': required },
       stages: [
         parseOpenAIResponsesHttpStage,
         createEncodeOpenAIResponsesHttpStage({ keepAliveIntervalMs: 15 }),
+        openaiResponsesHttpSpace.stage.terminal({
+          name: 'test:slow-stream',
+          request: { payload: required },
+          response: { http: required, outcome: required },
+          execute: async (_req, scope) => {
+            const stream = createStream(scope, () => (async function* () {
+              await new Promise(resolve => setTimeout(resolve, 45));
+              for (const event of makeSimpleResponseEvents({ text: 'after pause' })) {
+                yield ok(event);
+              }
+            })());
+            return {
+              http: { status: 200, statusText: 'OK', headers: [] },
+              outcome: streamOutcome(stream),
+            };
+          },
+        }),
       ],
-      tail: openaiResponsesHttpSpace.defineStage({
-        name: 'test:slow-stream',
-        needs: { payload: required },
-        returns: { http: required, outcome: required },
-        execute: async (_req, scope) => {
-          const stream = createStream(scope, () => (async function* () {
-            await new Promise(resolve => setTimeout(resolve, 45));
-            for (const event of makeSimpleResponseEvents({ text: 'after pause' })) {
-              yield ok(event);
-            }
-          })());
-          return {
-            http: { status: 200, statusText: 'OK', headers: [] },
-            outcome: streamOutcome(stream),
-          };
-        },
-      }),
     }));
 
     const { response, bodyText } = await invokeHttpEntry(miniEntry, env, {

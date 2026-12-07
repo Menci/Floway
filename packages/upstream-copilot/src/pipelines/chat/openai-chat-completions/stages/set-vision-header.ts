@@ -12,13 +12,11 @@ const space = defineCopilotOpSpace<'openaiChatCompletions'>();
  * References:
  * - https://github.com/caozhiyuan/copilot-api/blob/cd0d0182eb4b9bf68a3376dc79728afa7f42ce07/src/services/copilot/create-chat-completions.ts#L28-L49
  */
-export const setVisionHeaderStage = space.defineStage({
+export const setVisionHeaderStage = space.stage.step({
   name: 'copilot:openai-chat-completions:set-vision-header',
-  needs: { payload: required, 'copilot.headers': required },
-  through: {
-    request: {
-      provides: { 'copilot.headers': required },
-    },
+  request: {
+    needs: { payload: required, 'copilot.headers': required },
+    provides: { 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     const hasImage = facts.payload.messages.some(

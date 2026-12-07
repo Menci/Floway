@@ -17,7 +17,6 @@ import {
   ok,
   required,
   transformStream,
-  withStageLogger,
   type CompiledPipeline,
   type HttpHeaders,
   type Result,
@@ -78,7 +77,7 @@ export interface HostedToolsSubRequestEntries {
 
 export interface HostedToolSubRequestHandle<O> {
   readonly answer: O;
-  readonly release: (abort?: boolean) => void;
+  readonly release: () => void;
 }
 
 export interface HostedToolProducerContext {
@@ -1285,32 +1284,30 @@ export const prepareHostedToolsRequest = async (
 export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedToolsStageOptions) => {
   const registrations = options.registrations ?? DEFAULT_HOSTED_TOOL_REGISTRATIONS;
 
-  return openaiResponsesBodySpace.defineStage({
+  return openaiResponsesBodySpace.stage.step({
     name: 'openai-responses:hosted-tools',
-    needs: {
-      'http.headers': required,
-      candidate: required,
-      upstream: required,
-      model: required,
-      payload: required,
-    },
-    through: {
-      request: {
-        provides: {
-          payload: required,
-        },
+    request: {
+      needs: {
+        'http.headers': required,
+        candidate: required,
+        upstream: required,
+        model: required,
+        payload: required,
       },
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        provides: {
-          outcome: required,
-        },
+      provides: {
+        payload: required,
       },
     },
-    returns: {
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      provides: {
+        outcome: required,
+      },
+    },
+    shortCircuit: {
       http: required,
       outcome: required,
     },
@@ -1357,10 +1354,9 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
             return call;
           };
 
-          const releaseCall = (call: Promise<unknown>, abort: boolean): void => {
+          const releaseCall = (call: Promise<unknown>): void => {
             if (!activeCalls.delete(call)) return;
-            if (abort) producer.cancel(call);
-            else producer.discard(call);
+            producer.cancel(call);
           };
 
           const openSubRequest = async <I, O>(
@@ -1368,19 +1364,16 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
             subFacts: I,
           ): Promise<HostedToolSubRequestHandle<O>> => {
             const call = trackCall(
-              producer.run(entry, subFacts, {
-                services: producer.services.subRequestServices(),
-                deriveServices: withStageLogger,
-              }),
+              producer.run(entry, subFacts, producer.services.subRequestServices()),
             );
             try {
               const answer = await call;
               return {
                 answer,
-                release: (abort = false) => releaseCall(call, abort),
+                release: () => releaseCall(call),
               };
             } catch (error) {
-              releaseCall(call, true);
+              releaseCall(call);
               throw error;
             }
           };
@@ -1394,7 +1387,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
               try {
                 return opened.answer;
               } finally {
-                opened.release(false);
+                opened.release();
               }
             },
           };
@@ -1430,7 +1423,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                 activeReaders.delete(activeTurnReader);
                 currentReader = null;
                 if (currentNextCall !== null) {
-                  releaseCall(currentNextCall, false);
+                  releaseCall(currentNextCall);
                   currentNextCall = null;
                 }
               }
@@ -1541,15 +1534,15 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
               try {
                 nextAnswer = await nextCall;
               } catch (panic) {
-                // Explicitly discard the rejected child call before propagating
+                // Explicitly cancel the rejected child call before propagating
                 // the later-round panic as a stream panic.
-                releaseCall(nextCall, true);
+                releaseCall(nextCall);
                 currentNextCall = null;
                 throw panic;
               }
 
               if (nextAnswer.outcome.kind === 'error') {
-                releaseCall(nextCall, false);
+                releaseCall(nextCall);
                 currentNextCall = null;
                 const event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
                   ...errorEventFromProtocolError(nextAnswer.outcome.error),
@@ -1564,7 +1557,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
               }
 
               if (nextAnswer.outcome.kind !== 'stream') {
-                releaseCall(nextCall, false);
+                releaseCall(nextCall);
                 currentNextCall = null;
                 throw new Error('Hosted tools expected a stream outcome from continuation round');
               }

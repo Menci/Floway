@@ -15,11 +15,12 @@ import type {
   Pipeline,
   Resource,
   Stage,
+  Step,
   Tail,
 } from '../src/index.ts';
 
 describe('Floway pipeline static typing, composition, and whole-graph compilation', () => {
-  it('enforces marker derivation, exact key checks in defineStage/compose, variance, non-widening CompiledPipeline, and parent-space stage reuse', async () => {
+  it('enforces marker derivation, exact key checks, phantom passthrough brands, variance, non-widening CompiledPipeline, and parent-space stage reuse', async () => {
     interface BaseReq {
       base: string;
       opt?: number;
@@ -54,7 +55,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     void _missingReq;
     void _badUndefined;
 
-    // Variance checks for Pipeline<in I, out O, in S> and sound CompiledPipeline<I, O, S>.
+    // Variance checks for Pipeline<in Req, out Res, in S> and sound CompiledPipeline<Req, Res, S>.
     const narrowPipe = {} as Pipeline<{ a: string }, { out: string; extra: number }, BaseServices>;
     const widenedInputPipe: Pipeline<{ a: string; b: number }, { out: string }, ExtServices> = narrowPipe;
     void widenedInputPipe;
@@ -73,9 +74,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     const covOutCompiled: CompiledPipeline<{ a: string }, { out: string }, ExtServices> = checkedCompiled;
     void covOutCompiled;
 
-    // @ts-expect-error CompiledPipeline is invariant in I and blocks widening to sneak undeclared keys
+    // @ts-expect-error CompiledPipeline is invariant in Req and blocks widening to sneak undeclared keys
     const _badWidenCompiled: CompiledPipeline<{ a: string; undeclared: number }, { out: string }, BaseServices> = checkedCompiled;
-    // @ts-expect-error CompiledPipeline is invariant in I and blocks narrowing to omit required keys
+    // @ts-expect-error CompiledPipeline is invariant in Req and blocks narrowing to omit required keys
     const _badNarrowCompiled: CompiledPipeline<Record<never, never>, { out: string }, BaseServices> = checkedCompiled;
     void _badWidenCompiled;
     void _badNarrowCompiled;
@@ -84,75 +85,140 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     const baseSpace = defineSpace<BaseReq, BaseRes, BaseServices>();
     const extSpace = baseSpace.extend<{ added: boolean }, { extOut: boolean }, ExtServices>();
 
-    // ExactKeySpec rejects typo keys across defineStage and compose, and Stage vs Tail are disjoint.
-    const _typoChecks = (): void => {
-      baseSpace.defineStage({
-        name: 'typo-through',
+    // ExactKeySpec rejects typo keys across stage builders and compose; Step vs Tail vs unbound Branch are disjoint;
+    // phantom passthrough brands catch dropped open-set carriers at compile time.
+    const _staticChecks = (): void => {
+      baseSpace.stage.step({
+        name: 'typo-step',
         // @ts-expect-error `typoProv` is not in BaseReq
-        through: { request: { provides: { typoProv: required } } },
-        execute: async () => ({} as never),
+        request: { provides: { typoProv: required } },
+        execute: async (req, scope) => await scope.next(req as never),
       });
-      baseSpace.defineStage({
+      baseSpace.stage.terminal({
         name: 'typo-need',
         // @ts-expect-error `typoNeed` is not in BaseReq
-        needs: { typoNeed: required },
-        returns: { out: required },
-        execute: async () => ({} as never),
+        request: { typoNeed: required },
+        response: { out: required },
+        execute: async () => ({ out: 'x' }),
       });
-      baseSpace.defineStage({
+      baseSpace.stage.terminal({
         name: 'typo-tail',
-        needs: { base: required },
+        request: { base: required },
         // @ts-expect-error `typoOut` is not in BaseRes
-        returns: { typoOut: required },
+        response: { typoOut: required },
         execute: async () => ({} as never),
       });
-      const validTail: Tail<BaseReq, BaseRes, BaseServices> = baseSpace.defineStage({
+      const validTail: Tail<BaseReq, BaseRes, BaseServices> = baseSpace.stage.terminal({
         name: 'valid-tail',
-        needs: { base: required },
-        returns: { out: required },
+        request: { base: required },
+        response: { out: required },
         execute: async facts => ({ out: facts.base }),
       });
-      baseSpace.compose('typo-entry', {
-        // @ts-expect-error `typoEntry` is not in BaseReq
-        entry: { base: required, typoEntry: optional },
-        exit: { out: required },
-        tail: validTail,
+      const validStageUnion: Stage<BaseReq, BaseRes, BaseServices> = validTail;
+      void validStageUnion;
+
+      const unboundBranch = baseSpace.stage.branch({
+        name: 'unbound',
+        request: { base: required },
+        to: { go: { response: { needs: { out: required } } } },
+        execute: async (req, scope) => await scope.to.go(req),
       });
-      baseSpace.compose('typo-exit', {
-        entry: { base: required },
-        // @ts-expect-error `typoExit` is not in BaseRes
-        exit: { out: required, typoExit: optional },
-        tail: validTail,
+
+      baseSpace.compose('typo-request', {
+        // @ts-expect-error `typoReq` is not in BaseReq
+        request: { base: required, typoReq: optional },
+        response: { out: required },
+        stages: [validTail],
+      });
+      baseSpace.compose('typo-response', {
+        request: { base: required },
+        // @ts-expect-error `typoRes` is not in BaseRes
+        response: { out: required, typoRes: optional },
+        stages: [validTail],
+      });
+      baseSpace.compose('unbound-branch', {
+        request: { base: required },
+        response: { out: required },
+        // @ts-expect-error unbound branch must be bound with .to(targets) before compose
+        stages: [unboundBranch],
+      });
+      baseSpace.compose('empty-stages', {
+        request: { base: required },
+        response: { out: required },
+        // @ts-expect-error stages must end with a Tail
+        stages: [],
+      });
+
+      // Phantom passthrough brands catch dropped open-set carriers on step and branch.
+      baseSpace.stage.step({
+        name: 'forgot-req-spread',
+        request: { needs: { base: required }, provides: { flag: required } },
+        execute: async (req, scope) => {
+          // @ts-expect-error missing [REQUEST_PASSTHROUGH] brand — forgot `...req`
+          return await scope.next({ base: req.base, flag: 1 });
+        },
+      });
+      baseSpace.stage.step({
+        name: 'forgot-strip-consumed',
+        request: { needs: { base: required }, consumes: ['base'], provides: { flag: required } },
+        execute: async (req, scope) => {
+          // @ts-expect-error consumed key `base` must be stripped via destructuring
+          return await scope.next({ ...req, flag: 1 });
+        },
+      });
+      baseSpace.stage.step({
+        name: 'forgot-res-spread',
+        request: { needs: { base: required } },
+        response: { needs: { out: required }, provides: { out: required } },
+        // @ts-expect-error missing [RESPONSE_PASSTHROUGH] brand — forgot `...res`
+        execute: async (req, scope) => {
+          const res = await scope.next(req);
+          return { out: res.out };
+        },
+      });
+      baseSpace.stage.step({
+        name: 'swapped-req-as-res',
+        request: { needs: { base: required } },
+        // @ts-expect-error [REQUEST_PASSTHROUGH] is not assignable to [RESPONSE_PASSTHROUGH]
+        execute: async req => req,
+      });
+      baseSpace.stage.branch({
+        name: 'branch-forgot-req-spread',
+        request: { base: required },
+        to: { go: { response: { needs: { out: required } } } },
+        execute: async (req, scope) => {
+          // @ts-expect-error missing [REQUEST_PASSTHROUGH] brand on branch target call
+          return await scope.to.go({ base: req.base });
+        },
       });
     };
-    void _typoChecks;
+    void _staticChecks;
 
-    const baseStage: Stage<BaseReq, BaseRes, BaseServices> = baseSpace.defineStage({
+    const baseStage: Step<BaseReq, BaseRes, BaseServices> = baseSpace.stage.step({
       name: 'base-tagger',
-      needs: { base: required, flag: optional },
-      through: {
-        request: { provides: { base: required } },
-        response: { needs: { out: required }, provides: { out: required } },
+      request: {
+        needs: { base: required, flag: optional },
+        provides: { base: required },
       },
+      response: { needs: { out: required }, provides: { out: required } },
       execute: async (facts, scope) => {
         const res = await scope.next({ ...facts, base: `${facts.base}:${scope.services.baseSvc}` });
         return { ...res, out: `${res.out}!` };
       },
     });
 
-    // @ts-expect-error extended-space stage cannot compose into parent space
-    const _badReverseStage: Stage<BaseReq, BaseRes, BaseServices> = extSpace.defineStage({
+    // @ts-expect-error extended-space step cannot compose into parent space
+    const _badReverseStage: Step<BaseReq, BaseRes, BaseServices> = extSpace.stage.step({
       name: 'ext-only',
-      needs: { added: required },
-      through: {},
+      request: { needs: { added: required } },
       execute: async (facts, scope) => await scope.next(facts),
     });
     void _badReverseStage;
 
-    const extTail = extSpace.defineStage({
+    const extTail = extSpace.stage.terminal({
       name: 'ext-end',
-      needs: { base: required, added: required },
-      returns: { out: required, extOut: required },
+      request: { base: required, added: required },
+      response: { out: required, extOut: required },
       execute: async (facts, scope) => ({
         out: `${facts.base}:${scope.services.extSvc}`,
         extOut: facts.added,
@@ -160,14 +226,13 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     });
 
     const extCompiled = compile(extSpace.compose('ext-demo', {
-      entry: { base: required, added: required },
-      exit: { out: required, extOut: required },
-      stages: [baseStage],
-      tail: extTail,
+      request: { base: required, added: required },
+      response: { out: required, extOut: required },
+      stages: [baseStage, extTail],
     }));
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
-    const call = host.run(extCompiled, { base: 'hi', added: true }, { services: { baseSvc: 'B', extSvc: 7 } });
+    const call = host.run(extCompiled, { base: 'hi', added: true }, { baseSvc: 'B', extSvc: 7 });
     const answer = await call;
     host.cancel(call);
     host.close();
@@ -175,197 +240,249 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     expect(answer).toEqual({ out: 'hi:B:7!', extOut: true });
   });
 
-  it('validates pipeline name structurally at compose time and checks consumption order, required needs, in-place returns, and unified optional exit keys at compile time', () => {
+  it('validates pipeline shape at compose time and checks consumption order, unavailable consumes, required needs, shortCircuit arms, and response keys at compile time', () => {
     const space = defineSpace<
       { raw: string; parsed: number; headers: string; optHint: string },
       { http: number; outcome: string; usageModelKey: string; temp: number }
     >();
 
-    const consumeRaw = space.defineStage({
+    const consumeRaw = space.stage.step({
       name: 'consume-raw',
-      needs: { raw: required },
-      through: {
-        request: { provides: { parsed: required }, consumes: ['raw'] },
-      },
+      request: { needs: { raw: required }, provides: { parsed: required }, consumes: ['raw'] },
       execute: async (facts, scope) => {
         const { raw, ...rest } = facts;
         return await scope.next({ ...rest, parsed: raw.length });
       },
     });
 
-    const readRawAgain = space.defineStage({
+    const readRawAgain = space.stage.terminal({
       name: 'read-raw-again',
-      needs: { raw: optional },
-      returns: { http: required, outcome: required },
+      request: { raw: optional },
+      response: { http: required, outcome: required },
       execute: async () => ({ http: 200, outcome: 'ok' }),
     });
 
-    const reprovideRaw = space.defineStage({
+    const reprovideRaw = space.stage.step({
       name: 'reprovide-raw',
-      needs: { parsed: required },
-      through: {
-        request: { provides: { raw: required } },
-      },
+      request: { needs: { parsed: required }, provides: { raw: required } },
       execute: async (facts, scope) => await scope.next({ ...facts, raw: String(facts.parsed) }),
     });
 
-    // Empty pipeline name rejected structurally at compose.
+    // Empty pipeline name and unbound branch rejected structurally at compose.
     expect(() => space.compose('   ', {
-      entry: {},
-      exit: { http: required, outcome: required },
-      tail: readRawAgain,
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [readRawAgain],
     })).toThrow(/non-empty pipeline name/);
+
+    const unbound = space.stage.branch({
+      name: 'unbound-at-runtime',
+      to: { go: { response: { needs: { http: required, outcome: required } } } },
+      execute: async (req, scope) => await scope.to.go(req),
+    });
+    expect(() => space.compose('missing-to', {
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [unbound as unknown as Tail<any, any, any>],
+    })).toThrow(/must be bound with \.to\(targets\)/);
 
     // Consumed key needed again without re-providing -> throws synchronously at compile, citing pipeline name.
     expect(() => compile(space.compose('bad-consume-order', {
-      entry: { raw: required },
-      exit: { http: required, outcome: required },
-      stages: [consumeRaw],
-      tail: readRawAgain,
+      request: { raw: required },
+      response: { http: required, outcome: required },
+      stages: [consumeRaw, readRawAgain],
     }))).toThrow(/Pipeline "bad-consume-order".*consumed and not re-provided/);
+
+    // Consuming a key never provided upstream (and not optional in needs) -> throws synchronously at compile.
+    const consumeUnavailableReq = space.stage.step({
+      name: 'consume-unavailable-req',
+      request: { consumes: ['optHint'] },
+      execute: async (facts, scope) => await scope.next(facts),
+    });
+    expect(() => compile(space.compose('unavailable-req-consume', {
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [consumeUnavailableReq, readRawAgain],
+    }))).toThrow(/consumes key "optHint", which is unavailable/);
+
+    const consumeUnavailableRes = space.stage.step({
+      name: 'consume-unavailable-res',
+      response: { consumes: ['temp'] },
+      execute: async (facts, scope) => await scope.next(facts),
+    });
+    expect(() => compile(space.compose('unavailable-res-consume', {
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [consumeUnavailableRes, readRawAgain],
+    }))).toThrow(/consumes key "temp", which is unavailable/);
+
+    // Consuming an optional-needed response key across a shortCircuit arm that omits it -> accepted,
+    // while double-consuming it still fails.
+    const consumeOptionalUsage = space.stage.step({
+      name: 'consume-optional-usage',
+      response: {
+        needs: { http: required, outcome: required, usageModelKey: optional },
+        consumes: ['usageModelKey'],
+      },
+      execute: async (facts, scope) => {
+        const { usageModelKey: _u, ...rest } = await scope.next(facts);
+        return rest;
+      },
+    });
+    const innerShortCircuit = space.stage.step({
+      name: 'inner-short-circuit',
+      shortCircuit: { http: required, outcome: required },
+      execute: async (facts, scope) => await scope.next(facts),
+    });
+    const tailWithOptionalUsage = space.stage.terminal({
+      name: 'tail-with-usage',
+      response: { http: required, outcome: required, usageModelKey: optional },
+      execute: async () => ({ http: 200, outcome: 'ok' }),
+    });
+    expect(() => compile(space.compose('optional-res-consume-ok', {
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [consumeOptionalUsage, innerShortCircuit, tailWithOptionalUsage],
+    }))).not.toThrow();
+    expect(() => compile(space.compose('optional-res-double-consume', {
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [consumeOptionalUsage, consumeOptionalUsage, tailWithOptionalUsage],
+    }))).toThrow(/consumed and not re-provided/);
 
     // Re-provided before later need -> succeeds.
     expect(() => compile(space.compose('reprovided', {
-      entry: { raw: required },
-      exit: { http: required, outcome: required },
-      stages: [consumeRaw, reprovideRaw],
-      tail: readRawAgain,
+      request: { raw: required },
+      response: { http: required, outcome: required },
+      stages: [consumeRaw, reprovideRaw, readRawAgain],
     }))).not.toThrow();
 
-    // Missing required key in entry -> throws synchronously at compile.
-    const needsParsed = space.defineStage({
+    // Missing required key in request -> throws synchronously at compile.
+    const needsParsed = space.stage.terminal({
       name: 'needs-parsed',
-      needs: { parsed: required },
-      returns: { http: required, outcome: required },
+      request: { parsed: required },
+      response: { http: required, outcome: required },
       execute: async () => ({ http: 200, outcome: 'ok' }),
     });
     expect(() => compile(space.compose('missing-parsed', {
-      entry: { raw: required },
-      exit: { http: required, outcome: required },
-      tail: needsParsed,
+      request: { raw: required },
+      response: { http: required, outcome: required },
+      stages: [needsParsed],
     }))).toThrow(/Pipeline "missing-parsed".*requires request key "parsed"/);
 
-    // Unified provider pattern: entry declares unused required headers, exit declares optional usageModelKey omitted by tail & returns arm.
-    const authRetry = space.defineStage({
+    // Unified provider pattern: request declares unused required headers, response declares optional usageModelKey omitted by terminal & shortCircuit.
+    const authRetry = space.stage.step({
       name: 'auth-retry',
-      needs: { parsed: required, optHint: optional },
-      through: {},
-      returns: { http: required, outcome: required },
+      request: { needs: { parsed: required, optHint: optional } },
+      shortCircuit: { http: required, outcome: required },
       execute: async (facts, scope) => await scope.next(facts),
     });
     expect(() => compile(space.compose('unified-provider', {
-      entry: { headers: required, parsed: required },
-      exit: { http: required, outcome: required, usageModelKey: optional },
-      stages: [authRetry],
-      tail: needsParsed,
+      request: { headers: required, parsed: required },
+      response: { http: required, outcome: required, usageModelKey: optional },
+      stages: [authRetry, needsParsed],
     }))).not.toThrow();
 
-    // In-place return failing to cover a surrounding stage's required response key -> throws synchronously at compile.
-    const outerNeedsTemp = space.defineStage({
+    // ShortCircuit failing to cover a surrounding stage's required response key -> throws synchronously at compile.
+    const outerNeedsTemp = space.stage.step({
       name: 'outer-needs-temp',
-      through: {
-        response: { needs: { temp: required }, consumes: ['temp'] },
-      },
+      response: { needs: { temp: required }, consumes: ['temp'] },
       execute: async (facts, scope) => {
         const { temp: _t, ...rest } = await scope.next(facts);
         return rest;
       },
     });
-    const innerMissingTemp = space.defineStage({
+    const innerMissingTemp = space.stage.step({
       name: 'inner-missing-temp',
-      through: {},
-      returns: { http: required, outcome: required },
+      shortCircuit: { http: required, outcome: required },
       execute: async (facts, scope) => await scope.next(facts),
     });
-    const tailWithTemp = space.defineStage({
+    const tailWithTemp = space.stage.terminal({
       name: 'tail-with-temp',
-      returns: { http: required, outcome: required, temp: required },
+      response: { http: required, outcome: required, temp: required },
       execute: async () => ({ http: 200, outcome: 'ok', temp: 1 }),
     });
     expect(() => compile(space.compose('missing-temp-arm', {
-      entry: {},
-      exit: { http: required, outcome: required },
-      stages: [outerNeedsTemp, innerMissingTemp],
-      tail: tailWithTemp,
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [outerNeedsTemp, innerMissingTemp, tailWithTemp],
     }))).toThrow(/Pipeline "missing-temp-arm".*requires response key "temp"/);
 
-    // Undeclared response key escaping to exit -> throws synchronously at compile.
+    // Undeclared response key escaping to pipeline response -> throws synchronously at compile.
     expect(() => compile(space.compose('escaping-temp', {
-      entry: {},
-      exit: { http: required, outcome: required },
-      tail: tailWithTemp,
-    }))).toThrow(/Pipeline "escaping-temp".*undeclared exit key "temp"/);
+      request: {},
+      response: { http: required, outcome: required },
+      stages: [tailWithTemp],
+    }))).toThrow(/Pipeline "escaping-temp".*undeclared response key "temp"/);
   });
 
-  it('supports mutually recursive thunk into targets and homogeneous dynamic(edge) maps including {}', async () => {
+  it('supports mutually recursive thunk branch targets and immutable reuse of dynamic(edge) branches including {}', async () => {
     const space = defineSpace<{ hops: number; provider: string }, { result: string }>();
 
-    const finish = space.defineStage({
+    const finish = space.stage.terminal({
       name: 'finish',
-      needs: { hops: required },
-      returns: { result: required },
+      request: { hops: required },
+      response: { result: required },
       execute: async facts => ({ result: `done:${facts.hops}` }),
     });
 
-    const bounceA = space.defineStage({
+    const bounceA = space.stage.branch({
       name: 'bounce-a',
-      needs: { hops: required },
-      into: {
+      request: { hops: required },
+      to: {
         toB: { request: { provides: { hops: required } }, response: { needs: { result: required } } },
         done: { response: { needs: { result: required } } },
       },
       execute: async (facts, scope) => {
-        if (facts.hops <= 0) return await scope.into.done(facts);
-        return await scope.into.toB({ ...facts, hops: facts.hops - 1 });
+        if (facts.hops <= 0) return await scope.to.done(facts);
+        return await scope.to.toB({ ...facts, hops: facts.hops - 1 });
       },
     });
 
-    const bounceB = space.defineStage({
+    const bounceB = space.stage.branch({
       name: 'bounce-b',
-      needs: { hops: required },
-      into: {
+      request: { hops: required },
+      to: {
         toA: { request: { provides: { hops: required } }, response: { needs: { result: required } } },
       },
-      execute: async (facts, scope) => await scope.into.toA({ ...facts, hops: facts.hops - 1 }),
+      execute: async (facts, scope) => await scope.to.toA({ ...facts, hops: facts.hops - 1 }),
     });
 
     const finishPipe = space.compose('finish', {
-      entry: { hops: required },
-      exit: { result: required },
-      tail: finish,
+      request: { hops: required },
+      response: { result: required },
+      stages: [finish],
     });
 
     const pipeA: Pipeline<{ hops: number }, { result: string }, unknown> = space.compose('pipe-a', {
-      entry: { hops: required },
-      exit: { result: required },
-      tail: bounceA,
-      targets: { toB: () => pipeB, done: finishPipe },
+      request: { hops: required },
+      response: { result: required },
+      stages: [bounceA.to({ toB: () => pipeB, done: finishPipe })],
     });
 
     const pipeB: Pipeline<{ hops: number }, { result: string }, unknown> = space.compose('pipe-b', {
-      entry: { hops: required },
-      exit: { result: required },
-      tail: bounceB,
-      targets: { toA: () => pipeA },
+      request: { hops: required },
+      response: { result: required },
+      stages: [bounceB.to({ toA: () => pipeA })],
     });
 
     const mutualCompiled = compile(pipeA);
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
-    const call = host.run(mutualCompiled, { hops: 4 }, { services: {} });
+    const call = host.run(mutualCompiled, { hops: 4 }, {});
     expect(await call).toEqual({ result: 'done:0' });
     host.cancel(call);
 
-    // Dynamic homogeneous map (both populated and empty `{}`).
-    const router = space.defineStage({
+    // Dynamic homogeneous map reused across both empty `{}` and populated bindings without mutating `router`.
+    const router = space.stage.branch({
       name: 'dynamic-router',
-      needs: { provider: required, hops: required },
-      returns: { result: required },
-      into: dynamic({
+      request: { provider: required, hops: required },
+      shortCircuit: { result: required },
+      to: dynamic({
         request: { consumes: ['provider'] },
         response: { needs: { result: required } },
       }),
       execute: async (facts, scope) => {
-        const target = scope.into[facts.provider];
+        const target = scope.to[facts.provider];
         if (target === undefined) return { result: `missing:${facts.provider}` };
         const { provider: _p, ...rest } = facts;
         return await target(rest);
@@ -373,146 +490,85 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     });
 
     const emptyCompiled = compile(space.compose('dynamic-empty', {
-      entry: { provider: required, hops: required },
-      exit: { result: required },
-      tail: router,
-      targets: {},
+      request: { provider: required, hops: required },
+      response: { result: required },
+      stages: [router.to({})],
     }));
     const populatedCompiled = compile(space.compose('dynamic-populated', {
-      entry: { provider: required, hops: required },
-      exit: { result: required },
-      tail: router,
-      targets: { alpha: finishPipe },
+      request: { provider: required, hops: required },
+      response: { result: required },
+      stages: [router.to({ alpha: finishPipe })],
     }));
 
-    const callEmpty = host.run(emptyCompiled, { provider: 'alpha', hops: 2 }, { services: {} });
+    const callEmpty = host.run(emptyCompiled, { provider: 'alpha', hops: 2 }, {});
     expect(await callEmpty).toEqual({ result: 'missing:alpha' });
     host.cancel(callEmpty);
 
-    const callPopulated = host.run(populatedCompiled, { provider: 'alpha', hops: 2 }, { services: {} });
+    const callPopulated = host.run(populatedCompiled, { provider: 'alpha', hops: 2 }, {});
     expect(await callPopulated).toEqual({ result: 'done:2' });
     host.cancel(callPopulated);
     host.close();
   });
 
-  it('propagates opaqueOuterKeys across into boundaries, rejecting both target optional entry collisions and internal stage optional needs', () => {
-    const space = defineSpace<{ x: number; shadow: string }, { ok: boolean }>();
+  it('shallow-projects requests at branch boundaries so outer keys never leak into target pipelines', async () => {
+    const outerSpace = defineSpace<{ x: number; shadow: number }, { observedShadow: string; ok: boolean }>();
+    const innerSpace = defineSpace<{ x: number; shadow: string }, { observedShadow: string; ok: boolean }>();
 
-    const leafWithOptionalShadow = space.compose('leaf-opt-shadow', {
-      entry: { x: required, shadow: optional },
-      exit: { ok: required },
-      tail: space.defineStage({
+    const leafWithOptionalShadow = innerSpace.compose('leaf-opt-shadow', {
+      request: { x: required, shadow: optional },
+      response: { observedShadow: required, ok: required },
+      stages: [innerSpace.stage.terminal({
         name: 'leaf',
-        needs: { x: required, shadow: optional },
-        returns: { ok: required },
-        execute: async () => ({ ok: true }),
-      }),
-    });
-
-    const forward = space.defineStage({
-      name: 'forward',
-      needs: { x: required },
-      into: { next: { response: { needs: { ok: required } } } },
-      execute: async (facts, scope) => await scope.into.next(facts),
-    });
-
-    // Target optional entry collision.
-    const middleUnchanged = space.compose('middle-unchanged', {
-      entry: { x: required },
-      exit: { ok: required },
-      tail: forward,
-      targets: { next: leafWithOptionalShadow },
-    });
-    expect(() => compile(space.compose('outer-entry-collision', {
-      entry: { x: required, shadow: required },
-      exit: { ok: required },
-      tail: forward,
-      targets: { next: middleUnchanged },
-    }))).toThrow(/collides with an opaque outer key/);
-
-    // Internal stage optional need inside a linked target assembly (entry omits `shadow`, stage reads `shadow: optional`) -> rejected.
-    const sneakyInternalReader = space.compose('sneaky-reader-pipe', {
-      entry: { x: required },
-      exit: { ok: required },
-      tail: space.defineStage({
-        name: 'sneaky-reader',
-        needs: { x: required, shadow: optional },
-        returns: { ok: required },
-        execute: async () => ({ ok: true }),
-      }),
-    });
-    expect(() => compile(space.compose('outer-sneaky', {
-      entry: { x: required, shadow: required },
-      exit: { ok: required },
-      tail: forward,
-      targets: { next: sneakyInternalReader },
-    }))).toThrow(/declares optional request need "shadow", which collides with an opaque outer key/);
-
-    // Optional provides retains `shadow` in opaqueOuterKeys -> still rejected.
-    const optionalProvidesShadow = space.defineStage({
-      name: 'opt-provides-shadow',
-      through: { request: { provides: { shadow: optional } } },
-      execute: async (facts, scope) => await scope.next(facts),
-    });
-    expect(() => compile(space.compose('outer-opt-provides', {
-      entry: { x: required, shadow: required },
-      exit: { ok: required },
-      tail: forward,
-      targets: {
-        next: space.compose('inner-opt-provides', {
-          entry: { x: required },
-          exit: { ok: required },
-          stages: [optionalProvidesShadow],
-          tail: forward,
-          targets: { next: leafWithOptionalShadow },
+        request: { x: required, shadow: optional },
+        response: { observedShadow: required, ok: required },
+        execute: async req => ({
+          observedShadow: Object.hasOwn(req, 'shadow') ? `present:${req.shadow}` : 'absent',
+          ok: req.x === 42,
         }),
-      },
-    }))).toThrow(/collides with an opaque outer key/);
-
-    // Required provides clears `shadow` from opaqueOuterKeys -> accepted.
-    const requiredProvidesShadow = space.defineStage({
-      name: 'req-provides-shadow',
-      through: { request: { provides: { shadow: required } } },
-      execute: async (facts, scope) => await scope.next({ ...facts, shadow: 'clean' }),
+      })],
     });
-    expect(() => compile(space.compose('outer-req-provides', {
-      entry: { x: required, shadow: required },
-      exit: { ok: required },
-      tail: forward,
-      targets: {
-        next: space.compose('inner-req-provides', {
-          entry: { x: required },
-          exit: { ok: required },
-          stages: [requiredProvidesShadow],
-          tail: forward,
-          targets: { next: leafWithOptionalShadow },
-        }),
-      },
-    }))).not.toThrow();
 
-    // Consumes clears `shadow` from opaqueOuterKeys -> accepted.
-    const consumeShadowEdge = space.defineStage({
-      name: 'consume-shadow-edge',
-      needs: { x: required },
-      into: { next: { request: { consumes: ['shadow'] }, response: { needs: { ok: required } } } },
-      execute: async (facts, scope) => await scope.into.next(facts),
+    const innerForward = innerSpace.stage.branch({
+      name: 'inner-forward',
+      request: { x: required },
+      to: { next: { response: { needs: { observedShadow: required, ok: required } } } },
+      execute: async (facts, scope) => await scope.to.next(facts),
     });
-    expect(() => compile(space.compose('outer-consumes', {
-      entry: { x: required, shadow: required },
-      exit: { ok: required },
-      tail: forward,
-      targets: {
-        next: space.compose('inner-consumes', {
-          entry: { x: required },
-          exit: { ok: required },
-          tail: consumeShadowEdge,
-          targets: { next: leafWithOptionalShadow },
-        }),
+
+    const middleOmitsShadow = innerSpace.compose('middle-omits-shadow', {
+      request: { x: required },
+      response: { observedShadow: required, ok: required },
+      stages: [innerForward.to({ next: leafWithOptionalShadow })],
+    });
+
+    const outerForward = outerSpace.stage.branch({
+      name: 'outer-forward',
+      request: { x: required },
+      to: {
+        next: {
+          space: innerSpace,
+          response: { needs: { observedShadow: required, ok: required } },
+        },
       },
-    }))).not.toThrow();
+      execute: async (facts, scope) => await scope.to.next(facts),
+    });
+
+    // Outer has `shadow: number`; middle omits `shadow`; leaf declares `shadow?: string`.
+    // Boundary projection drops `shadow` entering middle, so leaf cleanly observes `shadow` as absent.
+    const compiled = compile(outerSpace.compose('outer-projected', {
+      request: { x: required, shadow: required },
+      response: { observedShadow: required, ok: required },
+      stages: [outerForward.to({ next: middleOmitsShadow })],
+    }));
+
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const call = host.run(compiled, { x: 42, shadow: 999 }, {});
+    expect(await call).toEqual({ observedShadow: 'absent', ok: true });
+    host.cancel(call);
+    host.close();
   });
 
-  it('carries composite resources across cross-space into without key-name collisions in both passing and leak paths', async () => {
+  it('carries composite resources across cross-space branches, enforces caller custody when outer resources are projected away, and preserves bidirectional cross-space soundness', async () => {
     interface CallerCarrier {
       readonly callerResource: Resource<{ read: () => string }>;
     }
@@ -533,18 +589,18 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       { outcome: { text: string }; targetResCarrier: TargetCarrier }
     >();
 
-    // (a) Passing path: target produces `targetResCarrier.targetResource` which crosses back through `into` to caller and is discarded by caller's `cancel(subCall)`.
+    // (a) Passing path: target produces `targetResCarrier.targetResource` which crosses back through branch to caller and is disposed by caller's `cancel(subCall)`.
     let disposedPassingTarget = false;
     let disposedPayload = false;
-    let reachedPostSubCallDiscard = false;
+    let reachedPostSubCallCancel = false;
 
     const targetPassingPipe = targetSpace.compose('target-passing-pipe', {
-      entry: { payload: required },
-      exit: { outcome: required, targetResCarrier: required },
-      tail: targetSpace.defineStage({
+      request: { payload: required },
+      response: { outcome: required, targetResCarrier: required },
+      stages: [targetSpace.stage.terminal({
         name: 'target-passing',
-        needs: { payload: required },
-        returns: { outcome: required, targetResCarrier: required },
+        request: { payload: required },
+        response: { outcome: required, targetResCarrier: required },
         execute: async (facts, scope) => {
           const targetResource = scope.createResource({
             setup: () => ({
@@ -557,13 +613,13 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
             targetResCarrier: carryResources({ targetResource }, targetResource),
           };
         },
-      }),
+      })],
     });
 
-    const passingBridge = callerSpace.defineStage({
+    const passingBridge = callerSpace.stage.branch({
       name: 'passing-bridge',
-      needs: { payload: required, extra: required },
-      into: {
+      request: { payload: required, extra: required },
+      to: {
         toTarget: {
           space: targetSpace,
           request: { consumes: ['payload', 'extra'], provides: { payload: required } },
@@ -573,7 +629,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       execute: async (facts, scope) => {
         const { payload, extra, ...rest } = facts;
         scope.discard(payload.aResource);
-        const res = await scope.into.toTarget({ ...rest, payload: { plainText: `converted-${extra}` } });
+        const res = await scope.to.toTarget({ ...rest, payload: { plainText: `converted-${extra}` } });
         const { outcome, ...resRest } = res;
         return { ...resRest, outcome: outcome.text };
       },
@@ -581,19 +637,18 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
 
     const callerWithTargetRes = callerSpace.extend<Record<never, never>, { targetResCarrier: TargetCarrier }>();
     const passingCompiled = compile(callerWithTargetRes.compose('passing-outer', {
-      entry: { payload: required, extra: required },
-      exit: { outcome: required, targetResCarrier: required },
-      tail: passingBridge,
-      targets: { toTarget: targetPassingPipe },
+      request: { payload: required, extra: required },
+      response: { outcome: required, targetResCarrier: required },
+      stages: [passingBridge.to({ toTarget: targetPassingPipe })],
     }));
 
     const runnerSpace = defineSpace<Record<never, never>, { text: string }>();
     const runnerCompiled = compile(runnerSpace.compose('runner-passing', {
-      entry: {},
-      exit: { text: required },
-      tail: runnerSpace.defineStage({
+      request: {},
+      response: { text: required },
+      stages: [runnerSpace.stage.terminal({
         name: 'runner-passing',
-        returns: { text: required },
+        response: { text: required },
         execute: async (_facts, scope) => {
           const payloadResource = scope.createResource({
             setup: () => ({
@@ -604,44 +659,44 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
           const subCall = scope.run(
             passingCompiled,
             { payload: carryResources({ aResource: payloadResource }, payloadResource), extra: 5 },
-            { services: {} },
+            {},
           );
           const subRes = await subCall;
-          // Must discover `targetResCarrier.targetResource` via carried resources and discard cleanly.
+          // Must discover `targetResCarrier.targetResource` via carried resources and dispose cleanly.
           scope.cancel(subCall);
-          reachedPostSubCallDiscard = true;
+          reachedPostSubCallCancel = true;
           return { text: subRes.outcome };
         },
-      }),
+      })],
     }));
 
     const bg1: Promise<unknown>[] = [];
     const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg1.push(p); }, assertions: true });
-    const c1 = host1.run(runnerCompiled, {}, { services: {} });
+    const c1 = host1.run(runnerCompiled, {}, {});
     expect(await c1).toEqual({ text: 'CONVERTED-5' });
     host1.cancel(c1);
     host1.close();
     await Promise.allSettled(bg1);
 
-    expect(reachedPostSubCallDiscard).toBe(true);
+    expect(reachedPostSubCallCancel).toBe(true);
     expect(disposedPayload).toBe(true);
     expect(disposedPassingTarget).toBe(true);
 
-    // (b) Unconsumed caller-space request composite resource forwarded across cross-space `into` without colliding with target's `passCarrier` key.
+    // (b) Live resource in an outer key (`passCarrier`) omitted by target's `request` is NOT forwarded into target;
+    // it stays owned by `passing-bridge`, which fails loudly on exit with unfulfilled resource custody and disposes it.
     let disposedPass = false;
     const leakCompiled = compile(callerWithTargetRes.compose('leak-outer', {
-      entry: { passCarrier: required, payload: required, extra: required },
-      exit: { outcome: required, targetResCarrier: required },
-      tail: passingBridge,
-      targets: { toTarget: targetPassingPipe },
+      request: { passCarrier: required, payload: required, extra: required },
+      response: { outcome: required, targetResCarrier: required },
+      stages: [passingBridge.to({ toTarget: targetPassingPipe })],
     }));
 
     const leakRunnerCompiled = compile(runnerSpace.compose('runner-leak', {
-      entry: {},
-      exit: { text: required },
-      tail: runnerSpace.defineStage({
+      request: {},
+      response: { text: required },
+      stages: [runnerSpace.stage.terminal({
         name: 'runner-leak',
-        returns: { text: required },
+        response: { text: required },
         execute: async (_facts, scope) => {
           const passResource = scope.createResource({
             setup: () => ({
@@ -662,7 +717,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
               payload: carryResources({ aResource: payloadResource }, payloadResource),
               extra: 1,
             },
-            { services: {} },
+            {},
           );
           try {
             await sub;
@@ -671,26 +726,26 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
           }
           return { text: 'unreachable' };
         },
-      }),
+      })],
     }));
 
     const bg2: Promise<unknown>[] = [];
     const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg2.push(p); }, assertions: true });
-    const c2 = host2.run(leakRunnerCompiled, {}, { services: {} });
-    await expect(c2).rejects.toThrow(/unfulfilled resource custody/);
+    const c2 = host2.run(leakRunnerCompiled, {}, {});
+    await expect(c2).rejects.toThrow(/Stage "passing-bridge" exited with unfulfilled resource custody/);
     host2.cancel(c2);
     host2.close();
     await Promise.allSettled(bg2);
 
     expect(disposedPass).toBe(true);
 
-    // Static cross-space into validation: target-side keys must belong to targetSpace, caller-side keys to callerSpace.
+    // Static cross-space branch validation: target-side keys must belong to targetSpace, caller-side keys to callerSpace.
     const _badTargetKey = (): void => {
-      callerSpace.defineStage({
+      // @ts-expect-error `extra` belongs to callerSpace, not targetSpace
+      callerSpace.stage.branch({
         name: 'bad-cross-space',
-        needs: { payload: required },
-        // @ts-expect-error `extra` belongs to callerSpace, not targetSpace
-        into: {
+        request: { payload: required },
+        to: {
           toTarget: {
             space: targetSpace,
             request: { provides: { extra: required } },
@@ -702,129 +757,95 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     };
     void _badTargetKey;
 
-    // Static bidirectional cross-space into soundness: colliding pass-through request or response types fail at compose time.
+    // Static bidirectional cross-space branch soundness: colliding pass-through request or response types fail at `.to()`.
     const _crossSpaceSoundness = (): void => {
       const leftSpace = defineSpace<{ x: string; shadow: number }, { ok: boolean; extra: string }>();
       const rightSpace = defineSpace<{ x: string; shadow: string }, { ok: boolean; extra: number; foreign: boolean }>();
 
-      const bridge = leftSpace.defineStage({
+      const bridge = leftSpace.stage.branch({
         name: 'soundness-bridge',
-        needs: { x: required },
-        into: {
+        request: { x: required },
+        to: {
           go: {
             space: rightSpace,
             response: { needs: { ok: required } },
           },
         },
-        execute: async (facts, scope) => await scope.into.go(facts),
+        execute: async (facts, scope) => await scope.to.go(facts),
       });
 
       const rightReqRequiredShadow = rightSpace.compose('right-req', {
-        entry: { x: required, shadow: required },
-        exit: { ok: required },
-        tail: rightSpace.defineStage({
+        request: { x: required, shadow: required },
+        response: { ok: required },
+        stages: [rightSpace.stage.terminal({
           name: 'right-req-shadow',
-          needs: { x: required, shadow: required },
-          returns: { ok: required },
+          request: { x: required, shadow: required },
+          response: { ok: required },
           execute: async () => ({ ok: true }),
-        }),
+        })],
       });
 
       const rightReqOptionalShadow = rightSpace.compose('right-opt', {
-        entry: { x: required, shadow: optional },
-        exit: { ok: required },
-        tail: rightSpace.defineStage({
+        request: { x: required, shadow: optional },
+        response: { ok: required },
+        stages: [rightSpace.stage.terminal({
           name: 'right-opt-shadow',
-          needs: { x: required, shadow: optional },
-          returns: { ok: required },
+          request: { x: required, shadow: optional },
+          response: { ok: required },
           execute: async () => ({ ok: true }),
-        }),
+        })],
       });
 
       const rightResCollidingExtra = rightSpace.compose('right-extra', {
-        entry: { x: required },
-        exit: { ok: required, extra: required },
-        tail: rightSpace.defineStage({
+        request: { x: required },
+        response: { ok: required, extra: required },
+        stages: [rightSpace.stage.terminal({
           name: 'right-res-extra',
-          needs: { x: required },
-          returns: { ok: required, extra: required },
+          request: { x: required },
+          response: { ok: required, extra: required },
           execute: async () => ({ ok: true, extra: 42 }),
-        }),
+        })],
       });
 
       const rightResForeignKey = rightSpace.compose('right-foreign', {
-        entry: { x: required },
-        exit: { ok: required, foreign: required },
-        tail: rightSpace.defineStage({
+        request: { x: required },
+        response: { ok: required, foreign: required },
+        stages: [rightSpace.stage.terminal({
           name: 'right-res-foreign',
-          needs: { x: required },
-          returns: { ok: required, foreign: required },
+          request: { x: required },
+          response: { ok: required, foreign: required },
           execute: async () => ({ ok: true, foreign: true }),
-        }),
+        })],
       });
 
       leftSpace.compose('left-req-collision', {
-        entry: { x: required, shadow: required },
-        exit: { ok: required },
-        tail: bridge,
+        request: { x: required, shadow: required },
+        response: { ok: required },
         // @ts-expect-error caller `shadow: number` is incompatible with target required `shadow: string`
-        targets: { go: rightReqRequiredShadow },
+        stages: [bridge.to({ go: rightReqRequiredShadow })],
       });
 
       leftSpace.compose('left-opt-collision', {
-        entry: { x: required, shadow: required },
-        exit: { ok: required },
-        tail: bridge,
+        request: { x: required, shadow: required },
+        response: { ok: required },
         // @ts-expect-error caller `shadow: number` is incompatible with target optional `shadow?: string`
-        targets: { go: rightReqOptionalShadow },
+        stages: [bridge.to({ go: rightReqOptionalShadow })],
       });
 
       leftSpace.compose('left-res-collision', {
-        entry: { x: required },
-        exit: { ok: required, extra: required },
-        tail: bridge,
+        request: { x: required },
+        response: { ok: required, extra: required },
         // @ts-expect-error target response `extra: number` is incompatible with caller `extra: string`
-        targets: { go: rightResCollidingExtra },
+        stages: [bridge.to({ go: rightResCollidingExtra })],
       });
 
       leftSpace.compose('left-foreign-collision', {
-        entry: { x: required },
-        exit: { ok: required },
-        tail: bridge,
+        request: { x: required },
+        response: { ok: required },
         // @ts-expect-error target response `foreign: boolean` does not exist in caller response space
-        targets: { go: rightResForeignKey },
+        stages: [bridge.to({ go: rightResForeignKey })],
       });
     };
     void _crossSpaceSoundness;
-
-    // Runtime opaque-outer-key guard in compile also rejects non-consumed optional `provides` colliding with an opaque outer key.
-    const opaqueSpace = defineSpace<{ x: number; shadow: string }, { ok: boolean }>();
-    const opaqueOptProvidesTarget = opaqueSpace.compose('opaque-opt-provides-target', {
-      entry: { x: required },
-      exit: { ok: required },
-      stages: [opaqueSpace.defineStage({
-        name: 'opt-provides-shadow',
-        through: { request: { provides: { shadow: optional } } },
-        execute: async (facts, scope) => await scope.next(facts),
-      })],
-      tail: opaqueSpace.defineStage({
-        name: 'opt-provides-end',
-        needs: { x: required },
-        returns: { ok: required },
-        execute: async () => ({ ok: true }),
-      }),
-    });
-    const opaqueOuterCaller = opaqueSpace.defineStage({
-      name: 'opaque-outer-caller',
-      needs: { x: required },
-      into: { go: { response: { needs: { ok: required } } } },
-      execute: async (facts, scope) => await scope.into.go(facts),
-    });
-    expect(() => compile(opaqueSpace.compose('opaque-outer', {
-      entry: { x: required, shadow: required },
-      exit: { ok: required },
-      tail: opaqueOuterCaller,
-      targets: { go: opaqueOptProvidesTarget },
-    }))).toThrow(/declares optional request provides "shadow" without consuming it, which collides with an opaque outer key/);
   });
 });

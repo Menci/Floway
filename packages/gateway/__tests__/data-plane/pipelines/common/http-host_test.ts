@@ -48,24 +48,24 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     let observedBody: string | null = null;
 
     const entry = compile(gatewayBaseSpace.compose('test:echo', {
-      entry: {
+      request: {
         'http.url': required,
         'http.method': required,
         'http.headers': required,
         'http.body': required,
       },
-      exit: {
+      response: {
         'http.status': required,
         'http.headers': required,
         'http.body': required,
       },
-      tail: gatewayBaseSpace.defineStage({
+      stages: [gatewayBaseSpace.stage.terminal({
         name: 'test:echo',
-        needs: {
+        request: {
           'http.headers': required,
           'http.body': required,
         },
-        returns: {
+        response: {
           'http.status': required,
           'http.headers': required,
           'http.body': required,
@@ -80,7 +80,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
             'http.body': textEncoder.encode('{"ok":true}'),
           };
         },
-      }),
+      })],
     }));
 
     const app = mountAuthedTestRoute(c => servePipelineHttp(c, {
@@ -126,20 +126,20 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const bg: Promise<unknown>[] = [];
 
     const entry = compile(gatewayBaseSpace.compose('test:stream', {
-      entry: {
+      request: {
         'http.url': required,
         'http.method': required,
         'http.headers': required,
         'http.body': required,
       },
-      exit: {
+      response: {
         'http.status': required,
         'http.headers': required,
         'http.body': required,
       },
-      tail: gatewayBaseSpace.defineStage({
+      stages: [gatewayBaseSpace.stage.terminal({
         name: 'test:stream',
-        returns: {
+        response: {
           'http.status': required,
           'http.headers': required,
           'http.body': required,
@@ -156,7 +156,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
             'http.body': stream,
           };
         },
-      }),
+      })],
     }));
 
     const app = mountAuthedTestRoute(c => servePipelineHttp(c, {
@@ -194,17 +194,17 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const bg: Promise<unknown>[] = [];
 
     const noContentEntry = compile(gatewayBaseSpace.compose('test:204', {
-      entry: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      exit: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      tail: gatewayBaseSpace.defineStage({
+      request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
+      response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+      stages: [gatewayBaseSpace.stage.terminal({
         name: 'test:204',
-        returns: { 'http.status': required, 'http.headers': required, 'http.body': required },
+        response: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async () => ({
           'http.status': 204,
           'http.headers': [],
           'http.body': textEncoder.encode('must-be-stripped'),
         }),
-      }),
+      })],
     }));
 
     const app204 = mountAuthedTestRoute(c => servePipelineHttp(c, {
@@ -218,15 +218,15 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(await res204.text()).toBe('');
 
     const panicEntry = compile(gatewayBaseSpace.compose('test:panic', {
-      entry: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      exit: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      tail: gatewayBaseSpace.defineStage({
+      request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
+      response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+      stages: [gatewayBaseSpace.stage.terminal({
         name: 'test:panic',
-        returns: { 'http.status': required, 'http.headers': required, 'http.body': required },
+        response: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async () => {
           throw new Error('pre-header boom');
         },
-      }),
+      })],
     }));
 
     const defaultPanicApp = mountAuthedTestRoute(c => servePipelineHttp(c, {
@@ -260,24 +260,24 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const logs: LogEntry[] = [];
 
     const entry = compile(gatewayBaseSpace.compose('test:ok', {
-      entry: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      exit: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      tail: gatewayBaseSpace.defineStage({
+      request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
+      response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+      stages: [gatewayBaseSpace.stage.terminal({
         name: 'test:ok',
-        returns: { 'http.status': required, 'http.headers': required, 'http.body': required },
+        response: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async () => ({
           'http.status': 200,
           'http.headers': [],
           'http.body': textEncoder.encode('ok'),
         }),
-      }),
+      })],
     }));
 
     const app = mountAuthedTestRoute(c => servePipelineHttp(c, {
       entry,
       resolveBindings: () => env.bindings,
       waitUntil: () => p => { bg.push(p); },
-      log: entryLog => { logs.push(entryLog); },
+      onLog: entryLog => { logs.push(entryLog); },
       serviceOverrides: () => ({ externalResourceFetcher: async () => new Response(null, { status: 404 }) }),
     }));
 
@@ -337,11 +337,11 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const bg: Promise<unknown>[] = [];
 
     const entry = compile(gatewayBaseSpace.compose('test:stream-err', {
-      entry: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
-      exit: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      tail: gatewayBaseSpace.defineStage({
+      request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
+      response: { 'http.status': required, 'http.headers': required, 'http.body': required },
+      stages: [gatewayBaseSpace.stage.terminal({
         name: 'test:stream-err',
-        returns: { 'http.status': required, 'http.headers': required, 'http.body': required },
+        response: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async (_req, scope) => {
           const stream = createStream(scope, () => (async function* () {
             yield ok(textEncoder.encode('part-1'));
@@ -353,7 +353,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
             'http.body': stream,
           };
         },
-      }),
+      })],
     }));
 
     const app = mountAuthedTestRoute(c => servePipelineHttp(c, {

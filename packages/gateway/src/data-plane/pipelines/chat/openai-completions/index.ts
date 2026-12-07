@@ -50,8 +50,8 @@ export const createOpenAICompletionsEntries = (
   deps: CreateOpenAICompletionsEntriesDeps,
 ): OpenAICompletionsEntries => {
   const pipeline = openaiCompletionsSpace.compose('gateway:openai-completions', {
-    entry: HTTP_PIPELINE_ENTRY,
-    exit: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_ENTRY,
+    response: HTTP_PIPELINE_EXIT,
     stages: [
       parseOpenAICompletionsHttpStage,
       createEncodeOpenAICompletionsHttpStage(deps.encodeOptions),
@@ -72,12 +72,11 @@ export const createOpenAICompletionsEntries = (
         isInBandError: isOpenAICompletionsErrorEvent,
         usage: openaiCompletionsUsageOptions,
       }),
+      createDispatchUpstreamStage('openaiCompletions', {
+        name: 'openai-completions:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(deps.plugins, 'openaiCompletions')),
     ],
-    tail: createDispatchUpstreamStage('openaiCompletions', {
-      name: 'openai-completions:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(deps.plugins, 'openaiCompletions'),
   });
 
   return {

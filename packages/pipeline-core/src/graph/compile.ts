@@ -6,7 +6,7 @@ import {
   getInternal,
   pipelineInternals,
 } from './ir.ts';
-import type { NormalizedIntoEdge, PipelineInternal, StageInternal } from './ir.ts';
+import type { NormalizedBranchEdge, PipelineInternal, StepInternal } from './ir.ts';
 import { optional, required } from '../spec.ts';
 import type { CompiledPipeline, NormalizedSpec, Pipeline, Presence } from '../spec.ts';
 
@@ -15,22 +15,24 @@ const presenceLabel = (presence: Presence | undefined): string =>
 
 const applyConsumeProvide = (
   state: Map<string, Presence>,
-  consumed: Set<string> | null,
+  consumed: Set<string>,
+  needs: NormalizedSpec,
   consumes: readonly string[],
   provides: NormalizedSpec,
-  doubleConsumeLabel?: string,
+  label: string,
 ): void => {
   for (const key of consumes) {
-    if (consumed !== null) {
-      if (doubleConsumeLabel !== undefined && consumed.has(key)) {
-        throw new Error(`${doubleConsumeLabel} consumes key "${key}", which was already consumed and not re-provided`);
-      }
-      consumed.add(key);
+    if (consumed.has(key)) {
+      throw new Error(`${label} consumes key "${key}", which was already consumed and not re-provided`);
     }
+    if (!state.has(key) && needs.get(key) !== optional) {
+      throw new Error(`${label} consumes key "${key}", which is unavailable`);
+    }
+    consumed.add(key);
     state.delete(key);
   }
   for (const [key, prov] of provides) {
-    consumed?.delete(key);
+    consumed.delete(key);
     if (prov === required) state.set(key, required);
     else if (state.get(key) !== required) state.set(key, optional);
   }
@@ -63,6 +65,7 @@ const applyDirectionStep = (
   applyConsumeProvide(
     state,
     consumed,
+    needs,
     consumes,
     provides,
     `Pipeline "${pipelineName}" stage "${stageName}" (${direction}${pathContext})`,
@@ -73,223 +76,203 @@ const validateUpwardArm = (
   pipelineName: string,
   initialState: ReadonlyMap<string, Presence>,
   initialConsumed: ReadonlySet<string>,
-  stages: readonly StageInternal[],
+  steps: readonly StepInternal[],
   startIndex: number,
-  declaredExit: NormalizedSpec,
+  declaredResponse: NormalizedSpec,
   originLabel: string,
 ): void => {
   const resState = new Map(initialState);
   const consumed = new Set(initialConsumed);
   for (let i = startIndex; i >= 0; i -= 1) {
-    const stage = stages[i]!;
-    if (stage.detail.kind !== 'through') continue;
+    const step = steps[i]!;
     applyDirectionStep(
       resState,
       consumed,
-      stage.detail.response.needs,
-      stage.detail.response.provides,
-      stage.detail.response.consumes,
+      step.response.needs,
+      step.response.provides,
+      step.response.consumes,
       'response',
       pipelineName,
-      stage.name,
+      step.name,
       ` on path from ${originLabel}`,
     );
   }
-  for (const [key, exitPresence] of declaredExit) {
-    if (exitPresence === required && resState.get(key) !== required) {
+  for (const [key, responsePresence] of declaredResponse) {
+    if (responsePresence === required && resState.get(key) !== required) {
       throw new Error(
-        `Pipeline "${pipelineName}" response path from ${originLabel} does not satisfy required exit key "${key}" (got ${presenceLabel(resState.get(key))})`,
+        `Pipeline "${pipelineName}" response path from ${originLabel} does not satisfy required response key "${key}" (got ${presenceLabel(resState.get(key))})`,
       );
     }
   }
   for (const key of resState.keys()) {
-    if (!declaredExit.has(key)) {
-      throw new Error(`Pipeline "${pipelineName}" response path from ${originLabel} produces undeclared exit key "${key}"`);
+    if (!declaredResponse.has(key)) {
+      throw new Error(`Pipeline "${pipelineName}" response path from ${originLabel} produces undeclared response key "${key}"`);
     }
   }
 };
 
-const checkOpaqueCollision = (
-  pipelineName: string,
-  needs: NormalizedSpec,
-  provides: NormalizedSpec,
-  consumes: readonly string[],
-  opaque: ReadonlySet<string>,
-  stageName: string,
-): void => {
-  for (const [key, need] of needs) {
-    if (need === optional && opaque.has(key)) {
-      throw new Error(`Pipeline "${pipelineName}" stage "${stageName}" declares optional request need "${key}", which collides with an opaque outer key`);
-    }
-  }
-  for (const [key, prov] of provides) {
-    if (prov === optional && !consumes.includes(key) && opaque.has(key)) {
-      throw new Error(
-        `Pipeline "${pipelineName}" stage "${stageName}" declares optional request provides "${key}" without consuming it, which collides with an opaque outer key`,
-      );
-    }
-  }
-};
+interface LocalValidationResult {
+  readonly availAtTail: NormalizedSpec;
+  readonly consumedAtTail: ReadonlySet<string>;
+}
 
-const applyOpaqueStep = (opaque: Set<string>, consumes: readonly string[], provides: NormalizedSpec): void => {
-  for (const key of consumes) opaque.delete(key);
-  for (const [key, prov] of provides) {
-    if (prov === required) opaque.delete(key);
-  }
-};
-
-const validateLocalPipeline = (current: PipelineInternal): NormalizedSpec => {
-  const avail = new Map<string, Presence>(current.entry);
+const validateLocalPipeline = (current: PipelineInternal): LocalValidationResult => {
+  const avail = new Map<string, Presence>(current.request);
   const consumed = new Set<string>();
 
-  for (const stage of current.stages) {
-    if (stage.detail.kind !== 'through') continue;
+  for (const step of current.steps) {
     applyDirectionStep(
       avail,
       consumed,
-      stage.needs,
-      stage.detail.request.provides,
-      stage.detail.request.consumes,
+      step.request.needs,
+      step.request.provides,
+      step.request.consumes,
       'request',
       current.name,
-      stage.name,
+      step.name,
       '',
     );
   }
-  applyDirectionStep(avail, consumed, current.tail.needs, EMPTY_SPEC, EMPTY_CONSUMES, 'request', current.name, current.tail.name, '');
 
-  const intoEdges: [string, NormalizedIntoEdge][] = current.tail.detail.kind === 'into-named'
-    ? [...current.tail.detail.edges.entries()].map(([k, e]) => [`Pipeline "${current.name}" into tail "${current.tail.name}" edge "${k}"`, e])
-    : current.tail.detail.kind === 'into-dynamic'
-      ? [[`Pipeline "${current.name}" dynamic into tail "${current.tail.name}"`, current.tail.detail.edge]]
-      : [];
-  for (const [label, edge] of intoEdges) {
-    for (const key of edge.request.consumes) {
-      if (consumed.has(key)) {
-        throw new Error(`${label} consumes request key "${key}", which was already consumed and not re-provided`);
+  const tailName = current.tail.kind === 'terminal' ? current.tail.name : current.tail.branch.name;
+  const tailNeeds = current.tail.kind === 'terminal' ? current.tail.requestNeeds : current.tail.branch.requestNeeds;
+  applyDirectionStep(avail, consumed, tailNeeds, EMPTY_SPEC, EMPTY_CONSUMES, 'request', current.name, tailName, '');
+
+  if (current.tail.kind === 'branch') {
+    const { branch } = current.tail;
+    const branchEdges: [string, NormalizedBranchEdge][] = branch.branchEdges.kind === 'named'
+      ? [...branch.branchEdges.edges.entries()].map(([k, e]) => [`Pipeline "${current.name}" branch "${branch.name}" edge "${k}"`, e])
+      : [[`Pipeline "${current.name}" dynamic branch "${branch.name}"`, branch.branchEdges.edge]];
+
+    for (const [label, edge] of branchEdges) {
+      for (const key of edge.request.consumes) {
+        if (consumed.has(key)) {
+          throw new Error(`${label} consumes request key "${key}", which was already consumed and not re-provided`);
+        }
+        if (!avail.has(key) && branch.requestNeeds.get(key) !== optional) {
+          throw new Error(`${label} consumes request key "${key}", which is unavailable`);
+        }
       }
     }
+
+    if (branch.shortCircuitSpec !== null) {
+      validateUpwardArm(
+        current.name,
+        branch.shortCircuitSpec,
+        new Set(),
+        current.steps,
+        current.steps.length - 1,
+        current.response,
+        `shortCircuit of branch "${branch.name}"`,
+      );
+    }
+  } else {
+    validateUpwardArm(
+      current.name,
+      current.tail.responseSpec,
+      new Set(),
+      current.steps,
+      current.steps.length - 1,
+      current.response,
+      `terminal "${current.tail.name}"`,
+    );
   }
 
-  if (current.tail.returnSpec !== null) {
-    validateUpwardArm(current.name, current.tail.returnSpec, new Set(), current.stages, current.stages.length - 1, current.exit, `tail "${current.tail.name}"`);
-  }
-  for (let i = 0; i < current.stages.length; i += 1) {
-    const stage = current.stages[i]!;
-    if (stage.returnSpec !== null) {
-      validateUpwardArm(current.name, stage.returnSpec, new Set(), current.stages, i - 1, current.exit, `in-place return of stage "${stage.name}"`);
+  for (let i = 0; i < current.steps.length; i += 1) {
+    const step = current.steps[i]!;
+    if (step.shortCircuitSpec !== null) {
+      validateUpwardArm(
+        current.name,
+        step.shortCircuitSpec,
+        new Set(),
+        current.steps,
+        i - 1,
+        current.response,
+        `shortCircuit of step "${step.name}"`,
+      );
     }
   }
 
-  return avail;
+  return { availAtTail: avail, consumedAtTail: consumed };
 };
 
-export const compile = <I, O, S>(pipeline: Pipeline<I, O, S>): CompiledPipeline<I, O, S> => {
+export const compile = <Req, Res, S>(pipeline: Pipeline<Req, Res, S>): CompiledPipeline<Req, Res, S> => {
   const root = getInternal(pipelineInternals, pipeline);
   if (root === undefined) throw new Error('compile expects a Pipeline created by compose');
 
   const resolvedTargets = new Map<PipelineInternal, Map<string, PipelineInternal>>();
-  const reqAvailAtTail = new Map<PipelineInternal, NormalizedSpec>();
-  const seenOpaque = new Map<PipelineInternal, Set<string>>([[root, new Set()]]);
-  const validatedBoundaries = new Set<PipelineInternal>();
+  const visited = new Set<PipelineInternal>([root]);
   const worklist: PipelineInternal[] = [root];
 
   while (worklist.length > 0) {
     const current = worklist.shift()!;
+    const { availAtTail, consumedAtTail } = validateLocalPipeline(current);
 
-    let availAtTail = reqAvailAtTail.get(current);
-    if (availAtTail === undefined) {
-      availAtTail = validateLocalPipeline(current);
-      reqAvailAtTail.set(current, availAtTail);
-    }
+    if (current.tail.kind !== 'branch') continue;
 
-    const opaqueAtTail = new Set(seenOpaque.get(current)!);
-    for (const stage of current.stages) {
-      if (stage.detail.kind !== 'through') continue;
-      checkOpaqueCollision(current.name, stage.needs, stage.detail.request.provides, stage.detail.request.consumes, opaqueAtTail, stage.name);
-      applyOpaqueStep(opaqueAtTail, stage.detail.request.consumes, stage.detail.request.provides);
-    }
-    checkOpaqueCollision(current.name, current.tail.needs, EMPTY_SPEC, EMPTY_CONSUMES, opaqueAtTail, current.tail.name);
-
-    const tailDetail = current.tail.detail;
-    if (tailDetail.kind !== 'into-named' && tailDetail.kind !== 'into-dynamic') continue;
-
-    let targetMap = resolvedTargets.get(current);
-    if (targetMap === undefined) {
-      targetMap = new Map<string, PipelineInternal>();
-      for (const [targetKey, ref] of Object.entries(current.targets!)) {
-        const targetInternal = getInternal(pipelineInternals, typeof ref === 'function' ? ref() : ref);
-        if (targetInternal === undefined) {
-          throw new Error(`Into target "${targetKey}" on tail "${current.tail.name}" in pipeline "${current.name}" did not resolve to a Pipeline`);
-        }
-        targetMap.set(targetKey, targetInternal);
+    const { branch, targets } = current.tail;
+    const targetMap = new Map<string, PipelineInternal>();
+    for (const [targetKey, ref] of Object.entries(targets)) {
+      const targetInternal = getInternal(pipelineInternals, typeof ref === 'function' ? ref() : ref);
+      if (targetInternal === undefined) {
+        throw new Error(`Branch target "${targetKey}" on branch "${branch.name}" in pipeline "${current.name}" did not resolve to a Pipeline`);
       }
-      resolvedTargets.set(current, targetMap);
+      targetMap.set(targetKey, targetInternal);
     }
+    resolvedTargets.set(current, targetMap);
 
-    const needBoundaryValidation = !validatedBoundaries.has(current);
     for (const [targetKey, targetPipeline] of targetMap) {
-      const edge = edgeForTarget(tailDetail, targetKey);
-      checkOpaqueCollision(current.name, EMPTY_SPEC, edge.request.provides, edge.request.consumes, opaqueAtTail, current.tail.name);
-
-      const edgeOpaque = new Set(opaqueAtTail);
-      applyOpaqueStep(edgeOpaque, edge.request.consumes, edge.request.provides);
+      const edge = edgeForTarget(branch.branchEdges, targetKey);
       const availAfterEdge = new Map(availAtTail);
-      applyConsumeProvide(availAfterEdge, null, edge.request.consumes, edge.request.provides);
+      const consumedAfterEdge = new Set(consumedAtTail);
+      applyConsumeProvide(
+        availAfterEdge,
+        consumedAfterEdge,
+        branch.requestNeeds,
+        edge.request.consumes,
+        edge.request.provides,
+        `Pipeline "${current.name}" branch "${branch.name}" (request on target "${targetKey}")`,
+      );
 
-      for (const [key, need] of targetPipeline.entry) {
-        if (need === required) {
-          if (availAfterEdge.get(key) !== required) {
-            throw new Error(
-              `Into target "${targetKey}" ("${targetPipeline.name}") on tail "${current.tail.name}" in pipeline "${current.name}" requires request key "${key}", but it is ${presenceLabel(availAfterEdge.get(key))}`,
-            );
-          }
-        } else if (edgeOpaque.has(key)) {
+      for (const [key, need] of targetPipeline.request) {
+        if (need === required && availAfterEdge.get(key) !== required) {
           throw new Error(
-            `Into target "${targetKey}" ("${targetPipeline.name}") on tail "${current.tail.name}" in pipeline "${current.name}" declares optional entry key "${key}", which collides with an opaque outer key`,
+            `Branch target "${targetKey}" ("${targetPipeline.name}") on branch "${branch.name}" in pipeline "${current.name}" requires request key "${key}", but it is ${presenceLabel(availAfterEdge.get(key))}`,
           );
         }
       }
 
-      const prevTargetOpaque = seenOpaque.get(targetPipeline);
-      const targetOpaque = prevTargetOpaque ?? new Set<string>();
-      let changed = prevTargetOpaque === undefined;
-      for (const key of [...edgeOpaque, ...availAfterEdge.keys()]) {
-        if (!targetPipeline.entry.has(key) && !targetOpaque.has(key)) {
-          targetOpaque.add(key);
-          changed = true;
-        }
+      if (!visited.has(targetPipeline)) {
+        visited.add(targetPipeline);
+        worklist.push(targetPipeline);
       }
-      if (prevTargetOpaque === undefined) seenOpaque.set(targetPipeline, targetOpaque);
-      if (changed) worklist.push(targetPipeline);
 
-      if (needBoundaryValidation) {
-        for (const [key, need] of edge.response.needs) {
-          if (need === required && targetPipeline.exit.get(key) !== required) {
-            throw new Error(
-              `Into target "${targetKey}" ("${targetPipeline.name}") on tail "${current.tail.name}" in pipeline "${current.name}" does not cover required response key "${key}" (got ${presenceLabel(targetPipeline.exit.get(key))})`,
-            );
-          }
-        }
-        const resAfterEdge = new Map(targetPipeline.exit);
-        const consumedRes = new Set<string>();
-        applyConsumeProvide(resAfterEdge, consumedRes, edge.response.consumes, edge.response.provides);
-        validateUpwardArm(
-          current.name,
-          resAfterEdge,
-          consumedRes,
-          current.stages,
-          current.stages.length - 1,
-          current.exit,
-          `into target "${targetKey}" of tail "${current.tail.name}"`,
-        );
-      }
+      const resAfterEdge = new Map(targetPipeline.response);
+      const consumedRes = new Set<string>();
+      applyDirectionStep(
+        resAfterEdge,
+        consumedRes,
+        edge.response.needs,
+        edge.response.provides,
+        edge.response.consumes,
+        'response',
+        current.name,
+        branch.name,
+        ` on branch target "${targetKey}" ("${targetPipeline.name}")`,
+      );
+      validateUpwardArm(
+        current.name,
+        resAfterEdge,
+        consumedRes,
+        current.steps,
+        current.steps.length - 1,
+        current.response,
+        `branch target "${targetKey}" of branch "${branch.name}"`,
+      );
     }
-
-    validatedBoundaries.add(current);
   }
 
-  const compiledHandle = Object.freeze({ name: root.name }) as unknown as CompiledPipeline<I, O, S>;
+  const compiledHandle = Object.freeze({ name: root.name }) as unknown as CompiledPipeline<Req, Res, S>;
   compiledInternals.set(compiledHandle, { pipeline: root, resolvedTargets });
   return compiledHandle;
 };

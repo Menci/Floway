@@ -1,27 +1,29 @@
 import { freezeAndVerifyOutbound, freezeValue } from './assertions.ts';
 import type { BackgroundSink } from '../lifecycle.ts';
+import type { LogSink } from '../log.ts';
 import { discardResource, getCarriedResources, getResourceInternal } from '../resource.ts';
 import type { ResourceInternal, ResourceOwner } from '../resource.ts';
 import type { NormalizedSpec } from '../spec.ts';
 
-export type CallKind = 'through' | 'into' | 'run';
+export type CallKind = 'step' | 'branch' | 'run';
 
 export interface CallRecord {
   readonly kind: CallKind;
   readonly resProvides: NormalizedSpec | null;
   readonly resConsumes: readonly string[] | null;
   state: 'pending' | 'fulfilled' | 'rejected';
-  discarded: boolean;
+  cancelled: boolean;
   // Populated only when `assertions` is enabled for open-set handoff verification.
   testAnswer: Record<string, unknown> | null;
   transferredResources: Set<ResourceInternal> | null;
-  discardResolve: (() => void) | null;
-  discardReject: ((reason: unknown) => void) | null;
+  cancelResolve: (() => void) | null;
+  cancelReject: ((reason: unknown) => void) | null;
 }
 
 export interface ScopeState extends ResourceOwner {
   readonly assertions: boolean;
   readonly signal: AbortSignal;
+  readonly onLog: LogSink | undefined;
   readonly activeCalls: Map<Promise<unknown>, CallRecord>;
   readonly callControllers: WeakMap<Promise<unknown>, AbortController>;
   closed: boolean;
@@ -33,10 +35,12 @@ export const createScopeState = (
   assertions: boolean,
   signal: AbortSignal,
   background: BackgroundSink,
+  onLog: LogSink | undefined,
 ): ScopeState => ({
   assertions,
   assertValue: assertions ? freezeValue : null,
   signal,
+  onLog,
   ownedResources: new Set(),
   background,
   activeCalls: new Map(),
@@ -88,18 +92,19 @@ export const discardResources = (owner: ScopeState, resources: Iterable<Resource
   for (const resource of resources) discardResource(owner, resource, false);
 };
 
-export const discardCallRecord = (owner: ScopeState, promise: Promise<unknown>, record: CallRecord): void => {
+export const cancelCallRecord = (owner: ScopeState, promise: Promise<unknown>, record: CallRecord): void => {
   owner.activeCalls.delete(promise);
-  record.discarded = true;
+  owner.callControllers.get(promise)?.abort();
+  record.cancelled = true;
   record.testAnswer = null;
 
   if (record.state === 'pending') {
     promise.then(undefined, () => {});
-    const discardPromise = new Promise<void>((resolve, reject) => {
-      record.discardResolve = resolve;
-      record.discardReject = reject;
+    const cancelPromise = new Promise<void>((resolve, reject) => {
+      record.cancelResolve = resolve;
+      record.cancelReject = reject;
     });
-    owner.background.submitBackground(discardPromise, 'discarded-call');
+    owner.background.submitBackground(cancelPromise, 'cancelled-call');
     return;
   }
 
@@ -112,13 +117,13 @@ export const discardCallRecord = (owner: ScopeState, promise: Promise<unknown>, 
 export const cleanupScopeAbnormalExit = (state: ScopeState): void => {
   state.closed = true;
   discardResources(state, [...state.ownedResources]);
-  for (const [promise, record] of [...state.activeCalls.entries()]) discardCallRecord(state, promise, record);
+  for (const [promise, record] of [...state.activeCalls.entries()]) cancelCallRecord(state, promise, record);
 };
 
 export const checkChildNormalExit = (state: ScopeState): void => {
   state.closed = true;
   if (state.activeCalls.size > 0) {
-    throw new Error(`Resource scope exited with ${state.activeCalls.size} undiscarded child call(s)`);
+    throw new Error(`Resource scope exited with ${state.activeCalls.size} uncancelled child call(s)`);
   }
   for (const resource of [...state.ownedResources]) {
     if (resource.state === 'unopened' || resource.state === 'opened') {

@@ -100,7 +100,7 @@ const runAzurePipeline = async <Op extends UpstreamOp>(
   let answer!: UpstreamPipelineExit<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, facts, { services });
+    call = host.run(compiled, facts, services);
     answer = await call;
     if (onAnswer !== undefined) await onAnswer(answer, host);
     completed = true;

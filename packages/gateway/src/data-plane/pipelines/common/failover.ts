@@ -13,7 +13,7 @@ import {
   getHeader,
   required,
   type Scope,
-  type Stage,
+  type Step,
 } from '@floway-dev/pipeline';
 import type {
   HttpResponseHead,
@@ -164,37 +164,35 @@ const runFailoverLoop = async <
 
 export const createFailoverStage = <Op extends UpstreamOp>(
   options: FailoverStageOptions = {},
-): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
+): Step<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
   const space = defineGatewayOpSpace<Op>();
   const source = options.source ?? 'candidates';
   const stageName = options.name ?? `gateway:failover:${source}`;
 
   if (source === 'attemptTargets') {
-    return space.defineStage({
+    return space.stage.step({
       name: stageName,
-      needs: {
-        attemptTargets: required,
-        payload: required,
-      },
-      through: {
-        request: {
-          provides: {
-            attemptTarget: required,
-            candidate: required,
-            upstream: required,
-            model: required,
-            payload: required,
-          },
-          consumes: ['attemptTargets'],
+      request: {
+        needs: {
+          attemptTargets: required,
+          payload: required,
         },
-        response: {
-          needs: {
-            http: required,
-            outcome: required,
-          },
+        provides: {
+          attemptTarget: required,
+          candidate: required,
+          upstream: required,
+          model: required,
+          payload: required,
+        },
+        consumes: ['attemptTargets'],
+      },
+      response: {
+        needs: {
+          http: required,
+          outcome: required,
         },
       },
-      returns: {
+      shortCircuit: {
         http: required,
         outcome: required,
       },
@@ -229,26 +227,24 @@ export const createFailoverStage = <Op extends UpstreamOp>(
     });
   }
 
-  return space.defineStage({
+  return space.stage.step({
     name: stageName,
-    needs: { candidates: required },
-    through: {
-      request: {
-        provides: {
-          candidate: required,
-          upstream: required,
-          model: required,
-        },
-        consumes: ['candidates'],
+    request: {
+      needs: { candidates: required },
+      provides: {
+        candidate: required,
+        upstream: required,
+        model: required,
       },
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
+      consumes: ['candidates'],
+    },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
       },
     },
-    returns: {
+    shortCircuit: {
       http: required,
       outcome: required,
     },

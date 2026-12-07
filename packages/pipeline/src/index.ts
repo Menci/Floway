@@ -10,8 +10,8 @@ export {
 export type { HeaderValue, HttpHeaderEntry, HttpHeaders } from './headers.ts';
 export { createHostScope } from './host.ts';
 export type { FlowayHostScopeOptions } from './host.ts';
-export { createLogger, defaultLogSink, withStageLogger } from './log.ts';
-export type { LogEntry, LoggedServices, Logger, LogSink } from './log.ts';
+export { defaultLogSink, redactLogSink } from './log.ts';
+export type { LogEntry, Logger, LogLevel, LogSink } from './log.ts';
 export { err, isResult, ok } from './result.ts';
 export type { Err, Ok, Result } from './result.ts';
 export { isSecret, secret } from './secret.ts';
@@ -31,21 +31,25 @@ export type {
   BackgroundErrorSource,
   CarriedResources,
   CompiledPipeline,
-  DynamicTailTarget,
+  DynamicBranch,
   HostScope,
   KeySpec,
-  NamedTailTargets,
+  PassthroughRequest,
+  PassthroughResponse,
   PickSpec,
   Pipeline,
+  PipelineTarget,
   Resource,
   ResourceControl,
   ResourceInit,
   ResourceSetupContext,
   ResourceSetupResult,
-  RunOptions,
   Scope,
   Space,
   Stage,
+  StageFactory,
   StageScope,
+  StaticBranch,
+  Step,
   Tail,
 } from '@floway-dev/pipeline-core';

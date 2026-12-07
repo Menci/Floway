@@ -2,101 +2,97 @@ import { describe, expect, it } from 'vitest';
 
 import { defineSpace, required } from '../src/index.ts';
 import {
-  runIntoStageContract,
+  runBranchStageContract,
+  runStepStageContract,
   runTerminalStageContract,
-  runThroughStageContract,
 } from '@floway-dev/test-utils';
 
 describe('Floway stage contract test helpers', () => {
   it('verifies stage continuation handoffs with the @floway-dev/test-utils canary utility even when open remainder is empty', async () => {
     const space = defineSpace<{ value: number }, { answer: number }>();
 
-    const goodStage = space.defineStage({
+    const goodStage = space.stage.step({
       name: 'good-handoff',
-      needs: { value: required },
-      through: {
-        response: { needs: { answer: required }, provides: { answer: required } },
-      },
+      request: { needs: { value: required } },
+      response: { needs: { answer: required }, provides: { answer: required } },
       execute: async (facts, scope) => {
         const res = await scope.next(facts);
         return { ...res, answer: res.answer * 2 };
       },
     });
 
-    const buggyDroppingStage = space.defineStage({
+    const buggyDroppingStage = space.stage.step({
       name: 'drops-open-set',
-      needs: { value: required },
-      through: {
-        response: { needs: { answer: required }, provides: { answer: required } },
-      },
+      request: { needs: { value: required } },
+      response: { needs: { answer: required }, provides: { answer: required } },
       execute: async (facts, scope) => {
         const res = await scope.next(facts);
-        return { answer: res.answer * 2 };
+        return { answer: res.answer * 2 } as unknown as typeof res;
       },
     });
 
-    const good = await runThroughStageContract({
+    const good = await runStepStageContract({
       space,
       stage: goodStage,
-      entry: { value: required },
-      exit: { answer: required },
-      childNeeds: { value: required },
-      childReturns: { answer: required },
+      requestSpec: { value: required },
+      responseSpec: { answer: required },
+      childRequestSpec: { value: required },
+      childResponseSpec: { answer: required },
       request: { value: 21 },
       services: {},
       next: async req => ({ answer: req.value }),
     });
     expect(good.answer).toEqual({ answer: 42 });
 
-    await expect(runThroughStageContract({
+    await expect(runStepStageContract({
       space,
       stage: buggyDroppingStage,
-      entry: { value: required },
-      exit: { answer: required },
-      childNeeds: { value: required },
-      childReturns: { answer: required },
+      requestSpec: { value: required },
+      responseSpec: { answer: required },
+      childRequestSpec: { value: required },
+      childResponseSpec: { answer: required },
       request: { value: 21 },
       services: {},
       next: async req => ({ answer: req.value }),
     })).rejects.toThrow(/Non-consumed key "__floway_stage_contract_canary__" was dropped/);
 
-    const intoStage = space.defineStage({
-      name: 'into-canary',
-      needs: { value: required },
-      into: { branch: { response: { needs: { answer: required } } } },
-      execute: async (facts, scope) => await scope.into.branch(facts),
+    const branchStage = space.stage.branch({
+      name: 'branch-canary',
+      request: { value: required },
+      to: { target: { response: { needs: { answer: required } } } },
+      execute: async (facts, scope) => await scope.to.target(facts),
     });
-    const intoRes = await runIntoStageContract({
+    const branchRes = await runBranchStageContract({
       space,
-      stage: intoStage,
-      entry: { value: required },
-      exit: { answer: required },
+      stage: branchStage,
+      requestSpec: { value: required },
+      responseSpec: { answer: required },
       request: { value: 9 },
       services: {},
       targets: {
-        branch: {
-          entry: { value: required },
-          exit: { answer: required },
+        target: {
+          requestSpec: { value: required },
+          responseSpec: { answer: required },
           execute: async req => ({ answer: (req.value as number) + 1 }),
         },
       },
     });
-    expect(intoRes.answer).toEqual({ answer: 10 });
+    expect(branchRes.answer).toEqual({ answer: 10 });
 
-    const tailStage = space.defineStage({
-      name: 'tail-canary',
-      needs: { value: required },
-      returns: { answer: required },
+    const terminalStage = space.stage.terminal({
+      name: 'terminal-canary',
+      request: { value: required },
+      response: { answer: required },
       execute: async facts => ({ answer: facts.value + 5 }),
     });
-    const tailRes = await runTerminalStageContract({
+    const terminalRes = await runTerminalStageContract({
       space,
-      stage: tailStage,
-      entry: { value: required },
-      exit: { answer: required },
+      stage: terminalStage,
+      requestSpec: { value: required },
+      responseSpec: { answer: required },
       request: { value: 10 },
       services: {},
     });
-    expect(tailRes.answer).toEqual({ answer: 15 });
+    expect(terminalRes.answer).toEqual({ answer: 15 });
   });
 });

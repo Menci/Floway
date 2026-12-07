@@ -33,13 +33,11 @@ const mapInputTools = (
     }
   });
 
-export const fillEmptyNamespaceDescriptionsStage = defineUpstreamOpSpace<'openaiResponses'>().defineStage({
+export const fillEmptyNamespaceDescriptionsStage = defineUpstreamOpSpace<'openaiResponses'>().stage.step({
   name: 'azure:openaiResponses:fill-empty-namespace-descriptions',
-  needs: { payload: required },
-  through: {
-    request: {
-      provides: { payload: required },
-    },
+  request: {
+    needs: { payload: required },
+    provides: { payload: required },
   },
   execute: async (facts, scope) => await scope.next({
     ...facts,
@@ -47,13 +45,11 @@ export const fillEmptyNamespaceDescriptionsStage = defineUpstreamOpSpace<'openai
   }),
 });
 
-export const fillEmptyNamespaceDescriptionsCompactStage = defineUpstreamOpSpace<'openaiResponsesCompact'>().defineStage({
+export const fillEmptyNamespaceDescriptionsCompactStage = defineUpstreamOpSpace<'openaiResponsesCompact'>().stage.step({
   name: 'azure:openaiResponsesCompact:fill-empty-namespace-descriptions',
-  needs: { payload: required },
-  through: {
-    request: {
-      provides: { payload: required },
-    },
+  request: {
+    needs: { payload: required },
+    provides: { payload: required },
   },
   execute: async (facts, scope) => await scope.next({
     ...facts,

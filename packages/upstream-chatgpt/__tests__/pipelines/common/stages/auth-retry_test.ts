@@ -10,7 +10,7 @@ import type {
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from '../../../upstream-state-repo.ts';
 import { getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
-import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
   defineUpstreamOpSpace,
   toUpstreamSnapshot,
@@ -89,14 +89,14 @@ const imageSpace = defineUpstreamOpSpace<'openaiImagesGenerations'>();
 describe('createChatGPTAuthAndRetryStage', () => {
   test('wraps Authorization in Secret, attaches chatgpt-account-id, and persists quota via detach', async () => {
     let seenHeaders: HttpHeaders = [];
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      entry: { 'http.headers': required, upstream: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [['content-type', 'application/json']],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -146,14 +146,14 @@ describe('createChatGPTAuthAndRetryStage', () => {
     const observedBearers: string[] = [];
     const childSignals: AbortSignal[] = [];
 
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      entry: { 'http.headers': required, upstream: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -209,14 +209,14 @@ describe('createChatGPTAuthAndRetryStage', () => {
     }));
 
     const nextSpy = vi.fn();
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      entry: { 'http.headers': required, upstream: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -246,14 +246,14 @@ describe('createChatGPTAuthAndRetryStage', () => {
     }));
 
     let firstChildSignal!: AbortSignal;
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      entry: { 'http.headers': required, upstream: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -286,14 +286,14 @@ describe('createChatGPTAuthAndRetryStage', () => {
 
   test('401 token_invalidated discards prior child call, persists session_terminated, and returns 503', async () => {
     let childSignal!: AbortSignal;
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      entry: { 'http.headers': required, upstream: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -333,14 +333,14 @@ describe('createChatGPTAuthAndRetryStage', () => {
     repoStub.saveState.mockRejectedValueOnce(new Error('state write failed'));
 
     const upstreamBody = { error: { code: 'token_invalidated', message: 're-import required' } };
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      entry: { 'http.headers': required, upstream: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -381,17 +381,17 @@ describe('createChatGPTAuthAndRetryStage', () => {
       quotaSnapshot: existingQuota,
     });
 
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space: imageSpace,
       stage: createChatGPTAuthAndRetryStage('openaiImagesGenerations', {
         quotaPolicy: 'when-present',
         checkImagePlan: true,
       }),
-      entry: { 'http.headers': required, upstream: required, model: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required, model: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -439,17 +439,17 @@ describe('createChatGPTAuthAndRetryStage', () => {
       };
     });
 
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space: imageSpace,
       stage: createChatGPTAuthAndRetryStage('openaiImagesGenerations', {
         quotaPolicy: 'when-present',
         checkImagePlan: true,
       }),
-      entry: { 'http.headers': required, upstream: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -483,14 +483,14 @@ describe('createChatGPTAuthAndRetryStage', () => {
     };
     const observedBearers: string[] = [];
 
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      entry: { 'http.headers': required, upstream: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),

@@ -5,10 +5,10 @@ import {
   required,
   type HttpHeaders,
   type Result,
-  type Stage,
+  type Step,
   type Stream,
 } from '@floway-dev/pipeline';
-import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
+import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
 import {
   streamOutcome,
   type UpstreamModel,
@@ -30,7 +30,7 @@ export interface RunCopilotStageResult<Op extends UpstreamOp> {
 
 export const runCopilotStage = async <Op extends UpstreamOp>(options: {
   readonly op: Op;
-  readonly stage: Stage<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
+  readonly stage: Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
   readonly payload: UpstreamRequestPayload<Op>;
   readonly headers?: HttpHeaders;
   readonly model?: UpstreamModel;
@@ -44,10 +44,10 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
   let forwardedHeaders!: HttpHeaders;
   const collected: Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[] = [];
 
-  const contract = await runThroughStageContract({
+  const contract = await runStepStageContract({
     space,
     stage: options.stage,
-    entry: {
+    requestSpec: {
       'http.headers': required,
       upstream: required,
       model: required,
@@ -55,11 +55,11 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
       'copilot.rawModelId': required,
       'copilot.headers': required,
     },
-    exit: {
+    responseSpec: {
       http: required,
       outcome: required,
     },
-    childNeeds: {
+    childRequestSpec: {
       'http.headers': required,
       upstream: required,
       model: required,
@@ -67,7 +67,7 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
       'copilot.rawModelId': required,
       'copilot.headers': required,
     },
-    childReturns: {
+    childResponseSpec: {
       http: required,
       outcome: required,
     },

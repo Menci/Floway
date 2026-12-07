@@ -65,7 +65,7 @@ const runUpstreamPipeline = async <Op extends UpstreamOp>(
   let answer!: UpstreamPipelineExit<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, facts, { services });
+    call = host.run(compiled, facts, services);
     answer = await call;
     if (options.onAnswer !== undefined) await options.onAnswer(answer, host);
     completed = true;
@@ -122,14 +122,14 @@ describe('httpTerminal', () => {
     const { background } = await runTerminalStageContract({
       space: upstreamBaseSpace,
       stage: httpTerminal,
-      entry: {
+      requestSpec: {
         'http.url': required,
         'http.method': required,
         'http.headers': required,
         'http.body': required,
         upstream: required,
       },
-      exit: {
+      responseSpec: {
         'http.result': required,
       },
       request: {

@@ -21,7 +21,7 @@ import {
   required,
   setHeader,
   type HttpHeaders,
-  type Stage,
+  type Step,
 } from '@floway-dev/pipeline';
 import { eventFrame, sseRawFrame } from '@floway-dev/protocols/common';
 import {
@@ -289,24 +289,22 @@ export const createEncodeGeminiGenerateContentHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return geminiGenerateContentSpace.defineStage({
+  return geminiGenerateContentSpace.stage.step({
     name: 'gemini-generate-content:encode-http',
-    needs: { delivery: required },
-    through: {
-      request: {
-        consumes: ['delivery'],
+    request: {
+      needs: { delivery: required },
+      consumes: ['delivery'],
+    },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
       },
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        consumes: ['http', 'outcome'],
-        provides: {
-          'http.status': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+      consumes: ['http', 'outcome'],
+      provides: {
+        'http.status': required,
+        'http.headers': required,
+        'http.body': required,
       },
     },
     execute: async (facts, scope) => {
@@ -394,25 +392,23 @@ export const createEncodeGeminiGenerateContentHttpStage = (
 
 export const createEncodeGeminiCountTokensHttpStage = (
   space: GatewayOpSpace<'geminiGenerateContentCountTokens'>,
-): Stage<
+): Step<
   GatewayOpRequest<'geminiGenerateContentCountTokens'>,
   GatewayOpResponse<'geminiGenerateContentCountTokens'>,
   GatewayServices
 > =>
-  space.defineStage({
+  space.stage.step({
     name: 'gemini-generate-content:count-tokens:encode-http',
-    through: {
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        consumes: ['http', 'outcome'],
-        provides: {
-          'http.status': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      consumes: ['http', 'outcome'],
+      provides: {
+        'http.status': required,
+        'http.headers': required,
+        'http.body': required,
       },
     },
     execute: async (facts, scope) => {

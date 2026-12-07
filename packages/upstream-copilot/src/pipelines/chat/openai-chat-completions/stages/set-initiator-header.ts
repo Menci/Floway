@@ -35,13 +35,11 @@ const space = defineCopilotOpSpace<'openaiChatCompletions'>();
  * - https://github.com/microsoft/vscode/blob/fb5e582d1c8edb9ad0a69e50fe6f508a8c095466/extensions/copilot/src/platform/endpoint/node/responsesApi.ts#L419-L468
  * - https://github.com/microsoft/vscode/blob/fb5e582d1c8edb9ad0a69e50fe6f508a8c095466/extensions/copilot/src/extension/prompt/node/chatMLFetcher.ts#L1453-L1474
  */
-export const setInitiatorHeaderStage = space.defineStage({
+export const setInitiatorHeaderStage = space.stage.step({
   name: 'copilot:openai-chat-completions:set-initiator-header',
-  needs: { payload: required, 'copilot.headers': required },
-  through: {
-    request: {
-      provides: { 'copilot.headers': required },
-    },
+  request: {
+    needs: { payload: required, 'copilot.headers': required },
+    provides: { 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     const lastMessage = facts.payload.messages.at(-1);

@@ -15,7 +15,6 @@ import {
   makeTestUpstreamModel,
   makeTestUser,
 } from '../../common/test-fixtures.ts';
-import { required } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
   defineUpstreamOpSpace,
@@ -86,18 +85,18 @@ const createMockEmbeddingsPlugin = (
 ): UpstreamPlugin => {
   const space = defineUpstreamOpSpace<'openaiEmbeddings'>();
   const pipeline = space.compose('mock:openaiEmbeddings', {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    tail: space.defineStage({
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
+    stages: [space.stage.terminal({
       name: 'mock:openaiEmbeddings',
-      needs: UPSTREAM_PIPELINE_ENTRY,
-      returns: { http: required, outcome: required },
+      request: UPSTREAM_PIPELINE_ENTRY,
+      response: UPSTREAM_PIPELINE_EXIT,
       execute: async req => handler({
         upstream: req.upstream,
         model: req.model,
         payload: req.payload,
       }),
-    }),
+    })],
   });
   return {
     kind: 'custom',

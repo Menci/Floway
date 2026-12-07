@@ -32,11 +32,9 @@ import {
 } from '../../common/test-fixtures.ts';
 import {
   createHostScope,
-  createLogger,
   createStream,
   isStream,
   ok,
-  withStageLogger,
   type CompiledPipeline,
   type HttpHeaders,
   type LogEntry,
@@ -108,16 +106,18 @@ const stubUnreachablePeerBody = <Op extends 'anthropicMessages' | 'geminiGenerat
 ): ChatBodyPipeline<Op> => {
   const space = defineGatewayOpSpace<Op>();
   return space.compose(`test:stub-peer:${op}`, {
-    entry: CHAT_BODY_ENTRY,
-    exit: CHAT_BODY_EXIT,
-    tail: space.defineStage({
-      name: `test:stub-peer:${op}`,
-      needs: CHAT_BODY_ENTRY,
-      returns: CHAT_BODY_EXIT,
-      execute: async () => {
-        throw new Error(`Unexpected call to stub peer ${op}`);
-      },
-    }),
+    request: CHAT_BODY_ENTRY,
+    response: CHAT_BODY_EXIT,
+    stages: [
+      space.stage.terminal({
+        name: `test:stub-peer:${op}`,
+        request: CHAT_BODY_ENTRY,
+        response: CHAT_BODY_EXIT,
+        execute: async () => {
+          throw new Error(`Unexpected call to stub peer ${op}`);
+        },
+      }),
+    ],
   });
 };
 
@@ -156,14 +156,16 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
 ) => {
   const space = defineUpstreamOpSpace<Op>();
   return space.compose(`test:upstream:${op}`, {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    tail: space.defineStage({
-      name: `test:upstream:${op}`,
-      needs: UPSTREAM_PIPELINE_ENTRY,
-      returns: UPSTREAM_PIPELINE_EXIT,
-      execute: async (req, scope) => await handler(req as never, scope),
-    }),
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
+    stages: [
+      space.stage.terminal({
+        name: `test:upstream:${op}`,
+        request: UPSTREAM_PIPELINE_ENTRY,
+        response: UPSTREAM_PIPELINE_EXIT,
+        execute: async (req, scope) => await handler(req as never, scope),
+      }),
+    ],
   });
 };
 
@@ -177,21 +179,17 @@ const runHttpEntry = async (
   options: { readonly logs?: LogEntry[] } = {},
 ) => {
   const bg: Promise<unknown>[] = [];
-  const rootLog = options.logs !== undefined ? createLogger(entryLog => { options.logs!.push(entryLog); }) : undefined;
   const host = createHostScope({
     signal: new AbortController().signal,
     waitUntil: p => { bg.push(p); },
-    ...(rootLog !== undefined ? { log: rootLog } : {}),
+    ...(options.logs !== undefined ? { onLog: logEntry => { options.logs!.push(logEntry); } } : {}),
   });
   const call = host.run(entry, {
     'http.url': 'http://localhost/v1/chat/completions',
     'http.method': 'POST',
     'http.headers': request.headers ?? [['content-type', 'application/json']],
     'http.body': request.body,
-  }, {
-    services: rootLog !== undefined ? { ...services, log: rootLog } : services,
-    deriveServices: withStageLogger,
-  });
+  }, services);
 
   const answer = await call;
   let bodyBytes: Uint8Array;

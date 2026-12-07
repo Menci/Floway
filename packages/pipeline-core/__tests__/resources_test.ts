@@ -20,10 +20,10 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
     const disposeBoom = new Error('resource-dispose-boom', { cause: 'io-err' });
     const events: string[] = [];
 
-    const stage = space.defineStage({
+    const stage = space.stage.terminal({
       name: 'resource-driver',
-      needs: { mode: required },
-      returns: { value: required },
+      request: { mode: required },
+      response: { value: required },
       execute: async (req, scope) => {
         const res = scope.createResource({
           setup: ({ control }) => ({
@@ -73,15 +73,15 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
     });
 
     const compiled = compile(space.compose('resource-modes', {
-      entry: { mode: required },
-      exit: { value: required },
-      tail: stage,
+      request: { mode: required },
+      response: { value: required },
+      stages: [stage],
     }));
 
     // 1. Natural finish: zero dispose, zero waitUntil tasks.
     const bgFinish: Promise<unknown>[] = [];
     const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgFinish.push(p); }, assertions: true });
-    const c1 = host1.run(compiled, { mode: 'finish' }, { services: {} });
+    const c1 = host1.run(compiled, { mode: 'finish' }, {});
     expect(await c1).toEqual({ value: 1 });
     host1.cancel(c1);
     host1.close();
@@ -92,7 +92,7 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
     events.length = 0;
     const bgSettle: Promise<unknown>[] = [];
     const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgSettle.push(p); }, assertions: true });
-    const c2 = host2.run(compiled, { mode: 'settle' }, { services: {} });
+    const c2 = host2.run(compiled, { mode: 'settle' }, {});
     expect(await c2).toEqual({ value: 2 });
     host2.cancel(c2);
     host2.close();
@@ -108,7 +108,7 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
       assertions: true,
       onBackgroundError: (error, source) => { bgErrors.push({ error, source }); },
     });
-    const c3 = host3.run(compiled, { mode: 'dispose-panic' }, { services: {} });
+    const c3 = host3.run(compiled, { mode: 'dispose-panic' }, {});
     expect(await c3).toEqual({ value: 3 });
     host3.cancel(c3);
     host3.close();
@@ -120,7 +120,7 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
       events.length = 0;
       const bgLeak: Promise<unknown>[] = [];
       const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgLeak.push(p); }, assertions: true });
-      const cLeak = hostLeak.run(compiled, { mode }, { services: {} });
+      const cLeak = hostLeak.run(compiled, { mode }, {});
       await expect(cLeak).rejects.toThrow(/unfulfilled resource custody/);
       hostLeak.cancel(cLeak);
       hostLeak.close();
@@ -129,23 +129,23 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
     }
   });
 
-  it('moves unopened resources atomically into child resource scopes with polymorphic next/into and enforces child-scope leak checks', async () => {
+  it('moves unopened resources atomically into child resource scopes with polymorphic next/to and enforces child-scope leak checks', async () => {
     interface Puller {
       readonly pullAll: () => Promise<string[]>;
     }
 
     const space = defineSpace<
-      { round: number; forgetDiscard?: boolean },
+      { round: number; forgetCancel?: boolean },
       { handle: Resource<Puller> }
     >();
 
-    const wrapper = space.defineStage({
+    const wrapper = space.stage.step({
       name: 'wrapper',
-      needs: { round: required, forgetDiscard: optional },
-      through: {
-        request: { provides: { round: required } },
-        response: { needs: { handle: required }, provides: { handle: required } },
+      request: {
+        needs: { round: required, forgetCancel: optional },
+        provides: { round: required },
       },
+      response: { needs: { handle: required }, provides: { handle: required } },
       execute: async (req, scope) => {
         const round1 = await scope.next(req);
         const combined = scope.createResource<Puller>({
@@ -163,7 +163,7 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
                       const inner2 = child.open(round2.handle);
                       out.push(...await inner2.pullAll());
                     } finally {
-                      if (req.forgetDiscard !== true) child.cancel(call2);
+                      if (req.forgetCancel !== true) child.cancel(call2);
                     }
                     control.finish();
                     return out;
@@ -181,10 +181,10 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
       },
     });
 
-    const source = space.defineStage({
+    const source = space.stage.terminal({
       name: 'source',
-      needs: { round: required },
-      returns: { handle: required },
+      request: { round: required },
+      response: { handle: required },
       execute: async (req, scope) => ({
         handle: scope.createResource<Puller>({
           setup: ({ control }) => ({
@@ -201,26 +201,25 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
     });
 
     const compiled = compile(space.compose('move-demo', {
-      entry: { round: required, forgetDiscard: optional },
-      exit: { handle: required },
-      stages: [wrapper],
-      tail: source,
+      request: { round: required, forgetCancel: optional },
+      response: { handle: required },
+      stages: [wrapper, source],
     }));
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
 
     // Clean 2-round pull using moved resource + child.next().
-    const c1 = host.run(compiled, { round: 1 }, { services: {} });
+    const c1 = host.run(compiled, { round: 1 }, {});
     const res1 = await c1;
     expect(await host.open(res1.handle).pullAll()).toEqual(['r1', 'r2']);
     host.cancel(c1);
 
-    // Forgetting to discard child call inside resource child scope triggers leak error on control.finish().
+    // Forgetting to cancel child call inside resource child scope triggers leak error on control.finish().
     const bgLeak: Promise<unknown>[] = [];
     const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgLeak.push(p); }, assertions: true });
-    const c2 = hostLeak.run(compiled, { round: 1, forgetDiscard: true }, { services: {} });
+    const c2 = hostLeak.run(compiled, { round: 1, forgetCancel: true }, {});
     const res2 = await c2;
-    await expect(hostLeak.open(res2.handle).pullAll()).rejects.toThrow(/undiscarded child call/);
+    await expect(hostLeak.open(res2.handle).pullAll()).rejects.toThrow(/uncancelled child call/);
     hostLeak.cancel(c2);
     hostLeak.close();
     await Promise.allSettled(bgLeak);
@@ -228,11 +227,11 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
     // Reject moving an already-opened resource, and validate carryResources rejects non-resources.
     const invalidSpace = defineSpace<Record<never, never>, { ok: boolean }>();
     const invalidCompiled = compile(invalidSpace.compose('invalid-move', {
-      entry: {},
-      exit: { ok: required },
-      tail: invalidSpace.defineStage({
+      request: {},
+      response: { ok: required },
+      stages: [invalidSpace.stage.terminal({
         name: 'invalid-move',
-        returns: { ok: required },
+        response: { ok: required },
         execute: async (_req, scope) => {
           expect(() => carryResources({}, {} as unknown as Resource<unknown>)).toThrow(/Invalid Resource/);
           const r = scope.createResource({
@@ -249,9 +248,9 @@ describe('Floway linear Resource lifecycle, move, settle, and dispose semantics'
           }
           return { ok: true };
         },
-      }),
+      })],
     }));
-    const cInvalid = host.run(invalidCompiled, {}, { services: {} });
+    const cInvalid = host.run(invalidCompiled, {}, {});
     expect(await cInvalid).toEqual({ ok: true });
     host.cancel(cInvalid);
     host.close();

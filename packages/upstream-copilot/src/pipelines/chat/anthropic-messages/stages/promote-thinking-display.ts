@@ -95,17 +95,15 @@ const space = defineCopilotOpSpace<'anthropicMessages'>();
  * - https://github.com/anthropics/claude-code/issues/46987
  * - https://github.com/anthropics/claude-code/issues/50477
  */
-export const promoteThinkingDisplayStage = space.defineStage({
+export const promoteThinkingDisplayStage = space.stage.step({
   name: 'copilot:anthropic-messages:promote-thinking-display',
-  needs: { payload: required, model: required },
-  through: {
-    request: {
-      provides: { payload: required },
-    },
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
-    },
+  request: {
+    needs: { payload: required, model: required },
+    provides: { payload: required },
+  },
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
   },
   execute: async (facts, scope) => {
     const downstreamDisplay = resolveAnthropicMessagesDownstreamThinkingDisplay(facts.payload.body, facts.model.id);

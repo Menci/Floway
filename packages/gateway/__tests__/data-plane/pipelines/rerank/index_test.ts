@@ -91,17 +91,17 @@ const createMockRerankPlugin = (
 ): UpstreamPlugin => {
   const space = defineUpstreamOpSpace<'rerank'>();
   const pipeline = space.compose('mock:rerank', {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    tail: space.defineStage({
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
+    stages: [space.stage.terminal({
       name: 'mock:rerank',
-      needs: UPSTREAM_PIPELINE_ENTRY,
-      returns: { http: required, outcome: required },
+      request: UPSTREAM_PIPELINE_ENTRY,
+      response: { http: required, outcome: required },
       execute: async req => handler({
         upstream: req.upstream,
         payload: req.payload,
       }),
-    }),
+    })],
   });
   return {
     kind: 'custom',

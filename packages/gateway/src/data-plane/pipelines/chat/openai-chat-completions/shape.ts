@@ -228,17 +228,15 @@ export const shapeOpenAIChatCompletionsBodyPayload = (
   return next;
 };
 
-export const openaiChatCompletionsShapeBodyStage = openaiChatCompletionsSpace.defineStage({
+export const openaiChatCompletionsShapeBodyStage = openaiChatCompletionsSpace.stage.step({
   name: 'openai-chat-completions:shape-body',
-  needs: {
-    model: required,
-    payload: required,
-  },
-  through: {
-    request: {
-      provides: {
-        payload: required,
-      },
+  request: {
+    needs: {
+      model: required,
+      payload: required,
+    },
+    provides: {
+      payload: required,
     },
   },
   execute: async (facts, scope) => {
@@ -419,23 +417,21 @@ export const normalizeVendorMistralOutbound = (
   return narrowed as unknown as OpenAIChatCompletionsPayload;
 };
 
-export const openaiChatCompletionsShapeEgressStage = openaiChatCompletionsSpace.defineStage({
+export const openaiChatCompletionsShapeEgressStage = openaiChatCompletionsSpace.stage.step({
   name: 'openai-chat-completions:shape-egress',
-  needs: {
-    candidate: required,
-    model: required,
-    payload: required,
+  request: {
+    needs: {
+      candidate: required,
+      model: required,
+      payload: required,
+    },
+    provides: {
+      payload: required,
+    },
   },
-  through: {
-    request: {
-      provides: {
-        payload: required,
-      },
-    },
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
-    },
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
   },
   execute: async (facts, scope) => {
     const flags = facts.model.enabledFlags;
@@ -549,17 +545,17 @@ export const normalizeOpenAIChatUsageObject = (
 
 // Runs in egress below metering and above `shapeEgress` so billing,
 // translation, and client egress all observe canonical OpenAI usage chunks.
-export const openaiChatCompletionsNormalizeUsageStage = openaiChatCompletionsSpace.defineStage({
+export const openaiChatCompletionsNormalizeUsageStage = openaiChatCompletionsSpace.stage.step({
   name: 'openai-chat-completions:normalize-usage',
-  needs: {
-    upstream: required,
-    model: required,
-  },
-  through: {
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
+  request: {
+    needs: {
+      upstream: required,
+      model: required,
     },
+  },
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
   },
   execute: async (facts, scope) => {
     const declaredExclusive = hasFlag(facts.model.enabledFlags, 'usage-exclusive-cached-tokens');

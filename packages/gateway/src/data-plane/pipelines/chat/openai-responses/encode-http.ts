@@ -147,23 +147,23 @@ export const createEncodeOpenAIResponsesHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? OPENAI_RESPONSES_KEEP_ALIVE_INTERVAL_MS;
 
-  return openaiResponsesHttpSpace.defineStage({
+  return openaiResponsesHttpSpace.stage.step({
     name: 'openai-responses:encode-http',
-    needs: {
-      delivery: required,
+    request: {
+      needs: {
+        delivery: required,
+      },
     },
-    through: {
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        consumes: ['http', 'outcome'],
-        provides: {
-          'http.status': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      consumes: ['http', 'outcome'],
+      provides: {
+        'http.status': required,
+        'http.headers': required,
+        'http.body': required,
       },
     },
     execute: async (facts, scope) => {

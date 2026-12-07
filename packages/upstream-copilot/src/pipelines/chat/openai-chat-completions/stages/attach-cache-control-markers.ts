@@ -64,13 +64,11 @@ const selectCacheMarkerIndexes = (messages: readonly OpenAIChatCompletionsMessag
 
 const space = defineCopilotOpSpace<'openaiChatCompletions'>();
 
-export const attachCacheControlMarkersStage = space.defineStage({
+export const attachCacheControlMarkersStage = space.stage.step({
   name: 'copilot:openai-chat-completions:attach-cache-control-markers',
-  needs: { payload: required },
-  through: {
-    request: {
-      provides: { payload: required },
-    },
+  request: {
+    needs: { payload: required },
+    provides: { payload: required },
   },
   execute: async (facts, scope) => {
     const indexes = selectCacheMarkerIndexes(facts.payload.messages);

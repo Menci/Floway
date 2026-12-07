@@ -25,14 +25,12 @@ describe('Floway Stream and StreamReader semantics', () => {
     let sourceDrained = false;
     let sourceYieldedAfterLimit = 0;
 
-    const collector = space.defineStage({
+    const collector = space.stage.step({
       name: 'collector',
-      through: {
-        response: {
-          needs: { stream: required },
-          consumes: ['stream'],
-          provides: { text: required },
-        },
+      response: {
+        needs: { stream: required },
+        consumes: ['stream'],
+        provides: { text: required },
       },
       execute: async (req, scope) => {
         const res = await scope.next(req);
@@ -58,10 +56,10 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const producer = space.defineStage({
+    const producer = space.stage.terminal({
       name: 'source',
-      needs: { mode: required },
-      returns: { stream: required },
+      request: { mode: required },
+      response: { stream: required },
       execute: async (req, scope) => ({
         stream: createStream(scope, async function* () {
           try {
@@ -80,16 +78,15 @@ describe('Floway Stream and StreamReader semantics', () => {
     });
 
     const compiled = compile(space.compose('collector-pipeline', {
-      entry: { mode: required },
-      exit: { text: required },
-      stages: [collector],
-      tail: producer,
+      request: { mode: required },
+      response: { text: required },
+      stages: [collector, producer],
     }));
 
     // 1. Early discard returns scalar while background drain pulls the remaining frames and runs finally.
     const bg: Promise<unknown>[] = [];
     const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
-    const call1 = host1.run(compiled, { mode: 'early-discard' }, { services: {} });
+    const call1 = host1.run(compiled, { mode: 'early-discard' }, {});
     expect(await call1).toEqual({ text: 'AB' });
     host1.cancel(call1);
     host1.close();
@@ -100,27 +97,27 @@ describe('Floway Stream and StreamReader semantics', () => {
 
     // 2. Live stream panic converts directly into a stage panic.
     const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
-    const call2 = host2.run(compiled, { mode: 'live-panic' }, { services: {} });
+    const call2 = host2.run(compiled, { mode: 'live-panic' }, {});
     await expect(call2).rejects.toBe(livePanic);
     host2.cancel(call2);
     host2.close();
   });
 
-  it('folds multi-round ReAct calls inside a stream producer using polymorphic next, enforces producer child call discard, and propagates round-2 panics as stream panics', async () => {
+  it('folds multi-round ReAct calls inside a stream producer using polymorphic next, enforces producer child call cancel, and propagates round-2 panics as stream panics', async () => {
     const space = defineSpace<
-      { round: number; mode: 'ok' | 'round2-panic' | 'forget-discard' },
+      { round: number; mode: 'ok' | 'round2-panic' | 'forget-cancel' },
       { stream: Stream<string, never> }
     >();
 
     const round2Panic = new Error('round2-upstream-panic');
 
-    const hostedTools = space.defineStage({
+    const hostedTools = space.stage.step({
       name: 'hosted-tools',
-      needs: { round: required, mode: required },
-      through: {
-        request: { provides: { round: required } },
-        response: { needs: { stream: required }, provides: { stream: required } },
+      request: {
+        needs: { round: required, mode: required },
+        provides: { round: required },
       },
+      response: { needs: { stream: required }, provides: { stream: required } },
       execute: async (req, scope) => {
         const round1 = await scope.next(req);
         const folded = transformStream(scope, round1.stream, async function* (reader, producer) {
@@ -142,7 +139,7 @@ describe('Floway Stream and StreamReader semantics', () => {
                 yield item2;
               }
             } finally {
-              if (req.mode !== 'forget-discard') {
+              if (req.mode !== 'forget-cancel') {
                 producer.cancel(call2);
               }
             }
@@ -152,10 +149,10 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const upstream = space.defineStage({
+    const upstream = space.stage.terminal({
       name: 'upstream',
-      needs: { round: required, mode: required },
-      returns: { stream: required },
+      request: { round: required, mode: required },
+      response: { stream: required },
       execute: async (req, scope) => {
         if (req.round === 2 && req.mode === 'round2-panic') {
           throw round2Panic;
@@ -174,15 +171,14 @@ describe('Floway Stream and StreamReader semantics', () => {
     });
 
     const compiled = compile(space.compose('hosted-tools-react', {
-      entry: { round: required, mode: required },
-      exit: { stream: required },
-      stages: [hostedTools],
-      tail: upstream,
+      request: { round: required, mode: required },
+      response: { stream: required },
+      stages: [hostedTools, upstream],
     }));
 
     // 1. Clean 2-round fold.
     const hostOk = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
-    const callOk = hostOk.run(compiled, { round: 1, mode: 'ok' }, { services: {} });
+    const callOk = hostOk.run(compiled, { round: 1, mode: 'ok' }, {});
     const resOk = await callOk;
     const chunks: string[] = [];
     for await (const item of hostOk.open(resOk.stream)) {
@@ -194,7 +190,7 @@ describe('Floway Stream and StreamReader semantics', () => {
 
     // 2. Round-2 child panic propagates as a stream panic.
     const hostPanic = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
-    const callPanic = hostPanic.run(compiled, { round: 1, mode: 'round2-panic' }, { services: {} });
+    const callPanic = hostPanic.run(compiled, { round: 1, mode: 'round2-panic' }, {});
     const resPanic = await callPanic;
     const readerPanic = hostPanic.open(resPanic.stream);
     expect(await readerPanic.next()).toEqual({ done: false, value: ok('r1-part') });
@@ -202,87 +198,85 @@ describe('Floway Stream and StreamReader semantics', () => {
     hostPanic.cancel(callPanic);
     hostPanic.close();
 
-    // 3. Forgetting to discard producer child call triggers leak panic at stream completion.
+    // 3. Forgetting to cancel producer child call triggers leak panic at stream completion.
     const bgLeak: Promise<unknown>[] = [];
     const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bgLeak.push(p); }, assertions: true });
-    const callLeak = hostLeak.run(compiled, { round: 1, mode: 'forget-discard' }, { services: {} });
+    const callLeak = hostLeak.run(compiled, { round: 1, mode: 'forget-cancel' }, {});
     const resLeak = await callLeak;
     const readerLeak = hostLeak.open(resLeak.stream);
     expect(await readerLeak.next()).toEqual({ done: false, value: ok('r1-part') });
     expect(await readerLeak.next()).toEqual({ done: false, value: ok('r2-final') });
-    await expect(readerLeak.next()).rejects.toThrow(/undiscarded child call/);
+    await expect(readerLeak.next()).rejects.toThrow(/uncancelled child call/);
     hostLeak.cancel(callLeak);
     hostLeak.close();
     await Promise.allSettled(bgLeak);
 
-    // 4. Polymorphic `producer.into` inside a stream producer.
-    const intoSpace = defineSpace<{ seed: string }, { stream: Stream<string, never> }>();
-    const targetPipe = intoSpace.compose('into-target', {
-      entry: { seed: required },
-      exit: { stream: required },
-      tail: intoSpace.defineStage({
-        name: 'into-target',
-        needs: { seed: required },
-        returns: { stream: required },
+    // 4. Polymorphic `producer.to` inside a stream producer.
+    const branchSpace = defineSpace<{ seed: string }, { stream: Stream<string, never> }>();
+    const targetPipe = branchSpace.compose('branch-target', {
+      request: { seed: required },
+      response: { stream: required },
+      stages: [branchSpace.stage.terminal({
+        name: 'branch-target',
+        request: { seed: required },
+        response: { stream: required },
         execute: async (req, scope) => ({
           stream: createStream(scope, async function* () {
             yield ok(`target:${req.seed}`);
           }),
         }),
-      }),
+      })],
     });
-    const intoProducerCompiled = compile(intoSpace.compose('into-producer', {
-      entry: { seed: required },
-      exit: { stream: required },
-      tail: intoSpace.defineStage({
-        name: 'into-producer-stage',
-        needs: { seed: required },
-        returns: { stream: required },
-        into: {
-          branch: {
-            request: { provides: { seed: required } },
-            response: { needs: { stream: required } },
-          },
+    const branchProducer = branchSpace.stage.branch({
+      name: 'branch-producer-stage',
+      request: { seed: required },
+      shortCircuit: { stream: required },
+      to: {
+        target: {
+          request: { provides: { seed: required } },
+          response: { needs: { stream: required } },
         },
-        execute: async (req, scope) => ({
-          stream: createStream(scope, async function* (producer) {
-            yield ok(`head:${req.seed}`);
-            const subCall = producer.into.branch({ seed: `${req.seed}+1` });
-            try {
-              const subRes = await subCall;
-              for await (const item of producer.open(subRes.stream)) {
-                yield item;
-              }
-            } finally {
-              producer.cancel(subCall);
+      },
+      execute: async (req, scope) => ({
+        stream: createStream(scope, async function* (producer) {
+          yield ok(`head:${req.seed}`);
+          const subCall = producer.to.target({ ...req, seed: `${req.seed}+1` });
+          try {
+            const subRes = await subCall;
+            for await (const item of producer.open(subRes.stream)) {
+              yield item;
             }
-          }),
+          } finally {
+            producer.cancel(subCall);
+          }
         }),
       }),
-      targets: { branch: targetPipe },
+    });
+    const branchProducerCompiled = compile(branchSpace.compose('branch-producer', {
+      request: { seed: required },
+      response: { stream: required },
+      stages: [branchProducer.to({ target: targetPipe })],
     }));
 
-    const hostInto = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
-    const callInto = hostInto.run(intoProducerCompiled, { seed: 'A' }, { services: {} });
-    const resInto = await callInto;
-    const intoChunks: string[] = [];
-    for await (const item of hostInto.open(resInto.stream)) {
-      if (item.ok) intoChunks.push(item.value);
+    const hostBranch = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const callBranch = hostBranch.run(branchProducerCompiled, { seed: 'A' }, {});
+    const resBranch = await callBranch;
+    const branchChunks: string[] = [];
+    for await (const item of hostBranch.open(resBranch.stream)) {
+      if (item.ok) branchChunks.push(item.value);
     }
-    hostInto.cancel(callInto);
-    hostInto.close();
-    expect(intoChunks).toEqual(['head:A', 'target:A+1']);
+    hostBranch.cancel(callBranch);
+    hostBranch.close();
+    expect(branchChunks).toEqual(['head:A', 'target:A+1']);
   });
 
   it('drains guard tail after yield Err -> reader.discard() when encoder returns normally on terminal Err', async () => {
     const space = defineSpace<Record<never, never>, { stream: Stream<string, string> }>();
     const trace: string[] = [];
 
-    const encoder = space.defineStage({
+    const encoder = space.stage.step({
       name: 'encoder',
-      through: {
-        response: { needs: { stream: required }, provides: { stream: required } },
-      },
+      response: { needs: { stream: required }, provides: { stream: required } },
       execute: async (req, scope) => {
         const res = await scope.next(req);
         const encoded = transformStream(scope, res.stream, async function* (reader) {
@@ -299,11 +293,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const guard = space.defineStage({
+    const guard = space.stage.step({
       name: 'guard',
-      through: {
-        response: { needs: { stream: required }, provides: { stream: required } },
-      },
+      response: { needs: { stream: required }, provides: { stream: required } },
       execute: async (req, scope) => {
         const res = await scope.next(req);
         const guarded = transformStream(scope, res.stream, async function* (reader) {
@@ -326,9 +318,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const source = space.defineStage({
+    const source = space.stage.terminal({
       name: 'source',
-      returns: { stream: required },
+      response: { stream: required },
       execute: async (_req, scope) => ({
         stream: createStream(scope, async function* () {
           try {
@@ -343,15 +335,14 @@ describe('Floway Stream and StreamReader semantics', () => {
     });
 
     const compiled = compile(space.compose('guard-drain', {
-      entry: {},
-      exit: { stream: required },
-      stages: [encoder, guard],
-      tail: source,
+      request: {},
+      response: { stream: required },
+      stages: [encoder, guard, source],
     }));
 
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
-    const call = host.run(compiled, {}, { services: {} });
+    const call = host.run(compiled, {}, {});
     const res = await call;
 
     const output: string[] = [];
@@ -374,11 +365,9 @@ describe('Floway Stream and StreamReader semantics', () => {
     const cause = new Error('tcp-reset');
     const drainBoom = new Error('background-drain-panic', { cause });
 
-    const discarder = space.defineStage({
+    const discarder = space.stage.step({
       name: 'discarder',
-      through: {
-        response: { needs: { stream: required }, consumes: ['stream'], provides: { scalar: required } },
-      },
+      response: { needs: { stream: required }, consumes: ['stream'], provides: { scalar: required } },
       execute: async (req, scope) => {
         const res = await scope.next(req);
         const { stream, ...rest } = res;
@@ -389,9 +378,9 @@ describe('Floway Stream and StreamReader semantics', () => {
       },
     });
 
-    const source = space.defineStage({
+    const source = space.stage.terminal({
       name: 'source',
-      returns: { stream: required },
+      response: { stream: required },
       execute: async (_req, scope) => ({
         stream: createStream(scope, async function* () {
           yield ok(10);
@@ -401,10 +390,9 @@ describe('Floway Stream and StreamReader semantics', () => {
     });
 
     const compiled = compile(space.compose('drain-panic', {
-      entry: {},
-      exit: { scalar: required },
-      stages: [discarder],
-      tail: source,
+      request: {},
+      response: { scalar: required },
+      stages: [discarder, source],
     }));
 
     const bg: Promise<unknown>[] = [];
@@ -416,7 +404,7 @@ describe('Floway Stream and StreamReader semantics', () => {
       onBackgroundError: (error, source) => { bgErrors.push({ error, source }); },
     });
 
-    const call = host.run(compiled, {}, { services: {} });
+    const call = host.run(compiled, {}, {});
     expect(await call).toEqual({ scalar: 10 });
     host.cancel(call);
     host.close();
@@ -433,9 +421,9 @@ describe('Floway Stream and StreamReader semantics', () => {
     const pulled: number[] = [];
     let drained = false;
 
-    const source = space.defineStage({
+    const source = space.stage.terminal({
       name: 'queued-source',
-      returns: { stream: required },
+      response: { stream: required },
       execute: async (_req, scope) => ({
         stream: createStream(scope, async function* () {
           try {
@@ -453,11 +441,11 @@ describe('Floway Stream and StreamReader semantics', () => {
       }),
     });
 
-    const compiled = compile(space.compose('queued-reads', { entry: {}, exit: { stream: required }, tail: source }));
+    const compiled = compile(space.compose('queued-reads', { request: {}, response: { stream: required }, stages: [source] }));
 
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
-    const call = host.run(compiled, {}, { services: {} });
+    const call = host.run(compiled, {}, {});
     const { stream } = await call;
     const reader = host.open(stream);
 
@@ -486,18 +474,18 @@ describe('Floway Stream and StreamReader semantics', () => {
     let releasePanic!: () => void;
     const panicGate = new Promise<void>(resolve => { releasePanic = resolve; });
     const panicCompiled = compile(space.compose('queued-panic', {
-      entry: {},
-      exit: { stream: required },
-      tail: space.defineStage({
+      request: {},
+      response: { stream: required },
+      stages: [space.stage.terminal({
         name: 'panic-source',
-        returns: { stream: required },
+        response: { stream: required },
         execute: async (_req, scope) => ({
           stream: createStream(scope, async function* () {
             await panicGate;
             throw queuedPanic;
           }),
         }),
-      }),
+      })],
     }));
 
     const bgPanic: Promise<unknown>[] = [];
@@ -508,7 +496,7 @@ describe('Floway Stream and StreamReader semantics', () => {
       assertions: true,
       onBackgroundError: error => { bgErrorsPanic.push(error); },
     });
-    const callPanic = hostPanic.run(panicCompiled, {}, { services: {} });
+    const callPanic = hostPanic.run(panicCompiled, {}, {});
     const { stream: panicStream } = await callPanic;
     const panicReader = hostPanic.open(panicStream);
     const p1 = panicReader.next();
@@ -526,22 +514,22 @@ describe('Floway Stream and StreamReader semantics', () => {
     const twoGate = new Promise<void>(resolve => { releaseTwo = resolve; });
     const twoBoom = new Error('first-queued-boom');
     const twoCompiled = compile(space.compose('two-queued', {
-      entry: {},
-      exit: { stream: required },
-      tail: space.defineStage({
+      request: {},
+      response: { stream: required },
+      stages: [space.stage.terminal({
         name: 'two-queued-source',
-        returns: { stream: required },
+        response: { stream: required },
         execute: async (_req, scope) => ({
           stream: createStream(scope, async function* () {
             await twoGate;
             throw twoBoom;
           }),
         }),
-      }),
+      })],
     }));
 
     const hostTwo = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
-    const callTwo = hostTwo.run(twoCompiled, {}, { services: {} });
+    const callTwo = hostTwo.run(twoCompiled, {}, {});
     const { stream: twoStream } = await callTwo;
     const twoReader = hostTwo.open(twoStream);
     const firstRead = twoReader.next();
@@ -559,10 +547,10 @@ describe('Floway Stream and StreamReader semantics', () => {
   it('panics on yielding after Err, enforces for-await early break cleanup vs holder-exit leak panic, and rejects transforming opened streams', async () => {
     const space = defineSpace<{ mode: 'yield-after-err' | 'early-break-leak' | 'transfer-opened' }, { ok: boolean; stream?: Stream<number, string> }>();
 
-    const yieldAfterErrStage = space.defineStage({
+    const yieldAfterErrStage = space.stage.terminal({
       name: 'yield-after-err',
-      needs: { mode: required },
-      returns: { ok: required },
+      request: { mode: required },
+      response: { ok: required },
       execute: async (req, scope) => {
         if (req.mode === 'yield-after-err') {
           const s = createStream(scope, async function* () {
@@ -610,9 +598,9 @@ describe('Floway Stream and StreamReader semantics', () => {
     });
 
     const compiled = compile(space.compose('stream-invariants', {
-      entry: { mode: required },
-      exit: { ok: required },
-      tail: yieldAfterErrStage,
+      request: { mode: required },
+      response: { ok: required },
+      stages: [yieldAfterErrStage],
     }));
 
     const cases: Array<['yield-after-err' | 'early-break-leak' | 'transfer-opened', RegExp]> = [
@@ -624,7 +612,7 @@ describe('Floway Stream and StreamReader semantics', () => {
     for (const [mode, pattern] of cases) {
       const bg: Promise<unknown>[] = [];
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
-      const call = host.run(compiled, { mode }, { services: {} });
+      const call = host.run(compiled, { mode }, {});
       await expect(call).rejects.toThrow(pattern);
       host.cancel(call);
       host.close();

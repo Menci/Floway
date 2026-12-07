@@ -73,13 +73,13 @@ const selectMessagesModel = (
   return ok(selection);
 };
 
-const kimiCodeActiveProbeStage = upstreamBaseSpace.defineStage({
+const kimiCodeActiveProbeStage = upstreamBaseSpace.stage.step({
   name: 'kimi-code:active-probe',
-  needs: { upstream: required },
-  through: {
-    response: {
-      needs: { http: required },
-    },
+  request: {
+    needs: { upstream: required },
+  },
+  response: {
+    needs: { http: required },
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);

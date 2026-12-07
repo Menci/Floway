@@ -47,13 +47,11 @@ const isWhitespaceExceeded = (
 
 const space = defineCopilotOpSpace<'openaiChatCompletions'>();
 
-export const abortOnToolArgumentWhitespaceStage = space.defineStage({
+export const abortOnToolArgumentWhitespaceStage = space.stage.step({
   name: 'copilot:openai-chat-completions:abort-on-tool-argument-whitespace',
-  through: {
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
-    },
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);

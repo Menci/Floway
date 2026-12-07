@@ -14,13 +14,11 @@ const space = defineCopilotOpSpace<'anthropicMessages'>();
  * References:
  * - https://github.com/anthropics/anthropic-sdk-typescript/blob/a53f60d59ca904f3e79296586642aac3ce68ae02/src/resources/messages/messages.ts#L1761
  */
-export const stripEagerInputStreamingStage = space.defineStage({
+export const stripEagerInputStreamingStage = space.stage.step({
   name: 'copilot:anthropic-messages:strip-eager-input-streaming',
-  needs: { payload: required },
-  through: {
-    request: {
-      provides: { payload: required },
-    },
+  request: {
+    needs: { payload: required },
+    provides: { payload: required },
   },
   execute: async (facts, scope) => {
     const tools = facts.payload.body.tools;

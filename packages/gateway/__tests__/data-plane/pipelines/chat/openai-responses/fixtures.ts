@@ -237,94 +237,96 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
   const compactSpace = defineUpstreamOpSpace<'openaiResponsesCompact'>();
 
   const genPipeline = genSpace.compose(`test-plugin:${kind}:openaiResponses`, {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    stages: [],
-    tail: genSpace.defineStage({
-      name: `test-plugin:${kind}:openaiResponses`,
-      needs: {
-        upstream: required,
-        model: required,
-        payload: required,
-        'http.headers': required,
-      },
-      returns: UPSTREAM_PIPELINE_EXIT,
-      execute: async (req, scope) => {
-        // Trigger capture fetch so inference dial hook stamps TTFT start when configured.
-        await (await scope.services.fetcher(req.upstream, { capture: true })('https://upstream.test/v1/responses', { method: 'POST' })).text();
-        if (handlers.onGenerate === undefined) {
-          const events = makeSimpleResponseEvents({ model: req.model.id });
-          const stream = createStream(scope, () => (async function* () {
-            for (const event of events) yield ok(event);
-          })());
-          return {
-            http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-            outcome: streamOutcome(stream),
-          };
-        }
-        const handled = await handlers.onGenerate({
-          upstreamId: req.upstream.id,
-          model: req.model,
-          payload: req.payload,
-          headers: req['http.headers'],
-          services: { fetcher: scope.services.fetcher },
-        });
-        const http = handled.http ?? { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] };
-        if (handled.outcome.kind === 'error') {
-          return { http, outcome: { kind: 'error', error: handled.outcome.error } };
-        }
-        if (handled.outcome.kind === 'generator') {
-          const create = handled.outcome.create;
-          const stream = createStream(scope, () => create());
-          return { http, outcome: streamOutcome(stream) };
-        }
-        const items = handled.outcome.events;
-        const stream = createStream(scope, () => (async function* () {
-          for (const item of items) yield item;
-        })());
-        return { http, outcome: streamOutcome(stream) };
-      },
-    }),
-  });
-
-  const compactPipeline = compactSpace.compose(`test-plugin:${kind}:openaiResponsesCompact`, {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    stages: [],
-    tail: compactSpace.defineStage({
-      name: `test-plugin:${kind}:openaiResponsesCompact`,
-      needs: {
-        upstream: required,
-        model: required,
-        payload: required,
-        'http.headers': required,
-      },
-      returns: UPSTREAM_PIPELINE_EXIT,
-      execute: async (req, scope) => {
-        await (await scope.services.fetcher(req.upstream, { capture: true })('https://upstream.test/v1/responses/compact', { method: 'POST' })).text();
-        if (handlers.onCompact !== undefined) {
-          return await handlers.onCompact({
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
+    stages: [
+      genSpace.stage.terminal({
+        name: `test-plugin:${kind}:openaiResponses`,
+        request: {
+          upstream: required,
+          model: required,
+          payload: required,
+          'http.headers': required,
+        },
+        response: UPSTREAM_PIPELINE_EXIT,
+        execute: async (req, scope) => {
+          // Trigger capture fetch so inference dial hook stamps TTFT start when configured.
+          await (await scope.services.fetcher(req.upstream, { capture: true })('https://upstream.test/v1/responses', { method: 'POST' })).text();
+          if (handlers.onGenerate === undefined) {
+            const events = makeSimpleResponseEvents({ model: req.model.id });
+            const stream = createStream(scope, () => (async function* () {
+              for (const event of events) yield ok(event);
+            })());
+            return {
+              http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
+              outcome: streamOutcome(stream),
+            };
+          }
+          const handled = await handlers.onGenerate({
             upstreamId: req.upstream.id,
             model: req.model,
             payload: req.payload,
             headers: req['http.headers'],
+            services: { fetcher: scope.services.fetcher },
           });
-        }
-        const result: OpenAIResponsesCompactionResultEx = {
-          id: 'resp_cmp_native_1',
-          object: 'response.compaction',
-          created_at: 1_700_000_000,
-          output: [
-            { type: 'compaction', id: 'cmp_1', encrypted_content: 'native_opaque_blob' },
-          ],
-          usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
-        };
-        return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-          outcome: { kind: 'result', value: result },
-        };
-      },
-    }),
+          const http = handled.http ?? { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] };
+          if (handled.outcome.kind === 'error') {
+            return { http, outcome: { kind: 'error', error: handled.outcome.error } };
+          }
+          if (handled.outcome.kind === 'generator') {
+            const create = handled.outcome.create;
+            const stream = createStream(scope, () => create());
+            return { http, outcome: streamOutcome(stream) };
+          }
+          const items = handled.outcome.events;
+          const stream = createStream(scope, () => (async function* () {
+            for (const item of items) yield item;
+          })());
+          return { http, outcome: streamOutcome(stream) };
+        },
+      }),
+    ],
+  });
+
+  const compactPipeline = compactSpace.compose(`test-plugin:${kind}:openaiResponsesCompact`, {
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
+    stages: [
+      compactSpace.stage.terminal({
+        name: `test-plugin:${kind}:openaiResponsesCompact`,
+        request: {
+          upstream: required,
+          model: required,
+          payload: required,
+          'http.headers': required,
+        },
+        response: UPSTREAM_PIPELINE_EXIT,
+        execute: async (req, scope) => {
+          await (await scope.services.fetcher(req.upstream, { capture: true })('https://upstream.test/v1/responses/compact', { method: 'POST' })).text();
+          if (handlers.onCompact !== undefined) {
+            return await handlers.onCompact({
+              upstreamId: req.upstream.id,
+              model: req.model,
+              payload: req.payload,
+              headers: req['http.headers'],
+            });
+          }
+          const result: OpenAIResponsesCompactionResultEx = {
+            id: 'resp_cmp_native_1',
+            object: 'response.compaction',
+            created_at: 1_700_000_000,
+            output: [
+              { type: 'compaction', id: 'cmp_1', encrypted_content: 'native_opaque_blob' },
+            ],
+            usage: { input_tokens: 40, output_tokens: 10, total_tokens: 50 },
+          };
+          return {
+            http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
+            outcome: { kind: 'result', value: result },
+          };
+        },
+      }),
+    ],
   });
 
   const defaultFlags = Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults;
@@ -356,80 +358,83 @@ export const createStubPeerBodies = (
   const chatSpace = defineChatOpSpace<'openaiChatCompletions'>();
 
   const anthropicPipeline = anthropicSpace.compose('test-peer:anthropicMessages', {
-    entry: CHAT_BODY_ENTRY,
-    exit: CHAT_BODY_EXIT,
-    stages: [],
-    tail: anthropicSpace.defineStage({
-      name: 'test-peer:anthropicMessages',
-      needs: CHAT_BODY_ENTRY,
-      returns: CHAT_BODY_EXIT,
-      execute: async () => ({
-        http: null,
-        outcome: {
-          kind: 'error',
-          error: { source: 'local', status: 501, headers: [], body: null },
-        },
+    request: CHAT_BODY_ENTRY,
+    response: CHAT_BODY_EXIT,
+    stages: [
+      anthropicSpace.stage.terminal({
+        name: 'test-peer:anthropicMessages',
+        request: CHAT_BODY_ENTRY,
+        response: CHAT_BODY_EXIT,
+        execute: async () => ({
+          http: null,
+          outcome: {
+            kind: 'error',
+            error: { source: 'local', status: 501, headers: [], body: null },
+          },
+        }),
       }),
-    }),
+    ],
   });
 
   const geminiPipeline = geminiSpace.compose('test-peer:geminiGenerateContent', {
-    entry: CHAT_BODY_ENTRY,
-    exit: CHAT_BODY_EXIT,
-    stages: [],
-    tail: geminiSpace.defineStage({
-      name: 'test-peer:geminiGenerateContent',
-      needs: CHAT_BODY_ENTRY,
-      returns: CHAT_BODY_EXIT,
-      execute: async () => ({
-        http: null,
-        outcome: {
-          kind: 'error',
-          error: { source: 'local', status: 501, headers: [], body: null },
-        },
+    request: CHAT_BODY_ENTRY,
+    response: CHAT_BODY_EXIT,
+    stages: [
+      geminiSpace.stage.terminal({
+        name: 'test-peer:geminiGenerateContent',
+        request: CHAT_BODY_ENTRY,
+        response: CHAT_BODY_EXIT,
+        execute: async () => ({
+          http: null,
+          outcome: {
+            kind: 'error',
+            error: { source: 'local', status: 501, headers: [], body: null },
+          },
+        }),
       }),
-    }),
+    ],
   });
 
   const chatPipeline = chatSpace.compose('test-peer:openaiChatCompletions', {
-    entry: CHAT_BODY_ENTRY,
-    exit: CHAT_BODY_EXIT,
-    stages: [],
-    tail: chatSpace.defineStage({
-      name: 'test-peer:openaiChatCompletions',
-      needs: CHAT_BODY_ENTRY,
-      returns: CHAT_BODY_EXIT,
-      execute: async (req, scope) => {
-        const chunks = handlers.chatCompletionsEvents !== undefined
-          ? await handlers.chatCompletionsEvents({ model: req.model, payload: req.payload })
-          : [
-              {
-                id: 'chatcmpl_1',
-                object: 'chat.completion.chunk',
-                created: 1_700_000_000,
-                model: req.model.id,
-                choices: [{ index: 0, delta: { role: 'assistant', content: 'Translated reply' }, finish_reason: null }],
-              },
-              {
-                id: 'chatcmpl_1',
-                object: 'chat.completion.chunk',
-                created: 1_700_000_000,
-                model: req.model.id,
-                choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-                usage: { prompt_tokens: 9, completion_tokens: 4, total_tokens: 13 },
-              },
-            ];
-        const stream = createStream(scope, () => (async function* () {
-          for (const chunk of chunks) {
-            yield ok(chunk as unknown as OpenAIChatCompletionsStreamEventEx);
-          }
-        })());
-        return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
-          outcome: streamOutcome(stream),
-        };
-      },
-    }),
+    request: CHAT_BODY_ENTRY,
+    response: CHAT_BODY_EXIT,
+    stages: [
+      chatSpace.stage.terminal({
+        name: 'test-peer:openaiChatCompletions',
+        request: CHAT_BODY_ENTRY,
+        response: CHAT_BODY_EXIT,
+        execute: async (req, scope) => {
+          const chunks = handlers.chatCompletionsEvents !== undefined
+            ? await handlers.chatCompletionsEvents({ model: req.model, payload: req.payload })
+            : [
+                {
+                  id: 'chatcmpl_1',
+                  object: 'chat.completion.chunk',
+                  created: 1_700_000_000,
+                  model: req.model.id,
+                  choices: [{ index: 0, delta: { role: 'assistant', content: 'Translated reply' }, finish_reason: null }],
+                },
+                {
+                  id: 'chatcmpl_1',
+                  object: 'chat.completion.chunk',
+                  created: 1_700_000_000,
+                  model: req.model.id,
+                  choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+                  usage: { prompt_tokens: 9, completion_tokens: 4, total_tokens: 13 },
+                },
+              ];
+          const stream = createStream(scope, () => (async function* () {
+            for (const chunk of chunks) {
+              yield ok(chunk as unknown as OpenAIChatCompletionsStreamEventEx);
+            }
+          })());
+          return {
+            http: { status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] },
+            outcome: streamOutcome(stream),
+          };
+        },
+      }),
+    ],
   });
 
   return {
@@ -460,78 +465,81 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
   const alphaSpace = defineGatewayOpSpace<'alphaSearch'>();
 
   const imageGenerations: HostedToolsSubRequestEntries['imageGenerations'] = compile(imgGenSpace.compose('test-subreq:imageGenerations', {
-    entry: { 'http.headers': required, modelId: required, payload: required },
-    exit: { http: required, outcome: required },
-    stages: [],
-    tail: imgGenSpace.defineStage({
-      name: 'test-subreq:imageGenerations',
-      needs: { 'http.headers': required, modelId: required, payload: required },
-      returns: { http: required, outcome: required },
-      execute: async (req, scope) => {
-        if (handlers.onImageGenerations !== undefined) {
-          return await handlers.onImageGenerations(req, scope.services);
-        }
-        return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-          outcome: {
-            kind: 'result',
-            value: {
-              created: 1_700_000_000,
-              data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
+    request: { 'http.headers': required, modelId: required, payload: required },
+    response: { http: required, outcome: required },
+    stages: [
+      imgGenSpace.stage.terminal({
+        name: 'test-subreq:imageGenerations',
+        request: { 'http.headers': required, modelId: required, payload: required },
+        response: { http: required, outcome: required },
+        execute: async (req, scope) => {
+          if (handlers.onImageGenerations !== undefined) {
+            return await handlers.onImageGenerations(req, scope.services);
+          }
+          return {
+            http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
+            outcome: {
+              kind: 'result',
+              value: {
+                created: 1_700_000_000,
+                data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
+              },
             },
-          },
-        };
-      },
-    }),
+          };
+        },
+      }),
+    ],
   }));
 
   const imageEdits: HostedToolsSubRequestEntries['imageEdits'] = compile(imgEditSpace.compose('test-subreq:imageEdits', {
-    entry: { 'http.headers': required, modelId: required, payload: required },
-    exit: { http: required, outcome: required },
-    stages: [],
-    tail: imgEditSpace.defineStage({
-      name: 'test-subreq:imageEdits',
-      needs: { 'http.headers': required, modelId: required, payload: required },
-      returns: { http: required, outcome: required },
-      execute: async (req, scope) => {
-        if (handlers.onImageEdits !== undefined) {
-          return await handlers.onImageEdits(req, scope.services);
-        }
-        return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-          outcome: {
-            kind: 'result',
-            value: {
-              created: 1_700_000_000,
-              data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
+    request: { 'http.headers': required, modelId: required, payload: required },
+    response: { http: required, outcome: required },
+    stages: [
+      imgEditSpace.stage.terminal({
+        name: 'test-subreq:imageEdits',
+        request: { 'http.headers': required, modelId: required, payload: required },
+        response: { http: required, outcome: required },
+        execute: async (req, scope) => {
+          if (handlers.onImageEdits !== undefined) {
+            return await handlers.onImageEdits(req, scope.services);
+          }
+          return {
+            http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
+            outcome: {
+              kind: 'result',
+              value: {
+                created: 1_700_000_000,
+                data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
+              },
             },
-          },
-        };
-      },
-    }),
+          };
+        },
+      }),
+    ],
   }));
 
   const alphaSearch: HostedToolsSubRequestEntries['alphaSearch'] = compile(alphaSpace.compose('test-subreq:alphaSearch', {
-    entry: { 'http.headers': required, payload: required },
-    exit: { http: required, outcome: required },
-    stages: [],
-    tail: alphaSpace.defineStage({
-      name: 'test-subreq:alphaSearch',
-      needs: { 'http.headers': required, payload: required },
-      returns: { http: required, outcome: required },
-      execute: async (req, scope) => {
-        if (handlers.onAlphaSearch !== undefined) {
-          return await handlers.onAlphaSearch(req, scope.services);
-        }
-        return {
-          http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
-          outcome: {
-            kind: 'result',
-            value: encodeJsonBody({ output: '' }),
-          },
-        };
-      },
-    }),
+    request: { 'http.headers': required, payload: required },
+    response: { http: required, outcome: required },
+    stages: [
+      alphaSpace.stage.terminal({
+        name: 'test-subreq:alphaSearch',
+        request: { 'http.headers': required, payload: required },
+        response: { http: required, outcome: required },
+        execute: async (req, scope) => {
+          if (handlers.onAlphaSearch !== undefined) {
+            return await handlers.onAlphaSearch(req, scope.services);
+          }
+          return {
+            http: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] },
+            outcome: {
+              kind: 'result',
+              value: encodeJsonBody({ output: '' }),
+            },
+          };
+        },
+      }),
+    ],
   }));
 
   return { imageGenerations, imageEdits, alphaSearch };
@@ -634,7 +642,7 @@ export const runWithHost = async <I, O>(
     signal: new AbortController().signal,
     waitUntil: p => { bg.push(p); },
   });
-  const call = host.run(entry, req, { services });
+  const call = host.run(entry, req, services);
   const answer = await call;
   return {
     answer,

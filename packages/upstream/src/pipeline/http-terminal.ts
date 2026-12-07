@@ -66,16 +66,16 @@ const toTransportError = (error: unknown, signal: AbortSignal): HttpTransportErr
   };
 };
 
-export const httpTerminal = upstreamBaseSpace.defineStage({
+export const httpTerminal = upstreamBaseSpace.stage.terminal({
   name: 'upstream:http-terminal',
-  needs: {
+  request: {
     'http.url': required,
     'http.method': required,
     'http.headers': required,
     'http.body': required,
     upstream: required,
   },
-  returns: {
+  response: {
     'http.result': required,
   },
   execute: async (facts, scope) => {

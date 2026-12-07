@@ -18,13 +18,11 @@ const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayloa
 // with its required token.
 // https://github.com/microsoft/vscode/blob/a234109a108ad2ca78b7d0883688b0a84e3fab42/extensions/copilot/src/platform/endpoint/node/chatEndpoint.ts#L262-L282
 // https://github.com/microsoft/vscode/blob/a234109a108ad2ca78b7d0883688b0a84e3fab42/extensions/copilot/src/extension/chatSessions/claude/node/claudeLanguageModelServer.ts#L413-L427
-export const normalizeAnthropicBetaStage = space.defineStage({
+export const normalizeAnthropicBetaStage = space.stage.step({
   name: 'copilot:anthropic-messages:normalize-anthropic-beta',
-  needs: { payload: required },
-  through: {
-    request: {
-      provides: { payload: required },
-    },
+  request: {
+    needs: { payload: required },
+    provides: { payload: required },
   },
   execute: async (facts, scope) => {
     const callerSuppliedBeta = facts.payload.anthropicBeta.length > 0;

@@ -22,7 +22,7 @@ import {
   optional,
   required,
   type HttpHeaders,
-  type Stage,
+  type Step,
 } from '@floway-dev/pipeline';
 import { decodeOpenAIImagesStream } from '@floway-dev/protocols/openai-images';
 import { decodeOpenAIResponsesStream } from '@floway-dev/protocols/openai-responses';
@@ -61,8 +61,8 @@ export const CHATGPT_INBOUND_HEADER_ALLOWLIST = [
 const createOpenAIResponsesPipeline = (): UpstreamPipeline<'openaiResponses', UpstreamServices> => {
   const space = defineUpstreamOpSpace<'openaiResponses'>();
   return space.compose('chatgpt:openaiResponses', {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
     stages: [
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, 'chatgpt:openaiResponses:filter-headers'),
       createShapeChatGPTResponsesStage('openaiResponses'),
@@ -79,16 +79,16 @@ const createOpenAIResponsesPipeline = (): UpstreamPipeline<'openaiResponses', Up
         },
         'chatgpt:openaiResponses:parse-response',
       ),
+      httpTerminal,
     ],
-    tail: httpTerminal,
   });
 };
 
 const createOpenAIResponsesCompactPipeline = (): UpstreamPipeline<'openaiResponsesCompact', UpstreamServices> => {
   const space = defineUpstreamOpSpace<'openaiResponsesCompact'>();
   return space.compose('chatgpt:openaiResponsesCompact', {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
     stages: [
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, 'chatgpt:openaiResponsesCompact:filter-headers'),
       createShapeChatGPTResponsesStage('openaiResponsesCompact'),
@@ -99,30 +99,28 @@ const createOpenAIResponsesCompactPipeline = (): UpstreamPipeline<'openaiRespons
         { mode: 'json' },
         'chatgpt:openaiResponsesCompact:parse-response',
       ),
+      httpTerminal,
     ],
-    tail: httpTerminal,
   });
 };
 
 const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamServices> => {
   const space = defineUpstreamOpSpace<'alphaSearch'>();
-  const prepareStage = space.defineStage({
+  const prepareStage = space.stage.step({
     name: 'chatgpt:alphaSearch:prepare',
-    needs: UPSTREAM_PIPELINE_ENTRY,
-    through: {
-      request: {
-        provides: {
-          'http.url': required,
-          'http.method': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+    request: {
+      needs: UPSTREAM_PIPELINE_ENTRY,
+      provides: {
+        'http.url': required,
+        'http.method': required,
+        'http.headers': required,
+        'http.body': required,
       },
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
+    },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
       },
     },
     execute: async (facts, scope) => {
@@ -153,15 +151,15 @@ const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamSe
   });
 
   return space.compose('chatgpt:alphaSearch', {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
     stages: [
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, 'chatgpt:alphaSearch:filter-headers'),
       prepareStage,
       createChatGPTAuthAndRetryStage('alphaSearch', { quotaPolicy: 'always' }),
       createParseResponseStage('alphaSearch', { mode: 'bytes' }, 'chatgpt:alphaSearch:parse-response'),
+      httpTerminal,
     ],
-    tail: httpTerminal,
   });
 };
 
@@ -178,29 +176,27 @@ const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImage
   op: Op,
   path: string,
   encodeBody: (payload: Op extends 'openaiImagesEdits' ? Parameters<typeof serializeOpenAIImagesEditsJsonPayload>[0] : Record<string, unknown>, modelId: string) => Uint8Array,
-  parseResponseStage: Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>,
+  parseResponseStage: Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>,
 ): UpstreamPipeline<Op, UpstreamServices> => {
   const space = defineUpstreamOpSpace<Op>();
-  const prepareStage = space.defineStage({
+  const prepareStage = space.stage.step({
     name: `chatgpt:${op}:prepare`,
-    needs: UPSTREAM_PIPELINE_ENTRY,
-    through: {
-      request: {
-        provides: {
-          'http.url': required,
-          'http.method': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+    request: {
+      needs: UPSTREAM_PIPELINE_ENTRY,
+      provides: {
+        'http.url': required,
+        'http.method': required,
+        'http.headers': required,
+        'http.body': required,
       },
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        provides: {
-          usageModelKey: optional,
-        },
+    },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      provides: {
+        usageModelKey: optional,
       },
     },
     execute: async (facts, scope) => {
@@ -226,15 +222,15 @@ const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImage
   });
 
   return space.compose(`chatgpt:${op}`, {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
     stages: [
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, `chatgpt:${op}:filter-headers`),
       prepareStage,
       createChatGPTAuthAndRetryStage(op, { quotaPolicy: 'when-present', checkImagePlan: true }),
       parseResponseStage,
+      httpTerminal,
     ],
-    tail: httpTerminal,
   });
 };
 

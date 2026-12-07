@@ -900,24 +900,22 @@ export const shouldRunWebSearchShim = (
 // search via `scope.services.localWebSearch`, and rewrites the response stream
 // back into Anthropic's native `server_tool_use` / `web_search_tool_result`
 // shape.
-export const anthropicMessagesWebSearchShimStage = anthropicMessagesSpace.defineStage({
+export const anthropicMessagesWebSearchShimStage = anthropicMessagesSpace.stage.step({
   name: 'anthropic-messages:web-search-shim',
-  needs: {
-    model: required,
-    payload: required,
-  },
-  through: {
-    request: {
-      provides: {
-        payload: required,
-      },
+  request: {
+    needs: {
+      model: required,
+      payload: required,
     },
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
+    provides: {
+      payload: required,
     },
   },
-  returns: {
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
+  },
+  shortCircuit: {
     http: required,
     outcome: required,
   },

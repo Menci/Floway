@@ -58,13 +58,11 @@ const space = defineCopilotOpSpace<'openaiChatCompletions'>();
 // Recompresses every inline base64 image (`data:image/*;base64,...` in an
 // `image_url` part) in the outgoing OpenAI Chat Completions payload to WebP before
 // the Copilot upstream call. Remote https image references are left untouched.
-export const compressImagesStage = space.defineStage({
+export const compressImagesStage = space.stage.step({
   name: 'copilot:openai-chat-completions:compress-images',
-  needs: { payload: required, model: required },
-  through: {
-    request: {
-      provides: { payload: required },
-    },
+  request: {
+    needs: { payload: required, model: required },
+    provides: { payload: required },
   },
   execute: async (facts, scope) => {
     // Finish this nested activation before starting the upstream call. Its

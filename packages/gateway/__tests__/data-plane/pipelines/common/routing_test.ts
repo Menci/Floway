@@ -25,7 +25,7 @@ import {
   required,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
-import { runIntoStageContract, runThroughStageContract } from '@floway-dev/test-utils';
+import { runBranchStageContract, runStepStageContract } from '@floway-dev/test-utils';
 import {
   defineUpstreamOpSpace,
   jsonProtocolError,
@@ -81,16 +81,16 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       unsupportedModelError: model => jsonProtocolError(400, { error: { message: `unsupported:${model}` } }, 'local'),
     });
 
-    const missingResult = await runThroughStageContract({
+    const missingResult = await runStepStageContract({
       space,
       stage,
-      entry: { modelId: required },
-      exit: { http: required, outcome: required },
-      childNeeds: { modelId: required, candidates: required },
-      childReturns: { http: required, outcome: required },
+      requestSpec: { modelId: required },
+      responseSpec: { http: required, outcome: required },
+      childRequestSpec: { modelId: required, candidates: required },
+      childResponseSpec: { http: required, outcome: required },
       request: { modelId: 'unknown-model' },
       services: env.services,
-      allowInPlaceReturn: true,
+      allowShortCircuit: true,
       next: async () => { throw new Error('should not call next'); },
     });
     expect(missingResult.answer.outcome.kind).toBe('error');
@@ -98,16 +98,16 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       expect(missingResult.answer.outcome.error.status).toBe(404);
     }
 
-    const unsupportedResult = await runThroughStageContract({
+    const unsupportedResult = await runStepStageContract({
       space,
       stage,
-      entry: { modelId: required },
-      exit: { http: required, outcome: required },
-      childNeeds: { modelId: required, candidates: required },
-      childReturns: { http: required, outcome: required },
+      requestSpec: { modelId: required },
+      responseSpec: { http: required, outcome: required },
+      childRequestSpec: { modelId: required, candidates: required },
+      childResponseSpec: { http: required, outcome: required },
       request: { modelId: 'embed-1' },
       services: env.services,
-      allowInPlaceReturn: true,
+      allowShortCircuit: true,
       next: async () => { throw new Error('should not call next'); },
     });
     expect(unsupportedResult.answer.outcome.kind).toBe('error');
@@ -140,16 +140,16 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     });
 
     let seenTargets: unknown;
-    await runThroughStageContract({
+    await runStepStageContract({
       space,
       stage,
-      entry: { candidates: required, payload: required },
-      exit: { http: required, outcome: required },
-      childNeeds: { payload: required, attemptTargets: required },
-      childReturns: { http: required, outcome: required },
+      requestSpec: { candidates: required, payload: required },
+      responseSpec: { http: required, outcome: required },
+      childRequestSpec: { payload: required, attemptTargets: required },
+      childResponseSpec: { http: required, outcome: required },
       request: { candidates: [c1, c2], payload: { model: 'm', messages: [] } },
       services: env.services,
-      allowInPlaceReturn: true,
+      allowShortCircuit: true,
       next: async childReq => {
         seenTargets = childReq.attemptTargets;
         return { http: null, outcome: { kind: 'error' as const, error: jsonProtocolError(500, {}, 'upstream') } };
@@ -175,16 +175,16 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const failover = createFailoverStage<'openaiChatCompletions'>();
 
     // Case 1: All fail with Retry-After -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins.
-    const allFail = await runThroughStageContract({
+    const allFail = await runStepStageContract({
       space,
       stage: failover,
-      entry: { candidates: required },
-      exit: { http: required, outcome: required },
-      childNeeds: { candidate: required, upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
+      requestSpec: { candidates: required },
+      responseSpec: { http: required, outcome: required },
+      childRequestSpec: { candidate: required, upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
       request: { candidates: [c1, c2, c3] },
       services: env.services,
-      allowInPlaceReturn: true,
+      allowShortCircuit: true,
       next: async childReq => {
         if (childReq.upstream.id === 'up_1') {
           return {
@@ -212,16 +212,16 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     // Case 2: c1 errors, c2 returns stream -> c3 is never attempted.
     const attempted: string[] = [];
     let drainedStreamEvents = 0;
-    await runThroughStageContract({
+    await runStepStageContract({
       space,
       stage: failover,
-      entry: { candidates: required },
-      exit: { http: required, outcome: required },
-      childNeeds: { candidate: required, upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
+      requestSpec: { candidates: required },
+      responseSpec: { http: required, outcome: required },
+      childRequestSpec: { candidate: required, upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
       request: { candidates: [c1, c2, c3] },
       services: env.services,
-      allowInPlaceReturn: true,
+      allowShortCircuit: true,
       next: async (childReq, childScope) => {
         attempted.push(childReq.upstream.id);
         if (childReq.upstream.id === 'up_1') {
@@ -261,18 +261,18 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       defaultFlags: {} as UpstreamPlugin['defaultFlags'],
       pipelines: {
         anthropicMessagesCountTokens: upstreamOpSpace.compose('mock:count-tokens', {
-          entry: UPSTREAM_PIPELINE_ENTRY,
-          exit: UPSTREAM_PIPELINE_EXIT,
-          tail: upstreamOpSpace.defineStage({
+          request: UPSTREAM_PIPELINE_ENTRY,
+          response: UPSTREAM_PIPELINE_EXIT,
+          stages: [upstreamOpSpace.stage.terminal({
             name: 'mock:count-tokens',
-            needs: UPSTREAM_PIPELINE_ENTRY,
-            returns: UPSTREAM_PIPELINE_EXIT,
+            request: UPSTREAM_PIPELINE_ENTRY,
+            response: UPSTREAM_PIPELINE_EXIT,
             execute: async () => ({
               http: { status: 200, statusText: 'OK', headers: [] },
               outcome: { kind: 'result', value: { input_tokens: 42 } },
               usageModelKey: 'should-be-stripped',
             }),
-          }),
+          })],
         }),
       },
       getModels: async () => [],
@@ -282,10 +282,9 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const targets = buildUpstreamTargetsForOp([mockPlugin], 'anthropicMessagesCountTokens');
     const gwSpace = defineGatewayOpSpace<'anthropicMessagesCountTokens'>();
     const pipeline = gwSpace.compose('test:dispatch-upstream', {
-      entry: UPSTREAM_PIPELINE_ENTRY,
-      exit: { http: required, outcome: required },
-      tail: createDispatchUpstreamStage('anthropicMessagesCountTokens', { billable: false }),
-      targets,
+      request: UPSTREAM_PIPELINE_ENTRY,
+      response: { http: required, outcome: required },
+      stages: [createDispatchUpstreamStage('anthropicMessagesCountTokens', { billable: false }).to(targets)],
     });
 
     const entry = compile(pipeline);
@@ -295,7 +294,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       upstream: candidate.upstream,
       model: candidate.model,
       payload: { body: { model: 'm', max_tokens: 1, messages: [] }, anthropicBeta: [] },
-    }, { services: env.services });
+    }, env.services);
     const answer = await call;
     host.cancel(call);
     host.close();
@@ -305,11 +304,11 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
 
     // Empty plugin map `{}` compiles and returns local 400 in-place.
     const emptyStage = createDispatchUpstreamStage('openaiEmbeddings', { billable: true });
-    const emptyResult = await runIntoStageContract({
+    const emptyResult = await runBranchStageContract({
       space: defineGatewayOpSpace<'openaiEmbeddings'>(),
       stage: emptyStage,
-      entry: UPSTREAM_PIPELINE_ENTRY,
-      exit: { http: required, outcome: required, usageModelKey: optional },
+      requestSpec: UPSTREAM_PIPELINE_ENTRY,
+      responseSpec: { http: required, outcome: required, usageModelKey: optional },
       request: {
         'http.headers': [],
         upstream: candidate.upstream,
@@ -318,7 +317,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       },
       services: env.services,
       targets: {},
-      allowInPlaceReturn: true,
+      allowShortCircuit: true,
     });
     expect(emptyResult.answer.outcome.kind).toBe('error');
     if (emptyResult.answer.outcome.kind === 'error') {

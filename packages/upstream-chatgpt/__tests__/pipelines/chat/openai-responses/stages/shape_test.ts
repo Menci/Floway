@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { createShapeChatGPTResponsesStage } from '../../../../../src/pipelines/chat/openai-responses/stages/shape.ts';
 import { required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
-import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
+import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
 import { defineUpstreamOpSpace, UPSTREAM_PIPELINE_ENTRY, UPSTREAM_PIPELINE_EXIT } from '@floway-dev/upstream';
 
 const space = defineUpstreamOpSpace<'openaiResponses'>();
@@ -14,13 +14,13 @@ const runShape = async (
   useResponsesLite = false,
 ): Promise<CanonicalOpenAIResponsesPayload> => {
   let received!: CanonicalOpenAIResponsesPayload;
-  await runThroughStageContract({
+  await runStepStageContract({
     space,
     stage,
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    childNeeds: { payload: required },
-    childReturns: { http: required, outcome: required },
+    requestSpec: UPSTREAM_PIPELINE_ENTRY,
+    responseSpec: UPSTREAM_PIPELINE_EXIT,
+    childRequestSpec: { payload: required },
+    childResponseSpec: { http: required, outcome: required },
     request: {
       'http.headers': [],
       upstream: stubUpstreamSnapshot({ kind: 'chatgpt' }),

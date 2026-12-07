@@ -9,20 +9,20 @@ import type {
   CanonicalOpenAIResponsesCompactPayload,
   CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import { runThroughStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
+import { runStepStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
 import { defineUpstreamOpSpace } from '@floway-dev/upstream';
 
 describe('Azure OpenAI Responses empty namespace description stage', () => {
   test('fills empty namespace descriptions in top-level tools and additional_tools input without mutating input facts', async () => {
     let forwarded: CanonicalOpenAIResponsesPayload | undefined;
 
-    await runThroughStageContract({
+    await runStepStageContract({
       space: defineUpstreamOpSpace<'openaiResponses'>(),
       stage: fillEmptyNamespaceDescriptionsStage,
-      entry: { payload: required },
-      exit: { http: required, outcome: required },
-      childNeeds: { payload: required },
-      childReturns: { http: required, outcome: required },
+      requestSpec: { payload: required },
+      responseSpec: { http: required, outcome: required },
+      childRequestSpec: { payload: required },
+      childResponseSpec: { http: required, outcome: required },
       request: {
         payload: {
           model: 'gpt-prod',
@@ -83,13 +83,13 @@ describe('Azure OpenAI Responses empty namespace description stage', () => {
   test('fills empty namespace descriptions inside compact input items', async () => {
     let forwarded: CanonicalOpenAIResponsesCompactPayload | undefined;
 
-    await runThroughStageContract({
+    await runStepStageContract({
       space: defineUpstreamOpSpace<'openaiResponsesCompact'>(),
       stage: fillEmptyNamespaceDescriptionsCompactStage,
-      entry: { payload: required },
-      exit: { http: required, outcome: required },
-      childNeeds: { payload: required },
-      childReturns: { http: required, outcome: required },
+      requestSpec: { payload: required },
+      responseSpec: { http: required, outcome: required },
+      childRequestSpec: { payload: required },
+      childResponseSpec: { http: required, outcome: required },
       request: {
         payload: {
           model: 'gpt-prod',

@@ -33,7 +33,7 @@ import {
   setHeader,
   type HttpHeaders,
   type Result,
-  type Stage,
+  type Step,
 } from '@floway-dev/pipeline';
 import {
   defineUpstreamOpSpace,
@@ -83,33 +83,27 @@ const abortedProtocolError = (signal: AbortSignal): ProtocolError => {
 export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
   op: Op,
   options: ChatGPTAuthAndRetryOptions,
-): Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = defineUpstreamOpSpace<Op>();
 
-  return space.defineStage({
+  return space.stage.step({
     name: `chatgpt:${op}:auth-retry`,
-    needs: {
-      'http.headers': required,
-      upstream: required,
-    },
-    through: {
-      request: {
-        provides: {
-          'http.headers': required,
-        },
+    request: {
+      needs: {
+        'http.headers': required,
+        upstream: required,
       },
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        provides: {
-          http: required,
-          outcome: required,
-        },
+      provides: {
+        'http.headers': required,
       },
     },
-    returns: {
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+    },
+    shortCircuit: {
       http: required,
       outcome: required,
     },

@@ -49,29 +49,37 @@ export type Handoff<
   & { [K in Exclude<Consumes[number], keyof Provides & string>]?: never }
 >;
 
-declare const STAGE_BRAND: unique symbol;
+// Compile-time phantom brands preserving open-set pass-through carriers across
+// step and branch handoffs; never read or attached at runtime.
+declare const REQUEST_PASSTHROUGH: unique symbol;
+declare const RESPONSE_PASSTHROUGH: unique symbol;
+
+export type PassthroughRequest<T> = Simplify<T & { readonly [REQUEST_PASSTHROUGH]: true }>;
+export type PassthroughResponse<T> = Simplify<T & { readonly [RESPONSE_PASSTHROUGH]: true }>;
+
+declare const STEP_BRAND: unique symbol;
 declare const TAIL_BRAND: unique symbol;
 declare const PIPELINE_BRAND: unique symbol;
 declare const COMPILED_PIPELINE_BRAND: unique symbol;
 
-export const DYNAMIC_INTO_BRAND: unique symbol = Symbol('dynamicInto');
+export const DYNAMIC_TARGET_BRAND: unique symbol = Symbol('dynamicTarget');
 
-export interface Pipeline<in I, out O, in S> {
+export interface Pipeline<in Req, out Res, in S> {
   readonly name: string;
-  readonly [PIPELINE_BRAND]: (input: I, services: S) => O;
+  readonly [PIPELINE_BRAND]: (request: Req, services: S) => Res;
 }
 
-export interface CompiledPipeline<in out I, out O, in S> {
+export interface CompiledPipeline<in out Req, out Res, in S> {
   readonly name: string;
   readonly [COMPILED_PIPELINE_BRAND]: {
-    readonly accept: (input: I, services: S) => O;
-    readonly exactInput: () => I;
+    readonly accept: (request: Req, services: S) => Res;
+    readonly exactRequest: () => Req;
   };
 }
 
-export type PipelineTarget<I, O, S> = Pipeline<I, O, S> | (() => Pipeline<I, O, S>);
+export type PipelineTarget<Req, Res, S> = Pipeline<Req, Res, S> | (() => Pipeline<Req, Res, S>);
 
-export interface IntoEdgeTargetMeta<
+export interface BranchEdgeMeta<
   TargetReq = unknown,
   TargetRes = unknown,
   ReqProvides = unknown,
@@ -89,34 +97,24 @@ export interface IntoEdgeTargetMeta<
   readonly resConsumes: ResConsumes;
 }
 
-export interface NamedTailTargets<
-  Edges extends Record<string, IntoEdgeTargetMeta> = Record<string, IntoEdgeTargetMeta>,
-> {
-  readonly edges: Edges;
+export interface Step<in Req, in Res, in S> {
+  readonly name: string;
+  readonly [STEP_BRAND]: (req: Req, res: Res, services: S) => void;
 }
 
-export interface DynamicTailTarget<
-  Edge extends IntoEdgeTargetMeta = IntoEdgeTargetMeta,
-> {
+export interface Tail<in Req, in Res, in S> {
+  readonly name: string;
+  readonly [TAIL_BRAND]: (req: Req, res: Res, services: S) => void;
+}
+
+export type Stage<Req, Res, S> = Step<Req, Res, S> | Tail<Req, Res, S>;
+
+export interface DynamicTargetMarker<Edge> {
+  readonly [DYNAMIC_TARGET_BRAND]: true;
   readonly edge: Edge;
 }
 
-export interface Stage<in Req, in Res, in S> {
-  readonly name: string;
-  readonly [STAGE_BRAND]: (req: Req, res: Res, services: S) => void;
-}
-
-export interface Tail<in Req, in Res, in S, out Targets = never> {
-  readonly name: string;
-  readonly [TAIL_BRAND]: (req: Req, res: Res, services: S) => Targets;
-}
-
-export interface DynamicIntoMarker<Edge> {
-  readonly [DYNAMIC_INTO_BRAND]: true;
-  readonly edge: Edge;
-}
-
-export const dynamic = <const Edge>(edge: Edge): DynamicIntoMarker<Edge> => ({
-  [DYNAMIC_INTO_BRAND]: true,
+export const dynamic = <const Edge>(edge: Edge): DynamicTargetMarker<Edge> => ({
+  [DYNAMIC_TARGET_BRAND]: true,
   edge,
 });

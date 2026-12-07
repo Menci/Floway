@@ -6,7 +6,7 @@ import { defineGatewayOpSpace } from '../../../../../src/data-plane/pipelines/co
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { createStream, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { runThroughStageContract } from '@floway-dev/test-utils';
+import { runStepStageContract } from '@floway-dev/test-utils';
 import { jsonProtocolError, streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
 
 describe('chat/common/collect & chat/common/stream-completeness', () => {
@@ -15,13 +15,11 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     const space = defineGatewayOpSpace<'anthropicMessages'>();
     let drainedRemainder = false;
 
-    const collectStage = space.defineStage({
+    const collectStage = space.stage.step({
       name: 'test:collect',
-      through: {
-        response: {
-          needs: { http: required, outcome: required },
-          provides: { outcome: required },
-        },
+      response: {
+        needs: { http: required, outcome: required },
+        provides: { outcome: required },
       },
       execute: async (req, scope) => {
         const answer = await scope.next(req);
@@ -60,13 +58,13 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       },
     });
 
-    const earlyDone = await runThroughStageContract({
+    const earlyDone = await runStepStageContract({
       space,
       stage: collectStage,
-      entry: {},
-      exit: { http: required, outcome: required },
-      childNeeds: {},
-      childReturns: { http: required, outcome: required },
+      requestSpec: {},
+      responseSpec: { http: required, outcome: required },
+      childRequestSpec: {},
+      childResponseSpec: { http: required, outcome: required },
       request: {},
       services: env.services,
       next: async (_req, scope) => {
@@ -91,13 +89,13 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     expect(drainedRemainder).toBe(true);
 
     // Live stream panic propagates as a stage panic.
-    await expect(runThroughStageContract({
+    await expect(runStepStageContract({
       space,
       stage: collectStage,
-      entry: {},
-      exit: { http: required, outcome: required },
-      childNeeds: {},
-      childReturns: { http: required, outcome: required },
+      requestSpec: {},
+      responseSpec: { http: required, outcome: required },
+      childRequestSpec: {},
+      childResponseSpec: { http: required, outcome: required },
       request: {},
       services: env.services,
       next: async (_req, scope) => {
@@ -128,13 +126,13 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
 
     // Truncated stream (not aborted) -> Err({ kind: 'incomplete' }).
     const truncatedItems: unknown[] = [];
-    await runThroughStageContract({
+    await runStepStageContract({
       space,
       stage: completeness,
-      entry: {},
-      exit: { outcome: required },
-      childNeeds: {},
-      childReturns: { outcome: required },
+      requestSpec: {},
+      responseSpec: { outcome: required },
+      childRequestSpec: {},
+      childResponseSpec: { outcome: required },
       request: {},
       services: env.services,
       next: async (_req, scope) => ({
@@ -158,13 +156,13 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
     // Truncated stream while aborted -> Err({ kind: 'aborted' }).
     const controller = new AbortController();
     const abortedItems: unknown[] = [];
-    await runThroughStageContract({
+    await runStepStageContract({
       space,
       stage: completeness,
-      entry: {},
-      exit: { outcome: required },
-      childNeeds: {},
-      childReturns: { outcome: required },
+      requestSpec: {},
+      responseSpec: { outcome: required },
+      childRequestSpec: {},
+      childResponseSpec: { outcome: required },
       request: {},
       services: env.services,
       signal: controller.signal,

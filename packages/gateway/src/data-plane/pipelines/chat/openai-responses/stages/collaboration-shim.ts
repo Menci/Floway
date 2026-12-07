@@ -433,28 +433,26 @@ export const restoreCollaborationCompactionOutput = (
 // failover-eligible 400 error so failover can try a non-shimmed candidate or
 // return HTTP 400 when all candidates reject.
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
-export const collaborationShimStage = openaiResponsesBodySpace.defineStage({
+export const collaborationShimStage = openaiResponsesBodySpace.stage.step({
   name: 'openai-responses:collaboration-shim',
-  needs: {
-    model: required,
-    payload: required,
-  },
-  through: {
-    request: {
-      provides: {
-        payload: required,
-      },
+  request: {
+    needs: {
+      model: required,
+      payload: required,
     },
-    response: {
-      needs: {
-        outcome: required,
-      },
-      provides: {
-        outcome: required,
-      },
+    provides: {
+      payload: required,
     },
   },
-  returns: {
+  response: {
+    needs: {
+      outcome: required,
+    },
+    provides: {
+      outcome: required,
+    },
+  },
+  shortCircuit: {
     http: required,
     outcome: required,
   },

@@ -8,7 +8,7 @@ import type {
 } from '../../../../../src/state.ts';
 import { getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
-import { runThroughStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
+import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
   defineUpstreamOpSpace,
   toUpstreamSnapshot,
@@ -93,14 +93,14 @@ describe('claudeCodeAuthAndRetryStage', () => {
     seedAccount({ state: 'session_terminated', stateMessage: 'revoked' });
     const nextSpy = vi.fn();
 
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space,
       stage: claudeCodeAuthAndRetryStage,
-      entry: { 'http.headers': required, upstream: required, model: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required, model: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -138,14 +138,14 @@ describe('claudeCodeAuthAndRetryStage', () => {
     });
     const nextSpy = vi.fn();
 
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space,
       stage: claudeCodeAuthAndRetryStage,
-      entry: { 'http.headers': required, upstream: required, model: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required, model: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -175,14 +175,14 @@ describe('claudeCodeAuthAndRetryStage', () => {
     const observedBearers: string[] = [];
     const childSignals: AbortSignal[] = [];
 
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space,
       stage: claudeCodeAuthAndRetryStage,
-      entry: { 'http.headers': required, upstream: required, model: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required, model: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -235,14 +235,14 @@ describe('claudeCodeAuthAndRetryStage', () => {
     }));
 
     const nextSpy = vi.fn();
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space,
       stage: claudeCodeAuthAndRetryStage,
-      entry: { 'http.headers': required, upstream: required, model: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required, model: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -272,14 +272,14 @@ describe('claudeCodeAuthAndRetryStage', () => {
     }));
 
     let firstChildSignal!: AbortSignal;
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space,
       stage: claudeCodeAuthAndRetryStage,
-      entry: { 'http.headers': required, upstream: required, model: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required, model: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),
@@ -329,14 +329,14 @@ describe('claudeCodeAuthAndRetryStage', () => {
       },
     }));
 
-    const result = await runThroughStageContract({
+    const result = await runStepStageContract({
       space,
       stage: claudeCodeAuthAndRetryStage,
-      entry: { 'http.headers': required, upstream: required, model: required },
-      exit: UPSTREAM_PIPELINE_EXIT,
-      childNeeds: { 'http.headers': required, upstream: required, model: required },
-      childReturns: { http: required, outcome: required },
-      allowInPlaceReturn: true,
+      requestSpec: { 'http.headers': required, upstream: required, model: required },
+      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      childRequestSpec: { 'http.headers': required, upstream: required, model: required },
+      childResponseSpec: { http: required, outcome: required },
+      allowShortCircuit: true,
       request: {
         'http.headers': [],
         upstream: toUpstreamSnapshot(currentRecord),

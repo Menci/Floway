@@ -79,13 +79,12 @@ interface FlightServices {
 const flightSpace = defineSpace<FlightRq, FlightRs, FlightServices>();
 
 const flightEntry = compile(flightSpace.compose('cloudflare:runtime-test', {
-  entry: { key: required, mode: required, useDetach: required },
-  exit: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
-  stages: [],
-  tail: flightSpace.defineStage({
+  request: { key: required, mode: required, useDetach: required },
+  response: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
+  stages: [flightSpace.stage.terminal({
     name: 'workerd:oauth-flight',
-    needs: { key: required, mode: required, useDetach: required },
-    returns: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
+    request: { key: required, mode: required, useDetach: required },
+    response: { accessToken: required, refreshCalls: required, inFlightDuringCall: required },
     execute: async (facts, scope) => {
       let inFlightDuringCall = -1;
       const minted = await registry.runSingleFlight({
@@ -108,7 +107,7 @@ const flightEntry = compile(flightSpace.compose('cloudflare:runtime-test', {
         inFlightDuringCall,
       };
     },
-  }),
+  })],
 }));
 
 const requestBindings = new WeakMap<Request, { readonly id: string }>();
@@ -148,18 +147,14 @@ export const subjectWorker = {
         signal: controller.signal,
         waitUntil: promise => ctx.waitUntil(promise),
       });
-      const call = host.run(flightEntry, { key, mode, useDetach }, {
-        services: { upstream: env.UPSTREAM },
-      });
+      const call = host.run(flightEntry, { key, mode, useDetach }, { upstream: env.UPSTREAM });
       try {
         const result = await call;
-        host.discard(call);
         return Response.json({
           ...result,
           inFlightAfter: registry.inFlightSize(),
         });
       } catch (error) {
-        host.cancel(call);
         if (error instanceof OAuthRefreshTimeoutError) {
           return Response.json({
             error: 'timeout',
@@ -179,6 +174,7 @@ export const subjectWorker = {
           stack: error instanceof Error ? error.stack : undefined,
         }, { status: 500 });
       } finally {
+        host.cancel(call);
         host.close();
       }
     }

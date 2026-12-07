@@ -17,13 +17,11 @@ import { defineUpstreamOpSpace } from '@floway-dev/upstream';
  * - https://github.com/ollama/ollama/blob/9a4b136efefecb51b428d22e79b0f3d15769a1f8/openai/openai.go#L110-L125
  * - https://github.com/ollama/ollama/blob/9a4b136efefecb51b428d22e79b0f3d15769a1f8/openai/openai.go#L753-L755
  */
-export const renameOutputCapStage = defineUpstreamOpSpace<'openaiChatCompletions'>().defineStage({
+export const renameOutputCapStage = defineUpstreamOpSpace<'openaiChatCompletions'>().stage.step({
   name: 'ollama:openaiChatCompletions:rename-output-cap',
-  needs: { payload: required },
-  through: {
-    request: {
-      provides: { payload: required },
-    },
+  request: {
+    needs: { payload: required },
+    provides: { payload: required },
   },
   execute: async (facts, scope) => {
     const cap = facts.payload.max_completion_tokens;

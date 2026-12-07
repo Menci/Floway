@@ -52,31 +52,25 @@ const claudeCodeSynthetic429 = (message: string, retryAtIso: string | null, now:
 // refreshes via `scope.detach`, preserves OAuth `/v1/oauth/token` 429 +
 // `Retry-After` as failover-eligible `ProtocolError`s, and cancels the prior
 // 401 child call before retrying or returning in-place.
-export const claudeCodeAuthAndRetryStage = space.defineStage({
+export const claudeCodeAuthAndRetryStage = space.stage.step({
   name: 'claude-code:anthropicMessages:auth-retry',
-  needs: {
-    'http.headers': required,
-    upstream: required,
-    model: required,
-  },
-  through: {
-    request: {
-      provides: {
-        'http.headers': required,
-      },
+  request: {
+    needs: {
+      'http.headers': required,
+      upstream: required,
+      model: required,
     },
-    response: {
-      needs: {
-        http: required,
-        outcome: required,
-      },
-      provides: {
-        http: required,
-        outcome: required,
-      },
+    provides: {
+      'http.headers': required,
     },
   },
-  returns: {
+  response: {
+    needs: {
+      http: required,
+      outcome: required,
+    },
+  },
+  shortCircuit: {
     http: required,
     outcome: required,
   },

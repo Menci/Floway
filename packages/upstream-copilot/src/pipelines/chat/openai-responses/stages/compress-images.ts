@@ -1,7 +1,7 @@
 import { defineCopilotOpSpace, type CopilotOpRequest } from '../../../dispatch.ts';
 import { memoizedDataUrlCompressor } from '../../common/image-compression.ts';
 import { targetSizeForOpenAIResponsesChat } from '../../common/image-size.ts';
-import { required, type Stage } from '@floway-dev/pipeline';
+import { required, type Step } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
 import type {
   CanonicalOpenAIResponsesInputItem,
@@ -95,15 +95,13 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 // references are left untouched.
 export const createCompressImagesStage = <Op extends ResponsesOp>(
   op: Op,
-): Stage<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = defineCopilotOpSpace<Op>();
-  return space.defineStage({
+  return space.stage.step({
     name: `copilot:${op}:compress-images`,
-    needs: { payload: required, model: required },
-    through: {
-      request: {
-        provides: { payload: required },
-      },
+    request: {
+      needs: { payload: required, model: required },
+      provides: { payload: required },
     },
     execute: async (facts, scope) => {
       // Finish this nested activation before starting the upstream call. Its

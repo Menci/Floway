@@ -96,7 +96,7 @@ export type PairwiseTranslationResult<
   };
 
 // Adapts `@floway-dev/translate`'s ProtocolFrame streaming trip directly across
-// a cross-space `into` boundary, capturing target-protocol upstream frames and
+// a cross-space branch boundary, capturing target-protocol upstream frames and
 // error envelopes onto the per-run dump collector only on translated turns.
 export const executePairwiseTranslation = async <
   SourceOp extends ChatTargetApi,

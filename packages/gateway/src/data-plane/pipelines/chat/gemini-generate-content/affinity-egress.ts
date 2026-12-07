@@ -466,14 +466,14 @@ const transferCandidateMetadataForward = (
   }
 };
 
-export const geminiGenerateContentAffinityEgressStage = geminiGenerateContentSpace.defineStage({
+export const geminiGenerateContentAffinityEgressStage = geminiGenerateContentSpace.stage.step({
   name: 'gemini-generate-content:affinity-egress',
-  needs: { candidate: required },
-  through: {
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
-    },
+  request: {
+    needs: { candidate: required },
+  },
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);

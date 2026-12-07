@@ -166,24 +166,22 @@ export const createEncodeOpenAIChatCompletionsHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return openaiChatCompletionsSpace.defineStage({
+  return openaiChatCompletionsSpace.stage.step({
     name: 'openai-chat-completions:encode-http',
-    needs: { delivery: required },
-    through: {
-      request: {
-        consumes: ['delivery'],
+    request: {
+      needs: { delivery: required },
+      consumes: ['delivery'],
+    },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
       },
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        consumes: ['http', 'outcome'],
-        provides: {
-          'http.status': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+      consumes: ['http', 'outcome'],
+      provides: {
+        'http.status': required,
+        'http.headers': required,
+        'http.body': required,
       },
     },
     execute: async (facts, scope) => {

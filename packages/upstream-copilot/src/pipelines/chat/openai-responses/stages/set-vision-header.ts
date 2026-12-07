@@ -22,13 +22,11 @@ const itemHasImage = (item: CanonicalOpenAIResponsesInputItem): boolean => {
 
 const space = copilotBaseSpace.extend<{ payload: { readonly input: readonly CanonicalOpenAIResponsesInputItem[] } }>();
 
-export const setVisionHeaderStage = space.defineStage({
+export const setVisionHeaderStage = space.stage.step({
   name: 'copilot:openai-responses:set-vision-header',
-  needs: { payload: required, 'copilot.headers': required },
-  through: {
-    request: {
-      provides: { 'copilot.headers': required },
-    },
+  request: {
+    needs: { payload: required, 'copilot.headers': required },
+    provides: { 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     if (!facts.payload.input.some(itemHasImage)) return await scope.next(facts);

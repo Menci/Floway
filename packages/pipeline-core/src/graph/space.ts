@@ -1,40 +1,44 @@
 import {
+  branchInternals,
   getInternal,
   knownSpaces,
-  normalizeIntoEdge,
-  normalizeOutgoingRequest,
+  normalizeBranchEdge,
   normalizeResponseEdge,
   normalizeSpec,
+  normalizeStepRequest,
   pipelineInternals,
-  stageInternals,
+  stepInternals,
+  tailInternals,
 } from './ir.ts';
 import type {
-  NormalizedIntoEdge,
+  BranchEdgesInternal,
+  BranchInternal,
+  NormalizedBranchEdge,
   PipelineInternal,
   RawTargetRef,
-  StageInternal,
-  StageInternalKind,
+  StepInternal,
+  TailInternal,
 } from './ir.ts';
 import type { StageScope } from '../scope.ts';
-import { DYNAMIC_INTO_BRAND } from '../spec.ts';
+import { DYNAMIC_TARGET_BRAND } from '../spec.ts';
 import type {
+  BranchEdgeMeta,
   ConsumesKey,
-  DynamicIntoMarker,
-  DynamicTailTarget,
+  DynamicTargetMarker,
   EmptyRecord,
   ExactKeySpec,
   Handoff,
-  IntoEdgeTargetMeta,
   KeySpec,
   MergeSpace,
-  NamedTailTargets,
   OptionalSpecKeys,
+  PassthroughRequest,
+  PassthroughResponse,
   PickSpec,
   Pipeline,
   PipelineTarget,
   RequiredSpecKeys,
   Simplify,
-  Stage,
+  Step,
   Tail,
 } from '../spec.ts';
 
@@ -59,7 +63,7 @@ type EdgeConsumes<Edge, Dir extends 'request' | 'response'> =
 type AsKeySpec<T, Spec> = Spec extends KeySpec<T> ? Spec : EmptyRecord;
 type IsSameSpaceEdge<Edge> = Edge extends { readonly space: AnySpaceBrand } ? false : true;
 
-type ValidatedIntoEdge<CallerReq, CallerRes, Edge> = {
+type ValidatedBranchEdge<CallerReq, CallerRes, Edge> = {
   readonly space?: AnySpaceBrand;
   readonly request?: {
     readonly needs?: never;
@@ -73,22 +77,22 @@ type ValidatedIntoEdge<CallerReq, CallerRes, Edge> = {
   };
 };
 
-type ValidatedIntoEdges<CallerReq, CallerRes, Edges> = {
-  readonly [K in keyof Edges]: ValidatedIntoEdge<CallerReq, CallerRes, Edges[K]>;
+type ValidatedBranchEdges<CallerReq, CallerRes, Edges> = {
+  readonly [K in keyof Edges]: ValidatedBranchEdge<CallerReq, CallerRes, Edges[K]>;
 };
 
 type EdgeCallFn<CallerReq, CallerRes, ReqNeeds extends KeySpec<CallerReq>, Edge> = (
-  req: Handoff<
+  req: PassthroughRequest<Handoff<
     CallerReq,
     ReqNeeds,
     EdgeTarget<Edge, 'request', CallerReq>,
     AsKeySpec<EdgeTarget<Edge, 'request', CallerReq>, EdgeSpec<Edge, 'request', 'provides'>>,
     EdgeConsumes<Edge, 'request'>
-  >,
-) => Promise<PickSpec<
+  >>,
+) => Promise<PassthroughResponse<PickSpec<
   EdgeTarget<Edge, 'response', CallerRes>,
   AsKeySpec<EdgeTarget<Edge, 'response', CallerRes>, EdgeSpec<Edge, 'response', 'needs'>>
->>;
+>>>;
 
 type EdgeHandoffReturn<CallerRes, Edge> = Handoff<
   EdgeTarget<Edge, 'response', CallerRes>,
@@ -98,7 +102,7 @@ type EdgeHandoffReturn<CallerRes, Edge> = Handoff<
   EdgeConsumes<Edge, 'response'>
 >;
 
-type EdgeTargetMetaOf<Edge> = IntoEdgeTargetMeta<
+type EdgeTargetMetaOf<Edge> = BranchEdgeMeta<
   EdgeTarget<Edge, 'request', SameSpaceTarget>,
   EdgeTarget<Edge, 'response', SameSpaceTarget>,
   IsSameSpaceEdge<Edge> extends true ? EmptyRecord : EdgeSpec<Edge, 'request', 'provides'>,
@@ -108,11 +112,11 @@ type EdgeTargetMetaOf<Edge> = IntoEdgeTargetMeta<
   IsSameSpaceEdge<Edge> extends true ? readonly [] : EdgeConsumes<Edge, 'response'>
 >;
 
-// Request type handed into an `into` target: unconsumed pass-through keys keep
-// their caller types, required/consumed-then-provided keys take the target type,
-// and unconsumed optional-provided keys carry `CallerReq[K] | TargetReq[K]`.
+// Request type handed into a branch target: unconsumed keys keep their caller
+// types, required or consumed-then-provided keys take the target type, and
+// unconsumed optional-provided keys carry `CallerReq[K] | TargetReq[K]`.
 type EdgeHandedOffReq<
-  Meta extends IntoEdgeTargetMeta,
+  Meta extends BranchEdgeMeta,
   CallerReq,
   TReq = ResolveSpace<Meta['targetReq'], CallerReq>,
   P extends KeySpec<TReq> = AsKeySpec<TReq, Meta['reqProvides']>,
@@ -127,11 +131,11 @@ type EdgeHandedOffReq<
 type ExpectedNeedValue<TRes, CallerRes, K extends keyof TRes, Overwrite> =
   K extends Overwrite ? TRes[K] : K extends keyof CallerRes ? TRes[K] & CallerRes[K] : never;
 
-// Response type accepted from an `into` target: required needs must be present,
+// Response type accepted from a branch target: required needs must be present,
 // consumed or required-provided keys may carry target types, and every other
 // pass-through key must stay assignable to CallerRes (or be absent if foreign).
 type EdgeExpectedTargetRes<
-  Meta extends IntoEdgeTargetMeta,
+  Meta extends BranchEdgeMeta,
   CallerRes,
   TRes = ResolveSpace<Meta['targetRes'], CallerRes>,
   RN extends KeySpec<TRes> = AsKeySpec<TRes, Meta['resNeeds']>,
@@ -144,7 +148,125 @@ type EdgeExpectedTargetRes<
   & { [K in Exclude<KnownKeys<CallerRes>, KnownKeys<TRes> | keyof RN | Overwrite>]?: CallerRes[K] }
 >;
 
-type ReturnArm<Res, Ret> = Ret extends KeySpec<Res> ? PickSpec<Res, Ret> : never;
+type ShortCircuitArm<Res, ShortCircuit> = ShortCircuit extends KeySpec<Res> ? PickSpec<Res, ShortCircuit> : never;
+
+export interface StaticBranch<Req, Res, S, EdgesMeta extends Record<string, BranchEdgeMeta>> {
+  readonly name: string;
+  readonly to: <ExtReq extends Req = Req, ExtRes extends Res = Res, ExtS extends S = S>(
+    targets: {
+      readonly [K in keyof EdgesMeta]: PipelineTarget<
+        EdgeHandedOffReq<EdgesMeta[K], ExtReq>,
+        EdgeExpectedTargetRes<EdgesMeta[K], ExtRes>,
+        ExtS
+      >;
+    },
+  ) => Tail<ExtReq, ExtRes, ExtS>;
+}
+
+export interface DynamicBranch<Req, Res, S, EdgeMeta extends BranchEdgeMeta> {
+  readonly name: string;
+  readonly to: <ExtReq extends Req = Req, ExtRes extends Res = Res, ExtS extends S = S>(
+    targets: Readonly<Record<string, PipelineTarget<
+      EdgeHandedOffReq<EdgeMeta, ExtReq>,
+      UnionToIntersection<EdgeExpectedTargetRes<EdgeMeta, ExtRes>>,
+      ExtS
+    >>>,
+  ) => Tail<ExtReq, ExtRes, ExtS>;
+}
+
+export interface StageFactory<Req, Res, S> {
+  step<
+    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
+    const ReqProvides extends ExactKeySpec<Req, ReqProvides> = EmptyRecord,
+    const ReqConsumes extends ConsumesKey<Req> = readonly [],
+    const ResNeeds extends ExactKeySpec<Res, ResNeeds> = EmptyRecord,
+    const ResProvides extends ExactKeySpec<Res, ResProvides> = EmptyRecord,
+    const ResConsumes extends ConsumesKey<Res> = readonly [],
+    const ShortCircuit extends ExactKeySpec<Res, ShortCircuit> | undefined = undefined,
+  >(decl: {
+    readonly name: string;
+    readonly request?: {
+      readonly needs?: ReqNeeds;
+      readonly provides?: ReqProvides;
+      readonly consumes?: ReqConsumes;
+    };
+    readonly response?: {
+      readonly needs?: ResNeeds;
+      readonly provides?: ResProvides;
+      readonly consumes?: ResConsumes;
+    };
+    readonly shortCircuit?: ShortCircuit;
+    readonly execute: (
+      req: PassthroughRequest<PickSpec<Req, ReqNeeds>>,
+      scope: StageScope<
+        S,
+        (req: PassthroughRequest<Handoff<Req, ReqNeeds, Req, ReqProvides, ReqConsumes>>) => Promise<PassthroughResponse<PickSpec<Res, ResNeeds>>>
+      >,
+    ) => Promise<
+      | PassthroughResponse<Handoff<Res, ResNeeds, Res, ResProvides, ResConsumes>>
+      | ShortCircuitArm<Res, ShortCircuit>
+    >;
+  }): Step<Req, Res, S>;
+
+  // Dynamic branch
+  branch<
+    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
+    const ShortCircuit extends ExactKeySpec<Res, ShortCircuit> | undefined = undefined,
+    const Edge extends ValidatedBranchEdge<Req, Res, Edge> = EmptyRecord,
+  >(decl: {
+    readonly name: string;
+    readonly request?: ReqNeeds;
+    readonly to: DynamicTargetMarker<Edge>;
+    readonly shortCircuit?: ShortCircuit;
+    readonly execute: (
+      req: PassthroughRequest<PickSpec<Req, ReqNeeds>>,
+      scope: StageScope<
+        S,
+        never,
+        Readonly<Record<string, EdgeCallFn<Req, Res, ReqNeeds, Edge> | undefined>>
+      >,
+    ) => Promise<
+      | PassthroughResponse<EdgeHandoffReturn<Res, Edge>>
+      | ShortCircuitArm<Res, ShortCircuit>
+    >;
+  }): DynamicBranch<Req, Res, S, EdgeTargetMetaOf<Edge>>;
+
+  // Static named branch
+  branch<
+    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
+    const ShortCircuit extends ExactKeySpec<Res, ShortCircuit> | undefined = undefined,
+    const Edges extends ValidatedBranchEdges<Req, Res, Edges> = EmptyRecord,
+  >(decl: {
+    readonly name: string;
+    readonly request?: ReqNeeds;
+    readonly to: Edges & ValidatedBranchEdges<Req, Res, Edges> & { readonly [DYNAMIC_TARGET_BRAND]?: never };
+    readonly shortCircuit?: ShortCircuit;
+    readonly execute: (
+      req: PassthroughRequest<PickSpec<Req, ReqNeeds>>,
+      scope: StageScope<
+        S,
+        never,
+        { readonly [K in keyof Edges]: EdgeCallFn<Req, Res, ReqNeeds, Edges[K]> }
+      >,
+    ) => Promise<
+      | { [K in keyof Edges]: PassthroughResponse<EdgeHandoffReturn<Res, Edges[K]>> }[keyof Edges]
+      | ShortCircuitArm<Res, ShortCircuit>
+    >;
+  }): StaticBranch<Req, Res, S, { readonly [K in keyof Edges & string]: EdgeTargetMetaOf<Edges[K]> }>;
+
+  terminal<
+    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
+    const ResProvides extends ExactKeySpec<Res, ResProvides> = EmptyRecord,
+  >(decl: {
+    readonly name: string;
+    readonly request?: ReqNeeds;
+    readonly response: ResProvides;
+    readonly execute: (
+      req: PickSpec<Req, ReqNeeds>,
+      scope: StageScope<S>,
+    ) => Promise<PickSpec<Res, ResProvides>>;
+  }): Tail<Req, Res, S>;
+}
 
 export interface Space<Req, Res, S = unknown> {
   readonly [SPACE_BRAND]: { readonly request: Req; readonly response: Res; readonly services: S };
@@ -155,125 +277,58 @@ export interface Space<Req, Res, S = unknown> {
     ExtS
   >;
 
-  // Dynamic `into` tail
-  defineStage<
-    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
-    const Ret extends ExactKeySpec<Res, Ret> | undefined = undefined,
-    const Edge extends ValidatedIntoEdge<Req, Res, Edge> = EmptyRecord,
-  >(decl: {
-    readonly name: string;
-    readonly needs?: ReqNeeds;
-    readonly returns?: Ret;
-    readonly into: DynamicIntoMarker<Edge>;
-    readonly through?: never;
-    readonly execute: (
-      req: PickSpec<Req, ReqNeeds>,
-      scope: StageScope<S, never, Readonly<Record<string, EdgeCallFn<Req, Res, ReqNeeds, Edge> | undefined>>>,
-    ) => Promise<EdgeHandoffReturn<Res, Edge> | ReturnArm<Res, Ret>>;
-  }): Tail<Req, Res, S, DynamicTailTarget<EdgeTargetMetaOf<Edge>>>;
+  readonly stage: StageFactory<Req, Res, S>;
 
-  // Named `into` tail
-  defineStage<
-    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
-    const Ret extends ExactKeySpec<Res, Ret> | undefined = undefined,
-    const Edges extends ValidatedIntoEdges<Req, Res, Edges> = EmptyRecord,
-  >(decl: {
-    readonly name: string;
-    readonly needs?: ReqNeeds;
-    readonly returns?: Ret;
-    readonly into: Edges & ValidatedIntoEdges<Req, Res, Edges> & { readonly [DYNAMIC_INTO_BRAND]?: never };
-    readonly through?: never;
-    readonly execute: (
-      req: PickSpec<Req, ReqNeeds>,
-      scope: StageScope<S, never, { readonly [K in keyof Edges]: EdgeCallFn<Req, Res, ReqNeeds, Edges[K]> }>,
-    ) => Promise<{ [K in keyof Edges]: EdgeHandoffReturn<Res, Edges[K]> }[keyof Edges] | ReturnArm<Res, Ret>>;
-  }): Tail<Req, Res, S, NamedTailTargets<{ readonly [K in keyof Edges & string]: EdgeTargetMetaOf<Edges[K]> }>>;
-
-  // `through` stage
-  defineStage<
-    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
-    const ReqProvides extends ExactKeySpec<Req, ReqProvides> = EmptyRecord,
-    const ReqConsumes extends ConsumesKey<Req> = readonly [],
-    const ResNeeds extends ExactKeySpec<Res, ResNeeds> = EmptyRecord,
-    const ResProvides extends ExactKeySpec<Res, ResProvides> = EmptyRecord,
-    const ResConsumes extends ConsumesKey<Res> = readonly [],
-    const Ret extends ExactKeySpec<Res, Ret> | undefined = undefined,
-  >(decl: {
-    readonly name: string;
-    readonly needs?: ReqNeeds;
-    readonly returns?: Ret;
-    readonly into?: never;
-    readonly through: {
-      readonly request?: { readonly needs?: never; readonly provides?: ReqProvides; readonly consumes?: ReqConsumes };
-      readonly response?: { readonly needs?: ResNeeds; readonly provides?: ResProvides; readonly consumes?: ResConsumes };
-    };
-    readonly execute: (
-      req: PickSpec<Req, ReqNeeds>,
-      scope: StageScope<S, (req: Handoff<Req, ReqNeeds, Req, ReqProvides, ReqConsumes>) => Promise<PickSpec<Res, ResNeeds>>>,
-    ) => Promise<Handoff<Res, ResNeeds, Res, ResProvides, ResConsumes> | ReturnArm<Res, Ret>>;
-  }): Stage<Req, Res, S>;
-
-  // Return-only tail
-  defineStage<
-    const ReqNeeds extends ExactKeySpec<Req, ReqNeeds> = EmptyRecord,
-    const Ret extends ExactKeySpec<Res, Ret> = EmptyRecord,
-  >(decl: {
-    readonly name: string;
-    readonly needs?: ReqNeeds;
-    readonly returns: Ret;
-    readonly through?: never;
-    readonly into?: never;
-    readonly execute: (req: PickSpec<Req, ReqNeeds>, scope: StageScope<S>) => Promise<PickSpec<Res, Ret>>;
-  }): Tail<Req, Res, S>;
-
-  // Compose return-tail pipeline
   compose<
-    const EntrySpec extends ExactKeySpec<Req, EntrySpec>,
-    const ExitSpec extends ExactKeySpec<Res, ExitSpec>,
+    const ReqSpec extends ExactKeySpec<Req, ReqSpec>,
+    const ResSpec extends ExactKeySpec<Res, ResSpec>,
   >(name: string, spec: {
-    readonly entry: EntrySpec;
-    readonly exit: ExitSpec;
-    readonly stages?: readonly Stage<Req, Res, S>[];
-    readonly tail: Tail<Req, Res, S>;
-    readonly targets?: never;
-  }): Pipeline<PickSpec<Req, EntrySpec>, PickSpec<Res, ExitSpec>, S>;
-
-  // Compose named `into` pipeline
-  compose<
-    const EntrySpec extends ExactKeySpec<Req, EntrySpec>,
-    const ExitSpec extends ExactKeySpec<Res, ExitSpec>,
-    EdgesMeta extends Record<string, IntoEdgeTargetMeta>,
-  >(name: string, spec: {
-    readonly entry: EntrySpec;
-    readonly exit: ExitSpec;
-    readonly stages?: readonly Stage<Req, Res, S>[];
-    readonly tail: Tail<Req, Res, S, NamedTailTargets<EdgesMeta>>;
-    readonly targets: {
-      readonly [K in keyof EdgesMeta]: PipelineTarget<
-        EdgeHandedOffReq<EdgesMeta[K], Req>,
-        EdgeExpectedTargetRes<EdgesMeta[K], Res>,
-        S
-      >;
-    };
-  }): Pipeline<PickSpec<Req, EntrySpec>, PickSpec<Res, ExitSpec>, S>;
-
-  // Compose dynamic `into` pipeline
-  compose<
-    const EntrySpec extends ExactKeySpec<Req, EntrySpec>,
-    const ExitSpec extends ExactKeySpec<Res, ExitSpec>,
-    TailKind extends DynamicTailTarget,
-  >(name: string, spec: {
-    readonly entry: EntrySpec;
-    readonly exit: ExitSpec;
-    readonly stages?: readonly Stage<Req, Res, S>[];
-    readonly tail: Tail<Req, Res, S, TailKind>;
-    readonly targets: Readonly<Record<string, PipelineTarget<
-      EdgeHandedOffReq<TailKind['edge'], Req>,
-      UnionToIntersection<EdgeExpectedTargetRes<TailKind['edge'], Res>>,
-      S
-    >>>;
-  }): Pipeline<PickSpec<Req, EntrySpec>, PickSpec<Res, ExitSpec>, S>;
+    readonly request: ReqSpec;
+    readonly response: ResSpec;
+    readonly stages: readonly [...Step<Req, Res, S>[], Tail<Req, Res, S>];
+  }): Pipeline<PickSpec<Req, ReqSpec>, PickSpec<Res, ResSpec>, S>;
 }
+
+const bindBranchTargets = (
+  branch: BranchInternal,
+  rawTargets: unknown,
+): Tail<any, any, any> => {
+  if (rawTargets === undefined || typeof rawTargets !== 'object' || rawTargets === null) {
+    throw new Error(`Branch "${branch.name}".to() requires a targets object`);
+  }
+  const targetRecord = rawTargets as Record<string, unknown>;
+  const targetKeys = Object.keys(targetRecord);
+
+  if (branch.branchEdges.kind === 'named') {
+    for (const edgeKey of branch.branchEdges.edges.keys()) {
+      if (!Object.hasOwn(targetRecord, edgeKey)) {
+        throw new Error(`Missing target for branch edge "${edgeKey}" on branch "${branch.name}"`);
+      }
+    }
+    for (const targetKey of targetKeys) {
+      if (!branch.branchEdges.edges.has(targetKey)) {
+        throw new Error(`Unexpected target "${targetKey}" not declared on branch "${branch.name}"`);
+      }
+    }
+  }
+
+  const targetMap: Record<string, RawTargetRef> = {};
+  for (const targetKey of targetKeys) {
+    const ref = targetRecord[targetKey];
+    if (getInternal(pipelineInternals, ref) === undefined && typeof ref !== 'function') {
+      throw new Error(`Target "${targetKey}" on branch "${branch.name}" must be a Pipeline or a thunk returning a Pipeline`);
+    }
+    targetMap[targetKey] = ref as RawTargetRef;
+  }
+
+  const tailHandle = Object.freeze({ name: branch.name }) as unknown as Tail<any, any, any>;
+  tailInternals.set(tailHandle, {
+    kind: 'branch',
+    branch,
+    targets: Object.freeze(targetMap),
+  });
+  return tailHandle;
+};
 
 const buildPipelineDescriptor = (
   name: string,
@@ -282,118 +337,142 @@ const buildPipelineDescriptor = (
   if (typeof name !== 'string' || name.trim().length === 0) {
     throw new Error('compose requires a non-empty pipeline name');
   }
-  const entry = normalizeSpec(rawSpec.entry as Record<string, unknown> | undefined, `pipeline "${name}".entry`);
-  const exit = normalizeSpec(rawSpec.exit as Record<string, unknown> | undefined, `pipeline "${name}".exit`);
+  const request = normalizeSpec(rawSpec.request as Record<string, unknown> | undefined, `pipeline "${name}".request`);
+  const response = normalizeSpec(rawSpec.response as Record<string, unknown> | undefined, `pipeline "${name}".response`);
 
-  const stages: StageInternal[] = [];
-  for (const rawStage of (rawSpec.stages as readonly unknown[] | undefined) ?? []) {
-    const internal = getInternal(stageInternals, rawStage);
-    if (internal === undefined) throw new Error(`Pipeline "${name}" stages contains an invalid stage`);
-    if (internal.detail.kind !== 'through') {
-      throw new Error(`Stage "${internal.name}" in pipeline "${name}" stages must be a through stage`);
-    }
-    stages.push(internal);
+  const rawStages = rawSpec.stages;
+  if (!Array.isArray(rawStages) || rawStages.length === 0) {
+    throw new Error(`Pipeline "${name}" stages must be a non-empty array ending with a terminal or bound branch`);
   }
 
-  const tail = getInternal(stageInternals, rawSpec.tail);
-  if (tail === undefined) throw new Error(`Pipeline "${name}" tail must be a valid tail stage`);
-  if (tail.detail.kind === 'through') {
-    throw new Error(`Stage "${tail.name}" in pipeline "${name}" tail cannot be a through stage`);
+  const steps: StepInternal[] = [];
+  for (let i = 0; i < rawStages.length - 1; i += 1) {
+    const rawStage = rawStages[i];
+    const step = getInternal(stepInternals, rawStage);
+    if (step === undefined) {
+      const tail = getInternal(tailInternals, rawStage);
+      if (tail !== undefined) {
+        const tailName = tail.kind === 'terminal' ? tail.name : tail.branch.name;
+        throw new Error(`Tail stage "${tailName}" in pipeline "${name}" must be the final entry in stages`);
+      }
+      const branch = getInternal(branchInternals, rawStage);
+      if (branch !== undefined) {
+        throw new Error(`Branch "${branch.name}" in pipeline "${name}" must be bound with .to(targets) as the final entry in stages`);
+      }
+      throw new Error(`Pipeline "${name}" stages[${i}] is not a valid step stage`);
+    }
+    steps.push(step);
   }
 
-  let targets: Readonly<Record<string, RawTargetRef>> | null = null;
-  if (tail.detail.kind === 'return') {
-    if (rawSpec.targets !== undefined) {
-      throw new Error(`Pipeline "${name}" ending with return tail "${tail.name}" must not declare targets`);
+  const rawLast = rawStages[rawStages.length - 1];
+  const tail: TailInternal | undefined = getInternal(tailInternals, rawLast);
+  if (tail === undefined) {
+    const branch = getInternal(branchInternals, rawLast);
+    if (branch !== undefined) {
+      throw new Error(`Branch "${branch.name}" in pipeline "${name}" must be bound with .to(targets)`);
     }
-  } else {
-    const rawTargets = rawSpec.targets as Record<string, unknown> | undefined;
-    if (rawTargets === undefined || typeof rawTargets !== 'object' || rawTargets === null) {
-      throw new Error(`Pipeline "${name}" ending with into tail "${tail.name}" must provide a targets map`);
+    const step = getInternal(stepInternals, rawLast);
+    if (step !== undefined) {
+      throw new Error(`Final stage "${step.name}" in pipeline "${name}" must be a terminal or bound branch stage`);
     }
-    const targetKeys = Object.keys(rawTargets);
-    if (tail.detail.kind === 'into-named') {
-      for (const edgeKey of tail.detail.edges.keys()) {
-        if (!Object.hasOwn(rawTargets, edgeKey)) {
-          throw new Error(`Missing target for into edge "${edgeKey}" on tail "${tail.name}" in pipeline "${name}"`);
-        }
-      }
-      for (const targetKey of targetKeys) {
-        if (!tail.detail.edges.has(targetKey)) {
-          throw new Error(`Unexpected target "${targetKey}" not declared on into tail "${tail.name}" in pipeline "${name}"`);
-        }
-      }
-    }
-    const targetMap: Record<string, RawTargetRef> = {};
-    for (const targetKey of targetKeys) {
-      const ref = rawTargets[targetKey];
-      if (getInternal(pipelineInternals, ref) === undefined && typeof ref !== 'function') {
-        throw new Error(`Target "${targetKey}" in pipeline "${name}" must be a Pipeline or a thunk returning a Pipeline`);
-      }
-      targetMap[targetKey] = ref as RawTargetRef;
-    }
-    targets = Object.freeze(targetMap);
+    throw new Error(`Pipeline "${name}" final stage must be a valid terminal or bound branch stage`);
   }
 
-  return { name, entry, exit, stages: Object.freeze(stages), tail, targets };
+  return { name, request, response, steps: Object.freeze(steps), tail };
 };
 
 const createSpace = <Req, Res, S>(): Space<Req, Res, S> => {
+  const stage: StageFactory<Req, Res, S> = Object.freeze({
+    step(rawDecl: Record<string, unknown>): Step<any, any, any> {
+      const name = rawDecl.name as string;
+      const request = normalizeStepRequest(rawDecl.request as Record<string, unknown> | undefined, `step "${name}".request`);
+      const response = normalizeResponseEdge(rawDecl.response as Record<string, unknown> | undefined, `step "${name}".response`);
+      const shortCircuitSpec = rawDecl.shortCircuit !== undefined
+        ? normalizeSpec(rawDecl.shortCircuit as Record<string, unknown>, `step "${name}".shortCircuit`)
+        : null;
+
+      const handle = Object.freeze({ name }) as unknown as Step<any, any, any>;
+      stepInternals.set(handle, {
+        kind: 'step',
+        name,
+        request,
+        response,
+        shortCircuitSpec,
+        execute: rawDecl.execute as StepInternal['execute'],
+      });
+      return handle;
+    },
+
+    branch(rawDecl: Record<string, unknown>): StaticBranch<any, any, any, any> | DynamicBranch<any, any, any, any> {
+      const name = rawDecl.name as string;
+      const requestNeeds = normalizeSpec(rawDecl.request as Record<string, unknown> | undefined, `branch "${name}".request`);
+      const shortCircuitSpec = rawDecl.shortCircuit !== undefined
+        ? normalizeSpec(rawDecl.shortCircuit as Record<string, unknown>, `branch "${name}".shortCircuit`)
+        : null;
+
+      const rawTo = rawDecl.to as Record<string, unknown> | undefined;
+      if (rawTo === undefined || typeof rawTo !== 'object' || rawTo === null) {
+        throw new Error(`Branch "${name}" must declare to edges`);
+      }
+
+      let branchEdges: BranchEdgesInternal;
+      if (DYNAMIC_TARGET_BRAND in rawTo) {
+        branchEdges = {
+          kind: 'dynamic',
+          edge: normalizeBranchEdge((rawTo as unknown as DynamicTargetMarker<Record<string, unknown>>).edge, `branch "${name}".to(dynamic)`),
+        };
+      } else {
+        const edgeNames = Object.keys(rawTo);
+        if (edgeNames.length === 0) throw new Error(`Named branch "${name}" must declare at least one edge`);
+        const edges = new Map<string, NormalizedBranchEdge>();
+        for (const edgeName of edgeNames) {
+          edges.set(edgeName, normalizeBranchEdge(rawTo[edgeName] as Record<string, unknown>, `branch "${name}".to.${edgeName}`));
+        }
+        branchEdges = { kind: 'named', edges };
+      }
+
+      const internal: BranchInternal = {
+        name,
+        requestNeeds,
+        shortCircuitSpec,
+        branchEdges,
+        execute: rawDecl.execute as BranchInternal['execute'],
+      };
+
+      const handle = Object.freeze({
+        name,
+        to: (targets: unknown) => bindBranchTargets(internal, targets),
+      }) as unknown as StaticBranch<any, any, any, any>;
+      branchInternals.set(handle, internal);
+      return handle;
+    },
+
+    terminal(rawDecl: Record<string, unknown>): Tail<any, any, any> {
+      const name = rawDecl.name as string;
+      if (rawDecl.response === undefined) {
+        throw new Error(`Terminal "${name}" must declare response`);
+      }
+      const requestNeeds = normalizeSpec(rawDecl.request as Record<string, unknown> | undefined, `terminal "${name}".request`);
+      const responseSpec = normalizeSpec(rawDecl.response as Record<string, unknown>, `terminal "${name}".response`);
+
+      const handle = Object.freeze({ name }) as unknown as Tail<any, any, any>;
+      tailInternals.set(handle, {
+        kind: 'terminal',
+        name,
+        requestNeeds,
+        responseSpec,
+        execute: rawDecl.execute as StepInternal['execute'],
+      });
+      return handle;
+    },
+  }) as unknown as StageFactory<Req, Res, S>;
+
   const space: Space<Req, Res, S> = {
     extend() {
       return createSpace();
     },
 
-    defineStage(rawDecl: Record<string, unknown>): Stage<any, any, any> | Tail<any, any, any, any> {
-      const name = rawDecl.name as string;
-      const hasThrough = rawDecl.through !== undefined;
-      const hasInto = rawDecl.into !== undefined;
-      if (hasThrough && hasInto) throw new Error(`Stage "${name}" cannot declare both through and into`);
-
-      const needs = normalizeSpec(rawDecl.needs as Record<string, unknown> | undefined, `stage "${name}".needs`);
-      const returnSpec = rawDecl.returns !== undefined
-        ? normalizeSpec(rawDecl.returns as Record<string, unknown>, `stage "${name}".returns`)
-        : null;
-
-      let detail: StageInternalKind;
-      if (hasThrough) {
-        const rawThrough = rawDecl.through as Record<string, unknown>;
-        detail = {
-          kind: 'through',
-          request: normalizeOutgoingRequest(rawThrough.request as Record<string, unknown> | undefined, `stage "${name}".through.request`),
-          response: normalizeResponseEdge(rawThrough.response as Record<string, unknown> | undefined, `stage "${name}".through.response`),
-        };
-      } else if (hasInto) {
-        const rawInto = rawDecl.into as Record<string, unknown>;
-        if (DYNAMIC_INTO_BRAND in rawInto) {
-          detail = {
-            kind: 'into-dynamic',
-            edge: normalizeIntoEdge((rawInto as unknown as DynamicIntoMarker<Record<string, unknown>>).edge, `stage "${name}".into(dynamic)`),
-          };
-        } else {
-          const edgeNames = Object.keys(rawInto);
-          if (edgeNames.length === 0) throw new Error(`Named into tail "${name}" must declare at least one edge`);
-          const edges = new Map<string, NormalizedIntoEdge>();
-          for (const edgeName of edgeNames) {
-            edges.set(edgeName, normalizeIntoEdge(rawInto[edgeName] as Record<string, unknown>, `stage "${name}".into.${edgeName}`));
-          }
-          detail = { kind: 'into-named', edges };
-        }
-      } else {
-        if (returnSpec === null) throw new Error(`Return tail "${name}" must declare returns`);
-        detail = { kind: 'return' };
-      }
-
-      const stageHandle = Object.freeze({ name }) as unknown as Stage<any, any, any>;
-      stageInternals.set(stageHandle, {
-        name,
-        needs,
-        returnSpec,
-        detail,
-        execute: rawDecl.execute as StageInternal['execute'],
-      });
-      return stageHandle;
-    },
+    stage,
 
     compose(name: string, rawSpec: Record<string, unknown>): Pipeline<any, any, any> {
       const descriptor = buildPipelineDescriptor(name, rawSpec);

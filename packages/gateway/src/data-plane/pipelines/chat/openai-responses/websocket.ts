@@ -46,16 +46,17 @@ import {
 } from '../../common/services.ts';
 import type { GatewayAuth, GatewayServices, PipelineRuntimeBindings } from '../../common/space.ts';
 import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
-import type { ChatBodyPipeline } from '../common/space.ts';
+import {
+  CHAT_BODY_ENTRY,
+  CHAT_BODY_EXIT,
+  type ChatBodyPipeline,
+} from '../common/space.ts';
 import {
   compile,
   createHostScope,
-  createLogger,
-  defaultLogSink,
   getHeader,
   optional,
   required,
-  withStageLogger,
   type CompiledPipeline,
   type HttpHeaders,
   type LogSink,
@@ -147,51 +148,25 @@ export type OpenAIResponsesWebSocketEntry = CompiledPipeline<
   GatewayServices
 >;
 
-const wsEnterBodyStage = openaiResponsesWebSocketSpace.defineStage({
+const wsEnterBodyStage = openaiResponsesWebSocketSpace.stage.branch({
   name: 'openai-responses:ws-enter-body',
-  needs: {
-    'http.headers': required,
-    candidate: required,
-    upstream: required,
-    model: required,
-    payload: required,
-    delivery: required,
-    modelId: required,
-    attemptTarget: required,
-    'ws.responseId': optional,
-    'ws.sessionId': optional,
-    'ws.warmup': optional,
-  },
-  into: {
+  request: CHAT_BODY_ENTRY,
+  to: {
     body: {
       space: openaiResponsesBodySpace,
-      request: {
-        consumes: ['delivery', 'modelId', 'attemptTarget', 'ws.responseId', 'ws.sessionId', 'ws.warmup'],
-      },
       response: {
-        needs: { http: required, outcome: required },
+        needs: CHAT_BODY_EXIT,
       },
     },
   },
-  execute: async (facts, scope) => {
-    const {
-      delivery: _delivery,
-      modelId: _modelId,
-      attemptTarget: _attemptTarget,
-      'ws.responseId': _responseId,
-      'ws.sessionId': _sessionId,
-      'ws.warmup': _warmup,
-      ...bodyFacts
-    } = facts;
-    return await scope.into.body(bodyFacts);
-  },
+  execute: async (facts, scope) => await scope.to.body(facts),
 });
 
 export const createOpenAIResponsesWebSocketEntry = (
   body: ChatBodyPipeline<'openaiResponses'>,
 ): OpenAIResponsesWebSocketEntry => {
   const pipeline = openaiResponsesWebSocketSpace.compose('gateway:openai-responses:websocket', {
-    entry: {
+    request: {
       'http.headers': required,
       modelId: required,
       payload: required,
@@ -200,10 +175,7 @@ export const createOpenAIResponsesWebSocketEntry = (
       'ws.sessionId': optional,
       'ws.warmup': optional,
     },
-    exit: {
-      http: required,
-      outcome: required,
-    },
+    response: CHAT_BODY_EXIT,
     stages: [
       openaiResponsesWebSocketSessionStage,
       createResolveCandidatesStage<'openaiResponses'>({
@@ -227,9 +199,8 @@ export const createOpenAIResponsesWebSocketEntry = (
       openaiResponsesAffinityEgressStage,
       serializeStreamItemsStage,
       answerWebSocketWarmupStage,
+      wsEnterBodyStage.to({ body }),
     ],
-    tail: wsEnterBodyStage,
-    targets: { body },
   });
 
   return compile(pipeline);
@@ -624,21 +595,19 @@ export const createOpenAIResponsesWebSocketHandler = (
         upstreamIds: apiKey.upstreamIds,
         randomizeUpstreams: apiKey.randomizeUpstreams,
       };
-      const rootLog = createLogger(deps.log ?? defaultLogSink);
       const services = createGatewayServices({
         auth,
         startedAt,
         runtimeLocation,
         bindings,
         dump,
-        log: rootLog,
         ...deps.serviceOverrides?.(c),
       });
 
       const host = createHostScope({
         signal,
         waitUntil: sessionScheduler,
-        log: rootLog,
+        ...(deps.log === undefined ? {} : { onLog: deps.log }),
       });
 
       const call = host.run(
@@ -652,7 +621,7 @@ export const createOpenAIResponsesWebSocketHandler = (
           'ws.sessionId': wsSessionId,
           'ws.warmup': payload.generate === false,
         },
-        { services, deriveServices: withStageLogger },
+        services,
       );
 
       let answer: OpenAIResponsesWebSocketEntryOutput;

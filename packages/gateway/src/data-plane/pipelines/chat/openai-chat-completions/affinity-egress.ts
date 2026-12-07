@@ -185,14 +185,14 @@ export const wrapOpenAIChatCompletionsAffinityEgress = (
     }
   })());
 
-export const openaiChatCompletionsAffinityEgressStage = openaiChatCompletionsSpace.defineStage({
+export const openaiChatCompletionsAffinityEgressStage = openaiChatCompletionsSpace.stage.step({
   name: 'openai-chat-completions:affinity-egress',
-  needs: { candidate: required },
-  through: {
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
-    },
+  request: {
+    needs: { candidate: required },
+  },
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);

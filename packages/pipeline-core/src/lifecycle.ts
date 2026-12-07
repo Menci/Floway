@@ -1,5 +1,5 @@
 export type BackgroundErrorSource =
-  | 'discarded-call'
+  | 'cancelled-call'
   | 'resource-dispose'
   | 'detached-worker';
 

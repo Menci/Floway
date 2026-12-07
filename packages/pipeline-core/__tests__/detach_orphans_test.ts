@@ -6,31 +6,32 @@ import {
   defineSpace,
   required,
 } from '../src/index.ts';
-import type { BackgroundErrorSource } from '../src/index.ts';
+import type { BackgroundErrorSource, LogEntry } from '../src/index.ts';
 
 describe('Floway detach and abnormal-exit orphan cleanup', () => {
-  it('runs scope.detach in the next microtask with derived services independent of cancellation, routing sync throws and async rejections to waitUntil, and guards when waitUntil throws', async () => {
+  it('runs scope.detach in the next microtask with services and stage logger independent of cancellation, routing sync throws and async rejections to waitUntil, and guards when waitUntil throws', async () => {
     interface Services {
       readonly tag: string;
-      readonly stage?: string;
     }
 
     const space = defineSpace<Record<never, never>, { ok: boolean }, Services>();
     const syncErr = new Error('detach-sync-throw', { cause: 'sync-cause' });
     const asyncErr = new Error('detach-async-reject', { cause: 'async-cause' });
     const events: string[] = [];
+    const logs: LogEntry[] = [];
     const bg: Promise<unknown>[] = [];
     const bgErrors: Array<{ error: unknown; source: BackgroundErrorSource }> = [];
 
-    const stage = space.defineStage({
+    const stage = space.stage.terminal({
       name: 'detacher',
-      returns: { ok: required },
+      response: { ok: required },
       execute: async (_req, scope) => {
         let ranSynchronously = false;
         expect(bg).toHaveLength(0);
-        scope.detach(services => {
+        scope.detach((services, log) => {
           ranSynchronously = true;
-          events.push(`ok:${services.tag}:${services.stage}`);
+          events.push(`ok:${services.tag}`);
+          log.info('detached completed', { tag: services.tag });
         });
         // Registered synchronously with waitUntil before scope.detach returns, while worker runs in next microtask.
         expect(bg).toHaveLength(1);
@@ -51,20 +52,22 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
       },
     });
 
-    const compiled = compile(space.compose('detach-demo', { entry: {}, exit: { ok: required }, tail: stage }));
+    const compiled = compile(space.compose('detach-demo', {
+      request: {},
+      response: { ok: required },
+      stages: [stage],
+    }));
 
     const controller = new AbortController();
     const host = createHostScope({
       signal: controller.signal,
       waitUntil: p => { bg.push(p); },
       assertions: true,
+      onLog: entry => { logs.push(entry); },
       onBackgroundError: (error, source) => { bgErrors.push({ error, source }); },
     });
 
-    const call = host.run(compiled, {}, {
-      services: { tag: 'svc-1' },
-      deriveServices: (svc, stageName) => ({ ...svc, stage: stageName }),
-    });
+    const call = host.run(compiled, {}, { tag: 'svc-1' });
     expect(await call).toEqual({ ok: true });
     // Abort request signal immediately — detached workers remain independent.
     controller.abort('request-finished');
@@ -76,7 +79,10 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
     expect(settled[0]).toEqual({ status: 'fulfilled', value: undefined });
     expect(settled[1]).toEqual({ status: 'rejected', reason: syncErr });
     expect(settled[2]).toEqual({ status: 'rejected', reason: asyncErr });
-    expect(events).toEqual(['ok:svc-1:detacher']);
+    expect(events).toEqual(['ok:svc-1']);
+    expect(logs).toEqual([
+      { level: 'info', stage: 'detacher', message: 'detached completed', fields: { tag: 'svc-1' } },
+    ]);
     expect(bgErrors.some(e => e.error === syncErr && e.source === 'detached-worker')).toBe(true);
     expect(bgErrors.some(e => e.error === asyncErr && e.source === 'detached-worker')).toBe(true);
 
@@ -84,23 +90,23 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
     let detachedRanAfterThrow = false;
     const detachThrowSpace = defineSpace<Record<never, never>, { ok: boolean }>();
     const detachThrowCompiled = compile(detachThrowSpace.compose('detach-waituntil-throws', {
-      entry: {},
-      exit: { ok: required },
-      tail: detachThrowSpace.defineStage({
+      request: {},
+      response: { ok: required },
+      stages: [detachThrowSpace.stage.terminal({
         name: 'detach-waituntil-throws',
-        returns: { ok: required },
+        response: { ok: required },
         execute: async (_req, scope) => {
           expect(() => scope.detach(() => { detachedRanAfterThrow = true; })).toThrow('waitUntil-closed');
           return { ok: true };
         },
-      }),
+      })],
     }));
     const hostThrow = createHostScope({
       signal: new AbortController().signal,
       waitUntil: () => { throw new Error('waitUntil-closed'); },
       assertions: true,
     });
-    const cThrow = hostThrow.run(detachThrowCompiled, {}, { services: {} });
+    const cThrow = hostThrow.run(detachThrowCompiled, {}, {});
     expect(await cThrow).toEqual({ ok: true });
     hostThrow.cancel(cThrow);
     hostThrow.close();
@@ -108,7 +114,7 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
     expect(detachedRanAfterThrow).toBe(false);
   });
 
-  it('cleans up unopened resource, moved wrapped resource, and pending child call when a stage throws', async () => {
+  it('cleans up unopened resource, moved wrapped resource, and aborts pending child call when a stage throws', async () => {
     const space = defineSpace<Record<never, never>, { ok: boolean }>();
 
     const stageBoom = new Error('stage-threw-mid-flight');
@@ -117,12 +123,12 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
 
     let wrappedSourceCleaned = false;
     let wrappedOuterCleaned = false;
+    let orphanChildSignalAborted = false;
     let releaseOrphans!: () => void;
     const orphanGate = new Promise<void>(resolve => { releaseOrphans = resolve; });
 
-    const throwingStage = space.defineStage({
+    const throwingStage = space.stage.step({
       name: 'throwing-stage',
-      through: {},
       execute: async (req, scope) => {
         // 1. Unopened resource that panics when disposed.
         scope.createResource({
@@ -160,20 +166,20 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
       },
     });
 
-    const slowChild = space.defineStage({
+    const slowChild = space.stage.terminal({
       name: 'slow-child',
-      returns: { ok: required },
-      execute: async () => {
+      response: { ok: required },
+      execute: async (_req, scope) => {
         await orphanGate;
+        orphanChildSignalAborted = scope.signal.aborted;
         throw pendingCallPanic;
       },
     });
 
     const compiled = compile(space.compose('orphan-cleanup', {
-      entry: {},
-      exit: { ok: required },
-      stages: [throwingStage],
-      tail: slowChild,
+      request: {},
+      response: { ok: required },
+      stages: [throwingStage, slowChild],
     }));
 
     const bg: Promise<unknown>[] = [];
@@ -185,7 +191,7 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
       onBackgroundError: error => { bgErrors.push(error); },
     });
 
-    const call = host.run(compiled, {}, { services: {} });
+    const call = host.run(compiled, {}, {});
     await expect(call).rejects.toBe(stageBoom);
     host.cancel(call);
     host.close();
@@ -198,6 +204,7 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
 
     expect(wrappedSourceCleaned).toBe(true);
     expect(wrappedOuterCleaned).toBe(true);
+    expect(orphanChildSignalAborted).toBe(true);
     expect(rejectedReasons).toEqual(expect.arrayContaining([
       unopenedResourcePanic,
       pendingCallPanic,

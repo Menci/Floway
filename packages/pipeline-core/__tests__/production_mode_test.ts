@@ -10,7 +10,7 @@ import {
 import type { Resource } from '../src/index.ts';
 
 describe('Floway pipeline production mode (assertions === false)', () => {
-  it('disables deep-freeze and runtime contract checks, short-circuits zero-resource discovery without traversing opaque objects or getters, preserves carried resources across cross-space into, and retains custody and leak checks', async () => {
+  it('disables deep-freeze and runtime contract checks, short-circuits zero-resource discovery without traversing opaque objects or getters, preserves carried resources and projection across cross-space branches, and retains custody and leak checks', async () => {
     let getterCalls = 0;
 
     interface ProdReq {
@@ -24,12 +24,10 @@ describe('Floway pipeline production mode (assertions === false)', () => {
     const space = defineSpace<ProdReq, ProdRes>();
 
     // 1. Zero-resource pass-through short-circuits custody discovery completely and never freezes or runs getters.
-    const passStage = space.defineStage({
+    const passStage = space.stage.step({
       name: 'pass',
-      needs: { nested: required },
-      through: {
-        response: { needs: { outcome: required } },
-      },
+      request: { needs: { nested: required } },
+      response: { needs: { outcome: required } },
       execute: async (req, scope) => {
         expect(Object.isFrozen(req)).toBe(false);
         expect(Object.isFrozen(req.nested)).toBe(false);
@@ -37,18 +35,17 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       },
     });
 
-    const scalarEnd = space.defineStage({
+    const scalarEnd = space.stage.terminal({
       name: 'scalar-end',
-      needs: { nested: required },
-      returns: { outcome: required },
+      request: { nested: required },
+      response: { outcome: required },
       execute: async req => ({ outcome: { value: { x: req.nested.count } } }),
     });
 
     const scalarPipeline = compile(space.compose('scalar', {
-      entry: { nested: required },
-      exit: { outcome: required },
-      stages: [passStage],
-      tail: scalarEnd,
+      request: { nested: required },
+      response: { outcome: required },
+      stages: [passStage, scalarEnd],
     }));
 
     const host = createHostScope({
@@ -67,7 +64,7 @@ describe('Floway pipeline production mode (assertions === false)', () => {
 
     // Runtime entry check is skipped when assertions are disabled (extra undeclared key does not throw).
     const input = { nested: { count: 7 }, extraRuntimeKey: opaqueTrap } as { nested: { count: number } };
-    const call1 = host.run(scalarPipeline, input, { services: {} });
+    const call1 = host.run(scalarPipeline, input, {});
     const res1 = await call1;
     expect(Object.isFrozen(res1)).toBe(false);
     expect(Object.isFrozen(res1.outcome)).toBe(false);
@@ -82,10 +79,10 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       { outcome: { handle: Resource<{ n: number }> }; opaque: object }
     >();
 
-    const resEnd = resSpace.defineStage({
+    const resEnd = resSpace.stage.terminal({
       name: 'resource-end',
-      needs: { leak: required },
-      returns: { outcome: required, opaque: required },
+      request: { leak: required },
+      response: { outcome: required, opaque: required },
       execute: async (req, scope) => {
         const handle = scope.createResource({
           setup: () => ({
@@ -109,9 +106,9 @@ describe('Floway pipeline production mode (assertions === false)', () => {
     });
 
     const resPipeline = compile(resSpace.compose('resource-prod', {
-      entry: { leak: required },
-      exit: { outcome: required, opaque: required },
-      tail: resEnd,
+      request: { leak: required },
+      response: { outcome: required, opaque: required },
+      stages: [resEnd],
     }));
 
     const bg: Promise<unknown>[] = [];
@@ -121,7 +118,7 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       assertions: false,
     });
 
-    const call2 = prodHost.run(resPipeline, { leak: false }, { services: {} });
+    const call2 = prodHost.run(resPipeline, { leak: false }, {});
     const res2 = await call2;
     expect(getterCalls).toBe(0);
 
@@ -132,27 +129,29 @@ describe('Floway pipeline production mode (assertions === false)', () => {
     prodHost.cancel(call2);
 
     // Leak check STILL fires in production mode.
-    const callLeak = prodHost.run(resPipeline, { leak: true }, { services: {} });
+    const callLeak = prodHost.run(resPipeline, { leak: true }, {});
     await expect(callLeak).rejects.toThrow(/unfulfilled resource custody/);
     prodHost.cancel(callLeak);
 
-    // 3. Cross-space `into` transfers carried resources automatically via WeakMap carrier identity without per-space extractors.
+    // 3. Cross-space branch transfers carried resources via WeakMap carrier identity and projects away undeclared outer keys.
     let disposedInner = false;
+    let sawOuterDropped = false;
     interface InnerCarrier {
       readonly innerResource: Resource<number>;
     }
 
-    const outerSpace = defineSpace<{ trigger: boolean }, { carrier: InnerCarrier; ok: boolean }>();
+    const outerSpace = defineSpace<{ trigger: boolean; outerOnly: object }, { carrier: InnerCarrier; ok: boolean }>();
     const innerSpace = defineSpace<{ trigger: boolean }, { carrier: InnerCarrier; ok: boolean }>();
 
     const innerPipe = innerSpace.compose('inner-pipe', {
-      entry: { trigger: required },
-      exit: { carrier: required, ok: required },
-      tail: innerSpace.defineStage({
+      request: { trigger: required },
+      response: { carrier: required, ok: required },
+      stages: [innerSpace.stage.terminal({
         name: 'inner-end',
-        needs: { trigger: required },
-        returns: { carrier: required, ok: required },
-        execute: async (_req, scope) => {
+        request: { trigger: required },
+        response: { carrier: required, ok: required },
+        execute: async (req, scope) => {
+          sawOuterDropped = !Object.hasOwn(req, 'outerOnly');
           const innerResource = scope.createResource({
             setup: () => ({
               open: () => 123,
@@ -167,29 +166,28 @@ describe('Floway pipeline production mode (assertions === false)', () => {
             carrier: carryResources({ innerResource }, innerResource),
           };
         },
-      }),
+      })],
     });
 
-    const outerBridge = outerSpace.defineStage({
+    const outerBridge = outerSpace.stage.branch({
       name: 'outer-passthrough-bridge',
-      needs: { trigger: required },
-      into: {
+      request: { trigger: required },
+      to: {
         toInner: {
           space: innerSpace,
           response: { needs: { ok: required } },
         },
       },
-      execute: async (req, scope) => await scope.into.toInner(req),
+      execute: async (req, scope) => await scope.to.toInner(req),
     });
 
     const crossProdPipeline = compile(outerSpace.compose('cross-prod', {
-      entry: { trigger: required },
-      exit: { carrier: required, ok: required },
-      tail: outerBridge,
-      targets: { toInner: innerPipe },
+      request: { trigger: required, outerOnly: required },
+      response: { carrier: required, ok: required },
+      stages: [outerBridge.to({ toInner: innerPipe })],
     }));
 
-    const callCross = prodHost.run(crossProdPipeline, { trigger: true }, { services: {} });
+    const callCross = prodHost.run(crossProdPipeline, { trigger: true, outerOnly: opaqueTrap }, {});
     await callCross;
     prodHost.cancel(callCross);
 
@@ -199,6 +197,7 @@ describe('Floway pipeline production mode (assertions === false)', () => {
 
     expect(disposedResource).toBe(true);
     expect(disposedInner).toBe(true);
+    expect(sawOuterDropped).toBe(true);
     expect(getterCalls).toBe(0);
   });
 });

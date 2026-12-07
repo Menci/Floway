@@ -10,7 +10,7 @@ import {
   type GatewayOpResponse,
   type GatewayServices,
 } from '../../common/space.ts';
-import { required, type Scope, type Stage } from '@floway-dev/pipeline';
+import { required, type Scope, type Step } from '@floway-dev/pipeline';
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
 import type { ProtocolError, UpstreamOp, UpstreamOutcome, UpstreamRequestPayload } from '@floway-dev/upstream';
 
@@ -33,7 +33,7 @@ export interface ResolveAffinityStageOptions<Op extends UpstreamOp, THint = unkn
 // verification or AST walks per attempt.
 export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknown>(
   options: ResolveAffinityStageOptions<Op, THint>,
-): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
+): Step<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
   const space = defineGatewayOpSpace<Op>();
   const stageName = options.name ?? 'gateway:resolve-affinity';
 
@@ -67,22 +67,20 @@ export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknow
   };
 
   if (options.usesAffinityHint === true) {
-    return space.defineStage({
+    return space.stage.step({
       name: stageName,
-      needs: {
-        candidates: required,
-        payload: required,
-        affinityHint: required,
-      },
-      through: {
-        request: {
-          provides: {
-            attemptTargets: required,
-          },
-          consumes: ['candidates', 'affinityHint'],
+      request: {
+        needs: {
+          candidates: required,
+          payload: required,
+          affinityHint: required,
         },
+        provides: {
+          attemptTargets: required,
+        },
+        consumes: ['candidates', 'affinityHint'],
       },
-      returns: {
+      shortCircuit: {
         http: required,
         outcome: required,
       },
@@ -104,21 +102,19 @@ export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknow
     });
   }
 
-  return space.defineStage({
+  return space.stage.step({
     name: stageName,
-    needs: {
-      candidates: required,
-      payload: required,
-    },
-    through: {
-      request: {
-        provides: {
-          attemptTargets: required,
-        },
-        consumes: ['candidates'],
+    request: {
+      needs: {
+        candidates: required,
+        payload: required,
       },
+      provides: {
+        attemptTargets: required,
+      },
+      consumes: ['candidates'],
     },
-    returns: {
+    shortCircuit: {
       http: required,
       outcome: required,
     },

@@ -6,24 +6,22 @@ import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/opena
 
 const textDecoder = new TextDecoder();
 
-export const parseOpenAIChatCompletionsHttpStage = openaiChatCompletionsSpace.defineStage({
+export const parseOpenAIChatCompletionsHttpStage = openaiChatCompletionsSpace.stage.step({
   name: 'openai-chat-completions:parse-http',
-  needs: {
-    'http.url': required,
-    'http.method': required,
-    'http.body': required,
-  },
-  through: {
-    request: {
-      consumes: ['http.url', 'http.method', 'http.body'],
-      provides: {
-        delivery: required,
-        modelId: required,
-        payload: required,
-      },
+  request: {
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.body': required,
+    },
+    consumes: ['http.url', 'http.method', 'http.body'],
+    provides: {
+      delivery: required,
+      modelId: required,
+      payload: required,
     },
   },
-  returns: {
+  shortCircuit: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,

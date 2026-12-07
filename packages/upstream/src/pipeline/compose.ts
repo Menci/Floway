@@ -38,8 +38,9 @@ import {
   optional,
   required,
   type HttpHeaders,
+  type Logger,
   type Result,
-  type Stage,
+  type Step,
   type Tail,
 } from '@floway-dev/pipeline';
 import { isEventStreamMediaType } from '@floway-dev/protocols/common';
@@ -52,7 +53,7 @@ const NON_SSE_SNIPPET_CHARS = 1024;
 export const createHeaderFilterStage = (
   allowlist: readonly InboundHeaderMatcher[],
   name = 'upstream:filter-headers',
-): Stage<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> => {
+): Step<UpstreamBaseRequest, UpstreamBaseResponse, UpstreamServices> => {
   const exactNames = new Set<string>();
   const patterns: RegExp[] = [];
   for (const matcher of allowlist) {
@@ -60,13 +61,11 @@ export const createHeaderFilterStage = (
     else patterns.push(matcher);
   }
 
-  return upstreamBaseSpace.defineStage({
+  return upstreamBaseSpace.stage.step({
     name,
-    needs: { 'http.headers': required },
-    through: {
-      request: {
-        provides: { 'http.headers': required },
-      },
+    request: {
+      needs: { 'http.headers': required },
+      provides: { 'http.headers': required },
     },
     execute: async (facts, scope) => {
       const filtered = filterHeaders(facts['http.headers'], headerName => {
@@ -190,24 +189,24 @@ export const createParseResponseStage = <Op extends UpstreamOp>(
   op: Op,
   spec: ParseResponseSpec<Op>,
   name = `upstream:${op}:parse-response`,
-): Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = defineUpstreamOpSpace<Op>();
 
-  return space.defineStage({
+  return space.stage.step({
     name,
-    needs: {
-      upstream: required,
-      model: required,
-      payload: required,
+    request: {
+      needs: {
+        upstream: required,
+        model: required,
+        payload: required,
+      },
     },
-    through: {
-      response: {
-        needs: { 'http.result': required },
-        consumes: ['http.result'],
-        provides: {
-          http: required,
-          outcome: required,
-        },
+    response: {
+      needs: { 'http.result': required },
+      consumes: ['http.result'],
+      provides: {
+        http: required,
+        outcome: required,
       },
     },
     execute: async (facts, scope) => {
@@ -397,8 +396,9 @@ export type PrepareUpstreamRequestResult<Op extends UpstreamOp = UpstreamOp> =
 
 export interface UpstreamPrepareScope<S extends UpstreamServices = UpstreamServices> {
   readonly services: S;
+  readonly log: Logger;
   readonly signal: AbortSignal;
-  readonly detach: (worker: (services: S) => void | Promise<void>) => void;
+  readonly detach: (worker: (services: S, log: Logger) => void | Promise<void>) => void;
 }
 
 export interface ComposeUpstreamPipelineOptions<
@@ -408,7 +408,7 @@ export interface ComposeUpstreamPipelineOptions<
   readonly op: Op;
   readonly name?: string;
   readonly headerAllowlist?: readonly InboundHeaderMatcher[];
-  readonly before?: readonly Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, S>[];
+  readonly before?: readonly Step<UpstreamRequest<Op>, UpstreamResponse<Op>, S>[];
   readonly prepare: (
     facts: UpstreamPipelineEntry<Op>,
     scope: UpstreamPrepareScope<S>,
@@ -432,29 +432,27 @@ export const composeUpstreamPipeline = <
   const prefix = options.name ?? `upstream:${options.op}`;
   const isBillable = !NON_BILLABLE_UPSTREAM_OPS.has(options.op);
 
-  const prepareStage = space.defineStage({
+  const prepareStage = space.stage.step({
     name: `${prefix}:prepare`,
-    needs: UPSTREAM_PIPELINE_ENTRY,
-    through: {
-      request: {
-        provides: {
-          'http.url': required,
-          'http.method': required,
-          'http.headers': required,
-          'http.body': required,
-        },
-      },
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        provides: {
-          usageModelKey: optional,
-        },
+    request: {
+      needs: UPSTREAM_PIPELINE_ENTRY,
+      provides: {
+        'http.url': required,
+        'http.method': required,
+        'http.headers': required,
+        'http.body': required,
       },
     },
-    returns: {
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      provides: {
+        usageModelKey: optional,
+      },
+    },
+    shortCircuit: {
       http: required,
       outcome: required,
     },
@@ -500,22 +498,21 @@ export const composeUpstreamPipeline = <
     },
   });
 
-  const stages: Stage<UpstreamRequest<Op>, UpstreamResponse<Op>, S>[] = [];
+  const steps: Step<UpstreamRequest<Op>, UpstreamResponse<Op>, S>[] = [];
   if (options.headerAllowlist !== undefined) {
-    stages.push(createHeaderFilterStage(options.headerAllowlist, `${prefix}:filter-headers`));
+    steps.push(createHeaderFilterStage(options.headerAllowlist, `${prefix}:filter-headers`));
   }
   if (options.before !== undefined) {
-    stages.push(...options.before);
+    steps.push(...options.before);
   }
-  stages.push(
+  steps.push(
     prepareStage,
     createParseResponseStage(options.op, options.response, `${prefix}:parse-response`),
   );
 
   return space.compose(prefix, {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    stages,
-    tail: options.tail ?? httpTerminal,
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
+    stages: [...steps, options.tail ?? httpTerminal],
   });
 };

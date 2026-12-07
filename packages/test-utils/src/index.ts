@@ -9,9 +9,9 @@ export {
 } from './assert.ts';
 export { jsonResponse, readJsonRequest, sseResponse, testFetcher, withMockedFetch } from './mock-fetch.ts';
 export {
-  runIntoStageContract,
+  runBranchStageContract,
+  runStepStageContract,
   runTerminalStageContract,
-  runThroughStageContract,
 } from './pipeline.ts';
 export {
   mockPerfTelemetryContext,

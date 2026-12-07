@@ -596,19 +596,19 @@ export const applyOpenAIResponsesAffinityToCompaction = async (
   };
 };
 
-export const openaiResponsesAffinityEgressStage = openaiResponsesBodySpace.defineStage({
+export const openaiResponsesAffinityEgressStage = openaiResponsesBodySpace.stage.step({
   name: 'openai-responses:affinity-egress',
-  needs: {
-    candidate: required,
+  request: {
+    needs: {
+      candidate: required,
+    },
   },
-  through: {
-    response: {
-      needs: {
-        outcome: required,
-      },
-      provides: {
-        outcome: required,
-      },
+  response: {
+    needs: {
+      outcome: required,
+    },
+    provides: {
+      outcome: required,
     },
   },
   execute: async (facts, scope) => {
@@ -625,19 +625,19 @@ export const openaiResponsesAffinityEgressStage = openaiResponsesBodySpace.defin
   },
 });
 
-export const openaiResponsesCompactAffinityEgressStage = openaiResponsesCompactSpace.defineStage({
+export const openaiResponsesCompactAffinityEgressStage = openaiResponsesCompactSpace.stage.step({
   name: 'openai-responses:compact:affinity-egress',
-  needs: {
-    candidate: required,
+  request: {
+    needs: {
+      candidate: required,
+    },
   },
-  through: {
-    response: {
-      needs: {
-        outcome: required,
-      },
-      provides: {
-        outcome: required,
-      },
+  response: {
+    needs: {
+      outcome: required,
+    },
+    provides: {
+      outcome: required,
     },
   },
   execute: async (facts, scope) => {

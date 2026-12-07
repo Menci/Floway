@@ -49,23 +49,21 @@ export interface OpenAIImagesGenerationsSubRequestOutput {
   outcome: UpstreamOutcome<'openaiImagesGenerations'>;
 }
 
-const parseOpenAIImagesGenerationsHttpStage = generationsSpace.defineStage({
+const parseOpenAIImagesGenerationsHttpStage = generationsSpace.stage.step({
   name: 'openaiImagesGenerations:parse-http',
-  needs: {
-    'http.url': required,
-    'http.method': required,
-    'http.body': required,
-  },
-  through: {
-    request: {
-      consumes: ['http.url', 'http.method', 'http.body'],
-      provides: {
-        modelId: required,
-        payload: required,
-      },
+  request: {
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.body': required,
+    },
+    consumes: ['http.url', 'http.method', 'http.body'],
+    provides: {
+      modelId: required,
+      payload: required,
     },
   },
-  returns: {
+  shortCircuit: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -138,37 +136,37 @@ export const createOpenAIImagesGenerationsSubRequestEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<OpenAIImagesGenerationsSubRequestInput, OpenAIImagesGenerationsSubRequestOutput, GatewayServices> =>
   compile(generationsSpace.compose('gateway:openai-images-generations:sub-request', {
-    entry: {
+    request: {
       'http.headers': required,
       modelId: required,
       payload: required,
     },
-    exit: {
+    response: {
       http: required,
       outcome: required,
     },
-    stages: [...createGenerationsCoreStages()],
-    tail: createDispatchUpstreamStage('openaiImagesGenerations', {
-      name: 'openaiImagesGenerations:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(plugins, 'openaiImagesGenerations'),
+    stages: [
+      ...createGenerationsCoreStages(),
+      createDispatchUpstreamStage('openaiImagesGenerations', {
+        name: 'openaiImagesGenerations:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(plugins, 'openaiImagesGenerations')),
+    ],
   }));
 
 export const createOpenAIImagesGenerationsEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
   compile(generationsSpace.compose('gateway:openai-images-generations', {
-    entry: HTTP_PIPELINE_ENTRY,
-    exit: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_ENTRY,
+    response: HTTP_PIPELINE_EXIT,
     stages: [
       parseOpenAIImagesGenerationsHttpStage,
       encodeOpenAIImagesGenerationsHttpStage,
       ...createGenerationsCoreStages(),
+      createDispatchUpstreamStage('openaiImagesGenerations', {
+        name: 'openaiImagesGenerations:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(plugins, 'openaiImagesGenerations')),
     ],
-    tail: createDispatchUpstreamStage('openaiImagesGenerations', {
-      name: 'openaiImagesGenerations:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(plugins, 'openaiImagesGenerations'),
   }));

@@ -10,7 +10,7 @@ import {
 import type { BackgroundErrorSource, Resource } from '../src/index.ts';
 
 describe('Floway child calls, failover, cancellation, and leaks', () => {
-  it('discards losing failover candidates holding single and array composite resources via cancel(call, reason)', async () => {
+  it('cancels losing failover candidates holding single and array composite resources via cancel(call)', async () => {
     interface PrimaryOutcome {
       readonly kind: 'resource' | 'retry';
       readonly resource: Resource<{ read: () => string }>;
@@ -27,20 +27,21 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     const abortedCandidates: string[] = [];
     const disposed: string[] = [];
 
-    const failover = space.defineStage({
+    const failover = space.stage.step({
       name: 'failover',
-      needs: { candidates: required },
-      through: {
-        request: { provides: { candidate: required }, consumes: ['candidates'] },
-        response: { needs: { outcome: required, bundle: required } },
+      request: {
+        needs: { candidates: required },
+        provides: { candidate: required },
+        consumes: ['candidates'],
       },
+      response: { needs: { outcome: required, bundle: required } },
       execute: async (facts, scope) => {
         const { candidates, ...rest } = facts;
         for (let i = 0; i < candidates.length; i += 1) {
           const call = scope.next({ ...rest, candidate: candidates[i]! });
           const res = await call;
           if (res.outcome.kind === 'retry' && i + 1 < candidates.length) {
-            scope.cancel(call, 'retry-next');
+            scope.cancel(call);
             continue;
           }
           return res;
@@ -49,10 +50,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
     });
 
-    const provider = space.defineStage({
+    const provider = space.stage.terminal({
       name: 'provider',
-      needs: { candidate: required },
-      returns: { outcome: required, bundle: required },
+      request: { candidate: required },
+      response: { outcome: required, bundle: required },
       execute: async (facts, scope) => {
         const primary = scope.createResource({
           setup: ({ scope: childScope, control }) => ({
@@ -94,10 +95,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     });
 
     const compiled = compile(space.compose('failover-composite', {
-      entry: { candidates: required },
-      exit: { outcome: required, bundle: required },
-      stages: [failover],
-      tail: provider,
+      request: { candidates: required },
+      response: { outcome: required, bundle: required },
+      stages: [failover, provider],
     }));
 
     const bg: Promise<unknown>[] = [];
@@ -107,7 +107,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       assertions: true,
     });
 
-    const call = host.run(compiled, { candidates: ['first', 'second'] }, { services: {} });
+    const call = host.run(compiled, { candidates: ['first', 'second'] }, {});
     const res = await call;
     const chunk = host.open(res.outcome.resource).read();
     host.cancel(call);
@@ -123,39 +123,37 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     expect(settled.every(r => r.status === 'fulfilled')).toBe(true);
   });
 
-  it('supports 401 retry discarding prior call before retrying or returning in-place', async () => {
+  it('supports 401 retry cancelling prior call before retrying or short-circuiting', async () => {
     const space = defineSpace<
       { token: string; mode: 'retry-ok' | 'refresh-429' },
       { status: number; body: string }
     >();
 
-    const authRetry = space.defineStage({
+    const authRetry = space.stage.step({
       name: 'auth-retry',
-      needs: { token: required, mode: required },
-      through: {
-        request: { provides: { token: required } },
-        response: { needs: { status: required } },
+      request: {
+        needs: { token: required, mode: required },
+        provides: { token: required },
       },
-      returns: { status: required, body: required },
+      response: { needs: { status: required } },
+      shortCircuit: { status: required, body: required },
       execute: async (facts, scope) => {
         const firstCall = scope.next(facts);
         const firstRes = await firstCall;
         if (firstRes.status !== 401) return firstRes;
 
+        scope.cancel(firstCall);
         if (facts.mode === 'refresh-429') {
-          scope.discard(firstCall);
           return { status: 429, body: 'rate-limited' };
         }
-
-        scope.cancel(firstCall);
         return await scope.next({ ...facts, token: 'refreshed' });
       },
     });
 
-    const httpEnd = space.defineStage({
+    const httpEnd = space.stage.terminal({
       name: 'http-end',
-      needs: { token: required },
-      returns: { status: required, body: required },
+      request: { token: required },
+      response: { status: required, body: required },
       execute: async facts => (
         facts.token === 'expired'
           ? { status: 401, body: 'unauthorized' }
@@ -164,36 +162,35 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     });
 
     const compiled = compile(space.compose('auth-retry', {
-      entry: { token: required, mode: required },
-      exit: { status: required, body: required },
-      stages: [authRetry],
-      tail: httpEnd,
+      request: { token: required, mode: required },
+      response: { status: required, body: required },
+      stages: [authRetry, httpEnd],
     }));
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
 
-    const callRetry = host.run(compiled, { token: 'expired', mode: 'retry-ok' }, { services: {} });
+    const callRetry = host.run(compiled, { token: 'expired', mode: 'retry-ok' }, {});
     expect(await callRetry).toEqual({ status: 200, body: 'ok:refreshed' });
     host.cancel(callRetry);
 
-    const call429 = host.run(compiled, { token: 'expired', mode: 'refresh-429' }, { services: {} });
+    const call429 = host.run(compiled, { token: 'expired', mode: 'refresh-429' }, {});
     expect(await call429).toEqual({ status: 429, body: 'rate-limited' });
     host.cancel(call429);
 
     host.close();
   });
 
-  it('propagates parent cancellation with original reason via AbortSignal.any, releases completed I/O listeners, and separates void abort() from cancel()', async () => {
+  it('propagates parent cancellation with original reason via AbortSignal.any, releases completed I/O listeners, and aborts via cancel(call)', async () => {
     const space = defineSpace<{ mode: 'hang' | 'fast' }, { ok: boolean }>();
     let activeListeners = 0;
     let observedSignal: AbortSignal | null = null;
     let releaseFast!: () => void;
     const fastGate = new Promise<void>(resolve => { releaseFast = resolve; });
 
-    const ioEnd = space.defineStage({
+    const ioEnd = space.stage.terminal({
       name: 'fake-io',
-      needs: { mode: required },
-      returns: { ok: required },
+      request: { mode: required },
+      response: { ok: required },
       execute: async (facts, scope) => {
         observedSignal = scope.signal;
         const onAbort = (): void => {};
@@ -217,15 +214,15 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     });
 
     const compiled = compile(space.compose('io-cancel', {
-      entry: { mode: required },
-      exit: { ok: required },
-      tail: ioEnd,
+      request: { mode: required },
+      response: { ok: required },
+      stages: [ioEnd],
     }));
 
-    // 1. Completed child releases listeners; retained unaborted signal reflects later parent abort; abort(settledCall) returns void and is idempotent.
+    // 1. Completed child releases listeners; retained unaborted signal reflects later parent abort; double cancel throws.
     const parent1 = new AbortController();
     const host1 = createHostScope({ signal: parent1.signal, waitUntil: () => {}, assertions: true });
-    const fastCall = host1.run(compiled, { mode: 'fast' }, { services: {} });
+    const fastCall = host1.run(compiled, { mode: 'fast' }, {});
     releaseFast();
     expect(await fastCall).toEqual({ ok: true });
     expect(activeListeners).toBe(0);
@@ -236,15 +233,14 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     expect(observedSignal!.aborted).toBe(true);
     expect(observedSignal!.reason).toBe(abortReason);
 
-    // Calling abort(settledCall) multiple times returns void without discarding; cancel() then aborts and discards.
-    expect(host1.abort(fastCall, 'first-reason')).toBeUndefined();
-    host1.cancel(fastCall, 'second-reason');
+    host1.cancel(fastCall);
+    expect(() => host1.cancel(fastCall)).toThrow(/Invalid or already-cancelled call/);
     host1.close();
 
     // 2. Active child receives parent abort reason directly via AbortSignal.any.
     const parent2 = new AbortController();
     const host2 = createHostScope({ signal: parent2.signal, waitUntil: () => {}, assertions: true });
-    const hangCall = host2.run(compiled, { mode: 'hang' }, { services: {} });
+    const hangCall = host2.run(compiled, { mode: 'hang' }, {});
     const cancelReason = new Error('timeout-abort');
     parent2.abort(cancelReason);
     expect(await hangCall).toEqual({ ok: false });
@@ -252,9 +248,18 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     expect(activeListeners).toBe(0);
     host2.cancel(hangCall);
     host2.close();
+
+    // 3. host.cancel(pendingCall) aborts the child's own signal directly.
+    const host3 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
+    const pendingCall = host3.run(compiled, { mode: 'hang' }, {});
+    expect(observedSignal!.aborted).toBe(false);
+    host3.cancel(pendingCall);
+    expect(observedSignal!.aborted).toBe(true);
+    expect(await pendingCall).toEqual({ ok: false });
+    host3.close();
   });
 
-  it('separates per-direction same-named keys and handles plain native Promise call discard across pending, fulfilled, and already-rejected states', async () => {
+  it('separates per-direction same-named keys, restricts discard() to Resources, and handles cancel(call) across pending, fulfilled, and already-rejected states', async () => {
     // Same key name `payload` has string type in request and number type in response.
     const space = defineSpace<{ payload: string; action: 'pending-panic' | 'pending-late-resource' | 'rejected' }, { payload: number }>();
 
@@ -268,10 +273,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       { payload: number; lateResource?: Resource<number> }
     >();
 
-    const childEnd = childSpace.defineStage({
+    const childEnd = childSpace.stage.terminal({
       name: 'child-end',
-      needs: { action: required },
-      returns: { payload: required, lateResource: required },
+      request: { action: required },
+      response: { payload: required, lateResource: required },
       execute: async (facts, scope) => {
         if (facts.action === 'rejected') throw new Error('immediate-reject');
         await pendingGate;
@@ -288,45 +293,45 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
         return { payload: 77, lateResource };
       },
     });
-    const childCompiled = compile(childSpace.compose('child-discard', {
-      entry: { action: required },
-      exit: { payload: required, lateResource: required },
-      tail: childEnd,
+    const childCompiled = compile(childSpace.compose('child-cancel', {
+      request: { action: required },
+      response: { payload: required, lateResource: required },
+      stages: [childEnd],
     }));
 
-    const driver = space.defineStage({
+    const driver = space.stage.terminal({
       name: 'driver',
-      needs: { payload: required, action: required },
-      returns: { payload: required },
+      request: { payload: required, action: required },
+      response: { payload: required },
       execute: async (facts, scope) => {
-        const sub = scope.run(childCompiled, { action: facts.action }, { services: {} });
+        const sub = scope.run(childCompiled, { action: facts.action }, {});
         expect(Object.getPrototypeOf(sub)).toBe(Promise.prototype);
 
-        // Invalid call key panics.
-        expect(() => scope.abort(Promise.resolve({}))).toThrow(/Invalid call key/);
-        expect(() => scope.cancel(Promise.resolve({}))).toThrow(/Invalid call key/);
-        expect(() => scope.discard(Promise.resolve({}))).toThrow(/Invalid or already-discarded call/);
+        // Invalid call key panics; discard only accepts Resource handles.
+        expect(() => scope.cancel(Promise.resolve({}))).toThrow(/Invalid or already-cancelled call/);
+        // @ts-expect-error discard accepts only Resource handles, not Promise calls
+        expect(() => scope.discard(sub)).toThrow(/Invalid Resource passed to discard/);
 
         if (facts.action === 'rejected') {
           await expect(sub).rejects.toThrow('immediate-reject');
-          // Discarding an already-rejected call is a no-op on resources and waitUntil.
-          scope.discard(sub);
+          // Cancelling an already-rejected call is a no-op on resources and waitUntil.
+          scope.cancel(sub);
           return { payload: facts.payload.length };
         }
 
-        // Discard while pending!
-        scope.discard(sub);
+        // Cancel while pending.
+        scope.cancel(sub);
         return { payload: facts.payload.length * 10 };
       },
     });
 
-    const compiled = compile(space.compose('driver-discard', {
-      entry: { payload: required, action: required },
-      exit: { payload: required },
-      tail: driver,
+    const compiled = compile(space.compose('driver-cancel', {
+      request: { payload: required, action: required },
+      response: { payload: required },
+      stages: [driver],
     }));
 
-    // 1. Already-rejected discard: zero waitUntil tasks and zero background errors.
+    // 1. Already-rejected cancel: zero waitUntil tasks and zero background errors.
     const bgRejected: Promise<unknown>[] = [];
     const errorsRejected: Array<{ error: unknown; source: BackgroundErrorSource }> = [];
     const hostRej = createHostScope({
@@ -335,14 +340,14 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       assertions: true,
       onBackgroundError: (error, source) => { errorsRejected.push({ error, source }); },
     });
-    const cRej = hostRej.run(compiled, { payload: 'abcd', action: 'rejected' }, { services: {} });
+    const cRej = hostRej.run(compiled, { payload: 'abcd', action: 'rejected' }, {});
     expect(await cRej).toEqual({ payload: 4 });
     hostRej.cancel(cRej);
     hostRej.close();
     expect(bgRejected).toHaveLength(0);
     expect(errorsRejected).toHaveLength(0);
 
-    // 2. Pending discard followed by late panic -> routed to waitUntil and onBackgroundError with original error.
+    // 2. Pending cancel followed by late panic -> routed to waitUntil and onBackgroundError with original error.
     const bgPanic: Promise<unknown>[] = [];
     const errorsPanic: Array<{ error: unknown; source: BackgroundErrorSource }> = [];
     const hostPanic = createHostScope({
@@ -351,7 +356,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       assertions: true,
       onBackgroundError: (error, source) => { errorsPanic.push({ error, source }); },
     });
-    const cPanic = hostPanic.run(compiled, { payload: 'hi', action: 'pending-panic' }, { services: {} });
+    const cPanic = hostPanic.run(compiled, { payload: 'hi', action: 'pending-panic' }, {});
     expect(await cPanic).toEqual({ payload: 20 });
     releasePending();
     hostPanic.cancel(cPanic);
@@ -360,10 +365,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     expect(settledPanic).toEqual([{ status: 'rejected', reason: latePanic }]);
     expect(errorsPanic).toContainEqual({
       error: latePanic,
-      source: 'discarded-call',
+      source: 'cancelled-call',
     });
 
-    // 3. Pending discard followed by late fulfilled resource -> late resource disposed in place.
+    // 3. Pending cancel followed by late fulfilled resource -> late resource disposed in place.
     pendingGate = new Promise<void>(resolve => { releasePending = resolve; });
     const bgLate: Promise<unknown>[] = [];
     const hostLate = createHostScope({
@@ -371,7 +376,7 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       waitUntil: p => { bgLate.push(p); },
       assertions: true,
     });
-    const cLate = hostLate.run(compiled, { payload: 'xyz', action: 'pending-late-resource' }, { services: {} });
+    const cLate = hostLate.run(compiled, { payload: 'xyz', action: 'pending-late-resource' }, {});
     expect(await cLate).toEqual({ payload: 30 });
     releasePending();
     hostLate.cancel(cLate);
@@ -381,15 +386,15 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
     expect(lateResourceDisposed).toBe(true);
   });
 
-  it('surfaces unawaited rejection on non-discarded calls via native unhandledRejection', async () => {
+  it('surfaces unawaited rejection on non-cancelled calls via native unhandledRejection', async () => {
     const space = defineSpace<Record<never, never>, { ok: boolean }>();
     const boom = new Error('unawaited-native-rejection');
-    const failing = space.defineStage({
+    const failing = space.stage.terminal({
       name: 'failing',
-      returns: { ok: required },
+      response: { ok: required },
       execute: async () => { throw boom; },
     });
-    const compiled = compile(space.compose('failing', { entry: {}, exit: { ok: required }, tail: failing }));
+    const compiled = compile(space.compose('failing', { request: {}, response: { ok: required }, stages: [failing] }));
 
     const observed: unknown[] = [];
     const onUnhandled = (reason: unknown): void => {
@@ -399,107 +404,106 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
     try {
-      const call = host.run(compiled, {}, { services: {} });
-      // Do NOT await or discard `call` yet; allow microtask + macrotask turn for native unhandledRejection.
+      const call = host.run(compiled, {}, {});
+      // Allow microtask + macrotask turn for native unhandledRejection.
       await new Promise(resolve => setTimeout(resolve, 10));
       expect(observed).toContain(boom);
-      host.discard(call);
+      host.cancel(call);
       host.close();
     } finally {
       process.off('unhandledRejection', onUnhandled);
     }
   });
 
-  it('panics on normal-exit leaks (N > 1, undiscarded pending/rejected/run, missing returns, host close leak)', async () => {
+  it('panics on normal-exit leaks (N > 1, uncancelled pending/rejected/run, missing shortCircuit, host close leak)', async () => {
     const space = defineSpace<{ bug: string }, { ok: boolean }>();
     const subCompiled = compile(space.compose('sub', {
-      entry: { bug: required },
-      exit: { ok: required },
-      tail: space.defineStage({
+      request: { bug: required },
+      response: { ok: required },
+      stages: [space.stage.terminal({
         name: 'sub-end',
-        needs: { bug: required },
-        returns: { ok: required },
+        request: { bug: required },
+        response: { ok: required },
         execute: async facts => {
           if (facts.bug === 'rejected') throw new Error('sub-fail');
           if (facts.bug === 'pending') await new Promise(resolve => setTimeout(resolve, 20));
           return { ok: true };
         },
-      }),
+      })],
     }));
 
-    const leakyThrough = space.defineStage({
-      name: 'leaky-through',
-      needs: { bug: required },
-      through: { response: { needs: { ok: required } } },
+    const leakyStep = space.stage.step({
+      name: 'leaky-step',
+      request: { needs: { bug: required } },
+      response: { needs: { ok: required } },
       execute: async (facts, scope) => {
         if (facts.bug === 'two-continuations') {
           await scope.next(facts);
           return await scope.next(facts);
         }
-        if (facts.bug === 'no-return-decl') {
+        if (facts.bug === 'no-short-circuit-decl') {
           const c = scope.next(facts);
           await c;
-          scope.discard(c);
-          return { ok: true };
+          scope.cancel(c);
+          return { ok: true } as never;
         }
-        if (facts.bug === 'undiscarded-run') {
-          const r = scope.run(subCompiled, { bug: 'ok' }, { services: {} });
+        if (facts.bug === 'uncancelled-run') {
+          const r = scope.run(subCompiled, { bug: 'ok' }, {});
           await r;
           return await scope.next(facts);
         }
-        if (facts.bug === 'undiscarded-pending') {
+        if (facts.bug === 'uncancelled-pending') {
           void scope.next(facts);
-          return { ok: true };
+          return { ok: true } as never;
         }
-        if (facts.bug === 'undiscarded-rejected') {
+        if (facts.bug === 'uncancelled-rejected') {
           const c = scope.next(facts);
-          try { await c; } catch { /* forgot to discard */ }
-          return { ok: true };
+          try { await c; } catch { /* intentionally left uncancelled */ }
+          return { ok: true } as never;
         }
         return await scope.next(facts);
       },
     });
 
-    const end = space.defineStage({
+    const end = space.stage.terminal({
       name: 'end',
-      needs: { bug: required },
-      returns: { ok: required },
+      request: { bug: required },
+      response: { ok: required },
       execute: async facts => {
-        if (facts.bug === 'undiscarded-rejected') throw new Error('child-err');
-        if (facts.bug === 'undiscarded-pending') await new Promise(resolve => setTimeout(resolve, 5));
+        if (facts.bug === 'uncancelled-rejected') throw new Error('child-err');
+        if (facts.bug === 'uncancelled-pending') await new Promise(resolve => setTimeout(resolve, 5));
         return { ok: true };
       },
     });
 
     const compiled = compile(space.compose('leaks', {
-      entry: { bug: required },
-      exit: { ok: required },
-      stages: [leakyThrough],
-      tail: end,
+      request: { bug: required },
+      response: { ok: required },
+      stages: [leakyStep, end],
     }));
 
     const cases: Array<[string, RegExp]> = [
-      ['two-continuations', /2 undiscarded fulfilled continuations/],
-      ['no-return-decl', /without a returns declaration/],
-      ['undiscarded-run', /undiscarded scope\.run/],
-      ['undiscarded-pending', /undiscarded pending child call/],
-      ['undiscarded-rejected', /undiscarded rejected child call/],
+      ['two-continuations', /2 uncancelled fulfilled continuations/],
+      ['no-short-circuit-decl', /without a shortCircuit declaration/],
+      ['uncancelled-run', /uncancelled scope\.run/],
+      ['uncancelled-pending', /uncancelled pending child call/],
+      ['uncancelled-rejected', /uncancelled rejected child call/],
     ];
 
     for (const [bug, pattern] of cases) {
       const bg: Promise<unknown>[] = [];
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); }, assertions: true });
-      const call = host.run(compiled, { bug }, { services: {} });
+      const call = host.run(compiled, { bug }, {});
       await expect(call).rejects.toThrow(pattern);
       host.cancel(call);
       host.close();
       await Promise.allSettled(bg);
     }
 
-    // Undiscarded root run triggers leak panic on host.close().
+    // Uncancelled root run triggers leak panic on host.close().
     const hostLeak = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
-    const forgotten = hostLeak.run(compiled, { bug: 'clean' }, { services: {} });
+    const forgotten = hostLeak.run(compiled, { bug: 'clean' }, {});
     await forgotten;
-    expect(() => hostLeak.close()).toThrow(/undiscarded run/);
+    expect(() => hostLeak.close()).toThrow(/uncancelled run/);
   });
 });

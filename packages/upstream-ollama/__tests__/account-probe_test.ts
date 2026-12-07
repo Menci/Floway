@@ -93,7 +93,7 @@ const callChat = async (
         model: stubUpstreamModel({ upstreamModelId: 'gpt-oss:120b' }),
         payload: { model: 'gpt-oss:120b', messages: [] },
       },
-      { services: stubUpstreamServices({ fetcher: () => fetcher, repo }) },
+      stubUpstreamServices({ fetcher: () => fetcher, repo }),
     );
     const answer = await call;
     if (answer.outcome.kind === 'stream') {

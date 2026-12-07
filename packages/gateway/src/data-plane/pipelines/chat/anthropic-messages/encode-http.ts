@@ -19,7 +19,7 @@ import {
   required,
   setHeader,
   type HttpHeaders,
-  type Stage,
+  type Step,
 } from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
@@ -231,24 +231,22 @@ export const createEncodeAnthropicMessagesHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return anthropicMessagesSpace.defineStage({
+  return anthropicMessagesSpace.stage.step({
     name: 'anthropic-messages:encode-http',
-    needs: { delivery: required },
-    through: {
-      request: {
-        consumes: ['delivery'],
+    request: {
+      needs: { delivery: required },
+      consumes: ['delivery'],
+    },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
       },
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        consumes: ['http', 'outcome'],
-        provides: {
-          'http.status': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+      consumes: ['http', 'outcome'],
+      provides: {
+        'http.status': required,
+        'http.headers': required,
+        'http.body': required,
       },
     },
     execute: async (facts, scope) => {
@@ -340,25 +338,23 @@ export const createEncodeAnthropicMessagesHttpStage = (
 
 export const createEncodeAnthropicCountTokensHttpStage = (
   space: GatewayOpSpace<'anthropicMessagesCountTokens'>,
-): Stage<
+): Step<
   GatewayOpRequest<'anthropicMessagesCountTokens'>,
   GatewayOpResponse<'anthropicMessagesCountTokens'>,
   GatewayServices
 > =>
-  space.defineStage({
+  space.stage.step({
     name: 'anthropic-messages:count-tokens:encode-http',
-    through: {
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        consumes: ['http', 'outcome'],
-        provides: {
-          'http.status': required,
-          'http.headers': required,
-          'http.body': required,
-        },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      consumes: ['http', 'outcome'],
+      provides: {
+        'http.status': required,
+        'http.headers': required,
+        'http.body': required,
       },
     },
     execute: async (facts, scope) => {

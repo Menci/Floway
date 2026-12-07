@@ -144,7 +144,7 @@ const runMessages = async (args: {
     upstream: toUpstreamSnapshot(currentRecord),
     model,
     payload: { body, anthropicBeta: args.anthropicBeta ?? [] },
-  }, { services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }) });
+  }, stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }));
 
   let answer!: UpstreamPipelineExit<'anthropicMessages'>;
   try {

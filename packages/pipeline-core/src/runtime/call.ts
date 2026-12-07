@@ -17,7 +17,7 @@ export const launchChildCall = (
   resProvides: NormalizedSpec | null,
   resConsumes: readonly string[] | null,
   executeChild: (childSignal: AbortSignal) => Promise<StageResult>,
-  validateRootExitSpec?: NormalizedSpec,
+  validateRootResponseSpec?: NormalizedSpec,
 ): Promise<Record<string, unknown>> => {
   const ownController = new AbortController();
   const childSignal = AbortSignal.any([caller.signal, ownController.signal]);
@@ -34,11 +34,11 @@ export const launchChildCall = (
     resProvides,
     resConsumes,
     state: 'pending',
-    discarded: false,
+    cancelled: false,
     testAnswer: null,
     transferredResources: null,
-    discardResolve: null,
-    discardReject: null,
+    cancelResolve: null,
+    cancelReject: null,
   };
 
   caller.activeCalls.set(callPromise, record);
@@ -46,25 +46,25 @@ export const launchChildCall = (
 
   const failCall = (error: unknown): void => {
     record.state = 'rejected';
-    if (record.discarded) record.discardReject?.(error);
+    if (record.cancelled) record.cancelReject?.(error);
     rejectCall(error);
   };
 
   void executeChild(childSignal).then(result => {
-    if (validateRootExitSpec !== undefined && caller.assertions) {
+    if (validateRootResponseSpec !== undefined && caller.assertions) {
       try {
-        assertExactSpec(result.response, validateRootExitSpec, 'pipeline exit');
-      } catch (exitError) {
+        assertExactSpec(result.response, validateRootResponseSpec, 'pipeline response');
+      } catch (responseError) {
         discardResources(result.fromOwner, result.resourcesToTransfer);
-        failCall(exitError);
+        failCall(responseError);
         return;
       }
     }
 
     record.state = 'fulfilled';
-    if (record.discarded) {
+    if (record.cancelled) {
       discardResources(result.fromOwner, result.resourcesToTransfer);
-      record.discardResolve?.();
+      record.cancelResolve?.();
       resolveCall(result.response);
       return;
     }

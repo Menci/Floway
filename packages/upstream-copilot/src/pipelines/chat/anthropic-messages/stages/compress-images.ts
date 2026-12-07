@@ -121,13 +121,11 @@ const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayloa
 // WebP before the Copilot upstream call. Shared by both the streaming Anthropic
 // Messages pipeline and count_tokens so count_tokens sizes the same recompressed
 // payload the chat path sends.
-export const compressImagesStage = space.defineStage({
+export const compressImagesStage = space.stage.step({
   name: 'copilot:anthropic-messages:compress-images',
-  needs: { payload: required, model: required },
-  through: {
-    request: {
-      provides: { payload: required },
-    },
+  request: {
+    needs: { payload: required, model: required },
+    provides: { payload: required },
   },
   execute: async (facts, scope) => {
     // Finish this nested activation before starting the upstream call. Its

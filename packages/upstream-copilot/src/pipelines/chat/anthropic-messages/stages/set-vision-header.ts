@@ -28,13 +28,11 @@ const contentHasImage = (content: AnthropicMessagesUserMessage['content'] | Anth
 
 const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
 
-export const setVisionHeaderStage = space.defineStage({
+export const setVisionHeaderStage = space.stage.step({
   name: 'copilot:anthropic-messages:set-vision-header',
-  needs: { payload: required, 'copilot.headers': required },
-  through: {
-    request: {
-      provides: { 'copilot.headers': required },
-    },
+  request: {
+    needs: { payload: required, 'copilot.headers': required },
+    provides: { 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     if (!facts.payload.body.messages.some(message => contentHasImage(message.content))) {

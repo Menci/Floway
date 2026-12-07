@@ -108,13 +108,11 @@ const classifyCompact = (payload: { messages: AnthropicMessagesMessage[]; system
 
 const space = defineCopilotOpSpace<'anthropicMessages'>();
 
-export const setCompactHeadersStage = space.defineStage({
+export const setCompactHeadersStage = space.stage.step({
   name: 'copilot:anthropic-messages:set-compact-headers',
-  needs: { payload: required, 'copilot.headers': required },
-  through: {
-    request: {
-      provides: { 'copilot.headers': required },
-    },
+  request: {
+    needs: { payload: required, 'copilot.headers': required },
+    provides: { 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     const kind = classifyCompact(facts.payload.body);

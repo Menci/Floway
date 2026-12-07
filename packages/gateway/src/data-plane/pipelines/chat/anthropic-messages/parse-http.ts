@@ -13,7 +13,7 @@ import {
   getHeaders,
   required,
   type HttpHeaders,
-  type Stage,
+  type Step,
 } from '@floway-dev/pipeline';
 import {
   parseAnthropicBetaHeader,
@@ -121,26 +121,24 @@ export const parseAnthropicMessagesHttpBody = (
   };
 };
 
-export const parseAnthropicMessagesHttpStage = anthropicMessagesSpace.defineStage({
+export const parseAnthropicMessagesHttpStage = anthropicMessagesSpace.stage.step({
   name: 'anthropic-messages:parse-http',
-  needs: {
-    'http.url': required,
-    'http.method': required,
-    'http.headers': required,
-    'http.body': required,
-  },
-  through: {
-    request: {
-      consumes: ['http.url', 'http.method', 'http.body'],
-      provides: {
-        'http.headers': required,
-        delivery: required,
-        modelId: required,
-        payload: required,
-      },
+  request: {
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.headers': required,
+      'http.body': required,
+    },
+    consumes: ['http.url', 'http.method', 'http.body'],
+    provides: {
+      'http.headers': required,
+      delivery: required,
+      modelId: required,
+      payload: required,
     },
   },
-  returns: {
+  shortCircuit: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
@@ -176,30 +174,28 @@ export const parseAnthropicMessagesHttpStage = anthropicMessagesSpace.defineStag
 
 export const createParseAnthropicCountTokensHttpStage = (
   space: GatewayOpSpace<'anthropicMessagesCountTokens'>,
-): Stage<
+): Step<
   GatewayOpRequest<'anthropicMessagesCountTokens'>,
   GatewayOpResponse<'anthropicMessagesCountTokens'>,
   GatewayServices
 > =>
-  space.defineStage({
+  space.stage.step({
     name: 'anthropic-messages:count-tokens:parse-http',
-    needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.headers': required,
-      'http.body': required,
-    },
-    through: {
-      request: {
-        consumes: ['http.url', 'http.method', 'http.body'],
-        provides: {
-          'http.headers': required,
-          modelId: required,
-          payload: required,
-        },
+    request: {
+      needs: {
+        'http.url': required,
+        'http.method': required,
+        'http.headers': required,
+        'http.body': required,
+      },
+      consumes: ['http.url', 'http.method', 'http.body'],
+      provides: {
+        'http.headers': required,
+        modelId: required,
+        payload: required,
       },
     },
-    returns: {
+    shortCircuit: {
       'http.status': required,
       'http.headers': required,
       'http.body': required,

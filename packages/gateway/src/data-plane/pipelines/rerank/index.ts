@@ -61,23 +61,21 @@ const parseRerankJson = (bytes: Uint8Array): unknown => {
 };
 
 const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
-  rerankSpace.defineStage({
+  rerankSpace.stage.step({
     name: `rerank:${sourceProtocol}:parse-http`,
-    needs: {
-      'http.url': required,
-      'http.method': required,
-      'http.body': required,
-    },
-    through: {
-      request: {
-        consumes: ['http.url', 'http.method', 'http.body'],
-        provides: {
-          modelId: required,
-          payload: required,
-        },
+    request: {
+      needs: {
+        'http.url': required,
+        'http.method': required,
+        'http.body': required,
+      },
+      consumes: ['http.url', 'http.method', 'http.body'],
+      provides: {
+        modelId: required,
+        payload: required,
       },
     },
-    returns: {
+    shortCircuit: {
       'http.status': required,
       'http.headers': required,
       'http.body': required,
@@ -110,20 +108,18 @@ const encodeRerankHttpStage = createEncodeScalarHttpStage<'rerank'>({
   bodyEncoding: 'bytes',
 });
 
-const resolveRerankCandidatesStage = rerankSpace.defineStage({
+const resolveRerankCandidatesStage = rerankSpace.stage.step({
   name: 'rerank:resolve-candidates',
-  needs: {
-    modelId: required,
-    payload: required,
-  },
-  through: {
-    request: {
-      provides: {
-        candidates: required,
-      },
+  request: {
+    needs: {
+      modelId: required,
+      payload: required,
+    },
+    provides: {
+      candidates: required,
     },
   },
-  returns: {
+  shortCircuit: {
     http: required,
     outcome: required,
   },
@@ -184,21 +180,21 @@ const resolveRerankCandidatesStage = rerankSpace.defineStage({
   },
 });
 
-const rerankMeteringStage = rerankSpace.defineStage({
+const rerankMeteringStage = rerankSpace.stage.step({
   name: 'rerank:metering',
-  needs: {
-    candidate: required,
-  },
-  through: {
-    response: {
-      needs: {
-        http: required,
-        outcome: required,
-        usageModelKey: optional,
-        rerankUsage: optional,
-      },
-      consumes: ['usageModelKey', 'rerankUsage'],
+  request: {
+    needs: {
+      candidate: required,
     },
+  },
+  response: {
+    needs: {
+      http: required,
+      outcome: required,
+      usageModelKey: optional,
+      rerankUsage: optional,
+    },
+    consumes: ['usageModelKey', 'rerankUsage'],
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);
@@ -238,22 +234,22 @@ const rerankMeteringStage = rerankSpace.defineStage({
 // parse/validation/render failures become ordinary 502 upstream errors so
 // performance settles as failed while any already-parsed upstream usage is still billed.
 const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =>
-  rerankSpace.defineStage({
+  rerankSpace.stage.step({
     name: `rerank:${sourceProtocol}:decode-response`,
-    needs: {
-      model: required,
-      payload: required,
+    request: {
+      needs: {
+        model: required,
+        payload: required,
+      },
     },
-    through: {
-      response: {
-        needs: {
-          http: required,
-          outcome: required,
-        },
-        provides: {
-          outcome: required,
-          rerankUsage: optional,
-        },
+    response: {
+      needs: {
+        http: required,
+        outcome: required,
+      },
+      provides: {
+        outcome: required,
+        rerankUsage: optional,
       },
     },
     execute: async (facts, scope) => {
@@ -273,7 +269,7 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
         try {
           upstreamBody = JSON.parse(textDecoder.decode(bytes)) as unknown;
         } catch (error) {
-          scope.services.log.warn(
+          scope.log.warn(
             `rerank: failed to parse same-protocol 2xx upstream body for ${sourceProtocol}; usage row will be request-only`,
             { error },
           );
@@ -283,7 +279,7 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
           const measuredUsage = parseRerankUsage(target.protocol, upstreamBody);
           return { ...answer, rerankUsage: measuredUsage };
         } catch (error) {
-          scope.services.log.warn(
+          scope.log.warn(
             `rerank: failed to parse same-protocol usage for ${sourceProtocol}; usage row will be request-only`,
             { error },
           );
@@ -328,8 +324,8 @@ export const createRerankEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
   compile(rerankSpace.compose(`gateway:rerank:${sourceProtocol}`, {
-    entry: HTTP_PIPELINE_ENTRY,
-    exit: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_ENTRY,
+    response: HTTP_PIPELINE_EXIT,
     stages: [
       createParseRerankHttpStage(sourceProtocol),
       encodeRerankHttpStage,
@@ -337,10 +333,9 @@ export const createRerankEntry = (
       createFailoverStage<'rerank'>({ name: 'rerank:failover' }),
       rerankMeteringStage,
       createDecodeRerankResponseStage(sourceProtocol),
+      createDispatchUpstreamStage('rerank', {
+        name: 'rerank:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(plugins, 'rerank')),
     ],
-    tail: createDispatchUpstreamStage('rerank', {
-      name: 'rerank:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(plugins, 'rerank'),
   }));

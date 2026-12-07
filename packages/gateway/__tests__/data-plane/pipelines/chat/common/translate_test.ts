@@ -28,7 +28,7 @@ import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/o
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import { jsonProtocolError, streamOutcome } from '@floway-dev/upstream';
 
-describe('chat/common/translate (pairwise cross-space into)', () => {
+describe('chat/common/translate (pairwise cross-space branch)', () => {
   it('translates streams across spaces, captures upstream frames + targetApi, and propagates upstream Err without synthetic completion', async () => {
     const bg: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();
@@ -50,12 +50,12 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
 
     const runScenario = async (targetMode: 'ok' | 'stream-err' | 'upstream-api-error' | 'input-error') => {
       const targetBody = responsesSpace.compose('target:responses', {
-        entry: CHAT_BODY_ENTRY,
-        exit: CHAT_BODY_EXIT,
-        tail: responsesSpace.defineStage({
+        request: CHAT_BODY_ENTRY,
+        response: CHAT_BODY_EXIT,
+        stages: [responsesSpace.stage.terminal({
           name: 'target:responses',
-          needs: CHAT_BODY_ENTRY,
-          returns: CHAT_BODY_EXIT,
+          request: CHAT_BODY_ENTRY,
+          response: CHAT_BODY_EXIT,
           execute: async (_req, scope) => {
             if (targetMode === 'upstream-api-error') {
               return {
@@ -85,17 +85,17 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
               outcome: streamOutcome(stream),
             };
           },
-        }),
+        })],
       });
 
       const sourceBody = chatSpace.compose('source:chat-dispatch', {
-        entry: CHAT_BODY_ENTRY,
-        exit: CHAT_BODY_EXIT,
-        tail: chatSpace.defineStage({
+        request: CHAT_BODY_ENTRY,
+        response: CHAT_BODY_EXIT,
+        stages: [chatSpace.stage.branch({
           name: 'source:chat-dispatch',
-          needs: CHAT_BODY_ENTRY,
-          returns: CHAT_BODY_EXIT,
-          into: {
+          request: CHAT_BODY_ENTRY,
+          shortCircuit: CHAT_BODY_EXIT,
+          to: {
             openaiResponses: createTranslateEdge(responsesSpace),
           },
           execute: async (req, scope) => {
@@ -142,12 +142,11 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
                 };
               },
               renderInputError: inputErr => jsonProtocolError(400, { error: { message: inputErr.message } }, 'local'),
-              callTarget: targetPayload => scope.into.openaiResponses({ ...req, payload: targetPayload }),
+              callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
             });
             return translated.answer;
           },
-        }),
-        targets: { openaiResponses: targetBody },
+        }).to({ openaiResponses: targetBody })],
       });
 
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
@@ -157,7 +156,7 @@ describe('chat/common/translate (pairwise cross-space into)', () => {
         upstream: candidate.upstream,
         model: candidate.model,
         payload: { model: 'gpt-test', messages: [] },
-      }, { services: env.services });
+      }, env.services);
       const answer = await call;
       const items: Array<{ ok: boolean; value?: unknown; error?: unknown }> = [];
       if (answer.outcome.kind === 'stream') {

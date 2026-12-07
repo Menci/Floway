@@ -198,17 +198,17 @@ export const wrapAnthropicMessagesAffinityEgress = (
 // Mounted directly below failover on the client-facing Anthropic Messages path
 // so both native and translated turns apply client stream serialization before
 // affinity sidecar stamping.
-export const anthropicMessagesAffinityEgressStage = anthropicMessagesSpace.defineStage({
+export const anthropicMessagesAffinityEgressStage = anthropicMessagesSpace.stage.step({
   name: 'anthropic-messages:affinity-egress',
-  needs: {
-    'http.headers': required,
-    candidate: required,
-  },
-  through: {
-    response: {
-      needs: { outcome: required },
-      provides: { outcome: required },
+  request: {
+    needs: {
+      'http.headers': required,
+      candidate: required,
     },
+  },
+  response: {
+    needs: { outcome: required },
+    provides: { outcome: required },
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);

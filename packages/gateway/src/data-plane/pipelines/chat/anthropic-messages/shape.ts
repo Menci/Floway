@@ -188,15 +188,16 @@ export const isClaudeCodeProbe = (payload: AnthropicMessagesPayload, headers: Ht
   return prompt !== null && PROBE_PROMPTS.has(prompt);
 };
 
-export const answerClaudeCodeProbeStage = anthropicMessagesSpace.defineStage({
+export const answerClaudeCodeProbeStage = anthropicMessagesSpace.stage.step({
   name: 'anthropic-messages:answer-claude-code-probe',
-  needs: {
-    'http.headers': required,
-    model: required,
-    payload: required,
+  request: {
+    needs: {
+      'http.headers': required,
+      model: required,
+      payload: required,
+    },
   },
-  through: {},
-  returns: {
+  shortCircuit: {
     http: required,
     outcome: required,
   },
@@ -392,17 +393,15 @@ export const shapeAnthropicMessagesSharedPayload = (
     : { ...stripped, body: normalizedTools };
 };
 
-export const anthropicMessagesShapeBodyStage = anthropicMessagesSpace.defineStage({
+export const anthropicMessagesShapeBodyStage = anthropicMessagesSpace.stage.step({
   name: 'anthropic-messages:shape-body',
-  needs: {
-    model: required,
-    payload: required,
-  },
-  through: {
-    request: {
-      provides: {
-        payload: required,
-      },
+  request: {
+    needs: {
+      model: required,
+      payload: required,
+    },
+    provides: {
+      payload: required,
     },
   },
   execute: async (facts, scope) => {
@@ -415,18 +414,16 @@ export const anthropicMessagesShapeBodyStage = anthropicMessagesSpace.defineStag
   },
 });
 
-export const anthropicMessagesShapeEgressStage = anthropicMessagesSpace.defineStage({
+export const anthropicMessagesShapeEgressStage = anthropicMessagesSpace.stage.step({
   name: 'anthropic-messages:shape-egress',
-  needs: {
-    candidate: required,
-    model: required,
-    payload: required,
-  },
-  through: {
-    request: {
-      provides: {
-        payload: required,
-      },
+  request: {
+    needs: {
+      candidate: required,
+      model: required,
+      payload: required,
+    },
+    provides: {
+      payload: required,
     },
   },
   execute: async (facts, scope) => {

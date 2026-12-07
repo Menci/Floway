@@ -105,7 +105,7 @@ const runMessages = async (args: {
     upstream: toUpstreamSnapshot(currentRecord),
     model: sonnetUpstreamModel,
     payload: { body: args.body, anthropicBeta: args.anthropicBeta },
-  }, { services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }) });
+  }, stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }));
   try {
     const answer = await call;
     if (answer.outcome.kind === 'stream') {

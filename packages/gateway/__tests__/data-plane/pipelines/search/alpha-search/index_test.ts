@@ -160,17 +160,17 @@ const createMockAlphaSearchPlugin = (
 ): UpstreamPlugin => {
   const space = defineUpstreamOpSpace<'alphaSearch'>();
   const pipeline = space.compose('mock:alphaSearch', {
-    entry: UPSTREAM_PIPELINE_ENTRY,
-    exit: UPSTREAM_PIPELINE_EXIT,
-    tail: space.defineStage({
+    request: UPSTREAM_PIPELINE_ENTRY,
+    response: UPSTREAM_PIPELINE_EXIT,
+    stages: [space.stage.terminal({
       name: 'mock:alphaSearch',
-      needs: UPSTREAM_PIPELINE_ENTRY,
-      returns: UPSTREAM_PIPELINE_EXIT,
+      request: UPSTREAM_PIPELINE_ENTRY,
+      response: UPSTREAM_PIPELINE_EXIT,
       execute: async req => handler({
         headers: req['http.headers'],
         payload: req.payload,
       }),
-    }),
+    })],
   });
   return {
     kind: 'custom',
@@ -360,7 +360,7 @@ describe('pipelines/search/alpha-search', () => {
     const call = host.run(subEntry, {
       'http.headers': [],
       payload: { id: 'sub-1', commands: { search_query: [{ q: 'hosted' }] } },
-    }, { services: env.services.subRequestServices() });
+    }, env.services.subRequestServices());
     const answer = await call;
     host.cancel(call);
     host.close();

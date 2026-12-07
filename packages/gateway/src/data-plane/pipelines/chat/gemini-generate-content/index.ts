@@ -49,7 +49,6 @@ import {
 } from '../common/index.ts';
 import {
   compile,
-  required,
   type CompiledPipeline,
 } from '@floway-dev/pipeline';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
@@ -98,8 +97,8 @@ export const createGeminiGenerateContentBody = (
   deps: CreateGeminiGenerateContentBodyDeps,
 ): ChatBodyPipeline<'geminiGenerateContent'> => {
   const egress = geminiGenerateContentSpace.compose('gateway:gemini-generate-content:egress', {
-    entry: CHAT_BODY_ENTRY,
-    exit: CHAT_BODY_EXIT,
+    request: CHAT_BODY_ENTRY,
+    response: CHAT_BODY_EXIT,
     stages: [
       createMeteringStage<'geminiGenerateContent'>({
         name: 'gemini-generate-content:metering',
@@ -110,19 +109,18 @@ export const createGeminiGenerateContentBody = (
       }),
       geminiGenerateContentShapeEgressStage,
       geminiGenerateContentStreamCompletenessStage,
+      createDispatchUpstreamStage('geminiGenerateContent', {
+        name: 'gemini-generate-content:dispatch-upstream',
+        billable: true,
+      }).to(buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContent')),
     ],
-    tail: createDispatchUpstreamStage('geminiGenerateContent', {
-      name: 'gemini-generate-content:dispatch-upstream',
-      billable: true,
-    }),
-    targets: buildUpstreamTargetsForOp(deps.plugins, 'geminiGenerateContent'),
   });
 
-  const routeTail = geminiGenerateContentSpace.defineStage({
+  const routeTail = geminiGenerateContentSpace.stage.branch({
     name: 'gemini-generate-content:route-body',
-    needs: CHAT_BODY_ENTRY,
-    returns: CHAT_BODY_EXIT,
-    into: {
+    request: CHAT_BODY_ENTRY,
+    shortCircuit: CHAT_BODY_EXIT,
+    to: {
       self: {
         response: { needs: CHAT_BODY_EXIT },
       },
@@ -133,7 +131,7 @@ export const createGeminiGenerateContentBody = (
     execute: async (facts, scope) => {
       const targetApi = geminiGenerateContentGenerateTarget.pick(facts.model.endpoints);
       if (targetApi === 'geminiGenerateContent') {
-        return await scope.into.self(facts);
+        return await scope.to.self(facts);
       }
 
       if (targetApi === 'openaiChatCompletions') {
@@ -159,7 +157,7 @@ export const createGeminiGenerateContentBody = (
             >;
           },
           renderInputError: geminiGenerateContentInputError,
-          callTarget: targetPayload => scope.into.openaiChatCompletions({ ...facts, payload: targetPayload }),
+          callTarget: targetPayload => scope.to.openaiChatCompletions({ ...facts, payload: targetPayload }),
         });
         return translated.answer;
       }
@@ -183,7 +181,7 @@ export const createGeminiGenerateContentBody = (
             };
           },
           renderInputError: geminiGenerateContentInputError,
-          callTarget: targetPayload => scope.into.anthropicMessages({ ...facts, payload: targetPayload }),
+          callTarget: targetPayload => scope.to.anthropicMessages({ ...facts, payload: targetPayload }),
         });
         return translated.answer;
       }
@@ -199,23 +197,24 @@ export const createGeminiGenerateContentBody = (
           options,
         ),
         renderInputError: geminiGenerateContentInputError,
-        callTarget: targetPayload => scope.into.openaiResponses({ ...facts, payload: targetPayload }),
+        callTarget: targetPayload => scope.to.openaiResponses({ ...facts, payload: targetPayload }),
       });
       return translated.answer;
     },
   });
 
   return geminiGenerateContentSpace.compose('gateway:gemini-generate-content:body', {
-    entry: CHAT_BODY_ENTRY,
-    exit: CHAT_BODY_EXIT,
-    stages: [geminiGenerateContentShapeBodyStage],
-    tail: routeTail,
-    targets: {
-      self: egress,
-      openaiChatCompletions: deps.peerBodies.openaiChatCompletions,
-      anthropicMessages: deps.peerBodies.anthropicMessages,
-      openaiResponses: deps.peerBodies.openaiResponses,
-    },
+    request: CHAT_BODY_ENTRY,
+    response: CHAT_BODY_EXIT,
+    stages: [
+      geminiGenerateContentShapeBodyStage,
+      routeTail.to({
+        self: egress,
+        openaiChatCompletions: deps.peerBodies.openaiChatCompletions,
+        anthropicMessages: deps.peerBodies.anthropicMessages,
+        openaiResponses: deps.peerBodies.openaiResponses,
+      }),
+    ],
   });
 };
 
@@ -236,28 +235,16 @@ export const createGeminiGenerateContentEntries = (
 ): GeminiGenerateContentEntries => {
   const body = deps.body ?? createGeminiGenerateContentBody(deps);
 
-  const enterBodyStage = geminiGenerateContentSpace.defineStage({
+  const enterBodyStage = geminiGenerateContentSpace.stage.branch({
     name: 'gemini-generate-content:enter-body',
-    needs: {
-      ...CHAT_BODY_ENTRY,
-      modelId: required,
-      attemptTarget: required,
-    },
-    into: {
-      body: {
-        request: { consumes: ['modelId', 'attemptTarget'] },
-        response: { needs: CHAT_BODY_EXIT },
-      },
-    },
-    execute: async (facts, scope) => {
-      const { modelId: _modelId, attemptTarget: _attemptTarget, ...bodyFacts } = facts;
-      return await scope.into.body(bodyFacts);
-    },
+    request: CHAT_BODY_ENTRY,
+    to: { body: { response: { needs: CHAT_BODY_EXIT } } },
+    execute: async (facts, scope) => await scope.to.body(facts),
   });
 
   const generatePipeline = geminiGenerateContentSpace.compose('gateway:gemini-generate-content', {
-    entry: HTTP_PIPELINE_ENTRY,
-    exit: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_ENTRY,
+    response: HTTP_PIPELINE_EXIT,
     stages: [
       parseGeminiGenerateContentHttpStage,
       createEncodeGeminiGenerateContentHttpStage(deps.encodeOptions),
@@ -279,54 +266,54 @@ export const createGeminiGenerateContentEntries = (
         source: 'attemptTargets',
       }),
       geminiGenerateContentAffinityEgressStage,
+      enterBodyStage.to({ body }),
     ],
-    tail: enterBodyStage,
-    targets: { body },
   });
 
   const countTokensPipeline = createGeminiGenerateContentCountTokensPipeline({ plugins: deps.plugins });
 
   const actionRouterPipeline = gatewayBaseSpace.compose('gateway:gemini-generate-content:action', {
-    entry: HTTP_PIPELINE_ENTRY,
-    exit: HTTP_PIPELINE_EXIT,
-    tail: gatewayBaseSpace.defineStage({
-      name: 'gemini-generate-content:route-action',
-      needs: HTTP_PIPELINE_ENTRY,
-      returns: HTTP_PIPELINE_EXIT,
-      into: {
-        generate: { response: { needs: HTTP_PIPELINE_EXIT } },
-        countTokens: { response: { needs: HTTP_PIPELINE_EXIT } },
-      },
-      execute: async (facts, scope) => {
-        const parsed = parseGeminiGenerateContentUrl(facts['http.url']);
-        if (!parsed.ok) {
+    request: HTTP_PIPELINE_ENTRY,
+    response: HTTP_PIPELINE_EXIT,
+    stages: [
+      gatewayBaseSpace.stage.branch({
+        name: 'gemini-generate-content:route-action',
+        request: HTTP_PIPELINE_ENTRY,
+        shortCircuit: HTTP_PIPELINE_EXIT,
+        to: {
+          generate: { response: { needs: HTTP_PIPELINE_EXIT } },
+          countTokens: { response: { needs: HTTP_PIPELINE_EXIT } },
+        },
+        execute: async (facts, scope) => {
+          const parsed = parseGeminiGenerateContentUrl(facts['http.url']);
+          if (!parsed.ok) {
+            scope.services.dump?.error('gateway');
+            const payload = geminiGenerateContentRpcErrorPayload(parsed.status, parsed.message);
+            return {
+              'http.status': payload.error.code,
+              'http.headers': [['content-type', 'application/json']],
+              'http.body': encodeJsonBody(payload),
+            };
+          }
+          if (parsed.value.action === 'countTokens') {
+            return await scope.to.countTokens(facts);
+          }
+          if (parsed.value.action === 'generateContent' || parsed.value.action === 'streamGenerateContent') {
+            return await scope.to.generate(facts);
+          }
           scope.services.dump?.error('gateway');
-          const payload = geminiGenerateContentRpcErrorPayload(parsed.status, parsed.message);
+          const payload = geminiGenerateContentRpcErrorPayload(404, `Unknown Gemini model action: ${parsed.value.action}`);
           return {
             'http.status': payload.error.code,
             'http.headers': [['content-type', 'application/json']],
             'http.body': encodeJsonBody(payload),
           };
-        }
-        if (parsed.value.action === 'countTokens') {
-          return await scope.into.countTokens(facts);
-        }
-        if (parsed.value.action === 'generateContent' || parsed.value.action === 'streamGenerateContent') {
-          return await scope.into.generate(facts);
-        }
-        scope.services.dump?.error('gateway');
-        const payload = geminiGenerateContentRpcErrorPayload(404, `Unknown Gemini model action: ${parsed.value.action}`);
-        return {
-          'http.status': payload.error.code,
-          'http.headers': [['content-type', 'application/json']],
-          'http.body': encodeJsonBody(payload),
-        };
-      },
-    }),
-    targets: {
-      generate: generatePipeline,
-      countTokens: countTokensPipeline,
-    },
+        },
+      }).to({
+        generate: generatePipeline,
+        countTokens: countTokensPipeline,
+      }),
+    ],
   });
 
   return {

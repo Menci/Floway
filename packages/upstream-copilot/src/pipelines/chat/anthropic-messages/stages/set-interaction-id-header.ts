@@ -29,13 +29,11 @@ const sessionUuid = async (input: string): Promise<string> => {
 
 const space = defineCopilotOpSpace<'anthropicMessages'>();
 
-export const setInteractionIdHeaderStage = space.defineStage({
+export const setInteractionIdHeaderStage = space.stage.step({
   name: 'copilot:anthropic-messages:set-interaction-id-header',
-  needs: { payload: required, 'copilot.headers': required },
-  through: {
-    request: {
-      provides: { 'copilot.headers': required },
-    },
+  request: {
+    needs: { payload: required, 'copilot.headers': required },
+    provides: { 'copilot.headers': required },
   },
   execute: async (facts, scope) => {
     const { sessionId } = parseUserIdMetadata(facts.payload.body.metadata?.user_id ?? undefined);

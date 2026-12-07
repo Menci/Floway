@@ -4,24 +4,22 @@ import { openaiApiErrorBytes } from '../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
 import type { OpenAICompletionsPayload } from '@floway-dev/protocols/openai-completions';
 
-export const parseOpenAICompletionsHttpStage = openaiCompletionsSpace.defineStage({
+export const parseOpenAICompletionsHttpStage = openaiCompletionsSpace.stage.step({
   name: 'openai-completions:parse-http',
-  needs: {
-    'http.url': required,
-    'http.method': required,
-    'http.body': required,
-  },
-  through: {
-    request: {
-      consumes: ['http.url', 'http.method', 'http.body'],
-      provides: {
-        delivery: required,
-        modelId: required,
-        payload: required,
-      },
+  request: {
+    needs: {
+      'http.url': required,
+      'http.method': required,
+      'http.body': required,
+    },
+    consumes: ['http.url', 'http.method', 'http.body'],
+    provides: {
+      delivery: required,
+      modelId: required,
+      payload: required,
     },
   },
-  returns: {
+  shortCircuit: {
     'http.status': required,
     'http.headers': required,
     'http.body': required,
