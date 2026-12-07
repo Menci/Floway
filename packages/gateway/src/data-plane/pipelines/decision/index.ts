@@ -4,7 +4,6 @@ import {
   createDispatchUpstreamStage,
   createEncodeScalarHttpStage,
   createFailoverStage,
-  createMeasurePerformanceStage,
   createResolveCandidatesStage,
   defineGatewayOpSpace,
   filterResponseHeaders,
@@ -12,7 +11,8 @@ import {
   HTTP_PIPELINE_EXIT,
   localApiError,
   openaiApiErrorBytes,
-  recordUsageStage,
+  performanceTelemetryForCandidate,
+  recordScalarMetering,
   telemetryIdentityForCandidate,
   type GatewayServices,
   type HttpPipelineEntryInput,
@@ -116,8 +116,8 @@ const encodeDecisionHttpStage = createEncodeScalarHttpStage<'decision'>({
 
 // Floway bills decision models on input tokens only; responses without usage
 // still settle a request-only usage entry alongside performance telemetry.
-const computeDecisionUsageStage = decisionSpace.defineStage({
-  name: 'decision:compute-usage',
+const decisionMeteringStage = decisionSpace.defineStage({
+  name: 'decision:metering',
   needs: {
     candidate: required,
   },
@@ -130,35 +130,35 @@ const computeDecisionUsageStage = decisionSpace.defineStage({
         decisionUsage: optional,
       },
       consumes: ['usageModelKey', 'decisionUsage'],
-      provides: {
-        usage: required,
-      },
     },
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);
     const { usageModelKey, decisionUsage, ...rest } = answer;
 
-    if (decisionUsage === undefined) {
-      const usage = scope.createFuture<readonly UsageEntry[]>(() => []);
-      return { ...rest, usage };
+    const entries: UsageEntry[] = [];
+    if (decisionUsage !== undefined) {
+      const identity = telemetryIdentityForCandidate(facts.candidate, usageModelKey);
+      const quantities: UsageQuantities = {};
+      if (decisionUsage.inputTokens !== undefined) {
+        quantities.input_tokens = parseDecimalString(String(decisionUsage.inputTokens));
+      }
+      const pricingFacts = decisionUsage.inputTokens === undefined ? {} : { inputTokens: decisionUsage.inputTokens };
+      entries.push({
+        identity,
+        quantities,
+        pricingFacts,
+        dumpTokenUsage: null,
+      });
     }
 
-    const identity = telemetryIdentityForCandidate(facts.candidate, usageModelKey);
-    const quantities: UsageQuantities = {};
-    if (decisionUsage.inputTokens !== undefined) {
-      quantities.input_tokens = parseDecimalString(String(decisionUsage.inputTokens));
-    }
-    const pricingFacts = decisionUsage.inputTokens === undefined ? {} : { inputTokens: decisionUsage.inputTokens };
-    const entry: UsageEntry = {
-      identity,
-      quantities,
-      pricingFacts,
-      dumpTokenUsage: null,
-    };
-
-    const usage = scope.createFuture<readonly UsageEntry[]>(() => [entry]);
-    return { ...rest, usage };
+    recordScalarMetering(scope, {
+      telemetry: performanceTelemetryForCandidate(facts.candidate, 'decision', scope.services),
+      outcome: answer.outcome,
+      entries,
+      finishedAt: performance.now(),
+    });
+    return rest;
   },
 });
 
@@ -278,12 +278,7 @@ export const createDecisionEntry = (
           apiErrorProtocolError(400, `Model ${modelId} does not support decision.`),
       }),
       createFailoverStage<'decision'>({ name: 'decision:failover' }),
-      recordUsageStage,
-      createMeasurePerformanceStage<'decision'>({
-        name: 'decision:measure-performance',
-        operation: 'decision',
-      }),
-      computeDecisionUsageStage,
+      decisionMeteringStage,
       createDecodeDecisionResponseStage(sourceProtocol),
     ],
     tail: createDispatchUpstreamStage('decision', {

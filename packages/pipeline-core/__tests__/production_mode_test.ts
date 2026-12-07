@@ -7,7 +7,7 @@ import {
   defineSpace,
   required,
 } from '../src/index.ts';
-import type { Future, Resource } from '../src/index.ts';
+import type { Resource } from '../src/index.ts';
 
 describe('Floway pipeline production mode (assertions === false)', () => {
   it('disables deep-freeze and runtime contract checks, short-circuits zero-resource discovery without traversing opaque objects or getters, preserves carried resources across cross-space into, and retains custody and leak checks', async () => {
@@ -19,7 +19,6 @@ describe('Floway pipeline production mode (assertions === false)', () => {
     }
     interface ProdRes {
       readonly outcome: { readonly handle?: Resource<{ n: number }>; readonly value?: { x: number } };
-      readonly future: unknown;
     }
 
     const space = defineSpace<ProdReq, ProdRes>();
@@ -80,13 +79,13 @@ describe('Floway pipeline production mode (assertions === false)', () => {
     let disposedResource = false;
     const resSpace = defineSpace<
       { leak: boolean },
-      { outcome: { handle: Resource<{ n: number }> }; opaque: object; future: Future<{ z: number }> }
+      { outcome: { handle: Resource<{ n: number }> }; opaque: object }
     >();
 
     const resEnd = resSpace.defineStage({
       name: 'resource-end',
       needs: { leak: required },
-      returns: { outcome: required, opaque: required, future: required },
+      returns: { outcome: required, opaque: required },
       execute: async (req, scope) => {
         const handle = scope.createResource({
           setup: () => ({
@@ -102,18 +101,16 @@ describe('Floway pipeline production mode (assertions === false)', () => {
             setup: () => ({ open: () => ({ n: 2 }), dispose: () => {} }),
           });
         }
-        const future = scope.createFuture(async () => ({ z: 9 }));
         return {
           outcome: carryResources({ handle }, handle),
           opaque: opaqueTrap,
-          future,
         };
       },
     });
 
-    const resPipeline = compile(resSpace.compose('resource-and-future', {
+    const resPipeline = compile(resSpace.compose('resource-prod', {
       entry: { leak: required },
-      exit: { outcome: required, opaque: required, future: required },
+      exit: { outcome: required, opaque: required },
       tail: resEnd,
     }));
 
@@ -131,10 +128,6 @@ describe('Floway pipeline production mode (assertions === false)', () => {
     const opened = prodHost.open(res2.outcome.handle);
     expect(opened).toEqual({ n: 1 });
     expect(Object.isFrozen(opened)).toBe(false);
-
-    const futureVal = await res2.future.read();
-    expect(futureVal).toEqual({ z: 9 });
-    expect(Object.isFrozen(futureVal)).toBe(false);
 
     prodHost.cancel(call2);
 

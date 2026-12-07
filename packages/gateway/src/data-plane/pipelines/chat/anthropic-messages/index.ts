@@ -14,10 +14,10 @@ import { parseAnthropicMessagesHttpStage } from './parse-http.ts';
 import {
   analyzeAnthropicMessagesAffinity,
   answerClaudeCodeProbeStage,
-  anthropicMessagesComputeUsageStage,
   anthropicMessagesShapeBodyStage,
   anthropicMessagesShapeEgressStage,
   anthropicMessagesStreamCompletenessStage,
+  anthropicMessagesUsageOptions,
 } from './shape.ts';
 import {
   anthropicMessagesGenerateTarget,
@@ -27,12 +27,11 @@ import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createFailoverStage,
-  createMeasurePerformanceStage,
+  createMeteringStage,
   createResolveCandidatesStage,
   defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
-  recordUsageStage,
   type GatewayServices,
   type HttpPipelineEntryInput,
   type HttpPipelineEntryOutput,
@@ -90,14 +89,13 @@ export const createAnthropicMessagesBody = (
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [
-      recordUsageStage,
-      createMeasurePerformanceStage<'anthropicMessages'>({
-        name: 'anthropic-messages:measure-performance',
+      createMeteringStage<'anthropicMessages'>({
+        name: 'anthropic-messages:metering',
         operation: 'chat',
         isFirstOutputToken: isAnthropicMessagesFirstOutputToken,
         isInBandError: isAnthropicMessagesErrorEvent,
+        usage: anthropicMessagesUsageOptions,
       }),
-      anthropicMessagesComputeUsageStage,
       anthropicMessagesShapeEgressStage,
       anthropicMessagesStreamCompletenessStage,
     ],

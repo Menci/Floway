@@ -1,7 +1,6 @@
 export type BackgroundErrorSource =
   | 'discarded-call'
   | 'resource-dispose'
-  | 'unread-future'
   | 'detached-worker';
 
 export interface BackgroundSink {

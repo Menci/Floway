@@ -5,14 +5,14 @@ import {
   createDispatchUpstreamStage,
   createEncodeScalarHttpStage,
   createFailoverStage,
-  createMeasurePerformanceStage,
   defineGatewayOpSpace,
   filterResponseHeaders,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
   localApiError,
   openaiApiErrorBytes,
-  recordUsageStage,
+  performanceTelemetryForCandidate,
+  recordScalarMetering,
   telemetryIdentityForCandidate,
   type GatewayServices,
   type HttpPipelineEntryInput,
@@ -184,8 +184,8 @@ const resolveRerankCandidatesStage = rerankSpace.defineStage({
   },
 });
 
-const computeRerankUsageStage = rerankSpace.defineStage({
-  name: 'rerank:compute-usage',
+const rerankMeteringStage = rerankSpace.defineStage({
+  name: 'rerank:metering',
   needs: {
     candidate: required,
   },
@@ -198,46 +198,45 @@ const computeRerankUsageStage = rerankSpace.defineStage({
         rerankUsage: optional,
       },
       consumes: ['usageModelKey', 'rerankUsage'],
-      provides: {
-        usage: required,
-      },
     },
   },
   execute: async (facts, scope) => {
     const answer = await scope.next(facts);
     const { usageModelKey, rerankUsage, ...rest } = answer;
 
-    if (rerankUsage === undefined) {
-      const usage = scope.createFuture<readonly UsageEntry[]>(() => []);
-      return { ...rest, usage };
+    const entries: UsageEntry[] = [];
+    if (rerankUsage !== undefined) {
+      const identity = telemetryIdentityForCandidate(facts.candidate, usageModelKey);
+      const quantities: UsageQuantities = {};
+      if (rerankUsage.searchUnits !== undefined) {
+        quantities.rerank_searches = parseDecimalString(String(rerankUsage.searchUnits));
+      }
+      if (rerankUsage.totalTokens !== undefined) {
+        quantities.input_tokens = parseDecimalString(String(rerankUsage.totalTokens));
+      }
+      const pricingFacts = rerankUsage.totalTokens === undefined ? {} : { inputTokens: rerankUsage.totalTokens };
+      entries.push({
+        identity,
+        quantities,
+        pricingFacts,
+        dumpTokenUsage: null,
+      });
     }
 
-    const identity = telemetryIdentityForCandidate(facts.candidate, usageModelKey);
-    const quantities: UsageQuantities = {};
-    if (rerankUsage.searchUnits !== undefined) {
-      quantities.rerank_searches = parseDecimalString(String(rerankUsage.searchUnits));
-    }
-    if (rerankUsage.totalTokens !== undefined) {
-      quantities.input_tokens = parseDecimalString(String(rerankUsage.totalTokens));
-    }
-    const pricingFacts = rerankUsage.totalTokens === undefined ? {} : { inputTokens: rerankUsage.totalTokens };
-    const entry: UsageEntry = {
-      identity,
-      quantities,
-      pricingFacts,
-      dumpTokenUsage: null,
-    };
-
-    const usage = scope.createFuture<readonly UsageEntry[]>(() => [entry]);
-    return { ...rest, usage };
+    recordScalarMetering(scope, {
+      telemetry: performanceTelemetryForCandidate(facts.candidate, 'rerank', scope.services),
+      outcome: answer.outcome,
+      entries,
+      finishedAt: performance.now(),
+    });
+    return rest;
   },
 });
 
-// Decodes upstream bytes, extracts rerank usage into a typed response fact,
-// and performs cross-dialect response translation below computeUsage and
-// measurePerformance. Cross-dialect parse/validation/render failures become
-// ordinary 502 upstream errors so performance settles as failed while any
-// already-parsed upstream usage is still billed.
+// Decodes upstream bytes, extracts rerank usage into a typed response field,
+// and performs cross-dialect response translation below metering. Cross-dialect
+// parse/validation/render failures become ordinary 502 upstream errors so
+// performance settles as failed while any already-parsed upstream usage is still billed.
 const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =>
   rerankSpace.defineStage({
     name: `rerank:${sourceProtocol}:decode-response`,
@@ -336,12 +335,7 @@ export const createRerankEntry = (
       encodeRerankHttpStage,
       resolveRerankCandidatesStage,
       createFailoverStage<'rerank'>({ name: 'rerank:failover' }),
-      recordUsageStage,
-      createMeasurePerformanceStage<'rerank'>({
-        name: 'rerank:measure-performance',
-        operation: 'rerank',
-      }),
-      computeRerankUsageStage,
+      rerankMeteringStage,
       createDecodeRerankResponseStage(sourceProtocol),
     ],
     tail: createDispatchUpstreamStage('rerank', {

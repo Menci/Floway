@@ -6,9 +6,9 @@ import {
   tokenUsageFromBillableUsage,
 } from '../../../shared/telemetry/usage.ts';
 import {
-  createComputeUsageStage,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
+  type MeteringUsageOptions,
 } from '../../common/index.ts';
 import {
   applyRulesToOpenAIChatCompletions,
@@ -547,7 +547,7 @@ export const normalizeOpenAIChatUsageObject = (
   return next ?? usage;
 };
 
-// Runs in egress below `computeUsage` and above `shapeEgress` so billing,
+// Runs in egress below metering and above `shapeEgress` so billing,
 // translation, and client egress all observe canonical OpenAI usage chunks.
 export const openaiChatCompletionsNormalizeUsageStage = openaiChatCompletionsSpace.defineStage({
   name: 'openai-chat-completions:normalize-usage',
@@ -647,8 +647,7 @@ export const billableUsageFromOpenAIChatCompletionsEvent = (
   return event.usage ? billableUsageFromOpenAIChatCompletionsUsage(event.usage, event.service_tier) : null;
 };
 
-export const openaiChatCompletionsComputeUsageStage = createComputeUsageStage<'openaiChatCompletions'>({
-  name: 'openai-chat-completions:compute-usage',
+export const openaiChatCompletionsUsageOptions: MeteringUsageOptions<'openaiChatCompletions'> = {
   createStreamAccumulator: ctx => {
     let latestBillable: BillableUsage | null = null;
     return {
@@ -664,4 +663,4 @@ export const openaiChatCompletionsComputeUsageStage = createComputeUsageStage<'o
       },
     };
   },
-});
+};

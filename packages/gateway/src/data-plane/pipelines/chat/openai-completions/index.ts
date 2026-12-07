@@ -7,16 +7,15 @@ import {
   type EncodeOpenAICompletionsHttpOptions,
 } from './encode-http.ts';
 import { parseOpenAICompletionsHttpStage } from './parse-http.ts';
-import { openaiCompletionsComputeUsageStage } from './usage.ts';
+import { openaiCompletionsUsageOptions } from './usage.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createFailoverStage,
-  createMeasurePerformanceStage,
+  createMeteringStage,
   createResolveCandidatesStage,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
-  recordUsageStage,
   type GatewayServices,
   type HttpPipelineEntryInput,
   type HttpPipelineEntryOutput,
@@ -67,13 +66,12 @@ export const createOpenAICompletionsEntries = (
         name: 'openai-completions:failover',
         source: 'candidates',
       }),
-      recordUsageStage,
-      createMeasurePerformanceStage<'openaiCompletions'>({
-        name: 'openai-completions:measure-performance',
+      createMeteringStage<'openaiCompletions'>({
+        name: 'openai-completions:metering',
         operation: 'text_completion',
         isInBandError: isOpenAICompletionsErrorEvent,
+        usage: openaiCompletionsUsageOptions,
       }),
-      openaiCompletionsComputeUsageStage,
     ],
     tail: createDispatchUpstreamStage('openaiCompletions', {
       name: 'openai-completions:dispatch-upstream',

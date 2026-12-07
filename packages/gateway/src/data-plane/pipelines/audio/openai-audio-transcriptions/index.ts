@@ -7,10 +7,9 @@ import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../s
 import type { UsageMeasurement } from '../../../shared/telemetry/usage.ts';
 import {
   buildUpstreamTargetsForOp,
-  createComputeUsageStage,
   createDispatchUpstreamStage,
   createFailoverStage,
-  createMeasurePerformanceStage,
+  createMeteringStage,
   createResolveCandidatesStage,
   defineGatewayOpSpace,
   filterResponseHeaders,
@@ -18,7 +17,6 @@ import {
   HTTP_PIPELINE_EXIT,
   localApiError,
   openaiApiErrorBytes,
-  recordUsageStage,
   renderUpstreamErrorResponse,
   requestOnlyUsageEntry,
   sseResponseHeaders,
@@ -263,54 +261,52 @@ export const createOpenAIAudioTranscriptionsEntry = (
           localApiError(400, `Model ${modelId} does not support the ${SOURCE_API} endpoint.`),
       }),
       createFailoverStage<'openaiAudioTranscriptions'>({ name: 'openaiAudioTranscriptions:failover' }),
-      recordUsageStage,
-      createMeasurePerformanceStage<'openaiAudioTranscriptions'>({
-        name: 'openaiAudioTranscriptions:measure-performance',
+      createMeteringStage<'openaiAudioTranscriptions'>({
+        name: 'openaiAudioTranscriptions:metering',
         operation: 'audio_transcription',
         isInBandError: item => isOpenAIErrorPayload(item.event),
-      }),
-      createComputeUsageStage<'openaiAudioTranscriptions'>({
-        name: 'openaiAudioTranscriptions:compute-usage',
-        extractFromError: (_error, ctx) => (
-          ctx.http !== null && ctx.http.status >= 200 && ctx.http.status < 300
-            ? [requestOnlyUsageEntry(ctx.identity)]
-            : []
-        ),
-        extractFromResult: (bytes, ctx) => {
-          const contentType = ctx.http === null ? undefined : getHeader(ctx.http.headers, 'content-type');
-          if (!isJsonMediaType(contentType)) {
-            return [requestOnlyUsageEntry(ctx.identity)];
-          }
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(textDecoder.decode(bytes)) as unknown;
-          } catch (error) {
-            console.warn(
-              `audio-transcription: failed to parse 2xx upstream body for ${SOURCE_API}; usage row will be request-only`,
-              error instanceof Error ? error.message : String(error),
-            );
-            return [requestOnlyUsageEntry(ctx.identity)];
-          }
-          return [usageEntryFromMeasurement(ctx.identity, measureOpenAIAudioTranscriptionUsage(parsed, SOURCE_API))];
-        },
-        createStreamAccumulator: ctx => {
-          let measurement: UsageMeasurement | null = null;
-          return {
-            observe: item => {
-              if (isOpenAIAudioTranscriptionDoneEvent(item.event)) {
-                measurement = measureOpenAIAudioTranscriptionUsage(item.event, SOURCE_API);
-              }
-            },
-            finish: ({ completedNormally, aborted, panicked }) => {
-              if (measurement !== null) {
-                return [usageEntryFromMeasurement(ctx.identity, measurement)];
-              }
-              if (completedNormally || (!aborted && !panicked)) {
-                return [requestOnlyUsageEntry(ctx.identity)];
-              }
-              return [];
-            },
-          };
+        usage: {
+          extractFromError: (_error, ctx) => (
+            ctx.http !== null && ctx.http.status >= 200 && ctx.http.status < 300
+              ? [requestOnlyUsageEntry(ctx.identity)]
+              : []
+          ),
+          extractFromResult: (bytes, ctx) => {
+            const contentType = ctx.http === null ? undefined : getHeader(ctx.http.headers, 'content-type');
+            if (!isJsonMediaType(contentType)) {
+              return [requestOnlyUsageEntry(ctx.identity)];
+            }
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(textDecoder.decode(bytes)) as unknown;
+            } catch (error) {
+              console.warn(
+                `audio-transcription: failed to parse 2xx upstream body for ${SOURCE_API}; usage row will be request-only`,
+                error instanceof Error ? error.message : String(error),
+              );
+              return [requestOnlyUsageEntry(ctx.identity)];
+            }
+            return [usageEntryFromMeasurement(ctx.identity, measureOpenAIAudioTranscriptionUsage(parsed, SOURCE_API))];
+          },
+          createStreamAccumulator: ctx => {
+            let measurement: UsageMeasurement | null = null;
+            return {
+              observe: item => {
+                if (isOpenAIAudioTranscriptionDoneEvent(item.event)) {
+                  measurement = measureOpenAIAudioTranscriptionUsage(item.event, SOURCE_API);
+                }
+              },
+              finish: ({ completedNormally, aborted, panicked }) => {
+                if (measurement !== null) {
+                  return [usageEntryFromMeasurement(ctx.identity, measurement)];
+                }
+                if (completedNormally || (!aborted && !panicked)) {
+                  return [requestOnlyUsageEntry(ctx.identity)];
+                }
+                return [];
+              },
+            };
+          },
         },
       }),
     ],

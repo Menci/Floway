@@ -53,18 +53,16 @@ import {
 import { prepareHostedToolsRequest } from './stages/hosted-tools/index.ts';
 import { openaiResponsesCompactSessionStage } from './stages/session.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
-import {
-  createComputeUsageStage,
-  requestOnlyUsageEntry,
-  usageEntryFromTokenUsage,
-} from '../../common/compute-usage.ts';
 import { buildUpstreamTargetsForOp, createDispatchUpstreamStage } from '../../common/dispatch-upstream.ts';
 import { filterResponseHeaders, renderUpstreamErrorResponse } from '../../common/errors.ts';
 import { createFailoverStage } from '../../common/failover.ts';
 import { HTTP_PIPELINE_ENTRY, HTTP_PIPELINE_EXIT } from '../../common/http-encode.ts';
 import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../common/http-host.ts';
-import { createMeasurePerformanceStage } from '../../common/measure-performance.ts';
-import { recordUsageStage } from '../../common/record-usage.ts';
+import {
+  createMeteringStage,
+  requestOnlyUsageEntry,
+  usageEntryFromTokenUsage,
+} from '../../common/metering.ts';
 import { createResolveCandidatesStage } from '../../common/resolve-candidates.ts';
 import { defineGatewayOpSpace, type GatewayServices } from '../../common/space.ts';
 import { applyRulesToOpenAIResponses } from '../common/alias-rules.ts';
@@ -602,17 +600,15 @@ const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
       outcome: required,
     },
     stages: [
-      recordUsageStage,
-      createMeasurePerformanceStage<'openaiResponsesCompact'>({
-        name: 'openai-responses:compact:measure-performance',
+      createMeteringStage<'openaiResponsesCompact'>({
+        name: 'openai-responses:compact:metering',
         operation: 'chat',
-      }),
-      createComputeUsageStage<'openaiResponsesCompact'>({
-        name: 'openai-responses:compact:compute-usage',
-        extractFromResult: (result, ctx) => {
-          const billable = billableUsageFromOpenAIResponsesResult(result as OpenAIResponsesResultEx);
-          if (billable === null) return [requestOnlyUsageEntry(ctx.identity)];
-          return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(billable))];
+        usage: {
+          extractFromResult: (result, ctx) => {
+            const billable = billableUsageFromOpenAIResponsesResult(result as OpenAIResponsesResultEx);
+            if (billable === null) return [requestOnlyUsageEntry(ctx.identity)];
+            return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(billable))];
+          },
         },
       }),
       normalizeCompactUsageStage,

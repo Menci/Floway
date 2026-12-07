@@ -5,9 +5,9 @@ import {
   tokenUsage,
 } from '../../../shared/telemetry/usage.ts';
 import {
-  createComputeUsageStage,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
+  type MeteringUsageOptions,
 } from '../../common/index.ts';
 import {
   billableServiceTier,
@@ -58,8 +58,7 @@ export const tokenUsageFromOpenAICompletionsUsage = (
   });
 };
 
-export const openaiCompletionsComputeUsageStage = createComputeUsageStage<'openaiCompletions'>({
-  name: 'openai-completions:compute-usage',
+export const openaiCompletionsUsageOptions: MeteringUsageOptions<'openaiCompletions'> = {
   extractFromResult: (result, ctx) => {
     const record = result as unknown as { usage?: unknown; service_tier?: string | null };
     const declaredExclusive = hasFlag(ctx.candidate.model.enabledFlags, 'usage-exclusive-cached-tokens');
@@ -100,4 +99,4 @@ export const openaiCompletionsComputeUsageStage = createComputeUsageStage<'opena
       },
     };
   },
-});
+};

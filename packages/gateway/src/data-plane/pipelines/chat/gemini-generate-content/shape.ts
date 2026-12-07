@@ -1,9 +1,9 @@
 import { geminiGenerateContentSpace } from './encode-http.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
 import {
-  createComputeUsageStage,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
+  type MeteringUsageOptions,
 } from '../../common/index.ts';
 import {
   applyRulesToGeminiGenerateContent,
@@ -362,8 +362,7 @@ export const geminiGenerateContentShapeEgressStage = geminiGenerateContentSpace.
 
 // ── Usage metering & stream completeness ──────────────────────────────────────
 
-export const geminiGenerateContentComputeUsageStage = createComputeUsageStage<'geminiGenerateContent'>({
-  name: 'gemini-generate-content:compute-usage',
+export const geminiGenerateContentUsageOptions: MeteringUsageOptions<'geminiGenerateContent'> = {
   createStreamAccumulator: ctx => {
     let latestBillable: BillableUsage | null = null;
     return {
@@ -379,7 +378,7 @@ export const geminiGenerateContentComputeUsageStage = createComputeUsageStage<'g
       },
     };
   },
-});
+};
 
 export const geminiGenerateContentStreamCompletenessStage = createStreamCompletenessStage<'geminiGenerateContent'>({
   name: 'gemini-generate-content:stream-completeness',

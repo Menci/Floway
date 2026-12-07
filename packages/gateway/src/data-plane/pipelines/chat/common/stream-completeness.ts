@@ -24,9 +24,9 @@ export interface StreamCompletenessStageOptions<Op extends UpstreamOp> {
   readonly createTracker: () => StreamCompletenessTracker<UpstreamStreamEvent<Op>>;
 }
 
-// Mounted inside egress below `computeUsage` and `measurePerformance` for
-// protocols whose completion is signalled by in-stream terminal or wire-error
-// events (Anthropic Messages, Gemini GenerateContent, OpenAI Responses).
+// Mounted inside egress below metering for protocols whose completion is
+// signalled by in-stream terminal or wire-error events (Anthropic Messages,
+// Gemini GenerateContent, OpenAI Responses).
 export const createStreamCompletenessStage = <Op extends UpstreamOp>(
   options: StreamCompletenessStageOptions<Op>,
 ): Stage<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {

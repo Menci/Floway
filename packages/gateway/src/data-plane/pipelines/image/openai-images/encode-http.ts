@@ -9,8 +9,8 @@ import {
   usageEntryFromTokenUsage,
   wrapNonJsonApiError,
   wrapSseByteStream,
-  type ComputeUsageContext,
   type GatewayServices,
+  type MeteringUsageContext,
   type StreamUsageAccumulator,
 } from '../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
@@ -28,7 +28,7 @@ const textEncoder = new TextEncoder();
 const KEEP_ALIVE_BYTES = textEncoder.encode(serializeSseFrame(sseCommentFrame('keepalive')));
 
 export const createOpenAIImagesStreamUsageAccumulator = <Op extends OpenAIImagesOp>(
-  ctx: ComputeUsageContext<Op>,
+  ctx: MeteringUsageContext<Op>,
 ): StreamUsageAccumulator<OpenAIImagesStreamItem> => {
   let sawCompleted = false;
   let completedUsage: ReturnType<typeof tokenUsageFromOpenAIImagesBody> = null;

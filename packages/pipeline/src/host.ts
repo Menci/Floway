@@ -10,7 +10,6 @@ const isVitestEnv = (): boolean => (
 const BACKGROUND_ERROR_LABELS: Readonly<Record<BackgroundErrorSource, string>> = {
   'discarded-call': 'discarded pending call',
   'resource-dispose': 'resource background cleanup',
-  'unread-future': 'unread future panic',
   'detached-worker': 'detached worker',
 };
 

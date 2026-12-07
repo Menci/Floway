@@ -1,4 +1,3 @@
-import type { Future } from './future.ts';
 import type { BackgroundErrorSource } from './lifecycle.ts';
 import type { Resource, ResourceInit } from './resource.ts';
 import type { CompiledPipeline } from './spec.ts';
@@ -34,7 +33,6 @@ export type StageScope<S = unknown, Next = never, Into = never> =
     readonly services: S;
     readonly detach: (worker: (services: S) => void | Promise<void>) => void;
     readonly createResource: <T>(init: ResourceInit<T, StageScope<S, Next, Into>>) => Resource<T>;
-    readonly createFuture: <T>(source: Promise<T> | (() => T | Promise<T>)) => Future<T>;
   }
   & ([Next] extends [never] ? unknown : { readonly next: Next })
   & ([Into] extends [never] ? unknown : { readonly into: Into });

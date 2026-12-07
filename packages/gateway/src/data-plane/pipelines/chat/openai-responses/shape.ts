@@ -11,7 +11,7 @@ import {
   openaiResponsesWebSocketSpace,
 } from './space.ts';
 import { recordUsage } from '../../../shared/telemetry/usage.ts';
-import { telemetryIdentityForCandidate } from '../../common/compute-usage.ts';
+import { telemetryIdentityForCandidate } from '../../common/metering.ts';
 import { applyRulesToOpenAIResponses } from '../common/alias-rules.ts';
 import {
   serializeOpenAIResponsesStream,

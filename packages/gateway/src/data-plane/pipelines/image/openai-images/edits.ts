@@ -5,17 +5,15 @@ import {
 import { tokenUsageFromOpenAIImagesBody } from '../../../shared/telemetry/usage.ts';
 import {
   buildUpstreamTargetsForOp,
-  createComputeUsageStage,
   createDispatchUpstreamStage,
   createFailoverStage,
-  createMeasurePerformanceStage,
+  createMeteringStage,
   createResolveCandidatesStage,
   defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
   localApiError,
   openaiApiErrorBytes,
-  recordUsageStage,
   usageEntryFromTokenUsage,
   type GatewayServices,
   type HttpPipelineEntryInput,
@@ -265,18 +263,16 @@ const createEditsCoreStages = () => [
       localApiError(400, `Model ${modelId} does not support the /images/edits endpoint.`),
   }),
   createFailoverStage<'openaiImagesEdits'>({ name: 'openaiImagesEdits:failover' }),
-  recordUsageStage,
-  createMeasurePerformanceStage<'openaiImagesEdits'>({
-    name: 'openaiImagesEdits:measure-performance',
+  createMeteringStage<'openaiImagesEdits'>({
+    name: 'openaiImagesEdits:metering',
     operation: 'image_edit',
     isInBandError: item => isOpenAIImagesErrorEvent(item.event),
-  }),
-  createComputeUsageStage<'openaiImagesEdits'>({
-    name: 'openaiImagesEdits:compute-usage',
-    extractFromResult: (result, ctx) => [
-      usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIImagesBody(result)),
-    ],
-    createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
+    usage: {
+      extractFromResult: (result, ctx) => [
+        usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIImagesBody(result)),
+      ],
+      createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
+    },
   }),
 ] as const;
 

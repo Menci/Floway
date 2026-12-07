@@ -50,17 +50,15 @@ import {
   type OpenAIResponsesWebSocketHandlerDeps,
 } from './websocket.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
-import {
-  createComputeUsageStage,
-  requestOnlyUsageEntry,
-  usageEntryFromTokenUsage,
-} from '../../common/compute-usage.ts';
 import { buildUpstreamTargetsForOp, createDispatchUpstreamStage } from '../../common/dispatch-upstream.ts';
 import { createFailoverStage } from '../../common/failover.ts';
 import { HTTP_PIPELINE_ENTRY, HTTP_PIPELINE_EXIT } from '../../common/http-encode.ts';
 import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../common/http-host.ts';
-import { createMeasurePerformanceStage } from '../../common/measure-performance.ts';
-import { recordUsageStage } from '../../common/record-usage.ts';
+import {
+  createMeteringStage,
+  requestOnlyUsageEntry,
+  usageEntryFromTokenUsage,
+} from '../../common/metering.ts';
 import { createResolveCandidatesStage } from '../../common/resolve-candidates.ts';
 import { defineGatewayOpSpace, type GatewayServices } from '../../common/space.ts';
 import { isOpenAIResponsesFirstOutputToken } from '../common/first-output-token.ts';
@@ -115,29 +113,27 @@ export const createOpenAIResponsesEgress = (
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [
-      recordUsageStage,
-      createMeasurePerformanceStage<'openaiResponses'>({
-        name: 'openai-responses:measure-performance',
+      createMeteringStage<'openaiResponses'>({
+        name: 'openai-responses:metering',
         operation: 'chat',
         isFirstOutputToken: isOpenAIResponsesFirstOutputToken,
         isInBandError: event => event.type === 'error' || event.type === 'response.failed',
-      }),
-      createComputeUsageStage<'openaiResponses'>({
-        name: 'openai-responses:compute-usage',
-        createStreamAccumulator: ctx => {
-          let latestBillable: BillableUsage | undefined;
-          return {
-            observe: event => {
-              const reported = billableUsageFromOpenAIResponsesEvent(event);
-              if (reported !== null) latestBillable = reported;
-            },
-            finish: ({ completedNormally }) => {
-              if (latestBillable !== undefined) {
-                return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(latestBillable))];
-              }
-              return completedNormally ? [requestOnlyUsageEntry(ctx.identity)] : [];
-            },
-          };
+        usage: {
+          createStreamAccumulator: ctx => {
+            let latestBillable: BillableUsage | undefined;
+            return {
+              observe: event => {
+                const reported = billableUsageFromOpenAIResponsesEvent(event);
+                if (reported !== null) latestBillable = reported;
+              },
+              finish: ({ completedNormally }) => {
+                if (latestBillable !== undefined) {
+                  return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(latestBillable))];
+                }
+                return completedNormally ? [requestOnlyUsageEntry(ctx.identity)] : [];
+              },
+            };
+          },
         },
       }),
       applyAliasRulesStage,

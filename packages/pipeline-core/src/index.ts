@@ -1,5 +1,3 @@
-export { isFuture } from './future.ts';
-export type { Future } from './future.ts';
 export { compile } from './graph/compile.ts';
 export { defineSpace } from './graph/space.ts';
 export type { Space } from './graph/space.ts';

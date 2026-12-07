@@ -6,12 +6,10 @@ import {
   makeTestCandidate,
 } from './test-fixtures.ts';
 import {
-  createComputeUsageStage,
+  createMeteringStage,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
-} from '../../../../src/data-plane/pipelines/common/compute-usage.ts';
-import { createMeasurePerformanceStage } from '../../../../src/data-plane/pipelines/common/measure-performance.ts';
-import { recordUsageStage } from '../../../../src/data-plane/pipelines/common/record-usage.ts';
+} from '../../../../src/data-plane/pipelines/common/metering.ts';
 import { defineGatewayOpSpace } from '../../../../src/data-plane/pipelines/common/space.ts';
 import { foldsExclusiveCacheTokens } from '../../../../src/data-plane/shared/telemetry/usage.ts';
 import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
@@ -25,8 +23,8 @@ import {
 } from '@floway-dev/pipeline';
 import { jsonProtocolError, streamOutcome } from '@floway-dev/upstream';
 
-describe('egress metering stages (computeUsage, measurePerformance, recordUsage)', () => {
-  it('computes streaming usage, stamps TTFT/TPOT, feeds dump, and consumes usage before egress exit', async () => {
+describe('egress metering stage', () => {
+  it('computes streaming usage, stamps TTFT/TPOT, feeds dump, and keeps usage out of egress exit', async () => {
     const bg: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv({
       runDirectFetch: async () => new Response('ok'),
@@ -52,30 +50,29 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
       entry: { candidate: required, payload: required },
       exit: { http: required, outcome: required },
       stages: [
-        recordUsageStage,
-        createMeasurePerformanceStage<'openaiChatCompletions'>({
+        createMeteringStage<'openaiChatCompletions'>({
           operation: 'chat',
           isFirstOutputToken: event =>
             'choices' in event && event.choices.some(c => typeof c.delta.content === 'string' && c.delta.content.length > 0),
-        }),
-        createComputeUsageStage<'openaiChatCompletions'>({
-          createStreamAccumulator: ctx => {
-            let input = 0;
-            let output = 0;
-            let sawUsage = false;
-            return {
-              observe: event => {
-                if ('usage' in event && event.usage !== undefined && event.usage !== null) {
-                  sawUsage = true;
-                  input = event.usage.prompt_tokens;
-                  output = event.usage.completion_tokens;
-                }
-              },
-              finish: ({ completedNormally }) => {
-                if (sawUsage) return [usageEntryFromTokenUsage(ctx.identity, { input, output })];
-                return completedNormally ? [requestOnlyUsageEntry(ctx.identity)] : [];
-              },
-            };
+          usage: {
+            createStreamAccumulator: ctx => {
+              let input = 0;
+              let output = 0;
+              let sawUsage = false;
+              return {
+                observe: event => {
+                  if ('usage' in event && event.usage !== undefined && event.usage !== null) {
+                    sawUsage = true;
+                    input = event.usage.prompt_tokens;
+                    output = event.usage.completion_tokens;
+                  }
+                },
+                finish: ({ completedNormally }) => {
+                  if (sawUsage) return [usageEntryFromTokenUsage(ctx.identity, { input, output })];
+                  return completedNormally ? [requestOnlyUsageEntry(ctx.identity)] : [];
+                },
+              };
+            },
           },
         }),
       ],
@@ -169,16 +166,15 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
       entry: { candidate: required, payload: required },
       exit: { http: required, outcome: required },
       stages: [
-        recordUsageStage,
-        createMeasurePerformanceStage<'openaiChatCompletions'>({
+        createMeteringStage<'openaiChatCompletions'>({
           operation: 'chat',
           isInBandError: event => 'error' in event,
-        }),
-        createComputeUsageStage<'openaiChatCompletions'>({
-          createStreamAccumulator: ctx => ({
-            observe: () => {},
-            finish: ({ completedNormally }) => (completedNormally ? [requestOnlyUsageEntry(ctx.identity)] : []),
-          }),
+          usage: {
+            createStreamAccumulator: ctx => ({
+              observe: () => {},
+              finish: ({ completedNormally }) => (completedNormally ? [requestOnlyUsageEntry(ctx.identity)] : []),
+            }),
+          },
         }),
       ],
       tail: space.defineStage({
@@ -256,22 +252,24 @@ describe('egress metering stages (computeUsage, measurePerformance, recordUsage)
     expect(inBandRes.perf[0]!.errorsNoOutput).toBe(1);
   });
 
-  it('propagates foldsExclusiveCacheTokens RangeError loudly from scalar computeUsage', async () => {
+  it('propagates foldsExclusiveCacheTokens RangeError loudly from scalar metering', async () => {
     const env = createTestPipelineEnv();
     const space = defineGatewayOpSpace<'openaiEmbeddings'>();
     const pipeline = space.compose('test:metering-scalar', {
       entry: { candidate: required, payload: required },
       exit: { http: required, outcome: required },
       stages: [
-        recordUsageStage,
-        createComputeUsageStage<'openaiEmbeddings'>({
-          extractFromResult: () => {
-            foldsExclusiveCacheTokens(
-              true,
-              { inputTokens: 100, outputTokens: 20, totalTokens: 120, cacheRead: 40, cacheWrite: 0 },
-              'test-upstream/test-model',
-            );
-            return [];
+        createMeteringStage<'openaiEmbeddings'>({
+          operation: 'embeddings',
+          usage: {
+            extractFromResult: () => {
+              foldsExclusiveCacheTokens(
+                true,
+                { inputTokens: 100, outputTokens: 20, totalTokens: 120, cacheRead: 40, cacheWrite: 0 },
+                'test-upstream/test-model',
+              );
+              return [];
+            },
           },
         }),
       ],

@@ -1,9 +1,9 @@
 import { anthropicMessagesSpace } from './encode-http.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
 import {
-  createComputeUsageStage,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
+  type MeteringUsageOptions,
 } from '../../common/index.ts';
 import {
   applyRulesToAnthropicMessages,
@@ -459,8 +459,7 @@ export const billableUsageFromAnthropicMessagesUsage = (
   };
 };
 
-export const anthropicMessagesComputeUsageStage = createComputeUsageStage<'anthropicMessages'>({
-  name: 'anthropic-messages:compute-usage',
+export const anthropicMessagesUsageOptions: MeteringUsageOptions<'anthropicMessages'> = {
   createStreamAccumulator: ctx => {
     let merged = anthropicMessagesUsageSnapshot();
     let latestBillable: BillableUsage | null = null;
@@ -485,7 +484,7 @@ export const anthropicMessagesComputeUsageStage = createComputeUsageStage<'anthr
       },
     };
   },
-});
+};
 
 export const anthropicMessagesStreamCompletenessStage = createStreamCompletenessStage<'anthropicMessages'>({
   name: 'anthropic-messages:stream-completeness',

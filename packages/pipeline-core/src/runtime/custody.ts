@@ -1,6 +1,4 @@
 import { freezeAndVerifyOutbound, freezeValue } from './assertions.ts';
-import { anchorFuture } from '../future.ts';
-import type { FutureOwner, FutureSink } from '../future.ts';
 import type { BackgroundSink } from '../lifecycle.ts';
 import { discardResource, getCarriedResources, getResourceInternal } from '../resource.ts';
 import type { ResourceInternal, ResourceOwner } from '../resource.ts';
@@ -12,7 +10,6 @@ export interface CallRecord {
   readonly kind: CallKind;
   readonly resProvides: NormalizedSpec | null;
   readonly resConsumes: readonly string[] | null;
-  readonly futureSink: FutureSink;
   state: 'pending' | 'fulfilled' | 'rejected';
   discarded: boolean;
   // Populated only when `assertions` is enabled for open-set handoff verification.
@@ -22,7 +19,7 @@ export interface CallRecord {
   discardReject: ((reason: unknown) => void) | null;
 }
 
-export interface ScopeState extends ResourceOwner, FutureOwner {
+export interface ScopeState extends ResourceOwner {
   readonly assertions: boolean;
   readonly signal: AbortSignal;
   readonly activeCalls: Map<Promise<unknown>, CallRecord>;
@@ -36,14 +33,11 @@ export const createScopeState = (
   assertions: boolean,
   signal: AbortSignal,
   background: BackgroundSink,
-  futureSink: FutureSink | null,
 ): ScopeState => ({
   assertions,
   assertValue: assertions ? freezeValue : null,
   signal,
   ownedResources: new Set(),
-  createdFutures: new Set(),
-  futureSink,
   background,
   activeCalls: new Map(),
   callControllers: new WeakMap(),
@@ -109,19 +103,9 @@ export const discardCallRecord = (owner: ScopeState, promise: Promise<unknown>, 
     return;
   }
 
-  if (record.state === 'fulfilled') {
-    if (record.transferredResources !== null) {
-      discardResources(owner, record.transferredResources);
-      record.transferredResources = null;
-    }
-    // A fulfilled `scope.run()` inside a stage or resource scope may have handed a
-    // Future to its caller; transfer tracking upward so reading it later does
-    // not double-report an unread rejection.
-    if (record.kind === 'run' && owner.futureSink !== null) {
-      record.futureSink.transferTo(owner.futureSink);
-    } else {
-      record.futureSink.anchorAll();
-    }
+  if (record.state === 'fulfilled' && record.transferredResources !== null) {
+    discardResources(owner, record.transferredResources);
+    record.transferredResources = null;
   }
 };
 
@@ -129,8 +113,6 @@ export const cleanupScopeAbnormalExit = (state: ScopeState): void => {
   state.closed = true;
   discardResources(state, [...state.ownedResources]);
   for (const [promise, record] of [...state.activeCalls.entries()]) discardCallRecord(state, promise, record);
-  for (const future of state.createdFutures) anchorFuture(future);
-  state.createdFutures.clear();
 };
 
 export const checkChildNormalExit = (state: ScopeState): void => {
@@ -144,9 +126,4 @@ export const checkChildNormalExit = (state: ScopeState): void => {
     }
     if (resource.state === 'settled') discardResource(state, resource, false);
   }
-  const activeSink = state.futureSink?.resolve() ?? null;
-  if (activeSink === null || activeSink.anchored) {
-    for (const future of state.createdFutures) anchorFuture(future);
-  }
-  state.createdFutures.clear();
 };

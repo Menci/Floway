@@ -11,8 +11,6 @@ import {
   prepareOutbound,
 } from './custody.ts';
 import type { CallRecord, ScopeState } from './custody.ts';
-import { createFuture } from '../future.ts';
-import type { Future, FutureSink } from '../future.ts';
 import { compiledInternals, edgeForTarget } from '../graph/ir.ts';
 import type {
   CompiledPipelineInternal,
@@ -101,7 +99,7 @@ const buildStageScope = (
   continuation: ContinuationContext | null,
 ): Record<string, unknown> => {
   const createChildScope = (): { scope: Record<string, unknown>; state: ScopeState; lifecycle: ChildScopeLifecycle } => {
-    const childState = createScopeState(state.assertions, state.signal, state.background, state.futureSink);
+    const childState = createScopeState(state.assertions, state.signal, state.background);
     return {
       scope: buildStageScope(childState, runContext, stageServices, continuation),
       state: childState,
@@ -141,10 +139,6 @@ const buildStageScope = (
       for (const internal of toMove) transferResourceOwnership(state, childState, internal);
       return createResource(state, init.setup, scope, lifecycle);
     },
-    createFuture: <T>(source: Promise<T> | (() => T | Promise<T>)): Future<T> => {
-      assertScopeOpen(state, 'createFuture');
-      return createFuture(state, source);
-    },
   };
 
   if (continuation !== null) {
@@ -163,7 +157,7 @@ const buildStageScope = (
         assertHandoff(nextReq, continuation.testInput!, reqProvides, reqConsumes, `stage "${continuation.stage.name}" ${label}()`);
       }
       const discovered = prepareOutbound(state, nextReq);
-      return launchChildCall(state, callKind, resProvides, resConsumes, (childSignal, childSink) => executeStage(
+      return launchChildCall(state, callKind, resProvides, resConsumes, childSignal => executeStage(
         targetPipeline,
         targetStageIndex,
         nextReq,
@@ -171,7 +165,6 @@ const buildStageScope = (
         state,
         childSignal,
         runContext,
-        childSink,
       ));
     };
 
@@ -218,10 +211,9 @@ const executeStage = async (
   fromOwner: ScopeState,
   signal: AbortSignal,
   runContext: RunContext,
-  futureSink: FutureSink,
 ): Promise<StageResult> => {
   const stage = stageIndex < pipeline.stages.length ? pipeline.stages[stageIndex]! : pipeline.tail;
-  const stageState = createScopeState(fromOwner.assertions, signal, fromOwner.background, futureSink);
+  const stageState = createScopeState(fromOwner.assertions, signal, fromOwner.background);
   const stageServices = runContext.deriveServices === undefined
     ? runContext.services
     : runContext.deriveServices(runContext.services, stage.name);
@@ -271,14 +263,12 @@ const executeStage = async (
       if (resource.state === 'settled') discardResource(stageState, resource, false);
     }
 
-    // Transfer handed-off continuation futures and remove the call only after
-    // outbound validation passes so abnormal exit still cleans it up on throw.
+    // Remove the handed-off continuation only after outbound validation passes
+    // so abnormal exit still cleans it up on throw.
     if (cont !== null) {
-      cont.futureSink.transferTo(futureSink);
       stageState.activeCalls.delete(contPromise!);
       cont.testAnswer = null;
     }
-    stageState.createdFutures.clear();
 
     return { response: res, resourcesToTransfer: discovered, fromOwner: stageState };
   } catch (error) {
@@ -310,7 +300,7 @@ const startCompiledRun = <I, O, S>(
     'run',
     null,
     null,
-    (childSignal, childSink) => executeStage(
+    childSignal => executeStage(
       compiled.pipeline,
       0,
       req,
@@ -318,7 +308,6 @@ const startCompiledRun = <I, O, S>(
       caller,
       childSignal,
       runContext,
-      childSink,
     ),
     compiled.pipeline.exit,
   ) as Promise<O>;
@@ -357,7 +346,7 @@ export const createHostScope = (options: HostScopeOptions): HostScope => {
       options.waitUntil(tracked);
     },
   };
-  const rootState = createScopeState(assertions, options.signal, background, null);
+  const rootState = createScopeState(assertions, options.signal, background);
   return {
     ...makeScopeMethods(rootState),
     close: () => closeHostState(rootState),

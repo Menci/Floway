@@ -2,7 +2,6 @@ import type { GatewayAuth, GatewayServices, PipelineRuntimeBindings } from './se
 import type { TokenUsage, UsageQuantities } from '../../../repo/types.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import type {
-  Future,
   HttpHeaders,
   Space,
   Stream,
@@ -58,7 +57,6 @@ export interface GatewayBaseExtraResponse {
   'http.status': number;
   'http.headers': HttpHeaders;
   'http.body': Uint8Array | Stream<Uint8Array, HttpResponseStreamError> | null;
-  usage: Future<readonly UsageEntry[]>;
 }
 
 export type GatewayBaseRequest = MergeSpace<UpstreamBaseRequest, GatewayBaseExtraRequest>;

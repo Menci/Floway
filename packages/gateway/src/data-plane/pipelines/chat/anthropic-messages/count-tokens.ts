@@ -20,7 +20,7 @@ import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createFailoverStage,
-  createMeasurePerformanceStage,
+  createMeteringStage,
   createResolveCandidatesStage,
   defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
@@ -96,8 +96,8 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
           return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
         },
       }),
-      createMeasurePerformanceStage<'anthropicMessagesCountTokens'>({
-        name: 'anthropic-messages:count-tokens:measure-performance',
+      createMeteringStage<'anthropicMessagesCountTokens'>({
+        name: 'anthropic-messages:count-tokens:metering',
         operation: 'chat',
       }),
     ],
@@ -131,8 +131,8 @@ export const createAnthropicMessagesCountTokensEntry = (deps: {
           return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
         },
       }),
-      createMeasurePerformanceStage<'geminiGenerateContentCountTokens'>({
-        name: 'anthropic-messages:count-tokens:gemini-measure-performance',
+      createMeteringStage<'geminiGenerateContentCountTokens'>({
+        name: 'anthropic-messages:count-tokens:gemini-metering',
         operation: 'chat',
       }),
     ],

@@ -1,7 +1,6 @@
 import { assertExactSpec } from './assertions.ts';
 import { discardResources } from './custody.ts';
 import type { CallKind, CallRecord, ScopeState } from './custody.ts';
-import { FutureSink } from '../future.ts';
 import { transferResourceOwnership } from '../resource.ts';
 import type { ResourceInternal } from '../resource.ts';
 import type { NormalizedSpec } from '../spec.ts';
@@ -17,7 +16,7 @@ export const launchChildCall = (
   kind: CallKind,
   resProvides: NormalizedSpec | null,
   resConsumes: readonly string[] | null,
-  executeChild: (childSignal: AbortSignal, futureSink: FutureSink) => Promise<StageResult>,
+  executeChild: (childSignal: AbortSignal) => Promise<StageResult>,
   validateRootExitSpec?: NormalizedSpec,
 ): Promise<Record<string, unknown>> => {
   const ownController = new AbortController();
@@ -30,12 +29,10 @@ export const launchChildCall = (
     rejectCall = reject;
   });
 
-  const futureSink = new FutureSink();
   const record: CallRecord = {
     kind,
     resProvides,
     resConsumes,
-    futureSink,
     state: 'pending',
     discarded: false,
     testAnswer: null,
@@ -49,12 +46,11 @@ export const launchChildCall = (
 
   const failCall = (error: unknown): void => {
     record.state = 'rejected';
-    record.futureSink.anchorAll();
     if (record.discarded) record.discardReject?.(error);
     rejectCall(error);
   };
 
-  void executeChild(childSignal, futureSink).then(result => {
+  void executeChild(childSignal).then(result => {
     if (validateRootExitSpec !== undefined && caller.assertions) {
       try {
         assertExactSpec(result.response, validateRootExitSpec, 'pipeline exit');
@@ -68,7 +64,6 @@ export const launchChildCall = (
     record.state = 'fulfilled';
     if (record.discarded) {
       discardResources(result.fromOwner, result.resourcesToTransfer);
-      record.futureSink.anchorAll();
       record.discardResolve?.();
       resolveCall(result.response);
       return;

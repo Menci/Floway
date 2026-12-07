@@ -2,18 +2,16 @@ import type { TokenUsage } from '../../../../repo/types.ts';
 import { tokenUsage } from '../../../shared/telemetry/usage.ts';
 import {
   buildUpstreamTargetsForOp,
-  createComputeUsageStage,
   createDispatchUpstreamStage,
   createEncodeScalarHttpStage,
   createFailoverStage,
-  createMeasurePerformanceStage,
+  createMeteringStage,
   createResolveCandidatesStage,
   defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
   localApiError,
   openaiApiErrorBytes,
-  recordUsageStage,
   usageEntryFromTokenUsage,
   type GatewayServices,
   type HttpPipelineEntryInput,
@@ -116,16 +114,14 @@ export const createOpenAIEmbeddingsEntry = (
           localApiError(400, `Model ${modelId} does not support the /embeddings endpoint.`),
       }),
       createFailoverStage<'openaiEmbeddings'>({ name: 'openaiEmbeddings:failover' }),
-      recordUsageStage,
-      createMeasurePerformanceStage<'openaiEmbeddings'>({
-        name: 'openaiEmbeddings:measure-performance',
+      createMeteringStage<'openaiEmbeddings'>({
+        name: 'openaiEmbeddings:metering',
         operation: 'embeddings',
-      }),
-      createComputeUsageStage<'openaiEmbeddings'>({
-        name: 'openaiEmbeddings:compute-usage',
-        extractFromResult: (result, ctx) => [
-          usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIEmbeddingsBody(result)),
-        ],
+        usage: {
+          extractFromResult: (result, ctx) => [
+            usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIEmbeddingsBody(result)),
+          ],
+        },
       }),
     ],
     tail: createDispatchUpstreamStage('openaiEmbeddings', {

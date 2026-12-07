@@ -1,14 +1,4 @@
 export {
-  createComputeUsageStage,
-  requestOnlyUsageEntry,
-  telemetryIdentityForCandidate,
-  usageEntryFromTokenUsage,
-  type ComputeUsageContext,
-  type ComputeUsageStageOptions,
-  type StreamUsageAccumulator,
-  type StreamUsageCompletionStatus,
-} from './compute-usage.ts';
-export {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   type DispatchUpstreamStageOptions,
@@ -55,10 +45,19 @@ export {
   type ServePipelineHttpOptions,
 } from './http-host.ts';
 export {
-  createMeasurePerformanceStage,
-  type MeasurePerformanceStageOptions,
-} from './measure-performance.ts';
-export { recordUsageStage } from './record-usage.ts';
+  createMeteringStage,
+  performanceTelemetryForCandidate,
+  recordScalarMetering,
+  requestOnlyUsageEntry,
+  telemetryIdentityForCandidate,
+  usageEntryFromTokenUsage,
+  type MeteringStageOptions,
+  type MeteringUsageContext,
+  type MeteringUsageOptions,
+  type ScalarMeteringRecord,
+  type StreamUsageAccumulator,
+  type StreamUsageCompletionStatus,
+} from './metering.ts';
 export {
   createResolveCandidatesStage,
   type ResolveCandidatesStageOptions,

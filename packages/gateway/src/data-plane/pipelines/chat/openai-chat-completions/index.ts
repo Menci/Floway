@@ -12,22 +12,21 @@ import {
 import { parseOpenAIChatCompletionsHttpStage } from './parse-http.ts';
 import {
   analyzeOpenAIChatCompletionsAffinity,
-  openaiChatCompletionsComputeUsageStage,
   openaiChatCompletionsNormalizeUsageStage,
   openaiChatCompletionsShapeBodyStage,
   openaiChatCompletionsShapeEgressStage,
   openaiChatCompletionsTarget,
+  openaiChatCompletionsUsageOptions,
 } from './shape.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createFailoverStage,
-  createMeasurePerformanceStage,
+  createMeteringStage,
   createResolveCandidatesStage,
   defineGatewayOpSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
-  recordUsageStage,
   type GatewayServices,
   type HttpPipelineEntryInput,
   type HttpPipelineEntryOutput,
@@ -91,14 +90,13 @@ export const createOpenAIChatCompletionsBody = (
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [
-      recordUsageStage,
-      createMeasurePerformanceStage<'openaiChatCompletions'>({
-        name: 'openai-chat-completions:measure-performance',
+      createMeteringStage<'openaiChatCompletions'>({
+        name: 'openai-chat-completions:metering',
         operation: 'chat',
         isFirstOutputToken: isOpenAIChatCompletionsFirstOutputToken,
         isInBandError: isOpenAIChatCompletionsErrorEvent,
+        usage: openaiChatCompletionsUsageOptions,
       }),
-      openaiChatCompletionsComputeUsageStage,
       openaiChatCompletionsNormalizeUsageStage,
       openaiChatCompletionsShapeEgressStage,
     ],

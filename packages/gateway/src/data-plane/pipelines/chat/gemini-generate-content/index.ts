@@ -17,23 +17,22 @@ import {
 } from './parse-http.ts';
 import {
   analyzeGeminiGenerateContentAffinity,
-  geminiGenerateContentComputeUsageStage,
   geminiGenerateContentGenerateTarget,
   geminiGenerateContentShapeBodyStage,
   geminiGenerateContentShapeEgressStage,
   geminiGenerateContentStreamCompletenessStage,
+  geminiGenerateContentUsageOptions,
 } from './shape.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createFailoverStage,
-  createMeasurePerformanceStage,
+  createMeteringStage,
   createResolveCandidatesStage,
   defineGatewayOpSpace,
   gatewayBaseSpace,
   HTTP_PIPELINE_ENTRY,
   HTTP_PIPELINE_EXIT,
-  recordUsageStage,
   type GatewayServices,
   type HttpPipelineEntryInput,
   type HttpPipelineEntryOutput,
@@ -102,14 +101,13 @@ export const createGeminiGenerateContentBody = (
     entry: CHAT_BODY_ENTRY,
     exit: CHAT_BODY_EXIT,
     stages: [
-      recordUsageStage,
-      createMeasurePerformanceStage<'geminiGenerateContent'>({
-        name: 'gemini-generate-content:measure-performance',
+      createMeteringStage<'geminiGenerateContent'>({
+        name: 'gemini-generate-content:metering',
         operation: 'chat',
         isFirstOutputToken: isGeminiGenerateContentFirstOutputToken,
         isInBandError: isGeminiGenerateContentErrorEvent,
+        usage: geminiGenerateContentUsageOptions,
       }),
-      geminiGenerateContentComputeUsageStage,
       geminiGenerateContentShapeEgressStage,
       geminiGenerateContentStreamCompletenessStage,
     ],
