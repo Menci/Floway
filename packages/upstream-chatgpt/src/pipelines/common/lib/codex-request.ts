@@ -12,7 +12,7 @@ import {
   readChatGPTUpstreamState,
   type ChatGPTAccountCredential,
 } from '../../../state.ts';
-import { getHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { getHeader, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
 import {
   jsonProtocolError,
@@ -269,7 +269,7 @@ export const buildCodexWireHeaders = (args: {
   readonly turnMetadataJson: string | null;
   readonly responsesLite: boolean;
 }): HttpHeaders => {
-  const headers: HttpHeaders = [
+  const headers: HttpHeaderEntry[] = [
     ['originator', CHATGPT_ORIGINATOR],
     ['user-agent', CHATGPT_USER_AGENT],
     ['version', CHATGPT_CLI_VERSION],

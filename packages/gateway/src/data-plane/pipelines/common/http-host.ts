@@ -20,6 +20,7 @@ import { readRequestBody } from '../../shared/request-body.ts';
 import {
   createHostScope,
   filterHeaders,
+  headersFromWebHeaders,
   headersToPlainEntries,
   isStream,
   type CompiledPipeline,
@@ -28,10 +29,7 @@ import {
   type Stream,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import {
-  headersFromWebHeaders,
-  toInternalDebugError,
-} from '@floway-dev/upstream';
+import { toInternalDebugError } from '@floway-dev/upstream';
 
 export const FLOWAY_AUTH_HEADERS = [
   'authorization',

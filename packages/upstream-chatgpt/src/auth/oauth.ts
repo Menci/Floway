@@ -7,8 +7,8 @@ import {
   CHATGPT_ORIGINATOR,
   CHATGPT_REDIRECT_URI,
 } from '../constants.ts';
+import { headersFromWebHeaders } from '@floway-dev/pipeline';
 import {
-  headersFromWebHeaders,
   OAuthTokenRateLimitError,
   type Fetcher,
 } from '@floway-dev/upstream';

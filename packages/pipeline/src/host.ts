@@ -1,7 +1,10 @@
 import { defaultLogSink, redactLogSink } from './log.ts';
-import type { LogSink } from './log.ts';
 import { createHostScope as createCoreHostScope } from '@floway-dev/pipeline-core';
-import type { BackgroundErrorSource, HostScope } from '@floway-dev/pipeline-core';
+import type {
+  BackgroundErrorSource,
+  HostScope,
+  HostScopeOptions as CoreHostScopeOptions,
+} from '@floway-dev/pipeline-core';
 
 const isVitestEnv = (): boolean => (
   globalThis as { process?: { env?: Record<string, string | undefined> } }
@@ -13,14 +16,9 @@ const BACKGROUND_ERROR_LABELS: Readonly<Record<BackgroundErrorSource, string>> =
   'detached-worker': 'detached worker',
 };
 
-export interface FlowayHostScopeOptions {
-  readonly signal: AbortSignal;
-  readonly waitUntil: (promise: Promise<unknown>) => void;
-  readonly onLog?: LogSink;
-  readonly assertions?: boolean;
-}
+export type HostScopeOptions = Omit<CoreHostScopeOptions, 'onBackgroundError'>;
 
-export const createHostScope = (options: FlowayHostScopeOptions): HostScope => {
+export const createHostScope = (options: HostScopeOptions): HostScope => {
   const sink = redactLogSink(options.onLog ?? defaultLogSink);
   return createCoreHostScope({
     signal: options.signal,

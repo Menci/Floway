@@ -3,16 +3,15 @@ import { readCopilotUpstreamState, type CopilotTokenEntry, type CopilotUpstreamS
 import {
   deleteHeader,
   err,
+  headersFromWebHeaders,
   ok,
   secret,
   setHeader,
-  type HeaderValue,
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
 import {
   dispatchUpstreamFetch,
-  headersFromWebHeaders,
   headersToWireLines,
   isAbortError,
   textProtocolError,
@@ -322,7 +321,7 @@ export interface CopilotAuth {
 export const buildCopilotHeaders = (
   token: string,
   contentType: string | null,
-  overrides?: readonly (readonly [string, HeaderValue])[],
+  overrides?: HttpHeaders,
 ): HttpHeaders => {
   // x-request-id and x-agent-task-id share a single per-call UUID, mirroring
   // VSCode Copilot Chat's "one id ties the request to its background task" pattern.

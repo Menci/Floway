@@ -5,6 +5,7 @@ import { protocolErrorHeaders, protocolErrorStatus } from '../../common/errors.t
 import type { GatewayOpSpace, GatewayServices } from '../../common/space.ts';
 import {
   err,
+  headersFromWebHeaders,
   headersToPlainEntries,
   ok,
   required,
@@ -16,7 +17,6 @@ import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols
 import type { TranslateInputError, TranslateOptions, TranslateTrip } from '@floway-dev/translate';
 import {
   encodeJsonBody,
-  headersFromWebHeaders,
   streamOutcome,
   type HttpResponseHead,
   type ProtocolError,

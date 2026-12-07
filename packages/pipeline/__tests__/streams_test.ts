@@ -5,14 +5,13 @@ import {
   createStream,
   defineSpace,
   err,
-  isResource,
   isStream,
   ok,
   required,
   transformStream,
 } from '../src/index.ts';
 import type { BackgroundErrorSource, Stream } from '../src/index.ts';
-import { createHostScope } from '@floway-dev/pipeline-core';
+import { createHostScope, isResource } from '@floway-dev/pipeline-core';
 
 describe('Floway Stream and StreamReader semantics', () => {
   it('collects incrementally, discards remaining source early to return a scalar while drain runs, and converts live stream panic to stage panic', async () => {

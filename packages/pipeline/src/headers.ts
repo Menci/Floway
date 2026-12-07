@@ -1,10 +1,8 @@
 import { isSecret, type Secret } from './secret.ts';
 
 export type HeaderValue = string | Secret<string>;
-export type HttpHeaderEntry = [string, HeaderValue];
-export type HttpHeaders = Array<[string, string | Secret<string>]>;
-
-export type ReadonlyHttpHeaders = readonly (readonly [string, HeaderValue])[];
+export type HttpHeaderEntry = readonly [string, HeaderValue];
+export type HttpHeaders = readonly HttpHeaderEntry[];
 
 const assertPlainHeaderValue = (name: string, value: HeaderValue): string => {
   if (isSecret(value)) {
@@ -13,7 +11,7 @@ const assertPlainHeaderValue = (name: string, value: HeaderValue): string => {
   return value;
 };
 
-export const getHeader = (headers: ReadonlyHttpHeaders, name: string): string | undefined => {
+export const getHeader = (headers: HttpHeaders, name: string): string | undefined => {
   const lower = name.toLowerCase();
   for (const [key, value] of headers) {
     if (key.toLowerCase() === lower) return assertPlainHeaderValue(key, value);
@@ -21,7 +19,7 @@ export const getHeader = (headers: ReadonlyHttpHeaders, name: string): string | 
   return undefined;
 };
 
-export const getHeaders = (headers: ReadonlyHttpHeaders, name: string): string[] => {
+export const getHeaders = (headers: HttpHeaders, name: string): string[] => {
   const lower = name.toLowerCase();
   const matched: string[] = [];
   for (const [key, value] of headers) {
@@ -30,10 +28,25 @@ export const getHeaders = (headers: ReadonlyHttpHeaders, name: string): string[]
   return matched;
 };
 
-export const headersToPlainEntries = (headers: ReadonlyHttpHeaders): [string, string][] =>
+export const headersToPlainEntries = (headers: HttpHeaders): [string, string][] =>
   headers.map(([key, value]): [string, string] => [key, assertPlainHeaderValue(key, value)]);
 
-export const hasHeader = (headers: ReadonlyHttpHeaders, name: string): boolean => {
+export const headersFromWebHeaders = (headers: Headers): HttpHeaders => {
+  const entries: HttpHeaderEntry[] = [];
+  const hasGetSetCookie = typeof headers.getSetCookie === 'function';
+  for (const [name, value] of headers) {
+    if (hasGetSetCookie && name.toLowerCase() === 'set-cookie') continue;
+    entries.push([name, value]);
+  }
+  if (hasGetSetCookie) {
+    for (const cookie of headers.getSetCookie()) {
+      entries.push(['set-cookie', cookie]);
+    }
+  }
+  return entries;
+};
+
+export const hasHeader = (headers: HttpHeaders, name: string): boolean => {
   const lower = name.toLowerCase();
   for (const [key] of headers) {
     if (key.toLowerCase() === lower) return true;
@@ -41,9 +54,9 @@ export const hasHeader = (headers: ReadonlyHttpHeaders, name: string): boolean =
   return false;
 };
 
-export const setHeader = (headers: ReadonlyHttpHeaders, name: string, value: HeaderValue): HttpHeaders => {
+export const setHeader = (headers: HttpHeaders, name: string, value: HeaderValue): HttpHeaders => {
   const lower = name.toLowerCase();
-  const next: HttpHeaders = [];
+  const next: HttpHeaderEntry[] = [];
   let replaced = false;
   for (const [key, existing] of headers) {
     if (key.toLowerCase() === lower) {
@@ -59,9 +72,9 @@ export const setHeader = (headers: ReadonlyHttpHeaders, name: string, value: Hea
   return next;
 };
 
-export const deleteHeader = (headers: ReadonlyHttpHeaders, name: string): HttpHeaders => {
+export const deleteHeader = (headers: HttpHeaders, name: string): HttpHeaders => {
   const lower = name.toLowerCase();
-  const next: HttpHeaders = [];
+  const next: HttpHeaderEntry[] = [];
   for (const [key, existing] of headers) {
     if (key.toLowerCase() !== lower) next.push([key, existing]);
   }
@@ -69,10 +82,10 @@ export const deleteHeader = (headers: ReadonlyHttpHeaders, name: string): HttpHe
 };
 
 export const filterHeaders = (
-  headers: ReadonlyHttpHeaders,
+  headers: HttpHeaders,
   predicate: (name: string, value: HeaderValue) => boolean,
 ): HttpHeaders => {
-  const next: HttpHeaders = [];
+  const next: HttpHeaderEntry[] = [];
   for (const [key, value] of headers) {
     if (predicate(key, value)) next.push([key, value]);
   }

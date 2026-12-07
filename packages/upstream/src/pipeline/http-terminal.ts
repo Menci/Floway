@@ -9,10 +9,10 @@ import {
   carryResources,
   createStream,
   err,
+  headersFromWebHeaders,
   ok,
   required,
   transformStream,
-  type HeaderValue,
   type HttpHeaders,
   type Result,
   type Scope,
@@ -32,25 +32,8 @@ export type UpstreamStreamDecoder<TEvent> = (
   signal: AbortSignal,
 ) => AsyncIterable<Result<TEvent, UpstreamStreamError>>;
 
-export const headersToWireLines = (
-  headers: readonly (readonly [string, HeaderValue])[],
-): [string, string][] =>
+export const headersToWireLines = (headers: HttpHeaders): [string, string][] =>
   headers.map(([name, value]): [string, string] => [name, unwrapSecret(value)]);
-
-export const headersFromWebHeaders = (headers: Headers): HttpHeaders => {
-  const entries: HttpHeaders = [];
-  const hasGetSetCookie = typeof headers.getSetCookie === 'function';
-  for (const [name, value] of headers) {
-    if (hasGetSetCookie && name.toLowerCase() === 'set-cookie') continue;
-    entries.push([name, value]);
-  }
-  if (hasGetSetCookie) {
-    for (const cookie of headers.getSetCookie()) {
-      entries.push(['set-cookie', cookie]);
-    }
-  }
-  return entries;
-};
 
 const abortedTransportError = (signal: AbortSignal): HttpTransportError =>
   signal.reason === undefined

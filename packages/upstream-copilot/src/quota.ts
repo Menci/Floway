@@ -31,7 +31,7 @@ import { githubApiOrigin } from './github-host.ts';
 import { resolveCopilotQuotaUnlimited } from './quota-entitlement.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
 import { copilotMetrics } from './upstream-metrics.ts';
-import { headersToPlainEntries, type HeaderValue, type StageScope } from '@floway-dev/pipeline';
+import { headersToPlainEntries, type HttpHeaders, type StageScope } from '@floway-dev/pipeline';
 import { recordUpstreamMetrics, type Fetcher, type UpstreamRuntimeRepo, type UpstreamServices } from '@floway-dev/upstream';
 
 // One quota bucket. A seat reports three kinds of bucket and both sources spell
@@ -117,7 +117,7 @@ const parseQuotaDetail = (fields: URLSearchParams): CopilotQuotaDetail | null =>
   };
 };
 
-export type QuotaHeaderSource = Headers | readonly (readonly [string, HeaderValue])[];
+export type QuotaHeaderSource = Headers | HttpHeaders;
 
 // Returns null when the response carries no quota headers at all — the shape of
 // every 4xx we have observed, and of `/models`. Callers use that to leave a

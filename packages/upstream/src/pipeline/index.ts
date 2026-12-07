@@ -68,7 +68,6 @@ export type {
 
 export {
   DEFAULT_MAX_UPSTREAM_BODY_BYTES,
-  headersFromWebHeaders,
   headersToWireLines,
   httpTerminal,
   parseStream,

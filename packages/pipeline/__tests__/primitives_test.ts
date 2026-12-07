@@ -10,8 +10,8 @@ import {
   getHeader,
   getHeaders,
   hasHeader,
+  headersFromWebHeaders,
   headersToPlainEntries,
-  isResult,
   isSecret,
   ok,
   required,
@@ -19,6 +19,7 @@ import {
   setHeader,
 } from '../src/index.ts';
 import type { HttpHeaders, LogEntry } from '../src/index.ts';
+import { isResult } from '../src/result.ts';
 import { unwrapSecret } from '../src/transport.ts';
 
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
@@ -35,24 +36,23 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
     expect(isResult(null)).toBe(false);
   });
 
-  it('preserves secrecy through Secret.map and redacts across string, JSON, and inspect', () => {
+  it('redacts Secret across string, JSON, and inspect while confining unwrapping strictly to unwrapSecret', () => {
     const token = secret('sk-live-secret-123');
-    const bearer = token.map(value => `Bearer ${value}`);
 
     expect(isSecret(token)).toBe(true);
-    expect(isSecret(bearer)).toBe(true);
     expect(isSecret('plain')).toBe(false);
     expect(isSecret({ toString: () => '[REDACTED]' })).toBe(false);
+    expect('unwrap' in token.constructor).toBe(false);
+    expect('map' in token).toBe(false);
 
     expect(unwrapSecret(token)).toBe('sk-live-secret-123');
-    expect(unwrapSecret(bearer)).toBe('Bearer sk-live-secret-123');
     expect(unwrapSecret('plain')).toBe('plain');
 
     expect(token.toString()).toBe('[REDACTED]');
-    expect(`${bearer}`).toBe('[REDACTED]');
-    expect(JSON.stringify({ auth: bearer })).toBe('{"auth":"[REDACTED]"}');
-    expect((bearer as unknown as Record<symbol, () => string>)[INSPECT_CUSTOM]!()).toBe('[REDACTED]');
-    expect(Object.keys(bearer)).toEqual([]);
+    expect(`${token}`).toBe('[REDACTED]');
+    expect(JSON.stringify({ auth: token })).toBe('{"auth":"[REDACTED]"}');
+    expect((token as unknown as Record<symbol, () => string>)[INSPECT_CUSTOM]!()).toBe('[REDACTED]');
+    expect(Object.keys(token)).toEqual([]);
   });
 
   it('manipulates HttpHeaders immutably, case-insensitively, and rejects Secret reads on plain accessors', () => {
@@ -91,6 +91,14 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
       ['Set-Cookie', 'a=1'],
       ['set-cookie', 'b=2'],
     ]);
+
+    const webHeaders = new Headers();
+    webHeaders.set('content-type', 'application/json');
+    webHeaders.append('set-cookie', 'a=1; Path=/');
+    webHeaders.append('set-cookie', 'b=2; Path=/');
+    const converted = headersFromWebHeaders(webHeaders);
+    expect(getHeader(converted, 'content-type')).toBe('application/json');
+    expect(getHeaders(converted, 'set-cookie')).toEqual(['a=1; Path=/', 'b=2; Path=/']);
   });
 
   it('redacts Secret values in scope.log entries, preserves error identity, distinguishes DAG from cycles, and routes background errors through createHostScope', async () => {

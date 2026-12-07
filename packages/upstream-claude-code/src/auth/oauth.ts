@@ -8,8 +8,8 @@ import {
   CLAUDE_CODE_REDIRECT_URI,
   CLAUDE_CODE_SETUP_TOKEN_EXPIRES_IN_SECONDS,
 } from '../constants.ts';
+import { headersFromWebHeaders } from '@floway-dev/pipeline';
 import {
-  headersFromWebHeaders,
   OAuthTokenRateLimitError,
   type Fetcher,
 } from '@floway-dev/upstream';

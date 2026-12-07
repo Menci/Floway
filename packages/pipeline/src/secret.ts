@@ -1,16 +1,29 @@
 const REDACTED = '[REDACTED]';
 const INSPECT_CUSTOM = Symbol.for('nodejs.util.inspect.custom');
 
-export class Secret<out T> {
+declare const SECRET_BRAND: unique symbol;
+
+export interface Secret<out T> {
+  readonly [SECRET_BRAND]: () => T;
+  toString(): string;
+  toJSON(): string;
+  [Symbol.toPrimitive](): string;
+}
+
+let readSecretValue!: <T>(value: SecretImpl<T>) => T;
+let hasSecretField!: (value: object) => boolean;
+
+class SecretImpl<out T> {
   readonly #value: T;
+
+  static {
+    readSecretValue = <T>(instance: SecretImpl<T>): T => instance.#value;
+    hasSecretField = (value: object): boolean => #value in value;
+  }
 
   constructor(value: T) {
     this.#value = value;
     Object.freeze(this);
-  }
-
-  map<U>(fn: (value: T) => U): Secret<U> {
-    return new Secret(fn(this.#value));
   }
 
   toString(): string {
@@ -28,22 +41,15 @@ export class Secret<out T> {
   [INSPECT_CUSTOM](): string {
     return REDACTED;
   }
-
-  static isSecret(value: unknown): value is Secret<unknown> {
-    return typeof value === 'object' && value !== null && #value in value;
-  }
-
-  static unwrap<T>(value: Secret<T>): T {
-    return value.#value;
-  }
 }
 
-export const secret = <T>(value: T): Secret<T> => new Secret(value);
+export const secret = <T>(value: T): Secret<T> => new SecretImpl(value) as unknown as Secret<T>;
 
-export const isSecret = (value: unknown): value is Secret<unknown> => Secret.isSecret(value);
+export const isSecret = (value: unknown): value is Secret<unknown> =>
+  typeof value === 'object' && value !== null && hasSecretField(value);
 
 export function unwrapSecret<T>(value: Secret<T>): T;
 export function unwrapSecret<T>(value: T | Secret<T>): T;
 export function unwrapSecret<T>(value: T | Secret<T>): T {
-  return Secret.isSecret(value) ? Secret.unwrap(value as Secret<T>) : value;
+  return isSecret(value) ? readSecretValue(value as unknown as SecretImpl<T>) : value;
 }

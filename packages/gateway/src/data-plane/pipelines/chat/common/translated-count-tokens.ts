@@ -4,12 +4,11 @@ import {
   protocolErrorHeaders,
   protocolErrorStatus,
 } from '../../common/errors.ts';
-import { headersToPlainEntries, setHeader } from '@floway-dev/pipeline';
+import { headersFromWebHeaders, headersToPlainEntries, setHeader } from '@floway-dev/pipeline';
 import { isJsonObject, type JsonObject } from '@floway-dev/protocols/common';
 import type { TranslateTrip } from '@floway-dev/translate';
 import {
   encodeJsonBody,
-  headersFromWebHeaders,
   jsonProtocolError,
   type HttpResponseHead,
   type UpstreamOutcome,

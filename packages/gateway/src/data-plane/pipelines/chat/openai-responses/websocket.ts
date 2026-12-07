@@ -55,6 +55,7 @@ import {
   compile,
   createHostScope,
   getHeader,
+  headersFromWebHeaders,
   optional,
   required,
   type CompiledPipeline,
@@ -76,7 +77,6 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  headersFromWebHeaders,
   internalDebugErrorFields,
   toInternalDebugError,
   type HttpResponseHead,

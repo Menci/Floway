@@ -4,7 +4,6 @@ import { detachCopilotQuotaCapture } from '../quota.ts';
 import {
   optional,
   required,
-  type HeaderValue,
   type HttpHeaders,
   type Space,
   type Step,
@@ -98,7 +97,7 @@ export interface BuiltCopilotHttpRequest {
   readonly path: string;
   readonly body: Uint8Array | null;
   readonly contentType: string | null;
-  readonly headers?: readonly (readonly [string, HeaderValue])[];
+  readonly headers?: HttpHeaders;
 }
 
 export interface ComposeCopilotBespokePipelineOptions<Op extends UpstreamOp> {

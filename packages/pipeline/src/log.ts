@@ -1,20 +1,20 @@
 import { isSecret } from './secret.ts';
-import type { LogEntry, Logger, LogLevel, LogSink } from '@floway-dev/pipeline-core';
-
-export type { LogEntry, Logger, LogLevel, LogSink };
+import type { LogSink } from '@floway-dev/pipeline-core';
 
 const REDACTED = '[REDACTED]';
 
 const sanitizeValue = (value: unknown, active: Set<object>): unknown => {
   if (isSecret(value)) return REDACTED;
   if (value === null || typeof value !== 'object') return value;
-  if (value instanceof Error || value instanceof Date || value instanceof RegExp || ArrayBuffer.isView(value)) return value;
+  const isArray = Array.isArray(value);
+  if (!isArray) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+  }
   if (active.has(value)) return '[Circular]';
   active.add(value);
   try {
-    if (Array.isArray(value)) return value.map(item => sanitizeValue(item, active));
-    const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) return value;
+    if (isArray) return value.map(item => sanitizeValue(item, active));
     const out: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) out[key] = sanitizeValue(entry, active);
     return out;
