@@ -153,10 +153,10 @@ export function ModelDetail({
               </Dropdown>
             </Field>
             {record.kind !== 'kimi-code' && <Field className="min-w-0" label={record.kind === 'azure' ? t('models.editor.deployment') : t('models.editor.upstreamId')} validationMessage={upstreamIdError} validationState={upstreamIdError ? 'error' : 'none'}>
-              <Input className="!w-full font-mono" placeholder={record.kind === 'azure' ? t('models.editor.deploymentPlaceholder') : t('models.editor.upstreamIdPlaceholder')} readOnly={fieldsReadOnly || row.hasAuto} ref={upstreamIdRef} value={row.config.upstreamModelId} onBlur={() => onUpstreamModelIdCommit(row.config.upstreamModelId)} onChange={(_, data) => patch({ upstreamModelId: data.value })} />
+              <Input className="!w-full font-mono" placeholder={record.kind === 'azure' ? t('models.editor.deploymentPlaceholder') : undefined} readOnly={fieldsReadOnly || row.hasAuto} ref={upstreamIdRef} value={row.config.upstreamModelId} onBlur={() => onUpstreamModelIdCommit(row.config.upstreamModelId)} onChange={(_, data) => patch({ upstreamModelId: data.value })} />
             </Field>}
             <Field className="min-w-0" label={t('models.editor.publicId')}>
-              <Input className="!w-full font-mono" placeholder={row.config.upstreamModelId || t('models.editor.publicIdPlaceholder')} readOnly={fieldsReadOnly} value={row.config.publicModelId ?? ''} onChange={(_, data) => patch({ publicModelId: data.value || undefined })} />
+              <Input className="!w-full font-mono" placeholder={row.config.upstreamModelId || undefined} readOnly={fieldsReadOnly} value={row.config.publicModelId ?? ''} onChange={(_, data) => patch({ publicModelId: data.value || undefined })} />
             </Field>
           </div>
         </EditorSection>

@@ -30,16 +30,7 @@ import { TooltipIconButton } from '../ui/tooltip-icon-button';
 import { TruncationTooltip } from '../ui/truncation-tooltip';
 import { PRICING_AXES, type BillingMetric, type ModelKind, type ModelPricing, type ModelPricingIssue } from '@floway-dev/protocols/browser';
 
-const { Button, Field, List, ListItem, Option, Text, makeStyles } = fluentComponents;
-const usePricingStyles = makeStyles({
-  // WinUI centres one line in a 40px minimum with no block padding; a rule row
-  // carries two. Everything else stays the WinUI layer's, whose doubled
-  // `.fui-ListItem.fui-ListItem` in ../../winui/controls/list.css.ts outranks
-  // whatever this rule declares.
-  rule: {
-    paddingBlock: '8px',
-  },
-});
+const { Button, Field, List, ListItem, Option, Text } = fluentComponents;
 
 // Rates stay raw text: parsing to a number here would round sub-cent rates
 // before they ever reached the protocol.
@@ -101,7 +92,6 @@ export function PricingEditor({ kind, onChange, readOnly, value }: {
   value: ModelPricing | undefined;
 }) {
   const { t } = useTranslation();
-  const styles = usePricingStyles();
   const [ownDrafts, setOwnDrafts] = useState<PricingEntryDraft[]>(() => pricingEntryDraftsFor(value));
   const [selectedId, setSelectedId] = useState<number | null>(() => ownDrafts[0]?.id ?? null);
   // An editable editor owns its drafts: re-seeding from the prop mid-edit
@@ -164,7 +154,6 @@ export function PricingEditor({ kind, onChange, readOnly, value }: {
         {t('models.editor.setupPricing')}
       </Button>}
       align="start"
-      description={t('models.editor.pricingEmptyHint')}
       title={t('models.editor.noPricingEntries')}
     />;
   }
@@ -185,19 +174,12 @@ export function PricingEditor({ kind, onChange, readOnly, value }: {
         {drafts.map((draft, index) => {
           const label = pricingEntryCoordinateLabel(draft);
           const displayLabel = index === baseIndex ? t('models.editor.pricingBase') : label;
-          return <ListItem checkmark={null} className={styles.rule} key={draft.id} value={draft.id}>
-            <span className="grid min-w-0 gap-0.5 text-left">
-              <span className="flex min-w-0 items-center gap-2">
-                <TruncationTooltip content={displayLabel} relationship="label">
-                  {measureRef => <Text block className="winui-focus-rect" ref={measureRef} truncate size={300} weight="semibold" tabIndex={0} wrap={false}>{displayLabel}</Text>}
-                </TruncationTooltip>
-                {issues.some(issue => issueAffectsEntry(issue, index)) && <WarningRegular aria-label={t('models.editor.pricingErrors')} fontSize={16} />}
-              </span>
-              <Text block truncate size={200} className="text-fui-fg2" wrap={false}>
-                {index === baseIndex
-                  ? t('models.editor.basePricingSummary')
-                  : t('models.editor.overridePricingSummary')}
-              </Text>
+          return <ListItem checkmark={null} key={draft.id} value={draft.id}>
+            <span className="flex min-w-0 items-center gap-2">
+              <TruncationTooltip content={displayLabel} relationship="label">
+                {measureRef => <Text block className="winui-focus-rect" ref={measureRef} truncate size={300} weight="semibold" tabIndex={0} wrap={false}>{displayLabel}</Text>}
+              </TruncationTooltip>
+              {issues.some(issue => issueAffectsEntry(issue, index)) && <WarningRegular aria-label={t('models.editor.pricingErrors')} className="flex-none" fontSize={16} />}
             </span>
           </ListItem>;
         })}
@@ -210,7 +192,7 @@ export function PricingEditor({ kind, onChange, readOnly, value }: {
     {active && <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4">
       <section className="grid min-w-0 gap-3" aria-labelledby={conditionsHeadingId}>
         <SectionHeader
-          description={t('models.editor.pricingConditionsHint')}
+          description={readOnly ? undefined : t('models.editor.pricingConditionsHint')}
           level={4}
           title={t('models.editor.pricingConditions')}
           titleId={conditionsHeadingId}
@@ -270,7 +252,7 @@ export function PricingEditor({ kind, onChange, readOnly, value }: {
 
       <section className="grid min-w-0 gap-3" aria-labelledby={ratesHeadingId}>
         <SectionHeader
-          description={t('models.editor.pricingRatesHint')}
+          description={readOnly ? undefined : t('models.editor.pricingRatesHint')}
           level={4}
           title={t('models.editor.pricingRates')}
           titleId={ratesHeadingId}

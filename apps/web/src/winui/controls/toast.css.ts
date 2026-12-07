@@ -199,6 +199,21 @@ ${severityCss({ card: '.fui-Toast', icon: '.fui-ToastTitle__media', ground: 'var
   from { transform: scaleX(1); }
   to { transform: scaleX(0); }
 }
+
+/* Under reduced motion the shrinking bar is hidden while a constant-opacity
+   keyframe keeps the CSS animation running for its full timeout so
+   animationend still dismisses the toast and pauseOnHover still suspends it. */
+@media (prefers-reduced-motion: reduce) {
+  .fui-ToastContainer__timer {
+    opacity: 0;
+    animation-name: winui-toast-countdown-reduced;
+  }
+}
+
+@keyframes winui-toast-countdown-reduced {
+  from { opacity: 0; }
+  to { opacity: 0; }
+}
 ${severityFills.map(([intent, fill]) => `
 .fui-ToastContainer:has(> .fui-Toast[data-winui-intent='${intent}']) .fui-ToastContainer__timer {
   background-color: var(--winui-system-fill-${fill});

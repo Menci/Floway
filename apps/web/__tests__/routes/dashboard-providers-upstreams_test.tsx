@@ -169,3 +169,42 @@ it('lets only a contiguous full segment move and leaves its locked neighbours in
   expect(ranks[0]).toContain('1');
   expect(ranks[3]).toContain('4');
 });
+
+it('formats Vertex and ChatGPT summaries cleanly and labels zero-model fetched upstreams as unavailable', async () => {
+  const vertex = toListed(upstreamRecord('v1', {
+    name: 'Vertex',
+    kind: 'vertex',
+    enabled: true,
+    sort_order: 0,
+    config: { projectId: 'proj-1', location: 'us-central1', credentials: '' },
+    manual_models: [],
+    state: null,
+    modelsCache: { fetchedAt: Date.parse('2026-10-01T00:00:00Z'), lastError: null, modelCount: 1 },
+  }));
+  const chatgpt = toListed(upstreamRecord('c1', {
+    name: 'ChatGPT',
+    kind: 'chatgpt',
+    enabled: true,
+    sort_order: 1,
+    config: { accounts: [{ email: 'alice@example.com', chatgptAccountId: 'acct_1234', chatgptUserId: 'u1', planType: 'plus' }] },
+    state: { accounts: [{ chatgptAccountId: 'acct_1234', state: 'active', state_updated_at: '2026-10-01T00:00:00Z' }] },
+    modelsCache: { fetchedAt: Date.parse('2026-10-01T00:00:00Z'), lastError: null, modelCount: 0 },
+  }));
+  const pageData = {
+    upstreams: [vertex, chatgpt],
+    models: [{ id: 'gemini-2.5-pro', upstreams: [{ id: 'v1' }] }] as never,
+    loadError: null,
+    modelsError: null,
+  };
+  renderPage(user, pageData);
+
+  const vertexRow = await screen.findByRole('row', { name: 'Usage and metrics for Vertex' });
+  expect(within(vertexRow).getByText('proj-1/us-central1')).toBeTruthy();
+  expect(within(vertexRow).getByLabelText(i18n.t('upstreams.cache.ready'))).toBeTruthy();
+
+  const chatgptRow = screen.getByRole('row', { name: 'Usage and metrics for ChatGPT' });
+  expect(within(chatgptRow).getByText('alice@example.com')).toBeTruthy();
+  expect(within(chatgptRow).queryByText('alice@example.com - ChatGPT Plus')).toBeNull();
+  expect(within(chatgptRow).getByLabelText(i18n.t('upstreams.models.unavailable'))).toBeTruthy();
+  expect(within(chatgptRow).queryByLabelText(i18n.t('upstreams.cache.ready'))).toBeNull();
+});

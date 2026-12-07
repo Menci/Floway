@@ -15,7 +15,7 @@ import { QuotaProgressRow } from '../upstreams/quota-progress-row';
 import { WALL_CLOCK_REFRESH_MS } from '../upstreams/subscription-quota';
 import { UpstreamKindIcon } from '../upstreams/upstream-kind-badge';
 
-const { Badge, Text } = fluentComponents;
+const { Text } = fluentComponents;
 
 export function ChatGPTAccountCard({ readOnly = false, record }: { readOnly?: boolean | undefined; record: ChatGPTRecord }) {
   const { t } = useTranslation();
@@ -33,11 +33,13 @@ export function ChatGPTAccountCard({ readOnly = false, record }: { readOnly?: bo
   const credits = latestCredits(visibleQuota);
   const status = accountStatus(lookup, entries);
 
-  const statusLabel = status.reason === 'heavy'
-    ? t('upstreams.editor.chatgpt.status.heavy', { percent: status.percent })
-    : status.reason === 'rate-limited'
-      ? t('upstreams.editor.chatgpt.status.rateLimited', { time: dateTime(status.until, locale) })
-      : t(`upstreams.editor.chatgpt.status.${status.reason}`);
+  const statusLabel = status === null
+    ? null
+    : status.reason === 'heavy'
+      ? t('upstreams.editor.chatgpt.status.heavy', { percent: status.percent })
+      : status.reason === 'rate-limited'
+        ? t('upstreams.editor.chatgpt.status.rateLimited', { time: dateTime(status.until, locale) })
+        : t(`upstreams.editor.chatgpt.status.${status.reason}`);
 
   const renewable = credential === null ? null : chatgptRenewable(credential);
   const accountId = account.chatgptAccountId;
@@ -55,14 +57,14 @@ export function ChatGPTAccountCard({ readOnly = false, record }: { readOnly?: bo
         <Text block weight="semibold" truncate wrap={false}>{account.email ?? t('upstreams.editor.chatgpt.unknownEmail')}</Text>
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge tone="accent">{planLabel(account) ?? t('upstreams.editor.chatgpt.unknownPlan')}</StatusBadge>
-          {renewable !== null && <StatusBadge tone={renewable ? 'success' : 'warning'}>
-            {t(renewable ? 'upstreams.editor.chatgpt.renewable' : 'upstreams.editor.chatgpt.accessOnly')}
+          {renewable === false && <StatusBadge tone="warning">
+            {t('upstreams.editor.chatgpt.accessOnly')}
           </StatusBadge>}
-          {credits?.credits_has_credits === false
-            ? <StatusBadge tone="danger">{t('upstreams.editor.chatgpt.noCredits')}</StatusBadge>
-            : credits?.credits_balance !== undefined && <Badge appearance="outline" size="large">
+          {credits?.credits_has_credits !== false && credits?.credits_balance !== undefined && Number.isFinite(credits.credits_balance) && credits.credits_balance > 0 && (
+            <Text size={200} className="text-fui-fg2 tabular-nums">
               {t('upstreams.editor.chatgpt.credits', { balance: credits.credits_balance })}
-            </Badge>}
+            </Text>
+          )}
           {accountId === null
             ? <Text size={200} className="text-fui-fg3">{t('upstreams.editor.chatgpt.unknownAccountId')}</Text>
             : <TruncationTooltip content={accountId} relationship="description">
@@ -70,21 +72,20 @@ export function ChatGPTAccountCard({ readOnly = false, record }: { readOnly?: bo
               </TruncationTooltip>}
         </div>
       </div>
-      <StatusBadge tone={status.tone}>{statusLabel}</StatusBadge>
+      {status !== null && <StatusBadge tone={status.tone}>{statusLabel}</StatusBadge>}
     </div>
 
-    {status.tone === 'danger' && status.detail && <Text size={200} className="text-fui-fg2">{status.detail}</Text>}
+    {status?.tone === 'danger' && status.detail && <Text size={200} className="text-fui-fg2">{status.detail}</Text>}
 
     {credential && <Text size={200} className="text-fui-fg3">{bearerLabel}</Text>}
 
     {entries.length === 0
       ? <Text size={200} className="text-fui-fg3">{t('upstreams.editor.chatgpt.noSnapshot')}</Text>
       : entries.map(entry => <section className="grid gap-3 border-0 border-t border-solid border-fui-divider py-3 first:border-t-0" key={entry.key}>
-          <div className="flex items-baseline justify-between gap-3 min-w-0">
+          <div className="min-w-0">
             <TruncationTooltip content={entry.label} relationship="label">
               {measureRef => <Text block className="winui-focus-rect" ref={measureRef} truncate weight="semibold" tabIndex={0} wrap={false}>{entry.label}</Text>}
             </TruncationTooltip>
-            <Text size={200} className="text-fui-fg3 shrink-0 uppercase tracking-wide">{t('upstreams.editor.chatgpt.activeLimit')}</Text>
           </div>
           {entry.windows.map(item => {
             return <QuotaProgressRow

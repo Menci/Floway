@@ -512,7 +512,10 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
                     <code className="block min-w-0 truncate leading-[var(--lineHeightBase300)]">{id}</code>
                     <TooltipIconButton className="flex-none" icon={copyOutcomeIcon(outcomeFor(id))} label={copyLabel(outcomeFor(id), t('models.editor.copy'))} onClick={() => copy(id, id)} />
                   </span>
-                  <Text size={200} className="text-fui-fg3">{t(`models.editor.kindValue.${row.config.kind}`)} · {sourceLabel(row)}</Text>
+                  <div className="flex flex-wrap gap-x-3 text-fui-fg3">
+                    <Text size={200}>{t(`models.editor.kindValue.${row.config.kind}`)}</Text>
+                    <Text size={200}>{sourceLabel(row)}</Text>
+                  </div>
                 </div>
                 <span className="flex flex-none items-center gap-1" {...stopRowSelection}>{deleteButton(row, id)}</span>
                 <ChevronRightRegular aria-hidden="true" className="flex-none text-fui-fg3" fontSize={16} />
@@ -565,7 +568,7 @@ function ModelsCacheStatus({ cache }: { cache: UpstreamRecord['modelsCache'] }) 
   return <span className="inline-flex items-center gap-1">
     <Tooltip content={detail} relationship="description">
       <span className="winui-focus-rect inline-flex items-center gap-1 text-fui-fg2" tabIndex={0}>
-        {lastError ? <WarningRegular /> : <CheckmarkCircleRegular />}
+        {lastError && <WarningRegular />}
         <Text size={200}>{lastError ? t('models.editor.cacheFailed') : label}</Text>
       </span>
     </Tooltip>

@@ -25,7 +25,7 @@ test('clears a principal filter and restores input focus', () => {
   const clear = screen.getByRole('button', { name: 'Clear user or group filter' });
   expect(input.value).toBe('Platform');
   fireEvent.click(clear);
-  expect(input.value).toBe('All visible principals');
+  expect(input.value).toBe('All users and groups');
   expect(document.activeElement).toBe(input);
   expect(screen.queryByRole('button', { name: 'Clear user or group filter' })).toBeNull();
   expect(input.getAttribute('aria-expanded')).toBe('false');

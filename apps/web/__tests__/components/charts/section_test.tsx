@@ -25,7 +25,6 @@ function Harness({ weights }: { weights?: ReadonlyMap<string, number> }) {
   return <>
     <ChartSection
       controlsLabel="Series controls"
-      emptyText="Empty"
       entries={entries}
       hidden={hidden}
       onHiddenChange={setHidden}
@@ -84,5 +83,24 @@ describe('ChartSection legend ranking and expandable Other', () => {
     expect(hiddenIds()).toEqual(['large', 'small', 'tail-a', 'tail-b']);
     fireEvent.click(screen.getByRole('button', { name: 'Show all series' }));
     expect(hiddenIds()).toEqual([]);
+  });
+
+  it('omits the legend strip when there are no series so ChartHost owns the empty state', () => {
+    const { container } = renderInApp(
+      <ChartSection
+        controlsLabel="Series controls"
+        entries={[]}
+        hidden={new Set()}
+        onHiddenChange={() => {}}
+        title="Usage"
+      >
+        <div>plot</div>
+      </ChartSection>,
+    );
+
+    expect(screen.getByText('plot')).toBeTruthy();
+    const section = container.querySelector('section')!;
+    // Only the section header and the plot wrapper remain when no series exist.
+    expect(section.children).toHaveLength(2);
   });
 });

@@ -60,12 +60,12 @@ test('an operator sees every authorized principal in a read-only view', async ()
   expect(within(table).queryByRole('button', { name: 'Edit rule' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'New rule' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Delete rule' })).toBeNull();
-  await waitFor(() => expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Applies to' }).value).toBe('All visible principals'));
+  await waitFor(() => expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Applies to' }).value).toBe('All users and groups'));
   const picker = screen.getByRole('combobox', { name: 'Applies to' });
   fireEvent.click(picker);
   expect(await screen.findByRole('option', { name: /alice/ })).toBeTruthy();
   expect(await screen.findByRole('option', { name: /Platform/ })).toBeTruthy();
-  expect(screen.getByRole('option', { name: 'All visible principals' })).toBeTruthy();
+  expect(screen.getByRole('option', { name: 'All users and groups' })).toBeTruthy();
   expect(view.container.querySelectorAll('[data-rule-id]')).toHaveLength(3);
 });
 
@@ -88,7 +88,7 @@ test('a non-admin URL naming an invisible principal is normalized to all visible
     Component: () => <OutcomeToastProvider><PermissionsWorkspace key="mounted" admin={false} initial={visible} /></OutcomeToastProvider>,
   }], { initialEntries: ['/permissions?principal=user:1'] });
   renderInApp(<MemoryRouterProvider router={router} />);
-  await waitFor(() => expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Applies to' }).value).toBe('All visible principals'), { timeout: 6_000 });
+  await waitFor(() => expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Applies to' }).value).toBe('All users and groups'), { timeout: 6_000 });
 });
 
 test.each([

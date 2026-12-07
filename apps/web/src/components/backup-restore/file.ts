@@ -2,7 +2,6 @@ import type { InferResponseType } from 'hono/client';
 import { z } from 'zod';
 
 import type { api } from '../../api/client';
-import { errorMessage } from '../../lib/error-message';
 
 // Annotated with the gateway's own literal so a bump there fails this
 // assignment instead of silently rejecting every backup the deployment writes.
@@ -40,25 +39,40 @@ const backupFileSchema = z.object({
 export type BackupFile = z.infer<typeof backupFileSchema>;
 export type BackupFileData = BackupFile['data'];
 
+export type BackupParseFailure =
+  | { ok: false; kind: 'invalidJson' }
+  | { ok: false; kind: 'unsupportedVersion'; found: number; expected: typeof BACKUP_FILE_VERSION }
+  | { ok: false; kind: 'invalidStructure'; details?: string | undefined };
+
 export type ParsedBackupFile =
   | { ok: true; payload: BackupFile }
-  | { ok: false; message: string };
+  | BackupParseFailure;
 
-// A rejected file is nearly always an export from another version or product,
-// so every issue is reported by path rather than collapsed into one message.
-const issueList = (error: z.ZodError): string => error.issues
-  .map(issue => (issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message))
-  .join('; ');
+const issuePaths = (error: z.ZodError): string | undefined => {
+  const paths = [...new Set(error.issues
+    .map(issue => issue.path.map(String).join('.'))
+    .filter(path => path.length > 0))];
+  return paths.length > 0 ? paths.join(', ') : undefined;
+};
 
 export const parseBackupFile = (raw: string): ParsedBackupFile => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (error) {
-    return { ok: false, message: errorMessage(error) };
+  } catch (cause) {
+    if (cause instanceof SyntaxError) return { ok: false, kind: 'invalidJson' };
+    throw cause;
+  }
+  if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+    const version = (parsed as Record<string, unknown>).version;
+    if (typeof version === 'number' && Number.isFinite(version) && version !== BACKUP_FILE_VERSION) {
+      return { ok: false, kind: 'unsupportedVersion', found: version, expected: BACKUP_FILE_VERSION };
+    }
   }
   const result = backupFileSchema.safeParse(parsed);
-  return result.success
-    ? { ok: true, payload: result.data }
-    : { ok: false, message: issueList(result.error) };
+  if (result.success) return { ok: true, payload: result.data };
+  const details = issuePaths(result.error);
+  return details !== undefined
+    ? { ok: false, kind: 'invalidStructure', details }
+    : { ok: false, kind: 'invalidStructure' };
 };

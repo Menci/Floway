@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 
 import { UsageChart } from './chart';
 import type { UsageChartModel } from './types';
-import { useTranslation } from '../../i18n/translation';
 import { ChartSection, type ChartSectionOther } from '../charts/section';
 
 export function UsageChartSection({
@@ -24,13 +23,10 @@ export function UsageChartSection({
   title: string;
   valueFormatter: (value: number) => string;
 }) {
-  const { t } = useTranslation();
-
   return (
     <ChartSection
       actions={actions}
       controlsLabel={detailsLabel}
-      emptyText={t('monitoring.usage.empty')}
       entries={chart.entries}
       hidden={hidden}
       onHiddenChange={onHiddenChange}

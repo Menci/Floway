@@ -50,6 +50,12 @@ describe('model alias metadata editor', () => {
     expect(input.value).toBe('low, custom');
   });
 
+  it('groups input modality switches under one non-repeating heading', () => {
+    renderInApp(<DetailHarness initial={{}} />);
+    expect(screen.getByRole('group', { name: i18n.t('models.editor.inputModalities') })).toBeTruthy();
+    expect(screen.getAllByText(imageInputLabel)).toHaveLength(1);
+  });
+
   it('keeps audio input enabled when changing image support', () => {
     renderInApp(<DetailHarness initial={{}} />);
     const audio = screen.getByRole<HTMLInputElement>('switch', { name: i18n.t('models.editor.audioInput') });

@@ -753,10 +753,12 @@ function ModelStatus({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const cacheStatus = record.modelsCache.lastError
-    ? 'failed'
-    : record.modelsCache.fetchedAt === null ? 'empty' : 'ready';
   const healthy = count !== null && count > 0 && !record.modelsCache.lastError;
+  const warningLabel = record.modelsCache.lastError
+    ? t('upstreams.cache.failed')
+    : record.modelsCache.fetchedAt === null
+      ? t('upstreams.cache.empty')
+      : t('upstreams.models.unavailable');
   const cacheDetail = record.modelsCache.lastError
     ? t('upstreams.cache.failedDetail', {
         message: modelErrorExcerpt(record.modelsCache.lastError.message, MODEL_ERROR_TOOLTIP_LENGTH),
@@ -775,8 +777,8 @@ function ModelStatus({
         {!record.enabled
           ? <ProhibitedRegular className="block flex-none text-fui-fg2" fontSize={18} aria-label={t('upstreams.cache.disabled')} />
           : healthy
-            ? <CheckmarkCircleRegular className="block flex-none text-[var(--colorPaletteGreenForeground1)]" fontSize={18} aria-label={t('upstreams.cache.ready')} />
-            : <WarningRegular className="block flex-none text-[var(--colorPaletteDarkOrangeForeground1)]" fontSize={18} aria-label={t(`upstreams.cache.${cacheStatus}`)} />}
+            ? <CheckmarkCircleRegular className="block flex-none text-[var(--winui-system-fill-success)]" fontSize={18} aria-label={t('upstreams.cache.ready')} />
+            : <WarningRegular className="block flex-none text-[var(--winui-system-fill-caution)]" fontSize={18} aria-label={warningLabel} />}
         <Text size={300} className="tabular-nums" wrap={false}>
           {count === null
             ? t('upstreams.models.unavailable')
@@ -850,13 +852,12 @@ const buildModelCounts = (
 };
 
 // Who the upstream connects as. A subscription names an account; an endpoint
-// the operator configured names itself. A ChatGPT account appends its plan,
-// through the same label the signals line uses, so the two lines agree.
+// the operator configured names itself.
 const upstreamSummary = (record: ListedUpstreamRecord, t: TFunction): string => {
   switch (record.kind) {
   case 'custom': return record.config.baseUrl;
   case 'azure': return record.config.endpoint;
-  case 'vertex': return `${record.config.projectId} · ${record.config.location}`;
+  case 'vertex': return `${record.config.projectId}/${record.config.location}`;
   // A cloud key belongs to an account, and that account says more than the one
   // endpoint every cloud upstream shares. A self-hosted daemon has no account,
   // so its address is the whole identity.
@@ -871,8 +872,7 @@ const upstreamSummary = (record: ListedUpstreamRecord, t: TFunction): string => 
     if (!account) return t('upstreams.summary.noAccount');
     const identity = account.email
       ?? (account.chatgptAccountId === null ? null : shortAccountId(account.chatgptAccountId));
-    return [identity, planLabel(account)].filter(Boolean).join(' - ')
-      || t('upstreams.summary.noAccount');
+    return identity ?? planLabel(account) ?? t('upstreams.summary.noAccount');
   }
   case 'claude-code': {
     const account = record.config.accounts[0];

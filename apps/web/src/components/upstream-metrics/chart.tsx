@@ -109,7 +109,7 @@ export function UpstreamMetricsChartSection({ chart, start, end }: { chart: Upst
     count: numberFormat.format,
     none: numberFormat.format,
   };
-  return <ChartSection controlsLabel={chart.title} emptyText={t('monitoring.upstreams.empty')} entries={series} hidden={hidden} onHiddenChange={onHiddenChange} title={chart.title}>
+  return <ChartSection controlsLabel={chart.title} entries={series} hidden={hidden} onHiddenChange={onHiddenChange} title={chart.title}>
     <ChartHost className={frameStyles.root} emptyText={t('monitoring.upstreams.empty')} hasData={chart.entries.some(entry => !hidden.has(entry.id) && data.some(row => entry.id in row.values))}
       onMouseEnter={() => setRealHover(true)} onMouseLeave={() => { setRealHover(false); linkedHover.report(null); }}>
       {({ element, size }) => {

@@ -64,9 +64,12 @@ const ACTION_GAP = 'var(--spacingHorizontalXS)';
 // https://github.com/microsoft/fluentui/blob/c771f587c6634a356605e6d7d4658681f15d689b/packages/react-components/react-button/library/src/components/Button/useButtonStyles.styles.ts#L502-L509
 const ACTION_BUTTON_SIZE = '24px';
 
-export const TABLE_ACTIONS_WIDTH = `calc(3 * ${ACTION_BUTTON_SIZE} + 2 * ${ACTION_GAP} + var(--spacingHorizontalS) + var(--floway-panel-inset))`;
+export const tableActionsWidth = (count: number) =>
+  `calc(${count} * ${ACTION_BUTTON_SIZE} + ${count - 1} * ${ACTION_GAP} + var(--spacingHorizontalS) + var(--floway-panel-inset))`;
 
-export const TABLE_ACTIONS_WITH_LEADING_WIDTH = `calc(4 * ${ACTION_BUTTON_SIZE} + 3 * ${ACTION_GAP} + var(--spacingHorizontalS) + var(--floway-panel-inset))`;
+export const TABLE_ACTIONS_WIDTH = tableActionsWidth(3);
+
+export const TABLE_ACTIONS_WITH_LEADING_WIDTH = tableActionsWidth(4);
 
 export function TableActions({ children, leading }: { children: ReactNode; leading?: ReactNode | undefined }) {
   return <div className="flex items-center justify-end" style={{ gap: ACTION_GAP }} {...stopRowSelection}>

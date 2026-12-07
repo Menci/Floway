@@ -436,7 +436,6 @@ export function ProxyForm({
       )}
 
       <Field
-        hint={t('proxies.form.timeoutHint')}
         label={t('proxies.form.timeout')}
         validationMessage={dialTimeoutMessage}
         validationState={dialTimeoutMessage ? 'error' : 'none'}

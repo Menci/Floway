@@ -1,4 +1,4 @@
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useId } from 'react';
 import type { ReactNode } from 'react';
 
 import { RetentionCombobox, type RetentionComboboxValue, type RetentionPreset } from './retention-combobox';
@@ -6,7 +6,7 @@ import { durationPartsForSeconds, type DurationUnit, type FormatDuration, type M
 import { fluentComponents } from '../../fluent';
 import { useTranslation } from '../../i18n/translation';
 import { useDangerTextClass } from '../ui/danger';
-import { SettingsCard, SettingsExpander } from '../ui/settings-card';
+import { SettingsCard } from '../ui/settings-card';
 
 const { Text } = fluentComponents;
 
@@ -36,7 +36,6 @@ const comboboxValueFor = (value: RetentionValue, offValue: 0 | null): RetentionC
 // period stays inside the 240 a settings row gives its action.
 // https://github.com/microsoft/PowerToys/blob/70e0fc22952c79c6e12dce4096f4b0692ded9d90/src/settings-ui/Settings.UI/SettingsXAML/App.xaml#L68
 export function RetentionField({
-  children,
   defaultUnit = 'h',
   description,
   disabled = false,
@@ -51,7 +50,6 @@ export function RetentionField({
   presets,
   value,
 }: {
-  children?: ReactNode | undefined;
   defaultUnit?: DurationUnit | undefined;
   description: string;
   disabled?: boolean | undefined;
@@ -77,7 +75,6 @@ export function RetentionField({
     const { draft, unit } = durationPartsForSeconds(seconds);
     return formatDuration(draft, unit);
   }, [formatDuration]);
-  const [retainFocusedExpander, setRetainFocusedExpander] = useState(false);
 
   const retentionValueFor = (masked: MaskedRetentionValue): RetentionValue => {
     if (masked === 'off') return offValue;
@@ -101,24 +98,18 @@ export function RetentionField({
     invalid={invalid}
     label={label}
     offLabel={offLabel}
-    onBlur={() => {
-      if (!invalid) setRetainFocusedExpander(false);
-    }}
     onChange={masked => {
       const next = retentionValueFor(masked);
       onChange(next);
       return comboboxValueFor(next, offValue);
     }}
-    onFocus={() => setRetainFocusedExpander(children !== undefined)}
     placeholder={t('apiKeys.retention.durationPlaceholder')}
     presets={presets}
     value={comboboxValue}
   />;
 
   return <>
-    {children === undefined && !retainFocusedExpander
-      ? <SettingsCard action={action} description={description} header={label} icon={icon} />
-      : <SettingsExpander action={action} description={description} header={label} icon={icon}>{children ?? null}</SettingsExpander>}
+    <SettingsCard action={action} description={description} header={label} icon={icon} />
     {invalid && <Text className={dangerText} id={errorId} role="alert" size={200}>{t('apiKeys.retention.invalid')}</Text>}
   </>;
 }

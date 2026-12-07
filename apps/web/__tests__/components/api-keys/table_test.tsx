@@ -1,4 +1,5 @@
-import { act } from '@testing-library/react';
+import { act, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ApiKey } from '../../../src/api/types';
@@ -14,23 +15,25 @@ import { renderInApp } from '../../render';
 // select it on the way.
 const keys: ApiKey[] = [
   { id: 'first', name: 'First key', key: 'sk-first', upstream_ids: null, randomize_upstreams: false, created_at: '2026-01-01T00:00:00.000Z', last_used_at: null, dump_retention_seconds: null, responses_retention_seconds: 0 },
-  { id: 'second', name: 'Second key', key: 'sk-second', upstream_ids: null, randomize_upstreams: true, created_at: '2026-01-02T00:00:00.000Z', last_used_at: null, dump_retention_seconds: null, responses_retention_seconds: 0 },
+  { id: 'second', name: 'Second key', key: 'sk-second', upstream_ids: null, randomize_upstreams: true, created_at: '2026-01-02T00:00:00.000Z', last_used_at: null, dump_retention_seconds: 3600, responses_retention_seconds: 0 },
 ];
 
 const clipboard = { copy: vi.fn(), outcomeFor: () => 'idle' as const };
 
 const renderTable = (onSelect: (id: string) => void) => renderInApp(
-  <KeysTable
-    clipboard={clipboard}
-    disabled={false}
-    keys={keys}
-    onDelete={vi.fn()}
-    onEdit={vi.fn()}
-    onRotate={vi.fn()}
-    onSelect={onSelect}
-    selectedKeyId=""
-    upstreams={[]}
-  />,
+  <MemoryRouter>
+    <KeysTable
+      clipboard={clipboard}
+      disabled={false}
+      keys={keys}
+      onDelete={vi.fn()}
+      onEdit={vi.fn()}
+      onRotate={vi.fn()}
+      onSelect={onSelect}
+      selectedKeyId=""
+      upstreams={[]}
+    />
+  </MemoryRouter>,
 );
 
 const clickButton = async (view: ReturnType<typeof renderTable>, name: string) => {
@@ -51,6 +54,21 @@ describe('API keys table selection', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it('shows View captured requests only on keys with dump retention enabled', async () => {
+    const onSelect = vi.fn();
+    const view = renderTable(onSelect);
+    const [, firstRow, secondRow] = view.getAllByRole('row');
+
+    expect(within(firstRow!).queryByRole('link')).toBeNull();
+    const capturedLink = within(secondRow!).getByRole('link', {
+      name: i18n.t('apiKeys.actions.viewCapturedRequestsNamed', { name: 'Second key' }),
+    });
+    expect(capturedLink.getAttribute('href')).toBe('/dashboard/monitor/requests?key=second');
+
+    await act(async () => { capturedLink.click(); });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   // The same table below the width where it becomes a list of rows, whose
   // commands are a menu rather than a strip of buttons. A menu popover is
   // portalled out of the row in the DOM but stays a React child of its trigger,
@@ -65,6 +83,22 @@ describe('API keys table selection', () => {
       await clickButton(view, i18n.t('apiKeys.table.actions'));
       await act(async () => { view.getByRole('menuitem', { name: i18n.t('apiKeys.actions.edit') }).click(); });
 
+      expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it('includes View captured requests in the row menu only when dump retention is enabled', async () => {
+      const onSelect = vi.fn();
+      const view = renderTable(onSelect);
+      const triggers = view.getAllByRole('button', { name: i18n.t('apiKeys.table.actions') });
+
+      await act(async () => { triggers[0]?.click(); });
+      expect(view.queryByRole('menuitem', { name: i18n.t('apiKeys.actions.viewCapturedRequests') })).toBeNull();
+      await act(async () => { triggers[0]?.click(); });
+
+      await act(async () => { triggers[1]?.click(); });
+      const capturedItem = view.getByRole('menuitem', { name: i18n.t('apiKeys.actions.viewCapturedRequests') });
+      expect(capturedItem.querySelector('a')?.getAttribute('href')).toBe('/dashboard/monitor/requests?key=second');
+      await act(async () => { capturedItem.click(); });
       expect(onSelect).not.toHaveBeenCalled();
     });
   });

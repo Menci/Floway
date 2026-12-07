@@ -2,7 +2,7 @@
 // across header and probe sources, because the SDK keeps the windows separate:
 // https://github.com/anthropics/claude-agent-sdk-python/blob/f8b9ec923982082a02c485924e0f60367949c3a1/src/claude_agent_sdk/types.py#L1270-L1300
 
-import { FIVE_HOUR_WINDOW_MINUTES, heaviestPercent, SEVEN_DAY_WINDOW_MINUTES, type UsageHeavyOrActive, usageStatusFromHeaviest } from './subscription-quota';
+import { FIVE_HOUR_WINDOW_MINUTES, heaviestPercent, SEVEN_DAY_WINDOW_MINUTES, type UsageHeavyStatus, usageStatusFromHeaviest } from './subscription-quota';
 import type {
   ClaudeCodeAccountCredentialSummary,
   ClaudeCodeQuotaWindow,
@@ -12,7 +12,7 @@ import { claudeCodeRateLimitedUntil } from '@floway-dev/upstream-claude-code/bro
 
 export type ClaudeCodeRecord = Extract<UpstreamRecord, { kind: 'claude-code' }>;
 
-export const subscriptionLabel = (
+const subscriptionLabel = (
   subscriptionType: 'pro' | 'max' | 'team' | 'enterprise' | null | undefined,
 ): string | null =>
   subscriptionType ? { pro: 'Pro', max: 'Max', team: 'Team', enterprise: 'Enterprise' }[subscriptionType] : null;
@@ -145,14 +145,14 @@ export const quotaWindows = (credential: ClaudeCodeAccountCredentialSummary | nu
 type ClaudeCodeDangerStatus =
   | { tone: 'danger'; reason: 'uuid-mismatch' | 'session-terminated' | 'refresh-failed' | 'exhausted'; detail?: string };
 
-export type AccountStatus = ClaudeCodeDangerStatus | UsageHeavyOrActive;
+export type AccountStatus = ClaudeCodeDangerStatus | UsageHeavyStatus;
 
 export const rateLimitedUntil = (
   quota: ClaudeCodeAccountCredentialSummary['quotaSnapshot'] | null | undefined,
   now: number,
 ): string | null => claudeCodeRateLimitedUntil(quota, now);
 
-export const accountStatus = (lookup: CredentialLookup, windows: WindowRow[], now: number): AccountStatus => {
+export const accountStatus = (lookup: CredentialLookup, windows: WindowRow[], now: number): AccountStatus | null => {
   if (lookup.kind === 'uuid-mismatch') return { tone: 'danger', reason: 'uuid-mismatch' };
   const { credential } = lookup;
   const detail = credential.stateMessage === undefined ? {} : { detail: credential.stateMessage };

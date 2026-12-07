@@ -1,39 +1,34 @@
 import type { ReactNode } from 'react';
 
-import { effectiveUpstreams, modelBadges, type ModelBadge } from './badges';
+import { effectiveUpstreams, modelBadges, type ModelChipBadge, type ModelFact } from './badges';
 import type { CatalogIndex } from './catalog-index';
 import type { ControlPlaneModel } from '../../api/types';
+import { fluentComponents } from '../../fluent';
 import { Trans, type TFunction, useTranslation } from '../../i18n/translation';
+import { useLocale } from '../../lib/use-locale';
 import { Chip } from '../ui/chip';
 import { UpstreamBadge } from '../upstreams/upstream-kind-badge';
+import type { AliasRuleBadgeField } from '@floway-dev/protocols/browser';
 
-// One step under the chip's 12px caption, so the monospace face does not
-// out-measure the proportional text beside it.
+const { Text } = fluentComponents;
+
+// One step under the 12px caption, so the monospace face does not out-measure
+// the proportional text beside it.
 const modelValueClassName = 'font-mono mono-size-xs';
 
 // The badge builder gives this field a token count; the surrounding union is
 // wide enough to hold the string-valued rules too, so the number is asserted
 // rather than stringified — the interpolation has to receive a number to be
 // grouped.
-const budgetTokens = (value: Extract<ModelBadge, { kind: 'rule' }>['value']): number => {
+const budgetTokens = (value: Extract<ModelChipBadge, { kind: 'rule' }>['value']): number => {
   if (typeof value !== 'number') throw new TypeError(`Reasoning budget badge carries ${typeof value}, not a number.`);
   return value;
 };
 
 const ruleBadgeContent = (
-  badge: Extract<ModelBadge, { kind: 'rule' }>,
+  badge: Extract<ModelChipBadge, { kind: 'rule' }>,
   t: TFunction,
 ): ReactNode => {
-  if (badge.varies) {
-    switch (badge.field) {
-    case 'reasoning.effort': return t('models.badges.ruleVaries.reasoningEffort');
-    case 'reasoning.budget_tokens': return t('models.badges.ruleVaries.reasoningBudget');
-    case 'reasoning.adaptive': return t('models.badges.ruleVaries.reasoningAdaptive');
-    case 'reasoning.summary': return t('models.badges.ruleVaries.reasoningSummary');
-    case 'verbosity': return t('models.badges.ruleVaries.verbosity');
-    case 'serviceTier': return t('models.badges.ruleVaries.serviceTier');
-    }
-  }
   const components = { strong: <strong /> };
   switch (badge.field) {
   case 'reasoning.effort': return <Trans components={components} i18nKey="models.badges.rules.reasoningEffort" values={{ value: String(badge.value) }} />;
@@ -48,32 +43,58 @@ const ruleBadgeContent = (
   }
 };
 
-const badgeContent = (
-  badge: Exclude<ModelBadge, { kind: 'limit' }>,
+const ruleFieldLabel = (field: AliasRuleBadgeField, t: TFunction): string => {
+  switch (field) {
+  case 'reasoning.effort': return t('models.badges.ruleFieldLabels.effort');
+  case 'reasoning.budget_tokens': return t('models.badges.ruleFieldLabels.budget');
+  case 'reasoning.adaptive': return t('models.badges.ruleFieldLabels.adaptive');
+  case 'reasoning.summary': return t('models.badges.ruleFieldLabels.summary');
+  case 'verbosity': return t('models.badges.ruleFieldLabels.verbosity');
+  case 'serviceTier': return t('models.badges.ruleFieldLabels.serviceTier');
+  }
+};
+
+const chipContent = (
+  chip: ModelChipBadge,
   t: TFunction,
 ): ReactNode => {
   const strong = { strong: <strong /> };
-  switch (badge.kind) {
-  case 'aliasOfModel':
-    return <Trans components={{ model: <strong className={modelValueClassName} /> }} i18nKey="models.badges.aliasOfModel" values={{ target: badge.target }} />;
-  case 'aliasOfCount':
-    return badge.reachable === badge.total ? (
-      <Trans components={strong} count={badge.total} i18nKey="models.badges.aliasOfCount" />
-    ) : (
-      <Trans components={strong} i18nKey="models.badges.aliasOfPartial" values={{ reachable: badge.reachable, total: badge.total }} />
-    );
+  switch (chip.kind) {
+  case 'aliasOfPartial':
+    return <Trans components={strong} i18nKey="models.badges.aliasOfPartial" values={{ reachable: chip.reachable, total: chip.total }} />;
   case 'selection':
     return <Trans
       components={strong}
       i18nKey="models.badges.selection"
-      values={{
-        selection: t(badge.selection === 'first-available'
-          ? 'models.badges.selectionValues.firstAvailable'
-          : 'models.badges.selectionValues.random'),
-      }}
+      values={{ selection: t('models.badges.selectionValues.random') }}
     />;
   case 'rule':
-    return ruleBadgeContent(badge, t);
+    return ruleBadgeContent(chip, t);
+  }
+};
+
+const factContent = (
+  fact: ModelFact,
+  t: TFunction,
+  locale: string,
+): ReactNode => {
+  const strong = { strong: <strong /> };
+  switch (fact.kind) {
+  case 'limit':
+    return <Trans
+      components={strong}
+      i18nKey={`models.badges.${fact.limit}`}
+      values={{ value: fact.value }}
+    />;
+  case 'aliasOfModel':
+    return <Trans components={{ model: <strong className={modelValueClassName} /> }} i18nKey="models.badges.aliasOfModel" values={{ target: fact.target }} />;
+  case 'aliasOfCount':
+    return <Trans components={strong} count={fact.count} i18nKey="models.badges.aliasOfCount" />;
+  case 'ruleVaries': {
+    const labels = fact.fields.map(field => ruleFieldLabel(field, t));
+    const fields = new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(labels);
+    return t('models.badges.variesByTarget', { fields });
+  }
   }
 };
 
@@ -83,23 +104,33 @@ export function ModelInfoBadges({ cap, catalog, model }: {
   model: ControlPlaneModel;
 }) {
   const { t } = useTranslation();
+  const locale = useLocale();
+  const upstreams = effectiveUpstreams(model, catalog, cap);
+  const { chips, facts } = modelBadges(model, catalog, cap);
+
+  if (upstreams.length === 0 && chips.length === 0 && facts.length === 0) return null;
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-      {effectiveUpstreams(model, catalog, cap).map(upstream => (
-        <UpstreamBadge key={upstream.id} label={upstream.name} upstream={upstream} />
-      ))}
-      {modelBadges(model, catalog, cap).map(badge => (
-        <Chip key={badge.key}>
-          {badge.kind === 'limit'
-            ? <Trans
-                components={{ strong: <strong /> }}
-                i18nKey={`models.badges.${badge.limit}`}
-                values={{ value: badge.value }}
-              />
-            : badgeContent(badge, t)}
-        </Chip>
-      ))}
+    <div className="grid gap-1.5 min-w-0">
+      {(upstreams.length > 0 || chips.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          {upstreams.map(upstream => (
+            <UpstreamBadge key={upstream.id} label={upstream.name} upstream={upstream} />
+          ))}
+          {chips.map(chip => (
+            <Chip key={chip.key}>{chipContent(chip, t)}</Chip>
+          ))}
+        </div>
+      )}
+      {facts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 min-w-0">
+          {facts.map(fact => (
+            <Text key={fact.key} size={200} className="text-fui-fg2">
+              {factContent(fact, t, locale)}
+            </Text>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
