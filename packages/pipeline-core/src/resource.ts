@@ -1,5 +1,3 @@
-import type { BackgroundSink } from './lifecycle.ts';
-
 declare const RESOURCE_BRAND: unique symbol;
 
 export interface Resource<out T> {
@@ -36,7 +34,7 @@ export type CarriedResources =
 
 export interface ResourceOwner {
   readonly ownedResources: Set<ResourceInternal>;
-  readonly background: BackgroundSink;
+  readonly submitDispose: (promise: Promise<unknown>) => void;
   readonly assertValue: ((value: unknown) => void) | null;
 }
 
@@ -48,7 +46,7 @@ export interface ChildScopeLifecycle {
 export type ResourceStatus = 'unopened' | 'opened' | 'settled' | 'released' | 'discarded';
 
 export interface ResourceInternal {
-  readonly background: BackgroundSink;
+  readonly submitDispose: (promise: Promise<unknown>) => void;
   readonly openFn: (discard: () => void) => unknown;
   readonly disposeFn: () => void | Promise<void>;
   readonly cleanupChildIfOpen: () => void;
@@ -122,7 +120,7 @@ const startDispose = (internal: ResourceInternal): void => {
     result = internal.disposeFn();
   } catch (error) {
     internal.cleanupChildIfOpen();
-    internal.background.submitBackground(Promise.reject(error), 'resource-dispose');
+    internal.submitDispose(Promise.reject(error));
     return;
   }
 
@@ -137,7 +135,7 @@ const startDispose = (internal: ResourceInternal): void => {
   const tracked = Promise.resolve(result).finally(() => {
     internal.cleanupChildIfOpen();
   });
-  internal.background.submitBackground(tracked, 'resource-dispose');
+  internal.submitDispose(tracked);
 };
 
 export const createResource = <T, ChildScope>(
@@ -186,7 +184,7 @@ export const createResource = <T, ChildScope>(
 
   const handle = new ResourceHandle<T>();
   internal = {
-    background: owner.background,
+    submitDispose: owner.submitDispose,
     openFn: hooks.open,
     disposeFn: hooks.dispose,
     cleanupChildIfOpen,

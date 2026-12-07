@@ -10,11 +10,11 @@ import {
   required,
 } from '../src/index.ts';
 import type {
+  Branch,
   CompiledPipeline,
   PickSpec,
   Pipeline,
   Resource,
-  Stage,
   Step,
   Tail,
 } from '../src/index.ts';
@@ -114,10 +114,8 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         response: { out: required },
         execute: async facts => ({ out: facts.base }),
       });
-      const validStageUnion: Stage<BaseReq, BaseRes, BaseServices> = validTail;
-      void validStageUnion;
 
-      const unboundBranch = baseSpace.stage.branch({
+      const unboundBranch: Branch<BaseReq, BaseRes, BaseServices> = baseSpace.stage.branch({
         name: 'unbound',
         request: { base: required },
         to: { go: { response: { needs: { out: required } } } },

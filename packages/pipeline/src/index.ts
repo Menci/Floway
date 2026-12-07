@@ -29,6 +29,7 @@ export {
 } from '@floway-dev/pipeline-core';
 export type {
   BackgroundErrorSource,
+  Branch,
   CarriedResources,
   CompiledPipeline,
   DynamicBranch,
@@ -46,7 +47,6 @@ export type {
   ResourceSetupResult,
   Scope,
   Space,
-  Stage,
   StageFactory,
   StageScope,
   StaticBranch,

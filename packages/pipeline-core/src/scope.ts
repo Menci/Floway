@@ -1,7 +1,11 @@
-import type { BackgroundErrorSource } from './lifecycle.ts';
 import type { Logger, LogSink } from './log.ts';
 import type { Resource, ResourceInit } from './resource.ts';
 import type { CompiledPipeline } from './spec.ts';
+
+export type BackgroundErrorSource =
+  | 'cancelled-call'
+  | 'resource-dispose'
+  | 'detached-worker';
 
 export interface HostScopeOptions {
   readonly signal: AbortSignal;

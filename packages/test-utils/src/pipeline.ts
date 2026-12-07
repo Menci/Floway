@@ -5,7 +5,7 @@ import {
   required,
 } from '@floway-dev/pipeline';
 import type {
-  DynamicBranch,
+  Branch,
   HostScope,
   KeySpec,
   LogEntry,
@@ -14,7 +14,6 @@ import type {
   Pipeline,
   Space,
   StageScope,
-  StaticBranch,
   Step,
   Tail,
 } from '@floway-dev/pipeline';
@@ -154,7 +153,7 @@ interface BranchStageContractOptions<
   ReqSpec extends KeySpec<Req>,
   ResSpec extends KeySpec<Res>,
 > extends BaseContractOptions<Req, Res, S, ReqSpec, ResSpec> {
-  readonly stage: StaticBranch<Req, Res, S, any> | DynamicBranch<Req, Res, S, any>;
+  readonly stage: Branch<Req, Res, S>;
   readonly targets: Readonly<Record<string, BranchTargetContractSpec<any, any, S>>>;
   readonly allowShortCircuit?: boolean;
 }

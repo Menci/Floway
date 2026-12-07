@@ -1,14 +1,27 @@
-import { freezeAndVerifyOutbound, freezeValue } from './assertions.ts';
-import type { BackgroundSink } from '../lifecycle.ts';
+import { assertExactSpec, freezeAndVerifyOutbound, freezeValue } from './assertions.ts';
 import type { LogSink } from '../log.ts';
-import { discardResource, getCarriedResources, getResourceInternal } from '../resource.ts';
+import {
+  discardResource,
+  getCarriedResources,
+  getResourceInternal,
+  transferResourceOwnership,
+} from '../resource.ts';
 import type { ResourceInternal, ResourceOwner } from '../resource.ts';
+import type { BackgroundErrorSource } from '../scope.ts';
 import type { NormalizedSpec } from '../spec.ts';
 
+export type BackgroundSubmitter = (promise: Promise<unknown>, source: BackgroundErrorSource) => void;
 export type CallKind = 'step' | 'branch' | 'run';
+
+export interface StageResult {
+  readonly response: Record<string, unknown>;
+  readonly resourcesToTransfer: ReadonlySet<ResourceInternal>;
+  readonly fromOwner: ScopeState;
+}
 
 export interface CallRecord {
   readonly kind: CallKind;
+  readonly controller: AbortController;
   readonly resProvides: NormalizedSpec | null;
   readonly resConsumes: readonly string[] | null;
   state: 'pending' | 'fulfilled' | 'rejected';
@@ -23,9 +36,9 @@ export interface CallRecord {
 export interface ScopeState extends ResourceOwner {
   readonly assertions: boolean;
   readonly signal: AbortSignal;
+  readonly submitBackground: BackgroundSubmitter;
   readonly onLog: LogSink | undefined;
   readonly activeCalls: Map<Promise<unknown>, CallRecord>;
-  readonly callControllers: WeakMap<Promise<unknown>, AbortController>;
   closed: boolean;
 }
 
@@ -34,17 +47,17 @@ const EMPTY_RESOURCES: ReadonlySet<ResourceInternal> = new Set();
 export const createScopeState = (
   assertions: boolean,
   signal: AbortSignal,
-  background: BackgroundSink,
+  submitBackground: BackgroundSubmitter,
   onLog: LogSink | undefined,
 ): ScopeState => ({
   assertions,
   assertValue: assertions ? freezeValue : null,
   signal,
+  submitBackground,
+  submitDispose: promise => submitBackground(promise, 'resource-dispose'),
   onLog,
   ownedResources: new Set(),
-  background,
   activeCalls: new Map(),
-  callControllers: new WeakMap(),
   closed: false,
 });
 
@@ -92,9 +105,82 @@ export const discardResources = (owner: ScopeState, resources: Iterable<Resource
   for (const resource of resources) discardResource(owner, resource, false);
 };
 
+export const launchChildCall = (
+  caller: ScopeState,
+  kind: CallKind,
+  resProvides: NormalizedSpec | null,
+  resConsumes: readonly string[] | null,
+  executeChild: (childSignal: AbortSignal) => Promise<StageResult>,
+  validateRootResponseSpec?: NormalizedSpec,
+): Promise<Record<string, unknown>> => {
+  const controller = new AbortController();
+  const childSignal = AbortSignal.any([caller.signal, controller.signal]);
+
+  let resolveCall!: (value: Record<string, unknown>) => void;
+  let rejectCall!: (reason: unknown) => void;
+  const callPromise = new Promise<Record<string, unknown>>((resolve, reject) => {
+    resolveCall = resolve;
+    rejectCall = reject;
+  });
+
+  const record: CallRecord = {
+    kind,
+    controller,
+    resProvides,
+    resConsumes,
+    state: 'pending',
+    cancelled: false,
+    testAnswer: null,
+    transferredResources: null,
+    cancelResolve: null,
+    cancelReject: null,
+  };
+
+  caller.activeCalls.set(callPromise, record);
+
+  const failCall = (error: unknown): void => {
+    record.state = 'rejected';
+    if (record.cancelled) record.cancelReject?.(error);
+    rejectCall(error);
+  };
+
+  void executeChild(childSignal).then(result => {
+    if (validateRootResponseSpec !== undefined && caller.assertions) {
+      try {
+        assertExactSpec(result.response, validateRootResponseSpec, 'pipeline response');
+      } catch (responseError) {
+        discardResources(result.fromOwner, result.resourcesToTransfer);
+        failCall(responseError);
+        return;
+      }
+    }
+
+    record.state = 'fulfilled';
+    if (record.cancelled) {
+      discardResources(result.fromOwner, result.resourcesToTransfer);
+      record.cancelResolve?.();
+      resolveCall(result.response);
+      return;
+    }
+
+    if (result.resourcesToTransfer.size > 0) {
+      const transferred = new Set<ResourceInternal>();
+      for (const resource of result.resourcesToTransfer) {
+        transferResourceOwnership(result.fromOwner, caller, resource);
+        transferred.add(resource);
+      }
+      record.transferredResources = transferred;
+    }
+    if (caller.assertions) record.testAnswer = result.response;
+    resolveCall(result.response);
+  }, failCall);
+
+  return callPromise;
+};
+
 export const cancelCallRecord = (owner: ScopeState, promise: Promise<unknown>, record: CallRecord): void => {
   owner.activeCalls.delete(promise);
-  owner.callControllers.get(promise)?.abort();
+  record.controller.abort();
   record.cancelled = true;
   record.testAnswer = null;
 
@@ -104,13 +190,43 @@ export const cancelCallRecord = (owner: ScopeState, promise: Promise<unknown>, r
       record.cancelResolve = resolve;
       record.cancelReject = reject;
     });
-    owner.background.submitBackground(cancelPromise, 'cancelled-call');
+    owner.submitBackground(cancelPromise, 'cancelled-call');
     return;
   }
 
   if (record.state === 'fulfilled' && record.transferredResources !== null) {
     discardResources(owner, record.transferredResources);
     record.transferredResources = null;
+  }
+};
+
+export const releaseContinuation = (owner: ScopeState, promise: Promise<unknown>, record: CallRecord): void => {
+  owner.activeCalls.delete(promise);
+  record.testAnswer = null;
+};
+
+export const hasUnfulfilledResource = (
+  state: ScopeState,
+  excluded?: ReadonlySet<ResourceInternal>,
+): boolean => {
+  for (const resource of state.ownedResources) {
+    if (excluded?.has(resource)) continue;
+    if (resource.state === 'unopened' || resource.state === 'opened') return true;
+  }
+  return false;
+};
+
+export const settleOwnedResourcesOnExit = (
+  state: ScopeState,
+  errorPrefix: string,
+  excluded?: ReadonlySet<ResourceInternal>,
+): void => {
+  for (const resource of [...state.ownedResources]) {
+    if (excluded?.has(resource)) continue;
+    if (resource.state === 'unopened' || resource.state === 'opened') {
+      throw new Error(`${errorPrefix} with unfulfilled resource custody`);
+    }
+    if (resource.state === 'settled') discardResource(state, resource, false);
   }
 };
 
@@ -125,10 +241,5 @@ export const checkChildNormalExit = (state: ScopeState): void => {
   if (state.activeCalls.size > 0) {
     throw new Error(`Resource scope exited with ${state.activeCalls.size} uncancelled child call(s)`);
   }
-  for (const resource of [...state.ownedResources]) {
-    if (resource.state === 'unopened' || resource.state === 'opened') {
-      throw new Error('Resource scope exited with unfulfilled resource custody');
-    }
-    if (resource.state === 'settled') discardResource(state, resource, false);
-  }
+  settleOwnedResourcesOnExit(state, 'Resource scope exited');
 };

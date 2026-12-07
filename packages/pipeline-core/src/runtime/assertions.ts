@@ -38,13 +38,13 @@ export const freezeAndVerifyOutbound = (values: Record<string, unknown>): void =
   Object.freeze(values);
 };
 
-export const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 };
 
-export const assertPlainObject: (value: unknown, context: string) => asserts value is Record<string, unknown> = (value, context) => {
+const assertPlainObject: (value: unknown, context: string) => asserts value is Record<string, unknown> = (value, context) => {
   if (!isPlainObject(value)) throw new Error(`Expected plain object at ${context}`);
 };
 

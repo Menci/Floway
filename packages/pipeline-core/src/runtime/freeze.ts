@@ -1,7 +1,7 @@
 const CLEAN = 0;
 const HAS_OPAQUE = 1;
 const HAS_CYCLE = 2;
-const HAS_MUTABLE_COLLECTION = 4;
+const HAS_DYNAMIC_STATE = 4;
 
 interface FreezeFrame {
   readonly node: object;
@@ -51,13 +51,13 @@ export const createDeepFreezer = (
       // Object.freeze does not block Map.prototype.set or Set.prototype.add, so
       // never cache collections or any ancestor containing them in frozenClean.
       if (node instanceof Map) {
-        flags |= HAS_MUTABLE_COLLECTION;
+        flags |= HAS_DYNAMIC_STATE;
         for (const [k, v] of node.entries()) {
           if (isObj(k)) children.push(k);
           if (isObj(v)) children.push(v);
         }
       } else if (node instanceof Set) {
-        flags |= HAS_MUTABLE_COLLECTION;
+        flags |= HAS_DYNAMIC_STATE;
         for (const v of node.values()) {
           if (isObj(v)) children.push(v);
         }
@@ -69,7 +69,7 @@ export const createDeepFreezer = (
         if ('value' in descriptor) {
           if (isObj(descriptor.value)) children.push(descriptor.value);
         } else {
-          flags |= HAS_MUTABLE_COLLECTION;
+          flags |= HAS_DYNAMIC_STATE;
         }
       }
 

@@ -13,12 +13,11 @@ import type { CompiledPipeline, NormalizedSpec, Pipeline, Presence } from '../sp
 const presenceLabel = (presence: Presence | undefined): string =>
   presence === required ? 'required' : presence === optional ? 'optional' : 'unavailable';
 
-const applyConsumeProvide = (
-  state: Map<string, Presence>,
-  consumed: Set<string>,
+const checkConsumes = (
+  state: ReadonlyMap<string, Presence>,
+  consumed: ReadonlySet<string>,
   needs: NormalizedSpec,
   consumes: readonly string[],
-  provides: NormalizedSpec,
   label: string,
 ): void => {
   for (const key of consumes) {
@@ -28,6 +27,19 @@ const applyConsumeProvide = (
     if (!state.has(key) && needs.get(key) !== optional) {
       throw new Error(`${label} consumes key "${key}", which is unavailable`);
     }
+  }
+};
+
+const applyConsumeProvide = (
+  state: Map<string, Presence>,
+  consumed: Set<string>,
+  needs: NormalizedSpec,
+  consumes: readonly string[],
+  provides: NormalizedSpec,
+  label: string,
+): void => {
+  checkConsumes(state, consumed, needs, consumes, label);
+  for (const key of consumes) {
     consumed.add(key);
     state.delete(key);
   }
@@ -134,42 +146,33 @@ const validateLocalPipeline = (current: PipelineInternal): LocalValidationResult
     );
   }
 
-  const tailName = current.tail.kind === 'terminal' ? current.tail.name : current.tail.branch.name;
-  const tailNeeds = current.tail.kind === 'terminal' ? current.tail.requestNeeds : current.tail.branch.requestNeeds;
-  applyDirectionStep(avail, consumed, tailNeeds, EMPTY_SPEC, EMPTY_CONSUMES, 'request', current.name, tailName, '');
+  applyDirectionStep(avail, consumed, current.tail.request, EMPTY_SPEC, EMPTY_CONSUMES, 'request', current.name, current.tail.name, '');
 
   if (current.tail.kind === 'branch') {
-    const { branch } = current.tail;
-    const branchEdges: [string, NormalizedBranchEdge][] = branch.branchEdges.kind === 'named'
-      ? [...branch.branchEdges.edges.entries()].map(([k, e]) => [`Pipeline "${current.name}" branch "${branch.name}" edge "${k}"`, e])
-      : [[`Pipeline "${current.name}" dynamic branch "${branch.name}"`, branch.branchEdges.edge]];
+    const { tail } = current;
+    const branchEdges: [string, NormalizedBranchEdge][] = tail.edges.kind === 'named'
+      ? [...tail.edges.edges.entries()].map(([k, e]) => [`Pipeline "${current.name}" branch "${tail.name}" (request on edge "${k}")`, e])
+      : [[`Pipeline "${current.name}" dynamic branch "${tail.name}" (request)`, tail.edges.edge]];
 
     for (const [label, edge] of branchEdges) {
-      for (const key of edge.request.consumes) {
-        if (consumed.has(key)) {
-          throw new Error(`${label} consumes request key "${key}", which was already consumed and not re-provided`);
-        }
-        if (!avail.has(key) && branch.requestNeeds.get(key) !== optional) {
-          throw new Error(`${label} consumes request key "${key}", which is unavailable`);
-        }
-      }
+      checkConsumes(avail, consumed, tail.request, edge.request.consumes, label);
     }
 
-    if (branch.shortCircuitSpec !== null) {
+    if (tail.shortCircuit !== null) {
       validateUpwardArm(
         current.name,
-        branch.shortCircuitSpec,
+        tail.shortCircuit,
         new Set(),
         current.steps,
         current.steps.length - 1,
         current.response,
-        `shortCircuit of branch "${branch.name}"`,
+        `shortCircuit of branch "${tail.name}"`,
       );
     }
   } else {
     validateUpwardArm(
       current.name,
-      current.tail.responseSpec,
+      current.tail.response,
       new Set(),
       current.steps,
       current.steps.length - 1,
@@ -180,10 +183,10 @@ const validateLocalPipeline = (current: PipelineInternal): LocalValidationResult
 
   for (let i = 0; i < current.steps.length; i += 1) {
     const step = current.steps[i]!;
-    if (step.shortCircuitSpec !== null) {
+    if (step.shortCircuit !== null) {
       validateUpwardArm(
         current.name,
-        step.shortCircuitSpec,
+        step.shortCircuit,
         new Set(),
         current.steps,
         i - 1,
@@ -210,34 +213,34 @@ export const compile = <Req, Res, S>(pipeline: Pipeline<Req, Res, S>): CompiledP
 
     if (current.tail.kind !== 'branch') continue;
 
-    const { branch, targets } = current.tail;
+    const { tail } = current;
     const targetMap = new Map<string, PipelineInternal>();
-    for (const [targetKey, ref] of Object.entries(targets)) {
+    for (const [targetKey, ref] of Object.entries(tail.targets)) {
       const targetInternal = getInternal(pipelineInternals, typeof ref === 'function' ? ref() : ref);
       if (targetInternal === undefined) {
-        throw new Error(`Branch target "${targetKey}" on branch "${branch.name}" in pipeline "${current.name}" did not resolve to a Pipeline`);
+        throw new Error(`Branch target "${targetKey}" on branch "${tail.name}" in pipeline "${current.name}" did not resolve to a Pipeline`);
       }
       targetMap.set(targetKey, targetInternal);
     }
     resolvedTargets.set(current, targetMap);
 
     for (const [targetKey, targetPipeline] of targetMap) {
-      const edge = edgeForTarget(branch.branchEdges, targetKey);
+      const edge = edgeForTarget(tail.edges, targetKey);
       const availAfterEdge = new Map(availAtTail);
       const consumedAfterEdge = new Set(consumedAtTail);
       applyConsumeProvide(
         availAfterEdge,
         consumedAfterEdge,
-        branch.requestNeeds,
+        tail.request,
         edge.request.consumes,
         edge.request.provides,
-        `Pipeline "${current.name}" branch "${branch.name}" (request on target "${targetKey}")`,
+        `Pipeline "${current.name}" branch "${tail.name}" (request on target "${targetKey}")`,
       );
 
       for (const [key, need] of targetPipeline.request) {
         if (need === required && availAfterEdge.get(key) !== required) {
           throw new Error(
-            `Branch target "${targetKey}" ("${targetPipeline.name}") on branch "${branch.name}" in pipeline "${current.name}" requires request key "${key}", but it is ${presenceLabel(availAfterEdge.get(key))}`,
+            `Branch target "${targetKey}" ("${targetPipeline.name}") on branch "${tail.name}" in pipeline "${current.name}" requires request key "${key}", but it is ${presenceLabel(availAfterEdge.get(key))}`,
           );
         }
       }
@@ -257,7 +260,7 @@ export const compile = <Req, Res, S>(pipeline: Pipeline<Req, Res, S>): CompiledP
         edge.response.consumes,
         'response',
         current.name,
-        branch.name,
+        tail.name,
         ` on branch target "${targetKey}" ("${targetPipeline.name}")`,
       );
       validateUpwardArm(
@@ -267,7 +270,7 @@ export const compile = <Req, Res, S>(pipeline: Pipeline<Req, Res, S>): CompiledP
         current.steps,
         current.steps.length - 1,
         current.response,
-        `branch target "${targetKey}" of branch "${branch.name}"`,
+        `branch target "${targetKey}" of branch "${tail.name}"`,
       );
     }
   }

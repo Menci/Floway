@@ -4,7 +4,7 @@ import type { NormalizedSpec, Pipeline, Presence } from '../spec.ts';
 export const EMPTY_SPEC: NormalizedSpec = new Map();
 export const EMPTY_CONSUMES: readonly string[] = Object.freeze([]);
 
-export interface NormalizedRequestEdge {
+export interface DirectionEdge {
   readonly needs: NormalizedSpec;
   readonly provides: NormalizedSpec;
   readonly consumes: readonly string[];
@@ -15,32 +15,28 @@ export interface OutgoingRequestEdge {
   readonly consumes: readonly string[];
 }
 
-export interface NormalizedResponseEdge {
-  readonly needs: NormalizedSpec;
-  readonly provides: NormalizedSpec;
-  readonly consumes: readonly string[];
-}
-
 export interface NormalizedBranchEdge {
   readonly request: OutgoingRequestEdge;
-  readonly response: NormalizedResponseEdge;
+  readonly response: DirectionEdge;
 }
+
+export type StageExecuteFn = (req: Record<string, unknown>, scope: unknown) => Promise<Record<string, unknown>>;
 
 export interface StepInternal {
   readonly kind: 'step';
   readonly name: string;
-  readonly request: NormalizedRequestEdge;
-  readonly response: NormalizedResponseEdge;
-  readonly shortCircuitSpec: NormalizedSpec | null;
-  readonly execute: (req: Record<string, unknown>, scope: unknown) => Promise<Record<string, unknown>>;
+  readonly request: DirectionEdge;
+  readonly response: DirectionEdge;
+  readonly shortCircuit: NormalizedSpec | null;
+  readonly execute: StageExecuteFn;
 }
 
 export interface TerminalInternal {
   readonly kind: 'terminal';
   readonly name: string;
-  readonly requestNeeds: NormalizedSpec;
-  readonly responseSpec: NormalizedSpec;
-  readonly execute: (req: Record<string, unknown>, scope: unknown) => Promise<Record<string, unknown>>;
+  readonly request: NormalizedSpec;
+  readonly response: NormalizedSpec;
+  readonly execute: StageExecuteFn;
 }
 
 export type BranchEdgesInternal =
@@ -49,17 +45,16 @@ export type BranchEdgesInternal =
 
 export interface BranchInternal {
   readonly name: string;
-  readonly requestNeeds: NormalizedSpec;
-  readonly shortCircuitSpec: NormalizedSpec | null;
-  readonly branchEdges: BranchEdgesInternal;
-  readonly execute: (req: Record<string, unknown>, scope: unknown) => Promise<Record<string, unknown>>;
+  readonly request: NormalizedSpec;
+  readonly shortCircuit: NormalizedSpec | null;
+  readonly edges: BranchEdgesInternal;
+  readonly execute: StageExecuteFn;
 }
 
 export type RawTargetRef = Pipeline<any, any, any> | (() => Pipeline<any, any, any>);
 
-export interface BoundBranchInternal {
+export interface BoundBranchInternal extends BranchInternal {
   readonly kind: 'branch';
-  readonly branch: BranchInternal;
   readonly targets: Readonly<Record<string, RawTargetRef>>;
 }
 
@@ -89,9 +84,9 @@ export const getInternal = <T>(map: WeakMap<object, T>, handle: unknown): T | un
   typeof handle === 'object' && handle !== null ? map.get(handle) : undefined;
 
 export const edgeForTarget = (
-  branchEdges: BranchEdgesInternal,
+  edges: BranchEdgesInternal,
   targetKey: string,
-): NormalizedBranchEdge => (branchEdges.kind === 'named' ? branchEdges.edges.get(targetKey)! : branchEdges.edge);
+): NormalizedBranchEdge => (edges.kind === 'named' ? edges.edges.get(targetKey)! : edges.edge);
 
 export const normalizeSpec = (raw: Record<string, unknown> | undefined, context: string): NormalizedSpec => {
   if (raw === undefined) return EMPTY_SPEC;
@@ -109,7 +104,7 @@ export const normalizeSpec = (raw: Record<string, unknown> | undefined, context:
 export const normalizeConsumes = (raw: readonly string[] | undefined): readonly string[] =>
   raw === undefined || raw.length === 0 ? EMPTY_CONSUMES : Object.freeze([...new Set(raw)]);
 
-export const normalizeStepRequest = (raw: Record<string, unknown> | undefined, context: string): NormalizedRequestEdge =>
+export const normalizeDirectionEdge = (raw: Record<string, unknown> | undefined, context: string): DirectionEdge =>
   raw === undefined
     ? { needs: EMPTY_SPEC, provides: EMPTY_SPEC, consumes: EMPTY_CONSUMES }
     : {
@@ -132,21 +127,12 @@ export const normalizeBranchOutgoingRequest = (
   };
 };
 
-export const normalizeResponseEdge = (raw: Record<string, unknown> | undefined, context: string): NormalizedResponseEdge =>
-  raw === undefined
-    ? { needs: EMPTY_SPEC, provides: EMPTY_SPEC, consumes: EMPTY_CONSUMES }
-    : {
-        needs: normalizeSpec(raw.needs as Record<string, unknown> | undefined, `${context}.needs`),
-        provides: normalizeSpec(raw.provides as Record<string, unknown> | undefined, `${context}.provides`),
-        consumes: normalizeConsumes(raw.consumes as readonly string[] | undefined),
-      };
-
 export const normalizeBranchEdge = (raw: Record<string, unknown>, context: string): NormalizedBranchEdge => {
   if (raw.space !== undefined && (typeof raw.space !== 'object' || raw.space === null || !knownSpaces.has(raw.space))) {
     throw new Error(`Invalid target space in ${context}`);
   }
   return {
     request: normalizeBranchOutgoingRequest(raw.request as Record<string, unknown> | undefined, `${context}.request`),
-    response: normalizeResponseEdge(raw.response as Record<string, unknown> | undefined, `${context}.response`),
+    response: normalizeDirectionEdge(raw.response as Record<string, unknown> | undefined, `${context}.response`),
   };
 };

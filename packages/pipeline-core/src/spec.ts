@@ -79,24 +79,6 @@ export interface CompiledPipeline<in out Req, out Res, in S> {
 
 export type PipelineTarget<Req, Res, S> = Pipeline<Req, Res, S> | (() => Pipeline<Req, Res, S>);
 
-export interface BranchEdgeMeta<
-  TargetReq = unknown,
-  TargetRes = unknown,
-  ReqProvides = unknown,
-  ReqConsumes extends readonly string[] = readonly string[],
-  ResNeeds = unknown,
-  ResProvides = unknown,
-  ResConsumes extends readonly string[] = readonly string[],
-> {
-  readonly targetReq: TargetReq;
-  readonly targetRes: TargetRes;
-  readonly reqProvides: ReqProvides;
-  readonly reqConsumes: ReqConsumes;
-  readonly resNeeds: ResNeeds;
-  readonly resProvides: ResProvides;
-  readonly resConsumes: ResConsumes;
-}
-
 export interface Step<in Req, in Res, in S> {
   readonly name: string;
   readonly [STEP_BRAND]: (req: Req, res: Res, services: S) => void;
@@ -106,8 +88,6 @@ export interface Tail<in Req, in Res, in S> {
   readonly name: string;
   readonly [TAIL_BRAND]: (req: Req, res: Res, services: S) => void;
 }
-
-export type Stage<Req, Res, S> = Step<Req, Res, S> | Tail<Req, Res, S>;
 
 export interface DynamicTargetMarker<Edge> {
   readonly [DYNAMIC_TARGET_BRAND]: true;
