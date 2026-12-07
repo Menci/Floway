@@ -58,3 +58,41 @@ it('switches upstream attempts without showing the last attempt’s payload', as
   fireEvent.click(screen.getAllByRole('option')[0]!);
   expect((await screen.findByTestId('body-content')).textContent).toContain('first attempt');
 });
+
+describe('request details dialog metadata and localized errors', () => {
+  it('shows localized upstream type and monospace upstream ID when upstream metadata is present', () => {
+    const withUpstream: DumpRecord = {
+      ...record,
+      meta: {
+        ...record.meta,
+        upstream: { id: 'up-chatgpt-1', name: 'ChatGPT Prod', kind: 'chatgpt', hue: 120 },
+      },
+    };
+    renderInApp(<RequestDetailPanel record={withUpstream} recordId="detail" error={null} collected={null} upstreamCollected={null} retainLastRecord={false} />);
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('requests.metadata') }));
+    expect(screen.getByText(i18n.t('requests.upstreamKind'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('upstreams.kinds.chatgpt.label'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('requests.upstreamId'))).toBeTruthy();
+    const idNode = screen.getByText('up-chatgpt-1');
+    expect(idNode.className).toContain('font-mono');
+  });
+
+  it('omits upstream metadata rows when the record has no upstream and localizes meta errors', () => {
+    const errored: DumpRecord = {
+      ...record,
+      meta: {
+        ...record.meta,
+        status: null,
+        error: { kind: 'upstream' },
+      },
+    };
+    renderInApp(<RequestDetailPanel record={errored} recordId="detail" error={null} collected={null} upstreamCollected={null} retainLastRecord={false} />);
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('requests.diagnostics', { count: '1' }) }));
+    expect(screen.queryByText(i18n.t('requests.upstreamKind'))).toBeNull();
+    expect(screen.queryByText(i18n.t('requests.upstreamId'))).toBeNull();
+    expect(screen.getByText(i18n.t('requests.errors.upstream'))).toBeTruthy();
+    expect(screen.queryByText('upstream error')).toBeNull();
+  });
+});

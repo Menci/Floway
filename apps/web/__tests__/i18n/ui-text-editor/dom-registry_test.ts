@@ -69,7 +69,7 @@ describe('UiTextEditorDomRegistry', () => {
 
     const input = document.createElement('input');
     input.setAttribute('aria-label', wrapWithKeyMarkers('Applies to', 'permissions.fields.principal'));
-    input.value = wrapWithKeyMarkers('All visible principals', 'permissions.filters.allPrincipals');
+    input.value = wrapWithKeyMarkers('All users and groups', 'permissions.filters.allPrincipals');
 
     container.append(disclosure, description, input);
     document.body.append(container);

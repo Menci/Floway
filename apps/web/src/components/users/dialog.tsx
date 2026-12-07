@@ -136,7 +136,7 @@ export function UserDialog(props: UserDialogProps) {
         name="username"
         render={({ field }) => (
           <Field
-            hint={t('directory.users.form.usernameHint')}
+            hint={errors.username ? undefined : t('directory.users.form.usernameHint')}
             label={t('directory.users.form.username')}
             validationMessage={errors.username?.message ? t(errors.username.message) : undefined}
             validationState={errors.username ? 'error' : 'none'}
@@ -174,9 +174,6 @@ export function UserDialog(props: UserDialogProps) {
         header={t('directory.users.form.administrator')}
         icon={<PersonRibbon24Regular />}
       />
-      {mode === 'create' && (
-        <MessageBar intent="info"><MessageBarBody>{t('directory.users.createdDefaultKey')}</MessageBarBody></MessageBar>
-      )}
       {/* A new user holds no rule of their own, so without a group a
           non-administrator starts with no upstream at all. */}
       {mode === 'create' && !values.isAdmin && values.groupIds.length === 0 && (

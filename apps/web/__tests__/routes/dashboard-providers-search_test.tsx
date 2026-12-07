@@ -3,6 +3,7 @@ import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { OutcomeToastProvider } from '../../src/components/ui/outcome-toast';
+import { i18n } from '../../src/i18n';
 import DashboardProvidersSearch, { clientLoader } from '../../src/routes/dashboard-providers-search';
 import { useAuthStore } from '../../src/stores/auth-store';
 import { stubLocalStorage } from '../local-storage-stub';
@@ -66,7 +67,7 @@ const pressTest = async (respond: () => Response) => {
 };
 
 describe('what a failed search test says', () => {
-  it('reads the probe verdict out of the structured 400 body', async () => {
+  it('renders the probe verdict flat inside the results panel with a panel dismiss control', async () => {
     await pressTest(() => Response.json({
       ok: false,
       backend: 'tavily',
@@ -74,8 +75,26 @@ describe('what a failed search test says', () => {
       error: { code: 'unauthorized', message: 'Invalid API key.' },
     }, { status: 400 }));
 
+    expect(screen.getByRole('heading', { level: 1, name: i18n.t('search.title') })).toBeTruthy();
+    expect(screen.getByLabelText(i18n.t('search.apiKeyLabel')).getAttribute('placeholder')).toBeNull();
     expect(screen.getByText('unauthorized')).toBeTruthy();
     expect(screen.getByText('Invalid API key.')).toBeTruthy();
+
+    const dismissButtons = screen.getAllByRole('button', { name: i18n.t('common.dismiss') });
+    expect(dismissButtons).toHaveLength(1);
+    await act(async () => { dismissButtons[0]?.click(); });
+    expect(screen.queryByRole('heading', { name: i18n.t('search.testResults') })).toBeNull();
+  });
+
+  it('shows the dedicated empty-results copy when a probe succeeds with zero matches', async () => {
+    await pressTest(() => Response.json({
+      ok: true,
+      backend: 'tavily',
+      query: 'floway',
+      results: [],
+    }));
+
+    expect(screen.getByText(i18n.t('search.testNoResults'))).toBeTruthy();
   });
 
   it('names what a gateway crash reported, not the envelope around it', async () => {

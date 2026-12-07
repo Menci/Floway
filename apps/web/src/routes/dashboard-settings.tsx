@@ -12,13 +12,13 @@ import { requireDashboardSession } from './guards';
 import { changeOwnPassword, updateOwnPreferences } from '../api/auth';
 import { DashboardPageHeader } from '../components/ui/dashboard-page-header';
 import { DialogShell } from '../components/ui/dialog-shell';
-import { Dropdown, Input, Switch } from '../components/ui/fluent-form-controls';
+import { Dropdown, Input } from '../components/ui/fluent-form-controls';
 import { SETTINGS_PAGE_CLASS, SETTINGS_SECTION_HEADER_CLASS } from '../components/ui/layout';
 import { LocalLanguageZiIcon } from '../components/ui/local-language-zi-icon';
 import { OutcomeMessageBar } from '../components/ui/outcome-message-bar';
 import { useOutcomeToasts } from '../components/ui/outcome-toast';
 import { SectionHeader } from '../components/ui/section-header';
-import { SettingsCard } from '../components/ui/settings-card';
+import { SettingsCard, SettingsSwitch } from '../components/ui/settings-card';
 import { fluentComponents } from '../fluent';
 import { browserLanguage, languageNames, normalizeLanguage, supportedLanguages } from '../i18n/languages';
 import { getAltKeyLabel, syncUiTextEditorPreference } from '../i18n/ui-text-editor/mirror';
@@ -101,6 +101,9 @@ export default function DashboardSettings() {
           icon={<LockClosed24Regular />}
           onClick={() => setPasswordOpen(true)}
         />
+
+        <div className={SETTINGS_SECTION_HEADER_CLASS}><SectionHeader level={4} title={t('settings.account.developer')} /></div>
+        <DeveloperSection />
       </div>
 
       <PasswordDialog onOpenChange={setPasswordOpen} open={passwordOpen} />
@@ -108,12 +111,11 @@ export default function DashboardSettings() {
   );
 }
 
-type AppearancePreferences = Pick<UserPreferences, 'quotaDisplay' | 'language' | 'uiTextEditor'>;
+type AppearancePreferences = Pick<UserPreferences, 'quotaDisplay' | 'language'>;
 
-const pickAppearancePreferences = ({ quotaDisplay, language, uiTextEditor }: UserPreferences): AppearancePreferences => ({
+const pickAppearancePreferences = ({ quotaDisplay, language }: UserPreferences): AppearancePreferences => ({
   quotaDisplay,
   language,
-  uiTextEditor,
 });
 
 // SettingsCard rows carry the choice; the save is one action for the group, as
@@ -128,9 +130,7 @@ function PreferencesSection() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const dirty = draft.quotaDisplay !== saved.quotaDisplay
-    || draft.language !== saved.language
-    || draft.uiTextEditor !== saved.uiTextEditor;
+  const dirty = draft.quotaDisplay !== saved.quotaDisplay || draft.language !== saved.language;
 
   const save = async () => {
     // Nothing to send, so the button answers a press without a request rather
@@ -148,7 +148,6 @@ function PreferencesSection() {
     const next = result.data.preferences;
     replacePreferences(next);
     setDraft(pickAppearancePreferences(next));
-    if (syncUiTextEditorPreference(next.uiTextEditor)) return;
     if (next.language !== null) await setLanguage(next.language);
     else await setLanguage(browserLanguage());
     toasts.succeed(t('settings.account.preferences.saved'));
@@ -198,20 +197,8 @@ function PreferencesSection() {
           <Option text={t('settings.account.preferences.language.browser')} value="browser">{t('settings.account.preferences.language.browser')}</Option>
           {supportedLanguages.map(language => <Option key={language} text={languageNames[language]} value={language}>{languageNames[language]}</Option>)}
         </Dropdown>}
-        description={t('settings.account.preferences.language.description')}
         header={t('common.language')}
         icon={<LocalLanguageZiIcon />}
-      />
-
-      <SettingsCard
-        action={<Switch
-          aria-label={t('settings.account.preferences.uiTextEditor.title')}
-          checked={draft.uiTextEditor}
-          onChange={(_, data) => setDraft(current => ({ ...current, uiTextEditor: data.checked }))}
-        />}
-        description={t('settings.account.preferences.uiTextEditor.description', { key: getAltKeyLabel() })}
-        header={t('settings.account.preferences.uiTextEditor.title')}
-        icon={<Edit24Regular />}
       />
     </div>
 
@@ -222,6 +209,46 @@ function PreferencesSection() {
         {t('settings.account.preferences.save')}
       </Button>
     </div>
+  </>;
+}
+
+function DeveloperSection() {
+  const { t } = useTranslation();
+  const toasts = useOutcomeToasts();
+  const saved = useUserPreferences();
+  const replacePreferences = useAuthStore(state => state.replacePreferences);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const toggleUiTextEditor = async (enabled: boolean) => {
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    const result = await updateOwnPreferences({ uiTextEditor: enabled });
+    setSaving(false);
+    if (result.error) {
+      setError(result.error.message);
+      return;
+    }
+    const next = result.data.preferences;
+    replacePreferences(next);
+    if (syncUiTextEditorPreference(next.uiTextEditor)) return;
+    toasts.succeed(t('settings.account.preferences.saved'));
+  };
+
+  return <>
+    <SettingsCard
+      action={<SettingsSwitch
+        checked={saved.uiTextEditor}
+        disabled={saving}
+        label={t('settings.account.preferences.uiTextEditor.title')}
+        onChange={checked => void toggleUiTextEditor(checked)}
+      />}
+      description={t('settings.account.preferences.uiTextEditor.description', { key: getAltKeyLabel() })}
+      header={t('settings.account.preferences.uiTextEditor.title')}
+      icon={<Edit24Regular />}
+    />
+    {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
   </>;
 }
 

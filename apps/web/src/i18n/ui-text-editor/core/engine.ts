@@ -44,6 +44,22 @@ export interface ImportResult {
   changed: boolean;
 }
 
+export type UiTextImportErrorCode =
+  | 'notInitialized'
+  | 'invalidSyntax'
+  | 'invalidFormat'
+  | 'unsupportedVersion';
+
+export class UiTextImportError extends Error {
+  readonly code: UiTextImportErrorCode;
+
+  constructor(code: UiTextImportErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'UiTextImportError';
+    this.code = code;
+  }
+}
+
 export interface UiTextEditorState<Lang extends string = string> {
   initialized: boolean;
   originals: Record<Lang, Map<string, string>>;
@@ -556,21 +572,26 @@ export const createUiTextEditorEngine = <Lang extends string>(
 
     importFromJson: rawJson => {
       if (!state.initialized) {
-        throw new Error('Editor store is not initialized.');
+        throw new UiTextImportError('notInitialized', 'Editor store is not initialized.');
       }
 
-      const parsed = JSON.parse(rawJson) as unknown;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawJson) as unknown;
+      } catch (error) {
+        throw new UiTextImportError('invalidSyntax', 'Invalid JSON syntax.', { cause: error });
+      }
       let rawItems: unknown[];
       if (Array.isArray(parsed)) {
         rawItems = parsed;
       } else if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { entries?: unknown }).entries)) {
         const version = (parsed as { version?: unknown }).version;
         if (version !== undefined && version !== 1) {
-          throw new TypeError(`Unsupported export version: ${String(version)}.`);
+          throw new UiTextImportError('unsupportedVersion', `Unsupported export version: ${String(version)}.`);
         }
         rawItems = (parsed as { entries: unknown[] }).entries;
       } else {
-        throw new TypeError('Invalid JSON format: expected an object with an "entries" array.');
+        throw new UiTextImportError('invalidFormat', 'Invalid JSON format: expected an object with an "entries" array.');
       }
 
       const importedEntries: Record<string, UiTextEditEntry<Lang>> = {};

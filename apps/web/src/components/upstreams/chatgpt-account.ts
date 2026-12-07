@@ -3,7 +3,7 @@
 // https://github.com/openai/codex/blob/f2bee854a73666e1c3e922a853dda591b1a25fcf/codex-rs/codex-api/src/rate_limits.rs#L27-L100
 // https://github.com/openai/codex/blob/f2bee854a73666e1c3e922a853dda591b1a25fcf/codex-rs/codex-api/src/rate_limits.rs#L217-L228
 
-import { heaviestPercent, type UsageHeavyOrActive, usageStatusFromHeaviest } from './subscription-quota';
+import { heaviestPercent, type UsageHeavyStatus, usageStatusFromHeaviest } from './subscription-quota';
 import type {
   ChatGPTAccountCredentialState,
   ChatGPTQuotaSnapshot,
@@ -132,9 +132,9 @@ type ChatGPTDangerStatus =
   | { tone: 'danger'; reason: 'account-id-mismatch' | 'session-terminated' | 'refresh-failed'; detail?: string }
   | { tone: 'danger'; reason: 'rate-limited'; until: string; detail?: string };
 
-export type AccountStatus = ChatGPTDangerStatus | UsageHeavyOrActive;
+export type AccountStatus = ChatGPTDangerStatus | UsageHeavyStatus;
 
-export const accountStatus = (lookup: CredentialLookup, entries: QuotaEntry[]): AccountStatus => {
+export const accountStatus = (lookup: CredentialLookup, entries: QuotaEntry[]): AccountStatus | null => {
   if (lookup.kind === 'account-id-mismatch') return { tone: 'danger', reason: 'account-id-mismatch' };
   const { credential } = lookup;
   const detail = credential.state_message === undefined ? {} : { detail: credential.state_message };

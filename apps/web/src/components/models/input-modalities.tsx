@@ -15,7 +15,7 @@ export function ModelInputFields({ chat, onChange, disabled = false, readOnly }:
   readOnly: boolean;
 }) {
   const { t } = useTranslation();
-  const imageLabel = useId();
+  const groupLabelId = useId();
   const input = chat?.modalities?.input ?? ['text'] as const;
   const output = chat?.modalities?.output ?? ['text'] as const;
   const inputSwitch = (modality: typeof input[number], label: string) => {
@@ -29,18 +29,16 @@ export function ModelInputFields({ chat, onChange, disabled = false, readOnly }:
       });
     }} />;
   };
-  return <>
-    <div aria-labelledby={imageLabel} className="grid gap-3" role="group">
-      <Text id={imageLabel} weight="semibold">{t('models.editor.imageInput')}</Text>
+  return (
+    <div aria-labelledby={groupLabelId} className="grid gap-3" role="group">
+      <Text id={groupLabelId} weight="semibold">{t('models.editor.inputModalities')}</Text>
       <div className="flex flex-wrap gap-4">
+        {inputSwitch('text', t('models.editor.textInput'))}
         {inputSwitch('image', t('models.editor.imageInput'))}
         {input.includes('image') && <Switch checked={chat?.image_detail_original === true} disabled={disabled} readOnly={readOnly}
           label={t('models.editor.imageDetailOriginal')} onChange={(_, data) => onChange({ image_detail_original: data.checked })} />}
+        {inputSwitch('audio', t('models.editor.audioInput'))}
       </div>
     </div>
-    <div className="flex flex-wrap gap-4">
-      {inputSwitch('text', t('models.editor.textInput'))}
-      {inputSwitch('audio', t('models.editor.audioInput'))}
-    </div>
-  </>;
+  );
 }

@@ -54,9 +54,7 @@ export function RetentionCombobox({
   invalid,
   label,
   offLabel,
-  onBlur,
   onChange,
-  onFocus,
   placeholder,
   presets,
   value,
@@ -69,9 +67,7 @@ export function RetentionCombobox({
   invalid: boolean;
   label: string;
   offLabel: string;
-  onBlur: () => void;
   onChange: (value: MaskedRetentionValue) => RetentionComboboxValue;
-  onFocus: () => void;
   placeholder: string;
   presets: readonly RetentionPreset[];
   value: RetentionComboboxValue;
@@ -181,8 +177,6 @@ export function RetentionCombobox({
     // https://github.com/uNmAnNeR/imaskjs/blob/a02a14b642f70b335e24789e8a187857473a21a5/packages/imask/src/controls/input.ts#L322-L360
     input={{ size: editor.custom.length + 1, value: undefined }}
     listWidth="content"
-    onBlur={onBlur}
-    onFocus={onFocus}
     onOpenChange={(_, data) => setOpen(data.open)}
     onOptionSelect={(_, data) => data.optionValue !== undefined && selectChoice(data.optionValue as Exclude<Choice, 'custom'>)}
     open={open}

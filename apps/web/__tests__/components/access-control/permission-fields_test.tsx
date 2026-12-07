@@ -42,3 +42,12 @@ test.each(['click', 'space'])('re-activating a selected option by %s toggles its
     expect(screen.getByTestId('values').textContent).toBe(source === 'inherited' ? '{}' : '{"Model.Use":true}');
   }
 });
+
+test('omits any unknown inheritance caption when no inherited value exists', () => {
+  const { container } = renderInApp(
+    <PermissionFields disabled={false} onChange={() => {}} permissions={['Model.Use']} values={{}} />,
+  );
+  expect(container.querySelector('[data-inherited-value-icon="branch"]')).toBeNull();
+  expect(container.querySelector('[data-inheritance-unknown]')).toBeNull();
+  expect(screen.getByRole('radiogroup').textContent).toBe('OffOn');
+});

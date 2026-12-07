@@ -63,8 +63,19 @@ describe('preference form', () => {
     const url = new URL(request[0], 'http://localhost');
     expect(url.pathname).toBe('/api/users/me/preferences');
     expect(request[1].method).toBe('PATCH');
-    expect(JSON.parse(String(request[1].body))).toEqual({ quotaDisplay: 'used', language: null, uiTextEditor: false });
+    expect(JSON.parse(String(request[1].body))).toEqual({ quotaDisplay: 'used', language: null });
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('omits a description on Language and places UI text editor under Developer below Security', () => {
+    renderPage();
+    expect(screen.queryByText(/Language used by the dashboard/i)).toBeNull();
+    const headings = screen.getAllByRole('heading', { level: 4 }).map(node => node.textContent);
+    expect(headings).toEqual([
+      i18n.t('settings.account.appearance'),
+      i18n.t('settings.account.security'),
+      i18n.t('settings.account.developer'),
+    ]);
   });
 
   it('persists UI text editor mode and reloads when toggled', async () => {
@@ -73,9 +84,10 @@ describe('preference form', () => {
     renderPage();
 
     fireEvent.click(screen.getByRole('switch', { name: 'UI text editor' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save preferences' }));
 
     await waitFor(() => expect(useAuthStore.getState().session!.user.preferences.uiTextEditor).toBe(true));
+    const request = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(request[1].body))).toEqual({ uiTextEditor: true });
     expect(mirrorTesting.readStored()).toBe(true);
     expect(reload).toHaveBeenCalled();
   });
@@ -91,5 +103,16 @@ describe('preference form', () => {
     await waitFor(() => expect(screen.getByText('Unavailable')).toBeTruthy());
     expect(useAuthStore.getState().session!.user.preferences.quotaDisplay).toBe('remaining');
     expect(i18n.language).toBe('en');
+  });
+
+  it('keeps UI text editor off and reports an error when the server refuses the toggle', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Developer unavailable' }, { status: 503 })));
+    renderPage();
+
+    fireEvent.click(screen.getByRole('switch', { name: 'UI text editor' }));
+
+    await waitFor(() => expect(screen.getByText('Developer unavailable')).toBeTruthy());
+    expect(useAuthStore.getState().session!.user.preferences.uiTextEditor).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
   });
 });

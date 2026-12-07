@@ -62,7 +62,6 @@ export function PerformanceChartSection({
   return <ChartSection
     actions={actions}
     controlsLabel={t('monitoring.performance.series.label')}
-    emptyText={t('monitoring.performance.empty')}
     entries={chart.entries}
     hidden={hidden}
     onHiddenChange={onHiddenChange}

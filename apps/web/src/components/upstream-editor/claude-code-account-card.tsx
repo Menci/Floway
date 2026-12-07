@@ -1,7 +1,7 @@
 import { ArrowClockwiseRegular } from '@fluentui/react-icons';
 
 import { fluentComponents } from '../../fluent';
-import { useTranslation } from '../../i18n/translation';
+import { type TFunction, useTranslation } from '../../i18n/translation';
 import { dateTime, relativeTime } from '../../lib/format-time';
 import { useLocale } from '../../lib/use-locale';
 import { useNow } from '../../lib/use-now';
@@ -14,19 +14,27 @@ import {
   actionableDisabledReason,
   type ClaudeCodeRecord,
   findCredential,
+  planLabel,
   quotaWindows,
   rawEntries,
   readProbeSnapshot,
-  subscriptionLabel,
 } from '../upstreams/claude-code-account';
 import { QuotaProgressRow } from '../upstreams/quota-progress-row';
 import { WALL_CLOCK_REFRESH_MS } from '../upstreams/subscription-quota';
 import { UpstreamKindIcon } from '../upstreams/upstream-kind-badge';
 
 const {
-  Accordion, AccordionHeader, AccordionItem, AccordionPanel, Badge, Button,
+  Accordion, AccordionHeader, AccordionItem, AccordionPanel, Button,
   MessageBar, MessageBarBody, Spinner, Text, Tooltip,
 } = fluentComponents;
+
+const windowStatusLabel = (status: string | null, t: TFunction): string | null => {
+  if (status === null || status === 'allowed') return null;
+  if (status === 'allowed_warning' || status === 'rejected') {
+    return t(`upstreams.editor.claudeCode.windowStatus.${status}`);
+  }
+  return status;
+};
 
 export function ClaudeCodeAccountCard({ onRefreshQuota, probing, readOnly = false, record }: {
   onRefreshQuota: () => void;
@@ -48,13 +56,15 @@ export function ClaudeCodeAccountCard({ onRefreshQuota, probing, readOnly = fals
   const disabledReason = actionableDisabledReason(credential);
 
   const accountUuidShort = shortAccountId(account.accountUuid);
-  const subscription = subscriptionLabel(account.subscriptionType);
+  const plan = planLabel(account);
   const headerRawEntries = rawEntries(quota?.raw);
   const probeExtraEntries = rawEntries(probe?.extras);
   const accessTokenExpiresAt = credential?.accessToken?.expiresAt ?? null;
-  const statusLabel = status.reason === 'heavy'
-    ? t('upstreams.editor.claudeCode.status.heavy', { percent: status.percent })
-    : t(`upstreams.editor.claudeCode.status.${status.reason}`);
+  const statusLabel = status === null
+    ? null
+    : status.reason === 'heavy'
+      ? t('upstreams.editor.claudeCode.status.heavy', { percent: status.percent })
+      : t(`upstreams.editor.claudeCode.status.${status.reason}`);
 
   return <section className="grid gap-4">
     <div className="flex items-start gap-3">
@@ -67,8 +77,7 @@ export function ClaudeCodeAccountCard({ onRefreshQuota, probing, readOnly = fals
               <StatusBadge tone="neutral">{t('upstreams.editor.claudeCode.setupToken')}</StatusBadge>
             </span>
           </Tooltip>}
-          {subscription && <StatusBadge tone="accent">{subscription}</StatusBadge>}
-          {account.rateLimitTier && <Badge appearance="outline" size="large">{account.rateLimitTier}</Badge>}
+          {plan && <StatusBadge tone="accent">{plan}</StatusBadge>}
           <TruncationTooltip content={account.accountUuid} relationship="description">
             {measureRef => <Text size={200} className="winui-focus-rect text-fui-fg3 font-mono mono-size-xs" ref={measureRef} tabIndex={0}>{accountUuidShort}</Text>}
           </TruncationTooltip>
@@ -77,10 +86,10 @@ export function ClaudeCodeAccountCard({ onRefreshQuota, probing, readOnly = fals
           </Tooltip>}
         </div>
       </div>
-      <StatusBadge tone={status.tone}>{statusLabel}</StatusBadge>
+      {status !== null && <StatusBadge tone={status.tone}>{statusLabel}</StatusBadge>}
     </div>
 
-    {status.tone === 'danger' && status.detail && <Text size={200} className="text-fui-fg2">{status.detail}</Text>}
+    {status?.tone === 'danger' && status.detail && <Text size={200} className="text-fui-fg2">{status.detail}</Text>}
 
     {lookup.kind === 'uuid-mismatch' && <MessageBar intent="error"><MessageBarBody>
       {t('upstreams.editor.claudeCode.uuidMismatch', { accountUuid: lookup.expectedAccountUuid })}
@@ -97,12 +106,13 @@ export function ClaudeCodeAccountCard({ onRefreshQuota, probing, readOnly = fals
 
     {windows.length > 0 && <div className="grid gap-3">
       {windows.map(row => {
+        const windowStatus = windowStatusLabel(row.status, t);
         return <QuotaProgressRow
           key={row.key}
           label={t(`upstreams.editor.claudeCode.window.${row.key}`)}
           percent={row.percent}
           quotaDisplay={preferences.quotaDisplay}
-          right={row.status && <Text size={200} className="text-fui-fg3">{row.status}</Text>}
+          right={windowStatus && <Text size={200} className="text-fui-fg3">{windowStatus}</Text>}
           footer={<div className="flex flex-wrap items-baseline justify-between gap-x-3">
             {row.resetAt && <Text size={200} className="text-fui-fg3">
               {t('upstreams.editor.claudeCode.resetsAt', { time: dateTime(row.resetAt, locale) })}
@@ -116,12 +126,9 @@ export function ClaudeCodeAccountCard({ onRefreshQuota, probing, readOnly = fals
     </div>}
 
     <div className="flex flex-wrap items-center gap-2 empty:hidden">
-      {quota?.representativeClaim && <Badge appearance="outline" size="large">
-        {t('upstreams.editor.claudeCode.representative', { claim: quota.representativeClaim })}
-      </Badge>}
-      {quota?.overage?.status === 'allowed' && <StatusBadge tone="success">
+      {quota?.overage?.status === 'allowed' && <Text size={200} className="text-fui-fg2">
         {t('upstreams.editor.claudeCode.overageAllowed')}
-      </StatusBadge>}
+      </Text>}
       {disabledReason && <StatusBadge tone="danger">
         {t('upstreams.editor.claudeCode.disabledReason', { reason: disabledReason })}
       </StatusBadge>}

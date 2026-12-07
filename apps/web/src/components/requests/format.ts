@@ -1,3 +1,4 @@
+import type { TFunction } from '../../i18n/translation';
 import type { DumpErrorMeta, DumpMetadata } from '@floway-dev/gateway/browser';
 
 export type RequestSeverity = 'success' | 'warning' | 'error';
@@ -11,11 +12,18 @@ export const requestSeverity = (status: number | null, error: DumpErrorMeta | nu
 // The status joins the label only where the caller has nowhere else to carry
 // it. The detail panel renders an HttpStatusBadge beside the label, so it omits
 // the argument and gets the bare kind.
-export const errorLabel = (error: DumpErrorMeta | null, status?: number | null): string | null => {
+export const errorLabel = (error: DumpErrorMeta | null, t: TFunction, status?: number | null): string | null => {
   if (!error) return null;
   if (error.kind === 'failed') return error.reason;
-  if (status === undefined) return `${error.kind} error`;
-  return `${error.kind} error ${status === null || status === 0 ? '???' : status}`;
+  const hasStatus = status != null && status > 0;
+  if (error.kind === 'upstream') {
+    return hasStatus
+      ? t('requests.errors.upstreamWithStatus', { status: String(status) })
+      : t('requests.errors.upstream');
+  }
+  return hasStatus
+    ? t('requests.errors.gatewayWithStatus', { status: String(status) })
+    : t('requests.errors.gateway');
 };
 
 export const totalTokens = (meta: DumpMetadata): number | null => {

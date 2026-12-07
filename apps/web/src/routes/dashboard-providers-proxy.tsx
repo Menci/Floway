@@ -93,9 +93,7 @@ export default function DashboardProvidersProxy({ loaderData }: Route.ComponentP
       // upstreams still pointing at this proxy.
       const referencing = raw && 'referencing_upstream_ids' in raw ? raw.referencing_upstream_ids : [];
       if (referencing.length > 0) {
-        setDeleteError(
-          `${t('proxies.delete.conflict')} ${t('proxies.delete.conflictWithIds', { ids: referencing.join(', ') })}`,
-        );
+        setDeleteError(t('proxies.delete.conflictWithIds', { ids: referencing.join(', ') }));
       } else {
         setDeleteError(result.error.message);
       }

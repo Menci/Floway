@@ -70,7 +70,7 @@ export function OutcomeToastProvider({ children }: PropsWithChildren) {
 
   return (
     <OutcomeToastContext.Provider value={value}>
-      <Toaster toasterId={toasterId} position="top-end" />
+      <Toaster toasterId={toasterId} pauseOnHover position="top-end" />
       {children}
     </OutcomeToastContext.Provider>
   );

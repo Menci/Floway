@@ -122,7 +122,8 @@ interface CountdownProps {
   timeout: number;
 }
 
-// The remaining time, as the bar WinUI would draw it. It is Fluent's timer slot
+// The remaining time before the toast dismisses itself (a departure from WinUI,
+// which puts no progress indicator on notifications). It is Fluent's timer slot
 // rather than a second mechanism beside it: one CSS animation whose duration is
 // the timeout and whose end event is what closes the toast, so pausing the
 // animation pauses the toast, exactly, and resuming carries on from where it

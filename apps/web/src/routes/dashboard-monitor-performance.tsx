@@ -458,8 +458,6 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
               <ChoiceGroup ariaLabel={t('monitoring.performance.percentile.label')} items={performancePercentiles.map(value => ({ value, label: value, to: addressOf({ percentile: value }) }))} onChange={value => setPercentile(value as PerformancePercentile)} value={percentile} />
             </div>
           </div>
-        </Panel>
-        <Panel className="min-w-0">
           <PerformanceChartSection
             actions={
               <TelemetryDisplayOptionsMenu

@@ -154,7 +154,6 @@ export function ChatGPTImportForm({ hasAccount, onImported, record }: {
 
     {tab === 'json' && <div className="grid gap-3">
       <Text size={200} className="text-fui-fg2">{t('upstreams.editor.chatgpt.import.jsonHint')}</Text>
-      <OutcomeMessageBar intent="warning">{t('upstreams.editor.chatgpt.import.jsonWarning')}</OutcomeMessageBar>
       <Field label={t('upstreams.editor.oauth.credentialJson')}>
         <Textarea className="font-mono" rows={8} value={json} onChange={(_, data) => editJson(data.value)} />
       </Field>
@@ -178,16 +177,17 @@ export function ChatGPTImportForm({ hasAccount, onImported, record }: {
                 <Text weight="semibold">
                   {candidate.name ?? candidate.email ?? t('upstreams.editor.chatgpt.import.accountFallback', { index: candidate.sourceIndex + 1 })}
                 </Text>
-                <StatusBadge tone={candidate.renewable ? 'success' : 'warning'}>
-                  {t(candidate.renewable ? 'upstreams.editor.chatgpt.renewable' : 'upstreams.editor.chatgpt.accessOnly')}
-                </StatusBadge>
+                {!candidate.renewable && <StatusBadge tone="warning">
+                  {t('upstreams.editor.chatgpt.accessOnly')}
+                </StatusBadge>}
               </div>
               <Text size={200} className="text-fui-fg3 font-mono mono-size-xs">
                 {candidate.chatgptAccountId ?? t('upstreams.editor.chatgpt.unknownAccountId')}
               </Text>
-              <Text size={200} className="text-fui-fg3">
-                {`${candidate.planType ?? t('upstreams.editor.chatgpt.unknownPlan')} · ${candidateExpiry(candidate)}`}
-              </Text>
+              <div className="flex flex-wrap gap-x-3 text-fui-fg3">
+                <Text size={200}>{candidate.planType ?? t('upstreams.editor.chatgpt.unknownPlan')}</Text>
+                <Text size={200}>{candidateExpiry(candidate)}</Text>
+              </div>
               {candidate.issues.map(issue => <Text key={issue} size={200} className="text-fui-danger-fg">{issue}</Text>)}
             </div>}
           />)}
