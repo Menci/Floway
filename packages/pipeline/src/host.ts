@@ -16,14 +16,14 @@ const BACKGROUND_ERROR_LABELS: Readonly<Record<BackgroundErrorSource, string>> =
   'detached-worker': 'detached worker',
 };
 
-export type HostScopeOptions = Omit<CoreHostScopeOptions, 'onBackgroundError'>;
+export type HostScopeOptions = Omit<CoreHostScopeOptions, 'assertions' | 'onBackgroundError'>;
 
 export const createHostScope = (options: HostScopeOptions): HostScope => {
   const sink = redactLogSink(options.onLog ?? defaultLogSink);
   return createCoreHostScope({
     signal: options.signal,
     waitUntil: options.waitUntil,
-    assertions: options.assertions ?? isVitestEnv(),
+    assertions: isVitestEnv(),
     onLog: sink,
     onBackgroundError: (error, source) => {
       sink({
