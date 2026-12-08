@@ -22,11 +22,11 @@ export const createFilterHeadersStage = (
   return upstreamBaseSpace.stage.step({
     name,
     request: {
-      needs: { 'http.headers': required },
-      provides: { 'http.headers': required },
+      needs: { 'inbound.headers': required },
+      provides: { 'inbound.headers': required },
     },
     execute: async (req, scope) => {
-      const filtered = filterHeaders(req['http.headers'], headerName => {
+      const filtered = filterHeaders(req['inbound.headers'], headerName => {
         const lower = headerName.toLowerCase();
         if (exactNames.has(lower)) return true;
         for (const pattern of patterns) {
@@ -37,7 +37,7 @@ export const createFilterHeadersStage = (
       });
       return await scope.next({
         ...req,
-        'http.headers': filtered,
+        'inbound.headers': filtered,
       });
     },
   });

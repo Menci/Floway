@@ -3,10 +3,11 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { buildCopilotHeaders, copilotAuthedFetch, resolveCopilotToken } from '../src/auth.ts';
 import { clearInProcessCopilotTokenCache } from '../src/index.ts';
 import type { CopilotUpstreamState } from '../src/state.ts';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { getHeader, isSecret } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { assertEquals, jsonResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher, type Fetcher, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import type { UpstreamRecord, UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_copilot_test';
 const TOKEN_BASE_URL = 'https://api.individual.githubcopilot.com';

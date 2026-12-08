@@ -63,7 +63,7 @@ test('Claude Code SDK compact request: Claude-agent overrides compact intent, st
     const bg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
     const call = host.run(compiled, {
-      'http.headers': [['x-inbound-client', 'must-not-forward']],
+      'inbound.headers': [['x-inbound-client', 'must-not-forward']],
       upstream: toUpstreamSnapshot(upstream),
       model,
       payload: {

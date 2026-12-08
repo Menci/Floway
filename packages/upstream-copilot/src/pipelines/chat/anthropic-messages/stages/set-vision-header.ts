@@ -1,4 +1,4 @@
-import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../space.ts';
 import { required, setHeader, type Step } from '@floway-dev/pipeline';
 import type { AnthropicMessagesAssistantMessage, AnthropicMessagesUserMessage } from '@floway-dev/protocols/anthropic-messages';
 import { UPSTREAM_OP_SLUG, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';

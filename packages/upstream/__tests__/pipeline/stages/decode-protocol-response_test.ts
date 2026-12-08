@@ -1,31 +1,34 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-  composeUpstreamPipeline,
-  type PreparedUpstreamHttpRequest,
-} from '../../src/pipeline/compose.ts';
-import { textProtocolError } from '../../src/pipeline/http.ts';
-import {
-  NON_BILLABLE_UPSTREAM_OPS,
+  UPSTREAM_OP_SLUG,
   type UpstreamOp,
   type UpstreamStreamError,
-} from '../../src/pipeline/ops.ts';
-import type {
-  UpstreamPipeline,
-  UpstreamPipelineRequest,
-  UpstreamPipelineResponse,
-  UpstreamServices,
-} from '../../src/pipeline/space.ts';
-import { createFilterHeadersStage } from '../../src/pipeline/stages/filter-headers.ts';
+} from '../../../src/pipeline/ops.ts';
+import {
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
+  type UpstreamOpSpace,
+  type UpstreamPipeline,
+  type UpstreamPipelineRequest,
+  type UpstreamPipelineResponse,
+  type UpstreamServices,
+} from '../../../src/pipeline/space.ts';
+import { decodeProtocolResponseStages } from '../../../src/pipeline/stages/decode-protocol-response.ts';
+import { createFilterHeadersStage } from '../../../src/pipeline/stages/filter-headers.ts';
+import { readHttpResponseStage } from '../../../src/pipeline/stages/read-http-response.ts';
+import { sendHttpStage } from '../../../src/pipeline/stages/send-http.ts';
 import {
   compile,
   createHostScope,
-  err,
   getHeaders,
   isStream,
+  required,
   type HostScope,
   type HttpHeaders,
   type Result,
+  type Step,
 } from '@floway-dev/pipeline';
 import {
   stubUpstreamModel,
@@ -34,6 +37,55 @@ import {
 } from '@floway-dev/test-utils';
 
 const textEncoder = new TextEncoder();
+
+const buildTestPipeline = <Op extends UpstreamOp>(
+  op: Op,
+  options: {
+    readonly url?: string;
+    readonly before?: readonly Step<
+      import('../../../src/pipeline/space.ts').UpstreamRequest<Op>,
+      import('../../../src/pipeline/space.ts').UpstreamResponse<Op>,
+      UpstreamServices
+    >[];
+    readonly onInboundHeaders?: (headers: HttpHeaders) => void;
+  } = {},
+): UpstreamPipeline<Op, UpstreamServices> => {
+  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
+  const buildStage = space.stage.step({
+    name: `test:${UPSTREAM_OP_SLUG[op]}:build-http-request`,
+    request: {
+      needs: UPSTREAM_PIPELINE_REQUEST,
+      provides: {
+        'http.url': required,
+        'http.method': required,
+        'http.headers': required,
+        'http.body': required,
+      },
+    },
+    execute: async (req, scope) => {
+      options.onInboundHeaders?.(req['inbound.headers']);
+      return await scope.next({
+        ...req,
+        'http.url': options.url ?? `https://api.example.test/${UPSTREAM_OP_SLUG[op]}`,
+        'http.method': 'POST',
+        'http.headers': [['content-type', 'application/json']],
+        'http.body': { kind: 'none' },
+      });
+    },
+  });
+
+  return space.compose(`test:${UPSTREAM_OP_SLUG[op]}`, {
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      ...(options.before ?? []),
+      buildStage,
+      decodeProtocolResponseStages[op],
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  });
+};
 
 const runUpstreamPipeline = async <Op extends UpstreamOp>(
   pipeline: UpstreamPipeline<Op, UpstreamServices>,
@@ -82,17 +134,9 @@ const runUpstreamPipeline = async <Op extends UpstreamOp>(
   return { response, background };
 };
 
-describe('composeUpstreamPipeline, read-http-response, and decode-protocol-response', () => {
+describe('decode-protocol-response, read-http-response, filter-headers, and send-http', () => {
   test('maps pre-header transport failures to http.head: null and 502 upstream ProtocolError', async () => {
-    const pipeline = composeUpstreamPipeline({
-      op: 'rerank',
-      prepare: ({ upstream }) => ({
-        url: `https://${upstream.id}.example.test/rerank`,
-        method: 'POST',
-        headers: [['content-type', 'application/json']],
-        body: { kind: 'json', value: {} },
-      }),
-    });
+    const pipeline = buildTestPipeline('rerank');
 
     const services = stubUpstreamServices({
       fetcher: () => async () => {
@@ -103,7 +147,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     const { response, background } = await runUpstreamPipeline(
       pipeline,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { sourceProtocol: 'cohere-v2', raw: {}, query: 'q', documents: ['d'] },
@@ -126,15 +170,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
 
   test('preserves already-received HttpResponseHead on post-header body abort with local error source', async () => {
     const controller = new AbortController();
-    const pipeline = composeUpstreamPipeline({
-      op: 'rerank',
-      prepare: () => ({
-        url: 'https://api.example.test/rerank',
-        method: 'POST',
-        headers: [],
-        body: { kind: 'none' },
-      }),
-    });
+    const pipeline = buildTestPipeline('rerank');
 
     const services = stubUpstreamServices({
       fetcher: () => async () => {
@@ -158,7 +194,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     const { response, background } = await runUpstreamPipeline(
       pipeline,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { sourceProtocol: 'cohere-v2', raw: {}, query: 'q', documents: ['d'] },
@@ -179,15 +215,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
   });
 
   test('truncates oversized non-SSE bodies into a 1024-char diagnostic snippet and discards unexpected SSE on scalar ops cleanly', async () => {
-    const chatPipeline = composeUpstreamPipeline({
-      op: 'openaiChatCompletions',
-      prepare: () => ({
-        url: 'https://api.example.test/v1/chat/completions',
-        method: 'POST',
-        headers: [],
-        body: { kind: 'none' },
-      }),
-    });
+    const chatPipeline = buildTestPipeline('openaiChatCompletions');
 
     const htmlServices = stubUpstreamServices({
       fetcher: () => async () => new Response(`<html><body>${'E'.repeat(20_000)}</body></html>`, {
@@ -199,7 +227,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     const { response, background } = await runUpstreamPipeline(
       chatPipeline,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { model: 'm', messages: [{ role: 'user', content: 'hi' }] },
@@ -221,17 +249,8 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     }
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
 
-    // Scalar-only op receiving unexpected 200 text/event-stream must discard the SSE resource cleanly.
     let scalarSseCancelled = false;
-    const embeddingsPipeline = composeUpstreamPipeline({
-      op: 'openaiEmbeddings',
-      prepare: () => ({
-        url: 'https://api.example.test/v1/embeddings',
-        method: 'POST',
-        headers: [],
-        body: { kind: 'none' },
-      }),
-    });
+    const embeddingsPipeline = buildTestPipeline('openaiEmbeddings');
     const sseServices = stubUpstreamServices({
       fetcher: () => async () => new Response(
         new ReadableStream<Uint8Array>({
@@ -246,7 +265,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     const scalarRun = await runUpstreamPipeline(
       embeddingsPipeline,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { model: 'm', input: 'hi' },
@@ -260,15 +279,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
 
   test('completes stream immediately on [DONE] and message_stop while HTTP body stays open, discarding remaining stream with zero custody leak', async () => {
     let chatCancelled = false;
-    const chatPipeline = composeUpstreamPipeline({
-      op: 'openaiChatCompletions',
-      prepare: () => ({
-        url: 'https://api.example.test/v1/chat/completions',
-        method: 'POST',
-        headers: [],
-        body: { kind: 'none' },
-      }),
-    });
+    const chatPipeline = buildTestPipeline('openaiChatCompletions');
 
     const chatServices = stubUpstreamServices({
       fetcher: () => async () => {
@@ -282,7 +293,6 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
                 + 'data: [DONE]\n\n',
               ));
             }
-            // Deliberately keep stream open after [DONE] without closing.
           },
           cancel() {
             chatCancelled = true;
@@ -299,7 +309,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     const chatRun = await runUpstreamPipeline(
       chatPipeline,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { model: 'm', messages: [{ role: 'user', content: 'hi' }] },
@@ -322,15 +332,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     expect(chatRun.background.every(item => item.status === 'fulfilled')).toBe(true);
 
     let anthropicCancelled = false;
-    const anthropicPipeline = composeUpstreamPipeline({
-      op: 'anthropicMessages',
-      prepare: () => ({
-        url: 'https://api.example.test/v1/messages',
-        method: 'POST',
-        headers: [],
-        body: { kind: 'none' },
-      }),
-    });
+    const anthropicPipeline = buildTestPipeline('anthropicMessages');
 
     const anthropicServices = stubUpstreamServices({
       fetcher: () => async () => {
@@ -360,7 +362,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     const anthropicRun = await runUpstreamPipeline(
       anthropicPipeline,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: {
@@ -387,15 +389,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
   });
 
   test('delivers local parse Err during an Ok chunk and cleans up reader on exit', async () => {
-    const pipeline = composeUpstreamPipeline({
-      op: 'openaiChatCompletions',
-      prepare: () => ({
-        url: 'https://api.example.test/v1/chat/completions',
-        method: 'POST',
-        headers: [],
-        body: { kind: 'none' },
-      }),
-    });
+    const pipeline = buildTestPipeline('openaiChatCompletions');
 
     const services = stubUpstreamServices({
       fetcher: () => async () => new Response('data: {not-valid-json\n\ndata: [DONE]\n\n', {
@@ -408,7 +402,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     const { background } = await runUpstreamPipeline(
       pipeline,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { model: 'm', messages: [{ role: 'user', content: 'hi' }] },
@@ -431,20 +425,12 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('applies createFilterHeadersStage in before, emits usageModelKey conditionally, and supports in-place prepare errors', async () => {
+  test('createFilterHeadersStage filters inbound.headers without affecting outbound http.headers', async () => {
     let seenHeadersFiltered: HttpHeaders = [];
-    const filteredPipeline = composeUpstreamPipeline({
-      op: 'openaiEmbeddings',
+    const filteredPipeline = buildTestPipeline('openaiEmbeddings', {
       before: [createFilterHeadersStage(['x-allowed', /^x-custom-/])],
-      prepare: req => {
-        seenHeadersFiltered = req['http.headers'];
-        return {
-          url: 'https://api.example.test/v1/embeddings',
-          method: 'POST',
-          headers: req['http.headers'],
-          body: { kind: 'none' },
-          usageModelKey: 'dispatched-variant-model',
-        };
+      onInboundHeaders: headers => {
+        seenHeadersFiltered = headers;
       },
     });
 
@@ -458,7 +444,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     const filteredRun = await runUpstreamPipeline(
       filteredPipeline,
       {
-        'http.headers': [
+        'inbound.headers': [
           ['X-Allowed', 'yes'],
           ['X-Custom-Trace', 'trace-1'],
           ['X-Blocked', 'no'],
@@ -474,178 +460,12 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
       ['X-Allowed', 'yes'],
       ['X-Custom-Trace', 'trace-1'],
     ]);
-    expect(filteredRun.response.usageModelKey).toBe('dispatched-variant-model');
     expect(filteredRun.response.response).toEqual({ ok: true, value: { data: [] } });
-
-    // When dispatched key matches model.upstreamModelId, usageModelKey is omitted.
-    const sameKeyRun = await runUpstreamPipeline(
-      filteredPipeline,
-      {
-        'http.headers': [],
-        upstream: stubUpstreamSnapshot(),
-        model: stubUpstreamModel({ upstreamModelId: 'dispatched-variant-model' }),
-        payload: { model: 'dispatched-variant-model', input: 'hi' },
-      },
-      jsonOkServices,
-    );
-    expect('usageModelKey' in sameKeyRun.response).toBe(false);
-
-    // On error responses, usageModelKey is omitted even when prepare supplied a different key.
-    const errorServices = stubUpstreamServices({
-      fetcher: () => async () => new Response('{"error":"bad"}', {
-        status: 400,
-        headers: { 'content-type': 'application/json' },
-      }),
-    });
-    const errorRun = await runUpstreamPipeline(
-      filteredPipeline,
-      {
-        'http.headers': [],
-        upstream: stubUpstreamSnapshot(),
-        model: stubUpstreamModel({ upstreamModelId: 'base-model' }),
-        payload: { model: 'base-model', input: 'hi' },
-      },
-      errorServices,
-    );
-    expect(errorRun.response.response.ok).toBe(false);
-    expect('usageModelKey' in errorRun.response).toBe(false);
-
-    // Without header filter stage, inbound headers pass straight into prepare unchanged.
-    let seenHeadersUnfiltered: HttpHeaders = [];
-    const unfilteredPipeline = composeUpstreamPipeline({
-      op: 'openaiEmbeddings',
-      prepare: req => {
-        seenHeadersUnfiltered = req['http.headers'];
-        return {
-          url: 'https://api.example.test/v1/embeddings',
-          method: 'POST',
-          headers: [['content-type', 'application/json']],
-          body: { kind: 'none' },
-        };
-      },
-    });
-    await runUpstreamPipeline(
-      unfilteredPipeline,
-      {
-        'http.headers': [['x-anything', '1']],
-        upstream: stubUpstreamSnapshot(),
-        model: stubUpstreamModel(),
-        payload: { model: 'm', input: 'hi' },
-      },
-      jsonOkServices,
-    );
-    expect(seenHeadersUnfiltered).toEqual([['x-anything', '1']]);
-
-    // In-place prepare error short-circuits before sendHttpStage without dialing.
-    let fetchCalled = false;
-    const rejectPipeline = composeUpstreamPipeline({
-      op: 'openaiEmbeddings',
-      prepare: () => err(textProtocolError(400, 'invalid input', 'local')),
-    });
-    const rejectRun = await runUpstreamPipeline(
-      rejectPipeline,
-      {
-        'http.headers': [],
-        upstream: stubUpstreamSnapshot(),
-        model: stubUpstreamModel(),
-        payload: { model: 'm', input: 'hi' },
-      },
-      stubUpstreamServices({
-        fetcher: () => async () => {
-          fetchCalled = true;
-          return new Response('should not run');
-        },
-      }),
-    );
-    expect(fetchCalled).toBe(false);
-    expect(rejectRun.response['http.head']).toBeNull();
-    expect(rejectRun.response.response.ok).toBe(false);
-    if (!rejectRun.response.response.ok) {
-      expect(rejectRun.response.response.error.source).toBe('local');
-      expect(rejectRun.response.response.error.status).toBe(400);
-    }
-  });
-
-  test('omits usageModelKey on non-billable operations even if a shared prep helper supplies one at runtime', async () => {
-    expect(NON_BILLABLE_UPSTREAM_OPS.has('anthropicMessagesCountTokens')).toBe(true);
-    expect(NON_BILLABLE_UPSTREAM_OPS.has('geminiGenerateContentCountTokens')).toBe(true);
-    expect(NON_BILLABLE_UPSTREAM_OPS.has('alphaSearch')).toBe(true);
-
-    // Shared prep helper simulating an accidental runtime usageModelKey on a non-billable op.
-    const sharedPrepare = () => ({
-      url: 'https://api.example.test/v1/messages/count_tokens',
-      method: 'POST',
-      headers: [['content-type', 'application/json']],
-      body: { kind: 'none' },
-      usageModelKey: 'different-dispatched-model',
-    } as unknown as PreparedUpstreamHttpRequest<'anthropicMessagesCountTokens'>);
-
-    const countTokensPipeline = composeUpstreamPipeline({
-      op: 'anthropicMessagesCountTokens',
-      prepare: sharedPrepare,
-    });
-
-    const countRun = await runUpstreamPipeline(
-      countTokensPipeline,
-      {
-        'http.headers': [],
-        upstream: stubUpstreamSnapshot(),
-        model: stubUpstreamModel({ upstreamModelId: 'base-model' }),
-        payload: {
-          body: { model: 'base-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
-          anthropicBeta: [],
-        },
-      },
-      stubUpstreamServices({
-        fetcher: () => async () => new Response('{"input_tokens":12}', {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }),
-      }),
-    );
-
-    expect(countRun.response.response).toEqual({ ok: true, value: { input_tokens: 12 } });
-    expect('usageModelKey' in countRun.response).toBe(false);
-
-    const alphaSearchPipeline = composeUpstreamPipeline({
-      op: 'alphaSearch',
-      prepare: () => ({
-        url: 'https://api.example.test/v1/search',
-        method: 'POST',
-        headers: [],
-        body: { kind: 'none' },
-        usageModelKey: 'different-search-model',
-      } as unknown as PreparedUpstreamHttpRequest<'alphaSearch'>),
-    });
-
-    const searchRun = await runUpstreamPipeline(
-      alphaSearchPipeline,
-      {
-        'http.headers': [],
-        upstream: stubUpstreamSnapshot(),
-        model: stubUpstreamModel({ upstreamModelId: 'search-base' }),
-        payload: { query: 'floway' },
-      },
-      stubUpstreamServices({
-        fetcher: () => async () => new Response('{"results":[]}', { status: 200 }),
-      }),
-    );
-
-    expect(searchRun.response.response).toEqual({ ok: true, value: { kind: 'json', value: { results: [] } } });
-    expect('usageModelKey' in searchRun.response).toBe(false);
   });
 
   test('consumer breaking out of for-await immediately on terminal Err drains cleanly with zero custody leak', async () => {
     let readerCancelled = false;
-    const pipeline = composeUpstreamPipeline({
-      op: 'openaiChatCompletions',
-      prepare: () => ({
-        url: 'https://api.example.test/v1/chat/completions',
-        method: 'POST',
-        headers: [],
-        body: { kind: 'none' },
-      }),
-    });
+    const pipeline = buildTestPipeline('openaiChatCompletions');
 
     const services = stubUpstreamServices({
       fetcher: () => async () => {
@@ -672,7 +492,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     const { background } = await runUpstreamPipeline(
       pipeline,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { model: 'm', messages: [{ role: 'user', content: 'hi' }] },
@@ -698,15 +518,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
   });
 
   test('propagates mid-stream sendHttpStage transport Err cleanly through stream decoding', async () => {
-    const pipeline = composeUpstreamPipeline({
-      op: 'openaiChatCompletions',
-      prepare: () => ({
-        url: 'https://api.example.test/v1/chat/completions',
-        method: 'POST',
-        headers: [],
-        body: { kind: 'none' },
-      }),
-    });
+    const pipeline = buildTestPipeline('openaiChatCompletions');
 
     const services = stubUpstreamServices({
       fetcher: () => async () => {
@@ -734,7 +546,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     const { background } = await runUpstreamPipeline(
       pipeline,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { model: 'm', messages: [{ role: 'user', content: 'hi' }] },
@@ -767,20 +579,12 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
   });
 
   test('stream-or-json mode selects stream for SSE and JSON for non-SSE responses', async () => {
-    const pipeline = composeUpstreamPipeline({
-      op: 'openaiCompletions',
-      prepare: () => ({
-        url: 'https://api.example.test/v1/completions',
-        method: 'POST',
-        headers: [],
-        body: { kind: 'none' },
-      }),
-    });
+    const pipeline = buildTestPipeline('openaiCompletions');
 
     const jsonRun = await runUpstreamPipeline(
       pipeline,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { model: 'm', prompt: 'hi' },
@@ -801,7 +605,7 @@ describe('composeUpstreamPipeline, read-http-response, and decode-protocol-respo
     await runUpstreamPipeline(
       pipeline,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
         payload: { model: 'm', prompt: 'hi', stream: true },

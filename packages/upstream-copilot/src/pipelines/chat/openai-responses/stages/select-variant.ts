@@ -1,6 +1,6 @@
 import { rawModelFor } from '../../../../models.ts';
-import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
-import { required, type Step } from '@floway-dev/pipeline';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../space.ts';
+import { optional, required, type Step } from '@floway-dev/pipeline';
 import { isFastServiceTier } from '@floway-dev/protocols/common';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
@@ -24,6 +24,10 @@ export const createSelectVariantStage = <Op extends ResponsesOp>(
       needs: { model: required, payload: required },
       provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
     },
+    response: {
+      needs: { response: required },
+      provides: { usageModelKey: optional },
+    },
     execute: async (req, scope) => {
       // `service_tier` naming the accelerated lane — `priority`, or its
       // post-rename synonym `fast` — picks the family's `-fast` raw variant.
@@ -41,11 +45,15 @@ export const createSelectVariantStage = <Op extends ResponsesOp>(
         fast: isFastServiceTier(req.payload.service_tier),
       });
 
-      return await scope.next({
+      const res = await scope.next({
         ...req,
         'copilot.rawModelId': rawModel.id,
         'copilot.headers': [],
       });
+      if (rawModel.id !== req.model.upstreamModelId && res.response.ok) {
+        return { ...res, usageModelKey: rawModel.id };
+      }
+      return res;
     },
   });
 };

@@ -3,9 +3,10 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { config, profile, recentState, record, usage } from './fixtures.ts';
 import { detachKimiCodeProbes, refreshKimiCodeAccountProbe, refreshKimiCodeUsageProbe, runKimiCodeScheduledTask } from '../src/probe.ts';
 import { readKimiCodeUpstreamState } from '../src/state.ts';
+import type { Fetcher } from '@floway-dev/http';
 import type { Logger } from '@floway-dev/pipeline';
 import { stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
-import { toUpstreamSnapshot, type Fetcher, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { toUpstreamSnapshot, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const setupRepo = (initial: unknown = null) => {
   let state = initial;

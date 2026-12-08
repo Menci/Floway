@@ -45,7 +45,7 @@ import {
   type Space,
   type StageScope,
 } from '@floway-dev/pipeline';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
+import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,
@@ -58,7 +58,6 @@ import {
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type FlagDefaults,
-  type HttpRequestBody,
   type HttpResponseHead,
   type ProtocolError,
   type UpstreamOp,
@@ -152,7 +151,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
   op: Op,
   handler: (
     req: {
-      readonly 'http.headers': HttpHeaders;
+      readonly 'inbound.headers': HttpHeaders;
       readonly upstream: ReturnType<typeof makeTestUpstreamSnapshot>;
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
       readonly payload: unknown;

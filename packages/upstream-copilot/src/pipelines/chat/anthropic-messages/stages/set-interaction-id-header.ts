@@ -1,6 +1,6 @@
 import { v4 } from 'uuid';
 
-import { copilotOpSpaces } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../space.ts';
 import { parseUserIdMetadata } from '../lib/claude-code-metadata.ts';
 import { required, setHeader } from '@floway-dev/pipeline';
 

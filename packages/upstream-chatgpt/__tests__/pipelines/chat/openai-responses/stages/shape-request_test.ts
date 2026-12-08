@@ -21,7 +21,7 @@ const runShape = async (
     childRequestSpec: { payload: required },
     childResponseSpec: { 'http.head': required, response: required },
     request: {
-      'http.headers': [],
+      'inbound.headers': [],
       upstream: stubUpstreamSnapshot({ kind: 'chatgpt' }),
       model: stubUpstreamModel({
         id: 'gpt-5.4',

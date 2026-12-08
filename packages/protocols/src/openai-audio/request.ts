@@ -1,5 +1,4 @@
-import type { UploadedFile } from './multipart.ts';
-import type { HttpMultipartPart, HttpRequestBody } from '../pipeline/http.ts';
+import type { HttpMultipartPart, HttpRequestBody, UploadedFile } from '../common/index.ts';
 
 // Buffered multipart carrier for OpenAI-compatible audio transcription.
 // Entries stay ordered and may repeat, matching FormData semantics. Uploaded

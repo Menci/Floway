@@ -1,4 +1,4 @@
-import { composeCopilotBespokePipeline } from '../../dispatch.ts';
+import { composeCopilotPipeline } from '../../compose.ts';
 import { abortOnToolArgumentWhitespaceStage } from './stages/abort-on-tool-argument-whitespace.ts';
 import { attachCacheControlMarkersStage } from './stages/attach-cache-control-markers.ts';
 import { compressImagesStage } from './stages/compress-images.ts';
@@ -9,7 +9,7 @@ import { setVisionHeaderStage } from './stages/set-vision-header.ts';
 // Order matters: payload-mutating stages run first so the header stages see
 // the final outgoing payload, then the header stages populate `copilot.headers`
 // for the upstream call.
-export const copilotOpenAIChatCompletionsPipeline = composeCopilotBespokePipeline({
+export const copilotOpenAIChatCompletionsPipeline = composeCopilotPipeline({
   op: 'openaiChatCompletions',
   name: 'copilot:openai-chat-completions',
   before: [

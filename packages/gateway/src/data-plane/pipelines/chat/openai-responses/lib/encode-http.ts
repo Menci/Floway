@@ -1,7 +1,7 @@
+import { internalDebugErrorFields, toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
-import { internalDebugErrorFields, toInternalDebugError } from '@floway-dev/upstream';
 
 export const OPENAI_RESPONSES_KEEP_ALIVE_INTERVAL_MS = DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 

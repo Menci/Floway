@@ -1,6 +1,5 @@
 import { testFetcher } from './mock-fetch.ts';
 import type {
-  PerformanceTelemetryContext,
   UpstreamModel,
   UpstreamRuntimeRepo,
   UpstreamServices,
@@ -45,14 +44,5 @@ export const stubUpstreamModel = (overrides: Partial<UpstreamModel> = {}): Upstr
   endpoints: { openaiChatCompletions: {}, openaiResponses: {}, anthropicMessages: {} },
   opaqueBlobCompatibilityScope: { bindToUpstream: true },
   enabledFlags: [],
-  ...overrides,
-});
-
-export const mockPerfTelemetryContext = (overrides: Partial<PerformanceTelemetryContext> = {}): PerformanceTelemetryContext => ({
-  keyId: 'test-key',
-  model: 'test-model',
-  upstream: 'test-upstream',
-  operation: 'chat',
-  runtimeLocation: 'SJC',
   ...overrides,
 });

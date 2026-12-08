@@ -1,6 +1,6 @@
 import { compactionResponse } from '../../../../compaction.ts';
-import { copilotOpSpaces } from '../../../dispatch.ts';
-import { err, ok, optional, required } from '@floway-dev/pipeline';
+import { copilotOpSpaces } from '../../../space.ts';
+import { err, ok, required } from '@floway-dev/pipeline';
 import type { OpenAIResponsesResultEx } from '@floway-dev/protocols/openai-responses';
 import { textProtocolError } from '@floway-dev/upstream';
 
@@ -12,18 +12,15 @@ export const reshapeCompactionResponseStage = space.stage.step({
     needs: { payload: required },
   },
   response: {
-    needs: { response: required, usageModelKey: optional },
-    consumes: ['usageModelKey'],
-    provides: { response: required, usageModelKey: optional },
+    needs: { response: required },
+    provides: { response: required },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
-    const { usageModelKey, ...rest } = res;
     try {
       return {
-        ...rest,
-        ...(usageModelKey === undefined ? {} : { usageModelKey }),
+        ...res,
         response: ok(compactionResponse(
           req.payload.input,
           res.response.value as unknown as OpenAIResponsesResultEx,
@@ -32,7 +29,7 @@ export const reshapeCompactionResponseStage = space.stage.step({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return {
-        ...rest,
+        ...res,
         response: err(textProtocolError(502, message, 'upstream')),
       };
     }

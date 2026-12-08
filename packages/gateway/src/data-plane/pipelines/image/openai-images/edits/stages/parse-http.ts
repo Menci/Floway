@@ -4,17 +4,17 @@ import {
 } from '../../../../common/index.ts';
 import { getHeader, required } from '@floway-dev/pipeline';
 import {
+  isBase64ImageDataUrl,
   isJsonMediaType,
   isJsonObject,
   isMultipartFormDataMediaType,
-} from '@floway-dev/protocols/common';
-import type { OpenAIImageEditReference } from '@floway-dev/protocols/openai-images';
-import {
-  isBase64ImageDataUrl,
   type HttpRequestBody,
-  type OpenAIImagesEditsRequest,
-  type OpenAIImagesEditsSource,
-} from '@floway-dev/upstream';
+} from '@floway-dev/protocols/common';
+import type {
+  OpenAIImageEditReference,
+  OpenAIImagesEditsRequest,
+  OpenAIImagesEditsSource,
+} from '@floway-dev/protocols/openai-images';
 
 const openaiImageEditSource = (value: unknown, path: string): OpenAIImagesEditsSource | string => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {

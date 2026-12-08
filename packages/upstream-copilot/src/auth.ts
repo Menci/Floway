@@ -1,6 +1,12 @@
 import { githubApiOrigin } from './github-host.ts';
 import { readCopilotUpstreamState, type CopilotTokenEntry, type CopilotUpstreamState } from './state.ts';
 import {
+  isAbortError,
+  type Fetcher,
+  type FetchInit,
+  type HttpHeaderLines,
+} from '@floway-dev/http';
+import {
   deleteHeader,
   err,
   headersFromWebHeaders,
@@ -12,12 +18,8 @@ import {
 } from '@floway-dev/pipeline';
 import {
   headersToWireLines,
-  isAbortError,
   parseBufferedHttpBody,
   textProtocolError,
-  type Fetcher,
-  type FetchInit,
-  type HttpHeaderLines,
   type ProtocolError,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';

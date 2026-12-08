@@ -1,5 +1,5 @@
 import { copilotRawModelId } from '../../../../model-name.ts';
-import { copilotOpSpaces } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../space.ts';
 import { ok, required, transformStream } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesPayload,

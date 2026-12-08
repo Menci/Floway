@@ -147,7 +147,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
       const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
       const call = host.run(compile(sourceBody), {
-        'http.headers': [],
+        'inbound.headers': [],
         candidate,
         upstream: candidate.upstream,
         model: candidate.model,

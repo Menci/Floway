@@ -37,5 +37,16 @@ export {
   type JsonNumber,
   type JsonObject,
 } from './json.ts';
+export {
+  base64ToBytes,
+  bytesToBase64,
+  isBase64ImageDataUrl,
+  parseBase64ImageDataUrl,
+} from './image-data-url.ts';
+export type {
+  HttpMultipartPart,
+  HttpRequestBody,
+  UploadedFile,
+} from './request-body.ts';
 export { captureExtras } from './reassemble-extras.ts';
 export type { OpenWire } from './open-wire.ts';

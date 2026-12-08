@@ -1,4 +1,5 @@
-import { decodeForgivingBase64, encodeBase64, isImageMediaType, mediaTypeEssence } from '@floway-dev/protocols/common';
+import { decodeForgivingBase64, encodeBase64 } from './base-encoding.ts';
+import { isImageMediaType, mediaTypeEssence } from './media-type.ts';
 
 export const base64ToBytes = (value: string): Uint8Array<ArrayBuffer> => {
   return new Uint8Array(decodeForgivingBase64(value));

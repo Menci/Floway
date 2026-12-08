@@ -1,3 +1,4 @@
+import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import {
   gatewayHttpSpaces,
@@ -33,7 +34,6 @@ import {
 import {
   jsonProtocolError,
   sseHttpBody,
-  toInternalDebugError,
   type HttpResponseHead,
 } from '@floway-dev/upstream';
 

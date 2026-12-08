@@ -7,10 +7,10 @@ import {
   type ChatGPTAccessTokenEntry,
   type ChatGPTAccountCredential,
 } from './state.ts';
+import type { Fetcher } from '@floway-dev/http';
 import {
   resolveOAuthAccessToken,
   UpstreamGoneError,
-  type Fetcher,
   type OAuthAccountState,
   type OAuthDetach,
   type OAuthTokenResolution,

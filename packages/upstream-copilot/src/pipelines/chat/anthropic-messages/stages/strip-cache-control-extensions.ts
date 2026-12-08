@@ -1,4 +1,4 @@
-import { copilotOpSpaces } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../space.ts';
 import { required } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 

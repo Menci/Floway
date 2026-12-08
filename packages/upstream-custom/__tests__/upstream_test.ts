@@ -1,14 +1,13 @@
 import { describe, expect, test } from 'vitest';
 
 import { customUpstreamPlugin } from '../src/index.ts';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { compile, createHostScope, ok, type HostScope } from '@floway-dev/pipeline';
 import type { ModelPricing } from '@floway-dev/protocols/common';
 import { parseRerankRequest } from '@floway-dev/protocols/rerank';
 import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import {
-  directFetcher,
   toUpstreamSnapshot,
-  type Fetcher,
   type UpstreamModelConfig,
   type UpstreamOp,
   type UpstreamPipelineRequest,
@@ -205,7 +204,7 @@ describe('customUpstreamPlugin', () => {
     const res = await runCustomPipeline(
       'rerank',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: parseRerankRequest('cohere-v1', { model: 'public-reranker', query: 'query', documents: ['one'], top_n: 1 }).request,
@@ -256,7 +255,7 @@ describe('customUpstreamPlugin', () => {
     const chatErrors: string[] = [];
     await runCustomPipeline(
       'openaiChatCompletions',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', messages: [{ role: 'user', content: 'hi' }], n: 2 } },
+      { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', messages: [{ role: 'user', content: 'hi' }], n: 2 } },
       fetcher,
       async (res, host) => {
         expect(res.response.ok).toBe(true);
@@ -270,7 +269,7 @@ describe('customUpstreamPlugin', () => {
 
     await runCustomPipeline(
       'openaiResponses',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', input: [] } },
+      { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', input: [] } },
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
@@ -281,7 +280,7 @@ describe('customUpstreamPlugin', () => {
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: snapshot,
         model: model!,
         payload: {
@@ -299,7 +298,7 @@ describe('customUpstreamPlugin', () => {
     const countRes = await runCustomPipeline(
       'anthropicMessagesCountTokens',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: snapshot,
         model: model!,
         payload: {
@@ -312,7 +311,7 @@ describe('customUpstreamPlugin', () => {
     expect('usageModelKey' in countRes).toBe(false);
     await runCustomPipeline(
       'openaiEmbeddings',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', input: 'hi' } },
+      { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', input: 'hi' } },
       fetcher,
     );
 

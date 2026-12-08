@@ -1,3 +1,4 @@
+import { toInternalDebugError } from '../../../shared/internal-error.ts';
 import { filterResponseHeaders } from '../../common/index.ts';
 import { rerankCoreSpace, type RerankUsage } from '../space.ts';
 import { err, ok, optional, required } from '@floway-dev/pipeline';
@@ -7,7 +8,7 @@ import {
   parseRerankUsage,
   renderRerankResponse,
 } from '@floway-dev/protocols/rerank';
-import { jsonProtocolError, toInternalDebugError } from '@floway-dev/upstream';
+import { jsonProtocolError } from '@floway-dev/upstream';
 
 // Inspects buffered upstream responses, extracts rerank usage into a typed
 // response field, and performs cross-dialect response translation below

@@ -1,6 +1,4 @@
 import type { DownstreamHttpResponseBody, HttpTransportError } from './http.ts';
-import type { OpenAIAudioTranscriptionRequest } from '../body/audio.ts';
-import type { OpenAIImagesEditsRequest } from '../body/images.ts';
 import type { Stream } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesPayload,
@@ -12,7 +10,10 @@ import type {
   GeminiGenerateContentPayload,
   GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
-import type { OpenAIAudioTranscriptionStreamItem } from '@floway-dev/protocols/openai-audio';
+import type {
+  OpenAIAudioTranscriptionRequest,
+  OpenAIAudioTranscriptionStreamItem,
+} from '@floway-dev/protocols/openai-audio';
 import type {
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsStreamEventEx,
@@ -24,6 +25,7 @@ import type {
 } from '@floway-dev/protocols/openai-completions';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
 import type {
+  OpenAIImagesEditsRequest,
   OpenAIImagesGenerationsPayload,
   OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
@@ -39,8 +41,6 @@ export interface AnthropicMessagesUpstreamPayload {
   readonly body: AnthropicMessagesPayload;
   readonly anthropicBeta: readonly string[];
 }
-
-export type { OpenAIAudioTranscriptionStreamItem };
 
 export interface UpstreamOpMap {
   readonly openaiChatCompletions: {
@@ -147,14 +147,3 @@ export const UPSTREAM_OP_SLUG = Object.freeze({
   decision: 'decision',
   alphaSearch: 'alpha-search',
 } as const satisfies Record<UpstreamOp, string>);
-
-export type NonBillableUpstreamOp =
-  | 'anthropicMessagesCountTokens'
-  | 'geminiGenerateContentCountTokens'
-  | 'alphaSearch';
-
-export const NON_BILLABLE_UPSTREAM_OPS: ReadonlySet<UpstreamOp> = new Set<NonBillableUpstreamOp>([
-  'anthropicMessagesCountTokens',
-  'geminiGenerateContentCountTokens',
-  'alphaSearch',
-]);

@@ -38,6 +38,7 @@ import {
   isOpenAIImagesCompletedEvent,
   isOpenAIImagesErrorEvent,
   isOpenAIImagesPartialImageEvent,
+  type OpenAIImagesEditsRequest,
   type OpenAIImagesGenerationsPayload,
   type OpenAIImagesStreamItem,
 } from '@floway-dev/protocols/openai-images';
@@ -54,7 +55,6 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   hasFlag,
-  type OpenAIImagesEditsRequest,
   type ProtocolError,
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
@@ -1112,12 +1112,12 @@ const runImageSubRequestWithRetries = async function* (args: {
   for (let retry = 0; ; retry += 1) {
     const sub = isEdit
       ? await producerCtx.openSubRequest(producerCtx.subRequests.imageEdits, {
-          'http.headers': [],
+          'inbound.headers': [],
           modelId: config.model,
           payload: editRequest!,
         })
       : await producerCtx.openSubRequest(producerCtx.subRequests.imageGenerations, {
-          'http.headers': [],
+          'inbound.headers': [],
           modelId: config.model,
           payload: generationsPayload!,
         });

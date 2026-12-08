@@ -1,5 +1,4 @@
 import type {
-  HttpRequestBody,
   HttpResponseHead,
   HttpTransportError,
   ProtocolError,
@@ -14,8 +13,8 @@ import type {
 import type { FlagOverrides } from '../catalog/flags.ts';
 import type { ModelPrefixConfig } from '../catalog/model-prefix.ts';
 import type { ProxyFallbackEntry, UpstreamKind, UpstreamModel, UpstreamRecord } from '../catalog/model.ts';
-import type { Fetcher } from '../fetch.ts';
 import type { UpstreamRuntimeRepo } from '../repo.ts';
+import type { Fetcher } from '@floway-dev/http';
 import {
   defineSpace,
   optional,
@@ -27,6 +26,7 @@ import {
   type Space,
 } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 
 // Immutable operator configuration snapshot for a single upstream. Excludes
 // volatile runtime state and live services so request fields remain pure data.
@@ -73,9 +73,12 @@ export interface UpstreamServices {
 }
 
 export interface UpstreamBaseRequest {
-  'http.headers': HttpHeaders;
+  // Client passthrough headers entering from gateway; kept separate from
+  // outbound `'http.headers'` so unfiltered client headers cannot reach the wire.
+  'inbound.headers': HttpHeaders;
   'http.url': string;
   'http.method': string;
+  'http.headers': HttpHeaders;
   'http.body': HttpRequestBody;
   upstream: UpstreamSnapshot;
   model: UpstreamModel;
@@ -104,7 +107,7 @@ export interface UpstreamResponse<Op extends UpstreamOp> extends UpstreamBaseRes
 }
 
 export const UPSTREAM_PIPELINE_REQUEST = {
-  'http.headers': required,
+  'inbound.headers': required,
   upstream: required,
   model: required,
   payload: required,

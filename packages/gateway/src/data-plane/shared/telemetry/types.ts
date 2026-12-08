@@ -1,7 +1,7 @@
 import type { ModelPricing } from '@floway-dev/protocols/common';
 
-// Model identity attached to every provider result at the provider boundary
-// so the identity is decided once.
+// Model identity computed by gateway metering for each dispatched attempt so
+// usage, dump, and pricing share one attribution record.
 export interface TelemetryModelIdentity {
   model: string;
   upstream: string;

@@ -4,6 +4,7 @@ import { clearInProcessCopilotTokenCache } from '../src/auth.ts';
 import { copilotUpstreamPlugin } from '../src/index.ts';
 import { emptyKnownModels, mergeKnownModels } from '../src/known-models.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from '../src/state.ts';
+import { directFetcher } from '@floway-dev/http';
 import { compile, createHostScope, getHeader, isStream, type HttpHeaders, type Result, type Stream } from '@floway-dev/pipeline';
 import { createInMemoryImageProcessor } from '@floway-dev/platform';
 import { PROMPT_TOO_LONG_MESSAGE } from '@floway-dev/protocols/anthropic-messages';
@@ -18,7 +19,6 @@ import {
   withMockedFetch,
 } from '@floway-dev/test-utils';
 import {
-  directFetcher,
   hasFlag,
   toUpstreamSnapshot,
   type UpstreamModel,
@@ -112,7 +112,7 @@ const runCopilotPipeline = async <Op extends UpstreamOp>(
     imageProcessor: createInMemoryImageProcessor(),
   });
   const call = host.run(compiled, {
-    'http.headers': options.headers ?? [],
+    'inbound.headers': options.headers ?? [],
     upstream: toUpstreamSnapshot(upstreamRecord),
     model,
     payload,

@@ -3,12 +3,11 @@ import { describe, expect, test } from 'vitest';
 import { assertCustomUpstreamRecord } from '../src/config.ts';
 import { customFetchModels } from '../src/fetch.ts';
 import { customUpstreamPlugin } from '../src/index.ts';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { compile, createHostScope, type HostScope } from '@floway-dev/pipeline';
 import { jsonResponse, sseResponse, stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import {
-  directFetcher,
   toUpstreamSnapshot,
-  type Fetcher,
   type UpstreamOp,
   type UpstreamPipelineRequest,
   type UpstreamPipelineResponse,
@@ -102,7 +101,7 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: snapshot,
         model,
         payload: { body: { model: 'm-1', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] },
@@ -117,7 +116,7 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'anthropicMessagesCountTokens',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: snapshot,
         model,
         payload: { body: { model: 'm-1', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] },
@@ -127,7 +126,7 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'openaiResponsesCompact',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: snapshot,
         model,
         payload: { model: 'm-1', input: [] },
@@ -137,7 +136,7 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'alphaSearch',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: snapshot,
         model,
         payload: { query: 'hi' },
@@ -147,7 +146,7 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'openaiChatCompletions',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: snapshot,
         model,
         payload: { model: 'm-1', messages: [{ role: 'user', content: 'hi' }] },
@@ -192,14 +191,14 @@ describe('custom transport URLs and auth styles', () => {
         return new Response('{}', { status: 200 });
       },
       async () => {
-        await customFetchModels(config, { method: 'GET' }, { fetcher: directFetcher });
+        await customFetchModels(config, { method: 'GET' }, directFetcher);
       },
     );
 
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: stubUpstreamModel({ upstreamModelId: 'claude' }),
         payload: { body: { model: 'claude', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] },
@@ -253,7 +252,7 @@ describe('custom transport URLs and auth styles', () => {
 
     await runCustomPipeline(
       'openaiChatCompletions',
-      { 'http.headers': [], upstream: snapshot, model, payload: { model: 'local', messages: [{ role: 'user', content: 'hi' }] } },
+      { 'inbound.headers': [], upstream: snapshot, model, payload: { model: 'local', messages: [{ role: 'user', content: 'hi' }] } },
       fetcher,
       async (res, host) => {
         if (res.response.ok) {
@@ -264,7 +263,7 @@ describe('custom transport URLs and auth styles', () => {
     await runCustomPipeline(
       'anthropicMessages',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: snapshot,
         model,
         payload: { body: { model: 'local', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] },

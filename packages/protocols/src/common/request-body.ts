@@ -1,0 +1,16 @@
+export interface UploadedFile {
+  readonly name: string;
+  readonly mediaType: string;
+  readonly bytes: Uint8Array;
+}
+
+export interface HttpMultipartPart {
+  readonly name: string;
+  readonly value: string | UploadedFile;
+}
+
+export type HttpRequestBody =
+  | { readonly kind: 'json'; readonly value: unknown }
+  | { readonly kind: 'multipart'; readonly parts: readonly HttpMultipartPart[] }
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'none' };

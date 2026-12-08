@@ -24,7 +24,8 @@
 import { type OllamaUpstreamConfig } from './config.ts';
 import { ollamaFetchMe } from './fetch.ts';
 import { type OllamaAccountEntry, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
-import { type Fetcher, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
+import type { UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 // A subscription changes on a billing boundary at most, so this refreshes on a
 // wholly different cadence from the usage windows beside it: an upstream
@@ -41,7 +42,7 @@ export const fetchOllamaAccount = async (
   const response = await ollamaFetchMe(
     config,
     { method: 'POST', headers: new Headers({ accept: 'application/json' }), body: '{}' },
-    { fetcher },
+    fetcher,
   );
   const rawText = await response.text();
   if (!response.ok) {

@@ -1,28 +1,11 @@
-import { parseBufferedHttpBody } from './body/http.ts';
 import type { DownstreamHttpResponseBody, ProtocolError } from './pipeline/http.ts';
-import { getHeader, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
+import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 
 // Bounded well below workerd's 30-second waitUntil ceiling so a hung refresh
 // cannot outlive isolate teardown or keep an in-isolate registry entry alive.
 export const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
 
-const textEncoder = new TextEncoder();
-
-type BufferedErrorBody = Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
-
-const normalizeRateLimitBody = (
-  body: BufferedErrorBody | Uint8Array | string | null | undefined,
-  headers?: HttpHeaders,
-): BufferedErrorBody => {
-  if (body === undefined || body === null) return { kind: 'none' };
-  if (typeof body === 'string') {
-    return parseBufferedHttpBody(textEncoder.encode(body), headers === undefined ? undefined : getHeader(headers, 'content-type'));
-  }
-  if (body instanceof Uint8Array) {
-    return parseBufferedHttpBody(body, headers === undefined ? undefined : getHeader(headers, 'content-type'));
-  }
-  return body;
-};
+export type OAuthBufferedErrorBody = Exclude<DownstreamHttpResponseBody, { readonly kind: 'sse' }>;
 
 export type OAuthDetach = (worker: () => void | Promise<void>) => void;
 
@@ -38,14 +21,14 @@ export class OAuthRefreshTimeoutError extends Error {
 
 export class OAuthTokenRateLimitError extends Error {
   readonly status: number;
-  readonly body: BufferedErrorBody;
+  readonly body: OAuthBufferedErrorBody;
   readonly retryAfter: string | null;
   readonly headers: HttpHeaders;
 
   constructor(args: {
     readonly status?: number;
     readonly message: string;
-    readonly body?: BufferedErrorBody | Uint8Array | string | null;
+    readonly body?: OAuthBufferedErrorBody;
     readonly retryAfter?: string | null;
     readonly headers?: HttpHeaders;
   }) {
@@ -61,7 +44,7 @@ export class OAuthTokenRateLimitError extends Error {
       headers = setHeader(headers, 'retry-after', retryAfter);
     }
     this.headers = headers;
-    this.body = normalizeRateLimitBody(args.body, headers);
+    this.body = args.body ?? { kind: 'none' };
   }
 
   toProtocolError(): ProtocolError {
@@ -74,7 +57,7 @@ export const isOAuthTokenRateLimitError = (error: unknown): error is OAuthTokenR
 
 export const oauthRateLimitProtocolError = (
   status: number,
-  body: BufferedErrorBody | Uint8Array | string | null,
+  body: OAuthBufferedErrorBody,
   retryAfterHeader?: string | null,
   extraHeaders?: HttpHeaders,
 ): ProtocolError => {
@@ -87,7 +70,7 @@ export const oauthRateLimitProtocolError = (
   return {
     status,
     source: 'upstream',
-    body: normalizeRateLimitBody(body, headers),
+    body,
     ...(headers.length === 0 ? {} : { headers }),
   };
 };

@@ -4,8 +4,9 @@ import { createUpstreamRuntimeRepo, getRepo } from '../repo/index.ts';
 import { isModelsCacheDue, MODEL_CATALOG_REVISION } from '../repo/models-cache-contract.ts';
 import { modelsRefreshRetryAt } from '../repo/models-refresh-backoff.ts';
 import type { StoredUpstreamRecord, UpstreamModelEntry } from '../repo/types.ts';
+import type { Fetcher } from '@floway-dev/http';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import { UpstreamModelsUnavailableError, type Fetcher, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { UpstreamModelsUnavailableError, type UpstreamModel, type UpstreamModelConfig, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 import { projectAzureModels } from '@floway-dev/upstream-azure';
 import { assertCustomUpstreamRecord, fetchCustomModels, projectCustomModels } from '@floway-dev/upstream-custom';
 

@@ -1,10 +1,10 @@
 import type { FlagDefaults } from './catalog/flags.ts';
 import type { UpstreamModelConfig } from './catalog/model-config.ts';
 import type { UpstreamKind, UpstreamModel, UpstreamRecord } from './catalog/model.ts';
-import type { Fetcher } from './fetch.ts';
 import type { UpstreamPipelineMap } from './pipeline/space.ts';
 import type { UpstreamRuntimeRepo } from './repo.ts';
 import type { UpstreamScheduledOptions } from './scheduled.ts';
+import type { Fetcher } from '@floway-dev/http';
 
 export interface UpstreamGetModelsOptions {
   readonly fetcher: Fetcher;

@@ -1,8 +1,9 @@
-import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../space.ts';
 import { memoizedDataUrlCompressor } from '../../common/image-compression.ts';
 import { targetSizeForOpenAIResponsesChat } from '../../common/image-size.ts';
 import { required, type Step } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
+import { isBase64ImageDataUrl } from '@floway-dev/protocols/common';
 import type {
   CanonicalOpenAIResponsesInputItem,
   OpenAIResponsesAssistantInputContent,
@@ -11,7 +12,7 @@ import type {
   OpenAIResponsesOutputRefusal,
   OpenAIResponsesToolOutputContent,
 } from '@floway-dev/protocols/openai-responses';
-import { isBase64ImageDataUrl, UPSTREAM_OP_SLUG, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
+import { UPSTREAM_OP_SLUG, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
 
 // A single client request can reach this boundary more than once — a
 // fallback candidate attempt, or another turn of the OpenAI Responses server-tool

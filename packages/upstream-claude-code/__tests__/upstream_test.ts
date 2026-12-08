@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { buildClaudeCodeCatalog, type ClaudeCodeApiModel } from '../src/models.ts';
 import type { ClaudeCodeAccessTokenEntry, ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../src/state.ts';
 import { claudeCodeUpstreamPlugin } from '../src/upstream.ts';
+import { directFetcher } from '@floway-dev/http';
 import { compile, createHostScope, type HttpHeaders } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesTextBlockParam } from '@floway-dev/protocols/anthropic-messages';
 import { readJsonRequest, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
-  directFetcher,
   toUpstreamSnapshot,
   type FlagId,
   type UpstreamRecord,
@@ -101,7 +101,7 @@ const runMessages = async (args: {
     waitUntil: p => { bg.push(p); },
   });
   const call = host.run(compiled, {
-    'http.headers': args.headers,
+    'inbound.headers': args.headers,
     upstream: toUpstreamSnapshot(currentRecord),
     model: sonnetUpstreamModel,
     payload: { body: args.body, anthropicBeta: args.anthropicBeta },

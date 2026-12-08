@@ -1,3 +1,4 @@
+import { internalDebugErrorFields, toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { renderUpstreamErrorResponse } from '../../../common/errors.ts';
 import {
   jsonResponseHeaders,
@@ -38,10 +39,8 @@ import {
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  internalDebugErrorFields,
   jsonProtocolError,
   sseHttpBody,
-  toInternalDebugError,
   type HttpResponseHead,
 } from '@floway-dev/upstream';
 

@@ -1,4 +1,4 @@
-import { copilotOpSpaces } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../space.ts';
 import { checkWhitespaceOverflow } from '../../common/whitespace-overflow.ts';
 import { ok, required, transformStream } from '@floway-dev/pipeline';
 import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';

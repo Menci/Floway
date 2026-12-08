@@ -1,7 +1,7 @@
 import { claudeCodeAuthenticateAndRetryStage } from './chat/anthropic-messages/stages/authenticate-and-retry.ts';
+import { claudeCodeBuildHttpRequestStage } from './chat/anthropic-messages/stages/build-http-request.ts';
 import { claudeCodeDecodeProtocolResponseStage } from './chat/anthropic-messages/stages/decode-protocol-response.ts';
 import { claudeCodeObserveResponseStage } from './chat/anthropic-messages/stages/observe-response.ts';
-import { claudeCodePrepareRequestStage } from './chat/anthropic-messages/stages/prepare-request.ts';
 import {
   createFilterHeadersStage,
   readHttpResponseStage,
@@ -39,7 +39,7 @@ const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages'
         CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST,
         'claude-code:anthropic-messages:filter-headers',
       ),
-      claudeCodePrepareRequestStage,
+      claudeCodeBuildHttpRequestStage,
       claudeCodeAuthenticateAndRetryStage,
       claudeCodeObserveResponseStage,
       claudeCodeDecodeProtocolResponseStage,

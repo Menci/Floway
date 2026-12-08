@@ -1,4 +1,4 @@
-import { copilotOpSpaces } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../space.ts';
 import { checkWhitespaceOverflow } from '../../common/whitespace-overflow.ts';
 import { err, ok, required, transformStream } from '@floway-dev/pipeline';
 import { isOpenAIChatCompletionsErrorEvent, type OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';

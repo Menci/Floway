@@ -48,7 +48,7 @@ export const answerClaudeCodeProbeStage = gatewayCoreSpaces.anthropicMessages.st
   name: 'gateway:anthropic-messages:answer-claude-code-probe',
   request: {
     needs: {
-      'http.headers': required,
+      'inbound.headers': required,
       model: required,
       payload: required,
     },
@@ -58,7 +58,7 @@ export const answerClaudeCodeProbeStage = gatewayCoreSpaces.anthropicMessages.st
     response: required,
   },
   execute: async (req, scope) => {
-    if (!isClaudeCodeProbe(req.payload.body, req['http.headers'])) {
+    if (!isClaudeCodeProbe(req.payload.body, req['inbound.headers'])) {
       return await scope.next(req);
     }
     const model = req.model.id;

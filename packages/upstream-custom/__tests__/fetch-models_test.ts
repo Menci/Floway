@@ -1,8 +1,8 @@
 import { test } from 'vitest';
 
 import { assertCustomUpstreamRecord, fetchCustomModels } from '../src/index.ts';
+import { directFetcher } from '@floway-dev/http';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher } from '@floway-dev/upstream';
 
 const upstreamRecord = () => ({
   id: 'up_custom',

@@ -1,5 +1,6 @@
 import type { GatewayAuth, GatewayServices, PipelineRuntimeBindings } from './services.ts';
 import type { TokenUsage, UsageQuantities } from '../../../repo/types.ts';
+import type { TelemetryModelIdentity } from '../../shared/telemetry/types.ts';
 import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import {
   defineSpace,
@@ -8,13 +9,11 @@ import {
   type Result,
   type Space,
 } from '@floway-dev/pipeline';
-import type { AliasRules, PricingRuntimeFacts } from '@floway-dev/protocols/common';
+import type { AliasRules, HttpRequestBody, PricingRuntimeFacts } from '@floway-dev/protocols/common';
 import type {
   DownstreamHttpResponseBody,
-  HttpRequestBody,
   HttpResponseHead,
   ProtocolError,
-  TelemetryModelIdentity,
   UpstreamModel,
   UpstreamOp,
   UpstreamProtocolResponse,
@@ -141,7 +140,7 @@ export const gatewayHttpSpaces: GatewayHttpSpaceMap = Object.freeze({
 });
 
 export interface GatewayCoreBaseRequest {
-  'http.headers': HttpHeaders;
+  'inbound.headers': HttpHeaders;
   modelId: string;
   candidates: readonly GatewayModelCandidate[];
   candidate: GatewayModelCandidate;
@@ -236,7 +235,7 @@ export const gatewayChatCoreSpace = <Op extends GatewayChatCoreOp>(
   >;
 
 export const GATEWAY_CORE_REQUEST = {
-  'http.headers': required,
+  'inbound.headers': required,
   modelId: required,
   payload: required,
 } as const;

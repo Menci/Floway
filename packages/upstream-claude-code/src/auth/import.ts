@@ -2,7 +2,7 @@ import type { ClaudeCodeUpstreamConfig } from '../config.ts';
 import type { ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../state.ts';
 import { fetchClaudeCodeIdentity, type ClaudeCodeIdentity } from './identity.ts';
 import { exchangeClaudeCodeAuthorizationCode } from './oauth.ts';
-import { directFetcher, type Fetcher } from '@floway-dev/upstream';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
 
 export interface ClaudeCodeImportResult {
   config: ClaudeCodeUpstreamConfig;

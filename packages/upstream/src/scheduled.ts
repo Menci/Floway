@@ -1,6 +1,6 @@
 import type { UpstreamRecord } from './catalog/model.ts';
-import type { Fetcher } from './fetch.ts';
 import type { UpstreamRuntimeRepo } from './repo.ts';
+import type { Fetcher } from '@floway-dev/http';
 
 export interface UpstreamScheduledOptions {
   readonly fetcher: (record: UpstreamRecord) => Promise<Fetcher | null>;

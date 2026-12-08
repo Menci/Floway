@@ -8,11 +8,8 @@ import {
   parseAnthropicBetaHeader,
   type AnthropicMessagesPayload,
 } from '@floway-dev/protocols/anthropic-messages';
-import { isJsonObject } from '@floway-dev/protocols/common';
-import type {
-  AnthropicMessagesUpstreamPayload,
-  HttpRequestBody,
-} from '@floway-dev/upstream';
+import { isJsonObject, type HttpRequestBody } from '@floway-dev/protocols/common';
+import type { AnthropicMessagesUpstreamPayload } from '@floway-dev/upstream';
 
 export type ParsedAnthropicHttpRequest =
   | {

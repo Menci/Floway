@@ -10,8 +10,8 @@ import { runWebSearchAndRecordUsage } from './search.ts';
 import type { ConfiguredWebSearchBackend, WebSearchBackend, WebSearchBackendName } from './types.ts';
 import type { Repo } from '../../../repo/types.ts';
 import { truncatePreservingCodePoints } from '../../shared/text.ts';
+import { isAbortError } from '@floway-dev/http';
 import type { OpenAIResponsesWebSearchAction, OpenAIResponsesWebSearchTextResult } from '@floway-dev/protocols/openai-responses';
-import { isAbortError } from '@floway-dev/upstream';
 
 // Search-context-size → result-count mapping. Approximates the ~40 results
 // native hosted web_search returns regardless of search_context_size;

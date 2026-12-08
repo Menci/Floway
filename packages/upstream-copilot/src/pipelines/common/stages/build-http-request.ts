@@ -1,21 +1,17 @@
-import { buildCopilotHeaders, resolveCopilotToken } from '../../../auth.ts';
+import { buildCopilotHeaders } from '../../../auth.ts';
 import {
   copilotOpSpaces,
-  parseCopilotSnapshotAuth,
-  type CopilotBespokeOp,
+  type CopilotOp,
   type CopilotOpRequest,
-} from '../../dispatch.ts';
+} from '../../space.ts';
 import {
-  err,
-  optional,
   required,
   type HttpHeaders,
   type Step,
 } from '@floway-dev/pipeline';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
-  NON_BILLABLE_UPSTREAM_OPS,
   UPSTREAM_OP_SLUG,
-  type HttpRequestBody,
   type UpstreamModel,
   type UpstreamRequestPayload,
   type UpstreamResponse,
@@ -29,7 +25,7 @@ export interface BuiltCopilotHttpRequest {
   readonly headers?: HttpHeaders;
 }
 
-export type CopilotBuildRequestFn<Op extends CopilotBespokeOp> = (args: {
+export type CopilotBuildRequestFn<Op extends CopilotOp> = (args: {
   readonly upstream: UpstreamSnapshot;
   readonly model: UpstreamModel;
   readonly payload: UpstreamRequestPayload<Op>;
@@ -37,16 +33,14 @@ export type CopilotBuildRequestFn<Op extends CopilotBespokeOp> = (args: {
   readonly headers: HttpHeaders;
 }) => BuiltCopilotHttpRequest;
 
-export const createCopilotDispatchRequestStage = <Op extends CopilotBespokeOp>(
+export const createCopilotBuildHttpRequestStage = <Op extends CopilotOp>(
   op: Op,
   buildRequest: CopilotBuildRequestFn<Op>,
-  name = `copilot:${UPSTREAM_OP_SLUG[op]}:dispatch-request`,
 ): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = copilotOpSpaces[op];
-  const isBillable = !NON_BILLABLE_UPSTREAM_OPS.has(op);
 
   return space.stage.step({
-    name,
+    name: `copilot:${UPSTREAM_OP_SLUG[op]}:build-http-request`,
     request: {
       needs: {
         upstream: required,
@@ -54,8 +48,10 @@ export const createCopilotDispatchRequestStage = <Op extends CopilotBespokeOp>(
         payload: required,
         'copilot.rawModelId': required,
         'copilot.headers': required,
+        'copilot.token': required,
+        'copilot.baseUrl': required,
       },
-      consumes: ['copilot.rawModelId', 'copilot.headers'],
+      consumes: ['copilot.rawModelId', 'copilot.headers', 'copilot.token', 'copilot.baseUrl'],
       provides: {
         'http.url': required,
         'http.method': required,
@@ -63,38 +59,14 @@ export const createCopilotDispatchRequestStage = <Op extends CopilotBespokeOp>(
         'http.body': required,
       },
     },
-    response: {
-      needs: {
-        'http.head': required,
-        response: required,
-      },
-      provides: {
-        usageModelKey: optional,
-      },
-    },
-    shortCircuit: {
-      'http.head': required,
-      response: required,
-    },
     execute: async (req, scope) => {
       const {
         'copilot.rawModelId': rawModelId,
         'copilot.headers': copilotHeaders,
+        'copilot.token': token,
+        'copilot.baseUrl': baseUrl,
         ...rest
       } = req;
-      const auth = parseCopilotSnapshotAuth(req.upstream);
-      const tokenResult = await resolveCopilotToken(
-        auth,
-        scope.services.fetcher(req.upstream),
-        scope.services.repo,
-        scope.signal,
-      );
-      if (!tokenResult.ok) {
-        return {
-          'http.head': null,
-          response: err(tokenResult.error),
-        };
-      }
 
       const built = buildRequest({
         upstream: req.upstream,
@@ -105,30 +77,18 @@ export const createCopilotDispatchRequestStage = <Op extends CopilotBespokeOp>(
       });
 
       const wireHeaders = buildCopilotHeaders(
-        tokenResult.value.token,
+        token,
         null,
         built.headers ?? copilotHeaders,
       );
 
-      const res = await scope.next({
+      return await scope.next({
         ...rest,
-        'http.url': `${tokenResult.value.baseUrl}${built.path}`,
+        'http.url': `${baseUrl}${built.path}`,
         'http.method': 'POST',
         'http.headers': wireHeaders,
         'http.body': built.body,
       });
-
-      if (
-        isBillable
-        && rawModelId !== req.model.upstreamModelId
-        && res.response.ok
-      ) {
-        return {
-          ...res,
-          usageModelKey: rawModelId,
-        };
-      }
-      return res;
     },
   });
 };

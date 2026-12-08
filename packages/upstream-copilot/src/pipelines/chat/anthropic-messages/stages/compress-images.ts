@@ -1,4 +1,4 @@
-import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../space.ts';
 import { memoizedBase64Compressor } from '../../common/image-compression.ts';
 import { required, type Step } from '@floway-dev/pipeline';
 import { type ImageProcessor, type ImageSizeCalculator, type SizeCaps, fitWithin } from '@floway-dev/platform';

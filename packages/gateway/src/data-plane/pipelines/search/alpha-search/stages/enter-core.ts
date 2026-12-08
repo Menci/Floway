@@ -3,15 +3,23 @@ import {
   gatewayCoreSpaces,
   gatewayHttpSpaces,
 } from '../../../common/index.ts';
-import { ALPHA_SEARCH_CORE_REQUEST } from '../lib/schema.ts';
 import { required } from '@floway-dev/pipeline';
 
 export const enterAlphaSearchCoreStage = gatewayHttpSpaces.alphaSearch.stage.branch({
   name: 'gateway:alpha-search:enter-core',
-  request: ALPHA_SEARCH_CORE_REQUEST,
+  request: {
+    'http.headers': required,
+    payload: required,
+  },
   to: {
     core: {
       space: gatewayCoreSpaces.alphaSearch,
+      request: {
+        consumes: ['http.headers'],
+        provides: {
+          'inbound.headers': required,
+        },
+      },
       response: {
         needs: GATEWAY_CORE_RESPONSE,
         consumes: ['http.head'],
@@ -22,10 +30,14 @@ export const enterAlphaSearchCoreStage = gatewayHttpSpaces.alphaSearch.stage.bra
     },
   },
   execute: async (req, scope) => {
-    const res = await scope.to.core(req);
-    const { 'http.head': upstreamHead, ...rest } = res;
+    const { 'http.headers': inboundHeaders, ...reqRest } = req;
+    const res = await scope.to.core({
+      ...reqRest,
+      'inbound.headers': inboundHeaders,
+    });
+    const { 'http.head': upstreamHead, ...resRest } = res;
     return {
-      ...rest,
+      ...resRest,
       'upstream.head': upstreamHead,
     };
   },

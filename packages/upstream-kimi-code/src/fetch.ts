@@ -1,6 +1,7 @@
 import type { KimiCodeUpstreamConfig } from './config.ts';
+import type { Fetcher, FetchInit } from '@floway-dev/http';
 import { secret, type HttpHeaders } from '@floway-dev/pipeline';
-import { type FetchInit, type UpstreamFetchOptions, joinBaseAndPath } from '@floway-dev/upstream';
+import { joinBaseAndPath } from '@floway-dev/upstream';
 
 // Coding subscription keys use the regional coding service, independently of
 // Moonshot Open Platform keys and billing.
@@ -28,13 +29,12 @@ export const kimiCodeFetch = async (
   config: KimiCodeUpstreamConfig,
   path: string,
   init: FetchInit,
-  options: UpstreamFetchOptions,
+  fetcher: Fetcher,
 ): Promise<Response> => {
   const headers = new Headers(init.headers);
-  for (const [name, value] of options.extraHeaders ?? []) headers.set(name, value);
   headers.set('authorization', `Bearer ${config.apiKey}`);
   if (init.body) headers.set('content-type', 'application/json');
-  return await options.fetcher(kimiCodeUrl(config, path), { ...init, headers });
+  return await fetcher(kimiCodeUrl(config, path), { ...init, headers });
 };
 
 export const readKimiCodeJson = async (response: Response, path: string): Promise<unknown> => {

@@ -1,11 +1,3 @@
-export { isAbortError } from './abort.ts';
-
-export {
-  serializeModelFieldOpenAIAudioTranscriptionRequest,
-  serializeModelPathOpenAIAudioTranscriptionRequest,
-} from './body/audio.ts';
-export type { OpenAIAudioTranscriptionFormEntry, OpenAIAudioTranscriptionRequest } from './body/audio.ts';
-
 export {
   parseBufferedHttpBody,
   parseHttpRequestBody,
@@ -15,21 +7,7 @@ export {
 } from './body/http.ts';
 export type { SerializedRequestWire } from './body/http.ts';
 
-export {
-  base64ToBytes,
-  bytesToBase64,
-  isBase64ImageDataUrl,
-  parseBase64ImageDataUrl,
-} from './body/image-data-url.ts';
-
-export {
-  serializeOpenAIImagesEditsJsonPayload,
-  serializeOpenAIImagesEditsRequest,
-} from './body/images.ts';
-export type { OpenAIImagesEditsRequest, OpenAIImagesEditsSource } from './body/images.ts';
-
 export { encodeJsonBody, sha256Json, sha256JsonHex } from './body/json.ts';
-export type { UploadedFile } from './body/multipart.ts';
 
 export {
   hasFlag,
@@ -72,12 +50,6 @@ export type {
 export { fetchUpstreamModels, UpstreamModelsUnavailableError } from './catalog/models-fetch.ts';
 export type { UpstreamModelsFailureResponse } from './catalog/models-fetch.ts';
 
-export { internalDebugErrorFields, toInternalDebugError } from './error.ts';
-export type { InternalDebugError } from './error.ts';
-
-export { directFetcher, toRequestInit } from './fetch.ts';
-export type { Fetcher, FetchInit, HttpHeaderLines, UpstreamFetchOptions } from './fetch.ts';
-
 export { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey } from './metrics/identity.ts';
 export type { UpstreamMetricIdentity, UpstreamMetricLabels, UpstreamMetricLabelValue } from './metrics/identity.ts';
 
@@ -102,9 +74,6 @@ export type {
   UpstreamMetricUnit,
 } from './metrics/series.ts';
 
-export { parsePerformanceOperation } from './metrics/telemetry.ts';
-export type { PerformanceOperation, PerformanceTelemetryContext, TelemetryModelIdentity } from './metrics/telemetry.ts';
-
 export {
   createOAuthFlightRegistry,
   DEFAULT_OAUTH_REFRESH_TIMEOUT_MS,
@@ -117,21 +86,13 @@ export {
 export type {
   CreateOAuthFlightRegistryOptions,
   OAuthAccountState,
+  OAuthBufferedErrorBody,
   OAuthDetach,
   OAuthFlightRegistry,
   OAuthTokenResolution,
   ResolveOAuthAccessTokenOptions,
   RunSingleFlightOptions,
 } from './oauth-flight.ts';
-
-export { composeUpstreamPipeline } from './pipeline/compose.ts';
-export type {
-  ComposeUpstreamPipelineOptions,
-  PreparedUpstreamHttpRequest,
-  PrepareUpstreamRequestResult,
-  UpstreamPrepareFn,
-  UpstreamPrepareScope,
-} from './pipeline/compose.ts';
 
 export {
   abortedTransportError,
@@ -142,8 +103,6 @@ export {
 } from './pipeline/http.ts';
 export type {
   DownstreamHttpResponseBody,
-  HttpMultipartPart,
-  HttpRequestBody,
   HttpResponseHead,
   HttpTransportError,
   ProtocolError,
@@ -152,11 +111,9 @@ export type {
   UpstreamHttpResponseBody,
 } from './pipeline/http.ts';
 
-export { NON_BILLABLE_UPSTREAM_OPS, UPSTREAM_OP_SLUG } from './pipeline/ops.ts';
+export { UPSTREAM_OP_SLUG } from './pipeline/ops.ts';
 export type {
   AnthropicMessagesUpstreamPayload,
-  NonBillableUpstreamOp,
-  OpenAIAudioTranscriptionStreamItem,
   UpstreamOp,
   UpstreamOpMap,
   UpstreamProtocolResponse,
@@ -205,8 +162,6 @@ export type {
 
 export { createFilterHeadersStage } from './pipeline/stages/filter-headers.ts';
 export type { InboundHeaderMatcher } from './pipeline/stages/filter-headers.ts';
-
-export { createPrepareRequestStage } from './pipeline/stages/prepare-request.ts';
 
 export { readHttpResponseStage } from './pipeline/stages/read-http-response.ts';
 

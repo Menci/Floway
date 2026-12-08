@@ -27,7 +27,7 @@ import {
   type Result,
   type StageScope,
 } from '@floway-dev/pipeline';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
+import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   OpenAICompletionsPayload,
   OpenAICompletionsStreamEventEx,
@@ -39,7 +39,6 @@ import {
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamOpSpaces,
   type FlagDefaults,
-  type HttpRequestBody,
   type HttpResponseHead,
   type ProtocolError,
   type UpstreamPlugin,
@@ -91,7 +90,7 @@ const EMPTY_DEFAULT_FLAGS = Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, 
 const makeCompletionsPlugin = (
   handler: (
     req: {
-      readonly 'http.headers': HttpHeaders;
+      readonly 'inbound.headers': HttpHeaders;
       readonly upstream: ReturnType<typeof makeTestUpstreamSnapshot>;
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
       readonly payload: OpenAICompletionsPayload;

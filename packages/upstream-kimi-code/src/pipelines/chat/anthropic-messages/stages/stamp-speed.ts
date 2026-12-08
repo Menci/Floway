@@ -1,12 +1,12 @@
 import { mapKimiCodeStreamEvents } from '../../../../speed.ts';
+import { kimiCodeOpSpaces } from '../../../space.ts';
 import { ok, required } from '@floway-dev/pipeline';
-import { upstreamOpSpaces } from '@floway-dev/upstream';
 
 // Messages accepted fast without a usage speed marker. Stamp the selected speed
 // onto `message_start` usage when Kimi omits it.
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 // https://platform.claude.com/docs/en/build-with-claude/fast-mode
-export const stampKimiCodeMessagesSpeedStage = upstreamOpSpaces.anthropicMessages.stage.step({
+export const stampKimiCodeMessagesSpeedStage = kimiCodeOpSpaces.anthropicMessages.stage.step({
   name: 'kimi-code:anthropic-messages:stamp-speed',
   request: {
     needs: { payload: required },

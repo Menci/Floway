@@ -9,7 +9,7 @@ export const serializeStreamItemsStage = gatewayCoreSpaces.openaiResponses.stage
   name: 'gateway:openai-responses:serialize-stream-items',
   request: {
     needs: {
-      'http.headers': required,
+      'inbound.headers': required,
       model: required,
     },
   },
@@ -24,7 +24,7 @@ export const serializeStreamItemsStage = gatewayCoreSpaces.openaiResponses.stage
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (!res.response.ok) return res;
-    const userAgent = getHeader(req['http.headers'], 'user-agent') ?? null;
+    const userAgent = getHeader(req['inbound.headers'], 'user-agent') ?? null;
     const enabled = shouldSerializeStreamItems(req.model.enabledFlags, 'openaiResponses', userAgent);
     if (!enabled) return res;
     return {

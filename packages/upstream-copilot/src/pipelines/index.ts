@@ -1,5 +1,3 @@
-import { buildCopilotHeaders, resolveCopilotToken } from '../auth.ts';
-import { rawModelFor } from '../models.ts';
 import {
   copilotAnthropicMessagesCountTokensPipeline,
   copilotAnthropicMessagesPipeline,
@@ -9,26 +7,12 @@ import {
   copilotOpenAIResponsesCompactPipeline,
   copilotOpenAIResponsesPipeline,
 } from './chat/openai-responses/index.ts';
-import { captureQuotaStage } from './common/stages/capture-quota.ts';
-import { parseCopilotSnapshotAuth } from './dispatch.ts';
-import { err, ok } from '@floway-dev/pipeline';
+import { createSelectStandardVariantStage } from './common/stages/select-variant.ts';
+import { composeCopilotPipeline } from './compose.ts';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embeddings';
-import {
-  composeUpstreamPipeline,
-  serializeOpenAIImagesEditsRequest,
-  type HttpRequestBody,
-  type NonBillableUpstreamOp,
-  type PreparedUpstreamHttpRequest,
-  type UpstreamModel,
-  type UpstreamOp,
-  type UpstreamPipeline,
-  type UpstreamPipelineMap,
-  type UpstreamPipelineRequest,
-  type UpstreamPrepareScope,
-  type UpstreamRequestPayload,
-  type UpstreamServices,
-} from '@floway-dev/upstream';
+import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
+import type { UpstreamPipelineMap } from '@floway-dev/upstream';
 
 const copilotOpenAIEmbeddingsBody = (body: OpenAIEmbeddingsPayload): OpenAIEmbeddingsPayload => {
   if (typeof body.input !== 'string') return body;
@@ -43,48 +27,6 @@ const copilotOpenAIEmbeddingsBody = (body: OpenAIEmbeddingsPayload): OpenAIEmbed
   return { ...body, input: [body.input] };
 };
 
-type BillableCopilotOp = Exclude<UpstreamOp, NonBillableUpstreamOp>;
-
-interface StandardCopilotOpSpec<Op extends BillableCopilotOp> {
-  readonly op: Op;
-  readonly name: string;
-  readonly serialize: (model: UpstreamModel, payload: UpstreamRequestPayload<Op>) => {
-    readonly path: string;
-    readonly rawModelId: string;
-    readonly body: HttpRequestBody;
-  };
-}
-
-const composeCopilotStandardPipeline = <Op extends BillableCopilotOp>(
-  spec: StandardCopilotOpSpec<Op>,
-): UpstreamPipeline<Op, UpstreamServices> =>
-  composeUpstreamPipeline({
-    op: spec.op,
-    name: spec.name,
-    before: [captureQuotaStage],
-    prepare: async (req: UpstreamPipelineRequest<Op>, scope: UpstreamPrepareScope<UpstreamServices>) => {
-      const serialized = spec.serialize(req.model, req.payload);
-      const auth = parseCopilotSnapshotAuth(req.upstream);
-      const tokenResult = await resolveCopilotToken(
-        auth,
-        scope.services.fetcher(req.upstream),
-        scope.services.repo,
-        scope.signal,
-      );
-      if (!tokenResult.ok) return err(tokenResult.error);
-
-      const base = {
-        url: `${tokenResult.value.baseUrl}${serialized.path}`,
-        method: 'POST',
-        headers: buildCopilotHeaders(tokenResult.value.token, null),
-        body: serialized.body,
-      };
-      return ok((serialized.rawModelId !== req.model.upstreamModelId
-        ? { ...base, usageModelKey: serialized.rawModelId }
-        : base) as PreparedUpstreamHttpRequest<Op>);
-    },
-  });
-
 export const copilotPipelines: UpstreamPipelineMap = {
   openaiChatCompletions: copilotOpenAIChatCompletionsPipeline,
   openaiResponses: copilotOpenAIResponsesPipeline,
@@ -92,68 +34,57 @@ export const copilotPipelines: UpstreamPipelineMap = {
   anthropicMessages: copilotAnthropicMessagesPipeline,
   anthropicMessagesCountTokens: copilotAnthropicMessagesCountTokensPipeline,
 
-  openaiEmbeddings: composeCopilotStandardPipeline({
+  openaiEmbeddings: composeCopilotPipeline({
     op: 'openaiEmbeddings',
     name: 'copilot:openai-embeddings',
-    serialize: (model, payload) => {
-      const rawModel = rawModelFor(model, 'openaiEmbeddings');
-      return {
-        path: '/embeddings',
-        rawModelId: rawModel.id,
-        body: { kind: 'json', value: { ...copilotOpenAIEmbeddingsBody(payload), model: rawModel.id } },
-      };
-    },
+    before: [createSelectStandardVariantStage('openaiEmbeddings')],
+    buildRequest: ({ payload, rawModelId }) => ({
+      path: '/embeddings',
+      body: { kind: 'json', value: { ...copilotOpenAIEmbeddingsBody(payload), model: rawModelId } },
+    }),
   }),
 
   // The image endpoints advertise `/v1/...` paths and only answer there: the
   // unprefixed `/images/edits` returns a bare `404 page not found`.
-  openaiImagesGenerations: composeCopilotStandardPipeline({
+  openaiImagesGenerations: composeCopilotPipeline({
     op: 'openaiImagesGenerations',
     name: 'copilot:openai-images-generations',
-    serialize: (model, payload) => {
-      const rawModel = rawModelFor(model, 'openaiImagesGenerations');
-      return {
-        path: '/v1/images/generations',
-        rawModelId: rawModel.id,
-        body: { kind: 'json', value: { ...payload, model: rawModel.id } },
-      };
-    },
+    before: [createSelectStandardVariantStage('openaiImagesGenerations')],
+    buildRequest: ({ payload, rawModelId }) => ({
+      path: '/v1/images/generations',
+      body: { kind: 'json', value: { ...payload, model: rawModelId } },
+    }),
   }),
 
-  openaiImagesEdits: composeCopilotStandardPipeline({
+  openaiImagesEdits: composeCopilotPipeline({
     op: 'openaiImagesEdits',
     name: 'copilot:openai-images-edits',
-    serialize: (model, payload) => {
-      const rawModel = rawModelFor(model, 'openaiImagesEdits');
+    before: [createSelectStandardVariantStage('openaiImagesEdits')],
+    buildRequest: ({ payload, rawModelId }) => ({
       // `serializeOpenAIImagesEditsRequest` yields multipart when every source
       // is an upload or an inlined data URL, and JSON references otherwise.
       // Copilot accepts both encodings. A `reference` source carrying a remote
       // URL is the one shape it refuses with
       // `400 external image URLs are not supported`; that response is relayed
       // to the caller unchanged rather than pre-empted here.
-      return {
-        path: '/v1/images/edits',
-        rawModelId: rawModel.id,
-        body: serializeOpenAIImagesEditsRequest(payload, rawModel.id),
-      };
-    },
+      path: '/v1/images/edits',
+      body: serializeOpenAIImagesEditsRequest(payload, rawModelId),
+    }),
   }),
 
   // Copilot serves decision models at the path each one advertises in
   // `supported_endpoints` — `/v1/systemone` or `/v1/decisions` — and the body is
   // forwarded in that model's own dialect, unchanged.
-  decision: composeCopilotStandardPipeline({
+  decision: composeCopilotPipeline({
     op: 'decision',
     name: 'copilot:decision',
-    serialize: (model, payload) => {
+    before: [createSelectStandardVariantStage('decision')],
+    buildRequest: ({ model, payload, rawModelId }) => {
       const target = model.decisionTarget;
       if (target === undefined) throw new Error(`Decision model ${model.id} has no outbound target`);
-      const rawModel = rawModelFor(model, 'decision');
-      const body = serializeDecisionRequest(target.protocol, rawModel.id, payload);
       return {
         path: target.path ?? DEFAULT_DECISION_PATHS[target.protocol],
-        rawModelId: rawModel.id,
-        body: { kind: 'json', value: body },
+        body: { kind: 'json', value: serializeDecisionRequest(target.protocol, rawModelId, payload) },
       };
     },
   }),

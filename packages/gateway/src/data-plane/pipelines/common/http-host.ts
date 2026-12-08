@@ -15,6 +15,7 @@ import {
 } from '../../../middleware/auth.ts';
 import { backgroundSchedulerFromContext } from '../../../runtime/background.ts';
 import { getRuntimeLocation } from '../../../runtime/runtime-info.ts';
+import { toInternalDebugError } from '../../shared/internal-error.ts';
 import { readRequestBody } from '../../shared/request-body.ts';
 import {
   createHostScope,
@@ -26,13 +27,11 @@ import {
   type LogSink,
 } from '@floway-dev/pipeline';
 import type { BackgroundScheduler } from '@floway-dev/platform';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
+import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   parseHttpRequestBody,
   serializeBufferedHttpResponseBody,
-  toInternalDebugError,
   type DownstreamHttpResponseBody,
-  type HttpRequestBody,
   type HttpResponseHead,
 } from '@floway-dev/upstream';
 

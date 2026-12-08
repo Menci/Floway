@@ -47,7 +47,7 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
+import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
   jsonProtocolError,
@@ -58,7 +58,6 @@ import {
   upstreamOpSpaces,
   type AnthropicMessagesUpstreamPayload,
   type FlagDefaults,
-  type HttpRequestBody,
   type HttpResponseHead,
   type ProtocolError,
   type UpstreamOp,
@@ -216,7 +215,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
   op: Op,
   handler: (
     req: {
-      readonly 'http.headers': HttpHeaders;
+      readonly 'inbound.headers': HttpHeaders;
       readonly upstream: ReturnType<typeof makeTestUpstreamSnapshot>;
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
       readonly payload: unknown;
@@ -302,7 +301,7 @@ describe('chat/anthropic-messages pipeline', () => {
       anthropicMessages: makeUpstreamStagePipeline('anthropicMessages', async (req, scope) => {
         const p = req.payload as AnthropicMessagesUpstreamPayload;
         observedBeta = p.anthropicBeta;
-        observedHeaders = req['http.headers'];
+        observedHeaders = req['inbound.headers'];
         const stream = createStream<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>>(scope, () => (async function* () {
           for (const event of makeAnthropicEvents('ok')) yield ok(event);
         })());

@@ -1,4 +1,9 @@
 import {
+  internalDebugErrorFields,
+  toInternalDebugError,
+  type InternalDebugError,
+} from '../../../../shared/internal-error.ts';
+import {
   renderUpstreamErrorResponse,
 } from '../../../common/index.ts';
 import {
@@ -7,11 +12,8 @@ import {
 } from '@floway-dev/protocols/anthropic-messages';
 import type { TranslateInputError } from '@floway-dev/translate';
 import {
-  internalDebugErrorFields,
   jsonProtocolError,
-  toInternalDebugError,
   type HttpResponseHead,
-  type InternalDebugError,
   type ProtocolError,
 } from '@floway-dev/upstream';
 

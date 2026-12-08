@@ -1,4 +1,9 @@
 import {
+  internalDebugErrorFields,
+  toInternalDebugError,
+  type InternalDebugError,
+} from '../../../../shared/internal-error.ts';
+import {
   filterResponseHeaders,
   protocolErrorHeaders,
   protocolErrorStatus,
@@ -12,11 +17,8 @@ import {
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { TranslateInputError } from '@floway-dev/translate';
 import {
-  internalDebugErrorFields,
   jsonProtocolError,
-  toInternalDebugError,
   type HttpResponseHead,
-  type InternalDebugError,
   type ProtocolError,
 } from '@floway-dev/upstream';
 

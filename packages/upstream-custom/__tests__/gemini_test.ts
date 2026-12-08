@@ -1,12 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
 import { customUpstreamPlugin } from '../src/index.ts';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { compile, createHostScope, ok, type HostScope } from '@floway-dev/pipeline';
 import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import {
-  directFetcher,
   toUpstreamSnapshot,
-  type Fetcher,
   type UpstreamModelConfig,
   type UpstreamOp,
   type UpstreamPipelineRequest,
@@ -95,7 +94,7 @@ describe('custom Gemini support', () => {
     const res = await runCustomPipeline(
       'geminiGenerateContent',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: { contents: [{ role: 'user', parts: [{ text: 'hello' }] }] },
@@ -139,7 +138,7 @@ describe('custom Gemini support', () => {
     const res = await runCustomPipeline(
       'geminiGenerateContent',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: { contents: [] },
@@ -174,7 +173,7 @@ describe('custom Gemini support', () => {
     const res = await runCustomPipeline(
       'geminiGenerateContentCountTokens',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: { contents: [{ role: 'user', parts: [{ text: 'hello' }] }], systemInstruction: { parts: [{ text: 'be brief' }] } },

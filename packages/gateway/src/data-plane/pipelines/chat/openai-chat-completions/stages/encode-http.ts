@@ -1,3 +1,4 @@
+import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import {
@@ -32,7 +33,6 @@ import {
 import {
   jsonProtocolError,
   sseHttpBody,
-  toInternalDebugError,
 } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME: SseWritableFrame = sseCommentFrame('keepalive');

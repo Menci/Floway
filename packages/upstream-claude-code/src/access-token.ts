@@ -10,9 +10,9 @@ import {
   type ClaudeCodeAccessTokenEntry,
   type ClaudeCodeAccountCredential,
 } from './state.ts';
+import type { Fetcher } from '@floway-dev/http';
 import {
   resolveOAuthAccessToken,
-  type Fetcher,
   type OAuthAccountState,
   type OAuthDetach,
   type UpstreamsRepoSlim,

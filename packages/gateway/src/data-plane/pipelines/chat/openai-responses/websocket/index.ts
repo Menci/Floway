@@ -12,6 +12,7 @@ import { apiKeyFromContext, type AuthedContext } from '../../../../../middleware
 import type { ApiKey, Repo, User } from '../../../../../repo/types.ts';
 import { backgroundSchedulerFromContext } from '../../../../../runtime/background.ts';
 import { getRuntimeLocation } from '../../../../../runtime/runtime-info.ts';
+import { internalDebugErrorFields, toInternalDebugError } from '../../../../shared/internal-error.ts';
 import {
   createGatewayServices,
   createResolveCandidatesStage,
@@ -82,13 +83,11 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import {
-  internalDebugErrorFields,
-  toInternalDebugError,
-  type HttpResponseHead,
-  type ProtocolError,
-  type UpstreamProtocolResponse,
-  type UpstreamStreamError,
+import type {
+  HttpResponseHead,
+  ProtocolError,
+  UpstreamProtocolResponse,
+  UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 interface WorkerWebSocket extends WebSocket {

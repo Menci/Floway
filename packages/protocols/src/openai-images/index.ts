@@ -35,6 +35,13 @@ export interface OpenAIImagesGenerationsPayload {
 // or an uploaded file.
 // https://github.com/openai/openai-openapi/blob/a3276900e58b8b2a92e0cb087cd2e6e005f58458/openapi.yaml#L12558-L12620
 // https://github.com/openai/openai-openapi/blob/a3276900e58b8b2a92e0cb087cd2e6e005f58458/openapi.yaml#L47542-L47673
+export {
+  serializeOpenAIImagesEditsJsonPayload,
+  serializeOpenAIImagesEditsRequest,
+  type OpenAIImagesEditsRequest,
+  type OpenAIImagesEditsSource,
+} from './edits-request.ts';
+
 export type OpenAIImageEditReference =
   | { image_url: string; file_id?: never; [key: string]: unknown }
   | { file_id: string; image_url?: never; [key: string]: unknown };

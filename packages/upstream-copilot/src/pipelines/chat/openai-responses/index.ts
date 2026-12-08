@@ -1,5 +1,5 @@
 import { COMPACTION_TRIGGER } from '../../../compaction.ts';
-import { composeCopilotBespokePipeline } from '../../dispatch.ts';
+import { composeCopilotPipeline } from '../../compose.ts';
 import { abortOnToolArgumentWhitespaceStage } from './stages/abort-on-tool-argument-whitespace.ts';
 import { createCompressImagesStage } from './stages/compress-images.ts';
 import { createFillEmptyNamespaceDescriptionsStage } from './stages/fill-empty-namespace-descriptions.ts';
@@ -14,7 +14,7 @@ import { createStripServiceTierStage } from './stages/strip-service-tier.ts';
 // Order matters: variant selection runs before strip-service-tier consumes the
 // tier hint; payload-mutating stages run before header stages so header
 // derivation sees the final outgoing payload; response stages wrap the result.
-export const copilotOpenAIResponsesPipeline = composeCopilotBespokePipeline({
+export const copilotOpenAIResponsesPipeline = composeCopilotPipeline({
   op: 'openaiResponses',
   name: 'copilot:openai-responses',
   before: [
@@ -38,7 +38,7 @@ export const copilotOpenAIResponsesPipeline = composeCopilotBespokePipeline({
 // with stream:false + a compaction_trigger input item and reshapes the envelope
 // via `compactionResponse`. Every request/header workaround plus item-id
 // mapping applies identically.
-export const copilotOpenAIResponsesCompactPipeline = composeCopilotBespokePipeline({
+export const copilotOpenAIResponsesCompactPipeline = composeCopilotPipeline({
   op: 'openaiResponsesCompact',
   name: 'copilot:openai-responses-compact',
   before: [

@@ -291,7 +291,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const entry = compile(pipeline);
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call = host.run(entry, {
-      'http.headers': [],
+      'inbound.headers': [],
       upstream: candidate.upstream,
       model: candidate.model,
       payload: { body: { model: 'm', max_tokens: 1, messages: [] }, anthropicBeta: [] },
@@ -311,7 +311,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       requestSpec: UPSTREAM_PIPELINE_REQUEST,
       responseSpec: { 'http.head': required, response: required, usageModelKey: optional },
       request: {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: candidate.upstream,
         model: candidate.model,
         payload: { model: 'm', input: 'hi' },

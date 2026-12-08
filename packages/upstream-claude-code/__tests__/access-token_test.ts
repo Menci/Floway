@@ -7,7 +7,8 @@ import {
 import { ClaudeCodeOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ClaudeCodeUpstreamConfig } from '../src/config.ts';
 import type { ClaudeCodeQuotaSnapshotEntry, ClaudeCodeUpstreamState } from '../src/state.ts';
-import { directFetcher, UpstreamGoneError, type OAuthDetach, type UpstreamRecord, type UpstreamsRepoSlim } from '@floway-dev/upstream';
+import { directFetcher } from '@floway-dev/http';
+import { UpstreamGoneError, type OAuthDetach, type UpstreamRecord, type UpstreamsRepoSlim } from '@floway-dev/upstream';
 
 const accountUuid = 'acc-uuid-1';
 const upstreamId = 'up-claude-1';

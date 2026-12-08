@@ -1,4 +1,4 @@
-import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../space.ts';
 import { required, type Step } from '@floway-dev/pipeline';
 import {
   mapOpenAIResponsesTools,

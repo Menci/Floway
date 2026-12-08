@@ -31,8 +31,9 @@ import { githubApiOrigin } from './github-host.ts';
 import { resolveCopilotQuotaUnlimited } from './quota-entitlement.ts';
 import { readCopilotUpstreamState, type CopilotUpstreamState } from './state.ts';
 import { copilotMetrics } from './upstream-metrics.ts';
+import type { Fetcher } from '@floway-dev/http';
 import { headersToPlainEntries, type HttpHeaders, type StageScope } from '@floway-dev/pipeline';
-import { recordUpstreamMetrics, type Fetcher, type UpstreamRuntimeRepo, type UpstreamServices } from '@floway-dev/upstream';
+import { recordUpstreamMetrics, type UpstreamRuntimeRepo, type UpstreamServices } from '@floway-dev/upstream';
 
 // One quota bucket. A seat reports three kinds of bucket and both sources spell
 // them differently, so nothing but the pair below is safe to read:

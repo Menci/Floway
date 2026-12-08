@@ -43,7 +43,10 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
-import type { OpenAIImagesGenerationsPayload } from '@floway-dev/protocols/openai-images';
+import type {
+  OpenAIImagesEditsRequest,
+  OpenAIImagesGenerationsPayload,
+} from '@floway-dev/protocols/openai-images';
 import type {
   CanonicalOpenAIResponsesCompactPayload,
   CanonicalOpenAIResponsesPayload,
@@ -59,7 +62,6 @@ import {
   upstreamOpSpaces,
   type FlagDefaults,
   type HttpResponseHead,
-  type OpenAIImagesEditsRequest,
   type ProtocolError,
   type UpstreamKind,
   type UpstreamModel,
@@ -245,7 +247,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
           upstream: required,
           model: required,
           payload: required,
-          'http.headers': required,
+          'inbound.headers': required,
         },
         response: UPSTREAM_PIPELINE_RESPONSE,
         execute: async (req, scope) => {
@@ -265,7 +267,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
             upstreamId: req.upstream.id,
             model: req.model,
             payload: req.payload,
-            headers: req['http.headers'],
+            headers: req['inbound.headers'],
             services: { fetcher: scope.services.fetcher },
           });
           const head = handled['http.head'] === undefined
@@ -299,7 +301,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
           upstream: required,
           model: required,
           payload: required,
-          'http.headers': required,
+          'inbound.headers': required,
         },
         response: UPSTREAM_PIPELINE_RESPONSE,
         execute: async (req, scope) => {
@@ -309,7 +311,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
               upstreamId: req.upstream.id,
               model: req.model,
               payload: req.payload,
-              headers: req['http.headers'],
+              headers: req['inbound.headers'],
             });
           }
           const result: OpenAIResponsesCompactionResultEx = {
@@ -441,15 +443,15 @@ export const createStubPeerBodies = (
 
 export interface StubSubRequestHandlers {
   readonly onImageGenerations?: (
-    req: { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesGenerationsPayload },
+    req: { 'inbound.headers': HttpHeaders; modelId: string; payload: OpenAIImagesGenerationsPayload },
     services: GatewayServices,
   ) => Promise<{ 'http.head': HttpResponseHead | null; response: Result<UpstreamProtocolResponse<'openaiImagesGenerations'>, ProtocolError> }>;
   readonly onImageEdits?: (
-    req: { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesEditsRequest },
+    req: { 'inbound.headers': HttpHeaders; modelId: string; payload: OpenAIImagesEditsRequest },
     services: GatewayServices,
   ) => Promise<{ 'http.head': HttpResponseHead | null; response: Result<UpstreamProtocolResponse<'openaiImagesEdits'>, ProtocolError> }>;
   readonly onAlphaSearch?: (
-    req: { 'http.headers': HttpHeaders; payload: Record<string, unknown> },
+    req: { 'inbound.headers': HttpHeaders; payload: Record<string, unknown> },
     services: GatewayServices,
   ) => Promise<{ 'http.head': HttpResponseHead | null; response: Result<UpstreamProtocolResponse<'alphaSearch'>, ProtocolError> }>;
 }
@@ -460,12 +462,12 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
   const alphaSpace = gatewayCoreSpaces.alphaSearch;
 
   const imageGenerations: HostedToolsSubRequestEntries['imageGenerations'] = compile(imgGenSpace.compose('test-subreq:imageGenerations', {
-    request: { 'http.headers': required, modelId: required, payload: required },
+    request: { 'inbound.headers': required, modelId: required, payload: required },
     response: { 'http.head': required, response: required },
     stages: [
       imgGenSpace.stage.terminal({
         name: 'test-subreq:imageGenerations',
-        request: { 'http.headers': required, modelId: required, payload: required },
+        request: { 'inbound.headers': required, modelId: required, payload: required },
         response: { 'http.head': required, response: required },
         execute: async (req, scope) => {
           if (handlers.onImageGenerations !== undefined) {
@@ -484,12 +486,12 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
   }));
 
   const imageEdits: HostedToolsSubRequestEntries['imageEdits'] = compile(imgEditSpace.compose('test-subreq:imageEdits', {
-    request: { 'http.headers': required, modelId: required, payload: required },
+    request: { 'inbound.headers': required, modelId: required, payload: required },
     response: { 'http.head': required, response: required },
     stages: [
       imgEditSpace.stage.terminal({
         name: 'test-subreq:imageEdits',
-        request: { 'http.headers': required, modelId: required, payload: required },
+        request: { 'inbound.headers': required, modelId: required, payload: required },
         response: { 'http.head': required, response: required },
         execute: async (req, scope) => {
           if (handlers.onImageEdits !== undefined) {
@@ -508,12 +510,12 @@ export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): Ho
   }));
 
   const alphaSearch: HostedToolsSubRequestEntries['alphaSearch'] = compile(alphaSpace.compose('test-subreq:alphaSearch', {
-    request: { 'http.headers': required, payload: required },
+    request: { 'inbound.headers': required, payload: required },
     response: { 'http.head': required, response: required },
     stages: [
       alphaSpace.stage.terminal({
         name: 'test-subreq:alphaSearch',
-        request: { 'http.headers': required, payload: required },
+        request: { 'inbound.headers': required, payload: required },
         response: { 'http.head': required, response: required },
         execute: async (req, scope) => {
           if (handlers.onAlphaSearch !== undefined) {

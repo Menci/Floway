@@ -1,8 +1,6 @@
-// Errors that bubble out of source/target emit or interceptors and need a
-// structured envelope for the api debug response. The target_api lane is
-// typed as a free string here so the package stays decoupled from the
-// api-internal serve-api unions — the api always passes the narrowed value
-// it owns.
+// Structured debug envelope serialized at gateway HTTP and WebSocket edges when
+// a stage or stream panics. `target_api` stays an open string so the helper is
+// independent of any individual protocol's target-API union.
 export interface InternalDebugError {
   type: 'internal_error';
   name: string;

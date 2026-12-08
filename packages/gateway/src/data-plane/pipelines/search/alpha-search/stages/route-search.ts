@@ -55,11 +55,11 @@ export const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.ste
   name: 'gateway:alpha-search:route-search',
   request: {
     needs: {
-      'http.headers': required,
+      'inbound.headers': required,
       payload: required,
     },
     provides: {
-      'http.headers': required,
+      'inbound.headers': required,
       candidates: required,
       payload: required,
     },
@@ -85,13 +85,13 @@ export const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.ste
       }
 
       const forwardedHeaders = filterHeaders(
-        req['http.headers'],
+        req['inbound.headers'],
         name => name.toLowerCase() === 'x-codex-turn-metadata',
       );
       const { model: _callerModel, ...request } = req.payload;
       return await scope.next({
         ...req,
-        'http.headers': forwardedHeaders,
+        'inbound.headers': forwardedHeaders,
         candidates,
         payload: request,
       });

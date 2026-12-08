@@ -1,14 +1,14 @@
-import { copilotOpSpaces } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../space.ts';
 import { memoizedDataUrlCompressor } from '../../common/image-compression.ts';
 import { targetSizeForOpenAIResponsesChat } from '../../common/image-size.ts';
 import { required } from '@floway-dev/pipeline';
 import type { ImageProcessor } from '@floway-dev/platform';
+import { isBase64ImageDataUrl } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsMessage,
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsUserContentPart,
 } from '@floway-dev/protocols/openai-chat-completions';
-import { isBase64ImageDataUrl } from '@floway-dev/upstream';
 
 type OpenAIChatCompletionsImagePart = Extract<OpenAIChatCompletionsUserContentPart, { type: 'image_url' }>;
 

@@ -2,6 +2,7 @@ import { jsonrepair } from 'jsonrepair';
 
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
+import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
 import { gatewayCoreSpaces, type GatewayServices } from '../../../../common/space.ts';
 import { SidecarDomain } from '../../../common/sidecar-codec.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
@@ -24,7 +25,10 @@ import {
   type StreamReader,
 } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
-import type { OpenAIImagesGenerationsPayload } from '@floway-dev/protocols/openai-images';
+import type {
+  OpenAIImagesEditsRequest,
+  OpenAIImagesGenerationsPayload,
+} from '@floway-dev/protocols/openai-images';
 import {
   createRandomOpenAIResponsesItemId,
   isOpenAIResponsesAssistantInputItem,
@@ -44,30 +48,27 @@ import {
   type OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
 import type { SidecarCodec } from '@floway-dev/translate';
-import {
-  internalDebugErrorFields,
-  toInternalDebugError,
-  type HttpResponseHead,
-  type OpenAIImagesEditsRequest,
-  type ProtocolError,
-  type UpstreamModel,
-  type UpstreamProtocolResponse,
-  type UpstreamStreamError,
+import type {
+  HttpResponseHead,
+  ProtocolError,
+  UpstreamModel,
+  UpstreamProtocolResponse,
+  UpstreamStreamError,
 } from '@floway-dev/upstream';
 
 export interface HostedToolsSubRequestEntries {
   readonly imageGenerations: CompiledPipeline<
-    { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesGenerationsPayload },
+    { 'inbound.headers': HttpHeaders; modelId: string; payload: OpenAIImagesGenerationsPayload },
     { 'http.head': HttpResponseHead | null; response: Result<UpstreamProtocolResponse<'openaiImagesGenerations'>, ProtocolError> },
     GatewayServices
   >;
   readonly imageEdits: CompiledPipeline<
-    { 'http.headers': HttpHeaders; modelId: string; payload: OpenAIImagesEditsRequest },
+    { 'inbound.headers': HttpHeaders; modelId: string; payload: OpenAIImagesEditsRequest },
     { 'http.head': HttpResponseHead | null; response: Result<UpstreamProtocolResponse<'openaiImagesEdits'>, ProtocolError> },
     GatewayServices
   >;
   readonly alphaSearch: CompiledPipeline<
-    { 'http.headers': HttpHeaders; payload: Record<string, unknown> },
+    { 'inbound.headers': HttpHeaders; payload: Record<string, unknown> },
     { 'http.head': HttpResponseHead | null; response: Result<UpstreamProtocolResponse<'alphaSearch'>, ProtocolError> },
     GatewayServices
   >;
@@ -1287,7 +1288,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
     name: 'gateway:openai-responses:run-hosted-tools',
     request: {
       needs: {
-        'http.headers': required,
+        'inbound.headers': required,
         candidate: required,
         upstream: required,
         model: required,

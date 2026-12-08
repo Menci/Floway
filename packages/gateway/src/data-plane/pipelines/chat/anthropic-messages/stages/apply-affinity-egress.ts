@@ -202,7 +202,7 @@ export const applyAnthropicMessagesAffinityEgressStage = gatewayCoreSpaces.anthr
   name: 'gateway:anthropic-messages:apply-affinity-egress',
   request: {
     needs: {
-      'http.headers': required,
+      'inbound.headers': required,
       candidate: required,
     },
   },
@@ -214,7 +214,7 @@ export const applyAnthropicMessagesAffinityEgressStage = gatewayCoreSpaces.anthr
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
-    const userAgent = getHeader(req['http.headers'], 'user-agent') ?? null;
+    const userAgent = getHeader(req['inbound.headers'], 'user-agent') ?? null;
     const serializeEnabled = shouldSerializeStreamItems(
       req.candidate.model.enabledFlags,
       'anthropicMessages',

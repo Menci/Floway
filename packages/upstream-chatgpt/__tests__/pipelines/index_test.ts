@@ -146,7 +146,7 @@ const runOp = async <Op extends UpstreamOp>(
 
   const events: OpenAIResponsesStreamEventEx[] = [];
   const call = host.run(compiled, {
-    'http.headers': args.headers ?? [],
+    'inbound.headers': args.headers ?? [],
     upstream: toUpstreamSnapshot(currentRecord),
     model: args.model,
     payload: args.payload,

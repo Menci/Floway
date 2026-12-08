@@ -1,3 +1,4 @@
+import { toInternalDebugError } from '../../../shared/internal-error.ts';
 import { filterResponseHeaders } from '../../common/index.ts';
 import { decisionCoreSpace, type DecisionUsage } from '../space.ts';
 import { err, ok, optional, required } from '@floway-dev/pipeline';
@@ -7,7 +8,7 @@ import {
   parseDecisionUsage,
   renderDecisionResponse,
 } from '@floway-dev/protocols/decision';
-import { jsonProtocolError, toInternalDebugError } from '@floway-dev/upstream';
+import { jsonProtocolError } from '@floway-dev/upstream';
 
 // Inspects buffered upstream responses (parsed with raw-number preservation)
 // so cross-dialect renders emit probability tokens unchanged. Cross-dialect

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { CHATGPT_CLI_VERSION, CHATGPT_ORIGINATOR, CHATGPT_USER_AGENT } from '../src/constants.ts';
 import { chatgptCodexModelMetadata, chatgptPlanSupportsImages, chatgptRawToUpstreamModel, fetchChatGPTCatalog } from '../src/models.ts';
-import { directFetcher, type FlagId } from '@floway-dev/upstream';
+import { directFetcher } from '@floway-dev/http';
+import type { FlagId } from '@floway-dev/upstream';
 
 const okJson = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 

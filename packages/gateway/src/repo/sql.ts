@@ -78,13 +78,13 @@ import {
   type AccessValues,
   validateAccessRecordInput,
 } from '../access-control/types.ts';
+import { parsePerformanceOperation } from '../data-plane/shared/telemetry/types.ts';
 import { bucketForTtftMs, bucketForTpotUs } from '../shared/performance-histogram.ts';
 import { parseServerSecret } from '../shared/server-secret.ts';
 import { assertWebSearchBackendName, type WebSearchConfig } from '../shared/web-search-backends.ts';
 import { AgentSetupTokenCollisionError } from '@floway-dev/agent-setup';
 import type { FileStore, SqlBindValue, SqlDatabase, SqlPreparedStatement } from '@floway-dev/platform';
 import { addDecimalStrings, canonicalPricingSelectorKey, defaultUserPreferences, parseBillingMetric, parseModelKind, parseNonNegativeDecimalString, parsePricingSelectorKey, parseStoredUserPreferences, serializeUserPreferences, type AliasSelection, type AnnouncedMetadata, type UserPreferences } from '@floway-dev/protocols/common';
-import { parsePerformanceOperation } from '@floway-dev/upstream';
 
 interface ApiKeyRow {
   id: string;

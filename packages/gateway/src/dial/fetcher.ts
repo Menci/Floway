@@ -3,11 +3,10 @@ import { createReplayableRequest, type ReplayableRequest } from './replayable-re
 import { runUpstreamTransport } from './transport-error.ts';
 import { DIRECT_CONNECT_ID, DIRECT_FETCH_ID, entryMatchesColo, isDirectFallbackId } from '../repo/proxy-fallback-list.ts';
 import type { Repo } from '../repo/types.ts';
-import type { HttpContentDecoders, HttpRequest } from '@floway-dev/http';
+import { isAbortError, type Fetcher, type FetchInit, type HttpContentDecoders, type HttpRequest } from '@floway-dev/http';
 import type { SocketDial } from '@floway-dev/platform';
 import { ProxyDialError, type ProxyConfig, type ProxyRequestTarget, type RunDirectConnectRequestOptions, type RunProxiedRequestOptions } from '@floway-dev/proxy';
-import type { Fetcher, FetchInit, ProxyFallbackEntry } from '@floway-dev/upstream';
-import { isAbortError } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry } from '@floway-dev/upstream';
 
 interface CreateFetcherInput {
   repo: Pick<Repo, 'proxyBackoffs'>;

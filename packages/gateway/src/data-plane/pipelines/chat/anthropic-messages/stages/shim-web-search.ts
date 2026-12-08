@@ -1,3 +1,4 @@
+import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { gatewayCoreSpaces } from '../../../common/index.ts';
 import { internalAnthropicMessagesErrorPayload } from '../lib/encode-http.ts';
 import { anthropicMessagesGenerateTarget } from '../lib/shape.ts';
@@ -9,7 +10,7 @@ import {
   type ActiveAnthropicMessagesWebSearchBackend,
 } from '../lib/web-search-shim.ts';
 import { err, ok, required } from '@floway-dev/pipeline';
-import { jsonProtocolError, toInternalDebugError } from '@floway-dev/upstream';
+import { jsonProtocolError } from '@floway-dev/upstream';
 
 // Rewrites native Anthropic `web_search_*` tools into ordinary client tool
 // calls when the selected target cannot execute Anthropic server tools (or

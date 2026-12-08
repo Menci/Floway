@@ -3,7 +3,7 @@ import { loadProxyCatalog, type ProxyCatalog, type ProxyEntry } from './proxy-ca
 import { getRepo } from '../repo/index.ts';
 import { entryMatchesColo, isDirectFallbackId, normalizeProxyFallbackList } from '../repo/proxy-fallback-list.ts';
 import type { ProxyRecord, Repo } from '../repo/types.ts';
-import type { HttpContentDecoders, HttpRequest } from '@floway-dev/http';
+import type { Fetcher, HttpContentDecoders, HttpRequest } from '@floway-dev/http';
 import { getFetch, getHttpContentDecoders, getSocketDial, type SocketDial } from '@floway-dev/platform';
 import {
   parseProxyUri,
@@ -15,7 +15,7 @@ import {
   type RunDirectConnectRequestOptions,
   type RunProxiedRequestOptions,
 } from '@floway-dev/proxy';
-import type { Fetcher, ProxyFallbackEntry, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
+import type { ProxyFallbackEntry, UpstreamRecord, UpstreamSnapshot } from '@floway-dev/upstream';
 
 export class InvalidProxyConfigurationError extends Error {
   constructor(message: string, cause?: unknown) {

@@ -22,11 +22,11 @@ export const ANTHROPIC_MESSAGES_ENDPOINT = 'https://api.anthropic.com/v1/message
 // Detects whether an inbound request already carries a real Claude Code
 // fingerprint: shaped traffic preserves caller system blocks and allowlisted
 // headers verbatim, while unshaped traffic runs the re-mimicry transforms and
-// pins the full Claude Code header surface. Prepared above
+// pins the full Claude Code header surface. Built above
 // `authenticate-and-retry` so a 401 retry reuses the exact wire body and
 // headers.
-export const claudeCodePrepareRequestStage = upstreamOpSpaces.anthropicMessages.stage.step({
-  name: 'claude-code:anthropic-messages:prepare-request',
+export const claudeCodeBuildHttpRequestStage = upstreamOpSpaces.anthropicMessages.stage.step({
+  name: 'claude-code:anthropic-messages:build-http-request',
   request: {
     needs: UPSTREAM_PIPELINE_REQUEST,
     provides: {
@@ -50,8 +50,8 @@ export const claudeCodePrepareRequestStage = upstreamOpSpaces.anthropicMessages.
     const baseBody: AnthropicMessagesPayload = { ...req.payload.body, model: req.model.id };
 
     const passthroughHeaders: HttpHeaders = req.payload.anthropicBeta.length > 0
-      ? setHeader(req['http.headers'], 'anthropic-beta', req.payload.anthropicBeta.join(','))
-      : deleteHeader(req['http.headers'], 'anthropic-beta');
+      ? setHeader(req['inbound.headers'], 'anthropic-beta', req.payload.anthropicBeta.join(','))
+      : deleteHeader(req['inbound.headers'], 'anthropic-beta');
     const looksShaped = isClaudeCodeShapedRequest({
       headers: new Headers(headersToPlainEntries(passthroughHeaders)),
       body: baseBody,

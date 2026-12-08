@@ -1,5 +1,4 @@
 import {
-  GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   gatewayCoreSpace,
   gatewayHttpSpace,
@@ -19,10 +18,20 @@ export const createEnterCoreStage = <Op extends UpstreamOp>(
   const coreSpace = gatewayCoreSpace(op);
   return httpSpace.stage.branch({
     name: options?.name ?? `gateway:${UPSTREAM_OP_SLUG[op]}:enter-core`,
-    request: GATEWAY_CORE_REQUEST,
+    request: {
+      'http.headers': required,
+      modelId: required,
+      payload: required,
+    },
     to: {
       core: {
         space: coreSpace,
+        request: {
+          consumes: ['http.headers'],
+          provides: {
+            'inbound.headers': required,
+          },
+        },
         response: {
           needs: GATEWAY_CORE_RESPONSE,
           consumes: ['http.head'],
@@ -33,10 +42,14 @@ export const createEnterCoreStage = <Op extends UpstreamOp>(
       },
     },
     execute: async (req, scope) => {
-      const res = await scope.to.core(req);
-      const { 'http.head': upstreamHead, ...rest } = res;
+      const { 'http.headers': inboundHeaders, ...reqRest } = req;
+      const res = await scope.to.core({
+        ...reqRest,
+        'inbound.headers': inboundHeaders,
+      });
+      const { 'http.head': upstreamHead, ...resRest } = res;
       return {
-        ...rest,
+        ...resRest,
         'upstream.head': upstreamHead,
       };
     },

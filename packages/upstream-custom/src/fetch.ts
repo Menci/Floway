@@ -1,5 +1,6 @@
 import type { CustomAuthStyle, CustomPathOverrideKey, CustomUpstreamConfig } from './config.ts';
-import { type FetchInit, type UpstreamFetchOptions, joinBaseAndPath } from '@floway-dev/upstream';
+import type { Fetcher, FetchInit } from '@floway-dev/http';
+import { joinBaseAndPath } from '@floway-dev/upstream';
 
 // https://docs.anthropic.com/en/api/versioning
 export const ANTHROPIC_VERSION = '2023-06-01';
@@ -30,6 +31,10 @@ const DEFAULT_CUSTOM_PATHS: Readonly<Record<CustomPathOverrideKey, string>> = {
 export const pathOverrideFor = (config: CustomUpstreamConfig, key: CustomPathOverrideKey): string =>
   config.pathOverrides?.[key] ?? DEFAULT_CUSTOM_PATHS[key];
 
+// A catalog may name a model `models/{id}`, as Google's does; the action path
+// takes the bare id.
+export const geminiModelIdOf = (upstreamModelId: string): string => upstreamModelId.replace(/^models\//, '');
+
 // Gemini's native surface puts the model id and the action in the path and
 // selects SSE with a query parameter; the body carries neither. `modelId`
 // arrives already stripped of any `models/` prefix.
@@ -57,7 +62,7 @@ const fetchWithAuthStyle = async (
   authStyle: CustomAuthStyle,
   path: string,
   init: FetchInit,
-  options: UpstreamFetchOptions,
+  fetcher: Fetcher,
 ): Promise<Response> => {
   const headers: [string, string][] = init.headers ? [...new Headers(init.headers)] : [];
   if (config.apiKey !== '' && authStyle === 'x-api-key') {
@@ -71,13 +76,7 @@ const fetchWithAuthStyle = async (
   if (init.body && !hasHeaderLine(headers, 'content-type') && !(init.body instanceof FormData)) {
     headers.push(['Content-Type', 'application/json']);
   }
-  if (options.extraHeaders) {
-    const supplied = new Set(options.extraHeaders.map(([name]) => name.toLowerCase()));
-    const kept = headers.filter(([name]) => !supplied.has(name.toLowerCase()));
-    headers.length = 0;
-    headers.push(...kept, ...options.extraHeaders.map(([name, value]): [string, string] => [name, value]));
-  }
-  return await options.fetcher(joinBaseAndPath(config.baseUrl, path), { ...init, headers });
+  return await fetcher(joinBaseAndPath(config.baseUrl, path), { ...init, headers });
 };
 
 // /models lives on its own fetch toggle (see config.modelsFetch), not in
@@ -87,7 +86,7 @@ const fetchWithAuthStyle = async (
 export const customFetchModels = (
   config: CustomUpstreamConfig,
   init: FetchInit,
-  options: UpstreamFetchOptions,
+  fetcher: Fetcher,
   pageToken?: string,
 ): Promise<Response> => {
   const path = config.modelsFetch.endpoint ?? '/v1/models';
@@ -96,6 +95,6 @@ export const customFetchModels = (
     config.modelsFetch.authStyle,
     pageToken === undefined ? path : `${path}${path.includes('?') ? '&' : '?'}pageToken=${encodeURIComponent(pageToken)}`,
     init,
-    options,
+    fetcher,
   );
 };

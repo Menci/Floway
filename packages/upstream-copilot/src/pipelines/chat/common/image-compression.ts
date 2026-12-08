@@ -1,5 +1,5 @@
 import { compressBytesToWebp, dimensionsFromBytes, type ImageProcessor, type ImageSizeCalculator } from '@floway-dev/platform';
-import { base64ToBytes, bytesToBase64, parseBase64ImageDataUrl } from '@floway-dev/upstream';
+import { base64ToBytes, bytesToBase64, parseBase64ImageDataUrl } from '@floway-dev/protocols/common';
 
 const compressBase64ImageToWebp = async (
   base64: string,

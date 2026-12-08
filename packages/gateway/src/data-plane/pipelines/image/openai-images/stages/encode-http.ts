@@ -1,3 +1,4 @@
+import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import {
@@ -15,7 +16,7 @@ import type { OpenAIImagesOp } from '../usage.ts';
 import { isStream, required, type Space } from '@floway-dev/pipeline';
 import { eventFrame, sseCommentFrame, sseFrame, type SseWritableFrame } from '@floway-dev/protocols/common';
 import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
-import { sseHttpBody, toInternalDebugError, UPSTREAM_OP_SLUG } from '@floway-dev/upstream';
+import { sseHttpBody, UPSTREAM_OP_SLUG } from '@floway-dev/upstream';
 
 const KEEP_ALIVE_FRAME = sseCommentFrame('keepalive');
 

@@ -1,4 +1,3 @@
-import type { UploadedFile } from '../body/multipart.ts';
 import {
   carryResources,
   setHeader,
@@ -23,17 +22,6 @@ export interface RawHttpResponse {
 }
 
 export type RawHttpResponseResult = Result<RawHttpResponse, HttpTransportError>;
-
-export interface HttpMultipartPart {
-  readonly name: string;
-  readonly value: string | UploadedFile;
-}
-
-export type HttpRequestBody =
-  | { readonly kind: 'json'; readonly value: unknown }
-  | { readonly kind: 'multipart'; readonly parts: readonly HttpMultipartPart[] }
-  | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'none' };
 
 export type DownstreamHttpResponseBody =
   | { readonly kind: 'sse'; readonly stream: Stream<SseWritableFrame, HttpTransportError> }

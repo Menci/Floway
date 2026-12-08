@@ -12,6 +12,13 @@ import {
   type StreamResult,
 } from '../common/index.ts';
 
+export {
+  serializeModelFieldOpenAIAudioTranscriptionRequest,
+  serializeModelPathOpenAIAudioTranscriptionRequest,
+  type OpenAIAudioTranscriptionFormEntry,
+  type OpenAIAudioTranscriptionRequest,
+} from './request.ts';
+
 export interface OpenAIAudioTranscriptionStreamEvent {
   type: string;
   [key: string]: unknown;

@@ -1,4 +1,5 @@
 import { persistPerformanceSample } from '../../../shared/telemetry/performance.ts';
+import type { PerformanceOperation } from '../../../shared/telemetry/types.ts';
 import type { GatewayModelCandidate } from '../../../upstreams/resolution.ts';
 import {
   emitUsageEntries,
@@ -31,7 +32,6 @@ import {
 import {
   UPSTREAM_OP_SLUG,
   type HttpResponseHead,
-  type PerformanceOperation,
   type ProtocolError,
   type UpstreamOp,
   type UpstreamProtocolResponse,

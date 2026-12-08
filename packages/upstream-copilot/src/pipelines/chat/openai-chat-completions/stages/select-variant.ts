@@ -1,6 +1,6 @@
 import { rawModelFor } from '../../../../models.ts';
-import { copilotOpSpaces } from '../../../dispatch.ts';
-import { required } from '@floway-dev/pipeline';
+import { copilotOpSpaces } from '../../../space.ts';
+import { optional, required } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 
 const chatReasoningEffort = (body: OpenAIChatCompletionsPayloadEx): string | undefined =>
@@ -14,6 +14,10 @@ export const selectVariantStage = space.stage.step({
     needs: { model: required, payload: required },
     provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
   },
+  response: {
+    needs: { response: required },
+    provides: { usageModelKey: optional },
+  },
   execute: async (req, scope) => {
     // No accelerated-lane hint here on purpose. Copilot's /chat/completions
     // accepts `service_tier` only to ignore it, answering
@@ -25,10 +29,14 @@ export const selectVariantStage = space.stage.step({
       reasoningEffort: chatReasoningEffort(req.payload),
     });
 
-    return await scope.next({
+    const res = await scope.next({
       ...req,
       'copilot.rawModelId': rawModel.id,
       'copilot.headers': [],
     });
+    if (rawModel.id !== req.model.upstreamModelId && res.response.ok) {
+      return { ...res, usageModelKey: rawModel.id };
+    }
+    return res;
   },
 });

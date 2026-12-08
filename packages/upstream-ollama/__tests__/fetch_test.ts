@@ -4,10 +4,11 @@ import { assertOllamaUpstreamRecord } from '../src/config.ts';
 import { ollamaFetchTags } from '../src/fetch.ts';
 import { ollamaUpstreamPlugin } from '../src/index.ts';
 import { ollamaHeaders } from '../src/pipelines/index.ts';
+import { directFetcher } from '@floway-dev/http';
 import { compile, createHostScope, isSecret } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { sseResponse, stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher, toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
+import { toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 
 const baseRecord: UpstreamRecord = {
   id: 'up_ollama_test',
@@ -45,7 +46,7 @@ describe('Ollama auth headers', () => {
         return new Response('{"models":[]}', { status: 200 });
       },
       async () => {
-        await ollamaFetchTags(config, { method: 'GET' }, { fetcher: directFetcher });
+        await ollamaFetchTags(config, { method: 'GET' }, directFetcher);
       },
     );
     expect(tagsAuth).toBeNull();
@@ -62,7 +63,7 @@ describe('Ollama auth headers', () => {
     const call = host.run(
       compiled,
       {
-        'http.headers': [['x-client-leak', 'drop']],
+        'inbound.headers': [['x-client-leak', 'drop']],
         upstream: toUpstreamSnapshot(localRecord),
         model: stubUpstreamModel({ upstreamModelId: 'llama3' }),
         payload: { model: 'llama3', messages: [{ role: 'user', content: 'hi' }] },

@@ -1,5 +1,4 @@
-import { isJsonObject } from '@floway-dev/protocols/common';
-import type { HttpRequestBody } from '@floway-dev/upstream';
+import { isJsonObject, type HttpRequestBody } from '@floway-dev/protocols/common';
 
 export interface GeminiModelAction {
   readonly model: string;

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { ChatGPTOAuthSessionTerminatedError, refreshChatGPTAccessToken } from '../../src/auth/oauth.ts';
+import { directFetcher } from '@floway-dev/http';
 import { getHeader } from '@floway-dev/pipeline';
-import { directFetcher, isOAuthTokenRateLimitError, OAuthTokenRateLimitError } from '@floway-dev/upstream';
+import { isOAuthTokenRateLimitError, OAuthTokenRateLimitError } from '@floway-dev/upstream';
 
 const errorResponse = (
   status: number,

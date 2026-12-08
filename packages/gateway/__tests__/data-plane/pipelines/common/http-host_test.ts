@@ -21,8 +21,8 @@ import {
   type LogEntry,
 } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
-import { sseFrame, sseRawFrame } from '@floway-dev/protocols/common';
-import { sseHttpBody, type HttpRequestBody } from '@floway-dev/upstream';
+import { sseFrame, sseRawFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
+import { sseHttpBody } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();
 

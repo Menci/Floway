@@ -20,6 +20,7 @@ import {
 } from '../../common/test-fixtures.ts';
 import { createHostScope, ok, required, type Result } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
+import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import {
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_REQUEST,
@@ -27,7 +28,6 @@ import {
   upstreamOpSpaces,
   type FlagDefaults,
   type HttpResponseHead,
-  type OpenAIImagesEditsRequest,
   type ProtocolError,
   type UpstreamModel,
   type UpstreamPlugin,
@@ -211,7 +211,7 @@ describe('pipelines/image/openai-images', () => {
     const subBg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
     const call = host.run(subEntry, {
-      'http.headers': [],
+      'inbound.headers': [],
       modelId: 'gpt-image-2',
       payload: { model: 'gpt-image-2', prompt: 'sub-request prompt' },
     }, env.services.subRequestServices());
@@ -315,7 +315,7 @@ describe('pipelines/image/openai-images', () => {
     const subBg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
     const call = host.run(subEntry, {
-      'http.headers': [],
+      'inbound.headers': [],
       modelId: 'gpt-image-edit',
       payload: {
         images: [{ type: 'upload', file: { name: 'in.png', mediaType: 'image/png', bytes: new Uint8Array([4, 5]) } }],

@@ -6,25 +6,44 @@ import {
 import {
   ANTHROPIC_VERSION,
   geminiGenerateContentPath,
+  geminiModelIdOf,
   pathOverrideFor,
 } from '../fetch.ts';
+import { stampGeminiUsageModelKeyStage } from './chat/gemini-generate-content/stages/stamp-usage-model-key.ts';
+import {
+  createBuildCustomHttpRequestStage,
+  type BuildCustomHttpRequestFn,
+} from './common/stages/build-http-request.ts';
 import { filterCustomIngressHeadersStage } from './common/stages/filter-ingress-headers.ts';
 import {
   getHeaders,
   secret,
   type HttpHeaderEntry,
   type HttpHeaders,
+  type Step,
 } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS, serializeDecisionRequest } from '@floway-dev/protocols/decision';
 import type { GeminiCountTokensPayload } from '@floway-dev/protocols/gemini-generate-content';
+import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
+import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 import { toCompactPayloadShape } from '@floway-dev/protocols/openai-responses';
 import { DEFAULT_RERANK_PATHS, serializeRerankRequest } from '@floway-dev/protocols/rerank';
 import {
-  composeUpstreamPipeline,
+  decodeProtocolResponseStages,
   joinBaseAndPath,
-  serializeModelFieldOpenAIAudioTranscriptionRequest,
-  serializeOpenAIImagesEditsRequest,
+  readHttpResponseStage,
+  sendHttpStage,
+  UPSTREAM_OP_SLUG,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
+  type UpstreamOp,
+  type UpstreamOpSpace,
+  type UpstreamPipeline,
   type UpstreamPipelineMap,
+  type UpstreamRequest,
+  type UpstreamResponse,
+  type UpstreamServices,
   type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
@@ -93,16 +112,30 @@ export const resolveCustomHeaders = (
   return [...base.filter(([name]) => !supplied.has(name.toLowerCase())), ...extra];
 };
 
-// A catalog may name a model `models/{id}`, as Google's does; the action path
-// takes the bare id.
-const geminiModelIdOf = (upstreamModelId: string): string => upstreamModelId.replace(/^models\//, '');
+const composeCustomPipeline = <Op extends UpstreamOp>(
+  op: Op,
+  build: BuildCustomHttpRequestFn<Op>,
+  before: readonly Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>[] = [],
+): UpstreamPipeline<Op, UpstreamServices> => {
+  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
+  return space.compose(`custom:${UPSTREAM_OP_SLUG[op]}`, {
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
+    stages: [
+      filterCustomIngressHeadersStage,
+      ...before,
+      createBuildCustomHttpRequestStage(op, build),
+      decodeProtocolResponseStages[op],
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  });
+};
 
 export const customPipelines: UpstreamPipelineMap = {
-  openaiChatCompletions: composeUpstreamPipeline({
-    op: 'openaiChatCompletions',
-    name: 'custom:openai-chat-completions',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  openaiChatCompletions: composeCustomPipeline(
+    'openaiChatCompletions',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       return {
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/chat/completions')),
@@ -111,13 +144,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       };
     },
-  }),
+  ),
 
-  openaiResponses: composeUpstreamPipeline({
-    op: 'openaiResponses',
-    name: 'custom:openai-responses',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  openaiResponses: composeCustomPipeline(
+    'openaiResponses',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       return {
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/responses')),
@@ -126,13 +157,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       };
     },
-  }),
+  ),
 
-  openaiResponsesCompact: composeUpstreamPipeline({
-    op: 'openaiResponsesCompact',
-    name: 'custom:openai-responses-compact',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  openaiResponsesCompact: composeCustomPipeline(
+    'openaiResponsesCompact',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       return {
         url: joinBaseAndPath(config.baseUrl, `${pathOverrideFor(config, '/responses')}/compact`),
@@ -141,13 +170,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: { ...toCompactPayloadShape(payload), model: model.upstreamModelId } },
       };
     },
-  }),
+  ),
 
-  anthropicMessages: composeUpstreamPipeline({
-    op: 'anthropicMessages',
-    name: 'custom:anthropic-messages',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  anthropicMessages: composeCustomPipeline(
+    'anthropicMessages',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       return {
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/messages')),
@@ -158,13 +185,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: { ...payload.body, stream: true, model: model.upstreamModelId } },
       };
     },
-  }),
+  ),
 
-  anthropicMessagesCountTokens: composeUpstreamPipeline({
-    op: 'anthropicMessagesCountTokens',
-    name: 'custom:anthropic-messages-count-tokens',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  anthropicMessagesCountTokens: composeCustomPipeline(
+    'anthropicMessagesCountTokens',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       return {
         url: joinBaseAndPath(config.baseUrl, `${pathOverrideFor(config, '/messages')}/count_tokens`),
@@ -175,13 +200,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: { ...payload.body, model: model.upstreamModelId } },
       };
     },
-  }),
+  ),
 
-  geminiGenerateContent: composeUpstreamPipeline({
-    op: 'geminiGenerateContent',
-    name: 'custom:gemini-generate-content',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  geminiGenerateContent: composeCustomPipeline(
+    'geminiGenerateContent',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       const modelId = geminiModelIdOf(model.upstreamModelId);
       return {
@@ -189,16 +212,14 @@ export const customPipelines: UpstreamPipelineMap = {
         method: 'POST',
         headers: resolveCustomHeaders(config, 'x-goog-api-key', inboundHeaders),
         body: { kind: 'json', value: payload },
-        usageModelKey: modelId,
       };
     },
-  }),
+    [stampGeminiUsageModelKeyStage],
+  ),
 
-  geminiGenerateContentCountTokens: composeUpstreamPipeline({
-    op: 'geminiGenerateContentCountTokens',
-    name: 'custom:gemini-generate-content-count-tokens',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  geminiGenerateContentCountTokens: composeCustomPipeline(
+    'geminiGenerateContentCountTokens',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       const modelId = geminiModelIdOf(model.upstreamModelId);
       // countTokens reads only `contents` or a whole `generateContentRequest`,
@@ -215,13 +236,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: request },
       };
     },
-  }),
+  ),
 
-  openaiCompletions: composeUpstreamPipeline({
-    op: 'openaiCompletions',
-    name: 'custom:openai-completions',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  openaiCompletions: composeCustomPipeline(
+    'openaiCompletions',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       return {
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/completions')),
@@ -230,13 +249,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       };
     },
-  }),
+  ),
 
-  openaiEmbeddings: composeUpstreamPipeline({
-    op: 'openaiEmbeddings',
-    name: 'custom:openai-embeddings',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  openaiEmbeddings: composeCustomPipeline(
+    'openaiEmbeddings',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       return {
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/embeddings')),
@@ -245,13 +262,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       };
     },
-  }),
+  ),
 
-  openaiImagesGenerations: composeUpstreamPipeline({
-    op: 'openaiImagesGenerations',
-    name: 'custom:openai-images-generations',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  openaiImagesGenerations: composeCustomPipeline(
+    'openaiImagesGenerations',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       return {
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/images/generations')),
@@ -260,13 +275,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       };
     },
-  }),
+  ),
 
-  openaiImagesEdits: composeUpstreamPipeline({
-    op: 'openaiImagesEdits',
-    name: 'custom:openai-images-edits',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  openaiImagesEdits: composeCustomPipeline(
+    'openaiImagesEdits',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       return {
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/images/edits')),
@@ -275,13 +288,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: serializeOpenAIImagesEditsRequest(payload, model.upstreamModelId),
       };
     },
-  }),
+  ),
 
-  openaiAudioTranscriptions: composeUpstreamPipeline({
-    op: 'openaiAudioTranscriptions',
-    name: 'custom:openai-audio-transcriptions',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  openaiAudioTranscriptions: composeCustomPipeline(
+    'openaiAudioTranscriptions',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       return {
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/audio/transcriptions')),
@@ -290,13 +301,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: serializeModelFieldOpenAIAudioTranscriptionRequest(payload, model.upstreamModelId),
       };
     },
-  }),
+  ),
 
-  rerank: composeUpstreamPipeline({
-    op: 'rerank',
-    name: 'custom:rerank',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  rerank: composeCustomPipeline(
+    'rerank',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       const target = model.rerankTarget;
       if (target === undefined) throw new Error(`Rerank model ${model.id} has no outbound target`);
@@ -308,13 +317,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: serializeRerankRequest(target.protocol, model.upstreamModelId, payload) },
       };
     },
-  }),
+  ),
 
-  decision: composeUpstreamPipeline({
-    op: 'decision',
-    name: 'custom:decision',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  decision: composeCustomPipeline(
+    'decision',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       const target = model.decisionTarget;
       if (target === undefined) throw new Error(`Decision model ${model.id} has no outbound target`);
@@ -326,13 +333,11 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: serializeDecisionRequest(target.protocol, model.upstreamModelId, payload) },
       };
     },
-  }),
+  ),
 
-  alphaSearch: composeUpstreamPipeline({
-    op: 'alphaSearch',
-    name: 'custom:alpha-search',
-    before: [filterCustomIngressHeadersStage],
-    prepare: ({ upstream, model, payload, 'http.headers': inboundHeaders }) => {
+  alphaSearch: composeCustomPipeline(
+    'alphaSearch',
+    ({ upstream, model, payload, 'inbound.headers': inboundHeaders }) => {
       const config = configFromSnapshot(upstream);
       return {
         url: joinBaseAndPath(config.baseUrl, pathOverrideFor(config, '/alpha/search')),
@@ -341,5 +346,5 @@ export const customPipelines: UpstreamPipelineMap = {
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       };
     },
-  }),
+  ),
 };

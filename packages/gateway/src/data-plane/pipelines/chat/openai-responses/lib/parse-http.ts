@@ -1,10 +1,10 @@
 import { openaiResponsesInputProtocolError } from '../space.ts';
-import { isJsonObject } from '@floway-dev/protocols/common';
+import { isJsonObject, type HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   canonicalizeOpenAIResponsesPayload,
   type CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
-import type { HttpRequestBody, ProtocolError } from '@floway-dev/upstream';
+import type { ProtocolError } from '@floway-dev/upstream';
 
 export type ParsedOpenAIResponsesRequestBody =
   | { readonly ok: true; readonly payload: CanonicalOpenAIResponsesPayload }

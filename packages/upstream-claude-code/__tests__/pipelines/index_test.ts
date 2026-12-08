@@ -140,7 +140,7 @@ const runMessages = async (args: {
 
   const events: AnthropicMessagesStreamEventEx[] = [];
   const call = host.run(compiled, {
-    'http.headers': args.headers ?? [],
+    'inbound.headers': args.headers ?? [],
     upstream: toUpstreamSnapshot(currentRecord),
     model,
     payload: { body, anthropicBeta: args.anthropicBeta ?? [] },

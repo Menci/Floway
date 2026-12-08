@@ -7,7 +7,7 @@ export const geminiGenerateContentCountTokensTarget = chatTargetPicker([
 ]);
 
 export const COUNT_TOKENS_TARGET_REQUEST = {
-  'http.headers': required,
+  'inbound.headers': required,
   candidate: required,
   upstream: required,
   model: required,

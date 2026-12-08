@@ -1,6 +1,6 @@
 import { currentHour } from './hour.ts';
+import type { PerformanceTelemetryContext } from './types.ts';
 import type { PerformanceDimensions, Repo } from '../../../repo/types.ts';
-import type { PerformanceTelemetryContext } from '@floway-dev/upstream';
 
 export type { PerformanceTelemetryContext };
 

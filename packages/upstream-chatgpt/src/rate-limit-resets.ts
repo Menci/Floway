@@ -4,7 +4,7 @@ import {
   CHATGPT_RATE_LIMIT_RESET_CREDITS_PATH,
   CHATGPT_USER_AGENT,
 } from './constants.ts';
-import type { Fetcher } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
 
 // Keep the backend's open-string values intact. The official app-server maps
 // unknown reset types and statuses onto `unknown`, but Floway is already the

@@ -39,7 +39,7 @@ import type {
 } from '@floway-dev/upstream';
 
 export interface OpenAIImagesGenerationsSubRequestInput {
-  'http.headers': HttpHeaders;
+  'inbound.headers': HttpHeaders;
   modelId: string;
   payload: OpenAIImagesGenerationsPayload;
 }

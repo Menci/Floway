@@ -18,6 +18,7 @@ import {
   createSidecarCodecFactory,
   type SidecarCodecFactory,
 } from '../chat/common/sidecar-codec.ts';
+import type { Fetcher } from '@floway-dev/http';
 import {
   getExternalResourceFetcher,
   getFileStore,
@@ -29,7 +30,6 @@ import {
   type ImageProcessor,
 } from '@floway-dev/platform';
 import type {
-  Fetcher,
   FetcherOptions,
   UpstreamRuntimeRepo,
   UpstreamServices,

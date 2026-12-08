@@ -52,7 +52,7 @@ const runPipeline = async <Op extends UpstreamOp>(
     repo: options.repo ?? stubUpstreamRuntimeRepo(),
   });
   const call = host.run(compiled, {
-    'http.headers': options.headers ?? [],
+    'inbound.headers': options.headers ?? [],
     upstream: toUpstreamSnapshot(upstreamRecord),
     model,
     payload,

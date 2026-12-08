@@ -1,9 +1,10 @@
 import type { OverviewBucket, OverviewBucketId } from './telemetry-bucket-sql.ts';
 import type { AccessPrincipal, AccessRecord, AccessRecordInput } from '../access-control/types.ts';
+import type { PerformanceTelemetryContext } from '../data-plane/shared/telemetry/types.ts';
 import type { WebSearchConfig, WebSearchBackendName } from '../shared/web-search-backends.ts';
 import type { AgentSetupRepository } from '@floway-dev/agent-setup';
 import type { AliasSelection, AliasTarget, AnnouncedMetadata, BillingMetric, DecimalString, ModelKind, PricingSelector, UserPreferences } from '@floway-dev/protocols/common';
-import type { PerformanceTelemetryContext, UpstreamModel, ProxyFallbackEntry, ModelPrefixConfig, UpstreamMetricIdentity, UpstreamModelConfig, UpstreamModelSource, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
+import type { UpstreamModel, ProxyFallbackEntry, ModelPrefixConfig, UpstreamMetricIdentity, UpstreamModelConfig, UpstreamModelSource, UpstreamKind, UpstreamRecord } from '@floway-dev/upstream';
 
 export interface UpstreamModelsCacheError {
   message: string;
@@ -177,9 +178,9 @@ export interface WebSearchUsageRecord {
 // output token in microseconds.
 export type PerformanceMetric = 'ttft_ms' | 'tpot_us';
 
-// A performance-summary row is a `PerformanceTelemetryContext` (the provider-
-// facing telemetry identity the recorder threads through the request) plus
-// the aggregation bucket. Keeping the shape a strict extension guarantees a
+// A performance-summary row is a `PerformanceTelemetryContext` (the gateway
+// metering identity the recorder threads through the request) plus the
+// aggregation bucket. Keeping the shape a strict extension guarantees a
 // context can be spread into a dimensions object without repeating field
 // names or drifting them out of sync.
 export interface PerformanceDimensions extends PerformanceTelemetryContext {

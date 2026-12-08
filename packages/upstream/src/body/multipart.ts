@@ -4,14 +4,10 @@
 // https://www.rfc-editor.org/rfc/rfc7578
 // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
 
+import type { UploadedFile } from '@floway-dev/protocols/common';
+
 const textEncoder = new TextEncoder();
 const CRLF = textEncoder.encode('\r\n');
-
-export interface UploadedFile {
-  readonly name: string;
-  readonly mediaType: string;
-  readonly bytes: Uint8Array;
-}
 
 export interface SerializedHttpBody {
   readonly body: Uint8Array;

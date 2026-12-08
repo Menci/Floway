@@ -1,9 +1,9 @@
-import { toRequestInit, type Fetcher } from '@floway-dev/upstream';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
 
 type FetchInput = Parameters<typeof fetch>[0];
 type FetchInit = Parameters<typeof fetch>[1];
 
-export const testFetcher: Fetcher = (url, init) => fetch(url, toRequestInit(init));
+export const testFetcher: Fetcher = directFetcher;
 
 export const readJsonRequest = async (init: RequestInit): Promise<unknown> =>
   await new Response(init.body).json();

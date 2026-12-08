@@ -1,4 +1,4 @@
-import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../space.ts';
 import { unwrapCopilotItemId, wrapCopilotItemId } from '../lib/item-id-carrier.ts';
 import { ok, required, transformStream, type Step, type Stream } from '@floway-dev/pipeline';
 import { encodeHex } from '@floway-dev/protocols/common';

@@ -22,12 +22,12 @@ import type {
 } from './types.ts';
 import { encodeBodyForWire } from './wire.ts';
 import { attemptTtftMs, type AttemptTiming } from '../data-plane/shared/attempt-timing.ts';
+import type { TelemetryModelIdentity } from '../data-plane/shared/telemetry/types.ts';
 import { getRepo } from '../repo/index.ts';
 import type { ApiKey, Repo, TokenUsage } from '../repo/types.ts';
 import { ulid } from '../shared/ulid.ts';
 import type { BackgroundScheduler } from '@floway-dev/platform';
 import { decodeForgivingBase64, type ProtocolFrame } from '@floway-dev/protocols/common';
-import type { TelemetryModelIdentity } from '@floway-dev/upstream';
 
 // Frozen at ctx construction so `finalize` never has to re-read a stream
 // the handler already consumed.

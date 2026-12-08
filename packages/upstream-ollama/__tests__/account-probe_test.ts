@@ -5,9 +5,10 @@ import { OLLAMA_ACCOUNT_PROBE_MIN_INTERVAL_MS, fetchOllamaAccount, refreshOllama
 import { assertOllamaUpstreamRecord } from '../src/config.ts';
 import { ollamaUpstreamPlugin } from '../src/index.ts';
 import { readOllamaUpstreamState } from '../src/state.ts';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { compile, createHostScope } from '@floway-dev/pipeline';
 import { stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher, toUpstreamSnapshot, type Fetcher, type UpstreamPipelineResponse, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { toUpstreamSnapshot, type UpstreamPipelineResponse, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_ollama_account';
 
@@ -88,7 +89,7 @@ const callChat = async (
     call = host.run(
       compiled,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: stubUpstreamModel({ upstreamModelId: 'gpt-oss:120b' }),
         payload: { model: 'gpt-oss:120b', messages: [] },

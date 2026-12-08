@@ -170,7 +170,7 @@ const createMockAlphaSearchPlugin = (
       request: UPSTREAM_PIPELINE_REQUEST,
       response: UPSTREAM_PIPELINE_RESPONSE,
       execute: async req => handler({
-        headers: req['http.headers'],
+        headers: req['inbound.headers'],
         payload: req.payload,
       }),
     })],
@@ -360,7 +360,7 @@ describe('pipelines/search/alpha-search', () => {
     const subBg: Promise<unknown>[] = [];
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { subBg.push(p); } });
     const call = host.run(subEntry, {
-      'http.headers': [],
+      'inbound.headers': [],
       payload: { id: 'sub-1', commands: { search_query: [{ q: 'hosted' }] } },
     }, env.services.subRequestServices());
     const subRes = await call;

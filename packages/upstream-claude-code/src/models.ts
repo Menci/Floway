@@ -15,7 +15,8 @@
 
 import { CLAUDE_CODE_HEADERS_SONNET_OPUS } from './headers.ts';
 import { pricingForClaudeCodeModelKey } from './pricing.ts';
-import { UpstreamModelsUnavailableError, type Fetcher, type FlagId, type UpstreamModel, type UpstreamChatModelConfig } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
+import { UpstreamModelsUnavailableError, type FlagId, type UpstreamModel, type UpstreamChatModelConfig } from '@floway-dev/upstream';
 
 export interface ClaudeCodeUpstreamData {
   readonly upstreamModelId: string;

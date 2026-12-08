@@ -1,3 +1,4 @@
+import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../../shared/sse.ts';
 import {
@@ -26,7 +27,6 @@ import { isOpenAICompletionsErrorEvent } from '@floway-dev/protocols/openai-comp
 import {
   jsonProtocolError,
   sseHttpBody,
-  toInternalDebugError,
   type HttpResponseHead,
   type ProtocolError,
 } from '@floway-dev/upstream';

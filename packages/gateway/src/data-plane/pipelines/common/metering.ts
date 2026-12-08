@@ -4,6 +4,11 @@ import type {
 } from './space.ts';
 import type { TokenUsage } from '../../../repo/types.ts';
 import { persistPerformanceSample } from '../../shared/telemetry/performance.ts';
+import type {
+  PerformanceOperation,
+  PerformanceTelemetryContext,
+  TelemetryModelIdentity,
+} from '../../shared/telemetry/types.ts';
 import {
   recordUsage,
   requestOnlyUsageMeasurement,
@@ -13,10 +18,7 @@ import type { GatewayModelCandidate } from '../../upstreams/resolution.ts';
 import type { Result, StageScope } from '@floway-dev/pipeline';
 import type {
   HttpResponseHead,
-  PerformanceOperation,
-  PerformanceTelemetryContext,
   ProtocolError,
-  TelemetryModelIdentity,
   UpstreamOp,
   UpstreamRequestPayload,
   UpstreamResult,

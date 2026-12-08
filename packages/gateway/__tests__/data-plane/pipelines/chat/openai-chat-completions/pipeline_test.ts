@@ -45,7 +45,7 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
+import { serializeSseFrame, type HttpRequestBody } from '@floway-dev/protocols/common';
 import type {
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsStreamEventEx,
@@ -58,7 +58,6 @@ import {
   upstreamOpSpaces,
   type AnthropicMessagesUpstreamPayload,
   type FlagDefaults,
-  type HttpRequestBody,
   type HttpResponseHead,
   type ProtocolError,
   type UpstreamOp,
@@ -152,7 +151,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
   op: Op,
   handler: (
     req: {
-      readonly 'http.headers': HttpHeaders;
+      readonly 'inbound.headers': HttpHeaders;
       readonly upstream: ReturnType<typeof makeTestUpstreamSnapshot>;
       readonly model: ReturnType<typeof makeTestUpstreamModel>;
       readonly payload: unknown;

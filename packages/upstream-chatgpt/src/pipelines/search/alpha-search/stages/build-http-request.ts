@@ -16,8 +16,8 @@ import {
   upstreamOpSpaces,
 } from '@floway-dev/upstream';
 
-export const prepareChatGPTAlphaSearchRequestStage = upstreamOpSpaces.alphaSearch.stage.step({
-  name: 'chatgpt:alpha-search:prepare-request',
+export const buildChatGPTAlphaSearchHttpRequestStage = upstreamOpSpaces.alphaSearch.stage.step({
+  name: 'chatgpt:alpha-search:build-http-request',
   request: {
     needs: UPSTREAM_PIPELINE_REQUEST,
     provides: {
@@ -44,7 +44,7 @@ export const prepareChatGPTAlphaSearchRequestStage = upstreamOpSpaces.alphaSearc
       turnId: uuidV7(),
       windowId: `${requestId}:0`,
     };
-    const turnMetadataJson = trimHeader(req['http.headers'], 'x-codex-turn-metadata');
+    const turnMetadataJson = trimHeader(req['inbound.headers'], 'x-codex-turn-metadata');
     return await scope.next({
       ...req,
       'http.url': `${CHATGPT_BACKEND_BASE}${CHATGPT_ALPHA_SEARCH_PATH}`,

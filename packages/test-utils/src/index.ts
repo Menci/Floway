@@ -14,7 +14,6 @@ export {
   runTerminalStageContract,
 } from './pipeline.ts';
 export {
-  mockPerfTelemetryContext,
   stubUpstreamModel,
   stubUpstreamRuntimeRepo,
   stubUpstreamServices,

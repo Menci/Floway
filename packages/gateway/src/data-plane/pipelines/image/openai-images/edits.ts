@@ -27,17 +27,19 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import { isOpenAIImagesErrorEvent } from '@floway-dev/protocols/openai-images';
+import {
+  isOpenAIImagesErrorEvent,
+  type OpenAIImagesEditsRequest,
+} from '@floway-dev/protocols/openai-images';
 import type {
   HttpResponseHead,
-  OpenAIImagesEditsRequest,
   ProtocolError,
   UpstreamPlugin,
   UpstreamProtocolResponse,
 } from '@floway-dev/upstream';
 
 export interface OpenAIImagesEditsSubRequestInput {
-  'http.headers': HttpHeaders;
+  'inbound.headers': HttpHeaders;
   modelId: string;
   payload: OpenAIImagesEditsRequest;
 }

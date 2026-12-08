@@ -595,6 +595,9 @@ importers:
 
   packages/test-utils:
     dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -639,6 +642,9 @@ importers:
 
   packages/upstream-azure:
     dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -655,6 +661,9 @@ importers:
 
   packages/upstream-chatgpt:
     dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -674,6 +683,9 @@ importers:
 
   packages/upstream-claude-code:
     dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -696,6 +708,9 @@ importers:
 
   packages/upstream-copilot:
     dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -721,6 +736,9 @@ importers:
 
   packages/upstream-custom:
     dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -737,6 +755,9 @@ importers:
 
   packages/upstream-kimi-code:
     dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline
@@ -753,6 +774,9 @@ importers:
 
   packages/upstream-ollama:
     dependencies:
+      '@floway-dev/http':
+        specifier: workspace:*
+        version: link:../http
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../pipeline

@@ -9,9 +9,10 @@ import {
   isOllamaUsageEnabled,
   refreshOllamaUsageProbe,
 } from '../src/usage-probe.ts';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
 import { compile, createHostScope, ok } from '@floway-dev/pipeline';
 import { stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher, toUpstreamSnapshot, type Fetcher, type UpstreamPipelineResponse, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { toUpstreamSnapshot, type UpstreamPipelineResponse, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_ollama_usage';
 
@@ -87,7 +88,7 @@ const callChat = async (
     call = host.run(
       compiled,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: stubUpstreamModel({ upstreamModelId: 'gpt-oss:120b' }),
         payload: { model: 'gpt-oss:120b', messages: [] },
@@ -178,7 +179,7 @@ describe('Ollama usage probe', () => {
     const call = host.run(
       compiled,
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(cloudRecord()),
         model: stubUpstreamModel({ upstreamModelId: 'gpt-oss:120b' }),
         payload: {

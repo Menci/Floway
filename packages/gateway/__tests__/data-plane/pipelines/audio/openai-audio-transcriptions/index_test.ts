@@ -27,7 +27,10 @@ import {
 } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import { sseFrame } from '@floway-dev/protocols/common';
-import type { OpenAIAudioTranscriptionStreamItem } from '@floway-dev/protocols/openai-audio';
+import type {
+  OpenAIAudioTranscriptionRequest,
+  OpenAIAudioTranscriptionStreamItem,
+} from '@floway-dev/protocols/openai-audio';
 import {
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_REQUEST,
@@ -35,7 +38,6 @@ import {
   upstreamOpSpaces,
   type FlagDefaults,
   type HttpResponseHead,
-  type OpenAIAudioTranscriptionRequest,
   type ProtocolError,
   type UpstreamPlugin,
   type UpstreamProtocolResponse,

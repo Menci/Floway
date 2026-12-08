@@ -8,11 +8,14 @@ import {
   CLAUDE_CODE_REDIRECT_URI,
   CLAUDE_CODE_SETUP_TOKEN_EXPIRES_IN_SECONDS,
 } from '../constants.ts';
+import type { Fetcher } from '@floway-dev/http';
 import { headersFromWebHeaders } from '@floway-dev/pipeline';
 import {
   OAuthTokenRateLimitError,
-  type Fetcher,
+  parseBufferedHttpBody,
 } from '@floway-dev/upstream';
+
+const textEncoder = new TextEncoder();
 
 // Discriminates the two PKCE flows. `oauth` is the full Claude Code CLI
 // sign-in: three-scope grant that mints a short-lived access token + rotating
@@ -135,7 +138,10 @@ const claudeCodeTokenRequest = async (
     throw new OAuthTokenRateLimitError({
       status: 429,
       message: `Claude Code OAuth /token returned 429: ${message}`,
-      body: rawText.length > 0 ? rawText : null,
+      body: parseBufferedHttpBody(
+        rawText.length > 0 ? textEncoder.encode(rawText) : null,
+        response.headers.get('content-type'),
+      ),
       retryAfter: response.headers.get('retry-after'),
       headers: headersFromWebHeaders(response.headers),
     });

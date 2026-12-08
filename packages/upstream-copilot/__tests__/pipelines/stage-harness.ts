@@ -1,8 +1,9 @@
-import { copilotOpSpaces, type CopilotBespokeOp, type CopilotOpRequest } from '../../src/pipelines/dispatch.ts';
+import { copilotOpSpaces, type CopilotOp, type CopilotOpRequest } from '../../src/pipelines/space.ts';
 import {
   createStream,
   isStream,
   ok,
+  optional,
   required,
   type HttpHeaders,
   type Result,
@@ -21,14 +22,14 @@ import type {
   UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
-export interface RunCopilotStageResult<Op extends CopilotBespokeOp> {
+export interface RunCopilotStageResult<Op extends CopilotOp> {
   readonly forwardedPayload: UpstreamRequestPayload<Op>;
   readonly forwardedHeaders: HttpHeaders;
   readonly response: Result<UpstreamProtocolResponse<Op>, ProtocolError>;
   readonly events: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[];
 }
 
-export const runCopilotStage = async <Op extends CopilotBespokeOp>(options: {
+export const runCopilotStage = async <Op extends CopilotOp>(options: {
   readonly op: Op;
   readonly stage: Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
   readonly payload: UpstreamRequestPayload<Op>;
@@ -48,7 +49,7 @@ export const runCopilotStage = async <Op extends CopilotBespokeOp>(options: {
     space,
     stage: options.stage,
     requestSpec: {
-      'http.headers': required,
+      'inbound.headers': required,
       upstream: required,
       model: required,
       payload: required,
@@ -58,9 +59,10 @@ export const runCopilotStage = async <Op extends CopilotBespokeOp>(options: {
     responseSpec: {
       'http.head': required,
       response: required,
+      usageModelKey: optional,
     },
     childRequestSpec: {
-      'http.headers': required,
+      'inbound.headers': required,
       upstream: required,
       model: required,
       payload: required,
@@ -72,7 +74,7 @@ export const runCopilotStage = async <Op extends CopilotBespokeOp>(options: {
       response: required,
     },
     request: {
-      'http.headers': [],
+      'inbound.headers': [],
       upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
       model: options.model ?? stubUpstreamModel({ id: 'test-model' }),
       payload: options.payload,

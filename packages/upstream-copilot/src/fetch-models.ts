@@ -1,6 +1,7 @@
-import { copilotFetchModels, type CopilotFetchConfig } from './fetch.ts';
+import { copilotAuthedFetch, isCopilotTokenFetchError, type CopilotAuth } from './auth.ts';
 import type { CopilotModelsResponse } from './types.ts';
-import { fetchUpstreamModels, type Fetcher, type HttpHeaderLines, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import type { Fetcher, HttpHeaderLines } from '@floway-dev/http';
+import { fetchUpstreamModels, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const isCopilotModelsResponse = (value: unknown): value is CopilotModelsResponse => {
   const response = value as CopilotModelsResponse;
@@ -25,12 +26,31 @@ const MODELS_HEADER_OVERRIDES: HttpHeaderLines = [
   ['content-type', ''],
 ];
 
+// Catalog fetch over Copilot's authenticated API. Token-exchange failures
+// surface as HTTP Responses so fetchUpstreamModels reports their status/body.
+const copilotFetchModels = (
+  auth: CopilotAuth,
+  fetcher: Fetcher,
+  repo: UpstreamRuntimeRepo,
+): Promise<Response> =>
+  copilotAuthedFetch('/models', { method: 'GET' }, auth, {
+    headers: MODELS_HEADER_OVERRIDES,
+    fetcher,
+    repo,
+  }).catch(error => {
+    if (!isCopilotTokenFetchError(error)) throw error;
+    return new Response(error.body, {
+      status: error.status,
+      headers: new Headers(error.headers),
+    });
+  });
+
 export const fetchCopilotModels = (
-  config: CopilotFetchConfig,
+  auth: CopilotAuth,
   fetcher: Fetcher,
   repo: UpstreamRuntimeRepo,
 ): Promise<CopilotModelsResponse> =>
   fetchUpstreamModels(
-    () => copilotFetchModels(config, { method: 'GET' }, { extraHeaders: MODELS_HEADER_OVERRIDES, fetcher, repo }),
+    () => copilotFetchModels(auth, fetcher, repo),
     v => (isCopilotModelsResponse(v) ? v : null),
   );

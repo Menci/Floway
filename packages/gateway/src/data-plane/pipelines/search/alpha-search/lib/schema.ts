@@ -8,7 +8,7 @@ import type {
 } from '@floway-dev/upstream';
 
 export const ALPHA_SEARCH_CORE_REQUEST = {
-  'http.headers': required,
+  'inbound.headers': required,
   payload: required,
 } as const;
 
@@ -52,7 +52,7 @@ export const alphaSearchRequestSchema = z.looseObject({
 export type AlphaSearchRequest = z.infer<typeof alphaSearchRequestSchema>;
 
 export interface AlphaSearchSubRequestInput {
-  'http.headers': HttpHeaders;
+  'inbound.headers': HttpHeaders;
   payload: Record<string, unknown>;
 }
 

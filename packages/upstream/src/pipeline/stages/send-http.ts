@@ -1,5 +1,4 @@
 import { serializeHttpRequestBody } from '../../body/http.ts';
-import type { FetchInit } from '../../fetch.ts';
 import {
   abortedTransportError,
   type HttpResponseHead,
@@ -7,6 +6,7 @@ import {
   type RawHttpResponse,
 } from '../http.ts';
 import { upstreamBaseSpace } from '../space.ts';
+import type { FetchInit } from '@floway-dev/http';
 import {
   carryResources,
   createStream,

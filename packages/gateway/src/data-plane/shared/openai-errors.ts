@@ -1,5 +1,5 @@
+import { type InternalDebugError, internalDebugErrorFields } from './internal-error.ts';
 import { isJsonObject } from '@floway-dev/protocols/common';
-import { type InternalDebugError, internalDebugErrorFields } from '@floway-dev/upstream';
 
 export const openaiInternalErrorPayload = (error: InternalDebugError) => ({
   error: {

@@ -1,4 +1,4 @@
-import { composeCopilotBespokePipeline } from '../../dispatch.ts';
+import { composeCopilotPipeline } from '../../compose.ts';
 import { applyTopLevelCacheControlStage } from './stages/apply-top-level-cache-control.ts';
 import { createCompressImagesStage } from './stages/compress-images.ts';
 import { handleSpeedFastStage } from './stages/handle-speed-fast.ts';
@@ -39,7 +39,7 @@ const applyAnthropicBetaHeader = (headers: HttpHeaders, anthropicBeta: readonly 
 //   stripCacheControlExtensionsStage so ported markers are cleaned in the
 //   same pass. createSetInitiatorHeaderStage re-derives x-initiator from the final
 //   last-message structure, and createNormalizeAnthropicBetaStage closes the lane.
-export const copilotAnthropicMessagesPipeline = composeCopilotBespokePipeline({
+export const copilotAnthropicMessagesPipeline = composeCopilotPipeline({
   op: 'anthropicMessages',
   name: 'copilot:anthropic-messages',
   before: [
@@ -65,7 +65,7 @@ export const copilotAnthropicMessagesPipeline = composeCopilotBespokePipeline({
   }),
 });
 
-export const copilotAnthropicMessagesCountTokensPipeline = composeCopilotBespokePipeline({
+export const copilotAnthropicMessagesCountTokensPipeline = composeCopilotPipeline({
   op: 'anthropicMessagesCountTokens',
   name: 'copilot:anthropic-messages-count-tokens',
   before: [

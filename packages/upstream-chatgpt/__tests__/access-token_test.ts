@@ -9,7 +9,8 @@ import {
 } from '../src/access-token.ts';
 import { ChatGPTOAuthSessionTerminatedError } from '../src/auth/oauth.ts';
 import type { ChatGPTUpstreamState } from '../src/state.ts';
-import { directFetcher, type OAuthDetach, type UpstreamRecord } from '@floway-dev/upstream';
+import { directFetcher } from '@floway-dev/http';
+import type { OAuthDetach, UpstreamRecord } from '@floway-dev/upstream';
 
 const accountId = 'acc_1';
 const upstreamId = 'up_a';

@@ -1,7 +1,7 @@
 import { CONTEXT_1M_BETA, copilotModelSupportsFastVariant } from '../../../../model-selection.ts';
 import { rawModelFor, type CopilotUpstreamData } from '../../../../models.ts';
-import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
-import { err, required, type Step } from '@floway-dev/pipeline';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../space.ts';
+import { err, optional, required, type Step } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
   jsonProtocolError,
@@ -24,6 +24,10 @@ export const createSelectVariantStage = <Op extends AnthropicMessagesOp>(
     request: {
       needs: { model: required, payload: required },
       provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
+    },
+    response: {
+      needs: { response: required },
+      provides: { usageModelKey: optional },
     },
     shortCircuit: {
       'http.head': required,
@@ -63,11 +67,15 @@ export const createSelectVariantStage = <Op extends AnthropicMessagesOp>(
         ...(op === 'anthropicMessages' ? { fast: body.speed === 'fast' } : {}),
       });
 
-      return await scope.next({
+      const res = await scope.next({
         ...req,
         'copilot.rawModelId': rawModel.id,
         'copilot.headers': [],
       });
+      if (op === 'anthropicMessages' && rawModel.id !== req.model.upstreamModelId && res.response.ok) {
+        return { ...res, usageModelKey: rawModel.id };
+      }
+      return res;
     },
   });
 };

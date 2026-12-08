@@ -465,7 +465,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
 }): Promise<WebSearchCallIR> => {
   const { producerCtx, sessionId, commands, settings, input, action } = args;
   const res = await producerCtx.runSubRequest(producerCtx.subRequests.alphaSearch, {
-    'http.headers': [],
+    'inbound.headers': [],
     payload: {
       id: sessionId,
       input,

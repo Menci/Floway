@@ -1,12 +1,14 @@
+import { chatgptResponsesOpSpaces } from './chat/openai-responses/space.ts';
+import { createBuildChatGPTResponsesHttpRequestStage } from './chat/openai-responses/stages/build-http-request.ts';
 import { ensureChatGPTSseContentTypeStage } from './chat/openai-responses/stages/ensure-sse-content-type.ts';
-import { createPrepareChatGPTResponsesRequestStage } from './chat/openai-responses/stages/prepare-request.ts';
+import { restoreChatGPTResponsesStreamStage } from './chat/openai-responses/stages/restore-response-stream.ts';
 import { createShapeChatGPTResponsesRequestStage } from './chat/openai-responses/stages/shape-request.ts';
 import { createChatGPTAuthenticateAndRetryStage } from './common/stages/authenticate-and-retry.ts';
 import {
-  createChatGptImagesPrepareRequestStage,
+  createBuildChatGPTImagesHttpRequestStage,
   type ChatGPTImagesOp,
-} from './image/openai-images/stages/prepare-request.ts';
-import { prepareChatGPTAlphaSearchRequestStage } from './search/alpha-search/stages/prepare-request.ts';
+} from './image/openai-images/stages/build-http-request.ts';
+import { buildChatGPTAlphaSearchHttpRequestStage } from './search/alpha-search/stages/build-http-request.ts';
 import {
   createFilterHeadersStage,
   decodeProtocolResponseStages,
@@ -39,13 +41,14 @@ export const CHATGPT_INBOUND_HEADER_ALLOWLIST = [
 ] as const;
 
 const createOpenAIResponsesPipeline = (): UpstreamPipeline<'openaiResponses', UpstreamServices> =>
-  upstreamOpSpaces.openaiResponses.compose('chatgpt:openai-responses', {
+  chatgptResponsesOpSpaces.openaiResponses.compose('chatgpt:openai-responses', {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createFilterHeadersStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, 'chatgpt:openai-responses:filter-headers'),
       createShapeChatGPTResponsesRequestStage('openaiResponses'),
-      createPrepareChatGPTResponsesRequestStage('openaiResponses'),
+      createBuildChatGPTResponsesHttpRequestStage('openaiResponses'),
+      restoreChatGPTResponsesStreamStage,
       createChatGPTAuthenticateAndRetryStage('openaiResponses', { quotaPolicy: 'always' }),
       decodeProtocolResponseStages.openaiResponses,
       readHttpResponseStage,
@@ -55,13 +58,13 @@ const createOpenAIResponsesPipeline = (): UpstreamPipeline<'openaiResponses', Up
   });
 
 const createOpenAIResponsesCompactPipeline = (): UpstreamPipeline<'openaiResponsesCompact', UpstreamServices> =>
-  upstreamOpSpaces.openaiResponsesCompact.compose('chatgpt:openai-responses-compact', {
+  chatgptResponsesOpSpaces.openaiResponsesCompact.compose('chatgpt:openai-responses-compact', {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createFilterHeadersStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, 'chatgpt:openai-responses-compact:filter-headers'),
       createShapeChatGPTResponsesRequestStage('openaiResponsesCompact'),
-      createPrepareChatGPTResponsesRequestStage('openaiResponsesCompact'),
+      createBuildChatGPTResponsesHttpRequestStage('openaiResponsesCompact'),
       createChatGPTAuthenticateAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
       decodeProtocolResponseStages.openaiResponsesCompact,
       readHttpResponseStage,
@@ -75,7 +78,7 @@ const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamSe
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createFilterHeadersStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, 'chatgpt:alpha-search:filter-headers'),
-      prepareChatGPTAlphaSearchRequestStage,
+      buildChatGPTAlphaSearchHttpRequestStage,
       createChatGPTAuthenticateAndRetryStage('alphaSearch', { quotaPolicy: 'always' }),
       decodeProtocolResponseStages.alphaSearch,
       readHttpResponseStage,
@@ -94,7 +97,7 @@ const createImagePipeline = <Op extends ChatGPTImagesOp>(
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createFilterHeadersStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, `chatgpt:${opSlug}:filter-headers`),
-      createChatGptImagesPrepareRequestStage(op),
+      createBuildChatGPTImagesHttpRequestStage(op),
       createChatGPTAuthenticateAndRetryStage(op, { quotaPolicy: 'when-present', checkImagePlan: true }),
       decodeProtocolResponseStages[op],
       readHttpResponseStage,

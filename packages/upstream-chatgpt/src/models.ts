@@ -7,7 +7,8 @@ import {
   CHATGPT_USER_AGENT,
 } from './constants.ts';
 import { GPT_IMAGE_2_PRICING, pricingForChatGPTModelKey } from './pricing.ts';
-import { UpstreamModelsUnavailableError, type Fetcher, type FlagId, type UpstreamModel, type UpstreamChatModelConfig } from '@floway-dev/upstream';
+import type { Fetcher } from '@floway-dev/http';
+import { UpstreamModelsUnavailableError, type FlagId, type UpstreamModel, type UpstreamChatModelConfig } from '@floway-dev/upstream';
 
 interface ChatGPTUpstreamData {
   contextWindow: number;

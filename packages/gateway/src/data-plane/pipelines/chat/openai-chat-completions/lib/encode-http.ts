@@ -1,9 +1,9 @@
+import { toInternalDebugError } from '../../../../shared/internal-error.ts';
 import { openaiInternalErrorPayload } from '../../../../shared/openai-errors.ts';
 import { renderUpstreamErrorResponse } from '../../../common/index.ts';
 import type { TranslateInputError } from '@floway-dev/translate';
 import {
   jsonProtocolError,
-  toInternalDebugError,
   type HttpResponseHead,
   type ProtocolError,
 } from '@floway-dev/upstream';

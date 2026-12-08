@@ -1,15 +1,14 @@
 import { encodeJsonBody } from './json.ts';
-import { encodeMultipartFormData, type UploadedFile } from './multipart.ts';
-import type {
-  DownstreamHttpResponseBody,
-  HttpMultipartPart,
-  HttpRequestBody,
-} from '../pipeline/http.ts';
+import { encodeMultipartFormData } from './multipart.ts';
+import type { DownstreamHttpResponseBody } from '../pipeline/http.ts';
 import { hasHeader, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 import {
   isJsonMediaType,
   isMultipartFormDataMediaType,
   parseJSONWithRawNumbers,
+  type HttpMultipartPart,
+  type HttpRequestBody,
+  type UploadedFile,
 } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();

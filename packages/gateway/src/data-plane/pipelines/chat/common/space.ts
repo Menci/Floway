@@ -13,7 +13,7 @@ import {
 export type { ChatTargetApi };
 
 export const CHAT_BODY_REQUEST = {
-  'http.headers': required,
+  'inbound.headers': required,
   candidate: required,
   upstream: required,
   model: required,

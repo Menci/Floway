@@ -4,8 +4,9 @@ import type { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import type { ApiKey, Repo, User } from '../../../../src/repo/types.ts';
 import { installDumpStubs, type DumpStubHandle } from '../../../dump/test-fixtures.ts';
 import { InMemoryRepo } from '../../../repo/memory.ts';
+import type { Fetcher } from '@floway-dev/http';
 import { createInMemoryImageProcessor, MemoryFileStore, type ImageCacheStore } from '@floway-dev/platform';
-import type { Fetcher, UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream';
+import type { UpstreamModel, UpstreamSnapshot } from '@floway-dev/upstream';
 
 export const TEST_SERVER_SECRET = 'ab'.repeat(32);
 

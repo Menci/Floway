@@ -9,13 +9,15 @@ import {
 import { uuidV7 } from '../../../../ids.ts';
 import { trimHeader } from '../../../common/lib/codex-request.ts';
 import { optional, required, type HttpHeaders, type Step } from '@floway-dev/pipeline';
+import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import {
   serializeOpenAIImagesEditsJsonPayload,
+  type OpenAIImagesEditsRequest,
+} from '@floway-dev/protocols/openai-images';
+import {
   UPSTREAM_OP_SLUG,
   UPSTREAM_PIPELINE_REQUEST,
   upstreamOpSpaces,
-  type HttpRequestBody,
-  type OpenAIImagesEditsRequest,
   type UpstreamOpSpace,
   type UpstreamRequest,
   type UpstreamResponse,
@@ -33,7 +35,7 @@ const buildImageWireHeaders = (inbound: HttpHeaders, turnId: string): HttpHeader
   ['x-codex-image-turn-id', turnId],
 ];
 
-export const createChatGptImagesPrepareRequestStage = <Op extends ChatGPTImagesOp>(
+export const createBuildChatGPTImagesHttpRequestStage = <Op extends ChatGPTImagesOp>(
   op: Op,
 ): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
   const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
@@ -42,7 +44,7 @@ export const createChatGptImagesPrepareRequestStage = <Op extends ChatGPTImagesO
     : CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH;
 
   return space.stage.step({
-    name: `chatgpt:${UPSTREAM_OP_SLUG[op]}:prepare-request`,
+    name: `chatgpt:${UPSTREAM_OP_SLUG[op]}:build-http-request`,
     request: {
       needs: UPSTREAM_PIPELINE_REQUEST,
       provides: {
@@ -62,7 +64,7 @@ export const createChatGptImagesPrepareRequestStage = <Op extends ChatGPTImagesO
       },
     },
     execute: async (req, scope) => {
-      const turnId = trimHeader(req['http.headers'], 'x-codex-image-turn-id') ?? uuidV7();
+      const turnId = trimHeader(req['inbound.headers'], 'x-codex-image-turn-id') ?? uuidV7();
       const body: HttpRequestBody = op === 'openaiImagesEdits'
         ? {
             kind: 'json',
@@ -79,7 +81,7 @@ export const createChatGptImagesPrepareRequestStage = <Op extends ChatGPTImagesO
         ...req,
         'http.url': `${CHATGPT_BACKEND_BASE}${path}`,
         'http.method': 'POST',
-        'http.headers': buildImageWireHeaders(req['http.headers'], turnId),
+        'http.headers': buildImageWireHeaders(req['inbound.headers'], turnId),
         'http.body': body,
       });
       const dispatchedModelKey = req.model.id;

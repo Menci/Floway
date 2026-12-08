@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import { azureUpstreamPlugin, parseAzureUpstreamConfig } from '../src/index.ts';
 import { anthropicHeaders, openAiHeaders } from '../src/pipelines/index.ts';
+import { directFetcher, type Fetcher } from '@floway-dev/http';
 import {
   compile,
   createHostScope,
@@ -21,10 +22,8 @@ import {
   stubUpstreamServices,
 } from '@floway-dev/test-utils';
 import {
-  directFetcher,
   hasFlag,
   toUpstreamSnapshot,
-  type Fetcher,
   type UpstreamModelConfig,
   type UpstreamOp,
   type UpstreamPipelineRequest,
@@ -192,7 +191,7 @@ describe('azureUpstreamPlugin', () => {
     const chatRes = await runAzurePipeline(
       'openaiChatCompletions',
       {
-        'http.headers': inboundHeaders,
+        'inbound.headers': inboundHeaders,
         upstream: snapshot,
         model: upstreamModel!,
         payload: { model: 'gpt-public', messages: [{ role: 'user', content: 'hello' }] },
@@ -211,7 +210,7 @@ describe('azureUpstreamPlugin', () => {
     await runAzurePipeline(
       'openaiResponses',
       {
-        'http.headers': inboundHeaders,
+        'inbound.headers': inboundHeaders,
         upstream: snapshot,
         model: upstreamModel!,
         payload: {
@@ -241,7 +240,7 @@ describe('azureUpstreamPlugin', () => {
     const embRes = await runAzurePipeline(
       'openaiEmbeddings',
       {
-        'http.headers': inboundHeaders,
+        'inbound.headers': inboundHeaders,
         upstream: snapshot,
         model: upstreamModel!,
         payload: { model: 'gpt-public', input: 'hello' },
@@ -279,7 +278,7 @@ describe('azureUpstreamPlugin', () => {
     await runAzurePipeline(
       'openaiChatCompletions',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: upstreamModel!,
         payload: { model: 'gpt-public', messages: [{ role: 'user', content: 'hi' }], n: 2 },
@@ -311,7 +310,7 @@ describe('azureUpstreamPlugin', () => {
     const res = await runAzurePipeline(
       'openaiResponsesCompact',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: upstreamModel!,
         payload: { model: 'gpt-public', input: [{ type: 'message', role: 'user', content: 'hello' }] },
@@ -368,7 +367,7 @@ describe('azureUpstreamPlugin', () => {
     const messagesRes = await runAzurePipeline(
       'anthropicMessages',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: upstreamModel!,
         payload: {
@@ -390,7 +389,7 @@ describe('azureUpstreamPlugin', () => {
     const countRes = await runAzurePipeline(
       'anthropicMessagesCountTokens',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: upstreamModel!,
         payload: {
@@ -453,7 +452,7 @@ describe('azureUpstreamPlugin', () => {
     const res = await runAzurePipeline(
       'openaiImagesEdits',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: {
@@ -501,7 +500,7 @@ describe('azureUpstreamPlugin', () => {
     const bytesRes = await runAzurePipeline(
       'openaiAudioTranscriptions',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: {
@@ -524,7 +523,7 @@ describe('azureUpstreamPlugin', () => {
     await runAzurePipeline(
       'openaiAudioTranscriptions',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: {
@@ -569,7 +568,7 @@ describe('azureUpstreamPlugin', () => {
     const res = await runAzurePipeline(
       'decision',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: model!,
         payload: parseDecisionRequest('typesafe-systemone', {
@@ -629,7 +628,7 @@ describe('azureUpstreamPlugin', () => {
 
     const jsonCompletion = await runAzurePipeline(
       'openaiCompletions',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-prod', prompt: 'hi' } },
+      { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-prod', prompt: 'hi' } },
       async () => jsonResponse({ id: 'cmpl-1', object: 'text_completion', created: 1, model: 'gpt-prod', choices: [] }),
     );
     expect(jsonCompletion.response.ok && !isStream(jsonCompletion.response.value)).toBe(true);
@@ -637,7 +636,7 @@ describe('azureUpstreamPlugin', () => {
     const streamChunks: string[] = [];
     await runAzurePipeline(
       'openaiCompletions',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-prod', prompt: 'hi', stream: true } },
+      { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-prod', prompt: 'hi', stream: true } },
       async () => sseResponse(
         'data: {"id":"cmpl-1","object":"text_completion","created":1,"model":"gpt-prod","choices":[{"index":0,"text":"ok","finish_reason":"stop"}]}\n\n'
         + 'data: [DONE]\n\n',
@@ -656,7 +655,7 @@ describe('azureUpstreamPlugin', () => {
     let imageUrl = '';
     const imageRes = await runAzurePipeline(
       'openaiImagesGenerations',
-      { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-prod', prompt: 'sun' } },
+      { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-prod', prompt: 'sun' } },
       async url => {
         imageUrl = url;
         return jsonResponse({ created: 1, data: [] });

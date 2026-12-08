@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createUpstreamStateRepoStub, type UpstreamStateRepoStub } from './upstream-state-repo.ts';
 import type { ChatGPTAccessTokenEntry, ChatGPTUpstreamState } from '../src/state.ts';
 import { chatgptUpstreamPlugin } from '../src/upstream.ts';
+import { directFetcher } from '@floway-dev/http';
 import { compile, createHostScope, isStream } from '@floway-dev/pipeline';
 import { readJsonRequest, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
-  directFetcher,
   toUpstreamSnapshot,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
@@ -146,7 +146,7 @@ describe('chatgptUpstreamPlugin', () => {
     });
 
     const call = host.run(compiled, {
-      'http.headers': [],
+      'inbound.headers': [],
       upstream: toUpstreamSnapshot(baseRecord),
       model: stubUpstreamModel({ id: 'gpt-5.4', upstreamModelId: 'gpt-5.4', display_name: 'gpt-5.4', endpoints: { openaiResponses: {} } }),
       payload: {
@@ -196,7 +196,7 @@ describe('chatgptUpstreamPlugin', () => {
     });
 
     const call = host.run(compiled, {
-      'http.headers': [['originator', 'chatgpt_cca']],
+      'inbound.headers': [['originator', 'chatgpt_cca']],
       upstream: toUpstreamSnapshot(baseRecord),
       model: stubUpstreamModel({
         id: 'gpt-image-2',

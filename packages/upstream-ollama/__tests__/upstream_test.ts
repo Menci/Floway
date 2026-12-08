@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'vitest';
 
 import { ollamaUpstreamPlugin } from '../src/index.ts';
+import type { Fetcher } from '@floway-dev/http';
 import { compile, createHostScope, isStream, ok, type HostScope } from '@floway-dev/pipeline';
 import { parseDecisionRequest } from '@floway-dev/protocols/decision';
 import { jsonResponse, sseResponse, stubUpstreamRuntimeRepo, stubUpstreamServices, testFetcher, withMockedFetch } from '@floway-dev/test-utils';
 import {
   toUpstreamSnapshot,
-  type Fetcher,
   type UpstreamOp,
   type UpstreamPipelineRequest,
   type UpstreamPipelineResponse,
@@ -177,7 +177,7 @@ describe('ollamaUpstreamPlugin', () => {
     const res = await runOllamaPipeline(
       'openaiAudioTranscriptions',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: models[0]!,
         payload: {
@@ -217,7 +217,7 @@ describe('ollamaUpstreamPlugin', () => {
     const res = await runOllamaPipeline(
       'openaiChatCompletions',
       {
-        'http.headers': [['x-client-leak', 'drop']],
+        'inbound.headers': [['x-client-leak', 'drop']],
         upstream: toUpstreamSnapshot(record),
         model: upstreamModel!,
         payload: { model: 'gpt-oss:120b', messages: [{ role: 'user', content: 'hi' }], max_completion_tokens: 32000, n: 2 },
@@ -266,7 +266,7 @@ describe('ollamaUpstreamPlugin', () => {
     const res = await runOllamaPipeline(
       'decision',
       {
-        'http.headers': [],
+        'inbound.headers': [],
         upstream: toUpstreamSnapshot(record),
         model: models[0]!,
         payload: parseDecisionRequest('typesafe-systemone', {
@@ -321,16 +321,16 @@ describe('ollamaUpstreamPlugin', () => {
       }
     };
 
-    await runOllamaPipeline('openaiResponses', { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', input: [] } }, fetcher, drain);
-    await runOllamaPipeline('openaiResponsesCompact', { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', input: [] } }, fetcher);
+    await runOllamaPipeline('openaiResponses', { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', input: [] } }, fetcher, drain);
+    await runOllamaPipeline('openaiResponsesCompact', { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', input: [] } }, fetcher);
     await runOllamaPipeline('anthropicMessages', {
-      'http.headers': [],
+      'inbound.headers': [],
       upstream: snapshot,
       model: model!,
       payload: { body: { model: 'gpt-oss:120b', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: ['context-1m'] },
     }, fetcher, drain);
-    await runOllamaPipeline('openaiCompletions', { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', prompt: 'hi' } }, fetcher);
-    await runOllamaPipeline('openaiEmbeddings', { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', input: 'hi' } }, fetcher);
+    await runOllamaPipeline('openaiCompletions', { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', prompt: 'hi' } }, fetcher);
+    await runOllamaPipeline('openaiEmbeddings', { 'inbound.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-oss:120b', input: 'hi' } }, fetcher);
 
     expect(seen.map(item => item.path)).toEqual([
       '/v1/responses',
