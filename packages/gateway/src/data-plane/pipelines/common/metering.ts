@@ -244,8 +244,8 @@ export const createMeteringStage = <Op extends UpstreamOp>(
   const executeMetering = async <
     TRest extends { readonly http: HttpResponseHead | null; readonly outcome: UpstreamOutcome<Op> },
   >(
-    facts: { readonly candidate: GatewayModelCandidate; readonly payload: UpstreamRequestPayload<Op> },
-    answer: {
+    req: { readonly candidate: GatewayModelCandidate; readonly payload: UpstreamRequestPayload<Op> },
+    res: {
       readonly http: HttpResponseHead | null;
       readonly outcome: UpstreamOutcome<Op>;
       readonly usageModelKey?: string;
@@ -258,18 +258,18 @@ export const createMeteringStage = <Op extends UpstreamOp>(
     getFirstOutputTokenAt: () => number | null,
   ): Promise<Omit<TRest, 'outcome'> & { readonly outcome: UpstreamOutcome<Op> }> => {
     const telemetry = performanceTelemetryForCandidate(
-      facts.candidate,
+      req.candidate,
       options.operation,
       scope.services,
     );
     const context: MeteringUsageContext<Op> = {
-      candidate: facts.candidate,
-      identity: telemetryIdentityForCandidate(facts.candidate, usageModelKey),
-      payload: facts.payload,
-      http: answer.http,
+      candidate: req.candidate,
+      identity: telemetryIdentityForCandidate(req.candidate, usageModelKey),
+      payload: req.payload,
+      http: res.http,
     };
 
-    const outcome = answer.outcome as
+    const outcome = res.outcome as
       | UpstreamStreamOutcome<UpstreamStreamEvent<Op>>
       | UpstreamResultOutcome<UpstreamResult<Op>>
       | UpstreamErrorOutcome;
@@ -438,20 +438,20 @@ export const createMeteringStage = <Op extends UpstreamOp>(
           outcome: required,
         },
       },
-      execute: async (facts, scope) => {
+      execute: async (req, scope) => {
         let upstreamCallStartedAt: number | null = null;
         let firstOutputTokenAt: number | null = null;
-        const answer = await scope.services.withInferenceDialHook(
+        const res = await scope.services.withInferenceDialHook(
           () => {
             if (firstOutputTokenAt === null) upstreamCallStartedAt = performance.now();
           },
-          () => scope.next(facts),
+          () => scope.next(req),
         );
         return await executeMetering(
-          facts,
-          answer,
+          req,
+          res,
           undefined,
-          answer,
+          res,
           scope,
           () => upstreamCallStartedAt,
           () => {
@@ -483,19 +483,19 @@ export const createMeteringStage = <Op extends UpstreamOp>(
         outcome: required,
       },
     },
-    execute: async (facts, scope) => {
+    execute: async (req, scope) => {
       let upstreamCallStartedAt: number | null = null;
       let firstOutputTokenAt: number | null = null;
-      const answer = await scope.services.withInferenceDialHook(
+      const res = await scope.services.withInferenceDialHook(
         () => {
           if (firstOutputTokenAt === null) upstreamCallStartedAt = performance.now();
         },
-        () => scope.next(facts),
+        () => scope.next(req),
       );
-      const { usageModelKey, ...rest } = answer;
+      const { usageModelKey, ...rest } = res;
       return await executeMetering(
-        facts,
-        answer,
+        req,
+        res,
         usageModelKey,
         rest,
         scope,

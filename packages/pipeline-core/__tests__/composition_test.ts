@@ -112,7 +112,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         name: 'valid-tail',
         request: { base: required },
         response: { out: required },
-        execute: async facts => ({ out: facts.base }),
+        execute: async req => ({ out: req.base }),
       });
 
       const unboundBranch: Branch<BaseReq, BaseRes, BaseServices> = baseSpace.stage.branch({
@@ -199,8 +199,8 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         provides: { base: required },
       },
       response: { needs: { out: required }, provides: { out: required } },
-      execute: async (facts, scope) => {
-        const res = await scope.next({ ...facts, base: `${facts.base}:${scope.services.baseSvc}` });
+      execute: async (req, scope) => {
+        const res = await scope.next({ ...req, base: `${req.base}:${scope.services.baseSvc}` });
         return { ...res, out: `${res.out}!` };
       },
     });
@@ -209,7 +209,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     const _badReverseStage: Step<BaseReq, BaseRes, BaseServices> = extSpace.stage.step({
       name: 'ext-only',
       request: { needs: { added: required } },
-      execute: async (facts, scope) => await scope.next(facts),
+      execute: async (req, scope) => await scope.next(req),
     });
     void _badReverseStage;
 
@@ -217,9 +217,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       name: 'ext-end',
       request: { base: required, added: required },
       response: { out: required, extOut: required },
-      execute: async (facts, scope) => ({
-        out: `${facts.base}:${scope.services.extSvc}`,
-        extOut: facts.added,
+      execute: async (req, scope) => ({
+        out: `${req.base}:${scope.services.extSvc}`,
+        extOut: req.added,
       }),
     });
 
@@ -231,11 +231,11 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {}, assertions: true });
     const call = host.run(extCompiled, { base: 'hi', added: true }, { baseSvc: 'B', extSvc: 7 });
-    const answer = await call;
+    const res = await call;
     host.cancel(call);
     host.close();
 
-    expect(answer).toEqual({ out: 'hi:B:7!', extOut: true });
+    expect(res).toEqual({ out: 'hi:B:7!', extOut: true });
   });
 
   it('validates pipeline shape at compose time and checks consumption order, unavailable consumes, required needs, shortCircuit arms, and response keys at compile time', () => {
@@ -247,8 +247,8 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     const consumeRaw = space.stage.step({
       name: 'consume-raw',
       request: { needs: { raw: required }, provides: { parsed: required }, consumes: ['raw'] },
-      execute: async (facts, scope) => {
-        const { raw, ...rest } = facts;
+      execute: async (req, scope) => {
+        const { raw, ...rest } = req;
         return await scope.next({ ...rest, parsed: raw.length });
       },
     });
@@ -263,7 +263,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     const reprovideRaw = space.stage.step({
       name: 'reprovide-raw',
       request: { needs: { parsed: required }, provides: { raw: required } },
-      execute: async (facts, scope) => await scope.next({ ...facts, raw: String(facts.parsed) }),
+      execute: async (req, scope) => await scope.next({ ...req, raw: String(req.parsed) }),
     });
 
     // Empty pipeline name and unbound branch rejected structurally at compose.
@@ -295,7 +295,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     const consumeUnavailableReq = space.stage.step({
       name: 'consume-unavailable-req',
       request: { consumes: ['optHint'] },
-      execute: async (facts, scope) => await scope.next(facts),
+      execute: async (req, scope) => await scope.next(req),
     });
     expect(() => compile(space.compose('unavailable-req-consume', {
       request: {},
@@ -306,7 +306,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     const consumeUnavailableRes = space.stage.step({
       name: 'consume-unavailable-res',
       response: { consumes: ['temp'] },
-      execute: async (facts, scope) => await scope.next(facts),
+      execute: async (req, scope) => await scope.next(req),
     });
     expect(() => compile(space.compose('unavailable-res-consume', {
       request: {},
@@ -322,15 +322,15 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         needs: { http: required, outcome: required, usageModelKey: optional },
         consumes: ['usageModelKey'],
       },
-      execute: async (facts, scope) => {
-        const { usageModelKey: _u, ...rest } = await scope.next(facts);
+      execute: async (req, scope) => {
+        const { usageModelKey: _u, ...rest } = await scope.next(req);
         return rest;
       },
     });
     const innerShortCircuit = space.stage.step({
       name: 'inner-short-circuit',
       shortCircuit: { http: required, outcome: required },
-      execute: async (facts, scope) => await scope.next(facts),
+      execute: async (req, scope) => await scope.next(req),
     });
     const tailWithOptionalUsage = space.stage.terminal({
       name: 'tail-with-usage',
@@ -373,7 +373,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       name: 'auth-retry',
       request: { needs: { parsed: required, optHint: optional } },
       shortCircuit: { http: required, outcome: required },
-      execute: async (facts, scope) => await scope.next(facts),
+      execute: async (req, scope) => await scope.next(req),
     });
     expect(() => compile(space.compose('unified-provider', {
       request: { headers: required, parsed: required },
@@ -385,15 +385,15 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     const outerNeedsTemp = space.stage.step({
       name: 'outer-needs-temp',
       response: { needs: { temp: required }, consumes: ['temp'] },
-      execute: async (facts, scope) => {
-        const { temp: _t, ...rest } = await scope.next(facts);
+      execute: async (req, scope) => {
+        const { temp: _t, ...rest } = await scope.next(req);
         return rest;
       },
     });
     const innerMissingTemp = space.stage.step({
       name: 'inner-missing-temp',
       shortCircuit: { http: required, outcome: required },
-      execute: async (facts, scope) => await scope.next(facts),
+      execute: async (req, scope) => await scope.next(req),
     });
     const tailWithTemp = space.stage.terminal({
       name: 'tail-with-temp',
@@ -421,7 +421,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       name: 'finish',
       request: { hops: required },
       response: { result: required },
-      execute: async facts => ({ result: `done:${facts.hops}` }),
+      execute: async req => ({ result: `done:${req.hops}` }),
     });
 
     const bounceA = space.stage.branch({
@@ -431,9 +431,9 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         toB: { request: { provides: { hops: required } }, response: { needs: { result: required } } },
         done: { response: { needs: { result: required } } },
       },
-      execute: async (facts, scope) => {
-        if (facts.hops <= 0) return await scope.to.done(facts);
-        return await scope.to.toB({ ...facts, hops: facts.hops - 1 });
+      execute: async (req, scope) => {
+        if (req.hops <= 0) return await scope.to.done(req);
+        return await scope.to.toB({ ...req, hops: req.hops - 1 });
       },
     });
 
@@ -443,7 +443,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       to: {
         toA: { request: { provides: { hops: required } }, response: { needs: { result: required } } },
       },
-      execute: async (facts, scope) => await scope.to.toA({ ...facts, hops: facts.hops - 1 }),
+      execute: async (req, scope) => await scope.to.toA({ ...req, hops: req.hops - 1 }),
     });
 
     const finishPipe = space.compose('finish', {
@@ -479,10 +479,10 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         request: { consumes: ['provider'] },
         response: { needs: { result: required } },
       }),
-      execute: async (facts, scope) => {
-        const target = scope.to[facts.provider];
-        if (target === undefined) return { result: `missing:${facts.provider}` };
-        const { provider: _p, ...rest } = facts;
+      execute: async (req, scope) => {
+        const target = scope.to[req.provider];
+        if (target === undefined) return { result: `missing:${req.provider}` };
+        const { provider: _p, ...rest } = req;
         return await target(rest);
       },
     });
@@ -530,7 +530,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       name: 'inner-forward',
       request: { x: required },
       to: { next: { response: { needs: { observedShadow: required, ok: required } } } },
-      execute: async (facts, scope) => await scope.to.next(facts),
+      execute: async (req, scope) => await scope.to.next(req),
     });
 
     const middleOmitsShadow = innerSpace.compose('middle-omits-shadow', {
@@ -548,7 +548,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
           response: { needs: { observedShadow: required, ok: required } },
         },
       },
-      execute: async (facts, scope) => await scope.to.next(facts),
+      execute: async (req, scope) => await scope.to.next(req),
     });
 
     // Outer has `shadow: number`; middle omits `shadow`; leaf declares `shadow?: string`.
@@ -599,7 +599,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
         name: 'target-passing',
         request: { payload: required },
         response: { outcome: required, targetResCarrier: required },
-        execute: async (facts, scope) => {
+        execute: async (req, scope) => {
           const targetResource = scope.createResource({
             setup: () => ({
               open: () => ({ read: () => 99 }),
@@ -607,7 +607,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
             }),
           });
           return {
-            outcome: { text: facts.payload.plainText.toUpperCase() },
+            outcome: { text: req.payload.plainText.toUpperCase() },
             targetResCarrier: carryResources({ targetResource }, targetResource),
           };
         },
@@ -624,8 +624,8 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
           response: { needs: { outcome: required }, consumes: ['outcome'], provides: { outcome: required } },
         },
       },
-      execute: async (facts, scope) => {
-        const { payload, extra, ...rest } = facts;
+      execute: async (req, scope) => {
+        const { payload, extra, ...rest } = req;
         scope.discard(payload.aResource);
         const res = await scope.to.toTarget({ ...rest, payload: { plainText: `converted-${extra}` } });
         const { outcome, ...resRest } = res;
@@ -647,7 +647,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       stages: [runnerSpace.stage.terminal({
         name: 'runner-passing',
         response: { text: required },
-        execute: async (_facts, scope) => {
+        execute: async (_req, scope) => {
           const payloadResource = scope.createResource({
             setup: () => ({
               open: () => ({ read: () => 'payload' }),
@@ -695,7 +695,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       stages: [runnerSpace.stage.terminal({
         name: 'runner-leak',
         response: { text: required },
-        execute: async (_facts, scope) => {
+        execute: async (_req, scope) => {
           const passResource = scope.createResource({
             setup: () => ({
               open: () => ({ read: () => 'pass' }),
@@ -769,7 +769,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
             response: { needs: { ok: required } },
           },
         },
-        execute: async (facts, scope) => await scope.to.go(facts),
+        execute: async (req, scope) => await scope.to.go(req),
       });
 
       const rightReqRequiredShadow = rightSpace.compose('right-req', {

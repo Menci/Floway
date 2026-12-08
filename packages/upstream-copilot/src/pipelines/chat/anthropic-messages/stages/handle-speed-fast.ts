@@ -39,20 +39,20 @@ export const handleSpeedFastStage = space.stage.step({
     needs: { outcome: required },
     provides: { outcome: required },
   },
-  execute: async (facts, scope) => {
-    const speed = facts.payload.body.speed;
+  execute: async (req, scope) => {
+    const speed = req.payload.body.speed;
     const stampFast = speed === 'fast';
 
-    let nextFacts = facts;
+    let nextReq = req;
     if (speed === 'fast' || speed === 'standard') {
-      const { speed: _stripped, ...body } = facts.payload.body;
-      nextFacts = { ...facts, payload: { ...facts.payload, body } };
+      const { speed: _stripped, ...body } = req.payload.body;
+      nextReq = { ...req, payload: { ...req.payload, body } };
     }
 
-    const answer = await scope.next(nextFacts);
-    if (!stampFast || answer.outcome.kind !== 'stream') return answer;
+    const res = await scope.next(nextReq);
+    if (!stampFast || res.outcome.kind !== 'stream') return res;
 
-    const stream = transformStream(scope, answer.outcome.stream, reader => (async function* () {
+    const stream = transformStream(scope, res.outcome.stream, reader => (async function* () {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -78,7 +78,7 @@ export const handleSpeedFastStage = space.stage.step({
     })());
 
     return {
-      ...answer,
+      ...res,
       outcome: streamOutcome(stream),
     };
   },

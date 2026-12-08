@@ -25,8 +25,8 @@ export const createHeaderFilterStage = (
       needs: { 'http.headers': required },
       provides: { 'http.headers': required },
     },
-    execute: async (facts, scope) => {
-      const filtered = filterHeaders(facts['http.headers'], headerName => {
+    execute: async (req, scope) => {
+      const filtered = filterHeaders(req['http.headers'], headerName => {
         const lower = headerName.toLowerCase();
         if (exactNames.has(lower)) return true;
         for (const pattern of patterns) {
@@ -36,7 +36,7 @@ export const createHeaderFilterStage = (
         return false;
       });
       return await scope.next({
-        ...facts,
+        ...req,
         'http.headers': filtered,
       });
     },

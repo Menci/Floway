@@ -20,8 +20,8 @@ import {
   defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type FlagDefaults,
   type UpstreamModel,
   type UpstreamOutcome,
@@ -85,12 +85,12 @@ const createMockEmbeddingsPlugin = (
 ): UpstreamPlugin => {
   const space = defineUpstreamOpSpace<'openaiEmbeddings'>();
   const pipeline = space.compose('mock:openaiEmbeddings', {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [space.stage.terminal({
       name: 'mock:openaiEmbeddings',
-      request: UPSTREAM_PIPELINE_ENTRY,
-      response: UPSTREAM_PIPELINE_EXIT,
+      request: UPSTREAM_PIPELINE_REQUEST,
+      response: UPSTREAM_PIPELINE_RESPONSE,
       execute: async req => handler({
         upstream: req.upstream,
         model: req.model,

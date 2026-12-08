@@ -29,16 +29,16 @@ export interface FailoverStageOptions {
   readonly source?: FailoverSource;
 }
 
-interface FailoverAnswer<Op extends UpstreamOp> {
+interface FailoverResponse<Op extends UpstreamOp> {
   readonly http: HttpResponseHead | null;
   readonly outcome: UpstreamOutcome<Op>;
 }
 
 // RFC 9110 §10.2.3 Retry-After parsing: delta-seconds or HTTP-date.
 // https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3
-const retryTimeForError = <Op extends UpstreamOp>(answer: FailoverAnswer<Op>): number | null => {
-  if (answer.outcome.kind !== 'error') return null;
-  const headers = answer.outcome.error.headers ?? answer.http?.headers;
+const retryTimeForError = <Op extends UpstreamOp>(res: FailoverResponse<Op>): number | null => {
+  if (res.outcome.kind !== 'error') return null;
+  const headers = res.outcome.error.headers ?? res.http?.headers;
   if (headers === undefined) return null;
   const raw = getHeader(headers, 'retry-after');
   if (raw === undefined) return null;
@@ -61,18 +61,18 @@ const retryTimeForError = <Op extends UpstreamOp>(answer: FailoverAnswer<Op>): n
 const runFailoverLoop = async <
   Op extends UpstreamOp,
   TItem,
-  TNextFacts,
-  TAnswer extends FailoverAnswer<Op>,
+  TNextReq,
+  TRes extends FailoverResponse<Op>,
 >(
   items: readonly TItem[],
   stageName: string,
   scope: Pick<Scope, 'signal' | 'cancel'> & { readonly services: GatewayServices },
-  next: (facts: TNextFacts) => Promise<TAnswer>,
-  project: (item: TItem) => { readonly candidate: GatewayModelCandidate; readonly facts: TNextFacts },
-): Promise<TAnswer | FailoverAnswer<Op>> => {
+  next: (req: TNextReq) => Promise<TRes>,
+  project: (item: TItem) => { readonly candidate: GatewayModelCandidate; readonly req: TNextReq },
+): Promise<TRes | FailoverResponse<Op>> => {
   let selected: {
-    readonly call: Promise<TAnswer>;
-    readonly answer: TAnswer;
+    readonly call: Promise<TRes>;
+    readonly res: TRes;
     readonly candidate: GatewayModelCandidate;
     readonly translationSnapshot: DumpTranslationSnapshot | undefined;
   } | null = null;
@@ -87,7 +87,7 @@ const runFailoverLoop = async <
           if (winner.translationSnapshot !== undefined) {
             scope.services.dump?.restoreUpstreamTranslation(winner.translationSnapshot);
           }
-          return winner.answer;
+          return winner.res;
         }
         return {
           http: null,
@@ -98,19 +98,19 @@ const runFailoverLoop = async <
         };
       }
 
-      const { candidate, facts: attemptFacts } = project(item);
+      const { candidate, req: attemptReq } = project(item);
       scope.services.dump?.clearUpstreamTranslation();
-      const call = next(attemptFacts);
-      const answer = await call;
+      const call = next(attemptReq);
+      const res = await call;
 
       // Any non-error outcome (`stream` or `result`) ends candidate selection immediately.
-      if (answer.outcome.kind !== 'error') {
+      if (res.outcome.kind !== 'error') {
         if (selected !== null) {
           scope.cancel(selected.call);
           selected = null;
         }
         scope.services.dump?.setUpstream(candidate.upstream.id);
-        return answer;
+        return res;
       }
 
       if (scope.signal.aborted) {
@@ -118,10 +118,10 @@ const runFailoverLoop = async <
           scope.cancel(selected.call);
           selected = null;
         }
-        return answer;
+        return res;
       }
 
-      const time = retryTimeForError(answer);
+      const time = retryTimeForError(res);
       if (selected !== null && earliestRetryTime !== null && (time === null || time >= earliestRetryTime)) {
         scope.cancel(call);
         continue;
@@ -132,7 +132,7 @@ const runFailoverLoop = async <
       }
       selected = {
         call,
-        answer,
+        res,
         candidate,
         translationSnapshot: scope.services.dump?.snapshotUpstreamTranslation(),
       };
@@ -148,11 +148,11 @@ const runFailoverLoop = async <
     if (winner.translationSnapshot !== undefined) {
       scope.services.dump?.restoreUpstreamTranslation(winner.translationSnapshot);
     }
-    if (winner.answer.outcome.kind === 'error') {
-      const errorKind = winner.answer.outcome.error.source === 'upstream' ? 'upstream' : 'gateway';
+    if (winner.res.outcome.kind === 'error') {
+      const errorKind = winner.res.outcome.error.source === 'upstream' ? 'upstream' : 'gateway';
       scope.services.dump?.error(errorKind, winner.candidate.upstream.id);
     }
-    return winner.answer;
+    return winner.res;
   } catch (error) {
     if (selected !== null) {
       scope.cancel(selected.call);
@@ -196,8 +196,8 @@ export const createFailoverStage = <Op extends UpstreamOp>(
         http: required,
         outcome: required,
       },
-      execute: async (facts, scope) => {
-        const { attemptTargets, ...rest } = facts;
+      execute: async (req, scope) => {
+        const { attemptTargets, ...rest } = req;
         return await runFailoverLoop<Op, AttemptTarget, typeof rest & {
           attemptTarget: AttemptTarget;
           candidate: GatewayModelCandidate;
@@ -211,7 +211,7 @@ export const createFailoverStage = <Op extends UpstreamOp>(
           scope.next,
           target => ({
             candidate: target.candidate,
-            facts: {
+            req: {
               ...rest,
               attemptTarget: target,
               candidate: target.candidate,
@@ -248,8 +248,8 @@ export const createFailoverStage = <Op extends UpstreamOp>(
       http: required,
       outcome: required,
     },
-    execute: async (facts, scope) => {
-      const { candidates, ...rest } = facts;
+    execute: async (req, scope) => {
+      const { candidates, ...rest } = req;
       return await runFailoverLoop<Op, GatewayModelCandidate, typeof rest & {
         candidate: GatewayModelCandidate;
         upstream: GatewayModelCandidate['upstream'];
@@ -261,7 +261,7 @@ export const createFailoverStage = <Op extends UpstreamOp>(
         scope.next,
         candidate => ({
           candidate,
-          facts: {
+          req: {
             ...rest,
             candidate,
             upstream: candidate.upstream,

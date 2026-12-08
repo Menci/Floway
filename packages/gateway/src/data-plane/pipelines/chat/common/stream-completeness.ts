@@ -39,11 +39,11 @@ export const createStreamCompletenessStage = <Op extends UpstreamOp>(
       needs: { outcome: required },
       provides: { outcome: required },
     },
-    execute: async (facts, scope) => {
-      const answer = await scope.next(facts);
-      if (answer.outcome.kind !== 'stream') return answer;
+    execute: async (req, scope) => {
+      const res = await scope.next(req);
+      if (res.outcome.kind !== 'stream') return res;
 
-      const wrappedStream = transformStream(scope, answer.outcome.stream, (reader, producer) => (async function* () {
+      const wrappedStream = transformStream(scope, res.outcome.stream, (reader, producer) => (async function* () {
         const tracker = options.createTracker();
         for await (const item of reader) {
           if (!item.ok) {
@@ -70,7 +70,7 @@ export const createStreamCompletenessStage = <Op extends UpstreamOp>(
       })());
 
       return {
-        ...answer,
+        ...res,
         outcome: streamOutcome(wrappedStream) as UpstreamOutcome<Op>,
       };
     },

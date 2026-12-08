@@ -71,13 +71,13 @@ export const parseOpenAIResponsesHttpStage = openaiResponsesHttpSpace.stage.step
     'http.headers': required,
     'http.body': required,
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     const {
       'http.url': _url,
       'http.method': _method,
       'http.body': body,
       ...rest
-    } = facts;
+    } = req;
 
     const parsed = parseOpenAIResponsesJsonBody(body);
     if (!parsed.ok) {

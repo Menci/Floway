@@ -26,12 +26,12 @@ export const createStripServiceTierStage = <Op extends ResponsesOp>(
       needs: { payload: required },
       provides: { payload: required },
     },
-    execute: async (facts, scope) => {
-      if (!('service_tier' in facts.payload)) return await scope.next(facts);
-      const { service_tier: _stripped, ...payload } = facts.payload;
+    execute: async (req, scope) => {
+      if (!('service_tier' in req.payload)) return await scope.next(req);
+      const { service_tier: _stripped, ...payload } = req.payload;
       return await scope.next({
-        ...facts,
-        payload: payload as typeof facts.payload,
+        ...req,
+        payload: payload as typeof req.payload,
       });
     },
   });

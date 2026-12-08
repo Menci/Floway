@@ -68,9 +68,9 @@ export const createEncodeOpenAIImagesHttpStage = <Op extends OpenAIImagesOp>(opt
         'http.body': required,
       },
     },
-    execute: async (facts, scope) => {
-      const answer = await scope.next(facts);
-      const { http, outcome, ...rest } = answer;
+    execute: async (req, scope) => {
+      const res = await scope.next(req);
+      const { http, outcome, ...rest } = res;
 
       if (outcome.kind === 'error') {
         const rendered = renderUpstreamErrorResponse(outcome.error, {

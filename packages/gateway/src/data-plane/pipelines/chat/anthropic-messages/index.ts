@@ -30,15 +30,15 @@ import {
   createMeteringStage,
   createResolveCandidatesStage,
   defineGatewayOpSpace,
-  HTTP_PIPELINE_ENTRY,
-  HTTP_PIPELINE_EXIT,
+  HTTP_PIPELINE_REQUEST,
+  HTTP_PIPELINE_RESPONSE,
   type GatewayServices,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
 } from '../../common/index.ts';
 import {
-  CHAT_BODY_ENTRY,
-  CHAT_BODY_EXIT,
+  CHAT_BODY_REQUEST,
+  CHAT_BODY_RESPONSE,
   createResolveAffinityStage,
   createTranslateEdge,
   executePairwiseTranslation,
@@ -85,8 +85,8 @@ export const createAnthropicMessagesBody = (
   deps: CreateAnthropicMessagesBodyDeps,
 ): ChatBodyPipeline<'anthropicMessages'> => {
   const egress = anthropicMessagesSpace.compose('gateway:anthropic-messages:egress', {
-    request: CHAT_BODY_ENTRY,
-    response: CHAT_BODY_EXIT,
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       createMeteringStage<'anthropicMessages'>({
         name: 'anthropic-messages:metering',
@@ -106,45 +106,45 @@ export const createAnthropicMessagesBody = (
 
   const routeTail = anthropicMessagesSpace.stage.branch({
     name: 'anthropic-messages:route-body',
-    request: CHAT_BODY_ENTRY,
-    shortCircuit: CHAT_BODY_EXIT,
+    request: CHAT_BODY_REQUEST,
+    shortCircuit: CHAT_BODY_RESPONSE,
     to: {
       self: {
-        response: { needs: CHAT_BODY_EXIT },
+        response: { needs: CHAT_BODY_RESPONSE },
       },
       openaiResponses: createTranslateEdge(openaiResponsesTargetSpace),
       openaiChatCompletions: createTranslateEdge(openaiChatCompletionsTargetSpace),
       geminiGenerateContent: createTranslateEdge(geminiGenerateContentTargetSpace),
     },
-    execute: async (facts, scope) => {
-      const targetApi = anthropicMessagesGenerateTarget.pick(facts.model.endpoints);
+    execute: async (req, scope) => {
+      const targetApi = anthropicMessagesGenerateTarget.pick(req.model.endpoints);
       if (targetApi === 'anthropicMessages') {
-        return await scope.to.self(facts);
+        return await scope.to.self(req);
       }
 
       if (targetApi === 'openaiResponses') {
         const translated = await executePairwiseTranslation({
           sourceApi: 'anthropicMessages',
           targetApi: 'openaiResponses',
-          candidate: facts.candidate,
-          payload: facts.payload,
+          candidate: req.candidate,
+          payload: req.payload,
           scope,
           translate: (payload, options) => routeAnthropicMessagesViaOpenAIResponses(
             { ...payload.body, stream: true },
             options,
           ),
           renderInputError: anthropicMessagesInputError,
-          callTarget: targetPayload => scope.to.openaiResponses({ ...facts, payload: targetPayload }),
+          callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
         });
-        return translated.answer;
+        return translated.response;
       }
 
       if (targetApi === 'openaiChatCompletions') {
         const translated = await executePairwiseTranslation({
           sourceApi: 'anthropicMessages',
           targetApi: 'openaiChatCompletions',
-          candidate: facts.candidate,
-          payload: facts.payload,
+          candidate: req.candidate,
+          payload: req.payload,
           scope,
           translate: async (payload, options) => {
             const trip = await routeAnthropicMessagesViaOpenAIChatCompletions(
@@ -162,16 +162,16 @@ export const createAnthropicMessagesBody = (
             >;
           },
           renderInputError: anthropicMessagesInputError,
-          callTarget: targetPayload => scope.to.openaiChatCompletions({ ...facts, payload: targetPayload }),
+          callTarget: targetPayload => scope.to.openaiChatCompletions({ ...req, payload: targetPayload }),
         });
-        return translated.answer;
+        return translated.response;
       }
 
       const translated = await executePairwiseTranslation({
         sourceApi: 'anthropicMessages',
         targetApi: 'geminiGenerateContent',
-        candidate: facts.candidate,
-        payload: facts.payload,
+        candidate: req.candidate,
+        payload: req.payload,
         scope,
         translate: async (payload, options) => {
           const trip = await routeAnthropicMessagesViaGeminiGenerateContent(
@@ -186,15 +186,15 @@ export const createAnthropicMessagesBody = (
           };
         },
         renderInputError: anthropicMessagesInputError,
-        callTarget: targetPayload => scope.to.geminiGenerateContent({ ...facts, payload: targetPayload }),
+        callTarget: targetPayload => scope.to.geminiGenerateContent({ ...req, payload: targetPayload }),
       });
-      return translated.answer;
+      return translated.response;
     },
   });
 
   return anthropicMessagesSpace.compose('gateway:anthropic-messages:body', {
-    request: CHAT_BODY_ENTRY,
-    response: CHAT_BODY_EXIT,
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       answerClaudeCodeProbeStage,
       anthropicMessagesWebSearchShimStage,
@@ -215,8 +215,8 @@ export interface CreateAnthropicMessagesEntriesDeps extends CreateAnthropicMessa
 }
 
 export interface AnthropicMessagesEntries {
-  readonly generate: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
-  readonly countTokens: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
+  readonly generate: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
+  readonly countTokens: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
   readonly panicResponse: (error: unknown) => Response;
 }
 
@@ -227,14 +227,14 @@ export const createAnthropicMessagesEntries = (
 
   const enterBodyStage = anthropicMessagesSpace.stage.branch({
     name: 'anthropic-messages:enter-body',
-    request: CHAT_BODY_ENTRY,
-    to: { body: { response: { needs: CHAT_BODY_EXIT } } },
-    execute: async (facts, scope) => await scope.to.body(facts),
+    request: CHAT_BODY_REQUEST,
+    to: { body: { response: { needs: CHAT_BODY_RESPONSE } } },
+    execute: async (req, scope) => await scope.to.body(req),
   });
 
   const generatePipeline = anthropicMessagesSpace.compose('gateway:anthropic-messages', {
-    request: HTTP_PIPELINE_ENTRY,
-    response: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseAnthropicMessagesHttpStage,
       createEncodeAnthropicMessagesHttpStage(deps.encodeOptions),

@@ -105,11 +105,11 @@ export const createStripImageGenerationStage = <Op extends ResponsesOp>(
       needs: { payload: required },
       provides: { payload: required },
     },
-    execute: async (facts, scope) => {
+    execute: async (req, scope) => {
       const payload = stripImageGenerationFromPayload(
-        facts.payload as CanonicalOpenAIResponsesPayload,
-      ) as typeof facts.payload;
-      return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+        req.payload as CanonicalOpenAIResponsesPayload,
+      ) as typeof req.payload;
+      return await scope.next(payload === req.payload ? req : { ...req, payload });
     },
   });
 };

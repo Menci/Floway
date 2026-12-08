@@ -11,8 +11,8 @@ import {
   type Fetcher,
   type UpstreamModelConfig,
   type UpstreamOp,
-  type UpstreamPipelineEntry,
-  type UpstreamPipelineExit,
+  type UpstreamPipelineRequest,
+  type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -49,10 +49,10 @@ const buildCustomUpstream = (options: BuildOptions = {}): UpstreamRecord => ({
 
 const runCustomPipeline = async <Op extends UpstreamOp>(
   op: Op,
-  facts: UpstreamPipelineEntry<Op>,
+  req: UpstreamPipelineRequest<Op>,
   fetcher: Fetcher,
-  onAnswer?: (answer: UpstreamPipelineExit<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineExit<Op>> => {
+  onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<UpstreamPipelineResponse<Op>> => {
   const compiled = compile(customUpstreamPlugin.pipelines[op]!);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
@@ -61,13 +61,13 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
       bgTasks.push(promise);
     },
   });
-  let call: Promise<UpstreamPipelineExit<Op>> | null = null;
-  let answer!: UpstreamPipelineExit<Op>;
+  let call: Promise<UpstreamPipelineResponse<Op>> | null = null;
+  let res!: UpstreamPipelineResponse<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, facts, stubUpstreamServices({ fetcher: () => fetcher }));
-    answer = await call;
-    if (onAnswer !== undefined) await onAnswer(answer, host);
+    call = host.run(compiled, req, stubUpstreamServices({ fetcher: () => fetcher }));
+    res = await call;
+    if (onResponse !== undefined) await onResponse(res, host);
     completed = true;
   } finally {
     if (call !== null) host.cancel(call);
@@ -82,7 +82,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
   }
   const background = await Promise.allSettled(bgTasks);
   expect(background.every(item => item.status === 'fulfilled')).toBe(true);
-  return answer;
+  return res;
 };
 
 describe('customUpstreamPlugin', () => {
@@ -204,7 +204,7 @@ describe('customUpstreamPlugin', () => {
     let requestUrl = '';
     let requestBody: unknown;
 
-    const answer = await runCustomPipeline(
+    const res = await runCustomPipeline(
       'rerank',
       {
         'http.headers': [],
@@ -221,10 +221,10 @@ describe('customUpstreamPlugin', () => {
 
     expect(requestUrl).toBe('https://custom.example.com/v2/rerank');
     expect(requestBody).toEqual({ model: 'raw-reranker', query: 'query', documents: ['one'], top_n: 1 });
-    expect(answer.outcome.kind).toBe('result');
-    if (answer.outcome.kind === 'result') {
-      expect(answer.outcome.value).toBeInstanceOf(Uint8Array);
-      expect(JSON.parse(textDecoder.decode(answer.outcome.value))).toEqual({ results: [] });
+    expect(res.outcome.kind).toBe('result');
+    if (res.outcome.kind === 'result') {
+      expect(res.outcome.value).toBeInstanceOf(Uint8Array);
+      expect(JSON.parse(textDecoder.decode(res.outcome.value))).toEqual({ results: [] });
     }
   });
 
@@ -264,10 +264,10 @@ describe('customUpstreamPlugin', () => {
       'openaiChatCompletions',
       { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', messages: [{ role: 'user', content: 'hi' }], n: 2 } },
       fetcher,
-      async (answer, host) => {
-        expect(answer.outcome.kind).toBe('stream');
-        if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.open(answer.outcome.stream)) {
+      async (res, host) => {
+        expect(res.outcome.kind).toBe('stream');
+        if (res.outcome.kind !== 'stream') return;
+        for await (const item of host.open(res.outcome.stream)) {
           if (!item.ok) chatErrors.push(item.error.kind);
         }
       },
@@ -278,9 +278,9 @@ describe('customUpstreamPlugin', () => {
       'openaiResponses',
       { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', input: [] } },
       fetcher,
-      async (answer, host) => {
-        if (answer.outcome.kind === 'stream') {
-          for await (const item of host.open(answer.outcome.stream)) expect(item.ok).toBe(true);
+      async (res, host) => {
+        if (res.outcome.kind === 'stream') {
+          for await (const item of host.open(res.outcome.stream)) expect(item.ok).toBe(true);
         }
       },
     );
@@ -296,13 +296,13 @@ describe('customUpstreamPlugin', () => {
         },
       },
       fetcher,
-      async (answer, host) => {
-        if (answer.outcome.kind === 'stream') {
-          for await (const item of host.open(answer.outcome.stream)) expect(item.ok).toBe(true);
+      async (res, host) => {
+        if (res.outcome.kind === 'stream') {
+          for await (const item of host.open(res.outcome.stream)) expect(item.ok).toBe(true);
         }
       },
     );
-    const countAnswer = await runCustomPipeline(
+    const countRes = await runCustomPipeline(
       'anthropicMessagesCountTokens',
       {
         'http.headers': [],
@@ -315,7 +315,7 @@ describe('customUpstreamPlugin', () => {
       },
       fetcher,
     );
-    expect('usageModelKey' in countAnswer).toBe(false);
+    expect('usageModelKey' in countRes).toBe(false);
     await runCustomPipeline(
       'openaiEmbeddings',
       { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'echo', input: 'hi' } },

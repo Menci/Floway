@@ -194,16 +194,16 @@ export const openaiChatCompletionsAffinityEgressStage = openaiChatCompletionsSpa
     needs: { outcome: required },
     provides: { outcome: required },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.outcome.kind !== 'stream') return answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.outcome.kind !== 'stream') return res;
 
-    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, answer.outcome.stream, {
+    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, res.outcome.stream, {
       codec: scope.services.affinityCodec,
-      affinity: affinityIdentityForCandidate(facts.candidate),
+      affinity: affinityIdentityForCandidate(req.candidate),
     });
     return {
-      ...answer,
+      ...res,
       outcome: streamOutcome(wrapped),
     };
   },

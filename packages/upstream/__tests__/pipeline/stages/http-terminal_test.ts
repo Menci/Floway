@@ -71,11 +71,11 @@ describe('httpTerminal', () => {
         upstream: stubUpstreamSnapshot(),
       },
       services,
-      onAnswer: async (answer, host) => {
-        expect(answer['http.result'].ok).toBe(true);
-        if (!answer['http.result'].ok) return;
-        receivedHead = answer['http.result'].value.head;
-        const body = answer['http.result'].value.body;
+      onResponse: async (res, host) => {
+        expect(res['http.result'].ok).toBe(true);
+        if (!res['http.result'].ok) return;
+        receivedHead = res['http.result'].value.head;
+        const body = res['http.result'].value.body;
         expect(body).not.toBeNull();
         if (body === null) return;
         for await (const item of host.open(body)) {

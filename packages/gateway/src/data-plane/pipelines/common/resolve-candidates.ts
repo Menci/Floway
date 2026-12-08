@@ -36,14 +36,14 @@ export const createResolveCandidatesStage = <Op extends UpstreamOp>(
       http: required,
       outcome: required,
     },
-    execute: async (facts, scope) => {
-      scope.services.dump?.requestedModel(facts.modelId);
+    execute: async (req, scope) => {
+      scope.services.dump?.requestedModel(req.modelId);
 
       const { candidates, sawModel } = await enumerateModelCandidates({
         subject: scope.services.auth.user,
         upstreamIds: scope.services.auth.upstreamIds,
         randomizeUpstreams: scope.services.auth.randomizeUpstreams,
-        model: facts.modelId,
+        model: req.modelId,
         kind: options.kind,
         repo: scope.services.gatewayRepo,
       });
@@ -55,8 +55,8 @@ export const createResolveCandidatesStage = <Op extends UpstreamOp>(
       if (viable.length === 0) {
         scope.services.dump?.error('gateway');
         const error = sawModel
-          ? options.unsupportedModelError(facts.modelId)
-          : options.missingModelError(facts.modelId);
+          ? options.unsupportedModelError(req.modelId)
+          : options.missingModelError(req.modelId);
         return {
           http: null,
           outcome: { kind: 'error', error } as UpstreamOutcome<Op>,
@@ -64,7 +64,7 @@ export const createResolveCandidatesStage = <Op extends UpstreamOp>(
       }
 
       return await scope.next({
-        ...facts,
+        ...req,
         candidates: viable,
       });
     },

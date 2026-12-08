@@ -48,7 +48,7 @@ export const createTranslateEdge = <TargetOp extends ChatTargetApi>(
   },
 } as const);
 
-export interface TranslationTargetAnswer<TargetOp extends ChatTargetApi> {
+export interface TranslationTargetResponse<TargetOp extends ChatTargetApi> {
   readonly http: HttpResponseHead | null;
   readonly outcome: UpstreamOutcome<TargetOp>;
 }
@@ -56,7 +56,7 @@ export interface TranslationTargetAnswer<TargetOp extends ChatTargetApi> {
 export interface PairwiseTranslationOptions<
   SourceOp extends ChatTargetApi,
   TargetOp extends ChatTargetApi,
-  TargetAnswer extends TranslationTargetAnswer<TargetOp>,
+  TargetRes extends TranslationTargetResponse<TargetOp>,
 > {
   readonly sourceApi: SourceOp;
   readonly targetApi: TargetOp;
@@ -75,23 +75,23 @@ export interface PairwiseTranslationOptions<
     | TranslateInputError
   >;
   readonly renderInputError: (error: TranslateInputError) => ProtocolError;
-  readonly callTarget: (targetPayload: UpstreamRequestPayload<TargetOp>) => Promise<TargetAnswer>;
+  readonly callTarget: (targetPayload: UpstreamRequestPayload<TargetOp>) => Promise<TargetRes>;
 }
 
 export type PairwiseTranslationResult<
   SourceOp extends ChatTargetApi,
-  TargetAnswer extends { readonly http: HttpResponseHead | null },
+  TargetRes extends { readonly http: HttpResponseHead | null },
 > =
   | {
     readonly kind: 'in-place';
-    readonly answer: {
+    readonly response: {
       readonly http: null;
       readonly outcome: UpstreamOutcome<SourceOp>;
     };
   }
   | {
     readonly kind: 'handoff';
-    readonly answer: Omit<TargetAnswer, 'outcome'> & {
+    readonly response: Omit<TargetRes, 'outcome'> & {
       readonly outcome: UpstreamOutcome<SourceOp>;
     };
   };
@@ -102,10 +102,10 @@ export type PairwiseTranslationResult<
 export const executePairwiseTranslation = async <
   SourceOp extends ChatTargetApi,
   TargetOp extends ChatTargetApi,
-  TargetAnswer extends TranslationTargetAnswer<TargetOp>,
+  TargetRes extends TranslationTargetResponse<TargetOp>,
 >(
-  options: PairwiseTranslationOptions<SourceOp, TargetOp, TargetAnswer>,
-): Promise<PairwiseTranslationResult<SourceOp, TargetAnswer>> => {
+  options: PairwiseTranslationOptions<SourceOp, TargetOp, TargetRes>,
+): Promise<PairwiseTranslationResult<SourceOp, TargetRes>> => {
   const { scope, candidate, targetApi } = options;
   const translateOptions: TranslateOptions = {
     sidecarCodec: scope.services.sidecarCodecFactory.codecFor(SidecarDomain.TranslatedAssistantTurn),
@@ -119,7 +119,7 @@ export const executePairwiseTranslation = async <
     scope.services.dump?.error('gateway', candidate.upstream.id);
     return {
       kind: 'in-place',
-      answer: {
+      response: {
         http: null,
         outcome: {
           kind: 'error',
@@ -130,10 +130,10 @@ export const executePairwiseTranslation = async <
   }
 
   scope.services.dump?.setUpstreamTargetApi(targetApi);
-  const targetAnswer = await options.callTarget(trip.target);
+  const targetRes = await options.callTarget(trip.target);
 
-  if (targetAnswer.outcome.kind === 'stream') {
-    const translatedStream = transformStream(scope, targetAnswer.outcome.stream, reader =>
+  if (targetRes.outcome.kind === 'stream') {
+    const translatedStream = transformStream(scope, targetRes.outcome.stream, reader =>
       (async function* (): AsyncGenerator<Result<UpstreamStreamEvent<SourceOp>, UpstreamStreamError>> {
         let sourceErr: UpstreamStreamError | null = null;
         const targetFrames = (async function* (): AsyncGenerator<ProtocolFrame<UpstreamStreamEvent<TargetOp>>> {
@@ -176,17 +176,17 @@ export const executePairwiseTranslation = async <
 
     return {
       kind: 'handoff',
-      answer: {
-        ...targetAnswer,
+      response: {
+        ...targetRes,
         outcome: streamOutcome(translatedStream) as UpstreamOutcome<SourceOp>,
       },
     };
   }
 
-  const upstreamError = (targetAnswer.outcome as UpstreamErrorOutcome).error;
+  const upstreamError = (targetRes.outcome as UpstreamErrorOutcome).error;
   if (upstreamError.source === 'upstream') {
-    const status = protocolErrorStatus(upstreamError, targetAnswer.http);
-    const rawHeaders = protocolErrorHeaders(upstreamError, targetAnswer.http);
+    const status = protocolErrorStatus(upstreamError, targetRes.http);
+    const rawHeaders = protocolErrorHeaders(upstreamError, targetRes.http);
     const wireLines = headersToPlainEntries(rawHeaders);
     scope.services.dump?.upstreamApiError({
       status,
@@ -198,8 +198,8 @@ export const executePairwiseTranslation = async <
       if (rewritten !== undefined) {
         return {
           kind: 'handoff',
-          answer: {
-            ...targetAnswer,
+          response: {
+            ...targetRes,
             outcome: {
               kind: 'error',
               error: {
@@ -216,8 +216,8 @@ export const executePairwiseTranslation = async <
   }
   return {
     kind: 'handoff',
-    answer: {
-      ...targetAnswer,
+    response: {
+      ...targetRes,
       outcome: {
         kind: 'error',
         error: upstreamError,

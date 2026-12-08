@@ -24,25 +24,25 @@ export const normalizeAnthropicBetaStage = space.stage.step({
     needs: { payload: required },
     provides: { payload: required },
   },
-  execute: async (facts, scope) => {
-    const callerSuppliedBeta = facts.payload.anthropicBeta.length > 0;
-    const nextBeta = [...new Set(facts.payload.anthropicBeta.filter(beta => ALLOWED_ANTHROPIC_BETAS.has(beta)))];
+  execute: async (req, scope) => {
+    const callerSuppliedBeta = req.payload.anthropicBeta.length > 0;
+    const nextBeta = [...new Set(req.payload.anthropicBeta.filter(beta => ALLOWED_ANTHROPIC_BETAS.has(beta)))];
 
-    const thinking = facts.payload.body.thinking;
+    const thinking = req.payload.body.thinking;
     const isAdaptiveThinking = thinking?.type === 'adaptive';
     if (!callerSuppliedBeta && (thinking?.type === 'enabled' ? thinking.budget_tokens : undefined) && !isAdaptiveThinking) {
       nextBeta.push(INTERLEAVED_THINKING_BETA);
     }
 
-    const body = facts.payload.body as typeof facts.payload.body & { context_management?: unknown };
+    const body = req.payload.body as typeof req.payload.body & { context_management?: unknown };
     if (body.context_management !== undefined && !nextBeta.includes(CONTEXT_MANAGEMENT_BETA)) {
       nextBeta.push(CONTEXT_MANAGEMENT_BETA);
     }
 
     return await scope.next({
-      ...facts,
+      ...req,
       payload: {
-        ...facts.payload,
+        ...req.payload,
         anthropicBeta: nextBeta,
       },
     });

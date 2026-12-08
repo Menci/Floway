@@ -141,7 +141,7 @@ export interface InternalAliasedFrom {
 }
 
 // Per-upstream projection returned by every provider's `getModels` and carried
-// in `model` request facts at dispatch time. Carries the same metadata as
+// in the `model` request field at dispatch time. Carries the same metadata as
 // `InternalModel` plus `upstreamData` (opaque provider-private invocation data
 // whose shape is owned by the emitting provider), `enabledFlags` (the effective
 // flag list for the model on the emitting upstream, already resolved through

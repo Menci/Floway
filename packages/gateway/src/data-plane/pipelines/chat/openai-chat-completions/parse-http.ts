@@ -26,13 +26,13 @@ export const parseOpenAIChatCompletionsHttpStage = openaiChatCompletionsSpace.st
     'http.headers': required,
     'http.body': required,
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     const {
       'http.url': _url,
       'http.method': _method,
       'http.body': rawBody,
       ...rest
-    } = facts;
+    } = req;
 
     if (rawBody === null || rawBody.byteLength === 0) {
       scope.services.dump?.error('gateway');

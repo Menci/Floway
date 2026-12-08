@@ -90,18 +90,18 @@ const armOllamaProbesStage = upstreamBaseSpace.stage.step({
   response: {
     needs: { http: required },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.http !== null) {
-      const config = configFromSnapshot(facts.upstream);
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.http !== null) {
+      const config = configFromSnapshot(req.upstream);
       if (isOllamaUsageEnabled(config)) {
-        const upstream = facts.upstream;
+        const upstream = req.upstream;
         scope.detach(async (services, log) => {
           await runOllamaActiveProbes(upstream, config, services, log);
         });
       }
     }
-    return answer;
+    return res;
   },
 });
 

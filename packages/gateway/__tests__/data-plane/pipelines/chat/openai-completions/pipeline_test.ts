@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { createOpenAICompletionsEntries } from '../../../../../src/data-plane/pipelines/chat/openai-completions/index.ts';
 import type {
-  HttpPipelineEntryInput,
-  HttpPipelineEntryOutput,
+  HttpPipelineRequest,
+  HttpPipelineResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
@@ -37,8 +37,8 @@ import {
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   streamOutcome,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type FlagDefaults,
   type UpstreamOutcome,
   type UpstreamPlugin,
@@ -108,13 +108,13 @@ const makeCompletionsPlugin = (
     defaultFlags: EMPTY_DEFAULT_FLAGS,
     pipelines: {
       openaiCompletions: space.compose('test:upstream:openaiCompletions', {
-        request: UPSTREAM_PIPELINE_ENTRY,
-        response: UPSTREAM_PIPELINE_EXIT,
+        request: UPSTREAM_PIPELINE_REQUEST,
+        response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [
           space.stage.terminal({
             name: 'test:upstream:openaiCompletions',
-            request: UPSTREAM_PIPELINE_ENTRY,
-            response: UPSTREAM_PIPELINE_EXIT,
+            request: UPSTREAM_PIPELINE_REQUEST,
+            response: UPSTREAM_PIPELINE_RESPONSE,
             execute: async (req, scope) => await handler(req as never, scope),
           }),
         ],
@@ -126,7 +126,7 @@ const makeCompletionsPlugin = (
 };
 
 const runHttpEntry = async (
-  entry: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
+  entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
   services: import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
@@ -147,11 +147,11 @@ const runHttpEntry = async (
     'http.body': request.body,
   }, services);
 
-  const answer = await call;
+  const res = await call;
   let bodyBytes: Uint8Array;
-  if (isStream(answer['http.body'])) {
+  if (isStream(res['http.body'])) {
     const chunks: Uint8Array[] = [];
-    for await (const item of host.open(answer['http.body'])) {
+    for await (const item of host.open(res['http.body'])) {
       if (item.ok) chunks.push(item.value);
     }
     const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
@@ -162,14 +162,14 @@ const runHttpEntry = async (
       offset += chunk.byteLength;
     }
   } else {
-    bodyBytes = answer['http.body'] ?? new Uint8Array(0);
+    bodyBytes = res['http.body'] ?? new Uint8Array(0);
   }
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
   return {
-    status: answer['http.status'],
-    headers: answer['http.headers'],
+    status: res['http.status'],
+    headers: res['http.headers'],
     bodyText: textDecoder.decode(bodyBytes),
   };
 };

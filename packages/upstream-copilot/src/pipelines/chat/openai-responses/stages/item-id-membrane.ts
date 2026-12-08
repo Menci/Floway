@@ -292,15 +292,15 @@ export const createItemIdMembraneStage = <Op extends ResponsesOp>(
       needs: { outcome: required },
       provides: { outcome: required },
     },
-    execute: async (facts, scope) => {
-      const payload = restoreInputItemIds(facts.payload);
-      const answer = await scope.next({ ...facts, payload });
-      if (answer.outcome.kind === 'error') return answer;
+    execute: async (req, scope) => {
+      const payload = restoreInputItemIds(req.payload);
+      const res = await scope.next({ ...req, payload });
+      if (res.outcome.kind === 'error') return res;
 
       if (op === 'openaiResponsesCompact') {
-        const resultOutcome = answer.outcome as { readonly kind: 'result'; readonly value: OpenAIResponsesCompactionResultEx };
+        const resultOutcome = res.outcome as { readonly kind: 'result'; readonly value: OpenAIResponsesCompactionResultEx };
         return {
-          ...answer,
+          ...res,
           outcome: {
             kind: 'result',
             value: normalizeCompactionResult(resultOutcome.value),
@@ -308,7 +308,7 @@ export const createItemIdMembraneStage = <Op extends ResponsesOp>(
         };
       }
 
-      const streamOutcomeValue = answer.outcome as UpstreamStreamOutcome<OpenAIResponsesStreamEventEx>;
+      const streamOutcomeValue = res.outcome as UpstreamStreamOutcome<OpenAIResponsesStreamEventEx>;
       const stream = transformStream(scope, streamOutcomeValue.stream, reader => (async function* () {
         const state: StreamItemState = { items: new Map() };
         try {
@@ -324,7 +324,7 @@ export const createItemIdMembraneStage = <Op extends ResponsesOp>(
         }
       })());
       return {
-        ...answer,
+        ...res,
         outcome: streamOutcome(stream) as UpstreamOutcome<Op>,
       };
     },

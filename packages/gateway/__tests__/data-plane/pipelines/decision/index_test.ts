@@ -27,8 +27,8 @@ import {
   defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type FlagDefaults,
   type UpstreamOutcome,
   type UpstreamPlugin,
@@ -93,11 +93,11 @@ const createMockDecisionPlugin = (
 ): UpstreamPlugin => {
   const space = defineUpstreamOpSpace<'decision'>();
   const pipeline = space.compose('mock:decision', {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [space.stage.terminal({
       name: 'mock:decision',
-      request: UPSTREAM_PIPELINE_ENTRY,
+      request: UPSTREAM_PIPELINE_REQUEST,
       response: { http: required, outcome: required },
       execute: async req => handler({
         payload: req.payload,

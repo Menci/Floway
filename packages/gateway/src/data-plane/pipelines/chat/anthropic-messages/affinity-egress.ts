@@ -210,23 +210,23 @@ export const anthropicMessagesAffinityEgressStage = anthropicMessagesSpace.stage
     needs: { outcome: required },
     provides: { outcome: required },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.outcome.kind !== 'stream') return answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.outcome.kind !== 'stream') return res;
 
-    const userAgent = getHeader(facts['http.headers'], 'user-agent') ?? null;
+    const userAgent = getHeader(req['http.headers'], 'user-agent') ?? null;
     const serializeEnabled = shouldSerializeStreamItems(
-      facts.candidate.model.enabledFlags,
+      req.candidate.model.enabledFlags,
       'anthropicMessages',
       userAgent,
     );
-    const serialized = serializeAnthropicMessagesStream(scope, answer.outcome.stream, serializeEnabled);
+    const serialized = serializeAnthropicMessagesStream(scope, res.outcome.stream, serializeEnabled);
     const wrapped = wrapAnthropicMessagesAffinityEgress(scope, serialized, {
       codec: scope.services.affinityCodec,
-      affinity: affinityIdentityForCandidate(facts.candidate),
+      affinity: affinityIdentityForCandidate(req.candidate),
     });
     return {
-      ...answer,
+      ...res,
       outcome: streamOutcome(wrapped),
     };
   },

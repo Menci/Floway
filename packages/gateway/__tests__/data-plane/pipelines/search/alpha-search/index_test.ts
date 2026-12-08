@@ -31,8 +31,8 @@ import {
   defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type FlagDefaults,
   type UpstreamOutcome,
   type UpstreamPlugin,
@@ -160,12 +160,12 @@ const createMockAlphaSearchPlugin = (
 ): UpstreamPlugin => {
   const space = defineUpstreamOpSpace<'alphaSearch'>();
   const pipeline = space.compose('mock:alphaSearch', {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [space.stage.terminal({
       name: 'mock:alphaSearch',
-      request: UPSTREAM_PIPELINE_ENTRY,
-      response: UPSTREAM_PIPELINE_EXIT,
+      request: UPSTREAM_PIPELINE_REQUEST,
+      response: UPSTREAM_PIPELINE_RESPONSE,
       execute: async req => handler({
         headers: req['http.headers'],
         payload: req.payload,
@@ -361,13 +361,13 @@ describe('pipelines/search/alpha-search', () => {
       'http.headers': [],
       payload: { id: 'sub-1', commands: { search_query: [{ q: 'hosted' }] } },
     }, env.services.subRequestServices());
-    const answer = await call;
+    const subRes = await call;
     host.cancel(call);
     host.close();
 
     await Promise.all([...bg, ...subBg]);
-    expect(answer.outcome.kind).toBe('result');
-    expect('usageModelKey' in answer).toBe(false);
+    expect(subRes.outcome.kind).toBe('result');
+    expect('usageModelKey' in subRes).toBe(false);
     expect(await env.repo.usage.listAll()).toHaveLength(0);
     expect(await env.repo.performance.listAll()).toHaveLength(0);
   });

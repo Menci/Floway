@@ -80,9 +80,9 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
       'copilot.headers': options.headers ?? [],
     },
     services: options.services ?? stubUpstreamServices(),
-    next: async (childFacts, childScope) => {
-      forwardedPayload = childFacts.payload;
-      forwardedHeaders = childFacts['copilot.headers'];
+    next: async (childReq, childScope) => {
+      forwardedPayload = childReq.payload;
+      forwardedHeaders = childReq['copilot.headers'];
       if (options.outcome !== undefined) {
         return { http: null, outcome: options.outcome };
       }
@@ -106,9 +106,9 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
         outcome: streamOutcome(emptyStream) as unknown as UpstreamOutcome<Op>,
       };
     },
-    onAnswer: async (answer, host) => {
-      if (answer.outcome.kind === 'stream') {
-        const stream = answer.outcome.stream as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
+    onResponse: async (res, host) => {
+      if (res.outcome.kind === 'stream') {
+        const stream = res.outcome.stream as Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>;
         if (options.onStream !== undefined) {
           await options.onStream(stream, s => host.open(s));
         } else {
@@ -121,7 +121,7 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
   return {
     forwardedPayload,
     forwardedHeaders,
-    outcome: contract.answer.outcome,
+    outcome: contract.response.outcome,
     events: collected,
   };
 };

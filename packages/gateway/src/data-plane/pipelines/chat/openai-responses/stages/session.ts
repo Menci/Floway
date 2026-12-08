@@ -304,8 +304,8 @@ export const openaiResponsesHttpSessionStage = openaiResponsesHttpSpace.stage.st
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const originalPayload = facts.payload;
+  execute: async (req, scope) => {
+    const originalPayload = req.payload;
     const prepared = await prepareSessionInput(originalPayload, scope.services, undefined);
     if (!prepared.ok) {
       return {
@@ -314,20 +314,20 @@ export const openaiResponsesHttpSessionStage = openaiResponsesHttpSpace.stage.st
       };
     }
 
-    const answer = await scope.next({
-      ...facts,
+    const res = await scope.next({
+      ...req,
       payload: prepared.prepared.hydratedPayload,
     });
-    if (answer.outcome.kind !== 'stream') return answer;
+    if (res.outcome.kind !== 'stream') return res;
 
     return {
-      ...answer,
-      outcome: streamOutcome(wrapOpenAIResponsesSessionOutputStream(scope, answer.outcome.stream, {
+      ...res,
+      outcome: streamOutcome(wrapOpenAIResponsesSessionOutputStream(scope, res.outcome.stream, {
         store: prepared.prepared.store,
         wsSession: undefined,
         responseId: createOpenAIResponsesResponseId(),
         originalRequest: originalPayload,
-        createdAt: facts.delivery.createdAt,
+        createdAt: req.delivery.createdAt,
       })),
     };
   },
@@ -356,8 +356,8 @@ export const openaiResponsesCompactSessionStage = openaiResponsesCompactSpace.st
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const originalPayload = facts.payload;
+  execute: async (req, scope) => {
+    const originalPayload = req.payload;
     const prepared = await prepareSessionInput(originalPayload, scope.services, undefined);
     if (!prepared.ok) {
       return {
@@ -366,19 +366,19 @@ export const openaiResponsesCompactSessionStage = openaiResponsesCompactSpace.st
       };
     }
 
-    const answer = await scope.next({
-      ...facts,
+    const res = await scope.next({
+      ...req,
       payload: prepared.prepared.hydratedPayload,
     });
-    if (answer.outcome.kind !== 'result') return answer;
+    if (res.outcome.kind !== 'result') return res;
 
     const persisted = await persistCompactionOutput(
       prepared.prepared.store,
-      answer.outcome.value,
+      res.outcome.value,
       createOpenAIResponsesResponseId(),
     );
     return {
-      ...answer,
+      ...res,
       outcome: { kind: 'result', value: persisted },
     };
   },
@@ -410,9 +410,9 @@ export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketSpac
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const originalPayload = facts.payload;
-    const prepared = await prepareSessionInput(originalPayload, scope.services, facts['ws.sessionId']);
+  execute: async (req, scope) => {
+    const originalPayload = req.payload;
+    const prepared = await prepareSessionInput(originalPayload, scope.services, req['ws.sessionId']);
     if (!prepared.ok) {
       return {
         http: null,
@@ -420,20 +420,20 @@ export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketSpac
       };
     }
 
-    const answer = await scope.next({
-      ...facts,
+    const res = await scope.next({
+      ...req,
       payload: prepared.prepared.hydratedPayload,
     });
-    if (answer.outcome.kind !== 'stream') return answer;
+    if (res.outcome.kind !== 'stream') return res;
 
     return {
-      ...answer,
-      outcome: streamOutcome(wrapOpenAIResponsesSessionOutputStream(scope, answer.outcome.stream, {
+      ...res,
+      outcome: streamOutcome(wrapOpenAIResponsesSessionOutputStream(scope, res.outcome.stream, {
         store: prepared.prepared.store,
         wsSession: prepared.prepared.wsSession,
-        responseId: facts['ws.responseId'] ?? createOpenAIResponsesResponseId(),
+        responseId: req['ws.responseId'] ?? createOpenAIResponsesResponseId(),
         originalRequest: originalPayload,
-        createdAt: facts.delivery.createdAt,
+        createdAt: req.delivery.createdAt,
       })),
     };
   },

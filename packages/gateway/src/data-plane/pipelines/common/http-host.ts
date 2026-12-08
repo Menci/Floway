@@ -48,27 +48,27 @@ export const stripFlowayAuthHeaders = (headers: HttpHeaders): HttpHeaders =>
 export const allowsBody = (status: number): boolean =>
   status !== 204 && status !== 205 && status !== 304 && (status < 100 || status >= 200);
 
-export interface HttpPipelineEntryInput {
+export interface HttpPipelineRequest {
   'http.url': string;
   'http.method': string;
   'http.headers': HttpHeaders;
   'http.body': Uint8Array | null;
 }
 
-export interface HttpPipelineEntryOutput {
+export interface HttpPipelineResponse {
   'http.status': number;
   'http.headers': HttpHeaders;
   'http.body': Uint8Array | Stream<Uint8Array, HttpResponseStreamError> | null;
 }
 
 export interface ServePipelineHttpOptions<
-  I extends HttpPipelineEntryInput = HttpPipelineEntryInput,
-  O extends HttpPipelineEntryOutput = HttpPipelineEntryOutput,
+  I extends HttpPipelineRequest = HttpPipelineRequest,
+  O extends HttpPipelineResponse = HttpPipelineResponse,
 > {
   readonly entry: CompiledPipeline<I, O, GatewayServices>;
   readonly resolveBindings?: (c: AuthedContext) => PipelineRuntimeBindings;
   readonly panicResponse?: (error: unknown) => Response;
-  readonly extraFacts?: (c: AuthedContext) => Omit<I, keyof HttpPipelineEntryInput>;
+  readonly extraRequest?: (c: AuthedContext) => Omit<I, keyof HttpPipelineRequest>;
   readonly onLog?: LogSink;
   readonly signal?: (c: AuthedContext) => AbortSignal;
   readonly waitUntil?: (c: AuthedContext) => BackgroundScheduler;
@@ -129,8 +129,8 @@ const submitDumpWrite = (
 };
 
 export const servePipelineHttp = async <
-  I extends HttpPipelineEntryInput = HttpPipelineEntryInput,
-  O extends HttpPipelineEntryOutput = HttpPipelineEntryOutput,
+  I extends HttpPipelineRequest = HttpPipelineRequest,
+  O extends HttpPipelineResponse = HttpPipelineResponse,
 >(
   c: AuthedContext,
   options: ServePipelineHttpOptions<I, O>,
@@ -189,23 +189,23 @@ export const servePipelineHttp = async <
   });
 
   const initialBody: Uint8Array | null = c.req.raw.body === null ? null : requestBody.bytes;
-  // Release local reference after handing bytes into facts and dump preparation.
+  // Release local reference after handing bytes into the pipeline request and dump preparation.
   requestBody.bytes = new Uint8Array(0);
 
-  const baseFacts: HttpPipelineEntryInput = {
+  const baseRequest: HttpPipelineRequest = {
     'http.url': c.req.url,
     'http.method': c.req.method,
     'http.headers': stripFlowayAuthHeaders(headersFromWebHeaders(c.req.raw.headers)),
     'http.body': initialBody,
   };
-  const extraFacts = options.extraFacts?.(c);
-  const initialFacts = (extraFacts === undefined ? baseFacts : { ...baseFacts, ...extraFacts }) as I;
+  const extraRequest = options.extraRequest?.(c);
+  const initialRequest = (extraRequest === undefined ? baseRequest : { ...baseRequest, ...extraRequest }) as I;
 
-  const call = host.run(options.entry, initialFacts, services);
+  const call = host.run(options.entry, initialRequest, services);
 
-  let answer: O;
+  let res: O;
   try {
-    answer = await call;
+    res = await call;
   } catch (error) {
     host.cancel(call);
     host.close();
@@ -228,10 +228,10 @@ export const servePipelineHttp = async <
     return response;
   }
 
-  const status = answer['http.status'];
-  const wireLines = headersToPlainEntries(answer['http.headers']);
+  const status = res['http.status'];
+  const wireLines = headersToPlainEntries(res['http.headers']);
   const responseHeaders = new Headers(wireLines);
-  const body = answer['http.body'];
+  const body = res['http.body'];
 
   if (!isStream(body)) {
     host.cancel(call);

@@ -41,13 +41,13 @@ export const setInitiatorHeaderStage = space.stage.step({
     needs: { payload: required, 'copilot.headers': required },
     provides: { 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
-    const lastMessage = facts.payload.messages.at(-1);
+  execute: async (req, scope) => {
+    const lastMessage = req.payload.messages.at(-1);
     const agentInitiated = lastMessage?.role === 'assistant' || lastMessage?.role === 'tool';
 
     return await scope.next({
-      ...facts,
-      'copilot.headers': setHeader(facts['copilot.headers'], 'x-initiator', agentInitiated ? 'agent' : 'user'),
+      ...req,
+      'copilot.headers': setHeader(req['copilot.headers'], 'x-initiator', agentInitiated ? 'agent' : 'user'),
     });
   },
 });

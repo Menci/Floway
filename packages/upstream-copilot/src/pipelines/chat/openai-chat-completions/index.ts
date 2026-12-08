@@ -20,19 +20,19 @@ const selectChatVariantStage = space.stage.step({
     needs: { model: required, payload: required },
     provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     // No accelerated-lane hint here on purpose. Copilot's /chat/completions
     // accepts `service_tier` only to ignore it, answering
     // `service_tier: "default"` even on a request that carried `priority`.
     // Selecting a `-fast` raw variant from this entry point would have GitHub
     // charge us the fast rates while the response reports the base tier, which
     // is the one combination our billing cannot see through.
-    const rawModel = rawModelFor(facts.model, 'openaiChatCompletions', {
-      reasoningEffort: chatReasoningEffort(facts.payload),
+    const rawModel = rawModelFor(req.model, 'openaiChatCompletions', {
+      reasoningEffort: chatReasoningEffort(req.payload),
     });
 
     return await scope.next({
-      ...facts,
+      ...req,
       'copilot.rawModelId': rawModel.id,
       'copilot.headers': [],
     });

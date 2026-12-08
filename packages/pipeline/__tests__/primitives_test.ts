@@ -115,14 +115,14 @@ describe('Floway pipeline adapters (Result, Secret, HttpHeaders, redactLogSink)'
       name: 'logger-stage',
       request: { token: required },
       response: { ok: required },
-      execute: async (facts, scope) => {
+      execute: async (req, scope) => {
         scope.log.info('handling request', {
-          token: facts.token,
-          nested: { auth: facts.token, items: [facts.token, 'visible'] },
+          token: req.token,
+          nested: { auth: req.token, items: [req.token, 'visible'] },
           dag: { first: sharedDagNode, second: sharedDagNode },
           cycle: cyclicNode,
         });
-        scope.log.error('reported error', boom, { credential: facts.token });
+        scope.log.error('reported error', boom, { credential: req.token });
         scope.log.error('reported plain object error', thrownPlainObject);
         scope.detach(() => { throw bgBoom; });
         return { ok: true };

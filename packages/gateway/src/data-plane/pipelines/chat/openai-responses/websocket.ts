@@ -47,8 +47,8 @@ import {
 import type { GatewayAuth, GatewayServices, PipelineRuntimeBindings } from '../../common/space.ts';
 import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
 import {
-  CHAT_BODY_ENTRY,
-  CHAT_BODY_EXIT,
+  CHAT_BODY_REQUEST,
+  CHAT_BODY_RESPONSE,
   type ChatBodyPipeline,
 } from '../common/space.ts';
 import {
@@ -127,7 +127,7 @@ declare const WebSocketPair: {
   };
 };
 
-export interface OpenAIResponsesWebSocketEntryInput {
+export interface OpenAIResponsesWebSocketRequest {
   'http.headers': HttpHeaders;
   modelId: string;
   payload: CanonicalOpenAIResponsesPayload;
@@ -137,29 +137,29 @@ export interface OpenAIResponsesWebSocketEntryInput {
   'ws.warmup'?: boolean;
 }
 
-export interface OpenAIResponsesWebSocketEntryOutput {
+export interface OpenAIResponsesWebSocketResponse {
   http: HttpResponseHead | null;
   outcome: UpstreamOutcome<'openaiResponses'>;
 }
 
 export type OpenAIResponsesWebSocketEntry = CompiledPipeline<
-  OpenAIResponsesWebSocketEntryInput,
-  OpenAIResponsesWebSocketEntryOutput,
+  OpenAIResponsesWebSocketRequest,
+  OpenAIResponsesWebSocketResponse,
   GatewayServices
 >;
 
 const wsEnterBodyStage = openaiResponsesWebSocketSpace.stage.branch({
   name: 'openai-responses:ws-enter-body',
-  request: CHAT_BODY_ENTRY,
+  request: CHAT_BODY_REQUEST,
   to: {
     body: {
       space: openaiResponsesBodySpace,
       response: {
-        needs: CHAT_BODY_EXIT,
+        needs: CHAT_BODY_RESPONSE,
       },
     },
   },
-  execute: async (facts, scope) => await scope.to.body(facts),
+  execute: async (req, scope) => await scope.to.body(req),
 });
 
 export const createOpenAIResponsesWebSocketEntry = (
@@ -175,7 +175,7 @@ export const createOpenAIResponsesWebSocketEntry = (
       'ws.sessionId': optional,
       'ws.warmup': optional,
     },
-    response: CHAT_BODY_EXIT,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       openaiResponsesWebSocketSessionStage,
       createResolveCandidatesStage<'openaiResponses'>({
@@ -624,9 +624,9 @@ export const createOpenAIResponsesWebSocketHandler = (
         services,
       );
 
-      let answer: OpenAIResponsesWebSocketEntryOutput;
+      let res: OpenAIResponsesWebSocketResponse;
       try {
-        answer = await call;
+        res = await call;
       } catch (error) {
         host.cancel(call);
         host.close();
@@ -638,19 +638,19 @@ export const createOpenAIResponsesWebSocketHandler = (
         return;
       }
 
-      if (answer.outcome.kind === 'error') {
+      if (res.outcome.kind === 'error') {
         host.cancel(call);
         host.close();
-        const status = protocolErrorStatus(answer.outcome.error, answer.http);
-        const headers = protocolErrorHeaders(answer.outcome.error, answer.http);
+        const status = protocolErrorStatus(res.outcome.error, res.http);
+        const headers = protocolErrorHeaders(res.outcome.error, res.http);
         const retryAfter = getHeader(headers, 'retry-after');
-        const errorBody = normalizeErrorBody(parseMaybeJson(answer.outcome.error.body, headers), status);
+        const errorBody = normalizeErrorBody(parseMaybeJson(res.outcome.error.body, headers), status);
         failTurn(status, errorBody, retryAfter);
         dump?.finalize(status, []);
         return;
       }
 
-      const reader = host.open(answer.outcome.stream);
+      const reader = host.open(res.outcome.stream);
       let pendingNext = pendingWsFrameResult(reader.next());
       let terminalEvent: ClientOpenAIResponsesStreamEvent | undefined;
       let lastResponse: OpenAIResponsesResultEx | undefined;

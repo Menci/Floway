@@ -117,12 +117,12 @@ describe('egress metering stage', () => {
       candidate,
       payload: { model: 'gpt-test', messages: [] },
     }, env.services);
-    const answer = await call;
+    const res = await call;
 
-    expect('usage' in answer).toBe(false);
-    expect(answer.outcome.kind).toBe('stream');
-    if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.open(answer.outcome.stream)) {
+    expect('usage' in res).toBe(false);
+    expect(res.outcome.kind).toBe('stream');
+    if (res.outcome.kind === 'stream') {
+      for await (const _item of host.open(res.outcome.stream)) {
         // drain to native done
       }
     }
@@ -211,10 +211,10 @@ describe('egress metering stage', () => {
       const controller = new AbortController();
       const host = createHostScope({ signal: controller.signal, waitUntil: p => { bg.push(p); } });
       const call = host.run(compile(makePipeline(mode)), { candidate, payload: { model: 'm', messages: [] } }, env.services);
-      const answer = await call;
+      const res = await call;
       if (abortTiming === 'before-read') controller.abort();
-      if (answer.outcome.kind === 'stream') {
-        for await (const _item of host.open(answer.outcome.stream)) {
+      if (res.outcome.kind === 'stream') {
+        for await (const _item of host.open(res.outcome.stream)) {
           // drain
         }
       }

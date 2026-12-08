@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 
 import {
-  CHAT_BODY_ENTRY,
-  CHAT_BODY_EXIT,
+  CHAT_BODY_REQUEST,
+  CHAT_BODY_RESPONSE,
   defineChatOpSpace,
   type ChatPeerBodies,
 } from '../../../../../src/data-plane/pipelines/chat/common/space.ts';
@@ -14,8 +14,8 @@ import {
 } from '../../../../../src/data-plane/pipelines/chat/openai-responses/index.ts';
 import {
   servePipelineHttp,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
 } from '../../../../../src/data-plane/pipelines/common/http-host.ts';
 import {
   createGatewayServices,
@@ -57,8 +57,8 @@ import {
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   streamOutcome,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type FlagDefaults,
   type HttpResponseHead,
   type OpenAIImagesEditsRequest,
@@ -237,8 +237,8 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
   const compactSpace = defineUpstreamOpSpace<'openaiResponsesCompact'>();
 
   const genPipeline = genSpace.compose(`test-plugin:${kind}:openaiResponses`, {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       genSpace.stage.terminal({
         name: `test-plugin:${kind}:openaiResponses`,
@@ -248,7 +248,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
           payload: required,
           'http.headers': required,
         },
-        response: UPSTREAM_PIPELINE_EXIT,
+        response: UPSTREAM_PIPELINE_RESPONSE,
         execute: async (req, scope) => {
           // Trigger capture fetch so inference dial hook stamps TTFT start when configured.
           await (await scope.services.fetcher(req.upstream, { capture: true })('https://upstream.test/v1/responses', { method: 'POST' })).text();
@@ -289,8 +289,8 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
   });
 
   const compactPipeline = compactSpace.compose(`test-plugin:${kind}:openaiResponsesCompact`, {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       compactSpace.stage.terminal({
         name: `test-plugin:${kind}:openaiResponsesCompact`,
@@ -300,7 +300,7 @@ export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}):
           payload: required,
           'http.headers': required,
         },
-        response: UPSTREAM_PIPELINE_EXIT,
+        response: UPSTREAM_PIPELINE_RESPONSE,
         execute: async (req, scope) => {
           await (await scope.services.fetcher(req.upstream, { capture: true })('https://upstream.test/v1/responses/compact', { method: 'POST' })).text();
           if (handlers.onCompact !== undefined) {
@@ -358,13 +358,13 @@ export const createStubPeerBodies = (
   const chatSpace = defineChatOpSpace<'openaiChatCompletions'>();
 
   const anthropicPipeline = anthropicSpace.compose('test-peer:anthropicMessages', {
-    request: CHAT_BODY_ENTRY,
-    response: CHAT_BODY_EXIT,
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       anthropicSpace.stage.terminal({
         name: 'test-peer:anthropicMessages',
-        request: CHAT_BODY_ENTRY,
-        response: CHAT_BODY_EXIT,
+        request: CHAT_BODY_REQUEST,
+        response: CHAT_BODY_RESPONSE,
         execute: async () => ({
           http: null,
           outcome: {
@@ -377,13 +377,13 @@ export const createStubPeerBodies = (
   });
 
   const geminiPipeline = geminiSpace.compose('test-peer:geminiGenerateContent', {
-    request: CHAT_BODY_ENTRY,
-    response: CHAT_BODY_EXIT,
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       geminiSpace.stage.terminal({
         name: 'test-peer:geminiGenerateContent',
-        request: CHAT_BODY_ENTRY,
-        response: CHAT_BODY_EXIT,
+        request: CHAT_BODY_REQUEST,
+        response: CHAT_BODY_RESPONSE,
         execute: async () => ({
           http: null,
           outcome: {
@@ -396,13 +396,13 @@ export const createStubPeerBodies = (
   });
 
   const chatPipeline = chatSpace.compose('test-peer:openaiChatCompletions', {
-    request: CHAT_BODY_ENTRY,
-    response: CHAT_BODY_EXIT,
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       chatSpace.stage.terminal({
         name: 'test-peer:openaiChatCompletions',
-        request: CHAT_BODY_ENTRY,
-        response: CHAT_BODY_EXIT,
+        request: CHAT_BODY_REQUEST,
+        response: CHAT_BODY_RESPONSE,
         execute: async (req, scope) => {
           const chunks = handlers.chatCompletionsEvents !== undefined
             ? await handlers.chatCompletionsEvents({ model: req.model, payload: req.payload })
@@ -556,7 +556,7 @@ export const buildTestResponsesEntries = (options: {
 });
 
 export const invokeHttpEntry = async (
-  entry: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>,
+  entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>,
   env: TestPipelineEnv,
   options: {
     readonly path?: string;
@@ -636,16 +636,16 @@ export const runWithHost = async <I, O>(
   entry: CompiledPipeline<I, O, GatewayServices>,
   req: I,
   services: GatewayServices,
-): Promise<{ readonly answer: O; readonly bg: Promise<unknown>[]; readonly cleanup: () => void }> => {
+): Promise<{ readonly response: O; readonly bg: Promise<unknown>[]; readonly cleanup: () => void }> => {
   const bg: Promise<unknown>[] = [];
   const host = createHostScope({
     signal: new AbortController().signal,
     waitUntil: p => { bg.push(p); },
   });
   const call = host.run(entry, req, services);
-  const answer = await call;
+  const response = await call;
   return {
-    answer,
+    response,
     bg,
     cleanup: () => {
       host.cancel(call);

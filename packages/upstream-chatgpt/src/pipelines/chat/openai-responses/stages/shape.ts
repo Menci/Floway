@@ -76,11 +76,11 @@ export const createShapeChatGPTResponsesStage = <Op extends ChatGPTResponsesOp>(
         payload: required,
       },
     },
-    execute: async (facts, scope) => {
-      const withInstructions = injectChatGPTDefaultInstructions(facts.payload, facts.model);
+    execute: async (req, scope) => {
+      const withInstructions = injectChatGPTDefaultInstructions(req.payload, req.model);
       const shaped = stripChatGPTUnsupportedFields(withInstructions) as UpstreamRequestPayload<Op>;
       return await scope.next({
-        ...facts,
+        ...req,
         payload: shaped,
       });
     },

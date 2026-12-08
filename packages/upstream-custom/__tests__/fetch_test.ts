@@ -10,8 +10,8 @@ import {
   toUpstreamSnapshot,
   type Fetcher,
   type UpstreamOp,
-  type UpstreamPipelineEntry,
-  type UpstreamPipelineExit,
+  type UpstreamPipelineRequest,
+  type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -40,10 +40,10 @@ const baseRecord: UpstreamRecord = {
 
 const runCustomPipeline = async <Op extends UpstreamOp>(
   op: Op,
-  facts: UpstreamPipelineEntry<Op>,
+  req: UpstreamPipelineRequest<Op>,
   fetcher: Fetcher,
-  onAnswer?: (answer: UpstreamPipelineExit<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineExit<Op>> => {
+  onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<UpstreamPipelineResponse<Op>> => {
   const compiled = compile(customUpstreamPlugin.pipelines[op]!);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
@@ -52,13 +52,13 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
       bgTasks.push(promise);
     },
   });
-  let call: Promise<UpstreamPipelineExit<Op>> | null = null;
-  let answer!: UpstreamPipelineExit<Op>;
+  let call: Promise<UpstreamPipelineResponse<Op>> | null = null;
+  let res!: UpstreamPipelineResponse<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, facts, stubUpstreamServices({ fetcher: () => fetcher }));
-    answer = await call;
-    if (onAnswer !== undefined) await onAnswer(answer, host);
+    call = host.run(compiled, req, stubUpstreamServices({ fetcher: () => fetcher }));
+    res = await call;
+    if (onResponse !== undefined) await onResponse(res, host);
     completed = true;
   } finally {
     if (call !== null) host.cancel(call);
@@ -72,7 +72,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
     }
   }
   await Promise.allSettled(bgTasks);
-  return answer;
+  return res;
 };
 
 describe('custom transport URLs and auth styles', () => {
@@ -108,9 +108,9 @@ describe('custom transport URLs and auth styles', () => {
         payload: { body: { model: 'm-1', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] },
       },
       fetcher,
-      async (answer, host) => {
-        if (answer.outcome.kind === 'stream') {
-          for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
+      async (res, host) => {
+        if (res.outcome.kind === 'stream') {
+          for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
         }
       },
     );
@@ -153,9 +153,9 @@ describe('custom transport URLs and auth styles', () => {
         payload: { model: 'm-1', messages: [{ role: 'user', content: 'hi' }] },
       },
       fetcher,
-      async (answer, host) => {
-        if (answer.outcome.kind === 'stream') {
-          for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
+      async (res, host) => {
+        if (res.outcome.kind === 'stream') {
+          for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
         }
       },
     );
@@ -213,9 +213,9 @@ describe('custom transport URLs and auth styles', () => {
         });
         return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
       },
-      async (answer, host) => {
-        if (answer.outcome.kind === 'stream') {
-          for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
+      async (res, host) => {
+        if (res.outcome.kind === 'stream') {
+          for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
         }
       },
     );
@@ -255,9 +255,9 @@ describe('custom transport URLs and auth styles', () => {
       'openaiChatCompletions',
       { 'http.headers': [], upstream: snapshot, model, payload: { model: 'local', messages: [{ role: 'user', content: 'hi' }] } },
       fetcher,
-      async (answer, host) => {
-        if (answer.outcome.kind === 'stream') {
-          for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
+      async (res, host) => {
+        if (res.outcome.kind === 'stream') {
+          for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
         }
       },
     );
@@ -270,9 +270,9 @@ describe('custom transport URLs and auth styles', () => {
         payload: { body: { model: 'local', max_tokens: 8, messages: [{ role: 'user', content: 'hi' }] }, anthropicBeta: [] },
       },
       fetcher,
-      async (answer, host) => {
-        if (answer.outcome.kind === 'stream') {
-          for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
+      async (res, host) => {
+        if (res.outcome.kind === 'stream') {
+          for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
         }
       },
     );

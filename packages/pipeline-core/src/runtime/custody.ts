@@ -27,7 +27,7 @@ export interface CallRecord {
   state: 'pending' | 'fulfilled' | 'rejected';
   cancelled: boolean;
   // Populated only when `assertions` is enabled for open-set handoff verification.
-  testAnswer: Record<string, unknown> | null;
+  checkedResponse: Record<string, unknown> | null;
   transferredResources: Set<ResourceInternal> | null;
   cancelResolve: (() => void) | null;
   cancelReject: ((reason: unknown) => void) | null;
@@ -130,7 +130,7 @@ export const launchChildCall = (
     resConsumes,
     state: 'pending',
     cancelled: false,
-    testAnswer: null,
+    checkedResponse: null,
     transferredResources: null,
     cancelResolve: null,
     cancelReject: null,
@@ -171,7 +171,7 @@ export const launchChildCall = (
       }
       record.transferredResources = transferred;
     }
-    if (caller.assertions) record.testAnswer = result.response;
+    if (caller.assertions) record.checkedResponse = result.response;
     resolveCall(result.response);
   }, failCall);
 
@@ -182,7 +182,7 @@ export const cancelCallRecord = (owner: ScopeState, promise: Promise<unknown>, r
   owner.activeCalls.delete(promise);
   record.controller.abort();
   record.cancelled = true;
-  record.testAnswer = null;
+  record.checkedResponse = null;
 
   if (record.state === 'pending') {
     promise.then(undefined, () => {});
@@ -202,7 +202,7 @@ export const cancelCallRecord = (owner: ScopeState, promise: Promise<unknown>, r
 
 export const releaseContinuation = (owner: ScopeState, promise: Promise<unknown>, record: CallRecord): void => {
   owner.activeCalls.delete(promise);
-  record.testAnswer = null;
+  record.checkedResponse = null;
 };
 
 export const hasUnfulfilledResource = (

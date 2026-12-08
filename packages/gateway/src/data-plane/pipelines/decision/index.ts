@@ -7,16 +7,16 @@ import {
   createResolveCandidatesStage,
   defineGatewayOpSpace,
   filterResponseHeaders,
-  HTTP_PIPELINE_ENTRY,
-  HTTP_PIPELINE_EXIT,
+  HTTP_PIPELINE_REQUEST,
+  HTTP_PIPELINE_RESPONSE,
   localApiError,
   openaiApiErrorBytes,
   performanceTelemetryForCandidate,
   recordScalarMetering,
   telemetryIdentityForCandidate,
   type GatewayServices,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
   type UsageEntry,
 } from '../common/index.ts';
 import {
@@ -84,8 +84,8 @@ const createParseDecisionHttpStage = (sourceProtocol: DecisionProtocol) =>
       'http.headers': required,
       'http.body': required,
     },
-    execute: async (facts, scope) => {
-      const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = facts;
+    execute: async (req, scope) => {
+      const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = req;
       let parsedRequest: ParsedDecisionRequest;
       try {
         parsedRequest = parseDecisionRequest(sourceProtocol, parseDecisionJson(rawBody ?? new Uint8Array(0)));
@@ -130,13 +130,13 @@ const decisionMeteringStage = decisionSpace.stage.step({
     },
     consumes: ['usageModelKey', 'decisionUsage'],
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    const { usageModelKey, decisionUsage, ...rest } = answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    const { usageModelKey, decisionUsage, ...rest } = res;
 
     const entries: UsageEntry[] = [];
     if (decisionUsage !== undefined) {
-      const identity = telemetryIdentityForCandidate(facts.candidate, usageModelKey);
+      const identity = telemetryIdentityForCandidate(req.candidate, usageModelKey);
       const quantities: UsageQuantities = {};
       if (decisionUsage.inputTokens !== undefined) {
         quantities.input_tokens = parseDecimalString(String(decisionUsage.inputTokens));
@@ -151,8 +151,8 @@ const decisionMeteringStage = decisionSpace.stage.step({
     }
 
     recordScalarMetering(scope, {
-      telemetry: performanceTelemetryForCandidate(facts.candidate, 'decision', scope.services),
-      outcome: answer.outcome,
+      telemetry: performanceTelemetryForCandidate(req.candidate, 'decision', scope.services),
+      outcome: res.outcome,
       entries,
       finishedAt: performance.now(),
     });
@@ -182,16 +182,16 @@ const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
         decisionUsage: optional,
       },
     },
-    execute: async (facts, scope) => {
-      const answer = await scope.next(facts);
-      if (answer.outcome.kind !== 'result') return answer;
+    execute: async (req, scope) => {
+      const res = await scope.next(req);
+      if (res.outcome.kind !== 'result') return res;
 
-      const target = facts.model.decisionTarget;
+      const target = req.model.decisionTarget;
       if (target === undefined) {
-        throw new Error(`Decision model ${facts.model.id} has no outbound target`);
+        throw new Error(`Decision model ${req.model.id} has no outbound target`);
       }
 
-      const bytes = answer.outcome.value;
+      const bytes = res.outcome.value;
       const sameProtocol = sourceProtocol === target.protocol;
 
       if (sameProtocol) {
@@ -200,20 +200,20 @@ const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
           upstreamBody = parseJSONWithRawNumbers(textDecoder.decode(bytes));
         } catch (error) {
           scope.log.warn(
-            `decision: failed to parse 2xx upstream body for ${facts.model.id}; usage row will be request-only`,
+            `decision: failed to parse 2xx upstream body for ${req.model.id}; usage row will be request-only`,
             { error },
           );
-          return { ...answer, decisionUsage: {} };
+          return { ...res, decisionUsage: {} };
         }
         if (!isJsonObject(upstreamBody)) {
           scope.log.warn(
-            `decision: non-object 2xx upstream body for ${facts.model.id}; usage row will be request-only`,
+            `decision: non-object 2xx upstream body for ${req.model.id}; usage row will be request-only`,
           );
-          return { ...answer, decisionUsage: {} };
+          return { ...res, decisionUsage: {} };
         }
         const usage = parseDecisionUsage(upstreamBody);
         return {
-          ...answer,
+          ...res,
           decisionUsage: usage.inputTokens === undefined ? {} : { inputTokens: usage.inputTokens },
         };
       }
@@ -229,16 +229,16 @@ const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
         const canonical = parseDecisionResponse(target.protocol, upstreamBody);
         const rendered = renderDecisionResponse(sourceProtocol, canonical);
         return {
-          ...answer,
+          ...res,
           outcome: { kind: 'result', value: encodeJsonBody(rendered) },
           decisionUsage: measuredUsage,
         };
       } catch (error) {
-        const safeHeaders = answer.http === null
+        const safeHeaders = res.http === null
           ? undefined
-          : filterResponseHeaders(answer.http.headers, { stripContentType: true });
+          : filterResponseHeaders(res.http.headers, { stripContentType: true });
         return {
-          ...answer,
+          ...res,
           outcome: {
             kind: 'error',
             error: jsonProtocolError(
@@ -257,10 +257,10 @@ const createDecodeDecisionResponseStage = (sourceProtocol: DecisionProtocol) =>
 export const createDecisionEntry = (
   sourceProtocol: DecisionProtocol,
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> =>
   compile(decisionSpace.compose(`gateway:decision:${sourceProtocol}`, {
-    request: HTTP_PIPELINE_ENTRY,
-    response: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
     stages: [
       createParseDecisionHttpStage(sourceProtocol),
       encodeDecisionHttpStage,

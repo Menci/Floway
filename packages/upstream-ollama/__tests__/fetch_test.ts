@@ -75,9 +75,9 @@ describe('Ollama auth headers', () => {
       }),
     );
     try {
-      const answer = await call;
-      if (answer.outcome.kind === 'stream') {
-        for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
+      const res = await call;
+      if (res.outcome.kind === 'stream') {
+        for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
       }
     } finally {
       host.cancel(call);

@@ -143,14 +143,14 @@ export const parseAnthropicMessagesHttpStage = anthropicMessagesSpace.stage.step
     'http.headers': required,
     'http.body': required,
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     const {
       'http.url': _url,
       'http.method': _method,
       'http.body': rawBody,
       'http.headers': rawHeaders,
       ...rest
-    } = facts;
+    } = req;
 
     const parsed = parseAnthropicMessagesHttpBody(rawBody, rawHeaders);
     if (!parsed.ok) {
@@ -200,14 +200,14 @@ export const createParseAnthropicCountTokensHttpStage = (
       'http.headers': required,
       'http.body': required,
     },
-    execute: async (facts, scope) => {
+    execute: async (req, scope) => {
       const {
         'http.url': _url,
         'http.method': _method,
         'http.body': rawBody,
         'http.headers': rawHeaders,
         ...rest
-      } = facts;
+      } = req;
 
       const parsed = parseAnthropicMessagesHttpBody(rawBody, rawHeaders);
       if (!parsed.ok) {

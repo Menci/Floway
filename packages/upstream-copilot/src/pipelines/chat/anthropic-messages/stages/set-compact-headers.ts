@@ -114,11 +114,11 @@ export const setCompactHeadersStage = space.stage.step({
     needs: { payload: required, 'copilot.headers': required },
     provides: { 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
-    const kind = classifyCompact(facts.payload.body);
-    if (kind === null) return await scope.next(facts);
+  execute: async (req, scope) => {
+    const kind = classifyCompact(req.payload.body);
+    if (kind === null) return await scope.next(req);
 
-    let headers = setHeader(facts['copilot.headers'], 'x-initiator', 'agent');
+    let headers = setHeader(req['copilot.headers'], 'x-initiator', 'agent');
     if (kind === 'compact-request') {
       // openai-intent stays at `buildCopilotHeaders`'s `conversation-agent`
       // default — the same value caozhiyuan/copilot-api re-pins inside
@@ -127,7 +127,7 @@ export const setCompactHeadersStage = space.stage.step({
     }
 
     return await scope.next({
-      ...facts,
+      ...req,
       'copilot.headers': headers,
     });
   },

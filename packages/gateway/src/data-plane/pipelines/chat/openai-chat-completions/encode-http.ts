@@ -184,15 +184,15 @@ export const createEncodeOpenAIChatCompletionsHttpStage = (
         'http.body': required,
       },
     },
-    execute: async (facts, scope) => {
-      const { delivery, ...nextFacts } = facts;
-      const answer = await scope.next(nextFacts);
-      const { http, outcome, ...restAnswer } = answer;
+    execute: async (req, scope) => {
+      const { delivery, ...nextReq } = req;
+      const res = await scope.next(nextReq);
+      const { http, outcome, ...restRes } = res;
 
       if (outcome.kind === 'error') {
         const rendered = renderOpenAIChatCompletionsError(outcome.error, http);
         return {
-          ...restAnswer,
+          ...restRes,
           'http.status': rendered.status,
           'http.headers': rendered.headers,
           'http.body': rendered.body,
@@ -217,14 +217,14 @@ export const createEncodeOpenAIChatCompletionsHttpStage = (
         if (collected.kind === 'error') {
           const rendered = renderOpenAIChatCompletionsError(collected.error, http);
           return {
-            ...restAnswer,
+            ...restRes,
             'http.status': rendered.status,
             'http.headers': rendered.headers,
             'http.body': rendered.body,
           };
         }
         return {
-          ...restAnswer,
+          ...restRes,
           'http.status': http?.status ?? 200,
           'http.headers': jsonHeadersFromUpstream(http),
           'http.body': encodeJsonBody(collected.value),
@@ -260,7 +260,7 @@ export const createEncodeOpenAIChatCompletionsHttpStage = (
       });
 
       return {
-        ...restAnswer,
+        ...restRes,
         'http.status': http?.status ?? 200,
         'http.headers': sseResponseHeaders(http),
         'http.body': byteStream,

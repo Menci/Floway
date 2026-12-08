@@ -76,7 +76,7 @@ export interface HostedToolsSubRequestEntries {
 }
 
 export interface HostedToolSubRequestHandle<O> {
-  readonly answer: O;
+  readonly response: O;
   readonly release: () => void;
 }
 
@@ -85,11 +85,11 @@ export interface HostedToolProducerContext {
   readonly subRequests: HostedToolsSubRequestEntries;
   readonly openSubRequest: <I, O>(
     entry: CompiledPipeline<I, O, GatewayServices>,
-    facts: I,
+    req: I,
   ) => Promise<HostedToolSubRequestHandle<O>>;
   readonly runSubRequest: <I, O>(
     entry: CompiledPipeline<I, O, GatewayServices>,
-    facts: I,
+    req: I,
   ) => Promise<O>;
 }
 
@@ -1311,9 +1311,9 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
       http: required,
       outcome: required,
     },
-    execute: async (facts, scope) => {
-      const prepared = await prepareHostedToolsRequest(facts.payload, facts.model, scope, registrations);
-      if (prepared.kind === 'inactive') return await scope.next(facts);
+    execute: async (req, scope) => {
+      const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope, registrations);
+      if (prepared.kind === 'inactive') return await scope.next(req);
       if (prepared.kind === 'error') {
         return {
           http: null,
@@ -1322,19 +1322,19 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
       }
 
       const { active, canonicalInput, replayCodec, payload: turn1Payload } = prepared;
-      const turn1Facts = { ...facts, payload: turn1Payload };
+      const turn1Req = { ...req, payload: turn1Payload };
 
       const hostedActive = active.filter(
         (entry): entry is ActiveHostedTool & { readonly hosted: HostedToolDispatchSpec } =>
           entry.hosted !== undefined,
       );
-      if (hostedActive.length === 0) return await scope.next(turn1Facts);
+      if (hostedActive.length === 0) return await scope.next(turn1Req);
 
       const dispatchers = new Map<string, HostedToolDispatcher>();
       for (const entry of hostedActive) dispatchers.set(entry.toolName, entry.hosted.dispatcher);
 
-      const firstAnswer = await scope.next(turn1Facts);
-      if (firstAnswer.outcome.kind !== 'stream') return firstAnswer;
+      const firstRes = await scope.next(turn1Req);
+      if (firstRes.outcome.kind !== 'stream') return firstRes;
 
       const demoteForcedServerToolChoiceAfterFirstTurn = isForcedServerToolChoice(
         turn1Payload.tool_choice,
@@ -1344,7 +1344,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
         ? turn1Payload.max_tool_calls
         : undefined;
 
-      const wrappedStream = transformStream(scope, firstAnswer.outcome.stream, (turn1Reader, producer) =>
+      const wrappedStream = transformStream(scope, firstRes.outcome.stream, (turn1Reader, producer) =>
         (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
           const activeReaders = new Set<StreamReader<OpenAIResponsesStreamEventEx, UpstreamStreamError>>([turn1Reader]);
           const activeCalls = new Set<Promise<unknown>>();
@@ -1361,15 +1361,15 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
 
           const openSubRequest = async <I, O>(
             entry: CompiledPipeline<I, O, GatewayServices>,
-            subFacts: I,
+            subReq: I,
           ): Promise<HostedToolSubRequestHandle<O>> => {
             const call = trackCall(
-              producer.run(entry, subFacts, producer.services.subRequestServices()),
+              producer.run(entry, subReq, producer.services.subRequestServices()),
             );
             try {
-              const answer = await call;
+              const response = await call;
               return {
-                answer,
+                response,
                 release: () => releaseCall(call),
               };
             } catch (error) {
@@ -1382,10 +1382,10 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
             producer,
             subRequests: options.subRequests,
             openSubRequest,
-            runSubRequest: async <I, O>(entry: CompiledPipeline<I, O, GatewayServices>, subFacts: I): Promise<O> => {
-              const opened = await openSubRequest(entry, subFacts);
+            runSubRequest: async <I, O>(entry: CompiledPipeline<I, O, GatewayServices>, subReq: I): Promise<O> => {
+              const opened = await openSubRequest(entry, subReq);
               try {
-                return opened.answer;
+                return opened.response;
               } finally {
                 opened.release();
               }
@@ -1528,11 +1528,11 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
               currentPayload = nextPayload;
               loopState.iterationCount += 1;
 
-              const nextCall = trackCall(producer.next({ ...turn1Facts, payload: nextPayload }));
+              const nextCall = trackCall(producer.next({ ...turn1Req, payload: nextPayload }));
               currentNextCall = nextCall;
-              let nextAnswer: Awaited<typeof nextCall>;
+              let nextRes: Awaited<typeof nextCall>;
               try {
-                nextAnswer = await nextCall;
+                nextRes = await nextCall;
               } catch (panic) {
                 // Explicitly cancel the rejected child call before propagating
                 // the later-round panic as a stream panic.
@@ -1541,11 +1541,11 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                 throw panic;
               }
 
-              if (nextAnswer.outcome.kind === 'error') {
+              if (nextRes.outcome.kind === 'error') {
                 releaseCall(nextCall);
                 currentNextCall = null;
                 const event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
-                  ...errorEventFromProtocolError(nextAnswer.outcome.error),
+                  ...errorEventFromProtocolError(nextRes.outcome.error),
                   sequence_number: merge.sequenceNumber++,
                 };
                 yield ok(event);
@@ -1556,7 +1556,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                 return;
               }
 
-              const nextReader = producer.open(nextAnswer.outcome.stream);
+              const nextReader = producer.open(nextRes.outcome.stream);
               activeReaders.add(nextReader);
               currentReader = nextReader;
             }
@@ -1571,7 +1571,7 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
         })());
 
       return {
-        ...firstAnswer,
+        ...firstRes,
         outcome: streamOutcome(wrappedStream),
       };
     },

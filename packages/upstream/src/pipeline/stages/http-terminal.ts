@@ -41,12 +41,12 @@ export const httpTerminal = upstreamBaseSpace.stage.terminal({
   response: {
     'http.result': required,
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     if (scope.signal.aborted) {
       return { 'http.result': err(abortedTransportError(scope.signal)) };
     }
 
-    const bodyBytes = facts['http.body'];
+    const bodyBytes = req['http.body'];
     const bodyInit: BodyInit | undefined = bodyBytes === null
       ? undefined
       : bodyBytes.buffer instanceof ArrayBuffer
@@ -54,15 +54,15 @@ export const httpTerminal = upstreamBaseSpace.stage.terminal({
         : bodyBytes.slice();
 
     const init: FetchInit = {
-      method: facts['http.method'],
-      headers: headersToWireLines(facts['http.headers']),
+      method: req['http.method'],
+      headers: headersToWireLines(req['http.headers']),
       signal: scope.signal,
       ...(bodyInit === undefined ? {} : { body: bodyInit }),
     };
 
     let response: Response;
     try {
-      response = await scope.services.fetcher(facts.upstream, { capture: true })(facts['http.url'], init);
+      response = await scope.services.fetcher(req.upstream, { capture: true })(req['http.url'], init);
     } catch (error) {
       return { 'http.result': err(toTransportError(error, scope.signal)) };
     }

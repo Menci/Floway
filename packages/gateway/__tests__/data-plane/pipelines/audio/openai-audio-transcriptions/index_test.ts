@@ -32,8 +32,8 @@ import {
   defineUpstreamOpSpace,
   OPTIONAL_FLAG_IDS,
   streamOutcome,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type FlagDefaults,
   type OpenAIAudioTranscriptionRequest,
   type UpstreamOutcome,
@@ -118,11 +118,11 @@ const createMockAudioPlugin = (
 ): UpstreamPlugin => {
   const space = defineUpstreamOpSpace<'openaiAudioTranscriptions'>();
   const pipeline = space.compose('mock:openaiAudioTranscriptions', {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [space.stage.terminal({
       name: 'mock:openaiAudioTranscriptions',
-      request: UPSTREAM_PIPELINE_ENTRY,
+      request: UPSTREAM_PIPELINE_REQUEST,
       response: { http: required, outcome: required },
       execute: async (req, scope) => handler(req.payload, scope),
     })],

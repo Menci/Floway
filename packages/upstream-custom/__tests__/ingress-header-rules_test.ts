@@ -29,8 +29,8 @@ import {
   type Fetcher,
   type UpstreamModelConfig,
   type UpstreamOp,
-  type UpstreamPipelineEntry,
-  type UpstreamPipelineExit,
+  type UpstreamPipelineRequest,
+  type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -90,10 +90,10 @@ const EXPECTED: Record<string, Record<string, string[]>> = {
 
 const runCustomPipeline = async <Op extends UpstreamOp>(
   op: Op,
-  facts: UpstreamPipelineEntry<Op>,
+  req: UpstreamPipelineRequest<Op>,
   fetcher: Fetcher,
-  onAnswer?: (answer: UpstreamPipelineExit<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineExit<Op>> => {
+  onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<UpstreamPipelineResponse<Op>> => {
   const compiled = compile(customUpstreamPlugin.pipelines[op]!);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
@@ -102,13 +102,13 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
       bgTasks.push(promise);
     },
   });
-  let call: Promise<UpstreamPipelineExit<Op>> | null = null;
-  let answer!: UpstreamPipelineExit<Op>;
+  let call: Promise<UpstreamPipelineResponse<Op>> | null = null;
+  let res!: UpstreamPipelineResponse<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, facts, stubUpstreamServices({ fetcher: () => fetcher }));
-    answer = await call;
-    if (onAnswer !== undefined) await onAnswer(answer, host);
+    call = host.run(compiled, req, stubUpstreamServices({ fetcher: () => fetcher }));
+    res = await call;
+    if (onResponse !== undefined) await onResponse(res, host);
     completed = true;
   } finally {
     if (call !== null) host.cancel(call);
@@ -122,7 +122,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
     }
   }
   await Promise.allSettled(bgTasks);
-  return answer;
+  return res;
 };
 
 const upstreamLines = async (rules: CustomIngressHeaderRule[], inbound: HttpHeaders): Promise<[string, string][]> => {
@@ -146,9 +146,9 @@ const upstreamLines = async (rules: CustomIngressHeaderRule[], inbound: HttpHead
       observed = init.headers as [string, string][];
       return sseResponse('data: [DONE]\n\n');
     },
-    async (answer, host) => {
-      if (answer.outcome.kind === 'stream') {
-        for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
+    async (res, host) => {
+      if (res.outcome.kind === 'stream') {
+        for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
       }
     },
   );
@@ -197,8 +197,8 @@ describe('custom ingress header rules', () => {
         upstream: toUpstreamSnapshot(record),
       },
       services: stubUpstreamServices(),
-      next: async facts => {
-        forwardedHeaders = facts['http.headers'];
+      next: async req => {
+        forwardedHeaders = req['http.headers'];
         return { http: null };
       },
     });
@@ -275,9 +275,9 @@ describe('custom ingress header rules', () => {
     };
 
     const inbound: HttpHeaders = [[HEADER, 'client-a'], ['x-unconfigured', 'drop']];
-    const drain = async <Op extends UpstreamOp>(answer: UpstreamPipelineExit<Op>, host: HostScope) => {
-      if (answer.outcome.kind === 'stream') {
-        for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
+    const drain = async <Op extends UpstreamOp>(res: UpstreamPipelineResponse<Op>, host: HostScope) => {
+      if (res.outcome.kind === 'stream') {
+        for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
       }
     };
     const messagesPayload = { body: { model: 'chat', max_tokens: 10, messages: [{ role: 'user' as const, content: 'hi' }] }, anthropicBeta: [] };

@@ -317,23 +317,23 @@ export const geminiGenerateContentShapeBodyStage = geminiGenerateContentSpace.st
     needs: { outcome: required },
     provides: { outcome: required },
   },
-  execute: async (facts, scope) => {
-    const targetApi = geminiGenerateContentGenerateTarget.pick(facts.model.endpoints);
+  execute: async (req, scope) => {
+    const targetApi = geminiGenerateContentGenerateTarget.pick(req.model.endpoints);
     if (targetApi === 'geminiGenerateContent') {
-      return await scope.next(facts);
+      return await scope.next(req);
     }
 
-    const includeThoughts = facts.payload.generationConfig?.thinkingConfig?.includeThoughts === true;
-    const cleaned = shapeGeminiTranslatedPayload(facts.payload);
-    const answer = await scope.next(cleaned === facts.payload ? facts : { ...facts, payload: cleaned });
+    const includeThoughts = req.payload.generationConfig?.thinkingConfig?.includeThoughts === true;
+    const cleaned = shapeGeminiTranslatedPayload(req.payload);
+    const res = await scope.next(cleaned === req.payload ? req : { ...req, payload: cleaned });
 
-    if (answer.outcome.kind !== 'stream' || includeThoughts) {
-      return answer;
+    if (res.outcome.kind !== 'stream' || includeThoughts) {
+      return res;
     }
 
     return {
-      ...answer,
-      outcome: streamOutcome(suppressThoughtPartsStream(scope, answer.outcome.stream)),
+      ...res,
+      outcome: streamOutcome(suppressThoughtPartsStream(scope, res.outcome.stream)),
     };
   },
 });
@@ -349,10 +349,10 @@ export const geminiGenerateContentShapeEgressStage = geminiGenerateContentSpace.
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    if (facts.candidate.rules === undefined) return await scope.next(facts);
-    const payload = applyRulesToGeminiGenerateContent(facts.payload, facts.candidate.rules);
-    return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+  execute: async (req, scope) => {
+    if (req.candidate.rules === undefined) return await scope.next(req);
+    const payload = applyRulesToGeminiGenerateContent(req.payload, req.candidate.rules);
+    return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });
 

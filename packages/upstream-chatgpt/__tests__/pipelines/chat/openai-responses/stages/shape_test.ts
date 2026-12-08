@@ -4,7 +4,7 @@ import { createShapeChatGPTResponsesStage } from '../../../../../src/pipelines/c
 import { required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
-import { defineUpstreamOpSpace, UPSTREAM_PIPELINE_ENTRY, UPSTREAM_PIPELINE_EXIT } from '@floway-dev/upstream';
+import { defineUpstreamOpSpace, UPSTREAM_PIPELINE_REQUEST, UPSTREAM_PIPELINE_RESPONSE } from '@floway-dev/upstream';
 
 const space = defineUpstreamOpSpace<'openaiResponses'>();
 const stage = createShapeChatGPTResponsesStage('openaiResponses');
@@ -17,8 +17,8 @@ const runShape = async (
   await runStepStageContract({
     space,
     stage,
-    requestSpec: UPSTREAM_PIPELINE_ENTRY,
-    responseSpec: UPSTREAM_PIPELINE_EXIT,
+    requestSpec: UPSTREAM_PIPELINE_REQUEST,
+    responseSpec: UPSTREAM_PIPELINE_RESPONSE,
     childRequestSpec: { payload: required },
     childResponseSpec: { http: required, outcome: required },
     request: {
@@ -33,8 +33,8 @@ const runShape = async (
       payload,
     },
     services: stubUpstreamServices(),
-    next: async childFacts => {
-      received = childFacts.payload;
+    next: async childReq => {
+      received = childReq.payload;
       return {
         http: null,
         outcome: { kind: 'error' as const, error: { body: null, source: 'upstream' as const, status: 500 } },

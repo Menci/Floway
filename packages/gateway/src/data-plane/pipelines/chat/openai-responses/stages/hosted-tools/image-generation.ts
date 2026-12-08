@@ -1131,22 +1131,22 @@ const runImageSubRequestWithRetries = async function* (args: {
 
     let retryDelayMs: number | null = null;
     try {
-      const { answer } = sub;
-      if (answer.outcome.kind === 'result') {
-        return imageTerminal(prompt, action, extractImageOutcomeFromResult(answer.outcome.value));
+      const { response: res } = sub;
+      if (res.outcome.kind === 'result') {
+        return imageTerminal(prompt, action, extractImageOutcomeFromResult(res.outcome.value));
       }
-      if (answer.outcome.kind === 'stream') {
+      if (res.outcome.kind === 'stream') {
         const outcome = yield* consumeImageStream(
-          producerCtx.producer.open(answer.outcome.stream),
+          producerCtx.producer.open(res.outcome.stream),
           producerCtx.producer.signal,
         );
         return imageTerminal(prompt, action, outcome);
       }
 
-      const status = protocolErrorStatus(answer.outcome.error, answer.http);
-      const headers = protocolErrorHeaders(answer.outcome.error, answer.http);
+      const status = protocolErrorStatus(res.outcome.error, res.http);
+      const headers = protocolErrorHeaders(res.outcome.error, res.http);
       if (status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) {
-        return imageTerminal(prompt, action, imageOutcomeFromProtocolError(answer.outcome.error, status));
+        return imageTerminal(prompt, action, imageOutcomeFromProtocolError(res.outcome.error, status));
       }
 
       const base = 1000 * 2 ** retry;

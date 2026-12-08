@@ -23,8 +23,8 @@ export {
 export {
   abortedUpstreamStreamReason,
   createEncodeScalarHttpStage,
-  HTTP_PIPELINE_ENTRY,
-  HTTP_PIPELINE_EXIT,
+  HTTP_PIPELINE_REQUEST,
+  HTTP_PIPELINE_RESPONSE,
   isAbortedUpstreamStreamError,
   jsonResponseHeaders,
   localApiError,
@@ -40,8 +40,8 @@ export {
   FLOWAY_AUTH_HEADERS,
   servePipelineHttp,
   stripFlowayAuthHeaders,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
   type ServePipelineHttpOptions,
 } from './http-host.ts';
 export {

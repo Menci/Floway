@@ -74,12 +74,12 @@ export const claudeCodeAuthAndRetryStage = space.stage.step({
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const upstreamModelId = (facts.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
+  execute: async (req, scope) => {
+    const upstreamModelId = (req.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
     const upstreamsRepo = scope.services.repo.upstreams;
 
-    const fresh = await upstreamsRepo.getById(facts.upstream.id);
-    if (!fresh) throw new Error(`Claude Code upstream ${facts.upstream.id} disappeared mid-request`);
+    const fresh = await upstreamsRepo.getById(req.upstream.id);
+    if (!fresh) throw new Error(`Claude Code upstream ${req.upstream.id} disappeared mid-request`);
     const state = readClaudeCodeUpstreamState(fresh.state);
     const account = state.accounts[0];
 
@@ -105,7 +105,7 @@ export const claudeCodeAuthAndRetryStage = space.stage.step({
       ));
     }
 
-    const fetcher = scope.services.fetcher(facts.upstream);
+    const fetcher = scope.services.fetcher(req.upstream);
     const detach: OAuthDetach = worker => {
       scope.detach(async () => {
         await worker();
@@ -115,7 +115,7 @@ export const claudeCodeAuthAndRetryStage = space.stage.step({
     const ensureToken = async (): Promise<Result<EnsuredAccessToken, ProtocolError>> => {
       try {
         const ensured = await ensureClaudeCodeAccessToken({
-          upstreamId: facts.upstream.id,
+          upstreamId: req.upstream.id,
           repo: upstreamsRepo,
           fetcher,
           signal: scope.signal,
@@ -149,9 +149,9 @@ export const claudeCodeAuthAndRetryStage = space.stage.step({
     }
 
     const firstCall = scope.next({
-      ...facts,
+      ...req,
       'http.headers': setHeader(
-        facts['http.headers'],
+        req['http.headers'],
         'authorization',
         secret(`Bearer ${initial.value.entry.token}`),
       ),
@@ -168,7 +168,7 @@ export const claudeCodeAuthAndRetryStage = space.stage.step({
       // second 401 surfaces verbatim so the operator sees the upstream message.
       scope.cancel(firstCall);
       await invalidateClaudeCodeAccessToken({
-        upstreamId: facts.upstream.id,
+        upstreamId: req.upstream.id,
         repo: upstreamsRepo,
       });
 
@@ -178,9 +178,9 @@ export const claudeCodeAuthAndRetryStage = space.stage.step({
       }
 
       const retryCall = scope.next({
-        ...facts,
+        ...req,
         'http.headers': setHeader(
-          facts['http.headers'],
+          req['http.headers'],
           'authorization',
           secret(`Bearer ${refreshed.value.entry.token}`),
         ),

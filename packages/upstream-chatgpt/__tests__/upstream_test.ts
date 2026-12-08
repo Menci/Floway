@@ -160,10 +160,10 @@ describe('chatgptUpstreamPlugin', () => {
       },
     }, stubUpstreamServices({ repo: runtimeRepo }));
 
-    const answer = await call;
-    expect(answer.outcome.kind).toBe('stream');
-    if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.open(answer.outcome.stream)) {
+    const res = await call;
+    expect(res.outcome.kind).toBe('stream');
+    if (res.outcome.kind === 'stream') {
+      for await (const _item of host.open(res.outcome.stream)) {
         // Drain stream to completion.
       }
     }
@@ -218,13 +218,13 @@ describe('chatgptUpstreamPlugin', () => {
       },
     }, stubUpstreamServices({ repo: runtimeRepo }));
 
-    const answer = await call;
+    const res = await call;
     host.cancel(call);
     host.close();
     await Promise.allSettled(bg);
 
-    expect(answer.http?.status).toBe(200);
-    expect(answer.outcome.kind).toBe('result');
+    expect(res.http?.status).toBe(200);
+    expect(res.outcome.kind).toBe('result');
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe('https://chatgpt.com/backend-api/codex/images/edits');
     expect(new Headers((init as RequestInit).headers).get('originator')).toBe('chatgpt_cca');

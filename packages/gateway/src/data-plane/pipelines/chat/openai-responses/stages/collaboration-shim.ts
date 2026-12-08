@@ -456,9 +456,9 @@ export const collaborationShimStage = openaiResponsesBodySpace.stage.step({
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const rewritten = rewriteCollaborationShimPayload(facts.payload, facts.model);
-    if (rewritten.kind === 'unchanged') return await scope.next(facts);
+  execute: async (req, scope) => {
+    const rewritten = rewriteCollaborationShimPayload(req.payload, req.model);
+    if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
       return {
         http: null,
@@ -466,14 +466,14 @@ export const collaborationShimStage = openaiResponsesBodySpace.stage.step({
       };
     }
 
-    const answer = await scope.next({
-      ...facts,
+    const res = await scope.next({
+      ...req,
       payload: rewritten.payload,
     });
-    if (answer.outcome.kind !== 'stream') return answer;
+    if (res.outcome.kind !== 'stream') return res;
 
     const restoreEvent = createClientEventRestorer(rewritten.targetNamespace, rewritten.names);
-    const wrappedStream = transformStream(scope, answer.outcome.stream, reader =>
+    const wrappedStream = transformStream(scope, res.outcome.stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         try {
           for await (const item of reader) {
@@ -493,7 +493,7 @@ export const collaborationShimStage = openaiResponsesBodySpace.stage.step({
       })());
 
     return {
-      ...answer,
+      ...res,
       outcome: streamOutcome(wrappedStream),
     };
   },

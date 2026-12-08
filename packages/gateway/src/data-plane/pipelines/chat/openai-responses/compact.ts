@@ -56,8 +56,8 @@ import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts'
 import { buildUpstreamTargetsForOp, createDispatchUpstreamStage } from '../../common/dispatch-upstream.ts';
 import { filterResponseHeaders, renderUpstreamErrorResponse } from '../../common/errors.ts';
 import { createFailoverStage } from '../../common/failover.ts';
-import { HTTP_PIPELINE_ENTRY, HTTP_PIPELINE_EXIT } from '../../common/http-encode.ts';
-import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../common/http-host.ts';
+import { HTTP_PIPELINE_REQUEST, HTTP_PIPELINE_RESPONSE } from '../../common/http-encode.ts';
+import type { HttpPipelineRequest, HttpPipelineResponse } from '../../common/http-host.ts';
 import {
   createMeteringStage,
   requestOnlyUsageEntry,
@@ -68,8 +68,8 @@ import { defineGatewayOpSpace, type GatewayServices } from '../../common/space.t
 import { applyRulesToOpenAIResponses } from '../common/alias-rules.ts';
 import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
 import {
-  CHAT_BODY_ENTRY,
-  CHAT_BODY_EXIT,
+  CHAT_BODY_REQUEST,
+  CHAT_BODY_RESPONSE,
   type ChatBodyPipeline,
 } from '../common/space.ts';
 import {
@@ -149,12 +149,12 @@ const runSimulatedCompaction = async (args: {
   > => {
     const call = runGenerate({ ...originalPayload, input, store: false });
     try {
-      const answer = await call;
-      if (answer.outcome.kind === 'error') {
-        return { kind: 'error', http: answer.http, error: answer.outcome.error };
+      const res = await call;
+      if (res.outcome.kind === 'error') {
+        return { kind: 'error', http: res.http, error: res.outcome.error };
       }
-      const turn = await collectSummaryTurnFromStream(scope, answer.outcome.stream);
-      return { kind: 'turn', http: answer.http, response: turn.response, text: turn.text };
+      const turn = await collectSummaryTurnFromStream(scope, res.outcome.stream);
+      return { kind: 'turn', http: res.http, response: turn.response, text: turn.text };
     } finally {
       scope.cancel(call);
     }
@@ -248,11 +248,11 @@ const runDecryptCompactionOutput = async <
     let replayResponse: OpenAIResponsesResultEx;
     let text: string;
     try {
-      const answer = await call;
-      if (answer.outcome.kind === 'error') {
-        return { kind: 'error', http: answer.http, error: answer.outcome.error };
+      const res = await call;
+      if (res.outcome.kind === 'error') {
+        return { kind: 'error', http: res.http, error: res.outcome.error };
       }
-      ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, answer.outcome.stream));
+      ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, res.outcome.stream));
     } finally {
       scope.cancel(call);
     }
@@ -308,24 +308,24 @@ export const compactTriggerShimStage = openaiResponsesBodySpace.stage.step({
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const expanded = expandShimCompactionItems(facts.payload);
-    const expandedFacts = expanded === facts.payload ? facts : { ...facts, payload: expanded };
+  execute: async (req, scope) => {
+    const expanded = expandShimCompactionItems(req.payload);
+    const expandedReq = expanded === req.payload ? req : { ...req, payload: expanded };
 
     if (!containsCompactionTrigger(expanded.input)) {
-      return await scope.next(expandedFacts);
+      return await scope.next(expandedReq);
     }
 
-    const targetApi = openaiResponsesTarget.pick(facts.model.endpoints);
-    const flagOn = hasFlag(facts.model, 'openai-responses-compact-shim');
-    const decryptFlagOn = hasFlag(facts.model, 'openai-responses-compact-decrypt');
+    const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
+    const flagOn = hasFlag(req.model, 'openai-responses-compact-shim');
+    const decryptFlagOn = hasFlag(req.model, 'openai-responses-compact-decrypt');
     const structurallyRequired = targetApi !== 'openaiResponses';
 
     if (flagOn || structurallyRequired) {
       const simulated = await runSimulatedCompaction({
         originalPayload: expanded,
         scope,
-        runGenerate: payload => scope.next({ ...expandedFacts, payload }),
+        runGenerate: payload => scope.next({ ...expandedReq, payload }),
       });
       if (simulated.kind === 'error') {
         return {
@@ -340,19 +340,19 @@ export const compactTriggerShimStage = openaiResponsesBodySpace.stage.step({
     }
 
     if (!decryptFlagOn) {
-      return await scope.next(expandedFacts);
+      return await scope.next(expandedReq);
     }
 
-    const nativeCall = scope.next(expandedFacts);
+    const nativeCall = scope.next(expandedReq);
     let nativeHttp: HttpResponseHead | null;
     let nativeResponse: OpenAIResponsesResultEx;
     try {
-      const nativeAnswer = await nativeCall;
-      if (nativeAnswer.outcome.kind === 'error') {
-        return { http: nativeAnswer.http, outcome: nativeAnswer.outcome };
+      const nativeRes = await nativeCall;
+      if (nativeRes.outcome.kind === 'error') {
+        return { http: nativeRes.http, outcome: nativeRes.outcome };
       }
-      nativeHttp = nativeAnswer.http;
-      nativeResponse = await collectSummaryTurnFromStream(scope, nativeAnswer.outcome.stream).then(t => t.response);
+      nativeHttp = nativeRes.http;
+      nativeResponse = await collectSummaryTurnFromStream(scope, nativeRes.outcome.stream).then(t => t.response);
     } finally {
       scope.cancel(nativeCall);
     }
@@ -361,7 +361,7 @@ export const compactTriggerShimStage = openaiResponsesBodySpace.stage.step({
       originalModel: expanded.model,
       nativeResult: nativeResponse,
       scope,
-      runReplay: payload => scope.next({ ...expandedFacts, payload }),
+      runReplay: payload => scope.next({ ...expandedReq, payload }),
     });
     if (decrypted.kind === 'error') {
       return { http: decrypted.http, outcome: { kind: 'error', error: decrypted.error } };
@@ -395,13 +395,13 @@ const parseCompactHttpStage = openaiResponsesCompactSpace.stage.step({
     'http.headers': required,
     'http.body': required,
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     const {
       'http.url': _url,
       'http.method': _method,
       'http.body': body,
       ...rest
-    } = facts;
+    } = req;
 
     const parsed = parseOpenAIResponsesJsonBody(body);
     if (!parsed.ok) {
@@ -446,10 +446,10 @@ const encodeCompactHttpStage = openaiResponsesCompactSpace.stage.step({
       'http.body': required,
     },
   },
-  execute: async (facts, scope) => {
-    const { delivery } = facts;
-    const answer = await scope.next(facts);
-    const { http, outcome, ...rest } = answer;
+  execute: async (req, scope) => {
+    const { delivery } = req;
+    const res = await scope.next(req);
+    const { http, outcome, ...rest } = res;
 
     if (outcome.kind === 'error') {
       const rendered = renderUpstreamErrorResponse(outcome.error, {
@@ -501,20 +501,20 @@ const normalizeCompactUsageStage = compactNativeSpace.stage.step({
       outcome: required,
     },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.outcome.kind !== 'result') return answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.outcome.kind !== 'result') return res;
 
-    const declaredExclusive = hasFlag(facts.candidate.model, 'usage-exclusive-cached-tokens');
-    const identity = `${facts.candidate.upstream.id}/${facts.candidate.model.id}`;
+    const declaredExclusive = hasFlag(req.candidate.model, 'usage-exclusive-cached-tokens');
+    const identity = `${req.candidate.upstream.id}/${req.candidate.model.id}`;
     const normalized = rewriteOpenAIResponsesCompactionUsage(
-      answer.outcome.value,
+      res.outcome.value,
       declaredExclusive,
       identity,
     );
-    if (normalized === answer.outcome.value) return answer;
+    if (normalized === res.outcome.value) return res;
     return {
-      ...answer,
+      ...res,
       outcome: { kind: 'result', value: normalized },
     };
   },
@@ -532,27 +532,27 @@ const shapeCompactNativeRequestStage = compactNativeSpace.stage.step({
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     let payload: CanonicalOpenAIResponsesCompactPayload = {
-      ...facts.payload,
-      model: facts.model.id,
-      input: normalizeAssistantInputText(facts.payload.input),
+      ...req.payload,
+      model: req.model.id,
+      input: normalizeAssistantInputText(req.payload.input),
     };
-    if (facts.candidate.rules !== undefined) {
+    if (req.candidate.rules !== undefined) {
       payload = applyRulesToOpenAIResponses(
         payload as unknown as CanonicalOpenAIResponsesPayload,
-        facts.candidate.rules,
+        req.candidate.rules,
       ) as unknown as CanonicalOpenAIResponsesCompactPayload;
     }
-    payload = applyNullUnresolvedFunctionCallNamespace(payload, facts.model.enabledFlags);
-    payload = applyOpenAIResponsesRoleCompatibility(payload, facts.model.enabledFlags);
-    payload = applyVendorDeepSeekNormalize(payload, facts.model.enabledFlags);
-    payload = applyVendorQwenNormalize(payload, facts.model.enabledFlags);
+    payload = applyNullUnresolvedFunctionCallNamespace(payload, req.model.enabledFlags);
+    payload = applyOpenAIResponsesRoleCompatibility(payload, req.model.enabledFlags);
+    payload = applyVendorDeepSeekNormalize(payload, req.model.enabledFlags);
+    payload = applyVendorQwenNormalize(payload, req.model.enabledFlags);
     // Strip gateway-only `store` and `stream` before native compact dispatch.
     const { store: _store, ...withoutStore } = payload as CanonicalOpenAIResponsesCompactPayload & { stream?: unknown };
     const { stream: _stream, ...cleanPayload } = withoutStore;
     return await scope.next({
-      ...facts,
+      ...req,
       payload: cleanPayload,
     });
   },
@@ -560,8 +560,8 @@ const shapeCompactNativeRequestStage = compactNativeSpace.stage.step({
 
 const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
   compactNativeSpace.compose('gateway:openai-responses:compact:native-egress', {
-    request: CHAT_BODY_ENTRY,
-    response: CHAT_BODY_EXIT,
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       createMeteringStage<'openaiResponsesCompact'>({
         name: 'openai-responses:compact:metering',
@@ -634,8 +634,8 @@ const lowerCompactInputShims = (
 
 const compactDispatchStage = openaiResponsesCompactSpace.stage.branch({
   name: 'openai-responses:compact:dispatch',
-  request: CHAT_BODY_ENTRY,
-  shortCircuit: CHAT_BODY_EXIT,
+  request: CHAT_BODY_REQUEST,
+  shortCircuit: CHAT_BODY_RESPONSE,
   to: {
     native: {
       space: compactNativeSpace,
@@ -643,7 +643,7 @@ const compactDispatchStage = openaiResponsesCompactSpace.stage.branch({
         provides: { payload: required },
       },
       response: {
-        needs: CHAT_BODY_EXIT,
+        needs: CHAT_BODY_RESPONSE,
         provides: { outcome: required },
       },
     },
@@ -653,15 +653,15 @@ const compactDispatchStage = openaiResponsesCompactSpace.stage.branch({
         provides: { payload: required },
       },
       response: {
-        needs: CHAT_BODY_EXIT,
+        needs: CHAT_BODY_RESPONSE,
         provides: { outcome: required },
       },
     },
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     const prepared = lowerCompactInputShims(
-      facts.payload as unknown as CanonicalOpenAIResponsesPayload,
-      facts.model,
+      req.payload as unknown as CanonicalOpenAIResponsesPayload,
+      req.model,
     );
     if (!prepared.ok) {
       return { http: null, outcome: { kind: 'error', error: prepared.error } };
@@ -669,18 +669,18 @@ const compactDispatchStage = openaiResponsesCompactSpace.stage.branch({
 
     const normalizedPayload: CanonicalOpenAIResponsesPayload = {
       ...prepared.payload,
-      model: facts.model.id,
+      model: req.model.id,
     };
-    const targetApi = openaiResponsesTarget.pick(facts.model.endpoints);
-    const flagOn = hasFlag(facts.model, 'openai-responses-compact-shim');
-    const decryptFlagOn = hasFlag(facts.model, 'openai-responses-compact-decrypt');
+    const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
+    const flagOn = hasFlag(req.model, 'openai-responses-compact-shim');
+    const decryptFlagOn = hasFlag(req.model, 'openai-responses-compact-decrypt');
     const structurallyRequired = targetApi !== 'openaiResponses';
 
     if (flagOn || structurallyRequired) {
       const simulated = await runSimulatedCompaction({
         originalPayload: normalizedPayload,
         scope,
-        runGenerate: payload => scope.to.generate({ ...facts, payload }),
+        runGenerate: payload => scope.to.generate({ ...req, payload }),
       });
       if (simulated.kind === 'error') {
         return { http: simulated.http, outcome: { kind: 'error', error: simulated.error } };
@@ -694,21 +694,21 @@ const compactDispatchStage = openaiResponsesCompactSpace.stage.branch({
       };
     }
 
-    const collaboration = rewriteCollaborationShimPayload(normalizedPayload, facts.model);
+    const collaboration = rewriteCollaborationShimPayload(normalizedPayload, req.model);
     if (collaboration.kind === 'error') {
       return { http: null, outcome: { kind: 'error', error: collaboration.error } };
     }
     let nativePayload = collaboration.kind === 'rewritten' ? collaboration.payload : normalizedPayload;
 
-    const hosted = await prepareHostedToolsRequest(nativePayload, facts.model, scope);
+    const hosted = await prepareHostedToolsRequest(nativePayload, req.model, scope);
     if (hosted.kind === 'error') {
       return { http: null, outcome: { kind: 'error', error: hosted.error } };
     }
     if (hosted.kind === 'active') nativePayload = hosted.payload;
 
-    nativePayload = applyDisableReasoningOnForcedToolChoice(nativePayload, facts.model.enabledFlags);
-    nativePayload = applyNormalizeEmptyToolsToolChoice(nativePayload, facts.model.enabledFlags);
-    nativePayload = applyStripPromptCacheKey(nativePayload, facts.model.enabledFlags);
+    nativePayload = applyDisableReasoningOnForcedToolChoice(nativePayload, req.model.enabledFlags);
+    nativePayload = applyNormalizeEmptyToolsToolChoice(nativePayload, req.model.enabledFlags);
+    nativePayload = applyStripPromptCacheKey(nativePayload, req.model.enabledFlags);
 
     const restoreNativeResult = (result: OpenAIResponsesCompactionResultEx): OpenAIResponsesCompactionResultEx => (
       collaboration.kind === 'rewritten'
@@ -717,30 +717,30 @@ const compactDispatchStage = openaiResponsesCompactSpace.stage.branch({
     );
 
     if (!decryptFlagOn) {
-      const answer = await scope.to.native({
-        ...facts,
+      const res = await scope.to.native({
+        ...req,
         payload: nativePayload as CanonicalOpenAIResponsesCompactPayload,
       });
-      if (answer.outcome.kind !== 'result') return answer;
-      const restored = restoreNativeResult(answer.outcome.value);
-      return restored === answer.outcome.value
-        ? answer
-        : { ...answer, outcome: { kind: 'result', value: restored } };
+      if (res.outcome.kind !== 'result') return res;
+      const restored = restoreNativeResult(res.outcome.value);
+      return restored === res.outcome.value
+        ? res
+        : { ...res, outcome: { kind: 'result', value: restored } };
     }
 
     const nativeCall = scope.to.native({
-      ...facts,
+      ...req,
       payload: nativePayload as CanonicalOpenAIResponsesCompactPayload,
     });
     let nativeHttp: HttpResponseHead | null;
     let nativeResult: OpenAIResponsesCompactionResultEx;
     try {
-      const nativeAnswer = await nativeCall;
-      if (nativeAnswer.outcome.kind === 'error') {
-        return { http: nativeAnswer.http, outcome: nativeAnswer.outcome };
+      const nativeRes = await nativeCall;
+      if (nativeRes.outcome.kind === 'error') {
+        return { http: nativeRes.http, outcome: nativeRes.outcome };
       }
-      nativeHttp = nativeAnswer.http;
-      nativeResult = restoreNativeResult(nativeAnswer.outcome.value);
+      nativeHttp = nativeRes.http;
+      nativeResult = restoreNativeResult(nativeRes.outcome.value);
     } finally {
       scope.cancel(nativeCall);
     }
@@ -751,7 +751,7 @@ const compactDispatchStage = openaiResponsesCompactSpace.stage.branch({
         readonly output: readonly OpenAIResponsesOutputItemEx[];
       },
       scope,
-      runReplay: payload => scope.to.generate({ ...facts, payload }),
+      runReplay: payload => scope.to.generate({ ...req, payload }),
     });
     if (decrypted.kind === 'error') {
       return { http: decrypted.http, outcome: { kind: 'error', error: decrypted.error } };
@@ -770,12 +770,12 @@ export interface CreateOpenAIResponsesCompactEntryDeps {
 
 export const createOpenAIResponsesCompactEntry = (
   deps: CreateOpenAIResponsesCompactEntryDeps,
-): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> => {
+): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
   const nativeEgress = createCompactNativeEgress(deps.plugins);
 
   const pipeline = openaiResponsesCompactSpace.compose('gateway:openai-responses:compact', {
-    request: HTTP_PIPELINE_ENTRY,
-    response: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseCompactHttpStage,
       encodeCompactHttpStage,

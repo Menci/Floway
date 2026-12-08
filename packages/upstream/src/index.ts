@@ -152,8 +152,8 @@ export type {
 export {
   defineUpstreamOpSpace,
   toUpstreamSnapshot,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   upstreamBaseSpace,
 } from './pipeline/space.ts';
 export type {
@@ -162,9 +162,9 @@ export type {
   UpstreamBaseResponse,
   UpstreamOpSpace,
   UpstreamPipeline,
-  UpstreamPipelineEntry,
-  UpstreamPipelineExit,
   UpstreamPipelineMap,
+  UpstreamPipelineRequest,
+  UpstreamPipelineResponse,
   UpstreamRequest,
   UpstreamResponse,
   UpstreamServices,

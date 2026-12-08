@@ -126,11 +126,11 @@ describe('chat/common domain libraries', () => {
 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     const call = host.run(compile(pipeline), {}, {});
-    const answer = await call;
+    const res = await call;
     host.cancel(call);
     host.close();
 
-    const anthEvents = answer.anth as Array<{ type: string; index?: number }>;
+    const anthEvents = res.anth as Array<{ type: string; index?: number }>;
     expect(anthEvents.map(e => `${e.type}:${e.index}`)).toEqual([
       'content_block_start:0',
       'content_block_stop:0',
@@ -139,7 +139,7 @@ describe('chat/common domain libraries', () => {
       'content_block_stop:1',
     ]);
 
-    const respEvents = answer.resp as Array<{ type: string; output_index?: number; sequence_number: number }>;
+    const respEvents = res.resp as Array<{ type: string; output_index?: number; sequence_number: number }>;
     expect(respEvents.map(e => `${e.type}:${e.output_index}:${e.sequence_number}`)).toEqual([
       'response.output_item.added:0:0',
       'response.output_item.done:0:1',

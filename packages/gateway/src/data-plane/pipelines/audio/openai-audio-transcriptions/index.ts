@@ -13,8 +13,8 @@ import {
   createResolveCandidatesStage,
   defineGatewayOpSpace,
   filterResponseHeaders,
-  HTTP_PIPELINE_ENTRY,
-  HTTP_PIPELINE_EXIT,
+  HTTP_PIPELINE_REQUEST,
+  HTTP_PIPELINE_RESPONSE,
   localApiError,
   openaiApiErrorBytes,
   renderUpstreamErrorResponse,
@@ -23,8 +23,8 @@ import {
   wrapNonJsonApiError,
   wrapSseByteStream,
   type GatewayServices,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
   type UsageEntry,
 } from '../../common/index.ts';
 import {
@@ -84,7 +84,7 @@ const usageEntryFromMeasurement = (
 });
 
 // Parses multipart uploads into ordered byte-valued UploadedFile entries at
-// ingress so no File or Blob objects are carried across pipeline facts.
+// ingress so no File or Blob objects are carried across pipeline requests.
 const parseOpenAIAudioTranscriptionsHttpStage = audioSpace.stage.step({
   name: 'openaiAudioTranscriptions:parse-http',
   request: {
@@ -105,8 +105,8 @@ const parseOpenAIAudioTranscriptionsHttpStage = audioSpace.stage.step({
     'http.headers': required,
     'http.body': required,
   },
-  execute: async (facts, scope) => {
-    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = facts;
+  execute: async (req, scope) => {
+    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = req;
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
       return {
@@ -116,7 +116,7 @@ const parseOpenAIAudioTranscriptionsHttpStage = audioSpace.stage.step({
       };
     };
 
-    const contentType = getHeader(facts['http.headers'], 'content-type');
+    const contentType = getHeader(req['http.headers'], 'content-type');
     if (!isMultipartFormDataMediaType(contentType)) {
       return invalid('OpenAI Audio Transcriptions request body must use multipart/form-data.');
     }
@@ -175,9 +175,9 @@ const createEncodeOpenAIAudioTranscriptionsHttpStage = (keepAliveIntervalMs: num
         'http.body': required,
       },
     },
-    execute: async (facts, scope) => {
-      const answer = await scope.next(facts);
-      const { http, outcome, ...rest } = answer;
+    execute: async (req, scope) => {
+      const res = await scope.next(req);
+      const { http, outcome, ...rest } = res;
 
       if (outcome.kind === 'error') {
         const rendered = renderUpstreamErrorResponse(outcome.error, {
@@ -238,12 +238,12 @@ export interface CreateOpenAIAudioTranscriptionsEntryOptions {
 export const createOpenAIAudioTranscriptionsEntry = (
   plugins: readonly UpstreamPlugin[],
   options: CreateOpenAIAudioTranscriptionsEntryOptions = {},
-): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> => {
+): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
   return compile(audioSpace.compose('gateway:openai-audio-transcriptions', {
-    request: HTTP_PIPELINE_ENTRY,
-    response: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAIAudioTranscriptionsHttpStage,
       createEncodeOpenAIAudioTranscriptionsHttpStage(keepAliveIntervalMs),

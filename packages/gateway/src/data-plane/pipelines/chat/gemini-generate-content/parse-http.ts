@@ -125,13 +125,13 @@ export const parseGeminiGenerateContentHttpStage = geminiGenerateContentSpace.st
     'http.headers': required,
     'http.body': required,
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     const {
       'http.url': url,
       'http.method': _method,
       'http.body': rawBody,
       ...rest
-    } = facts;
+    } = req;
 
     const actionParsed = parseGeminiGenerateContentUrl(url);
     if (!actionParsed.ok) {
@@ -201,13 +201,13 @@ export const createParseGeminiCountTokensHttpStage = (
       'http.headers': required,
       'http.body': required,
     },
-    execute: async (facts, scope) => {
+    execute: async (req, scope) => {
       const {
         'http.url': url,
         'http.method': _method,
         'http.body': rawBody,
         ...rest
-      } = facts;
+      } = req;
 
       const actionParsed = parseGeminiGenerateContentUrl(url);
       if (!actionParsed.ok) {

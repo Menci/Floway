@@ -31,14 +31,14 @@ import {
   type UpstreamStreamError,
 } from '@floway-dev/upstream';
 
-export const HTTP_PIPELINE_ENTRY = {
+export const HTTP_PIPELINE_REQUEST = {
   'http.url': required,
   'http.method': required,
   'http.headers': required,
   'http.body': required,
 } as const;
 
-export const HTTP_PIPELINE_EXIT = {
+export const HTTP_PIPELINE_RESPONSE = {
   'http.status': required,
   'http.headers': required,
   'http.body': required,
@@ -301,9 +301,9 @@ export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
         'http.body': required,
       },
     },
-    execute: async (facts, scope) => {
-      const answer = await scope.next(facts);
-      const { http, outcome, ...rest } = answer;
+    execute: async (req, scope) => {
+      const res = await scope.next(req);
+      const { http, outcome, ...rest } = res;
 
       if (outcome.kind === 'error') {
         const rendered = renderUpstreamErrorResponse(outcome.error, {

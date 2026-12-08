@@ -107,9 +107,9 @@ const runMessages = async (args: {
     payload: { body: args.body, anthropicBeta: args.anthropicBeta },
   }, stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }));
   try {
-    const answer = await call;
-    if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.open(answer.outcome.stream)) {
+    const res = await call;
+    if (res.outcome.kind === 'stream') {
+      for await (const _item of host.open(res.outcome.stream)) {
         // Drain stream to completion.
       }
     }

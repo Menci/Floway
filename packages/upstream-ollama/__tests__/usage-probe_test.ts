@@ -11,7 +11,7 @@ import {
 } from '../src/usage-probe.ts';
 import { compile, createHostScope } from '@floway-dev/pipeline';
 import { stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher, toUpstreamSnapshot, type Fetcher, type UpstreamPipelineExit, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { directFetcher, toUpstreamSnapshot, type Fetcher, type UpstreamPipelineResponse, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_ollama_usage';
 
@@ -82,7 +82,7 @@ const callChat = async (
     return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
   };
 
-  let call: Promise<UpstreamPipelineExit<'openaiChatCompletions'>> | null = null;
+  let call: Promise<UpstreamPipelineResponse<'openaiChatCompletions'>> | null = null;
   try {
     call = host.run(
       compiled,
@@ -94,9 +94,9 @@ const callChat = async (
       },
       stubUpstreamServices({ fetcher: () => fetcher, repo }),
     );
-    const answer = await call;
-    if (answer.outcome.kind === 'stream') {
-      for await (const _item of host.open(answer.outcome.stream)) { /* drain */ }
+    const res = await call;
+    if (res.outcome.kind === 'stream') {
+      for await (const _item of host.open(res.outcome.stream)) { /* drain */ }
     }
   } finally {
     if (call !== null) host.cancel(call);
@@ -195,9 +195,9 @@ describe('Ollama usage probe', () => {
       }),
     );
     try {
-      const answer = await call;
-      expect(answer.outcome).toEqual({ kind: 'result', value: { input_tokens: 5 } });
-      expect('usageModelKey' in answer).toBe(false);
+      const res = await call;
+      expect(res.outcome).toEqual({ kind: 'result', value: { input_tokens: 5 } });
+      expect('usageModelKey' in res).toBe(false);
     } finally {
       host.cancel(call);
       host.close();

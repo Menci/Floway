@@ -30,8 +30,8 @@ import {
   defineUpstreamOpSpace,
   jsonProtocolError,
   streamOutcome,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type UpstreamPlugin,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
@@ -93,9 +93,9 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       allowShortCircuit: true,
       next: async () => { throw new Error('should not call next'); },
     });
-    expect(missingResult.answer.outcome.kind).toBe('error');
-    if (missingResult.answer.outcome.kind === 'error') {
-      expect(missingResult.answer.outcome.error.status).toBe(404);
+    expect(missingResult.response.outcome.kind).toBe('error');
+    if (missingResult.response.outcome.kind === 'error') {
+      expect(missingResult.response.outcome.error.status).toBe(404);
     }
 
     const unsupportedResult = await runStepStageContract({
@@ -110,9 +110,9 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       allowShortCircuit: true,
       next: async () => { throw new Error('should not call next'); },
     });
-    expect(unsupportedResult.answer.outcome.kind).toBe('error');
-    if (unsupportedResult.answer.outcome.kind === 'error') {
-      expect(unsupportedResult.answer.outcome.error.status).toBe(400);
+    expect(unsupportedResult.response.outcome.kind).toBe('error');
+    if (unsupportedResult.response.outcome.kind === 'error') {
+      expect(unsupportedResult.response.outcome.error.status).toBe(400);
     }
 
     expect(listProxiesSpy).not.toHaveBeenCalled();
@@ -204,9 +204,9 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
         };
       },
     });
-    expect(allFail.answer.outcome.kind).toBe('error');
-    if (allFail.answer.outcome.kind === 'error') {
-      expect(JSON.parse(new TextDecoder().decode(allFail.answer.outcome.error.body!))).toEqual({ id: 'c2' });
+    expect(allFail.response.outcome.kind).toBe('error');
+    if (allFail.response.outcome.kind === 'error') {
+      expect(JSON.parse(new TextDecoder().decode(allFail.response.outcome.error.body!))).toEqual({ id: 'c2' });
     }
 
     // Case 2: c1 errors, c2 returns stream -> c3 is never attempted.
@@ -238,10 +238,10 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
           outcome: streamOutcome(stream),
         };
       },
-      onAnswer: async (answer, host) => {
-        expect(answer.outcome.kind).toBe('stream');
-        if (answer.outcome.kind === 'stream') {
-          for await (const item of host.open(answer.outcome.stream)) {
+      onResponse: async (res, host) => {
+        expect(res.outcome.kind).toBe('stream');
+        if (res.outcome.kind === 'stream') {
+          for await (const item of host.open(res.outcome.stream)) {
             if (item.ok) drainedStreamEvents += 1;
           }
         }
@@ -261,12 +261,12 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       defaultFlags: {} as UpstreamPlugin['defaultFlags'],
       pipelines: {
         anthropicMessagesCountTokens: upstreamOpSpace.compose('mock:count-tokens', {
-          request: UPSTREAM_PIPELINE_ENTRY,
-          response: UPSTREAM_PIPELINE_EXIT,
+          request: UPSTREAM_PIPELINE_REQUEST,
+          response: UPSTREAM_PIPELINE_RESPONSE,
           stages: [upstreamOpSpace.stage.terminal({
             name: 'mock:count-tokens',
-            request: UPSTREAM_PIPELINE_ENTRY,
-            response: UPSTREAM_PIPELINE_EXIT,
+            request: UPSTREAM_PIPELINE_REQUEST,
+            response: UPSTREAM_PIPELINE_RESPONSE,
             execute: async () => ({
               http: { status: 200, statusText: 'OK', headers: [] },
               outcome: { kind: 'result', value: { input_tokens: 42 } },
@@ -282,7 +282,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const targets = buildUpstreamTargetsForOp([mockPlugin], 'anthropicMessagesCountTokens');
     const gwSpace = defineGatewayOpSpace<'anthropicMessagesCountTokens'>();
     const pipeline = gwSpace.compose('test:dispatch-upstream', {
-      request: UPSTREAM_PIPELINE_ENTRY,
+      request: UPSTREAM_PIPELINE_REQUEST,
       response: { http: required, outcome: required },
       stages: [createDispatchUpstreamStage('anthropicMessagesCountTokens', { billable: false }).to(targets)],
     });
@@ -295,19 +295,19 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       model: candidate.model,
       payload: { body: { model: 'm', max_tokens: 1, messages: [] }, anthropicBeta: [] },
     }, env.services);
-    const answer = await call;
+    const res = await call;
     host.cancel(call);
     host.close();
 
-    expect(answer.outcome).toEqual({ kind: 'result', value: { input_tokens: 42 } });
-    expect('usageModelKey' in answer).toBe(false);
+    expect(res.outcome).toEqual({ kind: 'result', value: { input_tokens: 42 } });
+    expect('usageModelKey' in res).toBe(false);
 
     // Empty plugin map `{}` compiles and returns local 400 in-place.
     const emptyStage = createDispatchUpstreamStage('openaiEmbeddings', { billable: true });
     const emptyResult = await runBranchStageContract({
       space: defineGatewayOpSpace<'openaiEmbeddings'>(),
       stage: emptyStage,
-      requestSpec: UPSTREAM_PIPELINE_ENTRY,
+      requestSpec: UPSTREAM_PIPELINE_REQUEST,
       responseSpec: { http: required, outcome: required, usageModelKey: optional },
       request: {
         'http.headers': [],
@@ -319,10 +319,10 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       targets: {},
       allowShortCircuit: true,
     });
-    expect(emptyResult.answer.outcome.kind).toBe('error');
-    if (emptyResult.answer.outcome.kind === 'error') {
-      expect(emptyResult.answer.outcome.error.source).toBe('local');
-      expect(emptyResult.answer.outcome.error.status).toBe(400);
+    expect(emptyResult.response.outcome.kind).toBe('error');
+    if (emptyResult.response.outcome.kind === 'error') {
+      expect(emptyResult.response.outcome.error.source).toBe('local');
+      expect(emptyResult.response.outcome.error.status).toBe(400);
     }
   });
 });

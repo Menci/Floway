@@ -34,12 +34,12 @@ export const createFillEmptyNamespaceDescriptionsStage = <Op extends ResponsesOp
       needs: { payload: required },
       provides: { payload: required },
     },
-    execute: async (facts, scope) => {
+    execute: async (req, scope) => {
       const payload = mapOpenAIResponsesTools(
-        facts.payload as CanonicalOpenAIResponsesPayload,
+        req.payload as CanonicalOpenAIResponsesPayload,
         fillEmptyNamespaceDescription,
-      ) as typeof facts.payload;
-      return await scope.next({ ...facts, payload });
+      ) as typeof req.payload;
+      return await scope.next({ ...req, payload });
     },
   });
 };

@@ -2,8 +2,8 @@ import { defineGatewayOpSpace } from './space.ts';
 import { dynamic, required } from '@floway-dev/pipeline';
 import {
   jsonProtocolError,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type UpstreamOp,
   type UpstreamOutcome,
   type UpstreamPipeline,
@@ -40,19 +40,19 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
   if (!options.billable) {
     return space.stage.branch({
       name: stageName,
-      request: UPSTREAM_PIPELINE_ENTRY,
+      request: UPSTREAM_PIPELINE_REQUEST,
       shortCircuit: {
         http: required,
         outcome: required,
       },
       to: dynamic({
         response: {
-          needs: UPSTREAM_PIPELINE_EXIT,
+          needs: UPSTREAM_PIPELINE_RESPONSE,
           consumes: ['usageModelKey'],
         },
       }),
-      execute: async (facts, scope) => {
-        const target = scope.to[facts.upstream.kind];
+      execute: async (req, scope) => {
+        const target = scope.to[req.upstream.kind];
         if (target === undefined) {
           return {
             http: null,
@@ -62,7 +62,7 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
                 400,
                 {
                   error: {
-                    message: `Upstream kind '${facts.upstream.kind}' does not support operation '${op}'.`,
+                    message: `Upstream kind '${req.upstream.kind}' does not support operation '${op}'.`,
                     type: 'invalid_request_error',
                   },
                 },
@@ -71,8 +71,8 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
             } as UpstreamOutcome<Op>,
           };
         }
-        const answer = await target(facts);
-        const { usageModelKey: _omitted, ...rest } = answer;
+        const res = await target(req);
+        const { usageModelKey: _omitted, ...rest } = res;
         return rest;
       },
     });
@@ -80,18 +80,18 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
 
   return space.stage.branch({
     name: stageName,
-    request: UPSTREAM_PIPELINE_ENTRY,
+    request: UPSTREAM_PIPELINE_REQUEST,
     shortCircuit: {
       http: required,
       outcome: required,
     },
     to: dynamic({
       response: {
-        needs: UPSTREAM_PIPELINE_EXIT,
+        needs: UPSTREAM_PIPELINE_RESPONSE,
       },
     }),
-    execute: async (facts, scope) => {
-      const target = scope.to[facts.upstream.kind];
+    execute: async (req, scope) => {
+      const target = scope.to[req.upstream.kind];
       if (target === undefined) {
         return {
           http: null,
@@ -101,7 +101,7 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
               400,
               {
                 error: {
-                  message: `Upstream kind '${facts.upstream.kind}' does not support operation '${op}'.`,
+                  message: `Upstream kind '${req.upstream.kind}' does not support operation '${op}'.`,
                   type: 'invalid_request_error',
                 },
               },
@@ -110,7 +110,7 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
           } as UpstreamOutcome<Op>,
         };
       }
-      return await target(facts);
+      return await target(req);
     },
   });
 };

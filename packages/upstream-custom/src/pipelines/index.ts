@@ -58,17 +58,17 @@ export const filterCustomIngressHeadersStage = upstreamBaseSpace.stage.step({
       'http.headers': required,
     },
   },
-  execute: async (facts, scope) => {
-    const config = configFromSnapshot(facts.upstream);
+  execute: async (req, scope) => {
+    const config = configFromSnapshot(req.upstream);
     const allowed = new Set<string>();
     for (const rule of config.ingressHeadersRules) {
       if (rule.value === null) allowed.add(rule.key);
     }
     const filtered = allowed.size === 0
       ? []
-      : filterHeaders(facts['http.headers'], name => allowed.has(name.toLowerCase()));
+      : filterHeaders(req['http.headers'], name => allowed.has(name.toLowerCase()));
     return await scope.next({
-      ...facts,
+      ...req,
       'http.headers': filtered,
     });
   },

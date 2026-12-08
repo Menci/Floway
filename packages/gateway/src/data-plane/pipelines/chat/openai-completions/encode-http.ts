@@ -95,10 +95,10 @@ export const createEncodeOpenAICompletionsHttpStage = (
         'http.body': required,
       },
     },
-    execute: async (facts, scope) => {
-      const { delivery, ...nextFacts } = facts;
-      const answer = await scope.next(nextFacts);
-      const { http, outcome, ...restAnswer } = answer;
+    execute: async (req, scope) => {
+      const { delivery, ...nextReq } = req;
+      const res = await scope.next(nextReq);
+      const { http, outcome, ...restRes } = res;
 
       if (outcome.kind === 'error') {
         const rendered = renderUpstreamErrorResponse(outcome.error, {
@@ -111,7 +111,7 @@ export const createEncodeOpenAICompletionsHttpStage = (
           }),
         });
         return {
-          ...restAnswer,
+          ...restRes,
           'http.status': rendered.status,
           'http.headers': rendered.headers,
           'http.body': rendered.body,
@@ -120,7 +120,7 @@ export const createEncodeOpenAICompletionsHttpStage = (
 
       if (outcome.kind === 'result') {
         return {
-          ...restAnswer,
+          ...restRes,
           'http.status': http?.status ?? 200,
           'http.headers': jsonHeadersFromUpstream(http),
           'http.body': encodeJsonBody(outcome.value),
@@ -156,7 +156,7 @@ export const createEncodeOpenAICompletionsHttpStage = (
       });
 
       return {
-        ...restAnswer,
+        ...restRes,
         'http.status': http?.status ?? 200,
         'http.headers': sseResponseHeaders(http),
         'http.body': byteStream,

@@ -107,10 +107,10 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
       http: required,
       outcome: required,
     },
-    execute: async (facts, scope) => {
+    execute: async (req, scope) => {
       const { identity, account } = await readChatGPTActiveAccount(
         scope.services.repo.upstreams,
-        facts.upstream,
+        req.upstream,
       );
       const accountId = identity.chatgptAccountId;
       const fallbackPlanType = identity.planType ?? undefined;
@@ -125,11 +125,11 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
       }
 
       const upstreamsRepo = scope.services.repo.upstreams;
-      const fetcher = scope.services.fetcher(facts.upstream);
+      const fetcher = scope.services.fetcher(req.upstream);
       const persistRotation = (newRefreshToken: string): Promise<void> =>
-        persistChatGPTRefreshTokenRotation(upstreamsRepo, facts.upstream.id, accountId, newRefreshToken, { onMissing: 'throw' });
+        persistChatGPTRefreshTokenRotation(upstreamsRepo, req.upstream.id, accountId, newRefreshToken, { onMissing: 'throw' });
       const persistTerminal = (newState: 'session_terminated' | 'refresh_failed', message: string): Promise<void> =>
-        persistChatGPTTerminalState(upstreamsRepo, facts.upstream.id, accountId, newState, message, { onMissing: 'throw' });
+        persistChatGPTTerminalState(upstreamsRepo, req.upstream.id, accountId, newState, message, { onMissing: 'throw' });
       const detach: OAuthDetach = worker => {
         scope.detach(async () => {
           await worker();
@@ -160,7 +160,7 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
       try {
         initialResolution = await resolveChatGPTAccessToken(
           upstreamsRepo,
-          facts.upstream.id,
+          req.upstream.id,
           accountId,
           (refreshToken, flightSignal) => mintChatGPTAccessToken(refreshToken, fetcher, persistRotation, flightSignal),
           false,
@@ -202,13 +202,13 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
         });
         if (options.quotaPolicy === 'when-present' && !hasChatGPTQuotaReading(snapshot)) return;
         scope.detach(async services => {
-          await putChatGPTQuota(services.repo, facts.upstream.id, accountId, snapshot);
+          await putChatGPTQuota(services.repo, req.upstream.id, accountId, snapshot);
         });
       };
 
       const firstCall = scope.next({
-        ...facts,
-        'http.headers': withAuthHeaders(facts['http.headers'], initialResolution.entry.token),
+        ...req,
+        'http.headers': withAuthHeaders(req['http.headers'], initialResolution.entry.token),
       });
       const firstRes = await firstCall;
 
@@ -244,7 +244,7 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
         try {
           const retained = await invalidateChatGPTAccessToken(
             upstreamsRepo,
-            facts.upstream.id,
+            req.upstream.id,
             accountId,
             initialResolution.entry.token,
           );
@@ -254,7 +254,7 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
             : (chatgptPlanObservation(initialResolution.entry) ?? undefined);
           const forced = await resolveChatGPTAccessToken(
             upstreamsRepo,
-            facts.upstream.id,
+            req.upstream.id,
             accountId,
             async (refreshToken, flightSignal) => {
               const minted = await mintChatGPTAccessToken(refreshToken, fetcher, persistRotation, flightSignal);
@@ -284,8 +284,8 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
       }
 
       const retryCall = scope.next({
-        ...facts,
-        'http.headers': withAuthHeaders(facts['http.headers'], refreshed.value.token),
+        ...req,
+        'http.headers': withAuthHeaders(req['http.headers'], refreshed.value.token),
       });
       const retryRes = await retryCall;
 

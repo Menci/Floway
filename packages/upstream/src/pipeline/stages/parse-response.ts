@@ -222,9 +222,9 @@ export function createParseResponseStage<Op extends UpstreamOp>(
         outcome: required,
       },
     },
-    execute: async (facts, scope) => {
-      const answer = await scope.next(facts);
-      const { 'http.result': httpResult, ...rest } = answer;
+    execute: async (req, scope) => {
+      const res = await scope.next(req);
+      const { 'http.result': httpResult, ...rest } = res;
 
       const finish = (http: HttpResponseHead | null, outcome: UpstreamOutcome<Op>) => ({
         ...rest,
@@ -265,9 +265,9 @@ export function createParseResponseStage<Op extends UpstreamOp>(
           } as UpstreamOutcome<Op>);
         }
         const context: UpstreamParseContext<Op> = {
-          upstream: facts.upstream,
-          model: facts.model,
-          payload: facts.payload,
+          upstream: req.upstream,
+          model: req.model,
+          payload: req.payload,
           head,
         };
         const stream = parseStream(scope, body, (bytes, signal) => decode(bytes, signal, context));

@@ -55,12 +55,12 @@ export {
   type SidecarCodecFactory,
 } from './sidecar-codec.ts';
 export {
-  CHAT_BODY_ENTRY,
-  CHAT_BODY_EXIT,
+  CHAT_BODY_REQUEST,
+  CHAT_BODY_RESPONSE,
   defineChatOpSpace,
-  type ChatBodyEntry,
-  type ChatBodyExit,
   type ChatBodyPipeline,
+  type ChatBodyRequest,
+  type ChatBodyResponse,
   type ChatOpRequest,
   type ChatOpResponse,
   type ChatOpSpace,
@@ -83,7 +83,7 @@ export {
   executePairwiseTranslation,
   type PairwiseTranslationOptions,
   type PairwiseTranslationResult,
-  type TranslationTargetAnswer,
+  type TranslationTargetResponse,
 } from './translate.ts';
 export {
   reshapeTranslatedCountTokens,

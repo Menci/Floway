@@ -36,7 +36,7 @@ export const reshapeTranslatedCountTokens = <
   SourceOp extends CountTokensUpstreamOp,
   TargetOp extends CountTokensUpstreamOp,
 >(
-  targetAnswer: {
+  targetRes: {
     readonly http: HttpResponseHead | null;
     readonly outcome: UpstreamOutcome<TargetOp>;
   },
@@ -45,10 +45,10 @@ export const reshapeTranslatedCountTokens = <
   readonly http: HttpResponseHead | null;
   readonly outcome: UpstreamOutcome<SourceOp>;
 } => {
-  if (targetAnswer.outcome.kind === 'error') {
-    const upstreamError = targetAnswer.outcome.error;
-    const status = protocolErrorStatus(upstreamError, targetAnswer.http);
-    const rawHeaders = protocolErrorHeaders(upstreamError, targetAnswer.http);
+  if (targetRes.outcome.kind === 'error') {
+    const upstreamError = targetRes.outcome.error;
+    const status = protocolErrorStatus(upstreamError, targetRes.http);
+    const rawHeaders = protocolErrorHeaders(upstreamError, targetRes.http);
     const wireLines = headersToPlainEntries(rawHeaders);
 
     if (upstreamError.source === 'upstream') {
@@ -68,7 +68,7 @@ export const reshapeTranslatedCountTokens = <
         'application/json',
       );
       return {
-        http: targetAnswer.http,
+        http: targetRes.http,
         outcome: {
           kind: 'error',
           error: {
@@ -89,7 +89,7 @@ export const reshapeTranslatedCountTokens = <
         'application/json',
       );
       return {
-        http: targetAnswer.http,
+        http: targetRes.http,
         outcome: {
           kind: 'error',
           error: {
@@ -103,7 +103,7 @@ export const reshapeTranslatedCountTokens = <
     }
 
     return {
-      http: targetAnswer.http,
+      http: targetRes.http,
       outcome: {
         kind: 'error',
         error: upstreamError,
@@ -111,15 +111,15 @@ export const reshapeTranslatedCountTokens = <
     };
   }
 
-  if (targetAnswer.outcome.kind !== 'result') {
+  if (targetRes.outcome.kind !== 'result') {
     throw new Error('Invariant broken: count_tokens target returned unexpected stream outcome');
   }
 
-  const decoded = targetAnswer.outcome.value;
+  const decoded = targetRes.outcome.value;
   const count = isJsonObject(decoded) ? options.extractCount(decoded) : undefined;
   if (typeof count !== 'number') {
     return {
-      http: targetAnswer.http,
+      http: targetRes.http,
       outcome: {
         kind: 'error',
         error: jsonProtocolError(
@@ -137,7 +137,7 @@ export const reshapeTranslatedCountTokens = <
   }
 
   return {
-    http: targetAnswer.http,
+    http: targetRes.http,
     outcome: {
       kind: 'result',
       value: options.encodeCount(count),

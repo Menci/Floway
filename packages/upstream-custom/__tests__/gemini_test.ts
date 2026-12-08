@@ -9,8 +9,8 @@ import {
   type Fetcher,
   type UpstreamModelConfig,
   type UpstreamOp,
-  type UpstreamPipelineEntry,
-  type UpstreamPipelineExit,
+  type UpstreamPipelineRequest,
+  type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -44,10 +44,10 @@ const buildUpstream = (baseUrl = 'https://generativelanguage.googleapis.com'): U
 
 const runCustomPipeline = async <Op extends UpstreamOp>(
   op: Op,
-  facts: UpstreamPipelineEntry<Op>,
+  req: UpstreamPipelineRequest<Op>,
   fetcher: Fetcher,
-  onAnswer?: (answer: UpstreamPipelineExit<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineExit<Op>> => {
+  onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<UpstreamPipelineResponse<Op>> => {
   const compiled = compile(customUpstreamPlugin.pipelines[op]!);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
@@ -56,13 +56,13 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
       bgTasks.push(promise);
     },
   });
-  let call: Promise<UpstreamPipelineExit<Op>> | null = null;
-  let answer!: UpstreamPipelineExit<Op>;
+  let call: Promise<UpstreamPipelineResponse<Op>> | null = null;
+  let res!: UpstreamPipelineResponse<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, facts, stubUpstreamServices({ fetcher: () => fetcher }));
-    answer = await call;
-    if (onAnswer !== undefined) await onAnswer(answer, host);
+    call = host.run(compiled, req, stubUpstreamServices({ fetcher: () => fetcher }));
+    res = await call;
+    if (onResponse !== undefined) await onResponse(res, host);
     completed = true;
   } finally {
     if (call !== null) host.cancel(call);
@@ -76,7 +76,7 @@ const runCustomPipeline = async <Op extends UpstreamOp>(
     }
   }
   await Promise.allSettled(bgTasks);
-  return answer;
+  return res;
 };
 
 describe('custom Gemini support', () => {
@@ -92,7 +92,7 @@ describe('custom Gemini support', () => {
     let observedBody: unknown;
     let observedHeaders: Headers | undefined;
 
-    const answer = await runCustomPipeline(
+    const res = await runCustomPipeline(
       'geminiGenerateContent',
       {
         'http.headers': [],
@@ -122,7 +122,7 @@ describe('custom Gemini support', () => {
     expect(observedBody).toEqual({ contents: [{ role: 'user', parts: [{ text: 'hello' }] }] });
     expect(observedHeaders?.get('x-goog-api-key')).toBe('AIza-test');
     expect(observedHeaders?.get('authorization')).toBeNull();
-    expect('usageModelKey' in answer).toBe(false);
+    expect('usageModelKey' in res).toBe(false);
   });
 
   test('baseUrl places the generation root, and a stored models/ prefix is stripped with usageModelKey reported', async () => {
@@ -136,7 +136,7 @@ describe('custom Gemini support', () => {
     });
     let observedUrl = '';
 
-    const answer = await runCustomPipeline(
+    const res = await runCustomPipeline(
       'geminiGenerateContent',
       {
         'http.headers': [],
@@ -156,7 +156,7 @@ describe('custom Gemini support', () => {
     );
 
     expect(observedUrl).toBe('https://gemini-proxy.example.com/api/gemini/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse');
-    expect(answer.usageModelKey).toBe('gemini-3-flash');
+    expect(res.usageModelKey).toBe('gemini-3-flash');
   });
 
   test('countTokens posts the generate payload inside the generateContentRequest envelope and omits usageModelKey', async () => {
@@ -171,7 +171,7 @@ describe('custom Gemini support', () => {
     let observedUrl = '';
     let observedBody: unknown;
 
-    const answer = await runCustomPipeline(
+    const res = await runCustomPipeline(
       'geminiGenerateContentCountTokens',
       {
         'http.headers': [],
@@ -186,9 +186,9 @@ describe('custom Gemini support', () => {
       },
     );
 
-    expect(answer.http?.status).toBe(200);
-    expect(answer.outcome).toEqual({ kind: 'result', value: { totalTokens: 12 } });
-    expect('usageModelKey' in answer).toBe(false);
+    expect(res.http?.status).toBe(200);
+    expect(res.outcome).toEqual({ kind: 'result', value: { totalTokens: 12 } });
+    expect('usageModelKey' in res).toBe(false);
     expect(observedUrl).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:countTokens');
     expect(observedBody).toEqual({
       generateContentRequest: {

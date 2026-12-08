@@ -10,14 +10,14 @@ import {
   createMeteringStage,
   createResolveCandidatesStage,
   defineGatewayOpSpace,
-  HTTP_PIPELINE_ENTRY,
-  HTTP_PIPELINE_EXIT,
+  HTTP_PIPELINE_REQUEST,
+  HTTP_PIPELINE_RESPONSE,
   localApiError,
   openaiApiErrorBytes,
   usageEntryFromTokenUsage,
   type GatewayServices,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
 } from '../../common/index.ts';
 import {
   compile,
@@ -134,7 +134,7 @@ const prepareJsonOpenAIImagesEdit = (bytes: Uint8Array): PreparedJsonEdits => {
 };
 
 // Parses multipart uploads into byte-valued UploadedFile records immediately at
-// ingress so no File or Blob objects are carried across pipeline facts.
+// ingress so no File or Blob objects are carried across pipeline requests.
 const prepareMultipartOpenAIImagesEdit = async (
   bytes: Uint8Array,
   contentType: string,
@@ -204,8 +204,8 @@ const parseOpenAIImagesEditsHttpStage = editsSpace.stage.step({
     'http.headers': required,
     'http.body': required,
   },
-  execute: async (facts, scope) => {
-    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = facts;
+  execute: async (req, scope) => {
+    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = req;
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
       return {
@@ -215,7 +215,7 @@ const parseOpenAIImagesEditsHttpStage = editsSpace.stage.step({
       };
     };
 
-    const contentType = getHeader(facts['http.headers'], 'content-type');
+    const contentType = getHeader(req['http.headers'], 'content-type');
     if (contentType === undefined) {
       return invalid('OpenAI Images Edits request body must use application/json or multipart/form-data.');
     }
@@ -298,10 +298,10 @@ export const createOpenAIImagesEditsSubRequestEntry = (
 
 export const createOpenAIImagesEditsEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> =>
   compile(editsSpace.compose('gateway:openai-images-edits', {
-    request: HTTP_PIPELINE_ENTRY,
-    response: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAIImagesEditsHttpStage,
       encodeOpenAIImagesEditsHttpStage,

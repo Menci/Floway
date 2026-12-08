@@ -23,15 +23,15 @@ export const renameOutputCapStage = defineUpstreamOpSpace<'openaiChatCompletions
     needs: { payload: required },
     provides: { payload: required },
   },
-  execute: async (facts, scope) => {
-    const cap = facts.payload.max_completion_tokens;
-    if (cap !== undefined && facts.payload.max_tokens === undefined) {
-      const { max_completion_tokens: _modern, ...rest } = facts.payload;
+  execute: async (req, scope) => {
+    const cap = req.payload.max_completion_tokens;
+    if (cap !== undefined && req.payload.max_tokens === undefined) {
+      const { max_completion_tokens: _modern, ...rest } = req.payload;
       return await scope.next({
-        ...facts,
+        ...req,
         payload: { ...rest, max_tokens: cap },
       });
     }
-    return await scope.next(facts);
+    return await scope.next(req);
   },
 });

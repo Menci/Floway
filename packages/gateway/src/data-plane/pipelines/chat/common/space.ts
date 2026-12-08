@@ -18,7 +18,7 @@ import type { UpstreamOp, UpstreamRequestPayload } from '@floway-dev/upstream';
 
 export type { ChatTargetApi };
 
-export const CHAT_BODY_ENTRY = {
+export const CHAT_BODY_REQUEST = {
   'http.headers': required,
   candidate: required,
   upstream: required,
@@ -26,24 +26,24 @@ export const CHAT_BODY_ENTRY = {
   payload: required,
 } as const;
 
-export const CHAT_BODY_EXIT = {
+export const CHAT_BODY_RESPONSE = {
   http: required,
   outcome: required,
 } as const;
 
-export type ChatBodyEntry<Op extends ChatTargetApi> = PickSpec<
+export type ChatBodyRequest<Op extends ChatTargetApi> = PickSpec<
   GatewayOpRequest<Op>,
-  typeof CHAT_BODY_ENTRY
+  typeof CHAT_BODY_REQUEST
 >;
 
-export type ChatBodyExit<Op extends ChatTargetApi> = PickSpec<
+export type ChatBodyResponse<Op extends ChatTargetApi> = PickSpec<
   GatewayOpResponse<Op>,
-  typeof CHAT_BODY_EXIT
+  typeof CHAT_BODY_RESPONSE
 >;
 
 export type ChatBodyPipeline<Op extends ChatTargetApi> = Pipeline<
-  ChatBodyEntry<Op>,
-  ChatBodyExit<Op>,
+  ChatBodyRequest<Op>,
+  ChatBodyResponse<Op>,
   GatewayServices
 >;
 

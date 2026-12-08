@@ -31,7 +31,7 @@ import {
   defineUpstreamOpSpace,
   encodeJsonBody,
   streamOutcome,
-  UPSTREAM_PIPELINE_ENTRY,
+  UPSTREAM_PIPELINE_REQUEST,
   type UpstreamModel,
   type UpstreamOutcome,
   type UpstreamRequest,
@@ -153,7 +153,7 @@ export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp
   return space.stage.step({
     name: `chatgpt:${op}:prepare`,
     request: {
-      needs: UPSTREAM_PIPELINE_ENTRY,
+      needs: UPSTREAM_PIPELINE_REQUEST,
       provides: {
         'http.url': required,
         'http.method': required,
@@ -171,26 +171,26 @@ export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp
         usageModelKey: optional,
       },
     },
-    execute: async (facts, scope) => {
-      const { account } = await readChatGPTActiveAccount(scope.services.repo.upstreams, facts.upstream);
-      const { model: _ignored, ...payloadBody } = facts.payload as unknown as ChatGPTResponsesBody & { model?: unknown };
+    execute: async (req, scope) => {
+      const { account } = await readChatGPTActiveAccount(scope.services.repo.upstreams, req.upstream);
+      const { model: _ignored, ...payloadBody } = req.payload as unknown as ChatGPTResponsesBody & { model?: unknown };
       const prepared = prepareChatGPTResponsesWire({
         op,
         payload: payloadBody,
-        headers: facts['http.headers'],
-        model: facts.model,
+        headers: req['http.headers'],
+        model: req.model,
         openaiDeviceId: account.openaiDeviceId,
       });
 
-      const answer = await scope.next({
-        ...facts,
+      const res = await scope.next({
+        ...req,
         'http.url': prepared.url,
         'http.method': 'POST',
         'http.headers': prepared.headers,
         'http.body': prepared.body,
       });
 
-      let outcome: UpstreamOutcome<Op> = answer.outcome;
+      let outcome: UpstreamOutcome<Op> = res.outcome;
       if (op === 'openaiResponses' && outcome.kind === 'stream') {
         const hasMovedFields = Object.keys(prepared.movedFields).length > 0;
         const wrapped = transformStream(scope, outcome.stream, reader => (async function* () {
@@ -209,10 +209,10 @@ export const createPrepareChatGPTResponsesStage = <Op extends ChatGPTResponsesOp
         outcome = streamOutcome(wrapped) as UpstreamOutcome<Op>;
       }
 
-      const dispatchedModelKey = facts.model.id;
-      const emitUsageModelKey = dispatchedModelKey !== facts.model.upstreamModelId && outcome.kind !== 'error';
+      const dispatchedModelKey = req.model.id;
+      const emitUsageModelKey = dispatchedModelKey !== req.model.upstreamModelId && outcome.kind !== 'error';
       return {
-        ...answer,
+        ...res,
         outcome,
         ...(emitUsageModelKey ? { usageModelKey: dispatchedModelKey } : {}),
       };

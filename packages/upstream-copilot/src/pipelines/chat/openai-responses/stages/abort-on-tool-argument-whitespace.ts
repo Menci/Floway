@@ -45,11 +45,11 @@ export const abortOnToolArgumentWhitespaceStage = space.stage.step({
     needs: { outcome: required },
     provides: { outcome: required },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.outcome.kind !== 'stream') return answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.outcome.kind !== 'stream') return res;
 
-    const stream = transformStream(scope, answer.outcome.stream, (reader, producer) => (async function* () {
+    const stream = transformStream(scope, res.outcome.stream, (reader, producer) => (async function* () {
       const whitespaceByIndex = new Map<number, number>();
       try {
         for await (const item of reader) {
@@ -82,7 +82,7 @@ export const abortOnToolArgumentWhitespaceStage = space.stage.step({
     })());
 
     return {
-      ...answer,
+      ...res,
       outcome: streamOutcome(stream),
     };
   },

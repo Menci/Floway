@@ -14,7 +14,7 @@ import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, testFetc
 import {
   defineUpstreamOpSpace,
   toUpstreamSnapshot,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_RESPONSE,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -93,7 +93,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
       requestSpec: { 'http.headers': required, upstream: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { http: required, outcome: required },
       allowShortCircuit: true,
@@ -102,8 +102,8 @@ describe('createChatGPTAuthAndRetryStage', () => {
         upstream: toUpstreamSnapshot(currentRecord),
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async childFacts => {
-        seenHeaders = childFacts['http.headers'];
+      next: async childReq => {
+        seenHeaders = childReq['http.headers'];
         return {
           http: {
             status: 200,
@@ -130,7 +130,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
     expect(unwrapSecret(authHeader!)).toBe('Bearer at_cached');
     expect(getHeader(seenHeaders, 'chatgpt-account-id')).toBe('acc');
 
-    expect(result.answer.outcome.kind).toBe('result');
+    expect(result.response.outcome.kind).toBe('result');
     expect(result.background.length).toBeGreaterThan(0);
     expect(currentState().accounts[0].quotaSnapshot?.premium.data.primary_used_percent).toBe(42);
   });
@@ -150,7 +150,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
       requestSpec: { 'http.headers': required, upstream: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { http: required, outcome: required },
       allowShortCircuit: true,
@@ -159,8 +159,8 @@ describe('createChatGPTAuthAndRetryStage', () => {
         upstream: toUpstreamSnapshot(currentRecord),
       },
       services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }),
-      next: async (childFacts, childScope) => {
-        const auth = childFacts['http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
+      next: async (childReq, childScope) => {
+        const auth = childReq['http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         expect(isSecret(auth)).toBe(true);
         observedBearers.push(unwrapSecret(auth!));
         childSignals.push(childScope.signal);
@@ -195,7 +195,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(observedBearers).toEqual(['Bearer at_cached', 'Bearer at_refreshed']);
-    expect(result.answer.outcome.kind).toBe('result');
+    expect(result.response.outcome.kind).toBe('result');
     expect(currentState().accounts[0].refresh_token).toBe('rt_v2');
     expect(currentState().accounts[0].accessToken?.token).toBe('at_refreshed');
   });
@@ -213,7 +213,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
       requestSpec: { 'http.headers': required, upstream: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { http: required, outcome: required },
       allowShortCircuit: true,
@@ -226,10 +226,10 @@ describe('createChatGPTAuthAndRetryStage', () => {
     });
 
     expect(nextSpy).not.toHaveBeenCalled();
-    expect(result.answer.http).toBeNull();
-    expect(result.answer.outcome.kind).toBe('error');
-    if (result.answer.outcome.kind === 'error') {
-      const { error } = result.answer.outcome;
+    expect(result.response.http).toBeNull();
+    expect(result.response.outcome.kind).toBe('error');
+    if (result.response.outcome.kind === 'error') {
+      const { error } = result.response.outcome;
       expect(error.source).toBe('upstream');
       expect(error.status).toBe(429);
       expect(getHeader(error.headers ?? [], 'retry-after')).toBe('75');
@@ -250,7 +250,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
       requestSpec: { 'http.headers': required, upstream: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { http: required, outcome: required },
       allowShortCircuit: true,
@@ -259,7 +259,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
         upstream: toUpstreamSnapshot(currentRecord),
       },
       services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }),
-      next: async (_childFacts, childScope) => {
+      next: async (_childReq, childScope) => {
         firstChildSignal = childScope.signal;
         return {
           http: { status: 401, statusText: 'Unauthorized', headers: [['content-type', 'application/json']] as HttpHeaders },
@@ -276,11 +276,11 @@ describe('createChatGPTAuthAndRetryStage', () => {
     });
 
     expect(firstChildSignal.aborted).toBe(true);
-    expect(result.answer.http).toBeNull();
-    expect(result.answer.outcome.kind).toBe('error');
-    if (result.answer.outcome.kind === 'error') {
-      expect(result.answer.outcome.error.status).toBe(429);
-      expect(getHeader(result.answer.outcome.error.headers ?? [], 'retry-after')).toBe('30');
+    expect(result.response.http).toBeNull();
+    expect(result.response.outcome.kind).toBe('error');
+    if (result.response.outcome.kind === 'error') {
+      expect(result.response.outcome.error.status).toBe(429);
+      expect(getHeader(result.response.outcome.error.headers ?? [], 'retry-after')).toBe('30');
     }
   });
 
@@ -290,7 +290,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
       requestSpec: { 'http.headers': required, upstream: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { http: required, outcome: required },
       allowShortCircuit: true,
@@ -299,7 +299,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
         upstream: toUpstreamSnapshot(currentRecord),
       },
       services: stubUpstreamServices({ repo: runtimeRepo }),
-      next: async (_childFacts, childScope) => {
+      next: async (_childReq, childScope) => {
         childSignal = childScope.signal;
         return {
           http: { status: 401, statusText: 'Unauthorized', headers: [['content-type', 'application/json']] as HttpHeaders },
@@ -316,10 +316,10 @@ describe('createChatGPTAuthAndRetryStage', () => {
     });
 
     expect(childSignal.aborted).toBe(true);
-    expect(result.answer.http).toBeNull();
-    expect(result.answer.outcome.kind).toBe('error');
-    if (result.answer.outcome.kind === 'error') {
-      expect(result.answer.outcome.error.status).toBe(503);
+    expect(result.response.http).toBeNull();
+    expect(result.response.outcome.kind).toBe('error');
+    if (result.response.outcome.kind === 'error') {
+      expect(result.response.outcome.error.status).toBe(503);
     }
     expect(currentState().accounts[0].state).toBe('session_terminated');
     expect(currentState().accounts[0].state_message).toMatch(/session ended/);
@@ -337,7 +337,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
       requestSpec: { 'http.headers': required, upstream: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { http: required, outcome: required },
       allowShortCircuit: true,
@@ -360,11 +360,11 @@ describe('createChatGPTAuthAndRetryStage', () => {
       }),
     });
 
-    expect(result.answer.http?.status).toBe(401);
-    expect(result.answer.outcome.kind).toBe('error');
-    if (result.answer.outcome.kind === 'error') {
-      expect(getHeader(result.answer.outcome.error.headers ?? [], 'x-upstream-marker')).toBe('kept');
-      expect(JSON.parse(new TextDecoder().decode(result.answer.outcome.error.body!))).toEqual(upstreamBody);
+    expect(result.response.http?.status).toBe(401);
+    expect(result.response.outcome.kind).toBe('error');
+    if (result.response.outcome.kind === 'error') {
+      expect(getHeader(result.response.outcome.error.headers ?? [], 'x-upstream-marker')).toBe('kept');
+      expect(JSON.parse(new TextDecoder().decode(result.response.outcome.error.body!))).toEqual(upstreamBody);
     }
     expect(repoStub.saveState).toHaveBeenCalledTimes(1);
   });
@@ -388,7 +388,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
         checkImagePlan: true,
       }),
       requestSpec: { 'http.headers': required, upstream: required, model: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required, model: required },
       childResponseSpec: { http: required, outcome: required },
       allowShortCircuit: true,
@@ -404,7 +404,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       }),
     });
 
-    expect(result.answer.outcome.kind).toBe('result');
+    expect(result.response.outcome.kind).toBe('result');
     // Only the OAuth single-flight anchor ran in background — no quota persist
     // worker was detached and storage was never written.
     expect(result.background).toHaveLength(1);
@@ -446,7 +446,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
         checkImagePlan: true,
       }),
       requestSpec: { 'http.headers': required, upstream: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { http: required, outcome: required },
       allowShortCircuit: true,
@@ -459,10 +459,10 @@ describe('createChatGPTAuthAndRetryStage', () => {
     });
 
     expect(nextSpy).toHaveBeenCalledTimes(1);
-    expect(result.answer.http).toBeNull();
-    expect(result.answer.outcome.kind).toBe('error');
-    if (result.answer.outcome.kind === 'error') {
-      expect(result.answer.outcome.error.status).toBe(403);
+    expect(result.response.http).toBeNull();
+    expect(result.response.outcome.kind).toBe('error');
+    if (result.response.outcome.kind === 'error') {
+      expect(result.response.outcome.error.status).toBe(403);
     }
     expect(currentState().accounts[0].accessToken).toEqual(winner);
   });
@@ -487,7 +487,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
       space: compactSpace,
       stage: createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
       requestSpec: { 'http.headers': required, upstream: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { 'http.headers': required, upstream: required },
       childResponseSpec: { http: required, outcome: required },
       allowShortCircuit: true,
@@ -496,8 +496,8 @@ describe('createChatGPTAuthAndRetryStage', () => {
         upstream: toUpstreamSnapshot(currentRecord),
       },
       services: stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }),
-      next: async childFacts => {
-        const auth = childFacts['http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
+      next: async childReq => {
+        const auth = childReq['http.headers'].find(([name]) => name.toLowerCase() === 'authorization')?.[1];
         const bearer = unwrapSecret(auth!);
         observedBearers.push(bearer);
         if (observedBearers.length === 1) {
@@ -528,7 +528,7 @@ describe('createChatGPTAuthAndRetryStage', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(observedBearers).toEqual(['Bearer at_cold_mint', 'Bearer at_sibling_winner']);
-    expect(result.answer.outcome.kind).toBe('result');
+    expect(result.response.outcome.kind).toBe('result');
     expect(currentState().accounts[0].accessToken).toEqual(siblingWinner);
   });
 });

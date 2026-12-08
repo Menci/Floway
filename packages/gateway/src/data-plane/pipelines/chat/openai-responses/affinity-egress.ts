@@ -611,16 +611,16 @@ export const openaiResponsesAffinityEgressStage = openaiResponsesBodySpace.stage
       outcome: required,
     },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.outcome.kind !== 'stream') return answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.outcome.kind !== 'stream') return res;
     const options: AffinityEgressOptions = {
       codec: scope.services.affinityCodec,
-      affinity: affinityIdentityForCandidate(facts.candidate),
+      affinity: affinityIdentityForCandidate(req.candidate),
     };
     return {
-      ...answer,
-      outcome: streamOutcome(wrapOpenAIResponsesAffinityStream(scope, answer.outcome.stream, options)),
+      ...res,
+      outcome: streamOutcome(wrapOpenAIResponsesAffinityStream(scope, res.outcome.stream, options)),
     };
   },
 });
@@ -640,18 +640,18 @@ export const openaiResponsesCompactAffinityEgressStage = openaiResponsesCompactS
       outcome: required,
     },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.outcome.kind !== 'result') return answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.outcome.kind !== 'result') return res;
     const options: AffinityEgressOptions = {
       codec: scope.services.affinityCodec,
-      affinity: affinityIdentityForCandidate(facts.candidate),
+      affinity: affinityIdentityForCandidate(req.candidate),
     };
     return {
-      ...answer,
+      ...res,
       outcome: {
         kind: 'result',
-        value: await applyOpenAIResponsesAffinityToCompaction(answer.outcome.value, options),
+        value: await applyOpenAIResponsesAffinityToCompaction(res.outcome.value, options),
       },
     };
   },

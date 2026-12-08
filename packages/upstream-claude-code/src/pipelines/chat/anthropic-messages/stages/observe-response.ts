@@ -106,12 +106,12 @@ export const claudeCodeObserveResponseStage = space.stage.step({
       outcome: required,
     },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.http === null) return answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.http === null) return res;
 
-    const { status, headers } = answer.http;
-    const upstreamModelId = (facts.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
+    const { status, headers } = res.http;
+    const upstreamModelId = (req.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
 
     if ((status >= 200 && status < 300) || status === 429) {
       const snapshot = parseClaudeCodeQuotaHeaders(new Headers(headersToPlainEntries(headers)));
@@ -119,7 +119,7 @@ export const claudeCodeObserveResponseStage = space.stage.step({
         scope.detach(async services => {
           await persistClaudeCodeQuotaSnapshot(
             services.repo,
-            facts.upstream.id,
+            req.upstream.id,
             upstreamModelId,
             snapshot,
           );
@@ -127,21 +127,21 @@ export const claudeCodeObserveResponseStage = space.stage.step({
       }
     }
 
-    if ((status === 400 || status === 403) && answer.outcome.kind === 'error') {
-      const bodyText = answer.outcome.error.body === null
+    if ((status === 400 || status === 403) && res.outcome.kind === 'error') {
+      const bodyText = res.outcome.error.body === null
         ? ''
-        : textDecoder.decode(answer.outcome.error.body);
+        : textDecoder.decode(res.outcome.error.body);
       const sentinel = detectClaudeCodeTerminalSentinel(status, bodyText);
       if (sentinel !== null) {
         logWarn('claude_code_terminal_sentinel_detected', {
-          upstream_id: facts.upstream.id,
+          upstream_id: req.upstream.id,
           upstream_status: status,
           reason: sentinel.reason,
         });
         scope.detach(async services => {
           await persistClaudeCodeTerminalAccountState(
             services.repo.upstreams,
-            facts.upstream.id,
+            req.upstream.id,
             sentinel.message,
             sentinel.reason,
             status,
@@ -150,6 +150,6 @@ export const claudeCodeObserveResponseStage = space.stage.step({
       }
     }
 
-    return answer;
+    return res;
   },
 });

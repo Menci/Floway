@@ -18,15 +18,15 @@ export const setVisionHeaderStage = space.stage.step({
     needs: { payload: required, 'copilot.headers': required },
     provides: { 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
-    const hasImage = facts.payload.messages.some(
+  execute: async (req, scope) => {
+    const hasImage = req.payload.messages.some(
       message => Array.isArray(message.content) && message.content.some(part => part.type === 'image_url'),
     );
-    if (!hasImage) return await scope.next(facts);
+    if (!hasImage) return await scope.next(req);
 
     return await scope.next({
-      ...facts,
-      'copilot.headers': setHeader(facts['copilot.headers'], 'copilot-vision-request', 'true'),
+      ...req,
+      'copilot.headers': setHeader(req['copilot.headers'], 'copilot-vision-request', 'true'),
     });
   },
 });

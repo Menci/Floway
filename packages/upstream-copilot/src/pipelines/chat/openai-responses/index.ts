@@ -29,7 +29,7 @@ const selectResponsesVariantStage = responsesSpace.stage.step({
     needs: { model: required, payload: required },
     provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     // `service_tier` naming the accelerated lane — `priority`, or its
     // post-rename synonym `fast` — picks the family's `-fast` raw variant.
     // Copilot rejects the field itself with HTTP 400 `unsupported_value`
@@ -39,13 +39,13 @@ const selectResponsesVariantStage = responsesSpace.stage.step({
     // and Copilot does the same.
     // https://github.com/openai/codex/issues/32191
     // https://learn.microsoft.com/en-sg/answers/questions/5921564/we-send-service-tier-priority-on-a-gpt-4-1-mini-gl
-    const rawModel = rawModelFor(facts.model, 'openaiResponses', {
-      reasoningEffort: openaiResponsesReasoningEffort(facts.payload),
-      fast: isFastServiceTier(facts.payload.service_tier),
+    const rawModel = rawModelFor(req.model, 'openaiResponses', {
+      reasoningEffort: openaiResponsesReasoningEffort(req.payload),
+      fast: isFastServiceTier(req.payload.service_tier),
     });
 
     return await scope.next({
-      ...facts,
+      ...req,
       'copilot.rawModelId': rawModel.id,
       'copilot.headers': [],
     });
@@ -60,13 +60,13 @@ const selectCompactVariantStage = compactSpace.stage.step({
     needs: { model: required, payload: required },
     provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
-    const rawModel = rawModelFor(facts.model, 'openaiResponses', {
-      fast: isFastServiceTier(facts.payload.service_tier),
+  execute: async (req, scope) => {
+    const rawModel = rawModelFor(req.model, 'openaiResponses', {
+      fast: isFastServiceTier(req.payload.service_tier),
     });
 
     return await scope.next({
-      ...facts,
+      ...req,
       'copilot.rawModelId': rawModel.id,
       'copilot.headers': [],
     });
@@ -108,10 +108,10 @@ const reshapeCopilotCompactionResponseStage = compactSpace.stage.step({
     consumes: ['usageModelKey'],
     provides: { outcome: required, usageModelKey: optional },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.outcome.kind !== 'result') return answer;
-    const { usageModelKey, ...rest } = answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.outcome.kind !== 'result') return res;
+    const { usageModelKey, ...rest } = res;
     try {
       return {
         ...rest,
@@ -119,8 +119,8 @@ const reshapeCopilotCompactionResponseStage = compactSpace.stage.step({
         outcome: {
           kind: 'result',
           value: compactionResponse(
-            facts.payload.input,
-            answer.outcome.value as unknown as OpenAIResponsesResultEx,
+            req.payload.input,
+            res.outcome.value as unknown as OpenAIResponsesResultEx,
           ),
         },
       };

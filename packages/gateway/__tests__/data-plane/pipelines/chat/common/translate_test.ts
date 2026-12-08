@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  CHAT_BODY_ENTRY,
-  CHAT_BODY_EXIT,
+  CHAT_BODY_REQUEST,
+  CHAT_BODY_RESPONSE,
   defineChatOpSpace,
 } from '../../../../../src/data-plane/pipelines/chat/common/space.ts';
 import {
@@ -50,12 +50,12 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
 
     const runScenario = async (targetMode: 'ok' | 'stream-err' | 'upstream-api-error' | 'input-error') => {
       const targetBody = responsesSpace.compose('target:responses', {
-        request: CHAT_BODY_ENTRY,
-        response: CHAT_BODY_EXIT,
+        request: CHAT_BODY_REQUEST,
+        response: CHAT_BODY_RESPONSE,
         stages: [responsesSpace.stage.terminal({
           name: 'target:responses',
-          request: CHAT_BODY_ENTRY,
-          response: CHAT_BODY_EXIT,
+          request: CHAT_BODY_REQUEST,
+          response: CHAT_BODY_RESPONSE,
           execute: async (_req, scope) => {
             if (targetMode === 'upstream-api-error') {
               return {
@@ -89,12 +89,12 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
       });
 
       const sourceBody = chatSpace.compose('source:chat-dispatch', {
-        request: CHAT_BODY_ENTRY,
-        response: CHAT_BODY_EXIT,
+        request: CHAT_BODY_REQUEST,
+        response: CHAT_BODY_RESPONSE,
         stages: [chatSpace.stage.branch({
           name: 'source:chat-dispatch',
-          request: CHAT_BODY_ENTRY,
-          shortCircuit: CHAT_BODY_EXIT,
+          request: CHAT_BODY_REQUEST,
+          shortCircuit: CHAT_BODY_RESPONSE,
           to: {
             openaiResponses: createTranslateEdge(responsesSpace),
           },
@@ -144,7 +144,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
               renderInputError: inputErr => jsonProtocolError(400, { error: { message: inputErr.message } }, 'local'),
               callTarget: targetPayload => scope.to.openaiResponses({ ...req, payload: targetPayload }),
             });
-            return translated.answer;
+            return translated.response;
           },
         }).to({ openaiResponses: targetBody })],
       });
@@ -157,23 +157,23 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
         model: candidate.model,
         payload: { model: 'gpt-test', messages: [] },
       }, env.services);
-      const answer = await call;
+      const res = await call;
       const items: Array<{ ok: boolean; value?: unknown; error?: unknown }> = [];
-      if (answer.outcome.kind === 'stream') {
-        for await (const item of host.open(answer.outcome.stream)) {
+      if (res.outcome.kind === 'stream') {
+        for await (const item of host.open(res.outcome.stream)) {
           items.push(item);
         }
       }
       host.cancel(call);
       host.close();
-      return { answer, items };
+      return { response: res, items };
     };
 
     const inputErrRes = await runScenario('input-error');
-    expect(inputErrRes.answer.outcome.kind).toBe('error');
-    if (inputErrRes.answer.outcome.kind === 'error') {
-      expect(inputErrRes.answer.outcome.error.status).toBe(400);
-      expect(inputErrRes.answer.outcome.error.source).toBe('local');
+    expect(inputErrRes.response.outcome.kind).toBe('error');
+    if (inputErrRes.response.outcome.kind === 'error') {
+      expect(inputErrRes.response.outcome.error.status).toBe(400);
+      expect(inputErrRes.response.outcome.error.source).toBe('local');
     }
 
     const okRes = await runScenario('ok');
@@ -186,9 +186,9 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     expect(errRes.items[1]).toEqual({ ok: false, error: { kind: 'incomplete', message: 'truncated upstream' } });
 
     const apiErrRes = await runScenario('upstream-api-error');
-    expect(apiErrRes.answer.outcome.kind).toBe('error');
-    if (apiErrRes.answer.outcome.kind === 'error') {
-      expect(JSON.parse(new TextDecoder().decode(apiErrRes.answer.outcome.error.body!))).toEqual({
+    expect(apiErrRes.response.outcome.kind).toBe('error');
+    if (apiErrRes.response.outcome.kind === 'error') {
+      expect(JSON.parse(new TextDecoder().decode(apiErrRes.response.outcome.error.body!))).toEqual({
         error: { message: 'rewritten for chat' },
       });
     }

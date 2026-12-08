@@ -25,8 +25,8 @@ import {
   type Fetcher,
   type UpstreamModelConfig,
   type UpstreamOp,
-  type UpstreamPipelineEntry,
-  type UpstreamPipelineExit,
+  type UpstreamPipelineRequest,
+  type UpstreamPipelineResponse,
   type UpstreamRecord,
   type UpstreamServices,
 } from '@floway-dev/upstream';
@@ -79,10 +79,10 @@ const azureRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord =>
 
 const runAzurePipeline = async <Op extends UpstreamOp>(
   op: Op,
-  facts: UpstreamPipelineEntry<Op>,
+  req: UpstreamPipelineRequest<Op>,
   fetcher: Fetcher,
-  onAnswer?: (answer: UpstreamPipelineExit<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineExit<Op>> => {
+  onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<UpstreamPipelineResponse<Op>> => {
   const pipeline = azureUpstreamPlugin.pipelines[op];
   expect(pipeline).toBeDefined();
   const compiled = compile(pipeline!);
@@ -96,13 +96,13 @@ const runAzurePipeline = async <Op extends UpstreamOp>(
   });
   const services: UpstreamServices = stubUpstreamServices({ fetcher: () => fetcher });
 
-  let call: Promise<UpstreamPipelineExit<Op>> | null = null;
-  let answer!: UpstreamPipelineExit<Op>;
+  let call: Promise<UpstreamPipelineResponse<Op>> | null = null;
+  let res!: UpstreamPipelineResponse<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, facts, services);
-    answer = await call;
-    if (onAnswer !== undefined) await onAnswer(answer, host);
+    call = host.run(compiled, req, services);
+    res = await call;
+    if (onResponse !== undefined) await onResponse(res, host);
     completed = true;
   } finally {
     if (call !== null) host.cancel(call);
@@ -118,7 +118,7 @@ const runAzurePipeline = async <Op extends UpstreamOp>(
   }
   const background = await Promise.allSettled(bgTasks);
   expect(background.every(item => item.status === 'fulfilled')).toBe(true);
-  return answer;
+  return res;
 };
 
 describe('azureUpstreamPlugin', () => {
@@ -189,7 +189,7 @@ describe('azureUpstreamPlugin', () => {
       return jsonResponse({ object: 'list', data: [], model: 'gpt-prod' });
     };
 
-    const chatAnswer = await runAzurePipeline(
+    const chatRes = await runAzurePipeline(
       'openaiChatCompletions',
       {
         'http.headers': inboundHeaders,
@@ -198,15 +198,15 @@ describe('azureUpstreamPlugin', () => {
         payload: { model: 'gpt-public', messages: [{ role: 'user', content: 'hello' }] },
       },
       fetcher,
-      async (answer, host) => {
-        expect(answer.outcome.kind).toBe('stream');
-        if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.open(answer.outcome.stream)) {
+      async (res, host) => {
+        expect(res.outcome.kind).toBe('stream');
+        if (res.outcome.kind !== 'stream') return;
+        for await (const item of host.open(res.outcome.stream)) {
           expect(item.ok).toBe(true);
         }
       },
     );
-    expect('usageModelKey' in chatAnswer).toBe(false);
+    expect('usageModelKey' in chatRes).toBe(false);
 
     await runAzurePipeline(
       'openaiResponses',
@@ -229,16 +229,16 @@ describe('azureUpstreamPlugin', () => {
         },
       },
       fetcher,
-      async (answer, host) => {
-        expect(answer.outcome.kind).toBe('stream');
-        if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.open(answer.outcome.stream)) {
+      async (res, host) => {
+        expect(res.outcome.kind).toBe('stream');
+        if (res.outcome.kind !== 'stream') return;
+        for await (const item of host.open(res.outcome.stream)) {
           expect(item.ok).toBe(true);
         }
       },
     );
 
-    const embAnswer = await runAzurePipeline(
+    const embRes = await runAzurePipeline(
       'openaiEmbeddings',
       {
         'http.headers': inboundHeaders,
@@ -248,7 +248,7 @@ describe('azureUpstreamPlugin', () => {
       },
       fetcher,
     );
-    expect(embAnswer.outcome).toEqual({
+    expect(embRes.outcome).toEqual({
       kind: 'result',
       value: { object: 'list', data: [], model: 'gpt-prod' },
     });
@@ -288,10 +288,10 @@ describe('azureUpstreamPlugin', () => {
         payload: { model: 'gpt-public', messages: [{ role: 'user', content: 'hi' }], n: 2 },
       },
       fetcher,
-      async (answer, host) => {
-        expect(answer.outcome.kind).toBe('stream');
-        if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.open(answer.outcome.stream)) {
+      async (res, host) => {
+        expect(res.outcome.kind).toBe('stream');
+        if (res.outcome.kind !== 'stream') return;
+        for await (const item of host.open(res.outcome.stream)) {
           if (!item.ok) errors.push(item.error.kind);
         }
       },
@@ -311,7 +311,7 @@ describe('azureUpstreamPlugin', () => {
       headers: { 'content-type': 'application/json', 'x-upstream-error': 'compact' },
     });
 
-    const answer = await runAzurePipeline(
+    const res = await runAzurePipeline(
       'openaiResponsesCompact',
       {
         'http.headers': [],
@@ -322,13 +322,13 @@ describe('azureUpstreamPlugin', () => {
       fetcher,
     );
 
-    expect(answer.http?.status).toBe(418);
-    expect(getHeader(answer.http!.headers, 'x-upstream-error')).toBe('compact');
-    expect(answer.outcome.kind).toBe('error');
-    if (answer.outcome.kind === 'error') {
-      expect(answer.outcome.error.source).toBe('upstream');
-      expect(answer.outcome.error.status).toBe(418);
-      expect(textDecoder.decode(answer.outcome.error.body ?? new Uint8Array())).toBe(
+    expect(res.http?.status).toBe(418);
+    expect(getHeader(res.http!.headers, 'x-upstream-error')).toBe('compact');
+    expect(res.outcome.kind).toBe('error');
+    if (res.outcome.kind === 'error') {
+      expect(res.outcome.error.source).toBe('upstream');
+      expect(res.outcome.error.status).toBe(418);
+      expect(textDecoder.decode(res.outcome.error.body ?? new Uint8Array())).toBe(
         '{"error":"upstream rejected the request"}',
       );
     }
@@ -367,7 +367,7 @@ describe('azureUpstreamPlugin', () => {
       return sseResponse('event: message_stop\ndata: {"type":"message_stop"}\n\n');
     };
 
-    const messagesAnswer = await runAzurePipeline(
+    const messagesRes = await runAzurePipeline(
       'anthropicMessages',
       {
         'http.headers': [],
@@ -379,17 +379,17 @@ describe('azureUpstreamPlugin', () => {
         },
       },
       fetcher,
-      async (answer, host) => {
-        expect(answer.outcome.kind).toBe('stream');
-        if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.open(answer.outcome.stream)) {
+      async (res, host) => {
+        expect(res.outcome.kind).toBe('stream');
+        if (res.outcome.kind !== 'stream') return;
+        for await (const item of host.open(res.outcome.stream)) {
           expect(item.ok).toBe(true);
         }
       },
     );
-    expect('usageModelKey' in messagesAnswer).toBe(false);
+    expect('usageModelKey' in messagesRes).toBe(false);
 
-    const countAnswer = await runAzurePipeline(
+    const countRes = await runAzurePipeline(
       'anthropicMessagesCountTokens',
       {
         'http.headers': [],
@@ -402,8 +402,8 @@ describe('azureUpstreamPlugin', () => {
       },
       fetcher,
     );
-    expect(countAnswer.outcome).toEqual({ kind: 'result', value: { input_tokens: 10 } });
-    expect('usageModelKey' in countAnswer).toBe(false);
+    expect(countRes.outcome).toEqual({ kind: 'result', value: { input_tokens: 10 } });
+    expect('usageModelKey' in countRes).toBe(false);
 
     expect(seen).toEqual([
       {
@@ -452,7 +452,7 @@ describe('azureUpstreamPlugin', () => {
       return jsonResponse({ data: [{ b64_json: 'x' }], usage: { input_tokens: 3, output_tokens: 4 } });
     };
 
-    const answer = await runAzurePipeline(
+    const res = await runAzurePipeline(
       'openaiImagesEdits',
       {
         'http.headers': [],
@@ -469,8 +469,8 @@ describe('azureUpstreamPlugin', () => {
       fetcher,
     );
 
-    expect(answer.http?.status).toBe(200);
-    expect(answer.outcome.kind).toBe('result');
+    expect(res.http?.status).toBe(200);
+    expect(res.outcome.kind).toBe('result');
     expect(observedUrl).toBe('https://example.openai.azure.com/openai/v1/images/edits?api-version=preview');
     expect(observedForm?.get('model')).toBe('gpt-image-2');
     expect(observedForm?.get('prompt')).toBe('replace sky');
@@ -500,7 +500,7 @@ describe('azureUpstreamPlugin', () => {
       return new Response('hello world', { status: 200, headers: { 'content-type': 'text/plain' } });
     };
 
-    const bytesAnswer = await runAzurePipeline(
+    const bytesRes = await runAzurePipeline(
       'openaiAudioTranscriptions',
       {
         'http.headers': [],
@@ -520,10 +520,10 @@ describe('azureUpstreamPlugin', () => {
       'https://example.openai.azure.com/openai/deployments/transcribe%20deployment/audio/transcriptions?api-version=2025-04-01-preview',
     );
     expect(observedForm?.get('model')).toBeNull();
-    expect(bytesAnswer.outcome.kind).toBe('result');
-    if (bytesAnswer.outcome.kind === 'result') {
-      expect(bytesAnswer.outcome.value).toBeInstanceOf(Uint8Array);
-      expect(textDecoder.decode(bytesAnswer.outcome.value)).toBe('hello world');
+    expect(bytesRes.outcome.kind).toBe('result');
+    if (bytesRes.outcome.kind === 'result') {
+      expect(bytesRes.outcome.value).toBeInstanceOf(Uint8Array);
+      expect(textDecoder.decode(bytesRes.outcome.value)).toBe('hello world');
     }
 
     const events: string[] = [];
@@ -541,10 +541,10 @@ describe('azureUpstreamPlugin', () => {
         'event: transcript.text.delta\ndata: {"type":"transcript.text.delta","delta":"hi"}\n\n'
         + 'event: transcript.text.done\ndata: {"type":"transcript.text.done","text":"hi"}\n\n',
       ),
-      async (answer, host) => {
-        expect(answer.outcome.kind).toBe('stream');
-        if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.open(answer.outcome.stream)) {
+      async (res, host) => {
+        expect(res.outcome.kind).toBe('stream');
+        if (res.outcome.kind !== 'stream') return;
+        for await (const item of host.open(res.outcome.stream)) {
           expect(item.ok).toBe(true);
           if (item.ok) events.push(item.value.event.type);
         }
@@ -572,7 +572,7 @@ describe('azureUpstreamPlugin', () => {
     let observedUrl = '';
     const rawBody = '{"answers":[{"type":"noul","name":"ok","noul":1.0}]}';
 
-    const answer = await runAzurePipeline(
+    const res = await runAzurePipeline(
       'decision',
       {
         'http.headers': [],
@@ -591,10 +591,10 @@ describe('azureUpstreamPlugin', () => {
     );
 
     expect(observedUrl).toBe('https://example.services.ai.azure.com/v1/systemone');
-    expect(answer.outcome.kind).toBe('result');
-    if (answer.outcome.kind === 'result') {
-      expect(answer.outcome.value).toBeInstanceOf(Uint8Array);
-      expect(textDecoder.decode(answer.outcome.value)).toBe(rawBody);
+    expect(res.outcome.kind).toBe('result');
+    if (res.outcome.kind === 'result') {
+      expect(res.outcome.value).toBeInstanceOf(Uint8Array);
+      expect(textDecoder.decode(res.outcome.value)).toBe(rawBody);
     }
   });
 
@@ -646,10 +646,10 @@ describe('azureUpstreamPlugin', () => {
         'data: {"id":"cmpl-1","object":"text_completion","created":1,"model":"gpt-prod","choices":[{"index":0,"text":"ok","finish_reason":"stop"}]}\n\n'
         + 'data: [DONE]\n\n',
       ),
-      async (answer, host) => {
-        expect(answer.outcome.kind).toBe('stream');
-        if (answer.outcome.kind !== 'stream') return;
-        for await (const item of host.open(answer.outcome.stream)) {
+      async (res, host) => {
+        expect(res.outcome.kind).toBe('stream');
+        if (res.outcome.kind !== 'stream') return;
+        for await (const item of host.open(res.outcome.stream)) {
           expect(item.ok).toBe(true);
           if (item.ok && 'choices' in item.value) streamChunks.push(item.value.choices[0]?.text ?? '');
         }
@@ -658,7 +658,7 @@ describe('azureUpstreamPlugin', () => {
     expect(streamChunks).toEqual(['ok']);
 
     let imageUrl = '';
-    const imageAnswer = await runAzurePipeline(
+    const imageRes = await runAzurePipeline(
       'openaiImagesGenerations',
       { 'http.headers': [], upstream: snapshot, model: model!, payload: { model: 'gpt-prod', prompt: 'sun' } },
       async url => {
@@ -667,6 +667,6 @@ describe('azureUpstreamPlugin', () => {
       },
     );
     expect(imageUrl).toBe('https://example.openai.azure.com/openai/v1/images/generations?api-version=preview');
-    expect(imageAnswer.outcome).toEqual({ kind: 'result', value: { created: 1, data: [] } });
+    expect(imageRes.outcome).toEqual({ kind: 'result', value: { created: 1, data: [] } });
   });
 });

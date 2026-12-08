@@ -35,13 +35,13 @@ export const setInteractionIdHeaderStage = space.stage.step({
     needs: { payload: required, 'copilot.headers': required },
     provides: { 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
-    const { sessionId } = parseUserIdMetadata(facts.payload.body.metadata?.user_id ?? undefined);
-    if (!sessionId) return await scope.next(facts);
+  execute: async (req, scope) => {
+    const { sessionId } = parseUserIdMetadata(req.payload.body.metadata?.user_id ?? undefined);
+    if (!sessionId) return await scope.next(req);
 
     return await scope.next({
-      ...facts,
-      'copilot.headers': setHeader(facts['copilot.headers'], 'x-interaction-id', await sessionUuid(sessionId)),
+      ...req,
+      'copilot.headers': setHeader(req['copilot.headers'], 'x-interaction-id', await sessionUuid(sessionId)),
     });
   },
 });

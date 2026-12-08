@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { createAnthropicMessagesBody } from '../../../../../src/data-plane/pipelines/chat/anthropic-messages/index.ts';
 import {
-  CHAT_BODY_ENTRY,
-  CHAT_BODY_EXIT,
+  CHAT_BODY_REQUEST,
+  CHAT_BODY_RESPONSE,
   type ChatBodyPipeline,
   type ChatPeerBodies,
 } from '../../../../../src/data-plane/pipelines/chat/common/index.ts';
@@ -18,8 +18,8 @@ import {
 } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/shape.ts';
 import {
   defineGatewayOpSpace,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../../src/repo/models-cache-contract.ts';
 import { tokenCountsFromUsage } from '../../../../../src/repo/usage-metrics.ts';
@@ -51,8 +51,8 @@ import {
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   streamOutcome,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type AnthropicMessagesUpstreamPayload,
   type FlagDefaults,
   type UpstreamOp,
@@ -106,13 +106,13 @@ const stubUnreachablePeerBody = <Op extends 'anthropicMessages' | 'geminiGenerat
 ): ChatBodyPipeline<Op> => {
   const space = defineGatewayOpSpace<Op>();
   return space.compose(`test:stub-peer:${op}`, {
-    request: CHAT_BODY_ENTRY,
-    response: CHAT_BODY_EXIT,
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       space.stage.terminal({
         name: `test:stub-peer:${op}`,
-        request: CHAT_BODY_ENTRY,
-        response: CHAT_BODY_EXIT,
+        request: CHAT_BODY_REQUEST,
+        response: CHAT_BODY_RESPONSE,
         execute: async () => {
           throw new Error(`Unexpected call to stub peer ${op}`);
         },
@@ -156,13 +156,13 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
 ) => {
   const space = defineUpstreamOpSpace<Op>();
   return space.compose(`test:upstream:${op}`, {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       space.stage.terminal({
         name: `test:upstream:${op}`,
-        request: UPSTREAM_PIPELINE_ENTRY,
-        response: UPSTREAM_PIPELINE_EXIT,
+        request: UPSTREAM_PIPELINE_REQUEST,
+        response: UPSTREAM_PIPELINE_RESPONSE,
         execute: async (req, scope) => await handler(req as never, scope),
       }),
     ],
@@ -170,7 +170,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
 };
 
 const runHttpEntry = async (
-  entry: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
+  entry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices>,
   services: import('../../../../../src/data-plane/pipelines/common/index.ts').GatewayServices,
   request: {
     readonly headers?: HttpHeaders;
@@ -191,11 +191,11 @@ const runHttpEntry = async (
     'http.body': request.body,
   }, services);
 
-  const answer = await call;
+  const res = await call;
   let bodyBytes: Uint8Array;
-  if (isStream(answer['http.body'])) {
+  if (isStream(res['http.body'])) {
     const chunks: Uint8Array[] = [];
-    for await (const item of host.open(answer['http.body'])) {
+    for await (const item of host.open(res['http.body'])) {
       if (item.ok) chunks.push(item.value);
     }
     const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
@@ -206,14 +206,14 @@ const runHttpEntry = async (
       offset += chunk.byteLength;
     }
   } else {
-    bodyBytes = answer['http.body'] ?? new Uint8Array(0);
+    bodyBytes = res['http.body'] ?? new Uint8Array(0);
   }
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
   return {
-    status: answer['http.status'],
-    headers: answer['http.headers'],
+    status: res['http.status'],
+    headers: res['http.headers'],
     bodyText: textDecoder.decode(bodyBytes),
   };
 };

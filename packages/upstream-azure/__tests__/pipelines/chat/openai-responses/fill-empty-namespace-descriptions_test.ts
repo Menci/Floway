@@ -13,7 +13,7 @@ import { runStepStageContract, stubUpstreamServices } from '@floway-dev/test-uti
 import { defineUpstreamOpSpace } from '@floway-dev/upstream';
 
 describe('Azure OpenAI Responses empty namespace description stage', () => {
-  test('fills empty namespace descriptions in top-level tools and additional_tools input without mutating input facts', async () => {
+  test('fills empty namespace descriptions in top-level tools and additional_tools input without mutating input request', async () => {
     let forwarded: CanonicalOpenAIResponsesPayload | undefined;
 
     await runStepStageContract({
@@ -53,8 +53,8 @@ describe('Azure OpenAI Responses empty namespace description stage', () => {
         },
       },
       services: stubUpstreamServices(),
-      next: async facts => {
-        forwarded = facts.payload;
+      next: async req => {
+        forwarded = req.payload;
         return { http: null, outcome: { kind: 'error' as const, error: { source: 'local' as const, status: 400, body: null } } };
       },
     });
@@ -106,8 +106,8 @@ describe('Azure OpenAI Responses empty namespace description stage', () => {
         },
       },
       services: stubUpstreamServices(),
-      next: async facts => {
-        forwarded = facts.payload;
+      next: async req => {
+        forwarded = req.payload;
         return { http: null, outcome: { kind: 'error' as const, error: { source: 'local' as const, status: 400, body: null } } };
       },
     });

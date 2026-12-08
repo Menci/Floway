@@ -24,8 +24,8 @@ import {
   type UpstreamModel,
   type UpstreamOp,
   type UpstreamPipeline,
-  type UpstreamPipelineEntry,
   type UpstreamPipelineMap,
+  type UpstreamPipelineRequest,
   type UpstreamPrepareScope,
   type UpstreamRequestPayload,
   type UpstreamServices,
@@ -67,12 +67,12 @@ const composeCopilotStandardPipeline = <
     op: spec.op,
     name: spec.name,
     before: [copilotQuotaCaptureStage],
-    prepare: async (facts: UpstreamPipelineEntry<Op>, scope: UpstreamPrepareScope<UpstreamServices>) => {
-      const serialized = spec.serialize(facts.model, facts.payload);
-      const auth = parseCopilotSnapshotAuth(facts.upstream);
+    prepare: async (req: UpstreamPipelineRequest<Op>, scope: UpstreamPrepareScope<UpstreamServices>) => {
+      const serialized = spec.serialize(req.model, req.payload);
+      const auth = parseCopilotSnapshotAuth(req.upstream);
       const tokenResult = await resolveCopilotToken(
         auth,
-        scope.services.fetcher(facts.upstream),
+        scope.services.fetcher(req.upstream),
         scope.services.repo,
         scope.signal,
       );
@@ -84,7 +84,7 @@ const composeCopilotStandardPipeline = <
         headers: buildCopilotHeaders(tokenResult.value.token, serialized.contentType),
         body: serialized.body,
       };
-      return ok((serialized.rawModelId !== facts.model.upstreamModelId
+      return ok((serialized.rawModelId !== req.model.upstreamModelId
         ? { ...base, usageModelKey: serialized.rawModelId }
         : base) as PreparedUpstreamHttpRequest<Op>);
     },

@@ -31,8 +31,8 @@ describe('Ollama rename-output-cap stage', () => {
         },
       },
       services: stubUpstreamServices(),
-      next: async facts => {
-        forwarded = facts.payload;
+      next: async req => {
+        forwarded = req.payload;
         return {
           http: null,
           outcome: { kind: 'error' as const, error: { source: 'local' as const, status: 400, body: null } },

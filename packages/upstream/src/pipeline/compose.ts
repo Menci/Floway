@@ -8,10 +8,10 @@ import {
 } from './ops.ts';
 import {
   defineUpstreamOpSpace,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type UpstreamPipeline,
-  type UpstreamPipelineEntry,
+  type UpstreamPipelineRequest,
   type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
@@ -63,7 +63,7 @@ export type ComposeUpstreamPipelineOptions<
   readonly name?: string;
   readonly before?: readonly Step<UpstreamRequest<Op>, UpstreamResponse<Op>, S>[];
   readonly prepare: (
-    facts: UpstreamPipelineEntry<Op>,
+    req: UpstreamPipelineRequest<Op>,
     scope: UpstreamPrepareScope<S>,
   ) => PrepareUpstreamRequestResult<Op> | Promise<PrepareUpstreamRequestResult<Op>>;
 } & ([UpstreamStreamEvent<Op>] extends [never]
@@ -88,7 +88,7 @@ export const composeUpstreamPipeline = <
   const prepareStage = space.stage.step({
     name: `${prefix}:prepare`,
     request: {
-      needs: UPSTREAM_PIPELINE_ENTRY,
+      needs: UPSTREAM_PIPELINE_REQUEST,
       provides: {
         'http.url': required,
         'http.method': required,
@@ -109,8 +109,8 @@ export const composeUpstreamPipeline = <
       http: required,
       outcome: required,
     },
-    execute: async (facts, scope) => {
-      const preparedOrResult = await options.prepare(facts, scope);
+    execute: async (req, scope) => {
+      const preparedOrResult = await options.prepare(req, scope);
       let prepared: PreparedUpstreamHttpRequest<Op>;
       if (isPreparedResult(preparedOrResult)) {
         if (!preparedOrResult.ok) {
@@ -127,8 +127,8 @@ export const composeUpstreamPipeline = <
         prepared = preparedOrResult;
       }
 
-      const answer = await scope.next({
-        ...facts,
+      const res = await scope.next({
+        ...req,
         'http.url': prepared.url,
         'http.method': prepared.method,
         'http.headers': prepared.headers,
@@ -139,15 +139,15 @@ export const composeUpstreamPipeline = <
       if (
         isBillable
         && dispatchedModelKey !== undefined
-        && dispatchedModelKey !== facts.model.upstreamModelId
-        && answer.outcome.kind !== 'error'
+        && dispatchedModelKey !== req.model.upstreamModelId
+        && res.outcome.kind !== 'error'
       ) {
         return {
-          ...answer,
+          ...res,
           usageModelKey: dispatchedModelKey,
         };
       }
-      return answer;
+      return res;
     },
   });
 
@@ -158,8 +158,8 @@ export const composeUpstreamPipeline = <
   ) as unknown as ParseResponseOptions<Op>;
 
   return space.compose(prefix, {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       ...(options.before ?? []),
       prepareStage,

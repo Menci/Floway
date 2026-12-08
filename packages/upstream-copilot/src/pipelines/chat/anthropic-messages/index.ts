@@ -38,8 +38,8 @@ const selectMessagesVariantStage = messagesSpace.stage.step({
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const { body, anthropicBeta } = facts.payload;
+  execute: async (req, scope) => {
+    const { body, anthropicBeta } = req.payload;
     // Fast Mode is a hard contract on the request side: Anthropic returns HTTP
     // 400 invalid_request_error when a model does not support it, with no
     // silent fallback to standard speed. Copilot never echoes `usage.speed`,
@@ -47,7 +47,7 @@ const selectMessagesVariantStage = messagesSpace.stage.step({
     // https://docs.claude.com/en/build-with-claude/fast-mode
     // https://github.com/Yeachan-Heo/gajae-code/blob/main/packages/ai/test/anthropic-fast-mode.test.ts
     if (body.speed === 'fast') {
-      const upstreamData = facts.model.upstreamData as CopilotUpstreamData;
+      const upstreamData = req.model.upstreamData as CopilotUpstreamData;
       if (!copilotModelSupportsFastVariant(upstreamData.rawModels)) {
         return {
           http: null,
@@ -59,7 +59,7 @@ const selectMessagesVariantStage = messagesSpace.stage.step({
                 type: 'error',
                 error: {
                   type: 'invalid_request_error',
-                  message: `'${facts.model.id}' does not support the \`speed\` parameter.`,
+                  message: `'${req.model.id}' does not support the \`speed\` parameter.`,
                 },
               },
               'local',
@@ -69,14 +69,14 @@ const selectMessagesVariantStage = messagesSpace.stage.step({
       }
     }
 
-    const rawModel = rawModelFor(facts.model, 'anthropicMessages', {
+    const rawModel = rawModelFor(req.model, 'anthropicMessages', {
       context1m: anthropicBeta.includes(CONTEXT_1M_BETA),
       reasoningEffort: anthropicMessagesReasoningEffort(body),
       fast: body.speed === 'fast',
     });
 
     return await scope.next({
-      ...facts,
+      ...req,
       'copilot.rawModelId': rawModel.id,
       'copilot.headers': [],
     });
@@ -91,15 +91,15 @@ const selectCountTokensVariantStage = countTokensSpace.stage.step({
     needs: { model: required, payload: required },
     provides: { 'copilot.rawModelId': required, 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
-    const { body, anthropicBeta } = facts.payload;
-    const rawModel = rawModelFor(facts.model, 'anthropicMessages', {
+  execute: async (req, scope) => {
+    const { body, anthropicBeta } = req.payload;
+    const rawModel = rawModelFor(req.model, 'anthropicMessages', {
       context1m: anthropicBeta.includes(CONTEXT_1M_BETA),
       reasoningEffort: anthropicMessagesReasoningEffort(body),
     });
 
     return await scope.next({
-      ...facts,
+      ...req,
       'copilot.rawModelId': rawModel.id,
       'copilot.headers': [],
     });

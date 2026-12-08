@@ -13,8 +13,8 @@ import {
   defineUpstreamOpSpace,
   httpTerminal,
   NON_BILLABLE_UPSTREAM_OPS,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   upstreamBaseSpace,
   type ParseResponseOptions,
   type UpstreamContextStreamDecoder,
@@ -86,12 +86,12 @@ export const copilotQuotaCaptureStage = upstreamBaseSpace.stage.step({
   response: {
     needs: { http: required },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.http !== null) {
-      detachCopilotQuotaCapture(facts.upstream.id, answer.http.headers, scope);
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.http !== null) {
+      detachCopilotQuotaCapture(req.upstream.id, res.http.headers, scope);
     }
-    return answer;
+    return res;
   },
 });
 
@@ -154,16 +154,16 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
       http: required,
       outcome: required,
     },
-    execute: async (facts, scope) => {
+    execute: async (req, scope) => {
       const {
         'copilot.rawModelId': rawModelId,
         'copilot.headers': copilotHeaders,
         ...rest
-      } = facts;
-      const auth = parseCopilotSnapshotAuth(facts.upstream);
+      } = req;
+      const auth = parseCopilotSnapshotAuth(req.upstream);
       const tokenResult = await resolveCopilotToken(
         auth,
-        scope.services.fetcher(facts.upstream),
+        scope.services.fetcher(req.upstream),
         scope.services.repo,
         scope.signal,
       );
@@ -178,9 +178,9 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
       }
 
       const built = options.buildRequest({
-        upstream: facts.upstream,
-        model: facts.model,
-        payload: facts.payload,
+        upstream: req.upstream,
+        model: req.model,
+        payload: req.payload,
         rawModelId,
         headers: copilotHeaders,
       });
@@ -191,7 +191,7 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
         built.headers ?? copilotHeaders,
       );
 
-      const answer = await scope.next({
+      const res = await scope.next({
         ...rest,
         'http.url': `${tokenResult.value.baseUrl}${built.path}`,
         'http.method': 'POST',
@@ -199,21 +199,21 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
         'http.body': built.body,
       });
 
-      if (answer.http !== null) {
-        detachCopilotQuotaCapture(facts.upstream.id, answer.http.headers, scope);
+      if (res.http !== null) {
+        detachCopilotQuotaCapture(req.upstream.id, res.http.headers, scope);
       }
 
       if (
         isBillable
-        && rawModelId !== facts.model.upstreamModelId
-        && answer.outcome.kind !== 'error'
+        && rawModelId !== req.model.upstreamModelId
+        && res.outcome.kind !== 'error'
       ) {
         return {
-          ...answer,
+          ...res,
           usageModelKey: rawModelId,
         };
       }
-      return answer;
+      return res;
     },
   });
 
@@ -224,8 +224,8 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
   ) as unknown as ParseResponseOptions<Op>;
 
   return space.compose(options.name, {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       ...options.before,
       dispatchStage,

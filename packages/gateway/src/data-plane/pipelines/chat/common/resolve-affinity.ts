@@ -38,7 +38,7 @@ export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknow
   const stageName = options.name ?? 'gateway:resolve-affinity';
 
   const buildAttemptTargets = async (
-    facts: {
+    req: {
       readonly candidates: GatewayOpRequest<Op>['candidates'];
       readonly payload: UpstreamRequestPayload<Op>;
       readonly affinityHint?: unknown;
@@ -48,8 +48,8 @@ export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknow
     | { readonly ok: true; readonly attemptTargets: readonly AttemptTarget<UpstreamRequestPayload<Op>>[] }
     | { readonly ok: false; readonly error: ProtocolError }
   > => {
-    const analysis = await options.analyze(facts.payload, scope, facts.affinityHint as THint);
-    const selection = selectAffinityCandidates(facts.candidates, analysis);
+    const analysis = await options.analyze(req.payload, scope, req.affinityHint as THint);
+    const selection = selectAffinityCandidates(req.candidates, analysis);
     if ('kind' in selection) {
       return { ok: false, error: options.routingUnavailableError(selection.message) };
     }
@@ -84,8 +84,8 @@ export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknow
         http: required,
         outcome: required,
       },
-      execute: async (facts, scope) => {
-        const resolved = await buildAttemptTargets(facts, scope);
+      execute: async (req, scope) => {
+        const resolved = await buildAttemptTargets(req, scope);
         if (!resolved.ok) {
           scope.services.dump?.error('gateway');
           return {
@@ -93,7 +93,7 @@ export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknow
             outcome: { kind: 'error', error: resolved.error } as UpstreamOutcome<Op>,
           };
         }
-        const { candidates: _candidates, affinityHint: _hint, ...rest } = facts;
+        const { candidates: _candidates, affinityHint: _hint, ...rest } = req;
         return await scope.next({
           ...rest,
           attemptTargets: resolved.attemptTargets,
@@ -118,8 +118,8 @@ export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknow
       http: required,
       outcome: required,
     },
-    execute: async (facts, scope) => {
-      const resolved = await buildAttemptTargets(facts, scope);
+    execute: async (req, scope) => {
+      const resolved = await buildAttemptTargets(req, scope);
       if (!resolved.ok) {
         scope.services.dump?.error('gateway');
         return {
@@ -127,7 +127,7 @@ export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknow
           outcome: { kind: 'error', error: resolved.error } as UpstreamOutcome<Op>,
         };
       }
-      const { candidates: _candidates, ...rest } = facts;
+      const { candidates: _candidates, ...rest } = req;
       return await scope.next({
         ...rest,
         attemptTargets: resolved.attemptTargets,

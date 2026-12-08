@@ -919,13 +919,13 @@ export const anthropicMessagesWebSearchShimStage = anthropicMessagesSpace.stage.
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const targetApi = anthropicMessagesGenerateTarget.pick(facts.model.endpoints);
-    if (!shouldRunWebSearchShim(targetApi, facts.model.enabledFlags)) {
-      return await scope.next(facts);
+  execute: async (req, scope) => {
+    const targetApi = anthropicMessagesGenerateTarget.pick(req.model.endpoints);
+    if (!shouldRunWebSearchShim(targetApi, req.model.enabledFlags)) {
+      return await scope.next(req);
     }
 
-    const prepared = prepareAnthropicMessagesWebSearchShimRequest(facts.payload.body);
+    const prepared = prepareAnthropicMessagesWebSearchShimRequest(req.payload.body);
     if (prepared.type === 'invalid-request') {
       return {
         http: null,
@@ -933,7 +933,7 @@ export const anthropicMessagesWebSearchShimStage = anthropicMessagesSpace.stage.
       };
     }
     if (prepared.state.mode === 'inactive') {
-      return await scope.next(facts);
+      return await scope.next(req);
     }
 
     let activeBackend: ActiveAnthropicMessagesWebSearchBackend | undefined;
@@ -963,20 +963,20 @@ export const anthropicMessagesWebSearchShimStage = anthropicMessagesSpace.stage.
       };
     }
 
-    const answer = await scope.next({
-      ...facts,
-      payload: { ...facts.payload, body: prepared.payload },
+    const res = await scope.next({
+      ...req,
+      payload: { ...req.payload, body: prepared.payload },
     });
-    if (answer.outcome.kind !== 'stream') return answer;
+    if (res.outcome.kind !== 'stream') return res;
 
     const rewritten = rewriteAnthropicMessagesWebSearchStreamToNative(
       scope,
-      answer.outcome.stream,
+      res.outcome.stream,
       prepared.state,
       activeBackend,
     );
     return {
-      ...answer,
+      ...res,
       outcome: streamOutcome(rewritten),
     };
   },

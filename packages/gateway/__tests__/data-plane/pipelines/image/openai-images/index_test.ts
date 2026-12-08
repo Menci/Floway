@@ -23,8 +23,8 @@ import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
   defineUpstreamOpSpace,
   OPTIONAL_FLAG_IDS,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type FlagDefaults,
   type OpenAIImagesEditsRequest,
   type UpstreamModel,
@@ -88,11 +88,11 @@ const createMockImagesPlugin = (handlers: {
   const genPipeline = handlers.generations === undefined
     ? undefined
     : genSpace.compose('mock:images-generations', {
-        request: UPSTREAM_PIPELINE_ENTRY,
-        response: UPSTREAM_PIPELINE_EXIT,
+        request: UPSTREAM_PIPELINE_REQUEST,
+        response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [genSpace.stage.terminal({
           name: 'mock:images-generations',
-          request: UPSTREAM_PIPELINE_ENTRY,
+          request: UPSTREAM_PIPELINE_REQUEST,
           response: { http: required, outcome: required },
           execute: async req => handlers.generations!(req.payload),
         })],
@@ -101,11 +101,11 @@ const createMockImagesPlugin = (handlers: {
   const editPipeline = handlers.edits === undefined
     ? undefined
     : editSpace.compose('mock:images-edits', {
-        request: UPSTREAM_PIPELINE_ENTRY,
-        response: UPSTREAM_PIPELINE_EXIT,
+        request: UPSTREAM_PIPELINE_REQUEST,
+        response: UPSTREAM_PIPELINE_RESPONSE,
         stages: [editSpace.stage.terminal({
           name: 'mock:images-edits',
-          request: UPSTREAM_PIPELINE_ENTRY,
+          request: UPSTREAM_PIPELINE_REQUEST,
           response: { http: required, outcome: required },
           execute: async req => handlers.edits!(req.payload),
         })],
@@ -216,12 +216,12 @@ describe('pipelines/image/openai-images', () => {
       modelId: 'gpt-image-2',
       payload: { model: 'gpt-image-2', prompt: 'sub-request prompt' },
     }, env.services.subRequestServices());
-    const answer = await call;
+    const subRes = await call;
     host.cancel(call);
     host.close();
     await Promise.all(subBg);
 
-    expect(answer.outcome).toMatchObject({ kind: 'result', value: { data: [{ b64_json: 'aGVsbG8=' }] } });
+    expect(subRes.outcome).toMatchObject({ kind: 'result', value: { data: [{ b64_json: 'aGVsbG8=' }] } });
     expect((await env.repo.usage.listAll())[0]!.requests).toBe(2);
   });
 
@@ -326,12 +326,12 @@ describe('pipelines/image/openai-images', () => {
         parameters: { prompt: 'sub-edit' },
       },
     }, env.services.subRequestServices());
-    const subAnswer = await call;
+    const subRes = await call;
     host.cancel(call);
     host.close();
 
     await Promise.all([...bg, ...subBg]);
-    expect(subAnswer.outcome.kind).toBe('result');
+    expect(subRes.outcome.kind).toBe('result');
     const [perf] = await env.repo.performance.listAll();
     expect(perf).toMatchObject({ operation: 'image_edit', requests: 3, errorsNoOutput: 0 });
   });

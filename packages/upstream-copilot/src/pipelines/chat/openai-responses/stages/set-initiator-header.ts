@@ -31,8 +31,8 @@ export const setInitiatorHeaderStage = space.stage.step({
     needs: { payload: required, 'copilot.headers': required },
     provides: { 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
-    const lastItem: CanonicalOpenAIResponsesInputItem | undefined = facts.payload.input.at(-1);
+  execute: async (req, scope) => {
+    const lastItem: CanonicalOpenAIResponsesInputItem | undefined = req.payload.input.at(-1);
     const role = lastItem === undefined ? undefined : (lastItem as { role?: unknown }).role;
     const initiator: 'user' | 'agent' = lastItem !== undefined
       && (role === undefined || role === null || role === '' || role === 'assistant')
@@ -40,8 +40,8 @@ export const setInitiatorHeaderStage = space.stage.step({
       : 'user';
 
     return await scope.next({
-      ...facts,
-      'copilot.headers': setHeader(facts['copilot.headers'], 'x-initiator', initiator),
+      ...req,
+      'copilot.headers': setHeader(req['copilot.headers'], 'x-initiator', initiator),
     });
   },
 });

@@ -51,23 +51,23 @@ export const setClaudeAgentHeadersStage = space.stage.step({
     needs: { payload: required, model: required, 'copilot.headers': required },
     provides: { 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
-    if (UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY.has(facts.model.id)) {
-      return await scope.next(facts);
+  execute: async (req, scope) => {
+    if (UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY.has(req.model.id)) {
+      return await scope.next(req);
     }
 
-    const { safetyIdentifier, sessionId } = parseUserIdMetadata(facts.payload.body.metadata?.user_id ?? undefined);
+    const { safetyIdentifier, sessionId } = parseUserIdMetadata(req.payload.body.metadata?.user_id ?? undefined);
     if (!safetyIdentifier || !sessionId) {
-      return await scope.next(facts);
+      return await scope.next(req);
     }
 
-    let headers = setHeader(facts['copilot.headers'], 'x-interaction-type', 'messages-proxy');
+    let headers = setHeader(req['copilot.headers'], 'x-interaction-type', 'messages-proxy');
     headers = setHeader(headers, 'openai-intent', 'messages-proxy');
     headers = setHeader(headers, 'user-agent', CLAUDE_AGENT_USER_AGENT);
     headers = setHeader(headers, 'copilot-integration-id', '');
 
     return await scope.next({
-      ...facts,
+      ...req,
       'copilot.headers': headers,
     });
   },

@@ -24,7 +24,7 @@ type DynamicRecord = Record<string, unknown>;
 type AnySpace<S> = Space<DynamicRecord, DynamicRecord, S>;
 
 interface StageContractResult<Res> {
-  readonly answer: Res;
+  readonly response: Res;
   readonly logs: readonly LogEntry[];
   readonly background: readonly PromiseSettledResult<unknown>[];
 }
@@ -37,7 +37,7 @@ interface BaseContractOptions<Req, Res, S, ReqSpec extends KeySpec<Req>, ResSpec
   readonly services: S;
   readonly signal?: AbortSignal;
   readonly onLog?: LogSink;
-  readonly onAnswer?: (answer: PickSpec<Res, ResSpec>, host: HostScope) => void | Promise<void>;
+  readonly onResponse?: (response: PickSpec<Res, ResSpec>, host: HostScope) => void | Promise<void>;
 }
 
 const runContractPipeline = async <Req, Res, S>(
@@ -47,7 +47,7 @@ const runContractPipeline = async <Req, Res, S>(
   options: {
     readonly signal?: AbortSignal;
     readonly onLog?: LogSink;
-    readonly onAnswer?: (answer: Res, host: HostScope) => void | Promise<void>;
+    readonly onResponse?: (response: Res, host: HostScope) => void | Promise<void>;
   },
 ): Promise<StageContractResult<Res>> => {
   const compiled = compile(pipeline);
@@ -63,13 +63,13 @@ const runContractPipeline = async <Req, Res, S>(
   });
 
   let call: Promise<DynamicRecord> | null = null;
-  let cleanAnswer!: Res;
+  let cleanResponse!: Res;
   let completed = false;
   try {
     call = host.run(compiled, request, services);
     const { [CANARY_KEY]: _canary, ...clean } = await call;
-    cleanAnswer = clean as Res;
-    if (options.onAnswer !== undefined) await options.onAnswer(cleanAnswer, host);
+    cleanResponse = clean as Res;
+    if (options.onResponse !== undefined) await options.onResponse(cleanResponse, host);
     completed = true;
   } finally {
     if (call !== null) host.cancel(call);
@@ -79,12 +79,12 @@ const runContractPipeline = async <Req, Res, S>(
       try {
         host.close();
       } catch {
-        // Preserve the original failure from the stage run or onAnswer callback.
+        // Preserve the original failure from the stage run or onResponse callback.
       }
     }
   }
 
-  return { answer: cleanAnswer, logs, background: await Promise.allSettled(bgTasks) };
+  return { response: cleanResponse, logs, background: await Promise.allSettled(bgTasks) };
 };
 
 interface StepStageContractOptions<

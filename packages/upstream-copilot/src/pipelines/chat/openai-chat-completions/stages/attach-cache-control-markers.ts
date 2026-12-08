@@ -70,19 +70,19 @@ export const attachCacheControlMarkersStage = space.stage.step({
     needs: { payload: required },
     provides: { payload: required },
   },
-  execute: async (facts, scope) => {
-    const indexes = selectCacheMarkerIndexes(facts.payload.messages);
-    if (indexes.size === 0) return await scope.next(facts);
+  execute: async (req, scope) => {
+    const indexes = selectCacheMarkerIndexes(req.payload.messages);
+    if (indexes.size === 0) return await scope.next(req);
 
-    const messages = facts.payload.messages.map((message, index): OpenAIChatCompletionsMessage =>
+    const messages = req.payload.messages.map((message, index): OpenAIChatCompletionsMessage =>
       indexes.has(index)
         ? ({ ...message, copilot_cache_control: { ...COPILOT_CONTEXT_CACHE_CONTROL } } as CopilotCacheableMessage)
         : message);
 
     return await scope.next({
-      ...facts,
+      ...req,
       payload: {
-        ...facts.payload,
+        ...req.payload,
         messages,
       },
     });

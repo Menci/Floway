@@ -29,21 +29,21 @@ export const rewriteContextWindowErrorStage = space.stage.step({
     needs: { outcome: required },
     provides: { outcome: required },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
     if (
-      answer.outcome.kind !== 'error'
-      || answer.outcome.error.source !== 'upstream'
-      || answer.outcome.error.body === null
+      res.outcome.kind !== 'error'
+      || res.outcome.error.source !== 'upstream'
+      || res.outcome.error.body === null
     ) {
-      return answer;
+      return res;
     }
 
-    const body = textDecoder.decode(answer.outcome.error.body);
-    if (!isContextWindowError(body)) return answer;
+    const body = textDecoder.decode(res.outcome.error.body);
+    if (!isContextWindowError(body)) return res;
 
     return {
-      ...answer,
+      ...res,
       outcome: {
         kind: 'error',
         error: {

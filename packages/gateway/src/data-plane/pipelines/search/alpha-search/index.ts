@@ -21,12 +21,12 @@ import {
   createFailoverStage,
   defineGatewayOpSpace,
   filterResponseHeaders,
-  HTTP_PIPELINE_ENTRY,
-  HTTP_PIPELINE_EXIT,
+  HTTP_PIPELINE_REQUEST,
+  HTTP_PIPELINE_RESPONSE,
   renderUpstreamErrorResponse,
   type GatewayServices,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
 } from '../../common/index.ts';
 import {
   compile,
@@ -178,8 +178,8 @@ const parseAlphaSearchHttpStage = alphaSearchSpace.stage.step({
     'http.headers': required,
     'http.body': required,
   },
-  execute: async (facts, scope) => {
-    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = facts;
+  execute: async (req, scope) => {
+    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = req;
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
       return {
@@ -223,9 +223,9 @@ const encodeAlphaSearchHttpStage = alphaSearchSpace.stage.step({
       'http.body': required,
     },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    const { http, outcome, ...rest } = answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    const { http, outcome, ...rest } = res;
 
     if (outcome.kind === 'error') {
       const rendered = renderUpstreamErrorResponse(outcome.error, {
@@ -266,7 +266,7 @@ const routeAlphaSearchHttpStage = alphaSearchSpace.stage.step({
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     const webSearchConfig = await scope.services.localWebSearch.loadConfig();
 
     if (webSearchConfig.passthroughOpenAiSearch.enabled) {
@@ -283,19 +283,19 @@ const routeAlphaSearchHttpStage = alphaSearchSpace.stage.step({
       }
 
       const forwardedHeaders = filterHeaders(
-        facts['http.headers'],
+        req['http.headers'],
         name => name.toLowerCase() === 'x-codex-turn-metadata',
       );
-      const { model: _callerModel, ...request } = facts.payload;
+      const { model: _callerModel, ...request } = req.payload;
       return await scope.next({
-        ...facts,
+        ...req,
         'http.headers': forwardedHeaders,
         candidates,
         payload: request,
       });
     }
 
-    const body = facts.payload as AlphaSearchRequest;
+    const body = req.payload as AlphaSearchRequest;
     try {
       assertLocalWebSearchSupport(body.commands ?? {});
     } catch (error) {
@@ -343,7 +343,7 @@ const resolveAlphaSearchSubRequestStage = alphaSearchSpace.stage.step({
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     const webSearchConfig = await scope.services.localWebSearch.loadConfig();
     const candidates = await resolvePassthroughCandidates(
       webSearchConfig.passthroughOpenAiSearch,
@@ -356,9 +356,9 @@ const resolveAlphaSearchSubRequestStage = alphaSearchSpace.stage.step({
       };
     }
 
-    const { model: _callerModel, ...request } = facts.payload;
+    const { model: _callerModel, ...request } = req.payload;
     return await scope.next({
-      ...facts,
+      ...req,
       candidates,
       payload: request,
     });
@@ -389,10 +389,10 @@ export const createAlphaSearchSubRequestEntry = (
 
 export const createAlphaSearchEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> =>
   compile(alphaSearchSpace.compose('gateway:alpha-search', {
-    request: HTTP_PIPELINE_ENTRY,
-    response: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseAlphaSearchHttpStage,
       encodeAlphaSearchHttpStage,

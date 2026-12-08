@@ -95,12 +95,12 @@ export const stripCacheControlExtensionsStage = space.stage.step({
     needs: { payload: required },
     provides: { payload: required },
   },
-  execute: async (facts, scope) => {
-    const body = stripCacheControlExtensions(facts.payload.body);
+  execute: async (req, scope) => {
+    const body = stripCacheControlExtensions(req.payload.body);
     return await scope.next(
-      body === facts.payload.body
-        ? facts
-        : { ...facts, payload: { ...facts.payload, body } },
+      body === req.payload.body
+        ? req
+        : { ...req, payload: { ...req.payload, body } },
     );
   },
 });

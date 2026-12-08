@@ -31,8 +31,8 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
         provides: { collected: required },
       },
       execute: async (req, scope) => {
-        const answer = await scope.next(req);
-        const { outcome, ...rest } = answer;
+        const res = await scope.next(req);
+        const { outcome, ...rest } = res;
         if (outcome.kind !== 'stream') {
           return { ...rest, collected: outcome };
         }
@@ -94,9 +94,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       },
     });
 
-    expect(earlyDone.answer.collected.kind).toBe('result');
-    if (earlyDone.answer.collected.kind === 'result') {
-      expect(earlyDone.answer.collected.value.content).toEqual([{ type: 'text', text: 'hello' }]);
+    expect(earlyDone.response.collected.kind).toBe('result');
+    if (earlyDone.response.collected.kind === 'result') {
+      expect(earlyDone.response.collected.value.content).toEqual([{ type: 'text', text: 'hello' }]);
     }
     expect(drainedRemainder).toBe(true);
 
@@ -154,9 +154,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           })()),
         ),
       }),
-      onAnswer: async (answer, host) => {
-        if (answer.outcome.kind === 'stream') {
-          for await (const item of host.open(answer.outcome.stream)) truncatedItems.push(item);
+      onResponse: async (res, host) => {
+        if (res.outcome.kind === 'stream') {
+          for await (const item of host.open(res.outcome.stream)) truncatedItems.push(item);
         }
       },
     });
@@ -186,9 +186,9 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           })()),
         ),
       }),
-      onAnswer: async (answer, host) => {
-        if (answer.outcome.kind === 'stream') {
-          for await (const item of host.open(answer.outcome.stream)) abortedItems.push(item);
+      onResponse: async (res, host) => {
+        if (res.outcome.kind === 'stream') {
+          for await (const item of host.open(res.outcome.stream)) abortedItems.push(item);
         }
       },
     });

@@ -48,13 +48,13 @@ export const normalizeAssistantInputStage = openaiResponsesBodySpace.stage.step(
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    const normalizedInput = normalizeAssistantInputText(facts.payload.input);
-    const needsModelUpdate = facts.payload.model !== facts.model.id;
-    const payload = needsModelUpdate || normalizedInput !== facts.payload.input
-      ? { ...facts.payload, model: facts.model.id, input: normalizedInput }
-      : facts.payload;
-    return await scope.next({ ...facts, payload });
+  execute: async (req, scope) => {
+    const normalizedInput = normalizeAssistantInputText(req.payload.input);
+    const needsModelUpdate = req.payload.model !== req.model.id;
+    const payload = needsModelUpdate || normalizedInput !== req.payload.input
+      ? { ...req.payload, model: req.model.id, input: normalizedInput }
+      : req.payload;
+    return await scope.next({ ...req, payload });
   },
 });
 
@@ -77,17 +77,17 @@ export const agentMessageShimStage = openaiResponsesBodySpace.stage.step({
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const targetApi = openaiResponsesTarget.pick(facts.model.endpoints);
-    if (targetApi === 'openaiResponses' && !hasFlag(facts.model, 'openai-responses-agent-message-shim')) {
-      return await scope.next(facts);
+  execute: async (req, scope) => {
+    const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
+    if (targetApi === 'openaiResponses' && !hasFlag(req.model, 'openai-responses-agent-message-shim')) {
+      return await scope.next(req);
     }
-    if (!facts.payload.input.some(item => item.type === 'agent_message')) {
-      return await scope.next(facts);
+    if (!req.payload.input.some(item => item.type === 'agent_message')) {
+      return await scope.next(req);
     }
 
     const loweredInput: CanonicalOpenAIResponsesInputItem[] = [];
-    for (const item of facts.payload.input) {
+    for (const item of req.payload.input) {
       if (item.type !== 'agent_message') {
         loweredInput.push(item);
         continue;
@@ -106,8 +106,8 @@ export const agentMessageShimStage = openaiResponsesBodySpace.stage.step({
     }
 
     return await scope.next({
-      ...facts,
-      payload: { ...facts.payload, input: loweredInput },
+      ...req,
+      payload: { ...req.payload, input: loweredInput },
     });
   },
 });
@@ -132,17 +132,17 @@ export const standaloneToolOutputShimStage = openaiResponsesBodySpace.stage.step
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const targetApi = openaiResponsesTarget.pick(facts.model.endpoints);
-    if (targetApi === 'openaiResponses' && !hasFlag(facts.model, 'openai-responses-standalone-tool-output-shim')) {
-      return await scope.next(facts);
+  execute: async (req, scope) => {
+    const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
+    if (targetApi === 'openaiResponses' && !hasFlag(req.model, 'openai-responses-standalone-tool-output-shim')) {
+      return await scope.next(req);
     }
-    if (!facts.payload.input.some(item => item.type === 'function_call_output' && item.call_id == null)) {
-      return await scope.next(facts);
+    if (!req.payload.input.some(item => item.type === 'function_call_output' && item.call_id == null)) {
+      return await scope.next(req);
     }
 
     const loweredInput: CanonicalOpenAIResponsesInputItem[] = [];
-    for (const [index, item] of facts.payload.input.entries()) {
+    for (const [index, item] of req.payload.input.entries()) {
       if (item.type !== 'function_call_output' || item.call_id != null) {
         loweredInput.push(item);
         continue;
@@ -161,8 +161,8 @@ export const standaloneToolOutputShimStage = openaiResponsesBodySpace.stage.step
     }
 
     return await scope.next({
-      ...facts,
-      payload: { ...facts.payload, input: loweredInput },
+      ...req,
+      payload: { ...req.payload, input: loweredInput },
     });
   },
 });
@@ -213,9 +213,9 @@ export const applyRoleCompatibilityStage = openaiResponsesBodySpace.stage.step({
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    const payload = applyOpenAIResponsesRoleCompatibility(facts.payload, facts.model.enabledFlags);
-    return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+  execute: async (req, scope) => {
+    const payload = applyOpenAIResponsesRoleCompatibility(req.payload, req.model.enabledFlags);
+    return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });
 
@@ -230,10 +230,10 @@ export const applyAliasRulesStage = openaiResponsesBodySpace.stage.step({
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    if (facts.candidate.rules === undefined) return await scope.next(facts);
-    const updated = applyRulesToOpenAIResponses(facts.payload, facts.candidate.rules) as CanonicalOpenAIResponsesPayload;
-    return await scope.next(updated === facts.payload ? facts : { ...facts, payload: updated });
+  execute: async (req, scope) => {
+    if (req.candidate.rules === undefined) return await scope.next(req);
+    const updated = applyRulesToOpenAIResponses(req.payload, req.candidate.rules) as CanonicalOpenAIResponsesPayload;
+    return await scope.next(updated === req.payload ? req : { ...req, payload: updated });
   },
 });
 
@@ -288,9 +288,9 @@ export const nullUnresolvedFunctionCallNamespaceStage = openaiResponsesBodySpace
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    const payload = applyNullUnresolvedFunctionCallNamespace(facts.payload, facts.model.enabledFlags);
-    return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+  execute: async (req, scope) => {
+    const payload = applyNullUnresolvedFunctionCallNamespace(req.payload, req.model.enabledFlags);
+    return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });
 
@@ -323,9 +323,9 @@ export const disableReasoningOnForcedToolChoiceStage = openaiResponsesBodySpace.
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    const payload = applyDisableReasoningOnForcedToolChoice(facts.payload, facts.model.enabledFlags);
-    return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+  execute: async (req, scope) => {
+    const payload = applyDisableReasoningOnForcedToolChoice(req.payload, req.model.enabledFlags);
+    return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });
 
@@ -352,9 +352,9 @@ export const normalizeEmptyToolsToolChoiceStage = openaiResponsesBodySpace.stage
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    const payload = applyNormalizeEmptyToolsToolChoice(facts.payload, facts.model.enabledFlags);
-    return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+  execute: async (req, scope) => {
+    const payload = applyNormalizeEmptyToolsToolChoice(req.payload, req.model.enabledFlags);
+    return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });
 
@@ -381,9 +381,9 @@ export const stripPromptCacheKeyStage = openaiResponsesBodySpace.stage.step({
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    const payload = applyStripPromptCacheKey(facts.payload, facts.model.enabledFlags);
-    return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+  execute: async (req, scope) => {
+    const payload = applyStripPromptCacheKey(req.payload, req.model.enabledFlags);
+    return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });
 
@@ -398,12 +398,12 @@ export const forceStoreFalseStage = openaiResponsesBodySpace.stage.step({
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    if (!hasFlag(facts.model, 'openai-responses-store-false')) return await scope.next(facts);
-    if (facts.payload.store === false) return await scope.next(facts);
+  execute: async (req, scope) => {
+    if (!hasFlag(req.model, 'openai-responses-store-false')) return await scope.next(req);
+    if (req.payload.store === false) return await scope.next(req);
     return await scope.next({
-      ...facts,
-      payload: { ...facts.payload, store: false },
+      ...req,
+      payload: { ...req.payload, store: false },
     });
   },
 });
@@ -423,14 +423,14 @@ export const normalizeUsageStage = openaiResponsesBodySpace.stage.step({
       outcome: required,
     },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.outcome.kind !== 'stream') return answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.outcome.kind !== 'stream') return res;
 
-    const declaredExclusive = hasFlag(facts.candidate.model, 'usage-exclusive-cached-tokens');
-    const identity = `${facts.candidate.upstream.id}/${facts.candidate.model.id}`;
+    const declaredExclusive = hasFlag(req.candidate.model, 'usage-exclusive-cached-tokens');
+    const identity = `${req.candidate.upstream.id}/${req.candidate.model.id}`;
 
-    const wrappedStream = transformStream(scope, answer.outcome.stream, reader =>
+    const wrappedStream = transformStream(scope, res.outcome.stream, reader =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, UpstreamStreamError>> {
         try {
           for await (const item of reader) {
@@ -454,7 +454,7 @@ export const normalizeUsageStage = openaiResponsesBodySpace.stage.step({
       })());
 
     return {
-      ...answer,
+      ...res,
       outcome: streamOutcome(wrappedStream),
     };
   },
@@ -483,9 +483,9 @@ export const vendorDeepSeekNormalizeStage = openaiResponsesBodySpace.stage.step(
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    const payload = applyVendorDeepSeekNormalize(facts.payload, facts.model.enabledFlags);
-    return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+  execute: async (req, scope) => {
+    const payload = applyVendorDeepSeekNormalize(req.payload, req.model.enabledFlags);
+    return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });
 
@@ -512,9 +512,9 @@ export const vendorQwenNormalizeStage = openaiResponsesBodySpace.stage.step({
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    const payload = applyVendorQwenNormalize(facts.payload, facts.model.enabledFlags);
-    return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+  execute: async (req, scope) => {
+    const payload = applyVendorQwenNormalize(req.payload, req.model.enabledFlags);
+    return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });
 
@@ -534,15 +534,15 @@ export const serializeStreamItemsStage = openaiResponsesBodySpace.stage.step({
       outcome: required,
     },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.outcome.kind !== 'stream') return answer;
-    const userAgent = getHeader(facts['http.headers'], 'user-agent') ?? null;
-    const enabled = shouldSerializeStreamItems(facts.model.enabledFlags, 'openaiResponses', userAgent);
-    if (!enabled) return answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.outcome.kind !== 'stream') return res;
+    const userAgent = getHeader(req['http.headers'], 'user-agent') ?? null;
+    const enabled = shouldSerializeStreamItems(req.model.enabledFlags, 'openaiResponses', userAgent);
+    if (!enabled) return res;
     return {
-      ...answer,
-      outcome: streamOutcome(serializeOpenAIResponsesStream(scope, answer.outcome.stream, true)),
+      ...res,
+      outcome: streamOutcome(serializeOpenAIResponsesStream(scope, res.outcome.stream, true)),
     };
   },
 });
@@ -565,11 +565,11 @@ export const answerWebSocketWarmupStage = openaiResponsesWebSocketSpace.stage.st
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const isWarmup = facts['ws.warmup'] === true || facts.payload.generate === false;
-    if (!isWarmup) return await scope.next(facts);
+  execute: async (req, scope) => {
+    const isWarmup = req['ws.warmup'] === true || req.payload.generate === false;
+    if (!isWarmup) return await scope.next(req);
 
-    const identity = telemetryIdentityForCandidate(facts.candidate, facts.candidate.model.id);
+    const identity = telemetryIdentityForCandidate(req.candidate, req.candidate.model.id);
     const keyId = scope.services.auth.apiKey.id;
     scope.services.dump?.success(identity, null);
     scope.detach(async services => {
@@ -579,7 +579,7 @@ export const answerWebSocketWarmupStage = openaiResponsesWebSocketSpace.stage.st
     const result: OpenAIResponsesResultEx = {
       id: '',
       object: 'response',
-      model: facts.candidate.model.id,
+      model: req.candidate.model.id,
       status: 'completed',
       output: [],
       error: null,

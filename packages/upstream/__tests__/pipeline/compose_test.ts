@@ -12,8 +12,8 @@ import {
 } from '../../src/pipeline/ops.ts';
 import type {
   UpstreamPipeline,
-  UpstreamPipelineEntry,
-  UpstreamPipelineExit,
+  UpstreamPipelineRequest,
+  UpstreamPipelineResponse,
   UpstreamServices,
 } from '../../src/pipeline/space.ts';
 import { createHeaderFilterStage } from '../../src/pipeline/stages/filter-headers.ts';
@@ -40,14 +40,14 @@ const textDecoder = new TextDecoder();
 
 const runUpstreamPipeline = async <Op extends UpstreamOp>(
   pipeline: UpstreamPipeline<Op, UpstreamServices>,
-  facts: UpstreamPipelineEntry<Op>,
+  request: UpstreamPipelineRequest<Op>,
   services: UpstreamServices,
   options: {
     readonly signal?: AbortSignal;
-    readonly onAnswer?: (answer: UpstreamPipelineExit<Op>, host: HostScope) => void | Promise<void>;
+    readonly onResponse?: (response: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>;
   } = {},
 ): Promise<{
-  readonly answer: UpstreamPipelineExit<Op>;
+  readonly response: UpstreamPipelineResponse<Op>;
   readonly background: readonly PromiseSettledResult<unknown>[];
 }> => {
   const compiled = compile(pipeline);
@@ -60,13 +60,13 @@ const runUpstreamPipeline = async <Op extends UpstreamOp>(
     },
   });
 
-  let call: Promise<UpstreamPipelineExit<Op>> | null = null;
-  let answer!: UpstreamPipelineExit<Op>;
+  let call: Promise<UpstreamPipelineResponse<Op>> | null = null;
+  let response!: UpstreamPipelineResponse<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, facts, services);
-    answer = await call;
-    if (options.onAnswer !== undefined) await options.onAnswer(answer, host);
+    call = host.run(compiled, request, services);
+    response = await call;
+    if (options.onResponse !== undefined) await options.onResponse(response, host);
     completed = true;
   } finally {
     if (call !== null) host.cancel(call);
@@ -82,7 +82,7 @@ const runUpstreamPipeline = async <Op extends UpstreamOp>(
   }
 
   const background = await Promise.allSettled(bgTasks);
-  return { answer, background };
+  return { response, background };
 };
 
 describe('composeUpstreamPipeline and parse-response', () => {
@@ -103,7 +103,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
       },
     });
 
-    const { answer, background } = await runUpstreamPipeline(
+    const { response, background } = await runUpstreamPipeline(
       pipeline,
       {
         'http.headers': [],
@@ -114,12 +114,12 @@ describe('composeUpstreamPipeline and parse-response', () => {
       services,
     );
 
-    expect(answer.http).toBeNull();
-    expect(answer.outcome.kind).toBe('error');
-    if (answer.outcome.kind === 'error') {
-      expect(answer.outcome.error.source).toBe('upstream');
-      expect(answer.outcome.error.status).toBe(502);
-      expect(textDecoder.decode(answer.outcome.error.body ?? new Uint8Array())).toContain('ECONNREFUSED');
+    expect(response.http).toBeNull();
+    expect(response.outcome.kind).toBe('error');
+    if (response.outcome.kind === 'error') {
+      expect(response.outcome.error.source).toBe('upstream');
+      expect(response.outcome.error.status).toBe(502);
+      expect(textDecoder.decode(response.outcome.error.body ?? new Uint8Array())).toContain('ECONNREFUSED');
     }
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
@@ -155,7 +155,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
       },
     });
 
-    const { answer, background } = await runUpstreamPipeline(
+    const { response, background } = await runUpstreamPipeline(
       pipeline,
       {
         'http.headers': [],
@@ -167,13 +167,13 @@ describe('composeUpstreamPipeline and parse-response', () => {
       { signal: controller.signal },
     );
 
-    expect(answer.http).not.toBeNull();
-    expect(answer.http!.status).toBe(200);
-    expect(getHeaders(answer.http!.headers, 'x-request-id')).toEqual(['req-post-header']);
-    expect(answer.outcome.kind).toBe('error');
-    if (answer.outcome.kind === 'error') {
-      expect(answer.outcome.error.source).toBe('upstream');
-      expect(answer.outcome.error.status).toBe(502);
+    expect(response.http).not.toBeNull();
+    expect(response.http!.status).toBe(200);
+    expect(getHeaders(response.http!.headers, 'x-request-id')).toEqual(['req-post-header']);
+    expect(response.outcome.kind).toBe('error');
+    if (response.outcome.kind === 'error') {
+      expect(response.outcome.error.source).toBe('upstream');
+      expect(response.outcome.error.status).toBe(502);
     }
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
@@ -213,7 +213,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
       },
     });
 
-    const { answer, background } = await runUpstreamPipeline(
+    const { response, background } = await runUpstreamPipeline(
       pipeline,
       {
         'http.headers': [],
@@ -224,12 +224,12 @@ describe('composeUpstreamPipeline and parse-response', () => {
       services,
     );
 
-    expect(answer.http?.status).toBe(200);
-    expect(answer.outcome.kind).toBe('error');
-    if (answer.outcome.kind === 'error') {
-      expect(answer.outcome.error.source).toBe('upstream');
-      expect(answer.outcome.error.status).toBe(502);
-      const message = textDecoder.decode(answer.outcome.error.body ?? new Uint8Array());
+    expect(response.http?.status).toBe(200);
+    expect(response.outcome.kind).toBe('error');
+    if (response.outcome.kind === 'error') {
+      expect(response.outcome.error.source).toBe('upstream');
+      expect(response.outcome.error.status).toBe(502);
+      const message = textDecoder.decode(response.outcome.error.body ?? new Uint8Array());
       expect(message).toContain('text/html');
       expect(message).toContain('<html><body>EEEE');
       expect(message).toContain('...[truncated]');
@@ -288,10 +288,10 @@ describe('composeUpstreamPipeline and parse-response', () => {
       },
       chatServices,
       {
-        onAnswer: async (answer, host) => {
-          expect(answer.outcome.kind).toBe('stream');
-          if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.open(answer.outcome.stream)) {
+        onResponse: async (res, host) => {
+          expect(res.outcome.kind).toBe('stream');
+          if (res.outcome.kind !== 'stream') return;
+          for await (const item of host.open(res.outcome.stream)) {
             expect(item.ok).toBe(true);
             if (item.ok) chatEvents.push(item.value);
           }
@@ -353,10 +353,10 @@ describe('composeUpstreamPipeline and parse-response', () => {
       },
       anthropicServices,
       {
-        onAnswer: async (answer, host) => {
-          expect(answer.outcome.kind).toBe('stream');
-          if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.open(answer.outcome.stream)) {
+        onResponse: async (res, host) => {
+          expect(res.outcome.kind).toBe('stream');
+          if (res.outcome.kind !== 'stream') return;
+          for await (const item of host.open(res.outcome.stream)) {
             expect(item.ok).toBe(true);
             if (item.ok) anthropicEvents.push(item.value.type);
           }
@@ -399,10 +399,10 @@ describe('composeUpstreamPipeline and parse-response', () => {
       },
       services,
       {
-        onAnswer: async (answer, host) => {
-          expect(answer.outcome.kind).toBe('stream');
-          if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.open(answer.outcome.stream)) {
+        onResponse: async (res, host) => {
+          expect(res.outcome.kind).toBe('stream');
+          if (res.outcome.kind !== 'stream') return;
+          for await (const item of host.open(res.outcome.stream)) {
             items.push(item);
           }
         },
@@ -420,12 +420,12 @@ describe('composeUpstreamPipeline and parse-response', () => {
     const filteredPipeline = composeUpstreamPipeline({
       op: 'openaiEmbeddings',
       before: [createHeaderFilterStage(['x-allowed', /^x-custom-/])],
-      prepare: facts => {
-        seenHeadersFiltered = facts['http.headers'];
+      prepare: req => {
+        seenHeadersFiltered = req['http.headers'];
         return {
           url: 'https://api.example.test/v1/embeddings',
           method: 'POST',
-          headers: facts['http.headers'],
+          headers: req['http.headers'],
           body: null,
           usageModelKey: 'dispatched-variant-model',
         };
@@ -458,8 +458,8 @@ describe('composeUpstreamPipeline and parse-response', () => {
       ['X-Allowed', 'yes'],
       ['X-Custom-Trace', 'trace-1'],
     ]);
-    expect(filteredRun.answer.usageModelKey).toBe('dispatched-variant-model');
-    expect(filteredRun.answer.outcome).toEqual({ kind: 'result', value: { data: [] } });
+    expect(filteredRun.response.usageModelKey).toBe('dispatched-variant-model');
+    expect(filteredRun.response.outcome).toEqual({ kind: 'result', value: { data: [] } });
 
     // When dispatched key matches model.upstreamModelId, usageModelKey is omitted.
     const sameKeyRun = await runUpstreamPipeline(
@@ -472,7 +472,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
       },
       jsonOkServices,
     );
-    expect('usageModelKey' in sameKeyRun.answer).toBe(false);
+    expect('usageModelKey' in sameKeyRun.response).toBe(false);
 
     // On error outcomes, usageModelKey is omitted even when prepare supplied a different key.
     const errorServices = stubUpstreamServices({
@@ -491,15 +491,15 @@ describe('composeUpstreamPipeline and parse-response', () => {
       },
       errorServices,
     );
-    expect(errorRun.answer.outcome.kind).toBe('error');
-    expect('usageModelKey' in errorRun.answer).toBe(false);
+    expect(errorRun.response.outcome.kind).toBe('error');
+    expect('usageModelKey' in errorRun.response).toBe(false);
 
     // Without header filter stage, inbound headers pass straight into prepare unchanged.
     let seenHeadersUnfiltered: HttpHeaders = [];
     const unfilteredPipeline = composeUpstreamPipeline({
       op: 'openaiEmbeddings',
-      prepare: facts => {
-        seenHeadersUnfiltered = facts['http.headers'];
+      prepare: req => {
+        seenHeadersUnfiltered = req['http.headers'];
         return {
           url: 'https://api.example.test/v1/embeddings',
           method: 'POST',
@@ -542,11 +542,11 @@ describe('composeUpstreamPipeline and parse-response', () => {
       }),
     );
     expect(fetchCalled).toBe(false);
-    expect(rejectRun.answer.http).toBeNull();
-    expect(rejectRun.answer.outcome.kind).toBe('error');
-    if (rejectRun.answer.outcome.kind === 'error') {
-      expect(rejectRun.answer.outcome.error.source).toBe('local');
-      expect(rejectRun.answer.outcome.error.status).toBe(400);
+    expect(rejectRun.response.http).toBeNull();
+    expect(rejectRun.response.outcome.kind).toBe('error');
+    if (rejectRun.response.outcome.kind === 'error') {
+      expect(rejectRun.response.outcome.error.source).toBe('local');
+      expect(rejectRun.response.outcome.error.status).toBe(400);
     }
   });
 
@@ -588,8 +588,8 @@ describe('composeUpstreamPipeline and parse-response', () => {
       }),
     );
 
-    expect(countRun.answer.outcome).toEqual({ kind: 'result', value: { input_tokens: 12 } });
-    expect('usageModelKey' in countRun.answer).toBe(false);
+    expect(countRun.response.outcome).toEqual({ kind: 'result', value: { input_tokens: 12 } });
+    expect('usageModelKey' in countRun.response).toBe(false);
 
     const alphaSearchPipeline = composeUpstreamPipeline({
       op: 'alphaSearch',
@@ -615,8 +615,8 @@ describe('composeUpstreamPipeline and parse-response', () => {
       }),
     );
 
-    expect(searchRun.answer.outcome.kind).toBe('result');
-    expect('usageModelKey' in searchRun.answer).toBe(false);
+    expect(searchRun.response.outcome.kind).toBe('result');
+    expect('usageModelKey' in searchRun.response).toBe(false);
   });
 
   test('consumer breaking out of for-await immediately on terminal Err drains cleanly with zero custody leak', async () => {
@@ -664,10 +664,10 @@ describe('composeUpstreamPipeline and parse-response', () => {
       },
       services,
       {
-        onAnswer: async (answer, host) => {
-          expect(answer.outcome.kind).toBe('stream');
-          if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.open(answer.outcome.stream)) {
+        onResponse: async (res, host) => {
+          expect(res.outcome.kind).toBe('stream');
+          if (res.outcome.kind !== 'stream') return;
+          for await (const item of host.open(res.outcome.stream)) {
             if (!item.ok) {
               observedErrorKind = item.error.kind;
               break;
@@ -727,10 +727,10 @@ describe('composeUpstreamPipeline and parse-response', () => {
       },
       services,
       {
-        onAnswer: async (answer, host) => {
-          expect(answer.outcome.kind).toBe('stream');
-          if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.open(answer.outcome.stream)) {
+        onResponse: async (res, host) => {
+          expect(res.outcome.kind).toBe('stream');
+          if (res.outcome.kind !== 'stream') return;
+          for await (const item of host.open(res.outcome.stream)) {
             items.push(item);
           }
         },
@@ -779,7 +779,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
         ),
       }),
     );
-    expect(jsonRun.answer.outcome.kind).toBe('result');
+    expect(jsonRun.response.outcome.kind).toBe('result');
 
     const streamTexts: string[] = [];
     await runUpstreamPipeline(
@@ -797,10 +797,10 @@ describe('composeUpstreamPipeline and parse-response', () => {
         ),
       }),
       {
-        onAnswer: async (answer, host) => {
-          expect(answer.outcome.kind).toBe('stream');
-          if (answer.outcome.kind !== 'stream') return;
-          for await (const item of host.open(answer.outcome.stream)) {
+        onResponse: async (res, host) => {
+          expect(res.outcome.kind).toBe('stream');
+          if (res.outcome.kind !== 'stream') return;
+          for await (const item of host.open(res.outcome.stream)) {
             if (item.ok && 'choices' in item.value) streamTexts.push(item.value.choices[0]?.text ?? '');
           }
         },

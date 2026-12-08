@@ -37,8 +37,8 @@ import {
   encodeJsonBody,
   httpTerminal,
   serializeOpenAIImagesEditsJsonPayload,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   upstreamBaseSpace,
   type UpstreamPipeline,
   type UpstreamPipelineMap,
@@ -72,15 +72,15 @@ const codexDefaultEventStreamContentTypeStage = upstreamBaseSpace.stage.step({
     needs: { 'http.result': required },
     provides: { 'http.result': required },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    const httpResult = answer['http.result'];
-    if (!httpResult.ok) return answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    const httpResult = res['http.result'];
+    if (!httpResult.ok) return res;
     const { head, body } = httpResult.value;
-    if (head.status < 200 || head.status >= 300 || body === null) return answer;
-    if ((getHeader(head.headers, 'content-type') ?? '') !== '') return answer;
+    if (head.status < 200 || head.status >= 300 || body === null) return res;
+    if ((getHeader(head.headers, 'content-type') ?? '') !== '') return res;
     return {
-      ...answer,
+      ...res,
       'http.result': carryResources(
         ok({
           head: {
@@ -98,8 +98,8 @@ const codexDefaultEventStreamContentTypeStage = upstreamBaseSpace.stage.step({
 const createOpenAIResponsesPipeline = (): UpstreamPipeline<'openaiResponses', UpstreamServices> => {
   const space = defineUpstreamOpSpace<'openaiResponses'>();
   return space.compose('chatgpt:openaiResponses', {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, 'chatgpt:openaiResponses:filter-headers'),
       createShapeChatGPTResponsesStage('openaiResponses'),
@@ -118,8 +118,8 @@ const createOpenAIResponsesPipeline = (): UpstreamPipeline<'openaiResponses', Up
 const createOpenAIResponsesCompactPipeline = (): UpstreamPipeline<'openaiResponsesCompact', UpstreamServices> => {
   const space = defineUpstreamOpSpace<'openaiResponsesCompact'>();
   return space.compose('chatgpt:openaiResponsesCompact', {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, 'chatgpt:openaiResponsesCompact:filter-headers'),
       createShapeChatGPTResponsesStage('openaiResponsesCompact'),
@@ -138,7 +138,7 @@ const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamSe
   const prepareStage = space.stage.step({
     name: 'chatgpt:alphaSearch:prepare',
     request: {
-      needs: UPSTREAM_PIPELINE_ENTRY,
+      needs: UPSTREAM_PIPELINE_REQUEST,
       provides: {
         'http.url': required,
         'http.method': required,
@@ -152,9 +152,9 @@ const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamSe
         outcome: required,
       },
     },
-    execute: async (facts, scope) => {
-      const { account } = await readChatGPTActiveAccount(scope.services.repo.upstreams, facts.upstream);
-      const requestId = stringField(facts.payload, 'id') ?? uuidV7();
+    execute: async (req, scope) => {
+      const { account } = await readChatGPTActiveAccount(scope.services.repo.upstreams, req.upstream);
+      const requestId = stringField(req.payload, 'id') ?? uuidV7();
       const identity: ChatGPTRequestIdentity = {
         installationId: account.openaiDeviceId,
         sessionId: requestId,
@@ -163,9 +163,9 @@ const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamSe
         turnId: uuidV7(),
         windowId: `${requestId}:0`,
       };
-      const turnMetadataJson = trimHeader(facts['http.headers'], 'x-codex-turn-metadata');
+      const turnMetadataJson = trimHeader(req['http.headers'], 'x-codex-turn-metadata');
       return await scope.next({
-        ...facts,
+        ...req,
         'http.url': `${CHATGPT_BACKEND_BASE}${CHATGPT_ALPHA_SEARCH_PATH}`,
         'http.method': 'POST',
         'http.headers': buildCodexWireHeaders({
@@ -174,14 +174,14 @@ const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamSe
           turnMetadataJson,
           responsesLite: false,
         }),
-        'http.body': encodeJsonBody({ ...facts.payload, id: requestId, model: facts.model.id }),
+        'http.body': encodeJsonBody({ ...req.payload, id: requestId, model: req.model.id }),
       });
     },
   });
 
   return space.compose('chatgpt:alphaSearch', {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, 'chatgpt:alphaSearch:filter-headers'),
       prepareStage,
@@ -211,7 +211,7 @@ const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImage
   const prepareStage = space.stage.step({
     name: `chatgpt:${op}:prepare`,
     request: {
-      needs: UPSTREAM_PIPELINE_ENTRY,
+      needs: UPSTREAM_PIPELINE_REQUEST,
       provides: {
         'http.url': required,
         'http.method': required,
@@ -228,31 +228,31 @@ const createImagePipeline = <Op extends 'openaiImagesGenerations' | 'openaiImage
         usageModelKey: optional,
       },
     },
-    execute: async (facts, scope) => {
-      const turnId = trimHeader(facts['http.headers'], 'x-codex-image-turn-id') ?? uuidV7();
+    execute: async (req, scope) => {
+      const turnId = trimHeader(req['http.headers'], 'x-codex-image-turn-id') ?? uuidV7();
       const body = encodeBody(
-        facts.payload as Op extends 'openaiImagesEdits' ? Parameters<typeof serializeOpenAIImagesEditsJsonPayload>[0] : Record<string, unknown>,
-        facts.model.id,
+        req.payload as Op extends 'openaiImagesEdits' ? Parameters<typeof serializeOpenAIImagesEditsJsonPayload>[0] : Record<string, unknown>,
+        req.model.id,
       );
-      const answer = await scope.next({
-        ...facts,
+      const res = await scope.next({
+        ...req,
         'http.url': `${CHATGPT_BACKEND_BASE}${path}`,
         'http.method': 'POST',
-        'http.headers': buildImageWireHeaders(facts['http.headers'], turnId),
+        'http.headers': buildImageWireHeaders(req['http.headers'], turnId),
         'http.body': body,
       });
-      const dispatchedModelKey = facts.model.id;
-      const emitUsageModelKey = dispatchedModelKey !== facts.model.upstreamModelId && answer.outcome.kind !== 'error';
+      const dispatchedModelKey = req.model.id;
+      const emitUsageModelKey = dispatchedModelKey !== req.model.upstreamModelId && res.outcome.kind !== 'error';
       return {
-        ...answer,
+        ...res,
         ...(emitUsageModelKey ? { usageModelKey: dispatchedModelKey } : {}),
       };
     },
   });
 
   return space.compose(`chatgpt:${op}`, {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, `chatgpt:${op}:filter-headers`),
       prepareStage,

@@ -471,7 +471,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
   readonly action: OpenAIResponsesWebSearchAction;
 }): Promise<WebSearchCallIR> => {
   const { producerCtx, sessionId, commands, settings, input, action } = args;
-  const answer = await producerCtx.runSubRequest(producerCtx.subRequests.alphaSearch, {
+  const res = await producerCtx.runSubRequest(producerCtx.subRequests.alphaSearch, {
     'http.headers': [],
     payload: {
       id: sessionId,
@@ -481,9 +481,9 @@ const executeAlphaSearchViaSubRequest = async (args: {
     },
   });
 
-  if (answer.outcome.kind === 'error') {
-    const status = protocolErrorStatus(answer.outcome.error, answer.http);
-    const raw = answer.outcome.error.body === null ? '' : utf8Decoder.decode(answer.outcome.error.body);
+  if (res.outcome.kind === 'error') {
+    const status = protocolErrorStatus(res.outcome.error, res.http);
+    const raw = res.outcome.error.body === null ? '' : utf8Decoder.decode(res.outcome.error.body);
     const details = parseAlphaUpstreamError(raw);
     if (details?.name === UNSUPPORTED_LOCAL_WEB_SEARCH_FEATURE_ERROR_NAME) {
       return unsupportedLocalWebSearchFeatureIr(action, details.message);
@@ -491,7 +491,7 @@ const executeAlphaSearchViaSubRequest = async (args: {
     throw new Error(details?.message ?? `OpenAI search upstream returned HTTP ${status}: ${raw}`);
   }
 
-  const raw = utf8Decoder.decode(answer.outcome.value);
+  const raw = utf8Decoder.decode(res.outcome.value);
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;

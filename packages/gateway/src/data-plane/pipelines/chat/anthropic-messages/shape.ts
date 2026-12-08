@@ -201,11 +201,11 @@ export const answerClaudeCodeProbeStage = anthropicMessagesSpace.stage.step({
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    if (!isClaudeCodeProbe(facts.payload.body, facts['http.headers'])) {
-      return await scope.next(facts);
+  execute: async (req, scope) => {
+    if (!isClaudeCodeProbe(req.payload.body, req['http.headers'])) {
+      return await scope.next(req);
     }
-    const model = facts.model.id;
+    const model = req.model.id;
     const stream = createStream(scope, () => (async function* (): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, UpstreamStreamError>> {
       yield ok({
         type: 'message_start',
@@ -404,13 +404,13 @@ export const anthropicMessagesShapeBodyStage = anthropicMessagesSpace.stage.step
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     const shaped = shapeAnthropicMessagesSharedPayload(
-      facts.payload,
-      facts.model.id,
-      facts.model.enabledFlags,
+      req.payload,
+      req.model.id,
+      req.model.enabledFlags,
     );
-    return await scope.next(shaped === facts.payload ? facts : { ...facts, payload: shaped });
+    return await scope.next(shaped === req.payload ? req : { ...req, payload: shaped });
   },
 });
 
@@ -426,13 +426,13 @@ export const anthropicMessagesShapeEgressStage = anthropicMessagesSpace.stage.st
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
-    let body = applyAnthropicRoleCompatibility(facts.payload.body, facts.model.enabledFlags);
-    if (facts.candidate.rules !== undefined) {
-      body = applyRulesToAnthropicMessages(body, facts.candidate.rules);
+  execute: async (req, scope) => {
+    let body = applyAnthropicRoleCompatibility(req.payload.body, req.model.enabledFlags);
+    if (req.candidate.rules !== undefined) {
+      body = applyRulesToAnthropicMessages(body, req.candidate.rules);
     }
-    const payload = body === facts.payload.body ? facts.payload : { ...facts.payload, body };
-    return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+    const payload = body === req.payload.body ? req.payload : { ...req.payload, body };
+    return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });
 

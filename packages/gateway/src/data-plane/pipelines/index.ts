@@ -27,8 +27,8 @@ import {
 } from './chat/openai-responses/index.ts';
 import type {
   GatewayServices,
-  HttpPipelineEntryInput,
-  HttpPipelineEntryOutput,
+  HttpPipelineRequest,
+  HttpPipelineResponse,
 } from './common/index.ts';
 import { createDecisionEntry } from './decision/index.ts';
 import { createOpenAIEmbeddingsEntry } from './embeddings/openai-embeddings/index.ts';
@@ -46,7 +46,7 @@ import {
 import type { CompiledPipeline } from '@floway-dev/pipeline';
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
-type HttpEntry = CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
+type HttpEntry = CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
 
 export interface DataPlanePipelines {
   readonly anthropicMessages: AnthropicMessagesEntries;

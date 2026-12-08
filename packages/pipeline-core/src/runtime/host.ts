@@ -38,7 +38,7 @@ interface ContinuationContext {
   readonly pipeline: PipelineInternal;
   readonly stageIndex: number;
   readonly stage: StepInternal | BoundBranchInternal;
-  readonly testInput: Record<string, unknown> | null;
+  readonly checkedRequest: Record<string, unknown> | null;
 }
 
 interface RunContext {
@@ -137,7 +137,7 @@ const buildStageScope = (
     ) => (nextReq: Record<string, unknown>): Promise<Record<string, unknown>> => {
       assertScopeOpen(state, label);
       if (state.assertions) {
-        assertHandoff(nextReq, continuation.testInput!, reqProvides, reqConsumes, `stage "${continuation.stage.name}" ${label}()`);
+        assertHandoff(nextReq, continuation.checkedRequest!, reqProvides, reqConsumes, `stage "${continuation.stage.name}" ${label}()`);
       }
       let outboundReq = nextReq;
       if (callKind === 'branch') {
@@ -210,7 +210,7 @@ const executeStage = async (
 
   const continuation: ContinuationContext | null = stage.kind === 'terminal'
     ? null
-    : { pipeline, stageIndex, stage, testInput: fromOwner.assertions ? req : null };
+    : { pipeline, stageIndex, stage, checkedRequest: fromOwner.assertions ? req : null };
   const stageScope = buildStageScope(stageState, runContext, stageLog, continuation);
 
   try {
@@ -247,7 +247,7 @@ const executeStage = async (
         if (stageState.assertions) assertExactSpec(res, stage.shortCircuit, `stage "${stage.name}" shortCircuit`);
       }
     } else if (stageState.assertions) {
-      assertHandoff(res, cont.testAnswer!, cont.resProvides!, cont.resConsumes!, `stage "${stage.name}" handoff`);
+      assertHandoff(res, cont.checkedResponse!, cont.resProvides!, cont.resConsumes!, `stage "${stage.name}" handoff`);
     }
 
     const discovered = prepareOutbound(stageState, res);

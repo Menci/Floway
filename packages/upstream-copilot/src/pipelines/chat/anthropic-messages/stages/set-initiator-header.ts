@@ -28,8 +28,8 @@ export const setInitiatorHeaderStage = space.stage.step({
     needs: { payload: required, 'copilot.headers': required },
     provides: { 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
-    const lastMessage = facts.payload.body.messages.at(-1);
+  execute: async (req, scope) => {
+    const lastMessage = req.payload.body.messages.at(-1);
     let initiator: 'user' | 'agent';
     if (lastMessage?.role !== 'user') {
       initiator = 'agent';
@@ -40,8 +40,8 @@ export const setInitiatorHeaderStage = space.stage.step({
     }
 
     return await scope.next({
-      ...facts,
-      'copilot.headers': setHeader(facts['copilot.headers'], 'x-initiator', initiator),
+      ...req,
+      'copilot.headers': setHeader(req['copilot.headers'], 'x-initiator', initiator),
     });
   },
 });

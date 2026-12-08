@@ -105,20 +105,20 @@ export const promoteThinkingDisplayStage = space.stage.step({
     needs: { outcome: required },
     provides: { outcome: required },
   },
-  execute: async (facts, scope) => {
-    const downstreamDisplay = resolveAnthropicMessagesDownstreamThinkingDisplay(facts.payload.body, facts.model.id);
-    const thinking = facts.payload.body.thinking;
+  execute: async (req, scope) => {
+    const downstreamDisplay = resolveAnthropicMessagesDownstreamThinkingDisplay(req.payload.body, req.model.id);
+    const thinking = req.payload.body.thinking;
     const hasActiveThinking = thinking?.type === 'enabled' || thinking?.type === 'adaptive';
     const shouldExposeOmitted = hasActiveThinking && downstreamDisplay === 'omitted';
 
-    let nextFacts = facts;
+    let nextReq = req;
     if (hasActiveThinking && downstreamDisplay !== undefined && downstreamDisplay !== 'full') {
-      nextFacts = {
-        ...facts,
+      nextReq = {
+        ...req,
         payload: {
-          ...facts.payload,
+          ...req.payload,
           body: {
-            ...facts.payload.body,
+            ...req.payload.body,
             thinking: {
               ...thinking,
               display: 'summarized',
@@ -128,10 +128,10 @@ export const promoteThinkingDisplayStage = space.stage.step({
       };
     }
 
-    const answer = await scope.next(nextFacts);
-    if (!shouldExposeOmitted || answer.outcome.kind !== 'stream') return answer;
+    const res = await scope.next(nextReq);
+    if (!shouldExposeOmitted || res.outcome.kind !== 'stream') return res;
 
-    const stream = transformStream(scope, answer.outcome.stream, reader => (async function* () {
+    const stream = transformStream(scope, res.outcome.stream, reader => (async function* () {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -147,7 +147,7 @@ export const promoteThinkingDisplayStage = space.stage.step({
     })());
 
     return {
-      ...answer,
+      ...res,
       outcome: streamOutcome(stream),
     };
   },

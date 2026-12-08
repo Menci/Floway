@@ -7,16 +7,16 @@ import {
   createFailoverStage,
   defineGatewayOpSpace,
   filterResponseHeaders,
-  HTTP_PIPELINE_ENTRY,
-  HTTP_PIPELINE_EXIT,
+  HTTP_PIPELINE_REQUEST,
+  HTTP_PIPELINE_RESPONSE,
   localApiError,
   openaiApiErrorBytes,
   performanceTelemetryForCandidate,
   recordScalarMetering,
   telemetryIdentityForCandidate,
   type GatewayServices,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
   type UsageEntry,
 } from '../common/index.ts';
 import {
@@ -80,8 +80,8 @@ const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
       'http.headers': required,
       'http.body': required,
     },
-    execute: async (facts, scope) => {
-      const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = facts;
+    execute: async (req, scope) => {
+      const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = req;
       let parsedRequest: ParsedRerankRequest;
       try {
         parsedRequest = parseRerankRequest(sourceProtocol, parseRerankJson(rawBody ?? new Uint8Array(0)));
@@ -123,8 +123,8 @@ const resolveRerankCandidatesStage = rerankSpace.stage.step({
     http: required,
     outcome: required,
   },
-  execute: async (facts, scope) => {
-    const model = facts.modelId;
+  execute: async (req, scope) => {
+    const model = req.modelId;
     scope.services.dump?.requestedModel(model);
 
     const { candidates, sawModel } = await enumerateModelCandidates({
@@ -157,10 +157,10 @@ const resolveRerankCandidatesStage = rerankSpace.stage.step({
       };
     }
 
-    const viable = routable.filter(({ target }) => rerankRequestIncompatibility(target.protocol, facts.payload) === null);
+    const viable = routable.filter(({ target }) => rerankRequestIncompatibility(target.protocol, req.payload) === null);
     if (viable.length === 0) {
       const reasons = [...new Set(routable.flatMap(({ target }) => {
-        const reason = rerankRequestIncompatibility(target.protocol, facts.payload);
+        const reason = rerankRequestIncompatibility(target.protocol, req.payload);
         return reason === null ? [] : [reason];
       }))];
       scope.services.dump?.error('gateway');
@@ -174,7 +174,7 @@ const resolveRerankCandidatesStage = rerankSpace.stage.step({
     }
 
     return await scope.next({
-      ...facts,
+      ...req,
       candidates: viable.map(({ candidate }) => candidate),
     });
   },
@@ -196,13 +196,13 @@ const rerankMeteringStage = rerankSpace.stage.step({
     },
     consumes: ['usageModelKey', 'rerankUsage'],
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    const { usageModelKey, rerankUsage, ...rest } = answer;
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    const { usageModelKey, rerankUsage, ...rest } = res;
 
     const entries: UsageEntry[] = [];
     if (rerankUsage !== undefined) {
-      const identity = telemetryIdentityForCandidate(facts.candidate, usageModelKey);
+      const identity = telemetryIdentityForCandidate(req.candidate, usageModelKey);
       const quantities: UsageQuantities = {};
       if (rerankUsage.searchUnits !== undefined) {
         quantities.rerank_searches = parseDecimalString(String(rerankUsage.searchUnits));
@@ -220,8 +220,8 @@ const rerankMeteringStage = rerankSpace.stage.step({
     }
 
     recordScalarMetering(scope, {
-      telemetry: performanceTelemetryForCandidate(facts.candidate, 'rerank', scope.services),
-      outcome: answer.outcome,
+      telemetry: performanceTelemetryForCandidate(req.candidate, 'rerank', scope.services),
+      outcome: res.outcome,
       entries,
       finishedAt: performance.now(),
     });
@@ -252,16 +252,16 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
         rerankUsage: optional,
       },
     },
-    execute: async (facts, scope) => {
-      const answer = await scope.next(facts);
-      if (answer.outcome.kind !== 'result') return answer;
+    execute: async (req, scope) => {
+      const res = await scope.next(req);
+      if (res.outcome.kind !== 'result') return res;
 
-      const target = facts.model.rerankTarget;
+      const target = req.model.rerankTarget;
       if (target === undefined) {
-        throw new Error(`Rerank model ${facts.model.id} has no outbound target`);
+        throw new Error(`Rerank model ${req.model.id} has no outbound target`);
       }
 
-      const bytes = answer.outcome.value;
+      const bytes = res.outcome.value;
       const sameProtocol = sourceProtocol === target.protocol;
 
       if (sameProtocol) {
@@ -273,17 +273,17 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
             `rerank: failed to parse same-protocol 2xx upstream body for ${sourceProtocol}; usage row will be request-only`,
             { error },
           );
-          return { ...answer, rerankUsage: {} };
+          return { ...res, rerankUsage: {} };
         }
         try {
           const measuredUsage = parseRerankUsage(target.protocol, upstreamBody);
-          return { ...answer, rerankUsage: measuredUsage };
+          return { ...res, rerankUsage: measuredUsage };
         } catch (error) {
           scope.log.warn(
             `rerank: failed to parse same-protocol usage for ${sourceProtocol}; usage row will be request-only`,
             { error },
           );
-          return { ...answer, rerankUsage: {} };
+          return { ...res, rerankUsage: {} };
         }
       }
 
@@ -292,18 +292,18 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
         const upstreamBody = JSON.parse(textDecoder.decode(bytes)) as unknown;
         measuredUsage = parseRerankUsage(target.protocol, upstreamBody);
         const canonical = parseRerankResponse(target.protocol, upstreamBody);
-        const rendered = renderRerankResponse(sourceProtocol, target.protocol, canonical, facts.payload);
+        const rendered = renderRerankResponse(sourceProtocol, target.protocol, canonical, req.payload);
         return {
-          ...answer,
+          ...res,
           outcome: { kind: 'result', value: encodeJsonBody(rendered) },
           rerankUsage: measuredUsage,
         };
       } catch (error) {
-        const safeHeaders = answer.http === null
+        const safeHeaders = res.http === null
           ? undefined
-          : filterResponseHeaders(answer.http.headers, { stripContentType: true });
+          : filterResponseHeaders(res.http.headers, { stripContentType: true });
         return {
-          ...answer,
+          ...res,
           outcome: {
             kind: 'error',
             error: jsonProtocolError(
@@ -322,10 +322,10 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
 export const createRerankEntry = (
   sourceProtocol: RerankSourceProtocol,
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> =>
   compile(rerankSpace.compose(`gateway:rerank:${sourceProtocol}`, {
-    request: HTTP_PIPELINE_ENTRY,
-    response: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
     stages: [
       createParseRerankHttpStage(sourceProtocol),
       encodeRerankHttpStage,

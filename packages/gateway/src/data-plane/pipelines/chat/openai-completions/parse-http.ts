@@ -24,13 +24,13 @@ export const parseOpenAICompletionsHttpStage = openaiCompletionsSpace.stage.step
     'http.headers': required,
     'http.body': required,
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     const {
       'http.url': _url,
       'http.method': _method,
       'http.body': rawBody,
       ...rest
-    } = facts;
+    } = req;
 
     const prepared = prepareJsonModelRequest(rawBody ?? new Uint8Array(0), 'OpenAI Completions');
     if (prepared.type === 'invalid') {

@@ -27,7 +27,7 @@ import { readJsonRequest, stubUpstreamModel, stubUpstreamServices, testFetcher }
 import {
   toUpstreamSnapshot,
   type UpstreamOp,
-  type UpstreamPipelineExit,
+  type UpstreamPipelineResponse,
   type UpstreamRecord,
   type UpstreamRequestPayload,
   type UpstreamRuntimeRepo,
@@ -131,7 +131,7 @@ const runOp = async <Op extends UpstreamOp>(
     readonly payload: UpstreamRequestPayload<Op>;
   },
 ): Promise<{
-  readonly answer: UpstreamPipelineExit<Op>;
+  readonly response: UpstreamPipelineResponse<Op>;
   readonly events: OpenAIResponsesStreamEventEx[];
   readonly background: readonly PromiseSettledResult<unknown>[];
 }> => {
@@ -152,11 +152,11 @@ const runOp = async <Op extends UpstreamOp>(
     payload: args.payload,
   }, stubUpstreamServices({ fetcher: () => testFetcher, repo: runtimeRepo }));
 
-  let answer!: UpstreamPipelineExit<Op>;
+  let response!: UpstreamPipelineResponse<Op>;
   try {
-    answer = await call;
-    if (answer.outcome.kind === 'stream') {
-      for await (const item of host.open(answer.outcome.stream)) {
+    response = await call;
+    if (response.outcome.kind === 'stream') {
+      for await (const item of host.open(response.outcome.stream)) {
         if (!item.ok) throw new Error(`Stream failed: ${JSON.stringify(item.error)}`);
         events.push(item.value as OpenAIResponsesStreamEventEx);
       }
@@ -166,7 +166,7 @@ const runOp = async <Op extends UpstreamOp>(
     host.close();
   }
   const background = await Promise.allSettled(bg);
-  return { answer, events, background };
+  return { response, events, background };
 };
 
 const sseResponse = (status = 200): Response => new Response(
@@ -216,13 +216,13 @@ const errorJson = (status: number, body: unknown, extraHeaders: Record<string, s
 describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompact', () => {
   test('refuses non-active state with synthetic 503', async () => {
     seedAccount({ state: 'session_terminated' });
-    const { answer } = await runOp('openaiResponses', {
+    const { response } = await runOp('openaiResponses', {
       model,
       payload: { model: model.id, input: [], stream: true },
     });
-    expect(answer.http).toBeNull();
-    expect(answer.outcome.kind).toBe('error');
-    if (answer.outcome.kind === 'error') expect(answer.outcome.error.status).toBe(503);
+    expect(response.http).toBeNull();
+    expect(response.outcome.kind).toBe('error');
+    if (response.outcome.kind === 'error') expect(response.outcome.error.status).toBe(503);
   });
 
   test('replaces the same quota family on success while preserving unrelated families', async () => {
@@ -238,11 +238,11 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       },
     });
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(sseResponse());
-    const { answer } = await runOp('openaiResponses', {
+    const { response } = await runOp('openaiResponses', {
       model,
       payload: { model: model.id, input: [], stream: true },
     });
-    expect(answer.outcome.kind).toBe('stream');
+    expect(response.outcome.kind).toBe('stream');
     expect(readQuotaEntry()?.premium.data.primary_used_percent).toBe(42);
     expect(readQuotaEntry()?.premium.data.ratelimited_until).toBeUndefined();
     expect(readQuotaEntry()?.other).toEqual(unrelated);
@@ -307,7 +307,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
     upstream.headers.delete('content-type');
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(upstream);
 
-    const { answer, events } = await runOp('openaiResponses', {
+    const { response, events } = await runOp('openaiResponses', {
       model: liteModel,
       headers: [[CHATGPT_RESPONSES_LITE_HEADER, 'false']],
       payload: {
@@ -322,8 +322,8 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       } as unknown as UpstreamRequestPayload<'openaiResponses'>,
     });
 
-    expect(answer.outcome.kind).toBe('stream');
-    expect(getHeader(answer.http?.headers ?? [], CHATGPT_RESPONSES_LITE_HEADER)).toBe('true');
+    expect(response.outcome.kind).toBe('stream');
+    expect(getHeader(response.http?.headers ?? [], CHATGPT_RESPONSES_LITE_HEADER)).toBe('true');
     expect(events[2]).toMatchObject({
       type: 'response.completed',
       response: { ...wireResponse, tools: [tool], instructions: 'Base' },
@@ -359,7 +359,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       return op === 'openaiResponses' ? sseEventsResponse([]) : compactJsonResponse();
     });
 
-    const { answer } = await runOp(op, {
+    const { response } = await runOp(op, {
       model: liteModel,
       payload: {
         model: liteModel.id,
@@ -369,7 +369,7 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       } as unknown as UpstreamRequestPayload<typeof op>,
     });
 
-    expect(answer.outcome.kind).not.toBe('error');
+    expect(response.outcome.kind).not.toBe('error');
     expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(encodeSpy).toHaveBeenCalledTimes(1);
     expect(bodies).toHaveLength(2);
@@ -459,12 +459,12 @@ describe('ChatGPT composed pipelines — openaiResponses & openaiResponsesCompac
       'x-codex-secondary-reset-after-seconds': '7200',
     }));
 
-    const { answer } = await runOp('openaiResponses', {
+    const { response } = await runOp('openaiResponses', {
       model,
       payload: { model: model.id, input: [], stream: true },
     });
-    expect(answer.http?.status).toBe(429);
-    expect(answer.outcome.kind).toBe('error');
+    expect(response.http?.status).toBe(429);
+    expect(response.outcome.kind).toBe('error');
     const stored = readQuotaEntry();
     expect(stored?.premium.data.ratelimited_until).toBe(
       new Date(Date.parse(stored!.premium.data.observed_at) + 3600 * 1000).toISOString(),
@@ -479,17 +479,17 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
       new Response(rawResponse, { status: 200, headers: { 'content-type': 'application/json' } }),
     );
 
-    const { answer } = await runOp('alphaSearch', {
+    const { response } = await runOp('alphaSearch', {
       model: { ...model, upstreamModelId: 'different-catalog-id' },
       headers: [['x-codex-turn-metadata', '{"turn_id":"turn-search"}']],
       payload: { id: 'search-session', commands: { search_query: [{ q: 'Floway' }] } },
     });
 
-    expect(answer.http?.status).toBe(200);
-    expect(answer.usageModelKey).toBeUndefined();
-    expect(answer.outcome.kind).toBe('result');
-    if (answer.outcome.kind === 'result') {
-      expect(new TextDecoder().decode(answer.outcome.value)).toBe(rawResponse);
+    expect(response.http?.status).toBe(200);
+    expect(response.usageModelKey).toBeUndefined();
+    expect(response.outcome.kind).toBe('result');
+    if (response.outcome.kind === 'result') {
+      expect(new TextDecoder().decode(response.outcome.value)).toBe(rawResponse);
     }
 
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
@@ -514,14 +514,14 @@ describe('ChatGPT composed pipelines — alphaSearch & images', () => {
       expires_in: 600,
     }));
 
-    const { answer } = await runOp('openaiImagesGenerations', {
+    const { response } = await runOp('openaiImagesGenerations', {
       model: imageModel,
       payload: { model: imageModel.id, prompt: 'an orange circle' },
     });
 
-    expect(answer.http).toBeNull();
-    expect(answer.outcome.kind).toBe('error');
-    if (answer.outcome.kind === 'error') expect(answer.outcome.error.status).toBe(403);
+    expect(response.http).toBeNull();
+    expect(response.outcome.kind).toBe('error');
+    if (response.outcome.kind === 'error') expect(response.outcome.error.status).toBe(403);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]![0])).toContain('/oauth/token');
   });

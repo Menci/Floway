@@ -20,10 +20,10 @@ export const stripEagerInputStreamingStage = space.stage.step({
     needs: { payload: required },
     provides: { payload: required },
   },
-  execute: async (facts, scope) => {
-    const tools = facts.payload.body.tools;
+  execute: async (req, scope) => {
+    const tools = req.payload.body.tools;
     if (!tools?.some(tool => 'eager_input_streaming' in tool)) {
-      return await scope.next(facts);
+      return await scope.next(req);
     }
 
     const strippedTools = tools.map(tool => {
@@ -35,11 +35,11 @@ export const stripEagerInputStreamingStage = space.stage.step({
     });
 
     return await scope.next({
-      ...facts,
+      ...req,
       payload: {
-        ...facts.payload,
+        ...req.payload,
         body: {
-          ...facts.payload.body,
+          ...req.payload.body,
           tools: strippedTools,
         },
       },

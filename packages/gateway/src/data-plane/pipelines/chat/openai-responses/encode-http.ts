@@ -166,10 +166,10 @@ export const createEncodeOpenAIResponsesHttpStage = (
         'http.body': required,
       },
     },
-    execute: async (facts, scope) => {
-      const { delivery } = facts;
-      const answer = await scope.next(facts);
-      const { http, outcome, ...rest } = answer;
+    execute: async (req, scope) => {
+      const { delivery } = req;
+      const res = await scope.next(req);
+      const { http, outcome, ...rest } = res;
 
       if (outcome.kind === 'error') {
         const rendered = renderUpstreamErrorResponse(outcome.error, {

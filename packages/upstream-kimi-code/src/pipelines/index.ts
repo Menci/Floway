@@ -81,16 +81,16 @@ const kimiCodeActiveProbeStage = upstreamBaseSpace.stage.step({
   response: {
     needs: { http: required },
   },
-  execute: async (facts, scope) => {
-    const answer = await scope.next(facts);
-    if (answer.http !== null) {
-      const config = parseSnapshotConfig(facts.upstream);
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    if (res.http !== null) {
+      const config = parseSnapshotConfig(req.upstream);
       // Quota exhaustion (429) and plan restrictions (403) warrant a current read.
       // https://www.kimi.com/code/docs/en/kimi-code/error-reference.html
-      const forceUsage = answer.http.status === 429 || answer.http.status === 403;
-      detachKimiCodeProbes(facts.upstream, config, scope, forceUsage);
+      const forceUsage = res.http.status === 429 || res.http.status === 403;
+      detachKimiCodeProbes(req.upstream, config, scope, forceUsage);
     }
-    return answer;
+    return res;
   },
 });
 
@@ -109,15 +109,15 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
     op: 'openaiChatCompletions',
     name: 'kimi-code:openai-chat-completions',
     before: [kimiCodeActiveProbeStage],
-    prepare: facts => {
-      const config = parseSnapshotConfig(facts.upstream);
-      const fast = isFastServiceTier(facts.payload.service_tier);
-      const selection = selectKimiCodeModel(facts.model, fast);
-      if (selection === undefined) return err(fastModeRequiredError(facts.model, 'service_tier'));
+    prepare: req => {
+      const config = parseSnapshotConfig(req.upstream);
+      const fast = isFastServiceTier(req.payload.service_tier);
+      const selection = selectKimiCodeModel(req.model, fast);
+      if (selection === undefined) return err(fastModeRequiredError(req.model, 'service_tier'));
       const { modelId, lane } = selection;
       const tier = lane === 'fast' ? FAST_SERVICE_TIER : 'default';
       const wireBody = {
-        ...(fast ? { ...facts.payload, service_tier: tier } : facts.payload),
+        ...(fast ? { ...req.payload, service_tier: tier } : req.payload),
         model: modelId,
         stream: true,
       };
@@ -126,7 +126,7 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
         method: 'POST',
         headers: kimiCodeJsonHeaders(config),
         body: encodeJsonBody(wireBody),
-        ...(modelId !== facts.model.upstreamModelId ? { usageModelKey: modelId } : {}),
+        ...(modelId !== req.model.upstreamModelId ? { usageModelKey: modelId } : {}),
       });
     },
     decode: (bytes, signal, { model, payload }) => {
@@ -144,15 +144,15 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
     op: 'openaiResponses',
     name: 'kimi-code:openai-responses',
     before: [kimiCodeActiveProbeStage],
-    prepare: facts => {
-      const config = parseSnapshotConfig(facts.upstream);
-      const fast = isFastServiceTier(facts.payload.service_tier);
-      const selection = selectKimiCodeModel(facts.model, fast);
-      if (selection === undefined) return err(fastModeRequiredError(facts.model, 'service_tier'));
+    prepare: req => {
+      const config = parseSnapshotConfig(req.upstream);
+      const fast = isFastServiceTier(req.payload.service_tier);
+      const selection = selectKimiCodeModel(req.model, fast);
+      if (selection === undefined) return err(fastModeRequiredError(req.model, 'service_tier'));
       const { modelId, lane } = selection;
       const tier = lane === 'fast' ? FAST_SERVICE_TIER : 'default';
       const wireBody = {
-        ...(fast ? { ...facts.payload, service_tier: tier } : facts.payload),
+        ...(fast ? { ...req.payload, service_tier: tier } : req.payload),
         model: modelId,
         stream: true,
       };
@@ -161,7 +161,7 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
         method: 'POST',
         headers: kimiCodeJsonHeaders(config),
         body: encodeJsonBody(wireBody),
-        ...(modelId !== facts.model.upstreamModelId ? { usageModelKey: modelId } : {}),
+        ...(modelId !== req.model.upstreamModelId ? { usageModelKey: modelId } : {}),
       });
     },
     decode: (bytes, signal, { model, payload }) => {
@@ -178,22 +178,22 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
     op: 'anthropicMessages',
     name: 'kimi-code:anthropic-messages',
     before: [kimiCodeActiveProbeStage],
-    prepare: facts => {
-      const config = parseSnapshotConfig(facts.upstream);
-      const selection = selectMessagesModel(facts.model, facts.payload.body.speed);
+    prepare: req => {
+      const config = parseSnapshotConfig(req.upstream);
+      const selection = selectMessagesModel(req.model, req.payload.body.speed);
       if (!selection.ok) return selection;
       const { modelId } = selection.value;
       const wireBody = {
-        ...kimiCodeMessagesWireBody(facts.payload.body),
+        ...kimiCodeMessagesWireBody(req.payload.body),
         model: modelId,
         stream: true,
       };
       return ok({
         url: kimiCodeUrl(config, '/messages'),
         method: 'POST',
-        headers: kimiCodeJsonHeaders(config, facts.payload.anthropicBeta),
+        headers: kimiCodeJsonHeaders(config, req.payload.anthropicBeta),
         body: encodeJsonBody(wireBody),
-        ...(modelId !== facts.model.upstreamModelId ? { usageModelKey: modelId } : {}),
+        ...(modelId !== req.model.upstreamModelId ? { usageModelKey: modelId } : {}),
       });
     },
     decode: (bytes, signal, { payload }) => {
@@ -208,19 +208,19 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
   anthropicMessagesCountTokens: composeUpstreamPipeline({
     op: 'anthropicMessagesCountTokens',
     name: 'kimi-code:anthropic-messages-count-tokens',
-    prepare: facts => {
-      const config = parseSnapshotConfig(facts.upstream);
-      const selection = selectMessagesModel(facts.model, facts.payload.body.speed);
+    prepare: req => {
+      const config = parseSnapshotConfig(req.upstream);
+      const selection = selectMessagesModel(req.model, req.payload.body.speed);
       if (!selection.ok) return selection;
       const { modelId } = selection.value;
       const wireBody = {
-        ...kimiCodeMessagesWireBody(facts.payload.body),
+        ...kimiCodeMessagesWireBody(req.payload.body),
         model: modelId,
       };
       return ok({
         url: kimiCodeUrl(config, '/messages/count_tokens'),
         method: 'POST',
-        headers: kimiCodeJsonHeaders(config, facts.payload.anthropicBeta),
+        headers: kimiCodeJsonHeaders(config, req.payload.anthropicBeta),
         body: encodeJsonBody(wireBody),
       });
     },

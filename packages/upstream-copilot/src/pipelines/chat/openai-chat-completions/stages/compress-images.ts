@@ -64,11 +64,11 @@ export const compressImagesStage = space.stage.step({
     needs: { payload: required, model: required },
     provides: { payload: required },
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     // Finish this nested activation before starting the upstream call. Its
     // request-local memoizer keys are the full source data URLs, which can be
     // several megabytes each and must not stay live for the response stream.
-    const payload = await compressInlineImages(facts.payload, facts.model.id, scope.services.imageProcessor);
-    return await scope.next(payload === facts.payload ? facts : { ...facts, payload });
+    const payload = await compressInlineImages(req.payload, req.model.id, scope.services.imageProcessor);
+    return await scope.next(payload === req.payload ? req : { ...req, payload });
   },
 });

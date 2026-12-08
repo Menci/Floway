@@ -27,8 +27,8 @@ import {
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   streamOutcome,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type FlagDefaults,
   type UpstreamPlugin,
   type UpstreamStreamError,
@@ -436,13 +436,13 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       defaultFlags: Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults,
       pipelines: {
         openaiImagesGenerations: imgSpace.compose('test:image-stream-upstream', {
-          request: UPSTREAM_PIPELINE_ENTRY,
-          response: UPSTREAM_PIPELINE_EXIT,
+          request: UPSTREAM_PIPELINE_REQUEST,
+          response: UPSTREAM_PIPELINE_RESPONSE,
           stages: [
             imgSpace.stage.terminal({
               name: 'test:image-stream-upstream',
-              request: UPSTREAM_PIPELINE_ENTRY,
-              response: UPSTREAM_PIPELINE_EXIT,
+              request: UPSTREAM_PIPELINE_REQUEST,
+              response: UPSTREAM_PIPELINE_RESPONSE,
               execute: async (req, scope) => {
                 seenImagePayloads.push(req.payload);
                 const stream = createStream<Result<OpenAIImagesStreamItem, UpstreamStreamError>>(scope, () => (async function* () {

@@ -35,8 +35,8 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
         consumes: ['candidates'],
       },
       response: { needs: { outcome: required, bundle: required } },
-      execute: async (facts, scope) => {
-        const { candidates, ...rest } = facts;
+      execute: async (req, scope) => {
+        const { candidates, ...rest } = req;
         for (let i = 0; i < candidates.length; i += 1) {
           const call = scope.next({ ...rest, candidate: candidates[i]! });
           const res = await call;
@@ -54,37 +54,37 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       name: 'provider',
       request: { candidate: required },
       response: { outcome: required, bundle: required },
-      execute: async (facts, scope) => {
+      execute: async (req, scope) => {
         const primary = scope.createResource({
           setup: ({ scope: childScope, control }) => ({
             open: () => ({
               read: () => {
                 control.finish();
-                disposed.push(`primary:${facts.candidate}`);
-                return `${facts.candidate}-chunk`;
+                disposed.push(`primary:${req.candidate}`);
+                return `${req.candidate}-chunk`;
               },
             }),
             dispose: () => {
-              if (childScope.signal.aborted) abortedCandidates.push(facts.candidate);
-              disposed.push(`primary:${facts.candidate}`);
+              if (childScope.signal.aborted) abortedCandidates.push(req.candidate);
+              disposed.push(`primary:${req.candidate}`);
             },
           }),
         });
         const aux1 = scope.createResource({
           setup: () => ({
             open: () => 1,
-            dispose: () => { disposed.push(`aux1:${facts.candidate}`); },
+            dispose: () => { disposed.push(`aux1:${req.candidate}`); },
           }),
         });
         const aux2 = scope.createResource({
           setup: () => ({
             open: () => 2,
-            dispose: () => { disposed.push(`aux2:${facts.candidate}`); },
+            dispose: () => { disposed.push(`aux2:${req.candidate}`); },
           }),
         });
         return {
           outcome: carryResources({
-            kind: facts.candidate === 'first' ? 'retry' : 'resource',
+            kind: req.candidate === 'first' ? 'retry' : 'resource',
             resource: primary,
           }, primary),
           bundle: carryResources({
@@ -137,16 +137,16 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       },
       response: { needs: { status: required } },
       shortCircuit: { status: required, body: required },
-      execute: async (facts, scope) => {
-        const firstCall = scope.next(facts);
+      execute: async (req, scope) => {
+        const firstCall = scope.next(req);
         const firstRes = await firstCall;
         if (firstRes.status !== 401) return firstRes;
 
         scope.cancel(firstCall);
-        if (facts.mode === 'refresh-429') {
+        if (req.mode === 'refresh-429') {
           return { status: 429, body: 'rate-limited' };
         }
-        return await scope.next({ ...facts, token: 'refreshed' });
+        return await scope.next({ ...req, token: 'refreshed' });
       },
     });
 
@@ -154,10 +154,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       name: 'http-end',
       request: { token: required },
       response: { status: required, body: required },
-      execute: async facts => (
-        facts.token === 'expired'
+      execute: async req => (
+        req.token === 'expired'
           ? { status: 401, body: 'unauthorized' }
-          : { status: 200, body: `ok:${facts.token}` }
+          : { status: 200, body: `ok:${req.token}` }
       ),
     });
 
@@ -191,13 +191,13 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       name: 'fake-io',
       request: { mode: required },
       response: { ok: required },
-      execute: async (facts, scope) => {
+      execute: async (req, scope) => {
         observedSignal = scope.signal;
         const onAbort = (): void => {};
         scope.signal.addEventListener('abort', onAbort);
         activeListeners += 1;
         try {
-          if (facts.mode === 'fast') {
+          if (req.mode === 'fast') {
             await fastGate;
             return { ok: true };
           }
@@ -277,10 +277,10 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       name: 'child-end',
       request: { action: required },
       response: { payload: required, lateResource: required },
-      execute: async (facts, scope) => {
-        if (facts.action === 'rejected') throw new Error('immediate-reject');
+      execute: async (req, scope) => {
+        if (req.action === 'rejected') throw new Error('immediate-reject');
         await pendingGate;
-        if (facts.action === 'pending-panic') throw latePanic;
+        if (req.action === 'pending-panic') throw latePanic;
         const lateResource = scope.createResource({
           setup: () => ({
             open: () => 1,
@@ -303,8 +303,8 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       name: 'driver',
       request: { payload: required, action: required },
       response: { payload: required },
-      execute: async (facts, scope) => {
-        const sub = scope.run(childCompiled, { action: facts.action }, {});
+      execute: async (req, scope) => {
+        const sub = scope.run(childCompiled, { action: req.action }, {});
         expect(Object.getPrototypeOf(sub)).toBe(Promise.prototype);
 
         // Invalid call key panics; discard only accepts Resource handles.
@@ -312,16 +312,16 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
         // @ts-expect-error discard accepts only Resource handles, not Promise calls
         expect(() => scope.discard(sub)).toThrow(/Invalid Resource passed to discard/);
 
-        if (facts.action === 'rejected') {
+        if (req.action === 'rejected') {
           await expect(sub).rejects.toThrow('immediate-reject');
           // Cancelling an already-rejected call is a no-op on resources and waitUntil.
           scope.cancel(sub);
-          return { payload: facts.payload.length };
+          return { payload: req.payload.length };
         }
 
         // Cancel while pending.
         scope.cancel(sub);
-        return { payload: facts.payload.length * 10 };
+        return { payload: req.payload.length * 10 };
       },
     });
 
@@ -424,9 +424,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
         name: 'sub-end',
         request: { bug: required },
         response: { ok: required },
-        execute: async facts => {
-          if (facts.bug === 'rejected') throw new Error('sub-fail');
-          if (facts.bug === 'pending') await new Promise(resolve => setTimeout(resolve, 20));
+        execute: async req => {
+          if (req.bug === 'rejected') throw new Error('sub-fail');
+          if (req.bug === 'pending') await new Promise(resolve => setTimeout(resolve, 20));
           return { ok: true };
         },
       })],
@@ -436,32 +436,32 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       name: 'leaky-step',
       request: { needs: { bug: required } },
       response: { needs: { ok: required } },
-      execute: async (facts, scope) => {
-        if (facts.bug === 'two-continuations') {
-          await scope.next(facts);
-          return await scope.next(facts);
+      execute: async (req, scope) => {
+        if (req.bug === 'two-continuations') {
+          await scope.next(req);
+          return await scope.next(req);
         }
-        if (facts.bug === 'no-short-circuit-decl') {
-          const c = scope.next(facts);
+        if (req.bug === 'no-short-circuit-decl') {
+          const c = scope.next(req);
           await c;
           scope.cancel(c);
           return { ok: true } as never;
         }
-        if (facts.bug === 'uncancelled-run') {
+        if (req.bug === 'uncancelled-run') {
           const r = scope.run(subCompiled, { bug: 'ok' }, {});
           await r;
-          return await scope.next(facts);
+          return await scope.next(req);
         }
-        if (facts.bug === 'uncancelled-pending') {
-          void scope.next(facts);
+        if (req.bug === 'uncancelled-pending') {
+          void scope.next(req);
           return { ok: true } as never;
         }
-        if (facts.bug === 'uncancelled-rejected') {
-          const c = scope.next(facts);
+        if (req.bug === 'uncancelled-rejected') {
+          const c = scope.next(req);
           try { await c; } catch { /* intentionally left uncancelled */ }
           return { ok: true } as never;
         }
-        return await scope.next(facts);
+        return await scope.next(req);
       },
     });
 
@@ -469,9 +469,9 @@ describe('Floway child calls, failover, cancellation, and leaks', () => {
       name: 'end',
       request: { bug: required },
       response: { ok: required },
-      execute: async facts => {
-        if (facts.bug === 'uncancelled-rejected') throw new Error('child-err');
-        if (facts.bug === 'uncancelled-pending') await new Promise(resolve => setTimeout(resolve, 5));
+      execute: async req => {
+        if (req.bug === 'uncancelled-rejected') throw new Error('child-err');
+        if (req.bug === 'uncancelled-pending') await new Promise(resolve => setTimeout(resolve, 5));
         return { ok: true };
       },
     });

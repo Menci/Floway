@@ -39,9 +39,9 @@ export const fillEmptyNamespaceDescriptionsStage = defineUpstreamOpSpace<'openai
     needs: { payload: required },
     provides: { payload: required },
   },
-  execute: async (facts, scope) => await scope.next({
-    ...facts,
-    payload: mapOpenAIResponsesTools(facts.payload, fillNamespaceDescription),
+  execute: async (req, scope) => await scope.next({
+    ...req,
+    payload: mapOpenAIResponsesTools(req.payload, fillNamespaceDescription),
   }),
 });
 
@@ -51,11 +51,11 @@ export const fillEmptyNamespaceDescriptionsCompactStage = defineUpstreamOpSpace<
     needs: { payload: required },
     provides: { payload: required },
   },
-  execute: async (facts, scope) => await scope.next({
-    ...facts,
+  execute: async (req, scope) => await scope.next({
+    ...req,
     payload: {
-      ...facts.payload,
-      input: mapInputTools(facts.payload.input),
+      ...req.payload,
+      input: mapInputTools(req.payload.input),
     },
   }),
 });

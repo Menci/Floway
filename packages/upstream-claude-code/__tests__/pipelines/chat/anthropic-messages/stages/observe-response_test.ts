@@ -7,7 +7,7 @@ import { runStepStageContract, stubUpstreamModel, stubUpstreamServices } from '@
 import {
   defineUpstreamOpSpace,
   toUpstreamSnapshot,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_RESPONSE,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -81,7 +81,7 @@ describe('claudeCodeObserveResponseStage', () => {
       space,
       stage: claudeCodeObserveResponseStage,
       requestSpec: { upstream: required, model: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { upstream: required, model: required },
       childResponseSpec: { http: required, outcome: required },
       request: {
@@ -103,10 +103,10 @@ describe('claudeCodeObserveResponseStage', () => {
       }),
     });
 
-    expect(result.answer.http?.status).toBe(400);
-    expect(result.answer.outcome.kind).toBe('error');
-    if (result.answer.outcome.kind === 'error') {
-      expect(JSON.parse(new TextDecoder().decode(result.answer.outcome.error.body!))).toEqual(upstreamBody);
+    expect(result.response.http?.status).toBe(400);
+    expect(result.response.outcome.kind).toBe('error');
+    if (result.response.outcome.kind === 'error') {
+      expect(JSON.parse(new TextDecoder().decode(result.response.outcome.error.body!))).toEqual(upstreamBody);
     }
     expect(result.background).toHaveLength(1);
     const account = currentState().accounts[0];
@@ -123,7 +123,7 @@ describe('claudeCodeObserveResponseStage', () => {
       space,
       stage: claudeCodeObserveResponseStage,
       requestSpec: { upstream: required, model: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { upstream: required, model: required },
       childResponseSpec: { http: required, outcome: required },
       request: {
@@ -144,7 +144,7 @@ describe('claudeCodeObserveResponseStage', () => {
       }),
     });
 
-    expect(result.answer.http?.status).toBe(403);
+    expect(result.response.http?.status).toBe(403);
     expect(result.background).toHaveLength(1);
     expect(currentState().accounts[0].state).toBe('refresh_failed');
     expect(currentState().accounts[0].stateMessage).toMatch(/oauth authentication is currently not allowed/i);
@@ -155,7 +155,7 @@ describe('claudeCodeObserveResponseStage', () => {
       space,
       stage: claudeCodeObserveResponseStage,
       requestSpec: { upstream: required, model: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { upstream: required, model: required },
       childResponseSpec: { http: required, outcome: required },
       request: {
@@ -185,7 +185,7 @@ describe('claudeCodeObserveResponseStage', () => {
       space,
       stage: claudeCodeObserveResponseStage,
       requestSpec: { upstream: required, model: required },
-      responseSpec: UPSTREAM_PIPELINE_EXIT,
+      responseSpec: UPSTREAM_PIPELINE_RESPONSE,
       childRequestSpec: { upstream: required, model: required },
       childResponseSpec: { http: required, outcome: required },
       request: {

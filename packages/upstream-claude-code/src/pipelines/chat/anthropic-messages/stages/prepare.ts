@@ -15,7 +15,7 @@ import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-m
 import {
   defineUpstreamOpSpace,
   encodeJsonBody,
-  UPSTREAM_PIPELINE_ENTRY,
+  UPSTREAM_PIPELINE_REQUEST,
 } from '@floway-dev/upstream';
 
 export const ANTHROPIC_MESSAGES_ENDPOINT = 'https://api.anthropic.com/v1/messages?beta=true';
@@ -30,7 +30,7 @@ const space = defineUpstreamOpSpace<'anthropicMessages'>();
 export const claudeCodePrepareStage = space.stage.step({
   name: 'claude-code:anthropicMessages:prepare',
   request: {
-    needs: UPSTREAM_PIPELINE_ENTRY,
+    needs: UPSTREAM_PIPELINE_REQUEST,
     provides: {
       'http.url': required,
       'http.method': required,
@@ -47,13 +47,13 @@ export const claudeCodePrepareStage = space.stage.step({
       usageModelKey: optional,
     },
   },
-  execute: async (facts, scope) => {
-    const upstreamModelId = (facts.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
-    const baseBody: AnthropicMessagesPayload = { ...facts.payload.body, model: facts.model.id };
+  execute: async (req, scope) => {
+    const upstreamModelId = (req.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
+    const baseBody: AnthropicMessagesPayload = { ...req.payload.body, model: req.model.id };
 
-    const passthroughHeaders: HttpHeaders = facts.payload.anthropicBeta.length > 0
-      ? setHeader(facts['http.headers'], 'anthropic-beta', facts.payload.anthropicBeta.join(','))
-      : deleteHeader(facts['http.headers'], 'anthropic-beta');
+    const passthroughHeaders: HttpHeaders = req.payload.anthropicBeta.length > 0
+      ? setHeader(req['http.headers'], 'anthropic-beta', req.payload.anthropicBeta.join(','))
+      : deleteHeader(req['http.headers'], 'anthropic-beta');
     const looksShaped = isClaudeCodeShapedRequest({
       headers: new Headers(headersToPlainEntries(passthroughHeaders)),
       body: baseBody,
@@ -61,7 +61,7 @@ export const claudeCodePrepareStage = space.stage.step({
 
     const shapedBody = looksShaped
       ? baseBody
-      : applyClaudeCodeMimicry(baseBody, facts.model, facts.upstream.id);
+      : applyClaudeCodeMimicry(baseBody, req.model, req.upstream.id);
 
     let outboundHeaders: HttpHeaders;
     if (looksShaped) {
@@ -83,17 +83,17 @@ export const claudeCodePrepareStage = space.stage.step({
       stream: true,
     };
 
-    const answer = await scope.next({
-      ...facts,
+    const res = await scope.next({
+      ...req,
       'http.url': ANTHROPIC_MESSAGES_ENDPOINT,
       'http.method': 'POST',
       'http.headers': outboundHeaders,
       'http.body': encodeJsonBody(wireBody),
     });
 
-    const emitUsageModelKey = upstreamModelId !== facts.model.upstreamModelId && answer.outcome.kind !== 'error';
+    const emitUsageModelKey = upstreamModelId !== req.model.upstreamModelId && res.outcome.kind !== 'error';
     return {
-      ...answer,
+      ...res,
       ...(emitUsageModelKey ? { usageModelKey: upstreamModelId } : {}),
     };
   },

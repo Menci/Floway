@@ -103,19 +103,19 @@ export const createCompressImagesStage = <Op extends ResponsesOp>(
       needs: { payload: required, model: required },
       provides: { payload: required },
     },
-    execute: async (facts, scope) => {
+    execute: async (req, scope) => {
       // Finish this nested activation before starting the upstream call. Its
       // request-local memoizer keys are the full source data URLs, which can be
       // several megabytes each and must not stay live for the response stream.
       const input = await compressInlineImagesInInput(
-        facts.payload.input,
-        facts.model.id,
+        req.payload.input,
+        req.model.id,
         scope.services.imageProcessor,
       );
       return await scope.next(
-        input === facts.payload.input
-          ? facts
-          : { ...facts, payload: { ...facts.payload, input } },
+        input === req.payload.input
+          ? req
+          : { ...req, payload: { ...req.payload, input } },
       );
     },
   });

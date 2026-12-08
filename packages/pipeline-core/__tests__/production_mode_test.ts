@@ -62,9 +62,9 @@ describe('Floway pipeline production mode (assertions === false)', () => {
       },
     });
 
-    // Runtime entry check is skipped when assertions are disabled (extra undeclared key does not throw).
-    const input = { nested: { count: 7 }, extraRuntimeKey: opaqueTrap } as { nested: { count: number } };
-    const call1 = host.run(scalarPipeline, input, {});
+    // Runtime request check is skipped when assertions are disabled (extra undeclared key does not throw).
+    const request = { nested: { count: 7 }, extraRuntimeKey: opaqueTrap } as { nested: { count: number } };
+    const call1 = host.run(scalarPipeline, request, {});
     const res1 = await call1;
     expect(Object.isFrozen(res1)).toBe(false);
     expect(Object.isFrozen(res1.outcome)).toBe(false);

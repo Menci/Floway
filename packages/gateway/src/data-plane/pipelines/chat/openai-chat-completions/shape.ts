@@ -239,13 +239,13 @@ export const openaiChatCompletionsShapeBodyStage = openaiChatCompletionsSpace.st
       payload: required,
     },
   },
-  execute: async (facts, scope) => {
+  execute: async (req, scope) => {
     const shaped = shapeOpenAIChatCompletionsBodyPayload(
-      facts.payload,
-      facts.model.id,
-      facts.model.enabledFlags,
+      req.payload,
+      req.model.id,
+      req.model.enabledFlags,
     );
-    return await scope.next({ ...facts, payload: shaped });
+    return await scope.next({ ...req, payload: shaped });
   },
 });
 
@@ -433,21 +433,21 @@ export const openaiChatCompletionsShapeEgressStage = openaiChatCompletionsSpace.
     needs: { outcome: required },
     provides: { outcome: required },
   },
-  execute: async (facts, scope) => {
-    const flags = facts.model.enabledFlags;
-    let payload = applyOpenAIChatRoleCompatibility(facts.payload, flags);
-    if (facts.candidate.rules !== undefined) {
-      payload = applyRulesToOpenAIChatCompletions(payload, facts.candidate.rules);
+  execute: async (req, scope) => {
+    const flags = req.model.enabledFlags;
+    let payload = applyOpenAIChatRoleCompatibility(req.payload, flags);
+    if (req.candidate.rules !== undefined) {
+      payload = applyRulesToOpenAIChatCompletions(payload, req.candidate.rules);
     }
     const isDeepSeek = hasFlag(flags, 'vendor-deepseek');
     if (isDeepSeek) payload = normalizeVendorDeepSeekOutbound(payload);
     if (hasFlag(flags, 'vendor-qwen')) payload = normalizeVendorQwenOutbound(payload);
     if (hasFlag(flags, 'vendor-mistral')) payload = normalizeVendorMistralOutbound(payload);
 
-    const answer = await scope.next(payload === facts.payload ? facts : { ...facts, payload });
-    if (!isDeepSeek || answer.outcome.kind !== 'stream') return answer;
+    const res = await scope.next(payload === req.payload ? req : { ...req, payload });
+    if (!isDeepSeek || res.outcome.kind !== 'stream') return res;
 
-    const wrapped = transformStream(scope, answer.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = transformStream(scope, res.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -467,7 +467,7 @@ export const openaiChatCompletionsShapeEgressStage = openaiChatCompletionsSpace.
     })());
 
     return {
-      ...answer,
+      ...res,
       outcome: streamOutcome(wrapped),
     };
   },
@@ -557,14 +557,14 @@ export const openaiChatCompletionsNormalizeUsageStage = openaiChatCompletionsSpa
     needs: { outcome: required },
     provides: { outcome: required },
   },
-  execute: async (facts, scope) => {
-    const declaredExclusive = hasFlag(facts.model.enabledFlags, 'usage-exclusive-cached-tokens');
-    const identity = `${facts.upstream.id}/${facts.model.id}`;
+  execute: async (req, scope) => {
+    const declaredExclusive = hasFlag(req.model.enabledFlags, 'usage-exclusive-cached-tokens');
+    const identity = `${req.upstream.id}/${req.model.id}`;
 
-    const answer = await scope.next(facts);
-    if (answer.outcome.kind !== 'stream') return answer;
+    const res = await scope.next(req);
+    if (res.outcome.kind !== 'stream') return res;
 
-    const wrapped = transformStream(scope, answer.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
+    const wrapped = transformStream(scope, res.outcome.stream, reader => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, UpstreamStreamError>> {
       try {
         for await (const item of reader) {
           if (!item.ok) {
@@ -602,7 +602,7 @@ export const openaiChatCompletionsNormalizeUsageStage = openaiChatCompletionsSpa
     })());
 
     return {
-      ...answer,
+      ...res,
       outcome: streamOutcome(wrapped),
     };
   },

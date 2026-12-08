@@ -7,8 +7,8 @@ import {
   createParseResponseStage,
   defineUpstreamOpSpace,
   httpTerminal,
-  UPSTREAM_PIPELINE_ENTRY,
-  UPSTREAM_PIPELINE_EXIT,
+  UPSTREAM_PIPELINE_REQUEST,
+  UPSTREAM_PIPELINE_RESPONSE,
   type UpstreamPipeline,
   type UpstreamPipelineMap,
   type UpstreamServices,
@@ -33,8 +33,8 @@ export const CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST = [
 const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages', UpstreamServices> => {
   const space = defineUpstreamOpSpace<'anthropicMessages'>();
   return space.compose('claude-code:anthropicMessages', {
-    request: UPSTREAM_PIPELINE_ENTRY,
-    response: UPSTREAM_PIPELINE_EXIT,
+    request: UPSTREAM_PIPELINE_REQUEST,
+    response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
       createHeaderFilterStage(
         CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST,

@@ -52,8 +52,8 @@ import {
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
 import { buildUpstreamTargetsForOp, createDispatchUpstreamStage } from '../../common/dispatch-upstream.ts';
 import { createFailoverStage } from '../../common/failover.ts';
-import { HTTP_PIPELINE_ENTRY, HTTP_PIPELINE_EXIT } from '../../common/http-encode.ts';
-import type { HttpPipelineEntryInput, HttpPipelineEntryOutput } from '../../common/http-host.ts';
+import { HTTP_PIPELINE_REQUEST, HTTP_PIPELINE_RESPONSE } from '../../common/http-encode.ts';
+import type { HttpPipelineRequest, HttpPipelineResponse } from '../../common/http-host.ts';
 import {
   createMeteringStage,
   requestOnlyUsageEntry,
@@ -64,8 +64,8 @@ import { defineGatewayOpSpace, type GatewayServices } from '../../common/space.t
 import { isOpenAIResponsesFirstOutputToken } from '../common/first-output-token.ts';
 import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
 import {
-  CHAT_BODY_ENTRY,
-  CHAT_BODY_EXIT,
+  CHAT_BODY_REQUEST,
+  CHAT_BODY_RESPONSE,
   type ChatBodyPipeline,
   type ChatPeerBodies,
 } from '../common/space.ts';
@@ -97,8 +97,8 @@ export interface OpenAIResponsesEntriesDeps extends OpenAIResponsesPipelineDeps 
 }
 
 export interface OpenAIResponsesEntries {
-  readonly httpEntry: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
-  readonly compactEntry: CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices>;
+  readonly httpEntry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
+  readonly compactEntry: CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices>;
   readonly webSocketEntry: OpenAIResponsesWebSocketEntry;
   readonly createWebSocketHandler: (
     options?: Omit<OpenAIResponsesWebSocketHandlerDeps, 'entry'>,
@@ -110,8 +110,8 @@ export const createOpenAIResponsesEgress = (
   plugins: readonly UpstreamPlugin[],
 ): ChatBodyPipeline<'openaiResponses'> =>
   openaiResponsesBodySpace.compose('gateway:openai-responses:egress', {
-    request: CHAT_BODY_ENTRY,
-    response: CHAT_BODY_EXIT,
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       createMeteringStage<'openaiResponses'>({
         name: 'openai-responses:metering',
@@ -167,30 +167,30 @@ export const createOpenAIResponsesEgress = (
 
 const dispatchTargetStage = openaiResponsesBodySpace.stage.branch({
   name: 'openai-responses:route-body',
-  request: CHAT_BODY_ENTRY,
-  shortCircuit: CHAT_BODY_EXIT,
+  request: CHAT_BODY_REQUEST,
+  shortCircuit: CHAT_BODY_RESPONSE,
   to: {
     self: {
       response: {
-        needs: CHAT_BODY_EXIT,
+        needs: CHAT_BODY_RESPONSE,
       },
     },
     anthropicMessages: createTranslateEdge(defineGatewayOpSpace<'anthropicMessages'>()),
     geminiGenerateContent: createTranslateEdge(defineGatewayOpSpace<'geminiGenerateContent'>()),
     openaiChatCompletions: createTranslateEdge(defineGatewayOpSpace<'openaiChatCompletions'>()),
   },
-  execute: async (facts, scope) => {
-    const targetApi = openaiResponsesTarget.pick(facts.model.endpoints);
+  execute: async (req, scope) => {
+    const targetApi = openaiResponsesTarget.pick(req.model.endpoints);
     if (targetApi === 'openaiResponses') {
-      return await scope.to.self(facts);
+      return await scope.to.self(req);
     }
 
     if (targetApi === 'anthropicMessages') {
       const translated = await executePairwiseTranslation({
         sourceApi: 'openaiResponses',
         targetApi: 'anthropicMessages',
-        candidate: facts.candidate,
-        payload: facts.payload,
+        candidate: req.candidate,
+        payload: req.payload,
         scope,
         translate: async (payload, options) => {
           const trip = await routeOpenAIResponsesViaAnthropicMessages({ ...payload, stream: true as const }, options);
@@ -198,17 +198,17 @@ const dispatchTargetStage = openaiResponsesBodySpace.stage.branch({
           return { ...trip, target: { body: trip.target, anthropicBeta: [] } };
         },
         renderInputError: error => openaiResponsesInputProtocolError(error),
-        callTarget: targetPayload => scope.to.anthropicMessages({ ...facts, payload: targetPayload }),
+        callTarget: targetPayload => scope.to.anthropicMessages({ ...req, payload: targetPayload }),
       });
-      return translated.answer;
+      return translated.response;
     }
 
     if (targetApi === 'geminiGenerateContent') {
       const translated = await executePairwiseTranslation({
         sourceApi: 'openaiResponses',
         targetApi: 'geminiGenerateContent',
-        candidate: facts.candidate,
-        payload: facts.payload,
+        candidate: req.candidate,
+        payload: req.payload,
         scope,
         translate: async (payload, options) => {
           const trip = await routeOpenAIResponsesViaGeminiGenerateContent({ ...payload, stream: true as const }, options);
@@ -217,16 +217,16 @@ const dispatchTargetStage = openaiResponsesBodySpace.stage.branch({
           return { ...trip, target };
         },
         renderInputError: error => openaiResponsesInputProtocolError(error),
-        callTarget: targetPayload => scope.to.geminiGenerateContent({ ...facts, payload: targetPayload }),
+        callTarget: targetPayload => scope.to.geminiGenerateContent({ ...req, payload: targetPayload }),
       });
-      return translated.answer;
+      return translated.response;
     }
 
     const translated = await executePairwiseTranslation({
       sourceApi: 'openaiResponses',
       targetApi: 'openaiChatCompletions',
-      candidate: facts.candidate,
-      payload: facts.payload,
+      candidate: req.candidate,
+      payload: req.payload,
       scope,
       translate: async (payload, options) => {
         const trip = await routeOpenAIResponsesViaOpenAIChatCompletions({ ...payload, stream: true as const }, options);
@@ -239,9 +239,9 @@ const dispatchTargetStage = openaiResponsesBodySpace.stage.branch({
         };
       },
       renderInputError: error => openaiResponsesInputProtocolError(error),
-      callTarget: targetPayload => scope.to.openaiChatCompletions({ ...facts, payload: targetPayload }),
+      callTarget: targetPayload => scope.to.openaiChatCompletions({ ...req, payload: targetPayload }),
     });
-    return translated.answer;
+    return translated.response;
   },
 });
 
@@ -251,8 +251,8 @@ export const createOpenAIResponsesBody = (
   const egress = createOpenAIResponsesEgress(deps.plugins);
 
   return openaiResponsesBodySpace.compose('gateway:openai-responses:body', {
-    request: CHAT_BODY_ENTRY,
-    response: CHAT_BODY_EXIT,
+    request: CHAT_BODY_REQUEST,
+    response: CHAT_BODY_RESPONSE,
     stages: [
       normalizeAssistantInputStage,
       agentMessageShimStage,
@@ -275,16 +275,16 @@ export const createOpenAIResponsesBody = (
 
 const httpEnterBodyStage = openaiResponsesHttpSpace.stage.branch({
   name: 'openai-responses:enter-body',
-  request: CHAT_BODY_ENTRY,
+  request: CHAT_BODY_REQUEST,
   to: {
     body: {
       space: openaiResponsesBodySpace,
       response: {
-        needs: CHAT_BODY_EXIT,
+        needs: CHAT_BODY_RESPONSE,
       },
     },
   },
-  execute: async (facts, scope) => await scope.to.body(facts),
+  execute: async (req, scope) => await scope.to.body(req),
 });
 
 export const createOpenAIResponsesEntries = (
@@ -293,8 +293,8 @@ export const createOpenAIResponsesEntries = (
   const body = deps.body ?? createOpenAIResponsesBody(deps);
 
   const httpPipeline = openaiResponsesHttpSpace.compose('gateway:openai-responses', {
-    request: HTTP_PIPELINE_ENTRY,
-    response: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAIResponsesHttpStage,
       encodeOpenAIResponsesHttpStage,
@@ -424,10 +424,10 @@ export {
   INTERRUPT_UPSTREAM_ABORT_WARNING_MS,
   KEEP_ALIVE_EVENT_TYPE,
   type OpenAIResponsesWebSocketEntry,
-  type OpenAIResponsesWebSocketEntryInput,
-  type OpenAIResponsesWebSocketEntryOutput,
   type OpenAIResponsesWebSocketHandlerDeps,
   type OpenAIResponsesWebSocketHandlers,
+  type OpenAIResponsesWebSocketRequest,
+  type OpenAIResponsesWebSocketResponse,
   type OpenAIResponsesWebSocketSocket,
   type OpenAIResponsesWebSocketUpgradeResolver,
 } from './websocket.ts';

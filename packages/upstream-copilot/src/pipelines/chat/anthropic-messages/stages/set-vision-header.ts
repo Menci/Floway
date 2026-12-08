@@ -34,14 +34,14 @@ export const setVisionHeaderStage = space.stage.step({
     needs: { payload: required, 'copilot.headers': required },
     provides: { 'copilot.headers': required },
   },
-  execute: async (facts, scope) => {
-    if (!facts.payload.body.messages.some(message => contentHasImage(message.content))) {
-      return await scope.next(facts);
+  execute: async (req, scope) => {
+    if (!req.payload.body.messages.some(message => contentHasImage(message.content))) {
+      return await scope.next(req);
     }
 
     return await scope.next({
-      ...facts,
-      'copilot.headers': setHeader(facts['copilot.headers'], 'copilot-vision-request', 'true'),
+      ...req,
+      'copilot.headers': setHeader(req['copilot.headers'], 'copilot-vision-request', 'true'),
     });
   },
 });

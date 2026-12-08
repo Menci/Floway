@@ -89,33 +89,33 @@ export interface UpstreamResponse<Op extends UpstreamOp> extends UpstreamBaseRes
   outcome: UpstreamOutcome<Op>;
 }
 
-export const UPSTREAM_PIPELINE_ENTRY = {
+export const UPSTREAM_PIPELINE_REQUEST = {
   'http.headers': required,
   upstream: required,
   model: required,
   payload: required,
 } as const;
 
-export const UPSTREAM_PIPELINE_EXIT = {
+export const UPSTREAM_PIPELINE_RESPONSE = {
   http: required,
   outcome: required,
   usageModelKey: optional,
 } as const;
 
-export type UpstreamPipelineEntry<Op extends UpstreamOp> = PickSpec<
+export type UpstreamPipelineRequest<Op extends UpstreamOp> = PickSpec<
   UpstreamRequest<Op>,
-  typeof UPSTREAM_PIPELINE_ENTRY
+  typeof UPSTREAM_PIPELINE_REQUEST
 >;
 
-export type UpstreamPipelineExit<Op extends UpstreamOp> = PickSpec<
+export type UpstreamPipelineResponse<Op extends UpstreamOp> = PickSpec<
   UpstreamResponse<Op>,
-  typeof UPSTREAM_PIPELINE_EXIT
+  typeof UPSTREAM_PIPELINE_RESPONSE
 >;
 
 export type UpstreamPipeline<
   Op extends UpstreamOp,
   S extends UpstreamServices = UpstreamServices,
-> = Pipeline<UpstreamPipelineEntry<Op>, UpstreamPipelineExit<Op>, S>;
+> = Pipeline<UpstreamPipelineRequest<Op>, UpstreamPipelineResponse<Op>, S>;
 
 export type UpstreamPipelineMap = {
   readonly [Op in UpstreamOp]?: UpstreamPipeline<Op, UpstreamServices>;

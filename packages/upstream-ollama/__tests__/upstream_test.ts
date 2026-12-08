@@ -8,8 +8,8 @@ import {
   toUpstreamSnapshot,
   type Fetcher,
   type UpstreamOp,
-  type UpstreamPipelineEntry,
-  type UpstreamPipelineExit,
+  type UpstreamPipelineRequest,
+  type UpstreamPipelineResponse,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
@@ -67,10 +67,10 @@ const tagsAndShow = async (request: Request): Promise<Response> => {
 
 const runOllamaPipeline = async <Op extends UpstreamOp>(
   op: Op,
-  facts: UpstreamPipelineEntry<Op>,
+  req: UpstreamPipelineRequest<Op>,
   fetcher: Fetcher,
-  onAnswer?: (answer: UpstreamPipelineExit<Op>, host: HostScope) => void | Promise<void>,
-): Promise<UpstreamPipelineExit<Op>> => {
+  onResponse?: (res: UpstreamPipelineResponse<Op>, host: HostScope) => void | Promise<void>,
+): Promise<UpstreamPipelineResponse<Op>> => {
   const compiled = compile(ollamaUpstreamPlugin.pipelines[op]!);
   const bgTasks: Promise<unknown>[] = [];
   const host = createHostScope({
@@ -79,13 +79,13 @@ const runOllamaPipeline = async <Op extends UpstreamOp>(
       bgTasks.push(promise);
     },
   });
-  let call: Promise<UpstreamPipelineExit<Op>> | null = null;
-  let answer!: UpstreamPipelineExit<Op>;
+  let call: Promise<UpstreamPipelineResponse<Op>> | null = null;
+  let res!: UpstreamPipelineResponse<Op>;
   let completed = false;
   try {
-    call = host.run(compiled, facts, stubUpstreamServices({ fetcher: () => fetcher }));
-    answer = await call;
-    if (onAnswer !== undefined) await onAnswer(answer, host);
+    call = host.run(compiled, req, stubUpstreamServices({ fetcher: () => fetcher }));
+    res = await call;
+    if (onResponse !== undefined) await onResponse(res, host);
     completed = true;
   } finally {
     if (call !== null) host.cancel(call);
@@ -100,7 +100,7 @@ const runOllamaPipeline = async <Op extends UpstreamOp>(
   }
   const background = await Promise.allSettled(bgTasks);
   expect(background.every(item => item.status === 'fulfilled')).toBe(true);
-  return answer;
+  return res;
 };
 
 describe('ollamaUpstreamPlugin', () => {
@@ -176,7 +176,7 @@ describe('ollamaUpstreamPlugin', () => {
 
     let observedHeaders: Headers | undefined;
     let observedForm: FormData | undefined;
-    const answer = await runOllamaPipeline(
+    const res = await runOllamaPipeline(
       'openaiAudioTranscriptions',
       {
         'http.headers': [],
@@ -200,9 +200,9 @@ describe('ollamaUpstreamPlugin', () => {
       },
     );
 
-    expect(answer.outcome.kind).toBe('result');
-    if (answer.outcome.kind === 'result') {
-      expect(JSON.parse(textDecoder.decode(answer.outcome.value))).toEqual({ text: 'hello' });
+    expect(res.outcome.kind).toBe('result');
+    if (res.outcome.kind === 'result') {
+      expect(JSON.parse(textDecoder.decode(res.outcome.value))).toEqual({ text: 'hello' });
     }
     expect(observedForm?.get('model')).toBe('qwen-audio:latest');
     expect(observedHeaders?.get('authorization')).toBe('Bearer ollama_test');
@@ -219,7 +219,7 @@ describe('ollamaUpstreamPlugin', () => {
     let chatBody: { model: string; stream: boolean; max_tokens?: number; max_completion_tokens?: number } | undefined;
 
     const errors: string[] = [];
-    const answer = await runOllamaPipeline(
+    const res = await runOllamaPipeline(
       'openaiChatCompletions',
       {
         'http.headers': [['x-client-leak', 'drop']],
@@ -244,7 +244,7 @@ describe('ollamaUpstreamPlugin', () => {
       },
     );
 
-    expect('usageModelKey' in answer).toBe(false);
+    expect('usageModelKey' in res).toBe(false);
     expect(errors).toEqual(['incomplete']);
     expect(chatUrl).toBe('https://ollama.com/v1/chat/completions');
     expect(chatHeaders?.get('Authorization')).toBe('Bearer ollama_test');
@@ -268,7 +268,7 @@ describe('ollamaUpstreamPlugin', () => {
     const rawBody = '{"answers":[{"type":"noul","name":"ok","noul":0.95}]}';
     let observedUrl = '';
 
-    const answer = await runOllamaPipeline(
+    const res = await runOllamaPipeline(
       'decision',
       {
         'http.headers': [],
@@ -287,10 +287,10 @@ describe('ollamaUpstreamPlugin', () => {
     );
 
     expect(observedUrl).toBe('https://ollama.com/v1/systemone');
-    expect(answer.outcome.kind).toBe('result');
-    if (answer.outcome.kind === 'result') {
-      expect(answer.outcome.value).toBeInstanceOf(Uint8Array);
-      expect(textDecoder.decode(answer.outcome.value)).toBe(rawBody);
+    expect(res.outcome.kind).toBe('result');
+    if (res.outcome.kind === 'result') {
+      expect(res.outcome.value).toBeInstanceOf(Uint8Array);
+      expect(textDecoder.decode(res.outcome.value)).toBe(rawBody);
     }
   });
 
@@ -318,9 +318,9 @@ describe('ollamaUpstreamPlugin', () => {
       return jsonResponse({ ok: true });
     };
 
-    const drain = async <Op extends UpstreamOp>(answer: UpstreamPipelineExit<Op>, host: HostScope) => {
-      if (answer.outcome.kind === 'stream') {
-        for await (const item of host.open(answer.outcome.stream)) expect(item.ok).toBe(true);
+    const drain = async <Op extends UpstreamOp>(res: UpstreamPipelineResponse<Op>, host: HostScope) => {
+      if (res.outcome.kind === 'stream') {
+        for await (const item of host.open(res.outcome.stream)) expect(item.ok).toBe(true);
       }
     };
 

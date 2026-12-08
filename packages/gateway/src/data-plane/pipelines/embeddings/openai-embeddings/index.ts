@@ -8,14 +8,14 @@ import {
   createMeteringStage,
   createResolveCandidatesStage,
   defineGatewayOpSpace,
-  HTTP_PIPELINE_ENTRY,
-  HTTP_PIPELINE_EXIT,
+  HTTP_PIPELINE_REQUEST,
+  HTTP_PIPELINE_RESPONSE,
   localApiError,
   openaiApiErrorBytes,
   usageEntryFromTokenUsage,
   type GatewayServices,
-  type HttpPipelineEntryInput,
-  type HttpPipelineEntryOutput,
+  type HttpPipelineRequest,
+  type HttpPipelineResponse,
 } from '../../common/index.ts';
 import {
   compile,
@@ -55,8 +55,8 @@ const parseOpenAIEmbeddingsHttpStage = embeddingsSpace.stage.step({
     'http.headers': required,
     'http.body': required,
   },
-  execute: async (facts, scope) => {
-    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = facts;
+  execute: async (req, scope) => {
+    const { 'http.url': _url, 'http.method': _method, 'http.body': rawBody, ...rest } = req;
     const invalid = (message: string) => {
       scope.services.dump?.error('gateway');
       return {
@@ -95,10 +95,10 @@ const encodeOpenAIEmbeddingsHttpStage = createEncodeScalarHttpStage<'openaiEmbed
 
 export const createOpenAIEmbeddingsEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineEntryInput, HttpPipelineEntryOutput, GatewayServices> =>
+): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> =>
   compile(embeddingsSpace.compose('gateway:openai-embeddings', {
-    request: HTTP_PIPELINE_ENTRY,
-    response: HTTP_PIPELINE_EXIT,
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAIEmbeddingsHttpStage,
       encodeOpenAIEmbeddingsHttpStage,
