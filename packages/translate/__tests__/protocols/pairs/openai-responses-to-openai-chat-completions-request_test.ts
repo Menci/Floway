@@ -284,3 +284,54 @@ test('buildTargetPayload keeps grouped tool results contiguous before lifted ima
     { type: 'image_url', image_url: { url: 'https://example.com/inspection.png', detail: 'original' } },
   ]);
 });
+
+test('buildTargetPayload keeps parallel tool outputs contiguous when developer and user messages interleave', async () => {
+  const result = await buildWithTestSidecar({
+    model: 'gpt-test',
+    input: [
+      { type: 'message', role: 'user', content: 'Inspect both images' },
+      { type: 'function_call', call_id: 'call_img_1', name: 'view_image', arguments: '{"path":"a.png"}', status: 'completed' },
+      { type: 'function_call', call_id: 'call_img_2', name: 'view_image', arguments: '{"path":"b.png"}', status: 'completed' },
+      {
+        type: 'function_call_output',
+        call_id: 'call_img_1',
+        output: [{ type: 'input_image', image_url: 'data:image/png;base64,AAAA', detail: 'original' }],
+      },
+      { type: 'message', role: 'developer', content: '<image_resize_notice>a.png resized</image_resize_notice>' },
+      {
+        type: 'function_call_output',
+        call_id: 'call_img_2',
+        output: [
+          { type: 'input_text', text: 'loaded b.png' },
+          { type: 'input_image', image_url: 'data:image/png;base64,BBBB', detail: 'high' },
+        ],
+      },
+      { type: 'message', role: 'user', content: 'Compare them' },
+    ],
+  });
+
+  assertEquals(result.target.messages, [
+    { role: 'user', content: 'Inspect both images' },
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [
+        { id: 'call_img_1', type: 'function', function: { name: 'view_image', arguments: '{"path":"a.png"}' } },
+        { id: 'call_img_2', type: 'function', function: { name: 'view_image', arguments: '{"path":"b.png"}' } },
+      ],
+    },
+    { role: 'tool', tool_call_id: 'call_img_1', content: 'Image output is attached in the following user message.' },
+    { role: 'tool', tool_call_id: 'call_img_2', content: 'loaded b.png' },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Image output from tool call call_img_1:' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA', detail: 'original' } },
+        { type: 'text', text: 'Image output from tool call call_img_2:' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,BBBB', detail: 'high' } },
+      ],
+    },
+    { role: 'developer', content: '<image_resize_notice>a.png resized</image_resize_notice>' },
+    { role: 'user', content: 'Compare them' },
+  ]);
+});

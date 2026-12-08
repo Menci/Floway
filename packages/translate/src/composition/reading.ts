@@ -36,12 +36,9 @@ export const resolveReading = async <AssistantTurn, Resolved>(
   const append = (input: readonly IRInputTurn[]): void => {
     for (const turn of input) {
       const previous = turns.at(-1);
-      // Instructions and system/developer messages retain their source boundaries. Other
-      // adjacent client pieces belong to the same turn, including server
-      // results followed by the client's next message.
-      if (previous?.kind === 'client' && turn.kind === 'client'
-        && !previous.items.some(item => item.type === 'instruction' || item.type === 'message' && item.role !== 'user')
-        && !turn.items.some(item => item.type === 'instruction' || item.type === 'message' && item.role !== 'user')) {
+      // Adjacent client turns collapse into one ordered run so target writers
+      // see every item between assistant boundaries together.
+      if (previous?.kind === 'client' && turn.kind === 'client') {
         turns[turns.length - 1] = { kind: 'client', items: [...previous.items, ...turn.items] };
       } else {
         turns.push(turn);

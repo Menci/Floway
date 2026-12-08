@@ -57,6 +57,22 @@ test('custom result status reaches the Responses wire from the IR failure marker
   expect(output.input).toEqual([{ type: 'custom_tool_call_output', call_id: 'c', output: 'failed', status: 'incomplete' }]);
 });
 
+test('Responses target preserves developer messages interleaved between parallel tool results', () => {
+  const output = openaiResponsesConversationFromIR([{
+    kind: 'client',
+    items: [
+      { type: 'tool_result', tool_kind: 'function', call_id: 'c1', output: 'img' },
+      { type: 'message', role: 'developer', content: [{ type: 'text', text: '<image_resize_notice>resized</image_resize_notice>' }] },
+      { type: 'tool_result', tool_kind: 'function', call_id: 'c2', output: 'ok' },
+    ],
+  }], false);
+  expect(output.input).toEqual([
+    { type: 'function_call_output', call_id: 'c1', output: 'img', status: 'completed' },
+    { type: 'message', role: 'developer', content: '<image_resize_notice>resized</image_resize_notice>' },
+    { type: 'function_call_output', call_id: 'c2', output: 'ok', status: 'completed' },
+  ]);
+});
+
 test.each([
   { type: 'future_format', syntax: 'lark', definition: 'start: "ok"' },
 ])('preserves unrecognized custom format in IR and rejects it at target writing: %j', async format => {

@@ -233,6 +233,10 @@ interface AnthropicMessagesConversation {
   readonly system: AnthropicMessagesTextBlockParam[];
 }
 
+type AnthropicMessagesClientTailSegment =
+  | { readonly role: 'user'; readonly blocks: AnthropicMessagesUserContentBlock[] }
+  | { readonly role: 'system'; readonly content: string | AnthropicMessagesTextBlockParam[] };
+
 export const anthropicMessagesConversationFromIR = (
   turns: readonly IRInputTurnWithCallIds[],
   leading: boolean,
@@ -245,10 +249,6 @@ export const anthropicMessagesConversationFromIR = (
     role: 'user',
     content: blocks.length === 1 && blocks[0].type === 'text' ? blocks[0].text : blocks,
   });
-  // Turn boundaries control user-message grouping; item kinds do not create new client turns.
-  const append = (blocks: AnthropicMessagesUserContentBlock[]): void => {
-    if (blocks.length > 0) messages.push(userMessage(blocks));
-  };
   for (const turn of turns) {
     if (turn.kind === 'assistant') {
       hoisting = false;
@@ -263,7 +263,18 @@ export const anthropicMessagesConversationFromIR = (
       continue;
     }
     const toolResultBlocks: AnthropicMessagesUserContentBlock[] = [];
-    const userBlocks: AnthropicMessagesUserContentBlock[] = [];
+    const tailSegments: AnthropicMessagesClientTailSegment[] = [];
+    const appendSystemMessage = (content: readonly IRInputTextPart[]): void => {
+      // Messages states a system message's content as a non-empty block list
+      // or a bare string; an empty message is the empty string.
+      const blocks = systemContent(content);
+      tailSegments.push({ role: 'system', content: blocks.length === 0 ? '' : blocks });
+    };
+    const appendUserBlocks = (blocks: readonly AnthropicMessagesUserContentBlock[]): void => {
+      const previous = tailSegments.at(-1);
+      if (previous?.role === 'user') previous.blocks.push(...blocks);
+      else tailSegments.push({ role: 'user', blocks: [...blocks] });
+    };
     for (const item of turn.items) {
       if (item.type === 'instruction') {
         if (hoisting) {
@@ -271,8 +282,7 @@ export const anthropicMessagesConversationFromIR = (
           hoisting = false;
           continue;
         }
-        const blocks = systemContent(item.content);
-        messages.push({ role: 'system', content: blocks.length === 0 ? '' : blocks });
+        appendSystemMessage(item.content);
         continue;
       }
       if (item.type === 'message' && item.role !== 'user') {
@@ -280,20 +290,35 @@ export const anthropicMessagesConversationFromIR = (
           system.push(...systemContent(item.content));
           continue;
         }
-        // Messages states a system message's content as a non-empty block list
-        // or a bare string; an empty message is the empty string.
-        const blocks = systemContent(item.content);
-        messages.push({ role: 'system', content: blocks.length === 0 ? '' : blocks });
+        appendSystemMessage(item.content);
         continue;
       }
       hoisting = false;
       if (item.type === 'tool_result') {
-        toolResultBlocks.push({ type: 'tool_result', tool_use_id: item.call_id, content: toolResultContent(item.output), ...(item.is_error === true ? { is_error: true } : {}) });
+        toolResultBlocks.push({
+          type: 'tool_result',
+          tool_use_id: item.call_id,
+          content: toolResultContent(item.output),
+          ...(item.is_error === true ? { is_error: true } : {}),
+        });
       } else {
-        userBlocks.push(...userContent(item as Extract<IRInputClientItem, { type: 'message'; role: 'user' }>));
+        appendUserBlocks(userContent(item));
       }
     }
-    append([...toolResultBlocks, ...userBlocks]);
+    // Messages requires every `tool_result` answering the preceding assistant
+    // turn to appear first in the immediately following `user` message.
+    // https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
+    if (toolResultBlocks.length > 0) {
+      if (tailSegments[0]?.role === 'user') {
+        tailSegments[0].blocks.unshift(...toolResultBlocks);
+      } else {
+        tailSegments.unshift({ role: 'user', blocks: toolResultBlocks });
+      }
+    }
+    for (const segment of tailSegments) {
+      if (segment.role === 'system') messages.push({ role: 'system', content: segment.content });
+      else messages.push(userMessage(segment.blocks));
+    }
   }
   return { messages, system };
 };
