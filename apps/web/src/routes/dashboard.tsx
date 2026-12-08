@@ -1,9 +1,11 @@
 import { NavigationRegular } from '@fluentui/react-icons';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Navigate,
   redirect,
+  useLocation,
   useMatches,
+  useNavigationType,
   useOutlet,
   useOutletContext,
 } from 'react-router';
@@ -22,6 +24,7 @@ import { ScrollArea } from '../components/ui/scroll-area';
 import { fluentComponents } from '../fluent';
 import { isDashboardWorkspaceHandle } from '../lib/dashboard-route-handle';
 import { prefersReducedMotion } from '../lib/reduced-motion';
+import { readRestoredScrollTop, saveScrollPosition } from '../lib/scroll-restoration';
 import { useAuthStore } from '../stores/auth-store';
 import { PAGE_ENTER_EASING, PAGE_ENTER_MS, PAGE_ENTER_OFFSET_PX } from '../winui/motion';
 
@@ -84,14 +87,7 @@ function DashboardShell({ user }: { user: AuthUser }) {
   // The scroller belongs to the page, not the shell, so a held page keeps its
   // own scroll position while it leaves. Its content box is the one box in this
   // chain whose parent has a height for the workspace percentage to resolve.
-  const page = <ScrollArea
-    axes="vertical"
-    className="h-full min-h-0"
-    contentClassName={workspace ? 'h-full' : 'min-h-full'}
-    noTabIndex
-  >
-    <div className={`${workspace ? SCROLLPORT_FILL_CLASS : ''} p-[22px_var(--floway-page-inset)_var(--floway-page-inset)] max-[680px]:p-4`}>{outlet}</div>
-  </ScrollArea>;
+  const page = <DashboardPageScroller workspace={workspace}>{outlet}</DashboardPageScroller>;
   const frames = usePageFrames(page);
 
   return (
@@ -145,3 +141,47 @@ function DashboardShell({ user }: { user: AuthUser }) {
 }
 
 export const useDashboardOutletContext = (): DashboardOutletContext => useOutletContext<DashboardOutletContext>();
+
+function DashboardPageScroller({ children, workspace }: { children: ReactNode; workspace: boolean }) {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const viewportRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const target = readRestoredScrollTop(navigationType, location);
+    const restoreTarget = target !== null && target > 0 ? target : null;
+    let restoring = restoreTarget !== null;
+    if (restoreTarget !== null) {
+      viewport.scrollTop = restoreTarget;
+    }
+    const onScroll = () => {
+      if (restoring) return;
+      saveScrollPosition(location.key, location.pathname, viewport.scrollTop);
+    };
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    let rafId: number | null = null;
+    if (restoreTarget !== null) {
+      rafId = window.requestAnimationFrame(() => {
+        viewport.scrollTop = restoreTarget;
+        restoring = false;
+      });
+    }
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      viewport.removeEventListener('scroll', onScroll);
+      saveScrollPosition(location.key, location.pathname, restoring && restoreTarget !== null ? restoreTarget : viewport.scrollTop, true);
+    };
+  }, [location, navigationType]);
+
+  return <ScrollArea
+    axes="vertical"
+    className="h-full min-h-0"
+    contentClassName={workspace ? 'h-full' : 'min-h-full'}
+    noTabIndex
+    ref={viewportRef}
+  >
+    <div className={`${workspace ? SCROLLPORT_FILL_CLASS : ''} p-[22px_var(--floway-page-inset)_var(--floway-page-inset)] max-[680px]:p-4`}>{children}</div>
+  </ScrollArea>;
+}
