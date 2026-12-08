@@ -9,14 +9,16 @@
 //      user-agent, GitHub 404 (unreleased version), network error
 //
 // The bundled snapshot is a frozen copy of
-//   https://github.com/openai/codex/blob/b1e72963c3b71a9265a551e54beff078384efed9/codex-rs/models-manager/models.json
-// (Apache-2.0). It is the working fallback for cold starts, clients running
-// unreleased prerelease builds, and operators behind network egress
-// restrictions. Refresh it whenever a newer Codex commit ships material
+//   https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/models-manager/models.json
+// (`rust-v0.174.0`, Apache-2.0). It is the working fallback for cold starts,
+// clients running unreleased prerelease builds, and operators behind network
+// egress restrictions. Refresh it whenever a newer Codex commit ships material
 // changes that clients need before the next release tag contains them:
 //   curl -sf https://raw.githubusercontent.com/openai/codex/<COMMIT>/codex-rs/models-manager/models.json \
 //     > packages/gateway/src/data-plane/codex/catalog/bundled.json
-// then bump the commit permalink in this comment to match.
+// then bump the commit permalink in this comment and re-audit
+// `synthesized-base-instructions.ts` against the leading flagship model's
+// `instructions_template` in the refreshed snapshot.
 
 import bundledCatalog from './catalog/bundled.json' with { type: 'json' };
 
