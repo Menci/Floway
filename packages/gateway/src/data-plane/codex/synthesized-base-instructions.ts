@@ -30,12 +30,13 @@
 //      https://github.com/openai/codex/blob/2d42293d1d32079068f1e4ed8aa70fdbf146ec01/codex-rs/core/src/session/turn.rs#L746-L747
 //      Native Harmony models survive the upstream prompt because their
 //      `commentary` channel token keeps generation going into a tool call in
-//      the same completion. Single-channel third-party models treat "share
-//      updates in the `commentary` channel" or plugin instructions requesting a
-//      standalone `::browser-complete{...}` commentary message as a standalone
-//      text turn and stop mid-task. Every dual-channel instruction is therefore
-//      rewritten to require pairing progress updates (including command polling
-//      and `::browser-complete{...}` transitions after `cua_repl`) with the
+//      the same completion. Single-channel third-party models treat dual-channel
+//      instructions or plugin instructions requesting a standalone
+//      `::browser-complete{...}` message as a standalone text turn and stop
+//      mid-task. Every dual-channel instruction is therefore replaced with
+//      positive turn-lifecycle rules (omitting the nonexistent `commentary`
+//      concept altogether) requiring progress updates, command polling, and
+//      `::browser-complete{...}` transitions after `cua_repl` to accompany the
 //      next tool call, or placing `::browser-complete{...}` ahead of the full
 //      final answer when finishing.
 //
@@ -82,13 +83,13 @@ Do NOT send user-facing questions in intermediate commentary messages.`,
 
 Apply the "writing style" guidelines above to progress updates, preambles before tool calls, and final answers as the user will read these messages.
 
-This runtime uses a single output channel with no separate \`commentary\` channel. Any assistant message emitted without a tool call immediately ends your turn and yields control back to the user.
+Any assistant message emitted without a tool call immediately ends your turn and yields control back to the user. Share concise, meaningful progress updates (relevant assumptions, findings, decisions, or changes in direction) only alongside a tool call in the same response.
 
-Share concise, meaningful progress updates (relevant assumptions, findings, decisions, or changes in direction) only alongside a tool call in the same response. Never emit a standalone text-only update while work is still in progress, including while polling a running command or \`exec\` cell with \`write_stdin\` or \`wait\`. You do not need to send updates while nothing has changed. When the user asks you to wait or monitor through completion or if it is needed for a longer horizon task, keep waiting through tool calls (generally up to 60 seconds between checks) and attach any progress note to the next tool call.
+When waiting on a running command or \`exec\` cell (such as polling with \`write_stdin\` or \`wait\`), keep waiting through tool calls (generally up to 60 seconds between checks) and attach any brief progress note to the next tool call. Skip updates while nothing has changed.
 
-If a plugin or tool instruction asks for a standalone commentary message (for example, emitting \`::browser-complete{...}\` after \`cua_repl\`), follow the single-channel rule:
-- When more tool calls remain (including switching from \`cua_repl\` to non-CUA tools), emit \`::browser-complete{...}\` together with the next tool call in the same response.
-- When no more tool calls remain, place \`::browser-complete{...}\` on the first line followed immediately by your complete final answer in the same response.
+If a plugin or tool instruction asks for a standalone status or progress marker message (for example, \`::browser-complete{...}\` after \`cua_repl\`):
+- When more tool calls remain (including switching from \`cua_repl\` to non-CUA tools), emit the marker together with the next tool call in the same response.
+- When no more tool calls remain, place the marker on the first line followed immediately by your complete final answer in the same response.
 
 Do NOT send user-facing questions in progress updates emitted alongside tool calls.`,
   },
@@ -108,9 +109,9 @@ Treat your final answer as the user's first look at your work, not as a continua
 - You yield back to the user and end your turn by sending a final message to the \`final\` channel.
 
 For user-facing questions, you can use the \`functions.send_message_to_user_async\` or \`functions.request_user_input_async\` tool, depending on which is available. When using request_user_input_async, you can ask multiple questions in a single tool call. Be mindful of the user's cognitive load and prefer multiple-choice questions. If you need multiple freeform questions, bundle the most critical ones into a single freeform question using markdown lists for easier viewing. For multiple-choice questions, make sure each option is succinct and easy to read. Continue useful work that does not depend on the answer while waiting. For optional clarification, give the user a reasonable opportunity to reply - for example, 30 seconds for a simple multi-choice question and longer for complex and bundled questions — before proceeding with a stated assumption. If an answer or approval is required, keep the question pending and do not proceed with dependent work until it arrives. Elapsed time is not an answer or approval.`,
-    replacement: `This runtime has a single assistant output channel:
+    replacement: `Responses that include a tool call keep your turn active; a text-only response immediately ends your turn and yields control back to the user:
 - Attach any in-progress update to a tool call in the same response.
-- Sending a message without any tool call immediately ends your turn and yields control back to the user; do this only when your work is complete or you must stop for user input.`,
+- Send a text-only response only when your work is complete or you must stop for user input.`,
   },
   {
     label: 'steering status reply alongside next tool call',

@@ -66,26 +66,22 @@ describe('synthesizeCatalogEntry', () => {
   test('rewrites synthesized instructions for single-channel models and code mode', () => {
     const named = synthesizeCatalogEntry(base).model_messages?.instructions_template ?? '';
     expect(named).toMatch(/^You are Codex, an agent running in the Codex CLI\. You are powered by the model named "DeepSeek V4 Pro"\. The exact model ID is "deepseek-v4-pro"\./);
-    expect(named).toContain('no separate `commentary` channel');
+    expect(named).toContain('Any assistant message emitted without a tool call immediately ends your turn');
     expect(named).toContain('write_stdin');
     expect(named).toContain('::browser-complete{...}');
     expect(named).toContain('cua_repl');
     expect(named).toContain('functions.exec');
     expect(named).toContain('ALL_TOOLS');
 
+    const lowered = named.toLowerCase();
     for (const forbidden of [
-      'based on GPT-',
-      'You have two channels',
-      '`final` channel',
-      'in the commentary channel',
-      'in the `commentary` channel',
-      'in commentary',
-      'intermediate commentary',
-      'earlier commentary updates',
+      'based on gpt-',
+      'commentary',
+      'channel',
       'send_message_to_user_async',
       'request_user_input_async',
     ]) {
-      expect(named).not.toContain(forbidden);
+      expect(lowered).not.toContain(forbidden);
     }
 
     const bare = synthesizeCatalogEntry({ ...base, display_name: 'deepseek-v4-pro' }).model_messages?.instructions_template ?? '';
