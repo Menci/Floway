@@ -47,17 +47,49 @@ describe('synthesizeCatalogEntry', () => {
     expect(entry.input_modalities).toEqual(['text']);
     expect(entry.supports_image_detail_original).toBe(false);
     expect(entry.web_search_tool_type).toBe('text');
+    expect(entry.tool_mode).toBe('code_mode_only');
+    expect(entry.apply_patch_tool_type).toBe('freeform');
+    expect(entry.supports_search_tool).toBe(true);
+    expect(entry.include_skills_usage_instructions).toBe(false);
+    expect(entry.include_plugin_usage_instructions).toBe(false);
+    expect(entry.include_apps_usage_instructions).toBe(false);
     expect(entry.multi_agent_version).toBe('v2');
     expect(entry.supported_reasoning_levels).toEqual([]);
     expect(entry.service_tiers).toEqual([]);
-    // Synthesized models get a vendored Codex-CLI agent prompt (adapted from
-    // openai/codex's gpt-5.5 entry) — see synthesized-base-instructions.ts.
-    // The opening paragraph names the routed model so an introspection
-    // question resolves against it rather than the "Codex" persona's
-    // trained-in GPT lineage association.
+    // Synthesized models derive their Codex-CLI agent prompt from the bundled
+    // flagship entry (`gpt-6.2-sol`) — see synthesized-base-instructions.ts.
     expect(Object.hasOwn(entry, 'base_instructions')).toBe(false);
     expect(entry.model_messages?.instructions_template).toContain('DeepSeek V4 Pro');
     expect(entry.model_messages?.instructions_template).toContain('deepseek-v4-pro');
+  });
+
+  test('rewrites synthesized instructions for single-channel models and code mode', () => {
+    const named = synthesizeCatalogEntry(base).model_messages?.instructions_template ?? '';
+    expect(named).toMatch(/^You are Codex, an agent running in the Codex CLI\. You are powered by the model named "DeepSeek V4 Pro"\. The exact model ID is "deepseek-v4-pro"\./);
+    expect(named).toContain('no separate `commentary` channel');
+    expect(named).toContain('write_stdin');
+    expect(named).toContain('::browser-complete{...}');
+    expect(named).toContain('cua_repl');
+    expect(named).toContain('functions.exec');
+    expect(named).toContain('ALL_TOOLS');
+
+    for (const forbidden of [
+      'based on GPT-',
+      'You have two channels',
+      '`final` channel',
+      'in the commentary channel',
+      'in the `commentary` channel',
+      'in commentary',
+      'intermediate commentary',
+      'earlier commentary updates',
+      'send_message_to_user_async',
+      'request_user_input_async',
+    ]) {
+      expect(named).not.toContain(forbidden);
+    }
+
+    const bare = synthesizeCatalogEntry({ ...base, display_name: 'deepseek-v4-pro' }).model_messages?.instructions_template ?? '';
+    expect(bare).toMatch(/^You are Codex, an agent running in the Codex CLI\. You are powered by the model "deepseek-v4-pro"\./);
   });
 
   test('strips legacy base_instructions from matched catalog entries', () => {
