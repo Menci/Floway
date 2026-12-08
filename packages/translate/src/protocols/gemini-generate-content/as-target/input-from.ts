@@ -341,8 +341,8 @@ const buildConversation = (
         continue;
       }
       if (item.type === 'instruction' || (item.type === 'message' && item.role !== 'user')) {
-        // GenerateContent `contents` only admits `'user'` and `'model'` roles; non-leading
-        // system/developer turns lower inline into user text parts.
+        // GenerateContent `contents` only admits `'user'` and `'model'` roles; non-hoisted
+        // instruction/system/developer items lower inline into user text parts.
         (hoisting ? systemParts : userParts).push(...item.content.flatMap(part => (part.text === '' ? [] : [{ text: part.text }])));
         if (item.type === 'instruction') hoisting = false;
         continue;

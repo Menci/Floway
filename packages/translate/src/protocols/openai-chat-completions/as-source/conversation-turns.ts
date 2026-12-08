@@ -4,7 +4,7 @@ export type OpenAIChatCompletionsConversationMessage = OpenAIChatCompletionsMess
 export type OpenAIChatCompletionsConversationTurn =
   | { role: 'assistant'; items: [OpenAIChatCompletionsAssistantMessage | OpenAIChatCompletionsAssistantMessageEx] }
   | { role: 'client'; items: Exclude<OpenAIChatCompletionsMessage, { role: 'assistant' }>[] };
-// Each assistant message forms its own turn; adjacent non-assistant messages form one client turn.
+
 export const partitionOpenAIChatCompletionsTurns = (messages: readonly OpenAIChatCompletionsConversationMessage[]): OpenAIChatCompletionsConversationTurn[] => {
   const turns: OpenAIChatCompletionsConversationTurn[] = [];
   for (const message of messages) {

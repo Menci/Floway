@@ -12,6 +12,7 @@ import type {
   AnthropicMessagesImageSource,
   AnthropicMessagesMessage,
   AnthropicMessagesPayload,
+  AnthropicMessagesSystemMessage,
   AnthropicMessagesTextBlockParam,
   AnthropicMessagesToolResultContentBlock,
   AnthropicMessagesUserContentBlock,
@@ -224,9 +225,10 @@ const toolChoiceForTools = (choice: IRInputToolChoice | undefined, tools: readon
 
 /**
  * Only the first conversation segment may hoist an instruction or leading
- * system/developer messages into top-level system blocks. Their text-part
- * boundaries are preserved; later system messages stay in place, including
- * after a restored assistant turn.
+ * system/developer messages into top-level `system` blocks. Their text-part
+ * boundaries are preserved; later system messages stay inline in `messages`
+ * (after any `tool_result` blocks in the same client turn), including after a
+ * restored assistant turn.
  */
 interface AnthropicMessagesConversation {
   readonly messages: AnthropicMessagesMessage[];
@@ -235,7 +237,7 @@ interface AnthropicMessagesConversation {
 
 type AnthropicMessagesClientTailSegment =
   | { readonly role: 'user'; readonly blocks: AnthropicMessagesUserContentBlock[] }
-  | { readonly role: 'system'; readonly content: string | AnthropicMessagesTextBlockParam[] };
+  | AnthropicMessagesSystemMessage;
 
 export const anthropicMessagesConversationFromIR = (
   turns: readonly IRInputTurnWithCallIds[],
@@ -264,33 +266,17 @@ export const anthropicMessagesConversationFromIR = (
     }
     const toolResultBlocks: AnthropicMessagesUserContentBlock[] = [];
     const tailSegments: AnthropicMessagesClientTailSegment[] = [];
-    const appendSystemMessage = (content: readonly IRInputTextPart[]): void => {
-      // Messages states a system message's content as a non-empty block list
-      // or a bare string; an empty message is the empty string.
-      const blocks = systemContent(content);
-      tailSegments.push({ role: 'system', content: blocks.length === 0 ? '' : blocks });
-    };
-    const appendUserBlocks = (blocks: readonly AnthropicMessagesUserContentBlock[]): void => {
-      const previous = tailSegments.at(-1);
-      if (previous?.role === 'user') previous.blocks.push(...blocks);
-      else tailSegments.push({ role: 'user', blocks: [...blocks] });
-    };
     for (const item of turn.items) {
-      if (item.type === 'instruction') {
+      if (item.type === 'instruction' || (item.type === 'message' && item.role !== 'user')) {
+        const blocks = systemContent(item.content);
         if (hoisting) {
-          system.push(...systemContent(item.content));
-          hoisting = false;
-          continue;
+          system.push(...blocks);
+          if (item.type === 'instruction') hoisting = false;
+        } else {
+          // Messages states a system message's content as a non-empty block list
+          // or a bare string; an empty message is the empty string.
+          tailSegments.push({ role: 'system', content: blocks.length === 0 ? '' : blocks });
         }
-        appendSystemMessage(item.content);
-        continue;
-      }
-      if (item.type === 'message' && item.role !== 'user') {
-        if (hoisting) {
-          system.push(...systemContent(item.content));
-          continue;
-        }
-        appendSystemMessage(item.content);
         continue;
       }
       hoisting = false;
@@ -302,7 +288,10 @@ export const anthropicMessagesConversationFromIR = (
           ...(item.is_error === true ? { is_error: true } : {}),
         });
       } else {
-        appendUserBlocks(userContent(item));
+        const blocks = userContent(item);
+        const previous = tailSegments.at(-1);
+        if (previous?.role === 'user') previous.blocks.push(...blocks);
+        else tailSegments.push({ role: 'user', blocks });
       }
     }
     // Messages requires every `tool_result` answering the preceding assistant
@@ -316,8 +305,7 @@ export const anthropicMessagesConversationFromIR = (
       }
     }
     for (const segment of tailSegments) {
-      if (segment.role === 'system') messages.push({ role: 'system', content: segment.content });
-      else messages.push(userMessage(segment.blocks));
+      messages.push(segment.role === 'system' ? segment : userMessage(segment.blocks));
     }
   }
   return { messages, system };

@@ -11,11 +11,10 @@ export const partitionAnthropicMessagesTurns = (messages: readonly AnthropicMess
     if (message.role === 'assistant') {
       if (previous?.role === 'assistant') previous.items.push(message);
       else turns.push({ role: 'assistant', items: [message] });
-    } else if (previous?.role === 'client') {
-      previous.items.push(message);
-    } else {
-      turns.push({ role: 'client', items: [message] });
+      continue;
     }
+    if (previous?.role === 'client') previous.items.push(message);
+    else turns.push({ role: 'client', items: [message] });
   }
   return turns;
 };

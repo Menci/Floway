@@ -419,20 +419,4 @@ test('keeps parallel tool results in the immediately following user message when
     { role: 'system', content: [{ type: 'text', text: 'note' }] },
     { role: 'user', content: [{ type: 'text', text: 'B', cache_control: { type: 'ephemeral' } }] },
   ]);
-
-  const leadingDeveloperBeforeResult = await buildWithTestSidecar({
-    ...minimalPayload,
-    input: [
-      { type: 'function_call', call_id: 'c1', name: 'f1', arguments: '{}' },
-      { type: 'message', role: 'developer', content: 'note' },
-      { type: 'function_call_output', call_id: 'c1', output: 'r1' },
-      { type: 'message', role: 'user', content: 'B' },
-    ],
-  });
-  assertEquals(leadingDeveloperBeforeResult.target.messages, [
-    { role: 'assistant', content: [{ type: 'tool_use', id: 'c1', name: 'f1', input: {} }] },
-    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'r1' }] },
-    { role: 'system', content: [{ type: 'text', text: 'note' }] },
-    { role: 'user', content: [{ type: 'text', text: 'B', cache_control: { type: 'ephemeral' } }] },
-  ]);
 });

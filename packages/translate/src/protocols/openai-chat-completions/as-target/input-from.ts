@@ -142,24 +142,11 @@ const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): Op
   }];
 };
 
-const openaiChatCompletionsNonToolMessage = (
-  item: Exclude<IRInputClientItemWithCallIds, IRInputToolResultItemWithCallId>,
-): OpenAIChatCompletionsMessage => {
-  if (item.type === 'message' && item.role === 'user') return { role: 'user', content: userContent(item) };
-  return {
-    role: item.type === 'instruction' ? 'system' : item.role,
-    content: item.content.length === 1
-      ? item.content[0].text
-      : item.content.length === 0
-        ? ''
-        : item.content.map(part => ({ type: 'text' as const, text: part.text })),
-  };
-};
-
-// Chat Completions requires every `tool`/`function` response answering an
-// assistant turn to follow it contiguously, before any lifted attachments or
+// Chat Completions requires `tool` messages answering an assistant turn's
+// `tool_calls` to follow it contiguously, so every `tool_result` response
+// (`tool` or legacy `function`) is emitted before any lifted attachments or
 // interleaved user/system/developer messages.
-// https://platform.openai.com/docs/guides/function-calling
+// https://github.com/openai/openai-cookbook/blob/0aaed0f1d32f83a43732c9cc23283a037a801782/examples/How_to_call_functions_with_chat_models.ipynb#L879
 const clientMessages = (
   items: readonly IRInputClientItemWithCallIds[],
   legacyCallNames: ReadonlyMap<IRInputToolResultItemWithCallId, string>,
@@ -181,7 +168,18 @@ const clientMessages = (
         : { role: 'function', name: legacyCallName, content: projected.content });
       continue;
     }
-    trailingMessages.push(openaiChatCompletionsNonToolMessage(item));
+    if (item.type === 'message' && item.role === 'user') {
+      trailingMessages.push({ role: 'user', content: userContent(item) });
+      continue;
+    }
+    trailingMessages.push({
+      role: item.type === 'instruction' ? 'system' : item.role,
+      content: item.content.length === 1
+        ? item.content[0].text
+        : item.content.length === 0
+          ? ''
+          : item.content.map(part => ({ type: 'text' as const, text: part.text })),
+    });
   }
   return [
     ...toolMessages,

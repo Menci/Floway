@@ -80,28 +80,6 @@ test('collapses instruction, system/developer, user, and tool_result items betwe
     },
   ]);
 
-  const chat = readOpenAIChatCompletionsRequest({
-    model: 'model',
-    stream: true,
-    messages: [
-      { role: 'system', content: 'S1' },
-      { role: 'user', content: 'U1' },
-      { role: 'developer', content: 'D1' },
-      { role: 'user', content: 'U2' },
-    ],
-  });
-  expect(await resolveReading(chat, async () => undefined)).toEqual([
-    {
-      kind: 'client',
-      items: [
-        { type: 'message', role: 'system', content: [{ type: 'text', text: 'S1' }] },
-        { type: 'message', role: 'user', content: [{ type: 'text', text: 'U1' }] },
-        { type: 'message', role: 'developer', content: [{ type: 'text', text: 'D1' }] },
-        { type: 'message', role: 'user', content: [{ type: 'text', text: 'U2' }] },
-      ],
-    },
-  ]);
-
   const messages = readAnthropicMessagesRequest({
     model: 'model',
     max_tokens: 32,

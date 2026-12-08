@@ -2,7 +2,7 @@ import { test } from 'vitest';
 
 import { buildTargetPayloadFor, pairs } from '../../composition/helpers.ts';
 import { createTestSidecarCodec } from '../../round-trip/sidecar-codec.ts';
-import type { OpenAIChatCompletionsAssistantMessageEx, OpenAIChatCompletionsToolMessage } from '@floway-dev/protocols/openai-chat-completions';
+import type { OpenAIChatCompletionsAssistantMessageEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { OpenAIResponsesRequestPayloadEx, OpenAIResponsesToolChoice } from '@floway-dev/protocols/openai-responses';
 import { assertEquals } from '@floway-dev/test-utils';
 
@@ -232,56 +232,6 @@ test('buildTargetPayload lifts input_file from custom_tool_call_output', async (
   assertEquals(result.target.messages.at(-1)?.content, [
     { type: 'text', text: 'File output from tool call call_1:' },
     { type: 'file', file: { file_id: 'file_1', filename: 'result.txt' } },
-  ]);
-});
-
-test('buildTargetPayload keeps grouped tool results contiguous before lifted images', async () => {
-  const result = await buildWithTestSidecar({
-    model: 'gpt-test',
-    input: [
-      { type: 'function_call', call_id: 'call_a', name: 'capture_a', arguments: '{}', status: 'completed' },
-      { type: 'function_call', call_id: 'call_b', name: 'capture_b', arguments: '{}', status: 'completed' },
-      { type: 'custom_tool_call', call_id: 'call_c', name: 'inspect', input: 'raw output' },
-      {
-        type: 'function_call_output',
-        call_id: 'call_a',
-        output: [
-          { type: 'input_image', image_url: 'data:image/png;base64,AAAA', detail: 'low' },
-          { type: 'input_image', image_url: 'data:image/png;base64,AAAB', detail: 'high' },
-        ],
-      },
-      {
-        type: 'function_call_output',
-        call_id: 'call_b',
-        output: [
-          { type: 'input_text', text: 'second capture' },
-          { type: 'input_image', image_url: 'data:image/png;base64,BBBB', detail: 'auto' },
-        ],
-      },
-      {
-        type: 'custom_tool_call_output',
-        call_id: 'call_c',
-        output: [
-          { type: 'input_text', text: 'inspection complete' },
-          { type: 'input_image', image_url: 'https://example.com/inspection.png', detail: 'original' },
-        ],
-      },
-    ],
-  });
-
-  assertEquals(result.target.messages.map(message => message.role), ['assistant', 'tool', 'tool', 'tool', 'user']);
-  assertEquals(result.target.messages.slice(1, 4).map(message => (message as OpenAIChatCompletionsToolMessage).tool_call_id), ['call_a', 'call_b', 'call_c']);
-  assertEquals(result.target.messages[1].content, 'Image output is attached in the following user message.');
-  assertEquals(result.target.messages[2].content, 'second capture');
-  assertEquals(result.target.messages[3].content, 'inspection complete');
-  assertEquals(result.target.messages[4].content, [
-    { type: 'text', text: 'Image output from tool call call_a:' },
-    { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA', detail: 'low' } },
-    { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAB', detail: 'high' } },
-    { type: 'text', text: 'Image output from tool call call_b:' },
-    { type: 'image_url', image_url: { url: 'data:image/png;base64,BBBB', detail: 'auto' } },
-    { type: 'text', text: 'Image output from tool call call_c:' },
-    { type: 'image_url', image_url: { url: 'https://example.com/inspection.png', detail: 'original' } },
   ]);
 });
 

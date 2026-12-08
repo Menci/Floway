@@ -19,9 +19,10 @@ export type SourceTurnSlot<AssistantTurn> =
 /**
  * A request read into what a writer consumes.
  *
- * The request's own instruction field opens `turns` when the protocol has one. It is
- * a client turn rather than a field of its own, which is what lets a writer
- * place it by position the same way it places every other turn.
+ * When a protocol has a top-level instruction field, it opens `turns` as a
+ * leading client slot so `resolveReading` folds it into the opening client
+ * turn and writers place it by item position alongside any following client
+ * items.
  */
 export interface SourceReading<AssistantTurn> {
   readonly request: IRInputRequestHeader;
