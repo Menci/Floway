@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { compressImagesStage } from '../../../../src/pipelines/chat/anthropic-messages/stages/compress-images.ts';
+import { createCompressImagesStage } from '../../../../src/pipelines/chat/anthropic-messages/stages/compress-images.ts';
 import { runCopilotStage } from '../../stage-harness.ts';
 import type { ImageDimensions, ImageProcessor } from '@floway-dev/platform';
 import type {
@@ -9,6 +9,8 @@ import type {
   AnthropicMessagesToolResultBlock,
 } from '@floway-dev/protocols/anthropic-messages';
 import { assert, assertEquals, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
+
+const compressImagesStage = createCompressImagesStage('anthropicMessages');
 
 // Records the bytes and resolved target dimensions handed to the processor and
 // returns a fixed [1,2,3] WebP payload, which base64-encodes to "AQID".

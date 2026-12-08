@@ -1,4 +1,4 @@
-import { defineCopilotOpSpace } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../dispatch.ts';
 import { required } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesAssistantInputContentBlock,
@@ -76,7 +76,7 @@ const applyTopLevelCacheControl = (body: AnthropicMessagesPayload): AnthropicMes
   return withoutTopLevel;
 };
 
-const space = defineCopilotOpSpace<'anthropicMessages'>();
+const space = copilotOpSpaces.anthropicMessages;
 
 export const applyTopLevelCacheControlStage = space.stage.step({
   name: 'copilot:anthropic-messages:apply-top-level-cache-control',

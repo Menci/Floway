@@ -5,7 +5,6 @@ import {
   openaiChatCompletionsMissingModelError,
   openaiChatCompletionsPanicResponse,
   openaiChatCompletionsRoutingUnavailableError,
-  openaiChatCompletionsSpace,
   openaiChatCompletionsUnsupportedModelError,
   type EncodeOpenAIChatCompletionsHttpOptions,
 } from './encode-http.ts';
@@ -21,10 +20,14 @@ import {
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
+  createEnterHttpCoreStage,
   createFailoverStage,
   createMeteringStage,
   createResolveCandidatesStage,
-  defineGatewayOpSpace,
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  gatewayHttpSpaces,
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   type GatewayServices,
@@ -63,16 +66,9 @@ import type {
   UpstreamPlugin,
 } from '@floway-dev/upstream';
 
-export {
-  openaiChatCompletionsPanicResponse,
-  openaiChatCompletionsSpace,
-  type OpenAIChatCompletionsDelivery,
-} from './encode-http.ts';
+export { openaiChatCompletionsPanicResponse } from './encode-http.ts';
+export type { OpenAIChatCompletionsDelivery } from '../../common/index.ts';
 export { openaiChatCompletionsTarget } from './shape.ts';
-
-const anthropicMessagesTargetSpace = defineGatewayOpSpace<'anthropicMessages'>();
-const openaiResponsesTargetSpace = defineGatewayOpSpace<'openaiResponses'>();
-const geminiGenerateContentTargetSpace = defineGatewayOpSpace<'geminiGenerateContent'>();
 
 export interface CreateOpenAIChatCompletionsBodyDeps {
   readonly plugins: readonly UpstreamPlugin[];
@@ -85,11 +81,11 @@ export const createOpenAIChatCompletionsBody = (
   // OpenAI Chat Completions omits a separate stream-completeness stage because
   // `[DONE]` / `expectedChoices` validation lives inside
   // `decodeOpenAIChatCompletionsStream`.
-  const egress = openaiChatCompletionsSpace.compose('gateway:openai-chat-completions:egress', {
+  const egress = gatewayCoreSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions:egress', {
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      createMeteringStage<'openaiChatCompletions'>({
+      createMeteringStage('openaiChatCompletions', {
         name: 'openai-chat-completions:metering',
         operation: 'chat',
         isFirstOutputToken: isOpenAIChatCompletionsFirstOutputToken,
@@ -105,7 +101,7 @@ export const createOpenAIChatCompletionsBody = (
     ],
   });
 
-  const routeTail = openaiChatCompletionsSpace.stage.branch({
+  const routeTail = gatewayCoreSpaces.openaiChatCompletions.stage.branch({
     name: 'openai-chat-completions:route-body',
     request: CHAT_BODY_REQUEST,
     shortCircuit: CHAT_BODY_RESPONSE,
@@ -113,9 +109,9 @@ export const createOpenAIChatCompletionsBody = (
       self: {
         response: { needs: CHAT_BODY_RESPONSE },
       },
-      anthropicMessages: createTranslateEdge(anthropicMessagesTargetSpace),
-      openaiResponses: createTranslateEdge(openaiResponsesTargetSpace),
-      geminiGenerateContent: createTranslateEdge(geminiGenerateContentTargetSpace),
+      anthropicMessages: createTranslateEdge('anthropicMessages'),
+      openaiResponses: createTranslateEdge('openaiResponses'),
+      geminiGenerateContent: createTranslateEdge('geminiGenerateContent'),
     },
     execute: async (req, scope) => {
       const targetApi = openaiChatCompletionsTarget.pick(req.model.endpoints);
@@ -202,7 +198,7 @@ export const createOpenAIChatCompletionsBody = (
     },
   });
 
-  return openaiChatCompletionsSpace.compose('gateway:openai-chat-completions:body', {
+  return gatewayCoreSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions:body', {
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -232,38 +228,48 @@ export const createOpenAIChatCompletionsEntries = (
 ): OpenAIChatCompletionsEntries => {
   const body = deps.body ?? createOpenAIChatCompletionsBody(deps);
 
-  const enterBodyStage = openaiChatCompletionsSpace.stage.branch({
+  const enterBodyStage = gatewayCoreSpaces.openaiChatCompletions.stage.branch({
     name: 'openai-chat-completions:enter-body',
     request: CHAT_BODY_REQUEST,
     to: { body: { response: { needs: CHAT_BODY_RESPONSE } } },
     execute: async (req, scope) => await scope.to.body(req),
   });
 
-  const generatePipeline = openaiChatCompletionsSpace.compose('gateway:openai-chat-completions', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+  const core = gatewayCoreSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions:core', {
+    request: GATEWAY_CORE_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
-      parseOpenAIChatCompletionsHttpStage,
-      createEncodeOpenAIChatCompletionsHttpStage(deps.encodeOptions),
-      createResolveCandidatesStage<'openaiChatCompletions'>({
+      createResolveCandidatesStage('openaiChatCompletions', {
         name: 'openai-chat-completions:resolve-candidates',
         kind: 'chat',
         supports: candidate => openaiChatCompletionsTarget.canServe(candidate.model.endpoints),
         missingModelError: openaiChatCompletionsMissingModelError,
         unsupportedModelError: openaiChatCompletionsUnsupportedModelError,
       }),
-      createResolveAffinityStage<'openaiChatCompletions'>({
+      createResolveAffinityStage('openaiChatCompletions', {
         name: 'openai-chat-completions:resolve-affinity',
         analyze: (payload, scope) => analyzeOpenAIChatCompletionsAffinity(payload, scope.services.affinityCodec),
         pickTargetApi: openaiChatCompletionsTarget.pick,
         routingUnavailableError: openaiChatCompletionsRoutingUnavailableError,
       }),
-      createFailoverStage<'openaiChatCompletions'>({
+      createFailoverStage('openaiChatCompletions', {
         name: 'openai-chat-completions:failover',
         source: 'attemptTargets',
       }),
       openaiChatCompletionsAffinityEgressStage,
       enterBodyStage.to({ body }),
+    ],
+  });
+
+  const generatePipeline = gatewayHttpSpaces.openaiChatCompletions.compose('gateway:openai-chat-completions', {
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
+    stages: [
+      parseOpenAIChatCompletionsHttpStage,
+      createEncodeOpenAIChatCompletionsHttpStage(deps.encodeOptions),
+      createEnterHttpCoreStage('openaiChatCompletions', {
+        name: 'openai-chat-completions:enter-core',
+      }).to({ core }),
     ],
   });
 

@@ -8,11 +8,15 @@ import type { UsageMeasurement } from '../../../shared/telemetry/usage.ts';
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
+  createEnterHttpCoreStage,
   createFailoverStage,
   createMeteringStage,
   createResolveCandidatesStage,
-  defineGatewayOpSpace,
   filterResponseHeaders,
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  gatewayHttpSpaces,
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   localApiError,
@@ -54,7 +58,6 @@ const SOURCE_API = '/audio/transcriptions';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
-const audioSpace = defineGatewayOpSpace<'openaiAudioTranscriptions'>();
 
 const toArrayBufferBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
   if (bytes.buffer instanceof ArrayBuffer) {
@@ -85,7 +88,7 @@ const usageEntryFromMeasurement = (
 
 // Parses multipart uploads into ordered byte-valued UploadedFile entries at
 // ingress so no File or Blob objects are carried across pipeline requests.
-const parseOpenAIAudioTranscriptionsHttpStage = audioSpace.stage.step({
+const parseOpenAIAudioTranscriptionsHttpStage = gatewayHttpSpaces.openaiAudioTranscriptions.stage.step({
   name: 'openaiAudioTranscriptions:parse-http',
   request: {
     needs: {
@@ -161,7 +164,7 @@ const parseOpenAIAudioTranscriptionsHttpStage = audioSpace.stage.step({
 });
 
 const createEncodeOpenAIAudioTranscriptionsHttpStage = (keepAliveIntervalMs: number) =>
-  audioSpace.stage.step({
+  gatewayHttpSpaces.openaiAudioTranscriptions.stage.step({
     name: 'openaiAudioTranscriptions:encode-http',
     response: {
       needs: {
@@ -241,13 +244,11 @@ export const createOpenAIAudioTranscriptionsEntry = (
 ): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return compile(audioSpace.compose('gateway:openai-audio-transcriptions', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+  const core = gatewayCoreSpaces.openaiAudioTranscriptions.compose('gateway:openai-audio-transcriptions:core', {
+    request: GATEWAY_CORE_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
-      parseOpenAIAudioTranscriptionsHttpStage,
-      createEncodeOpenAIAudioTranscriptionsHttpStage(keepAliveIntervalMs),
-      createResolveCandidatesStage<'openaiAudioTranscriptions'>({
+      createResolveCandidatesStage('openaiAudioTranscriptions', {
         name: 'openaiAudioTranscriptions:resolve-candidates',
         kind: 'transcription',
         supports: candidate => candidate.model.endpoints.openaiAudioTranscriptions !== undefined,
@@ -256,8 +257,8 @@ export const createOpenAIAudioTranscriptionsEntry = (
         unsupportedModelError: modelId =>
           localApiError(400, `Model ${modelId} does not support the ${SOURCE_API} endpoint.`),
       }),
-      createFailoverStage<'openaiAudioTranscriptions'>({ name: 'openaiAudioTranscriptions:failover' }),
-      createMeteringStage<'openaiAudioTranscriptions'>({
+      createFailoverStage('openaiAudioTranscriptions', { name: 'openaiAudioTranscriptions:failover' }),
+      createMeteringStage('openaiAudioTranscriptions', {
         name: 'openaiAudioTranscriptions:metering',
         operation: 'audio_transcription',
         isInBandError: item => isOpenAIErrorPayload(item.event),
@@ -309,6 +310,16 @@ export const createOpenAIAudioTranscriptionsEntry = (
         name: 'openaiAudioTranscriptions:dispatch-upstream',
         billable: true,
       }).to(buildUpstreamTargetsForOp(plugins, 'openaiAudioTranscriptions')),
+    ],
+  });
+
+  return compile(gatewayHttpSpaces.openaiAudioTranscriptions.compose('gateway:openai-audio-transcriptions', {
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
+    stages: [
+      parseOpenAIAudioTranscriptionsHttpStage,
+      createEncodeOpenAIAudioTranscriptionsHttpStage(keepAliveIntervalMs),
+      createEnterHttpCoreStage('openaiAudioTranscriptions').to({ core }),
     ],
   }));
 };

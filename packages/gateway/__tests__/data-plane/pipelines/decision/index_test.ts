@@ -24,11 +24,11 @@ import {
   type CanonicalDecisionRequest,
 } from '@floway-dev/protocols/decision';
 import {
-  defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamOutcome,
   type UpstreamPlugin,
@@ -91,7 +91,7 @@ const createMockDecisionPlugin = (
     outcome: UpstreamOutcome<'decision'>;
   },
 ): UpstreamPlugin => {
-  const space = defineUpstreamOpSpace<'decision'>();
+  const space = upstreamOpSpaces.decision;
   const pipeline = space.compose('mock:decision', {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,

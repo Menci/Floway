@@ -1,8 +1,8 @@
 import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../shared/sse.ts';
 import {
-  defineGatewayOpSpace,
   filterResponseHeaders,
+  gatewayHttpSpaces,
   renderUpstreamErrorResponse,
   sseResponseHeaders,
   wrapSseByteStream,
@@ -29,14 +29,7 @@ import {
   type ProtocolError,
 } from '@floway-dev/upstream';
 
-export interface OpenAICompletionsDelivery {
-  readonly includeUsageChunk: boolean;
-}
-
-export const openaiCompletionsSpace = defineGatewayOpSpace<
-  'openaiCompletions',
-  { delivery: OpenAICompletionsDelivery }
->();
+export type { OpenAICompletionsDelivery } from '../../common/index.ts';
 
 const textEncoder = new TextEncoder();
 const KEEP_ALIVE_BYTES = textEncoder.encode(serializeSseFrame(sseCommentFrame('keepalive')));
@@ -77,7 +70,7 @@ export const createEncodeOpenAICompletionsHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return openaiCompletionsSpace.stage.step({
+  return gatewayHttpSpaces.openaiCompletions.stage.step({
     name: 'openai-completions:encode-http',
     request: {
       needs: { delivery: required },

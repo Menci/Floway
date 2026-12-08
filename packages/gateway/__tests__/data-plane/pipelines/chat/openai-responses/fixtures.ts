@@ -3,7 +3,6 @@ import { Hono } from 'hono';
 import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-  defineChatOpSpace,
   type ChatPeerBodies,
 } from '../../../../../src/data-plane/pipelines/chat/common/space.ts';
 import {
@@ -22,7 +21,7 @@ import {
   type CreateGatewayServicesOptions,
 } from '../../../../../src/data-plane/pipelines/common/services.ts';
 import {
-  defineGatewayOpSpace,
+  gatewayCoreSpaces,
   type GatewayServices,
 } from '../../../../../src/data-plane/pipelines/common/space.ts';
 import type { AuthVars } from '../../../../../src/middleware/auth.ts';
@@ -53,12 +52,12 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   streamOutcome,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type FlagDefaults,
   type HttpResponseHead,
   type OpenAIImagesEditsRequest,
@@ -233,8 +232,8 @@ export const makeSimpleResponseEvents = (options: {
 
 export const createStubResponsesPlugin = (handlers: StubResponsesHandlers = {}): UpstreamPlugin => {
   const kind = handlers.kind ?? 'custom';
-  const genSpace = defineUpstreamOpSpace<'openaiResponses'>();
-  const compactSpace = defineUpstreamOpSpace<'openaiResponsesCompact'>();
+  const genSpace = upstreamOpSpaces.openaiResponses;
+  const compactSpace = upstreamOpSpaces.openaiResponsesCompact;
 
   const genPipeline = genSpace.compose(`test-plugin:${kind}:openaiResponses`, {
     request: UPSTREAM_PIPELINE_REQUEST,
@@ -353,9 +352,9 @@ export interface StubPeerBodiesHandlers {
 export const createStubPeerBodies = (
   handlers: StubPeerBodiesHandlers = {},
 ): Omit<ChatPeerBodies, 'openaiResponses'> => {
-  const anthropicSpace = defineChatOpSpace<'anthropicMessages'>();
-  const geminiSpace = defineChatOpSpace<'geminiGenerateContent'>();
-  const chatSpace = defineChatOpSpace<'openaiChatCompletions'>();
+  const anthropicSpace = gatewayCoreSpaces.anthropicMessages;
+  const geminiSpace = gatewayCoreSpaces.geminiGenerateContent;
+  const chatSpace = gatewayCoreSpaces.openaiChatCompletions;
 
   const anthropicPipeline = anthropicSpace.compose('test-peer:anthropicMessages', {
     request: CHAT_BODY_REQUEST,
@@ -460,9 +459,9 @@ export interface StubSubRequestHandlers {
 }
 
 export const createStubSubRequests = (handlers: StubSubRequestHandlers = {}): HostedToolsSubRequestEntries => {
-  const imgGenSpace = defineGatewayOpSpace<'openaiImagesGenerations'>();
-  const imgEditSpace = defineGatewayOpSpace<'openaiImagesEdits'>();
-  const alphaSpace = defineGatewayOpSpace<'alphaSearch'>();
+  const imgGenSpace = gatewayCoreSpaces.openaiImagesGenerations;
+  const imgEditSpace = gatewayCoreSpaces.openaiImagesEdits;
+  const alphaSpace = gatewayCoreSpaces.alphaSearch;
 
   const imageGenerations: HostedToolsSubRequestEntries['imageGenerations'] = compile(imgGenSpace.compose('test-subreq:imageGenerations', {
     request: { 'http.headers': required, modelId: required, payload: required },

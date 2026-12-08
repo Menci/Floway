@@ -1,4 +1,4 @@
-import { defineCopilotOpSpace } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../dispatch.ts';
 import { required } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsMessage } from '@floway-dev/protocols/openai-chat-completions';
 
@@ -62,7 +62,7 @@ const selectCacheMarkerIndexes = (messages: readonly OpenAIChatCompletionsMessag
   return new Set([...systemIndexes, ...nonSystemIndexes]);
 };
 
-const space = defineCopilotOpSpace<'openaiChatCompletions'>();
+const space = copilotOpSpaces.openaiChatCompletions;
 
 export const attachCacheControlMarkersStage = space.stage.step({
   name: 'copilot:openai-chat-completions:attach-cache-control-markers',

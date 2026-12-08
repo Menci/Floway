@@ -7,7 +7,6 @@ import {
   makeSimpleResponseEvents,
   seedUpstreamModel,
 } from './fixtures.ts';
-import { openaiResponsesCompactSpace } from '../../../../../src/data-plane/pipelines/chat/openai-responses/space.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { ok } from '@floway-dev/pipeline';
 import type {
@@ -26,9 +25,6 @@ describe('OpenAI Responses /v1/responses/compact and compaction_trigger', () => 
     await seedUpstreamModel(env.repo, {
       model: { id: 'gpt-compact-native', endpoints: { openaiResponses: {} } },
     });
-
-    // Delivery contract check: compact space delivery has createdAt and NO dummy stream key.
-    expect(openaiResponsesCompactSpace).toBeDefined();
 
     const seenCompactPayloads: CanonicalOpenAIResponsesCompactPayload[] = [];
     const seenGenPayloads: CanonicalOpenAIResponsesPayload[] = [];

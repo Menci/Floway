@@ -2,9 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import { collectStream } from '../../../../../src/data-plane/pipelines/chat/common/collect.ts';
 import { createStreamCompletenessStage } from '../../../../../src/data-plane/pipelines/chat/common/stream-completeness.ts';
-import { defineGatewayOpSpace } from '../../../../../src/data-plane/pipelines/common/space.ts';
+import {
+  gatewayCoreSpaces,
+  type GatewayCoreOpRequest,
+  type GatewayCoreOpResponse,
+  type GatewayServices,
+} from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
-import { createStream, ok, required, type Result } from '@floway-dev/pipeline';
+import { createStream, defineSpace, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { runStepStageContract } from '@floway-dev/test-utils';
 import { jsonProtocolError, streamOutcome, type ProtocolError, type UpstreamStreamError } from '@floway-dev/upstream';
@@ -12,14 +17,14 @@ import { jsonProtocolError, streamOutcome, type ProtocolError, type UpstreamStre
 describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
     const env = createTestPipelineEnv();
-    const space = defineGatewayOpSpace<'anthropicMessages'>();
-    const collectSpace = space.extend<
-      Record<never, never>,
-      {
+    const collectSpace = defineSpace<
+      GatewayCoreOpRequest<'anthropicMessages'>,
+      GatewayCoreOpResponse<'anthropicMessages'> & {
         collected:
           | { readonly kind: 'result'; readonly value: AnthropicMessagesResult }
           | { readonly kind: 'error'; readonly error: ProtocolError };
-      }
+      },
+      GatewayServices
     >();
     let drainedRemainder = false;
 
@@ -122,8 +127,8 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
 
   it('stream-completeness emits Err(incomplete) on truncated 2xx EOF and Err(aborted) when aborted', async () => {
     const env = createTestPipelineEnv();
-    const space = defineGatewayOpSpace<'anthropicMessages'>();
-    const completeness = createStreamCompletenessStage<'anthropicMessages'>({
+    const space = gatewayCoreSpaces.anthropicMessages;
+    const completeness = createStreamCompletenessStage('anthropicMessages', {
       missingTerminalMessage: 'Missing message_stop',
       createTracker: () => {
         let done = false;

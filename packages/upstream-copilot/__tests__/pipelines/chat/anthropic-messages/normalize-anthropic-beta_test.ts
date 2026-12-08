@@ -1,9 +1,11 @@
 import { test } from 'vitest';
 
-import { normalizeAnthropicBetaStage } from '../../../../src/pipelines/chat/anthropic-messages/stages/normalize-anthropic-beta.ts';
+import { createNormalizeAnthropicBetaStage } from '../../../../src/pipelines/chat/anthropic-messages/stages/normalize-anthropic-beta.ts';
 import { runCopilotStage } from '../../stage-harness.ts';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { assertEquals } from '@floway-dev/test-utils';
+
+const normalizeAnthropicBetaStage = createNormalizeAnthropicBetaStage('anthropicMessages');
 
 const baseBody: AnthropicMessagesPayload = {
   model: 'claude-test',

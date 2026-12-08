@@ -1,4 +1,4 @@
-import { defineCopilotOpSpace } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../dispatch.ts';
 import { required } from '@floway-dev/pipeline';
 import { buildPromptTooLongBody } from '@floway-dev/protocols/anthropic-messages';
 
@@ -7,7 +7,7 @@ const textDecoder = new TextDecoder();
 const isContextWindowError = (text: string): boolean =>
   text.includes('Request body is too large for model context window') || text.includes('context_length_exceeded');
 
-const space = defineCopilotOpSpace<'anthropicMessages'>();
+const space = copilotOpSpaces.anthropicMessages;
 
 /**
  * Copilot's `/v1/messages` endpoint reports context-window failures with an

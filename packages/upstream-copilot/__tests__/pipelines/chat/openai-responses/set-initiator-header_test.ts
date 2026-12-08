@@ -1,9 +1,11 @@
 import { test } from 'vitest';
 
-import { setInitiatorHeaderStage } from '../../../../src/pipelines/chat/openai-responses/stages/set-initiator-header.ts';
+import { createSetInitiatorHeaderStage } from '../../../../src/pipelines/chat/openai-responses/stages/set-initiator-header.ts';
 import { runCopilotStage } from '../../stage-harness.ts';
 import { getHeader } from '@floway-dev/pipeline';
 import { assertEquals } from '@floway-dev/test-utils';
+
+const setInitiatorHeaderStage = createSetInitiatorHeaderStage('openaiResponses');
 
 test('OpenAI Responses initiator is user for a final developer message', async () => {
   const { forwardedHeaders } = await runCopilotStage({

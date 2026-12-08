@@ -7,7 +7,6 @@ import type {
   ExactKeySpec,
   Handoff,
   KeySpec,
-  MergeSpace,
   OptionalSpecKeys,
   PassthroughRequest,
   PassthroughResponse,
@@ -268,12 +267,6 @@ export interface StageFactory<Req, Res, S> {
 
 export interface Space<Req, Res, S = unknown> {
   readonly [SPACE_BRAND]: { readonly request: Req; readonly response: Res; readonly services: S };
-
-  extend<ExtraReq = EmptyRecord, ExtraRes = EmptyRecord, ExtS extends S = S>(): Space<
-    MergeSpace<Req, ExtraReq>,
-    MergeSpace<Res, ExtraRes>,
-    ExtS
-  >;
 
   readonly stage: StageFactory<Req, Res, S>;
 

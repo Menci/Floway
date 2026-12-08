@@ -1,12 +1,12 @@
 import { COMPACTION_TRIGGER, compactionResponse } from '../../../compaction.ts';
 import { rawModelFor } from '../../../models.ts';
-import { composeCopilotBespokePipeline, defineCopilotOpSpace } from '../../dispatch.ts';
+import { composeCopilotBespokePipeline, copilotOpSpaces } from '../../dispatch.ts';
 import { abortOnToolArgumentWhitespaceStage } from './stages/abort-on-tool-argument-whitespace.ts';
 import { createCompressImagesStage } from './stages/compress-images.ts';
 import { createFillEmptyNamespaceDescriptionsStage } from './stages/fill-empty-namespace-descriptions.ts';
 import { createItemIdMembraneStage } from './stages/item-id-membrane.ts';
-import { setInitiatorHeaderStage } from './stages/set-initiator-header.ts';
-import { setVisionHeaderStage } from './stages/set-vision-header.ts';
+import { createSetInitiatorHeaderStage } from './stages/set-initiator-header.ts';
+import { createSetVisionHeaderStage } from './stages/set-vision-header.ts';
 import { createStripImageGenerationStage } from './stages/strip-image-generation.ts';
 import { createStripServiceTierStage } from './stages/strip-service-tier.ts';
 import { optional, required } from '@floway-dev/pipeline';
@@ -21,7 +21,7 @@ import { encodeJsonBody, textProtocolError } from '@floway-dev/upstream';
 const openaiResponsesReasoningEffort = (body: CanonicalOpenAIResponsesPayload): string | undefined =>
   body.reasoning?.effort && body.reasoning.effort !== 'none' ? body.reasoning.effort : undefined;
 
-const responsesSpace = defineCopilotOpSpace<'openaiResponses'>();
+const responsesSpace = copilotOpSpaces.openaiResponses;
 
 const selectResponsesVariantStage = responsesSpace.stage.step({
   name: 'copilot:openai-responses:select-variant',
@@ -52,7 +52,7 @@ const selectResponsesVariantStage = responsesSpace.stage.step({
   },
 });
 
-const compactSpace = defineCopilotOpSpace<'openaiResponsesCompact'>();
+const compactSpace = copilotOpSpaces.openaiResponsesCompact;
 
 const selectCompactVariantStage = compactSpace.stage.step({
   name: 'copilot:openai-responses-compact:select-variant',
@@ -87,8 +87,8 @@ export const copilotOpenAIResponsesPipeline = composeCopilotBespokePipeline({
     createStripImageGenerationStage('openaiResponses'),
     createItemIdMembraneStage('openaiResponses'),
     abortOnToolArgumentWhitespaceStage,
-    setVisionHeaderStage,
-    setInitiatorHeaderStage,
+    createSetVisionHeaderStage('openaiResponses'),
+    createSetInitiatorHeaderStage('openaiResponses'),
   ],
   buildRequest: ({ payload, rawModelId }) => ({
     path: '/responses',
@@ -152,8 +152,8 @@ export const copilotOpenAIResponsesCompactPipeline = composeCopilotBespokePipeli
     createStripImageGenerationStage('openaiResponsesCompact'),
     createItemIdMembraneStage('openaiResponsesCompact'),
     reshapeCopilotCompactionResponseStage,
-    setVisionHeaderStage,
-    setInitiatorHeaderStage,
+    createSetVisionHeaderStage('openaiResponsesCompact'),
+    createSetInitiatorHeaderStage('openaiResponsesCompact'),
   ],
   buildRequest: ({ payload, rawModelId }) => ({
     path: '/responses',

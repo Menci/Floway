@@ -16,16 +16,14 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
-  defineUpstreamOpSpace,
   isOAuthTokenRateLimitError,
   jsonProtocolError,
   OAuthRefreshTimeoutError,
   textProtocolError,
+  upstreamOpSpaces,
   type OAuthDetach,
   type ProtocolError,
 } from '@floway-dev/upstream';
-
-const space = defineUpstreamOpSpace<'anthropicMessages'>();
 
 const claudeCodeSynthetic503 = (message: string): ProtocolError =>
   jsonProtocolError(
@@ -52,7 +50,7 @@ const claudeCodeSynthetic429 = (message: string, retryAtIso: string | null, now:
 // refreshes via `scope.detach`, preserves OAuth `/v1/oauth/token` 429 +
 // `Retry-After` as failover-eligible `ProtocolError`s, and cancels the prior
 // 401 child call before retrying or returning in-place.
-export const claudeCodeAuthAndRetryStage = space.stage.step({
+export const claudeCodeAuthAndRetryStage = upstreamOpSpaces.anthropicMessages.stage.step({
   name: 'claude-code:anthropicMessages:auth-retry',
   request: {
     needs: {

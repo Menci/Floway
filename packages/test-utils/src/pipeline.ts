@@ -1,6 +1,7 @@
 import {
   compile,
   createHostScope,
+  defineSpace,
   optional,
   required,
 } from '@floway-dev/pipeline';
@@ -19,7 +20,6 @@ import type {
 } from '@floway-dev/pipeline';
 
 const CANARY_KEY = '__floway_stage_contract_canary__';
-type CanaryResponse = { readonly [CANARY_KEY]: symbol };
 type DynamicRecord = Record<string, unknown>;
 type AnySpace<S> = Space<DynamicRecord, DynamicRecord, S>;
 
@@ -115,7 +115,7 @@ export const runStepStageContract = async <
 >(
   options: StepStageContractOptions<Req, Res, S, ReqSpec, ResSpec, ChildReqSpec, ChildResSpec>,
 ): Promise<StageContractResult<PickSpec<Res, ResSpec>>> => {
-  const canarySpace = options.space.extend<Record<never, never>, CanaryResponse>() as unknown as AnySpace<S>;
+  const canarySpace: AnySpace<S> = defineSpace<DynamicRecord, DynamicRecord, S>();
   const canaryChild = canarySpace.stage.terminal({
     name: 'floway:test-canary-child',
     request: options.childRequestSpec as KeySpec<DynamicRecord>,
@@ -165,12 +165,11 @@ export const runBranchStageContract = async <
 >(
   options: BranchStageContractOptions<Req, Res, S, ReqSpec, ResSpec>,
 ): Promise<StageContractResult<PickSpec<Res, ResSpec>>> => {
-  const canarySpace = options.space.extend<Record<never, never>, CanaryResponse>() as unknown as AnySpace<S>;
+  const canarySpace: AnySpace<S> = defineSpace<DynamicRecord, DynamicRecord, S>();
   const targetPipelines: Record<string, Pipeline<DynamicRecord, DynamicRecord, S>> = {};
 
   for (const [key, spec] of Object.entries(options.targets)) {
-    const targetCanarySpace = ((spec.space ?? options.space) as unknown as AnySpace<S>)
-      .extend<Record<never, never>, CanaryResponse>() as unknown as AnySpace<S>;
+    const targetCanarySpace: AnySpace<S> = defineSpace<DynamicRecord, DynamicRecord, S>();
     const response: KeySpec<DynamicRecord> = { ...(spec.responseSpec as KeySpec<DynamicRecord>), [CANARY_KEY]: required };
     targetPipelines[key] = targetCanarySpace.compose(`floway:test-canary-target:${key}`, {
       request: spec.requestSpec as KeySpec<DynamicRecord>,

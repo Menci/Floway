@@ -6,11 +6,9 @@ import type {
   WebSearchBackendRequest,
   WebSearchBackendResult,
 } from '../../../../tools/web-search/types.ts';
+import { gatewayCoreSpaces } from '../../../common/index.ts';
 import { chatTargetPicker } from '../../common/index.ts';
-import {
-  anthropicMessagesSpace,
-  internalAnthropicMessagesErrorPayload,
-} from '../encode-http.ts';
+import { internalAnthropicMessagesErrorPayload } from '../encode-http.ts';
 import {
   ok,
   required,
@@ -900,7 +898,7 @@ export const shouldRunWebSearchShim = (
 // search via `scope.services.localWebSearch`, and rewrites the response stream
 // back into Anthropic's native `server_tool_use` / `web_search_tool_result`
 // shape.
-export const anthropicMessagesWebSearchShimStage = anthropicMessagesSpace.stage.step({
+export const anthropicMessagesWebSearchShimStage = gatewayCoreSpaces.anthropicMessages.stage.step({
   name: 'anthropic-messages:web-search-shim',
   request: {
     needs: {

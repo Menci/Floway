@@ -1,25 +1,21 @@
 import { serializeSseFrame, DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../shared/sse.ts';
 import {
   filterResponseHeaders,
+  gatewayHttpSpaces,
   renderUpstreamErrorResponse,
   sseResponseHeaders,
   upstreamStreamErrorToError,
   wrapSseByteStream,
-  type GatewayOpRequest,
-  type GatewayOpResponse,
-  type GatewayOpSpace,
   type GatewayServices,
 } from '../../common/index.ts';
 import {
   collectStream,
-  defineChatOpSpace,
   type StreamCollector,
 } from '../common/index.ts';
 import {
   required,
   setHeader,
   type HttpHeaders,
-  type Step,
 } from '@floway-dev/pipeline';
 import {
   ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
@@ -41,15 +37,6 @@ import {
   type InternalDebugError,
   type ProtocolError,
 } from '@floway-dev/upstream';
-
-export interface AnthropicMessagesDelivery {
-  readonly stream: boolean;
-}
-
-export const anthropicMessagesSpace = defineChatOpSpace<
-  'anthropicMessages',
-  AnthropicMessagesDelivery
->();
 
 const textEncoder = new TextEncoder();
 const KEEP_ALIVE_BYTES = textEncoder.encode(
@@ -231,7 +218,7 @@ export const createEncodeAnthropicMessagesHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return anthropicMessagesSpace.stage.step({
+  return gatewayHttpSpaces.anthropicMessages.stage.step({
     name: 'anthropic-messages:encode-http',
     request: {
       needs: { delivery: required },
@@ -327,46 +314,39 @@ export const createEncodeAnthropicMessagesHttpStage = (
   });
 };
 
-export const createEncodeAnthropicCountTokensHttpStage = (
-  space: GatewayOpSpace<'anthropicMessagesCountTokens'>,
-): Step<
-  GatewayOpRequest<'anthropicMessagesCountTokens'>,
-  GatewayOpResponse<'anthropicMessagesCountTokens'>,
-  GatewayServices
-> =>
-  space.stage.step({
-    name: 'anthropic-messages:count-tokens:encode-http',
-    response: {
-      needs: {
-        http: required,
-        outcome: required,
-      },
-      consumes: ['http', 'outcome'],
-      provides: {
-        'http.status': required,
-        'http.headers': required,
-        'http.body': required,
-      },
+export const encodeAnthropicCountTokensHttpStage = gatewayHttpSpaces.anthropicMessagesCountTokens.stage.step({
+  name: 'anthropic-messages:count-tokens:encode-http',
+  response: {
+    needs: {
+      http: required,
+      outcome: required,
     },
-    execute: async (req, scope) => {
-      const res = await scope.next(req);
-      const { http, outcome, ...restRes } = res;
+    consumes: ['http', 'outcome'],
+    provides: {
+      'http.status': required,
+      'http.headers': required,
+      'http.body': required,
+    },
+  },
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    const { http, outcome, ...restRes } = res;
 
-      if (outcome.kind === 'error') {
-        const rendered = renderAnthropicMessagesError(outcome.error, http);
-        return {
-          ...restRes,
-          'http.status': rendered.status,
-          'http.headers': rendered.headers,
-          'http.body': rendered.body,
-        };
-      }
-
+    if (outcome.kind === 'error') {
+      const rendered = renderAnthropicMessagesError(outcome.error, http);
       return {
         ...restRes,
-        'http.status': http?.status ?? 200,
-        'http.headers': jsonHeadersFromUpstream(http),
-        'http.body': encodeJsonBody(outcome.value),
+        'http.status': rendered.status,
+        'http.headers': rendered.headers,
+        'http.body': rendered.body,
       };
-    },
-  });
+    }
+
+    return {
+      ...restRes,
+      'http.status': http?.status ?? 200,
+      'http.headers': jsonHeadersFromUpstream(http),
+      'http.body': encodeJsonBody(outcome.value),
+    };
+  },
+});

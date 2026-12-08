@@ -1,7 +1,7 @@
-import { defineCopilotOpSpace } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../dispatch.ts';
 import { required, setHeader } from '@floway-dev/pipeline';
 
-const space = defineCopilotOpSpace<'openaiChatCompletions'>();
+const space = copilotOpSpaces.openaiChatCompletions;
 
 /**
  * Copilot's OpenAI Chat Completions endpoint requires the private

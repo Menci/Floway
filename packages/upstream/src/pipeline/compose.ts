@@ -7,9 +7,10 @@ import {
   type UpstreamStreamEvent,
 } from './ops.ts';
 import {
-  defineUpstreamOpSpace,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
+  type UpstreamOpSpace,
   type UpstreamPipeline,
   type UpstreamPipelineRequest,
   type UpstreamRequest,
@@ -81,7 +82,7 @@ export const composeUpstreamPipeline = <
 >(
   options: ComposeUpstreamPipelineOptions<Op, S>,
 ): UpstreamPipeline<Op, S> => {
-  const space = defineUpstreamOpSpace<Op, S>();
+  const space = upstreamOpSpaces[options.op] as unknown as UpstreamOpSpace<Op, S>;
   const prefix = options.name ?? `upstream:${options.op}`;
   const isBillable = !NON_BILLABLE_UPSTREAM_OPS.has(options.op);
 

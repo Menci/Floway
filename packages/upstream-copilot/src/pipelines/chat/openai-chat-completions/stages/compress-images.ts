@@ -1,4 +1,4 @@
-import { defineCopilotOpSpace } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../dispatch.ts';
 import { memoizedDataUrlCompressor } from '../../common/image-compression.ts';
 import { targetSizeForOpenAIResponsesChat } from '../../common/image-size.ts';
 import { required } from '@floway-dev/pipeline';
@@ -53,7 +53,7 @@ const compressInlineImages = async (
   };
 };
 
-const space = defineCopilotOpSpace<'openaiChatCompletions'>();
+const space = copilotOpSpaces.openaiChatCompletions;
 
 // Recompresses every inline base64 image (`data:image/*;base64,...` in an
 // `image_url` part) in the outgoing OpenAI Chat Completions payload to WebP before

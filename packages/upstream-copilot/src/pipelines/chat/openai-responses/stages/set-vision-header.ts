@@ -1,6 +1,7 @@
-import { copilotBaseSpace } from '../../../dispatch.ts';
-import { required, setHeader } from '@floway-dev/pipeline';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
+import { required, setHeader, type Step } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
+import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
 
 /**
  * Copilot's OpenAI Responses endpoint requires the private
@@ -20,20 +21,25 @@ const itemHasImage = (item: CanonicalOpenAIResponsesInputItem): boolean => {
   return Array.isArray(content) && content.some(part => part.type === 'input_image');
 };
 
-const space = copilotBaseSpace.extend<{ payload: { readonly input: readonly CanonicalOpenAIResponsesInputItem[] } }>();
+type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
-export const setVisionHeaderStage = space.stage.step({
-  name: 'copilot:openai-responses:set-vision-header',
-  request: {
-    needs: { payload: required, 'copilot.headers': required },
-    provides: { 'copilot.headers': required },
-  },
-  execute: async (req, scope) => {
-    if (!req.payload.input.some(itemHasImage)) return await scope.next(req);
+export const createSetVisionHeaderStage = <Op extends ResponsesOp>(
+  op: Op,
+): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = copilotOpSpaces[op];
+  return space.stage.step({
+    name: `copilot:${op}:set-vision-header`,
+    request: {
+      needs: { payload: required, 'copilot.headers': required },
+      provides: { 'copilot.headers': required },
+    },
+    execute: async (req, scope) => {
+      if (!req.payload.input.some(itemHasImage)) return await scope.next(req);
 
-    return await scope.next({
-      ...req,
-      'copilot.headers': setHeader(req['copilot.headers'], 'copilot-vision-request', 'true'),
-    });
-  },
-});
+      return await scope.next({
+        ...req,
+        'copilot.headers': setHeader(req['copilot.headers'], 'copilot-vision-request', 'true'),
+      });
+    },
+  });
+};

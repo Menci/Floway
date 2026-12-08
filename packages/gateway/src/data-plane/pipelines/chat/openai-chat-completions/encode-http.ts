@@ -2,6 +2,7 @@ import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../shared/sse.ts';
 import {
   filterResponseHeaders,
+  gatewayHttpSpaces,
   renderUpstreamErrorResponse,
   sseResponseHeaders,
   upstreamStreamErrorToError,
@@ -10,7 +11,6 @@ import {
 } from '../../common/index.ts';
 import {
   collectStream,
-  defineChatOpSpace,
   type StreamCollector,
 } from '../common/index.ts';
 import {
@@ -40,16 +40,6 @@ import {
   type HttpResponseHead,
   type ProtocolError,
 } from '@floway-dev/upstream';
-
-export interface OpenAIChatCompletionsDelivery {
-  readonly stream: boolean;
-  readonly includeUsageChunk: boolean;
-}
-
-export const openaiChatCompletionsSpace = defineChatOpSpace<
-  'openaiChatCompletions',
-  OpenAIChatCompletionsDelivery
->();
 
 const textEncoder = new TextEncoder();
 const KEEP_ALIVE_BYTES = textEncoder.encode(serializeSseFrame(sseCommentFrame('keepalive')));
@@ -166,7 +156,7 @@ export const createEncodeOpenAIChatCompletionsHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return openaiChatCompletionsSpace.stage.step({
+  return gatewayHttpSpaces.openaiChatCompletions.stage.step({
     name: 'openai-chat-completions:encode-http',
     request: {
       needs: { delivery: required },

@@ -1,5 +1,5 @@
 import type { StoredOpenAIResponsesItem } from '../../../../../repo/types.ts';
-import type { GatewayServices } from '../../../common/space.ts';
+import { gatewayHttpSpaces, type GatewayServices } from '../../../common/space.ts';
 import {
   createOpenAIResponsesResponseId,
   hashOpenAIResponsesItem,
@@ -16,11 +16,7 @@ import {
   type OpenAIResponsesStatefulStore,
   type OpenAIResponsesWsSession,
 } from '../lib/session-store.ts';
-import {
-  openaiResponsesCompactSpace,
-  openaiResponsesHttpSpace,
-  openaiResponsesWebSocketSpace,
-} from '../space.ts';
+import { openaiResponsesWebSocketEdgeSpace } from '../space.ts';
 import {
   ok,
   optional,
@@ -280,7 +276,7 @@ const persistCompactionOutput = async (
 // Consolidated stateful session stages sharing one input-preparation and
 // output-persistence implementation across HTTP generate, HTTP compact, and
 // WebSocket turns.
-export const openaiResponsesHttpSessionStage = openaiResponsesHttpSpace.stage.step({
+export const openaiResponsesHttpSessionStage = gatewayHttpSpaces.openaiResponses.stage.step({
   name: 'openai-responses:session',
   request: {
     needs: {
@@ -333,7 +329,7 @@ export const openaiResponsesHttpSessionStage = openaiResponsesHttpSpace.stage.st
   },
 });
 
-export const openaiResponsesCompactSessionStage = openaiResponsesCompactSpace.stage.step({
+export const openaiResponsesCompactSessionStage = gatewayHttpSpaces.openaiResponsesCompact.stage.step({
   name: 'openai-responses:compact:session',
   request: {
     needs: {
@@ -384,7 +380,7 @@ export const openaiResponsesCompactSessionStage = openaiResponsesCompactSpace.st
   },
 });
 
-export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketSpace.stage.step({
+export const openaiResponsesWebSocketSessionStage = openaiResponsesWebSocketEdgeSpace.stage.step({
   name: 'openai-responses:ws-session',
   request: {
     needs: {

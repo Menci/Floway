@@ -1,5 +1,5 @@
 import { rawModelFor } from '../../../models.ts';
-import { composeCopilotBespokePipeline, defineCopilotOpSpace } from '../../dispatch.ts';
+import { composeCopilotBespokePipeline, copilotOpSpaces } from '../../dispatch.ts';
 import { abortOnToolArgumentWhitespaceStage } from './stages/abort-on-tool-argument-whitespace.ts';
 import { attachCacheControlMarkersStage } from './stages/attach-cache-control-markers.ts';
 import { compressImagesStage } from './stages/compress-images.ts';
@@ -12,7 +12,7 @@ import { encodeJsonBody } from '@floway-dev/upstream';
 const chatReasoningEffort = (body: OpenAIChatCompletionsPayloadEx): string | undefined =>
   body.reasoning_effort && body.reasoning_effort !== 'none' ? body.reasoning_effort : undefined;
 
-const space = defineCopilotOpSpace<'openaiChatCompletions'>();
+const space = copilotOpSpaces.openaiChatCompletions;
 
 const selectChatVariantStage = space.stage.step({
   name: 'copilot:openai-chat-completions:select-variant',

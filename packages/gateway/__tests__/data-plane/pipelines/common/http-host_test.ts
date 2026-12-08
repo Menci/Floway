@@ -8,7 +8,7 @@ import {
   servePipelineHttp,
   stripFlowayAuthHeaders,
 } from '../../../../src/data-plane/pipelines/common/http-host.ts';
-import { gatewayBaseSpace } from '../../../../src/data-plane/pipelines/common/space.ts';
+import { gatewayHttpBaseSpace } from '../../../../src/data-plane/pipelines/common/space.ts';
 import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import type { AuthVars } from '../../../../src/middleware/auth.ts';
 import {
@@ -47,7 +47,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     let observedHeaders: HttpHeaders = [];
     let observedBody: string | null = null;
 
-    const entry = compile(gatewayBaseSpace.compose('test:echo', {
+    const entry = compile(gatewayHttpBaseSpace.compose('test:echo', {
       request: {
         'http.url': required,
         'http.method': required,
@@ -59,7 +59,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         'http.headers': required,
         'http.body': required,
       },
-      stages: [gatewayBaseSpace.stage.terminal({
+      stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:echo',
         request: {
           'http.headers': required,
@@ -125,7 +125,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
 
-    const entry = compile(gatewayBaseSpace.compose('test:stream', {
+    const entry = compile(gatewayHttpBaseSpace.compose('test:stream', {
       request: {
         'http.url': required,
         'http.method': required,
@@ -137,7 +137,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         'http.headers': required,
         'http.body': required,
       },
-      stages: [gatewayBaseSpace.stage.terminal({
+      stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:stream',
         response: {
           'http.status': required,
@@ -193,10 +193,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
 
-    const noContentEntry = compile(gatewayBaseSpace.compose('test:204', {
+    const noContentEntry = compile(gatewayHttpBaseSpace.compose('test:204', {
       request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
       response: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      stages: [gatewayBaseSpace.stage.terminal({
+      stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:204',
         response: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async () => ({
@@ -217,10 +217,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(res204.status).toBe(204);
     expect(await res204.text()).toBe('');
 
-    const panicEntry = compile(gatewayBaseSpace.compose('test:panic', {
+    const panicEntry = compile(gatewayHttpBaseSpace.compose('test:panic', {
       request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
       response: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      stages: [gatewayBaseSpace.stage.terminal({
+      stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:panic',
         response: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async () => {
@@ -259,10 +259,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const bg: Promise<unknown>[] = [];
     const logs: LogEntry[] = [];
 
-    const entry = compile(gatewayBaseSpace.compose('test:ok', {
+    const entry = compile(gatewayHttpBaseSpace.compose('test:ok', {
       request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
       response: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      stages: [gatewayBaseSpace.stage.terminal({
+      stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:ok',
         response: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async () => ({
@@ -336,10 +336,10 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
 
-    const entry = compile(gatewayBaseSpace.compose('test:stream-err', {
+    const entry = compile(gatewayHttpBaseSpace.compose('test:stream-err', {
       request: { 'http.url': required, 'http.method': required, 'http.headers': required, 'http.body': required },
       response: { 'http.status': required, 'http.headers': required, 'http.body': required },
-      stages: [gatewayBaseSpace.stage.terminal({
+      stages: [gatewayHttpBaseSpace.stage.terminal({
         name: 'test:stream-err',
         response: { 'http.status': required, 'http.headers': required, 'http.body': required },
         execute: async (_req, scope) => {

@@ -13,7 +13,7 @@ import {
 } from '../../../../src/data-plane/pipelines/common/dispatch-upstream.ts';
 import { createFailoverStage } from '../../../../src/data-plane/pipelines/common/failover.ts';
 import { createResolveCandidatesStage } from '../../../../src/data-plane/pipelines/common/resolve-candidates.ts';
-import { defineGatewayOpSpace } from '../../../../src/data-plane/pipelines/common/space.ts';
+import { gatewayCoreSpaces } from '../../../../src/data-plane/pipelines/common/space.ts';
 import { MODEL_CATALOG_REVISION } from '../../../../src/repo/models-cache-contract.ts';
 import { saveUpstreamForTest } from '../../../repo/upstreams.ts';
 import {
@@ -27,11 +27,11 @@ import {
 } from '@floway-dev/pipeline';
 import { runBranchStageContract, runStepStageContract } from '@floway-dev/test-utils';
 import {
-  defineUpstreamOpSpace,
   jsonProtocolError,
   streamOutcome,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type UpstreamPlugin,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
@@ -74,8 +74,8 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
       models: [{ source: 'auto', model: makeTestUpstreamModel({ id: 'embed-1', kind: 'embedding', endpoints: { openaiEmbeddings: {} } }) }],
     });
 
-    const space = defineGatewayOpSpace<'openaiChatCompletions'>();
-    const stage = createResolveCandidatesStage<'openaiChatCompletions'>({
+    const space = gatewayCoreSpaces.openaiChatCompletions;
+    const stage = createResolveCandidatesStage('openaiChatCompletions', {
       kind: 'chat',
       missingModelError: model => jsonProtocolError(404, { error: { message: `missing:${model}` } }, 'local'),
       unsupportedModelError: model => jsonProtocolError(400, { error: { message: `unsupported:${model}` } }, 'local'),
@@ -124,8 +124,8 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const c2 = makeTestCandidate({ upstream: { id: 'up_2' }, model: { id: 'm2' } });
     let analyzeCalls = 0;
 
-    const space = defineGatewayOpSpace<'openaiChatCompletions'>();
-    const stage = createResolveAffinityStage<'openaiChatCompletions'>({
+    const space = gatewayCoreSpaces.openaiChatCompletions;
+    const stage = createResolveAffinityStage('openaiChatCompletions', {
       analyze: async payload => {
         analyzeCalls += 1;
         return defineAffinityRequest([], candidate => ({
@@ -171,8 +171,8 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const c2 = makeTestCandidate({ upstream: { id: 'up_2' } });
     const c3 = makeTestCandidate({ upstream: { id: 'up_3' } });
 
-    const space = defineGatewayOpSpace<'openaiChatCompletions'>();
-    const failover = createFailoverStage<'openaiChatCompletions'>();
+    const space = gatewayCoreSpaces.openaiChatCompletions;
+    const failover = createFailoverStage('openaiChatCompletions');
 
     // Case 1: All fail with Retry-After -> earliest Retry-After (c2: 5s vs c1: 60s vs c3: none) wins.
     const allFail = await runStepStageContract({
@@ -255,7 +255,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     const env = createTestPipelineEnv();
     const candidate = makeTestCandidate({ upstream: { id: 'up_custom', kind: 'custom' } });
 
-    const upstreamOpSpace = defineUpstreamOpSpace<'anthropicMessagesCountTokens'>();
+    const upstreamOpSpace = upstreamOpSpaces.anthropicMessagesCountTokens;
     const mockPlugin: UpstreamPlugin = {
       kind: 'custom',
       defaultFlags: {} as UpstreamPlugin['defaultFlags'],
@@ -280,7 +280,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     };
 
     const targets = buildUpstreamTargetsForOp([mockPlugin], 'anthropicMessagesCountTokens');
-    const gwSpace = defineGatewayOpSpace<'anthropicMessagesCountTokens'>();
+    const gwSpace = gatewayCoreSpaces.anthropicMessagesCountTokens;
     const pipeline = gwSpace.compose('test:dispatch-upstream', {
       request: UPSTREAM_PIPELINE_REQUEST,
       response: { http: required, outcome: required },
@@ -305,7 +305,7 @@ describe('common routing stages (resolve-candidates, resolve-affinity, failover,
     // Empty plugin map `{}` compiles and returns local 400 in-place.
     const emptyStage = createDispatchUpstreamStage('openaiEmbeddings', { billable: true });
     const emptyResult = await runBranchStageContract({
-      space: defineGatewayOpSpace<'openaiEmbeddings'>(),
+      space: gatewayCoreSpaces.openaiEmbeddings,
       stage: emptyStage,
       requestSpec: UPSTREAM_PIPELINE_REQUEST,
       responseSpec: { http: required, outcome: required, usageModelKey: optional },

@@ -1,6 +1,6 @@
-import { anthropicMessagesSpace } from './encode-http.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
 import {
+  gatewayCoreSpaces,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
   type MeteringUsageOptions,
@@ -188,7 +188,7 @@ export const isClaudeCodeProbe = (payload: AnthropicMessagesPayload, headers: Ht
   return prompt !== null && PROBE_PROMPTS.has(prompt);
 };
 
-export const answerClaudeCodeProbeStage = anthropicMessagesSpace.stage.step({
+export const answerClaudeCodeProbeStage = gatewayCoreSpaces.anthropicMessages.stage.step({
   name: 'anthropic-messages:answer-claude-code-probe',
   request: {
     needs: {
@@ -393,7 +393,7 @@ export const shapeAnthropicMessagesSharedPayload = (
     : { ...stripped, body: normalizedTools };
 };
 
-export const anthropicMessagesShapeBodyStage = anthropicMessagesSpace.stage.step({
+export const anthropicMessagesShapeBodyStage = gatewayCoreSpaces.anthropicMessages.stage.step({
   name: 'anthropic-messages:shape-body',
   request: {
     needs: {
@@ -414,7 +414,7 @@ export const anthropicMessagesShapeBodyStage = anthropicMessagesSpace.stage.step
   },
 });
 
-export const anthropicMessagesShapeEgressStage = anthropicMessagesSpace.stage.step({
+export const anthropicMessagesShapeEgressStage = gatewayCoreSpaces.anthropicMessages.stage.step({
   name: 'anthropic-messages:shape-egress',
   request: {
     needs: {
@@ -483,7 +483,7 @@ export const anthropicMessagesUsageOptions: MeteringUsageOptions<'anthropicMessa
   },
 };
 
-export const anthropicMessagesStreamCompletenessStage = createStreamCompletenessStage<'anthropicMessages'>({
+export const anthropicMessagesStreamCompletenessStage = createStreamCompletenessStage('anthropicMessages', {
   name: 'anthropic-messages:stream-completeness',
   missingTerminalMessage: ANTHROPIC_MESSAGES_MISSING_TERMINAL_MESSAGE,
   createTracker: () => {

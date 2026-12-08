@@ -10,13 +10,12 @@ import {
 import { claudeCodeQuotaMetrics } from '../../../../upstream-metrics.ts';
 import { headersToPlainEntries, required } from '@floway-dev/pipeline';
 import {
-  defineUpstreamOpSpace,
   recordUpstreamMetrics,
+  upstreamOpSpaces,
   type UpstreamRuntimeRepo,
   type UpstreamsRepoSlim,
 } from '@floway-dev/upstream';
 
-const space = defineUpstreamOpSpace<'anthropicMessages'>();
 const textDecoder = new TextDecoder();
 
 const persistClaudeCodeQuotaSnapshot = async (
@@ -92,7 +91,7 @@ const persistClaudeCodeTerminalAccountState = async (
 // `outcome.error` bodies for org-disabled/banned sentinels (zero stream cloning)
 // and parses `anthropic-ratelimit-unified-*` headers on 2xx/429 responses,
 // persisting both via `scope.detach`.
-export const claudeCodeObserveResponseStage = space.stage.step({
+export const claudeCodeObserveResponseStage = upstreamOpSpaces.anthropicMessages.stage.step({
   name: 'claude-code:anthropicMessages:observe-response',
   request: {
     needs: {

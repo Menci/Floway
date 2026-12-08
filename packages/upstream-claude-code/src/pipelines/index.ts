@@ -5,10 +5,10 @@ import { claudeCodePrepareStage } from './chat/anthropic-messages/stages/prepare
 import {
   createHeaderFilterStage,
   createParseResponseStage,
-  defineUpstreamOpSpace,
   httpTerminal,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type UpstreamPipeline,
   type UpstreamPipelineMap,
   type UpstreamServices,
@@ -30,9 +30,8 @@ export const CLAUDE_CODE_INBOUND_HEADER_ALLOWLIST = [
   'x-client-request-id',
 ] as const;
 
-const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages', UpstreamServices> => {
-  const space = defineUpstreamOpSpace<'anthropicMessages'>();
-  return space.compose('claude-code:anthropicMessages', {
+const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages', UpstreamServices> =>
+  upstreamOpSpaces.anthropicMessages.compose('claude-code:anthropicMessages', {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
     stages: [
@@ -50,7 +49,6 @@ const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages'
       httpTerminal,
     ],
   });
-};
 
 // Claude Code exposes only `/v1/messages` in the catalog and data plane.
 export const claudeCodePipelines: UpstreamPipelineMap = {

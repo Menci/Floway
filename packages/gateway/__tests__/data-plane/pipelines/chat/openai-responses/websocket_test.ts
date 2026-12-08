@@ -8,11 +8,6 @@ import {
   seedUpstreamModel,
 } from './fixtures.ts';
 import {
-  openaiResponsesBodySpace,
-  openaiResponsesHttpSpace,
-  openaiResponsesWebSocketSpace,
-} from '../../../../../src/data-plane/pipelines/chat/openai-responses/space.ts';
-import {
   initOpenAIResponsesWebSocketUpgradeResolver,
   KEEP_ALIVE_EVENT_TYPE,
   type OpenAIResponsesWebSocketHandlers,
@@ -112,10 +107,7 @@ afterEach(() => {
 });
 
 describe('OpenAI Responses WebSocket pipeline and host controller', () => {
-  it('scopes ws.responseId exclusively to openaiResponsesWebSocketSpace and serves multi-turn previous_response_id with store:false plus DumpAccumulator method=WS', async () => {
-    expect(openaiResponsesWebSocketSpace).not.toBe(openaiResponsesHttpSpace);
-    expect(openaiResponsesWebSocketSpace).not.toBe(openaiResponsesBodySpace);
-
+  it('serves multi-turn WebSocket previous_response_id with store:false and records DumpAccumulator method=WS', async () => {
     const apiKey = makeTestApiKey({ dumpRetentionSeconds: 3600 });
     const env = createTestPipelineEnv({
       auth: { apiKey },

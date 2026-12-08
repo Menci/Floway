@@ -1,4 +1,5 @@
-import { openaiResponsesHttpSpace, openaiResponsesInputProtocolError } from './space.ts';
+import { openaiResponsesInputProtocolError } from './space.ts';
+import { gatewayHttpSpaces } from '../../common/space.ts';
 import { required } from '@floway-dev/pipeline';
 import {
   canonicalizeOpenAIResponsesPayload,
@@ -51,7 +52,7 @@ export const parseOpenAIResponsesJsonBody = (
   return { ok: true, payload: canonical };
 };
 
-export const parseOpenAIResponsesHttpStage = openaiResponsesHttpSpace.stage.step({
+export const parseOpenAIResponsesHttpStage = gatewayHttpSpaces.openaiResponses.stage.step({
   name: 'openai-responses:parse-http',
   request: {
     needs: {

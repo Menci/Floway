@@ -1,4 +1,4 @@
-import { defineCopilotOpSpace, type CopilotOpRequest } from '../../../dispatch.ts';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
 import { memoizedDataUrlCompressor } from '../../common/image-compression.ts';
 import { targetSizeForOpenAIResponsesChat } from '../../common/image-size.ts';
 import { required, type Step } from '@floway-dev/pipeline';
@@ -96,7 +96,7 @@ type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 export const createCompressImagesStage = <Op extends ResponsesOp>(
   op: Op,
 ): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = defineCopilotOpSpace<Op>();
+  const space = copilotOpSpaces[op];
   return space.stage.step({
     name: `copilot:${op}:compress-images`,
     request: {

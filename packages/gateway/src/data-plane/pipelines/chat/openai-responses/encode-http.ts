@@ -2,10 +2,7 @@ import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
   OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
 } from './lib/items.ts';
-import {
-  openaiResponsesHttpSpace,
-  wrapNonJsonOpenAIResponsesError,
-} from './space.ts';
+import { wrapNonJsonOpenAIResponsesError } from './space.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../shared/sse.ts';
 import { filterResponseHeaders, renderUpstreamErrorResponse } from '../../common/errors.ts';
 import {
@@ -13,6 +10,7 @@ import {
   upstreamStreamErrorToError,
   wrapSseByteStream,
 } from '../../common/http-encode.ts';
+import { gatewayHttpSpaces } from '../../common/space.ts';
 import {
   required,
   setHeader,
@@ -147,7 +145,7 @@ export const createEncodeOpenAIResponsesHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? OPENAI_RESPONSES_KEEP_ALIVE_INTERVAL_MS;
 
-  return openaiResponsesHttpSpace.stage.step({
+  return gatewayHttpSpaces.openaiResponses.stage.step({
     name: 'openai-responses:encode-http',
     request: {
       needs: {

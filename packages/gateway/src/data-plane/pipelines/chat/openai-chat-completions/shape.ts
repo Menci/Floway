@@ -1,11 +1,11 @@
 import { isEncryptedReasoningDetail } from './affinity-egress.ts';
-import { openaiChatCompletionsSpace } from './encode-http.ts';
 import { asJsonObject, type JsonObject, readJsonNumber } from '../../../../shared/json-helpers.ts';
 import {
   foldsExclusiveCacheTokens,
   tokenUsageFromBillableUsage,
 } from '../../../shared/telemetry/usage.ts';
 import {
+  gatewayCoreSpaces,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
   type MeteringUsageOptions,
@@ -228,7 +228,7 @@ export const shapeOpenAIChatCompletionsBodyPayload = (
   return next;
 };
 
-export const openaiChatCompletionsShapeBodyStage = openaiChatCompletionsSpace.stage.step({
+export const openaiChatCompletionsShapeBodyStage = gatewayCoreSpaces.openaiChatCompletions.stage.step({
   name: 'openai-chat-completions:shape-body',
   request: {
     needs: {
@@ -417,7 +417,7 @@ export const normalizeVendorMistralOutbound = (
   return narrowed as unknown as OpenAIChatCompletionsPayload;
 };
 
-export const openaiChatCompletionsShapeEgressStage = openaiChatCompletionsSpace.stage.step({
+export const openaiChatCompletionsShapeEgressStage = gatewayCoreSpaces.openaiChatCompletions.stage.step({
   name: 'openai-chat-completions:shape-egress',
   request: {
     needs: {
@@ -545,7 +545,7 @@ export const normalizeOpenAIChatUsageObject = (
 
 // Runs in egress below metering and above `shapeEgress` so billing,
 // translation, and client egress all observe canonical OpenAI usage chunks.
-export const openaiChatCompletionsNormalizeUsageStage = openaiChatCompletionsSpace.stage.step({
+export const openaiChatCompletionsNormalizeUsageStage = gatewayCoreSpaces.openaiChatCompletions.stage.step({
   name: 'openai-chat-completions:normalize-usage',
   request: {
     needs: {

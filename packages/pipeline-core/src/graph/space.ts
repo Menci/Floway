@@ -207,10 +207,6 @@ const createSpace = <Req, Res, S>(): Space<Req, Res, S> => {
   }) as unknown as StageFactory<Req, Res, S>;
 
   const space: Space<Req, Res, S> = {
-    extend() {
-      return createSpace();
-    },
-
     stage,
 
     compose(name: string, rawSpec: Record<string, unknown>): Pipeline<any, any, any> {

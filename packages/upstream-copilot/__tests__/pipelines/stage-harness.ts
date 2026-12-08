@@ -1,4 +1,4 @@
-import { defineCopilotOpSpace, type CopilotOpRequest } from '../../src/pipelines/dispatch.ts';
+import { copilotOpSpaces, type CopilotBespokeOp, type CopilotOpRequest } from '../../src/pipelines/dispatch.ts';
 import {
   createStream,
   ok,
@@ -12,7 +12,6 @@ import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, stubUpst
 import {
   streamOutcome,
   type UpstreamModel,
-  type UpstreamOp,
   type UpstreamOutcome,
   type UpstreamRequestPayload,
   type UpstreamResponse,
@@ -21,14 +20,14 @@ import {
   type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
-export interface RunCopilotStageResult<Op extends UpstreamOp> {
+export interface RunCopilotStageResult<Op extends CopilotBespokeOp> {
   readonly forwardedPayload: UpstreamRequestPayload<Op>;
   readonly forwardedHeaders: HttpHeaders;
   readonly outcome: UpstreamOutcome<Op>;
   readonly events: readonly Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[];
 }
 
-export const runCopilotStage = async <Op extends UpstreamOp>(options: {
+export const runCopilotStage = async <Op extends CopilotBespokeOp>(options: {
   readonly op: Op;
   readonly stage: Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
   readonly payload: UpstreamRequestPayload<Op>;
@@ -39,7 +38,7 @@ export const runCopilotStage = async <Op extends UpstreamOp>(options: {
   readonly outcome?: UpstreamOutcome<Op>;
   readonly onStream?: (stream: Stream<UpstreamStreamEvent<Op>, UpstreamStreamError>, read: <T, E>(s: Stream<T, E>) => AsyncIterable<Result<T, E>>) => Promise<void>;
 }): Promise<RunCopilotStageResult<Op>> => {
-  const space = defineCopilotOpSpace<Op>();
+  const space = copilotOpSpaces[options.op];
   let forwardedPayload!: UpstreamRequestPayload<Op>;
   let forwardedHeaders!: HttpHeaders;
   const collected: Result<UpstreamStreamEvent<Op>, UpstreamStreamError>[] = [];

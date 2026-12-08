@@ -1,19 +1,10 @@
-import {
-  anthropicMessagesErrorBody,
-  anthropicMessagesSpace,
-} from './encode-http.ts';
-import type {
-  GatewayOpRequest,
-  GatewayOpResponse,
-  GatewayOpSpace,
-  GatewayServices,
-} from '../../common/index.ts';
+import { anthropicMessagesErrorBody } from './encode-http.ts';
+import { gatewayHttpSpaces } from '../../common/index.ts';
 import {
   deleteHeader,
   getHeaders,
   required,
   type HttpHeaders,
-  type Step,
 } from '@floway-dev/pipeline';
 import {
   parseAnthropicBetaHeader,
@@ -121,7 +112,7 @@ export const parseAnthropicMessagesHttpBody = (
   };
 };
 
-export const parseAnthropicMessagesHttpStage = anthropicMessagesSpace.stage.step({
+export const parseAnthropicMessagesHttpStage = gatewayHttpSpaces.anthropicMessages.stage.step({
   name: 'anthropic-messages:parse-http',
   request: {
     needs: {
@@ -172,58 +163,51 @@ export const parseAnthropicMessagesHttpStage = anthropicMessagesSpace.stage.step
   },
 });
 
-export const createParseAnthropicCountTokensHttpStage = (
-  space: GatewayOpSpace<'anthropicMessagesCountTokens'>,
-): Step<
-  GatewayOpRequest<'anthropicMessagesCountTokens'>,
-  GatewayOpResponse<'anthropicMessagesCountTokens'>,
-  GatewayServices
-> =>
-  space.stage.step({
-    name: 'anthropic-messages:count-tokens:parse-http',
-    request: {
-      needs: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
-      },
-      consumes: ['http.url', 'http.method', 'http.body'],
-      provides: {
-        'http.headers': required,
-        modelId: required,
-        payload: required,
-      },
-    },
-    shortCircuit: {
-      'http.status': required,
+export const parseAnthropicCountTokensHttpStage = gatewayHttpSpaces.anthropicMessagesCountTokens.stage.step({
+  name: 'anthropic-messages:count-tokens:parse-http',
+  request: {
+    needs: {
+      'http.url': required,
+      'http.method': required,
       'http.headers': required,
       'http.body': required,
     },
-    execute: async (req, scope) => {
-      const {
-        'http.url': _url,
-        'http.method': _method,
-        'http.body': rawBody,
-        'http.headers': rawHeaders,
-        ...rest
-      } = req;
-
-      const parsed = parseAnthropicMessagesHttpBody(rawBody, rawHeaders);
-      if (!parsed.ok) {
-        scope.services.dump?.error('gateway');
-        return {
-          'http.status': parsed.status,
-          'http.headers': [['content-type', 'application/json']],
-          'http.body': parsed.body,
-        };
-      }
-
-      return await scope.next({
-        ...rest,
-        'http.headers': parsed.headers,
-        modelId: parsed.modelId,
-        payload: parsed.payload,
-      });
+    consumes: ['http.url', 'http.method', 'http.body'],
+    provides: {
+      'http.headers': required,
+      modelId: required,
+      payload: required,
     },
-  });
+  },
+  shortCircuit: {
+    'http.status': required,
+    'http.headers': required,
+    'http.body': required,
+  },
+  execute: async (req, scope) => {
+    const {
+      'http.url': _url,
+      'http.method': _method,
+      'http.body': rawBody,
+      'http.headers': rawHeaders,
+      ...rest
+    } = req;
+
+    const parsed = parseAnthropicMessagesHttpBody(rawBody, rawHeaders);
+    if (!parsed.ok) {
+      scope.services.dump?.error('gateway');
+      return {
+        'http.status': parsed.status,
+        'http.headers': [['content-type', 'application/json']],
+        'http.body': parsed.body,
+      };
+    }
+
+    return await scope.next({
+      ...rest,
+      'http.headers': parsed.headers,
+      modelId: parsed.modelId,
+      payload: parsed.payload,
+    });
+  },
+});

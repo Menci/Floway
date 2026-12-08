@@ -23,12 +23,12 @@ import type {
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
-  defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   streamOutcome,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamPlugin,
   type UpstreamStreamError,
@@ -430,7 +430,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     });
 
     const seenImagePayloads: OpenAIImagesGenerationsPayload[] = [];
-    const imgSpace = defineUpstreamOpSpace<'openaiImagesGenerations'>();
+    const imgSpace = upstreamOpSpaces.openaiImagesGenerations;
     const imagePlugin: UpstreamPlugin = {
       kind: 'custom',
       defaultFlags: Object.fromEntries(OPTIONAL_FLAG_IDS.map(id => [id, false])) as FlagDefaults,

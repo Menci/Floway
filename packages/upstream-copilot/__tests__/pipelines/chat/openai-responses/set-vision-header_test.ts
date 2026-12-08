@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { setVisionHeaderStage } from '../../../../src/pipelines/chat/openai-responses/stages/set-vision-header.ts';
+import { createSetVisionHeaderStage } from '../../../../src/pipelines/chat/openai-responses/stages/set-vision-header.ts';
 import { runCopilotStage } from '../../stage-harness.ts';
 import { getHeader } from '@floway-dev/pipeline';
 import type {
@@ -18,7 +18,7 @@ const contentContainers = {
 test.each(Object.entries(contentContainers))('OpenAI Responses vision header detects images in %s', async (_name, wrap) => {
   const { forwardedHeaders } = await runCopilotStage({
     op: 'openaiResponses',
-    stage: setVisionHeaderStage,
+    stage: createSetVisionHeaderStage('openaiResponses'),
     payload: {
       model: 'gpt-test',
       input: [wrap([

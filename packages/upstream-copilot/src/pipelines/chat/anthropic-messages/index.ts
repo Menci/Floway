@@ -1,17 +1,17 @@
 import { CONTEXT_1M_BETA, copilotModelSupportsFastVariant } from '../../../model-selection.ts';
 import { rawModelFor, type CopilotUpstreamData } from '../../../models.ts';
-import { composeCopilotBespokePipeline, defineCopilotOpSpace } from '../../dispatch.ts';
+import { composeCopilotBespokePipeline, copilotOpSpaces } from '../../dispatch.ts';
 import { applyTopLevelCacheControlStage } from './stages/apply-top-level-cache-control.ts';
-import { compressImagesStage } from './stages/compress-images.ts';
+import { createCompressImagesStage } from './stages/compress-images.ts';
 import { handleSpeedFastStage } from './stages/handle-speed-fast.ts';
-import { normalizeAnthropicBetaStage } from './stages/normalize-anthropic-beta.ts';
+import { createNormalizeAnthropicBetaStage } from './stages/normalize-anthropic-beta.ts';
 import { promoteThinkingDisplayStage } from './stages/promote-thinking-display.ts';
 import { rewriteContextWindowErrorStage } from './stages/rewrite-context-window-error.ts';
 import { setClaudeAgentHeadersStage } from './stages/set-claude-agent-headers.ts';
 import { setCompactHeadersStage } from './stages/set-compact-headers.ts';
-import { setInitiatorHeaderStage } from './stages/set-initiator-header.ts';
+import { createSetInitiatorHeaderStage } from './stages/set-initiator-header.ts';
 import { setInteractionIdHeaderStage } from './stages/set-interaction-id-header.ts';
-import { setVisionHeaderStage } from './stages/set-vision-header.ts';
+import { createSetVisionHeaderStage } from './stages/set-vision-header.ts';
 import { stripCacheControlExtensionsStage } from './stages/strip-cache-control-extensions.ts';
 import { stripEagerInputStreamingStage } from './stages/strip-eager-input-streaming.ts';
 import { deleteHeader, required, setHeader, type HttpHeaders } from '@floway-dev/pipeline';
@@ -26,7 +26,7 @@ const applyAnthropicBetaHeader = (headers: HttpHeaders, anthropicBeta: readonly 
     ? setHeader(headers, 'anthropic-beta', anthropicBeta.join(','))
     : deleteHeader(headers, 'anthropic-beta');
 
-const messagesSpace = defineCopilotOpSpace<'anthropicMessages'>();
+const messagesSpace = copilotOpSpaces.anthropicMessages;
 
 const selectMessagesVariantStage = messagesSpace.stage.step({
   name: 'copilot:anthropic-messages:select-variant',
@@ -83,7 +83,7 @@ const selectMessagesVariantStage = messagesSpace.stage.step({
   },
 });
 
-const countTokensSpace = defineCopilotOpSpace<'anthropicMessagesCountTokens'>();
+const countTokensSpace = copilotOpSpaces.anthropicMessagesCountTokens;
 
 const selectCountTokensVariantStage = countTokensSpace.stage.step({
   name: 'copilot:anthropic-messages-count-tokens:select-variant',
@@ -123,8 +123,8 @@ const selectCountTokensVariantStage = countTokensSpace.stage.step({
 //   Payload mutators run first so header stages see the final outgoing
 //   payload; applyTopLevelCacheControlStage runs before
 //   stripCacheControlExtensionsStage so ported markers are cleaned in the
-//   same pass. setInitiatorHeaderStage re-derives x-initiator from the final
-//   last-message structure, and normalizeAnthropicBetaStage closes the lane.
+//   same pass. createSetInitiatorHeaderStage re-derives x-initiator from the final
+//   last-message structure, and createNormalizeAnthropicBetaStage closes the lane.
 export const copilotAnthropicMessagesPipeline = composeCopilotBespokePipeline({
   op: 'anthropicMessages',
   name: 'copilot:anthropic-messages',
@@ -134,15 +134,15 @@ export const copilotAnthropicMessagesPipeline = composeCopilotBespokePipeline({
     setCompactHeadersStage,
     setClaudeAgentHeadersStage,
     setInteractionIdHeaderStage,
-    compressImagesStage,
+    createCompressImagesStage('anthropicMessages'),
     handleSpeedFastStage,
     promoteThinkingDisplayStage,
     applyTopLevelCacheControlStage,
     stripCacheControlExtensionsStage,
     stripEagerInputStreamingStage,
-    setVisionHeaderStage,
-    setInitiatorHeaderStage,
-    normalizeAnthropicBetaStage,
+    createSetVisionHeaderStage('anthropicMessages'),
+    createSetInitiatorHeaderStage('anthropicMessages'),
+    createNormalizeAnthropicBetaStage('anthropicMessages'),
   ],
   buildRequest: ({ payload, rawModelId, headers }) => ({
     path: '/v1/messages',
@@ -158,10 +158,10 @@ export const copilotAnthropicMessagesCountTokensPipeline = composeCopilotBespoke
   name: 'copilot:anthropic-messages-count-tokens',
   before: [
     selectCountTokensVariantStage,
-    compressImagesStage,
-    setVisionHeaderStage,
-    setInitiatorHeaderStage,
-    normalizeAnthropicBetaStage,
+    createCompressImagesStage('anthropicMessagesCountTokens'),
+    createSetVisionHeaderStage('anthropicMessagesCountTokens'),
+    createSetInitiatorHeaderStage('anthropicMessagesCountTokens'),
+    createNormalizeAnthropicBetaStage('anthropicMessagesCountTokens'),
   ],
   buildRequest: ({ payload, rawModelId, headers }) => ({
     path: '/v1/messages/count_tokens',

@@ -37,8 +37,6 @@ import {
   applyVendorQwenNormalize,
 } from './shape.ts';
 import {
-  openaiResponsesBodySpace,
-  openaiResponsesCompactSpace,
   openaiResponsesInputProtocolError,
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
@@ -64,7 +62,14 @@ import {
   usageEntryFromTokenUsage,
 } from '../../common/metering.ts';
 import { createResolveCandidatesStage } from '../../common/resolve-candidates.ts';
-import { defineGatewayOpSpace, type GatewayServices } from '../../common/space.ts';
+import {
+  createEnterHttpCoreStage,
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  gatewayHttpSpaces,
+  type GatewayServices,
+} from '../../common/space.ts';
 import { applyRulesToOpenAIResponses } from '../common/alias-rules.ts';
 import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
 import {
@@ -284,7 +289,7 @@ const runDecryptCompactionOutput = async <
 // Mounted inside `openaiResponsesBody`: unconditionally expands portable
 // gateway-owned compaction containers, and handles `compaction_trigger`
 // RemoteCompactionV2 turns when the compact shim or compact-decrypt is active.
-export const compactTriggerShimStage = openaiResponsesBodySpace.stage.step({
+export const compactTriggerShimStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:compact-shim',
   request: {
     needs: {
@@ -375,7 +380,7 @@ export const compactTriggerShimStage = openaiResponsesBodySpace.stage.step({
 
 // --- `/v1/responses/compact` HTTP pipeline ---
 
-const parseCompactHttpStage = openaiResponsesCompactSpace.stage.step({
+const parseCompactHttpStage = gatewayHttpSpaces.openaiResponsesCompact.stage.step({
   name: 'openai-responses:compact:parse-http',
   request: {
     needs: {
@@ -427,7 +432,7 @@ const parseCompactHttpStage = openaiResponsesCompactSpace.stage.step({
   },
 });
 
-const encodeCompactHttpStage = openaiResponsesCompactSpace.stage.step({
+const encodeCompactHttpStage = gatewayHttpSpaces.openaiResponsesCompact.stage.step({
   name: 'openai-responses:compact:encode-http',
   request: {
     needs: {
@@ -484,9 +489,7 @@ const encodeCompactHttpStage = openaiResponsesCompactSpace.stage.step({
   },
 });
 
-const compactNativeSpace = defineGatewayOpSpace<'openaiResponsesCompact'>();
-
-const normalizeCompactUsageStage = compactNativeSpace.stage.step({
+const normalizeCompactUsageStage = gatewayCoreSpaces.openaiResponsesCompact.stage.step({
   name: 'openai-responses:compact:normalize-usage',
   request: {
     needs: {
@@ -520,7 +523,7 @@ const normalizeCompactUsageStage = compactNativeSpace.stage.step({
   },
 });
 
-const shapeCompactNativeRequestStage = compactNativeSpace.stage.step({
+const shapeCompactNativeRequestStage = gatewayCoreSpaces.openaiResponsesCompact.stage.step({
   name: 'openai-responses:compact:shape-native-request',
   request: {
     needs: {
@@ -559,11 +562,11 @@ const shapeCompactNativeRequestStage = compactNativeSpace.stage.step({
 });
 
 const createCompactNativeEgress = (plugins: readonly UpstreamPlugin[]) =>
-  compactNativeSpace.compose('gateway:openai-responses:compact:native-egress', {
+  gatewayCoreSpaces.openaiResponsesCompact.compose('gateway:openai-responses:compact:native-egress', {
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      createMeteringStage<'openaiResponsesCompact'>({
+      createMeteringStage('openaiResponsesCompact', {
         name: 'openai-responses:compact:metering',
         operation: 'chat',
         usage: {
@@ -632,13 +635,12 @@ const lowerCompactInputShims = (
   return { ok: true, payload: expanded };
 };
 
-const compactDispatchStage = openaiResponsesCompactSpace.stage.branch({
+const compactDispatchStage = gatewayCoreSpaces.openaiResponsesCompact.stage.branch({
   name: 'openai-responses:compact:dispatch',
   request: CHAT_BODY_REQUEST,
   shortCircuit: CHAT_BODY_RESPONSE,
   to: {
     native: {
-      space: compactNativeSpace,
       request: {
         provides: { payload: required },
       },
@@ -648,7 +650,7 @@ const compactDispatchStage = openaiResponsesCompactSpace.stage.branch({
       },
     },
     generate: {
-      space: openaiResponsesBodySpace,
+      space: gatewayCoreSpaces.openaiResponses,
       request: {
         provides: { payload: required },
       },
@@ -773,21 +775,18 @@ export const createOpenAIResponsesCompactEntry = (
 ): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
   const nativeEgress = createCompactNativeEgress(deps.plugins);
 
-  const pipeline = openaiResponsesCompactSpace.compose('gateway:openai-responses:compact', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+  const compactCore = gatewayCoreSpaces.openaiResponsesCompact.compose('gateway:openai-responses:compact:core', {
+    request: GATEWAY_CORE_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
-      parseCompactHttpStage,
-      encodeCompactHttpStage,
-      openaiResponsesCompactSessionStage,
-      createResolveCandidatesStage<'openaiResponsesCompact'>({
+      createResolveCandidatesStage('openaiResponsesCompact', {
         name: 'openai-responses:compact:resolve-candidates',
         kind: 'chat',
         supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
         missingModelError: openaiResponsesMissingModelError,
         unsupportedModelError: openaiResponsesUnsupportedModelError,
       }),
-      createResolveAffinityStage<'openaiResponsesCompact'>({
+      createResolveAffinityStage('openaiResponsesCompact', {
         name: 'openai-responses:compact:resolve-affinity',
         analyze: async (payload, scope) =>
           (await analyzeOpenAIResponsesAffinity(
@@ -797,7 +796,7 @@ export const createOpenAIResponsesCompactEntry = (
         pickTargetApi: endpoints => openaiResponsesTarget.pick(endpoints),
         routingUnavailableError: openaiResponsesRoutingUnavailableError,
       }),
-      createFailoverStage<'openaiResponsesCompact'>({
+      createFailoverStage('openaiResponsesCompact', {
         name: 'openai-responses:compact:failover',
         source: 'attemptTargets',
       }),
@@ -809,5 +808,18 @@ export const createOpenAIResponsesCompactEntry = (
     ],
   });
 
-  return compile(pipeline);
+  const compactHttpPipeline = gatewayHttpSpaces.openaiResponsesCompact.compose('gateway:openai-responses:compact', {
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
+    stages: [
+      parseCompactHttpStage,
+      encodeCompactHttpStage,
+      openaiResponsesCompactSessionStage,
+      createEnterHttpCoreStage('openaiResponsesCompact', {
+        name: 'openai-responses:compact:enter-core',
+      }).to({ core: compactCore }),
+    ],
+  });
+
+  return compile(compactHttpPipeline);
 };

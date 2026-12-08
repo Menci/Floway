@@ -21,10 +21,10 @@ import {
 import { createHostScope, required } from '@floway-dev/pipeline';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
-  defineUpstreamOpSpace,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type FlagDefaults,
   type OpenAIImagesEditsRequest,
   type UpstreamModel,
@@ -82,8 +82,8 @@ const createMockImagesPlugin = (handlers: {
     outcome: UpstreamOutcome<'openaiImagesEdits'>;
   };
 }): UpstreamPlugin => {
-  const genSpace = defineUpstreamOpSpace<'openaiImagesGenerations'>();
-  const editSpace = defineUpstreamOpSpace<'openaiImagesEdits'>();
+  const genSpace = upstreamOpSpaces.openaiImagesGenerations;
+  const editSpace = upstreamOpSpaces.openaiImagesEdits;
 
   const genPipeline = handlers.generations === undefined
     ? undefined

@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { setInitiatorHeaderStage } from '../../../../src/pipelines/chat/anthropic-messages/stages/set-initiator-header.ts';
+import { createSetInitiatorHeaderStage } from '../../../../src/pipelines/chat/anthropic-messages/stages/set-initiator-header.ts';
 import { runCopilotStage } from '../../stage-harness.ts';
 import { getHeader } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
@@ -9,7 +9,7 @@ import { assertEquals } from '@floway-dev/test-utils';
 const run = (body: AnthropicMessagesPayload) =>
   runCopilotStage({
     op: 'anthropicMessages',
-    stage: setInitiatorHeaderStage,
+    stage: createSetInitiatorHeaderStage('anthropicMessages'),
     payload: { body, anthropicBeta: [] },
   });
 

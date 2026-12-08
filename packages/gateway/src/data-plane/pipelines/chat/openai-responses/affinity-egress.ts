@@ -1,6 +1,6 @@
 import { isOpenAIResponsesCompactShimItem } from './lib/compact.ts';
-import { openaiResponsesBodySpace, openaiResponsesCompactSpace } from './space.ts';
 import type { GatewayModelCandidate } from '../../../upstreams/resolution.ts';
+import { gatewayCoreSpaces } from '../../common/space.ts';
 import {
   affinityIdentityForCandidate,
   affinityIdentityOf,
@@ -596,7 +596,7 @@ export const applyOpenAIResponsesAffinityToCompaction = async (
   };
 };
 
-export const openaiResponsesAffinityEgressStage = openaiResponsesBodySpace.stage.step({
+export const openaiResponsesAffinityEgressStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:affinity-egress',
   request: {
     needs: {
@@ -625,7 +625,7 @@ export const openaiResponsesAffinityEgressStage = openaiResponsesBodySpace.stage
   },
 });
 
-export const openaiResponsesCompactAffinityEgressStage = openaiResponsesCompactSpace.stage.step({
+export const openaiResponsesCompactAffinityEgressStage = gatewayCoreSpaces.openaiResponsesCompact.stage.step({
   name: 'openai-responses:compact:affinity-egress',
   request: {
     needs: {

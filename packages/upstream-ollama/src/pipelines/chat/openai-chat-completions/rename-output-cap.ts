@@ -1,5 +1,5 @@
 import { required } from '@floway-dev/pipeline';
-import { defineUpstreamOpSpace } from '@floway-dev/upstream';
+import { upstreamOpSpaces } from '@floway-dev/upstream';
 
 /**
  * Ollama's Chat Completions shim reads the output cap from the legacy
@@ -17,7 +17,7 @@ import { defineUpstreamOpSpace } from '@floway-dev/upstream';
  * - https://github.com/ollama/ollama/blob/9a4b136efefecb51b428d22e79b0f3d15769a1f8/openai/openai.go#L110-L125
  * - https://github.com/ollama/ollama/blob/9a4b136efefecb51b428d22e79b0f3d15769a1f8/openai/openai.go#L753-L755
  */
-export const renameOutputCapStage = defineUpstreamOpSpace<'openaiChatCompletions'>().stage.step({
+export const renameOutputCapStage = upstreamOpSpaces.openaiChatCompletions.stage.step({
   name: 'ollama:openaiChatCompletions:rename-output-cap',
   request: {
     needs: { payload: required },

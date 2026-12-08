@@ -10,7 +10,7 @@ import {
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
 } from '../../../../src/data-plane/pipelines/common/metering.ts';
-import { defineGatewayOpSpace } from '../../../../src/data-plane/pipelines/common/space.ts';
+import { gatewayCoreSpaces } from '../../../../src/data-plane/pipelines/common/space.ts';
 import { foldsExclusiveCacheTokens } from '../../../../src/data-plane/shared/telemetry/usage.ts';
 import { DumpAccumulator } from '../../../../src/dump/accumulator.ts';
 import {
@@ -45,12 +45,12 @@ describe('egress metering stage', () => {
       runDirectFetch: async () => new Response('ok'),
     });
 
-    const space = defineGatewayOpSpace<'openaiChatCompletions'>();
+    const space = gatewayCoreSpaces.openaiChatCompletions;
     const pipeline = space.compose('test:metering-stream', {
       request: { candidate: required, payload: required },
       response: { http: required, outcome: required },
       stages: [
-        createMeteringStage<'openaiChatCompletions'>({
+        createMeteringStage('openaiChatCompletions', {
           operation: 'chat',
           isFirstOutputToken: event =>
             'choices' in event && event.choices.some(c => typeof c.delta.content === 'string' && c.delta.content.length > 0),
@@ -159,14 +159,14 @@ describe('egress metering stage', () => {
 
   it('applies the abort-first three-state rule and excludes local errors from performance recording', async () => {
     const env = createTestPipelineEnv();
-    const space = defineGatewayOpSpace<'openaiChatCompletions'>();
+    const space = gatewayCoreSpaces.openaiChatCompletions;
     const candidate = makeTestCandidate();
 
     const makePipeline = (mode: 'local-error' | 'aborted-err' | 'done-then-aborted' | 'inband-error') => space.compose(`test:metering-${mode}`, {
       request: { candidate: required, payload: required },
       response: { http: required, outcome: required },
       stages: [
-        createMeteringStage<'openaiChatCompletions'>({
+        createMeteringStage('openaiChatCompletions', {
           operation: 'chat',
           isInBandError: event => 'error' in event,
           usage: {
@@ -254,12 +254,12 @@ describe('egress metering stage', () => {
 
   it('propagates foldsExclusiveCacheTokens RangeError loudly from scalar metering', async () => {
     const env = createTestPipelineEnv();
-    const space = defineGatewayOpSpace<'openaiEmbeddings'>();
+    const space = gatewayCoreSpaces.openaiEmbeddings;
     const pipeline = space.compose('test:metering-scalar', {
       request: { candidate: required, payload: required },
       response: { http: required, outcome: required },
       stages: [
-        createMeteringStage<'openaiEmbeddings'>({
+        createMeteringStage('openaiEmbeddings', {
           operation: 'embeddings',
           usage: {
             extractFromResult: () => {

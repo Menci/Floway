@@ -36,10 +36,10 @@ import {
   type Step,
 } from '@floway-dev/pipeline';
 import {
-  defineUpstreamOpSpace,
   isOAuthTokenRateLimitError,
   OAuthRefreshTimeoutError,
   textProtocolError,
+  upstreamOpSpaces,
   type HttpResponseHead,
   type OAuthDetach,
   type OAuthTokenResolution,
@@ -84,7 +84,7 @@ export const createChatGPTAuthAndRetryStage = <Op extends UpstreamOp>(
   op: Op,
   options: ChatGPTAuthAndRetryOptions,
 ): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
-  const space = defineUpstreamOpSpace<Op>();
+  const space = upstreamOpSpaces[op];
 
   return space.stage.step({
     name: `chatgpt:${op}:auth-retry`,

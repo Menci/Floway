@@ -4,25 +4,24 @@ import {
 } from './affinity.ts';
 import type { ChatTargetApi } from './target-picker.ts';
 import {
-  defineGatewayOpSpace,
+  gatewayChatCoreSpace,
   type AttemptTarget,
-  type GatewayOpRequest,
-  type GatewayOpResponse,
+  type GatewayChatCoreOp,
+  type GatewayChatCoreOpRequest,
+  type GatewayCoreOpResponse,
   type GatewayServices,
 } from '../../common/space.ts';
 import { required, type Scope, type Step } from '@floway-dev/pipeline';
 import type { ModelEndpoints } from '@floway-dev/protocols/common';
-import type { ProtocolError, UpstreamOp, UpstreamOutcome, UpstreamRequestPayload } from '@floway-dev/upstream';
+import type { ProtocolError, UpstreamOutcome, UpstreamRequestPayload } from '@floway-dev/upstream';
 
 export type AffinityResolveScope = Pick<Scope, 'signal'> & { readonly services: GatewayServices };
 
-export interface ResolveAffinityStageOptions<Op extends UpstreamOp, THint = unknown> {
+export interface ResolveAffinityStageOptions<Op extends GatewayChatCoreOp> {
   readonly name?: string;
-  readonly usesAffinityHint?: boolean;
   readonly analyze: (
     payload: UpstreamRequestPayload<Op>,
     scope: AffinityResolveScope,
-    hint: THint,
   ) => Promise<AffinityRequestAnalysis<UpstreamRequestPayload<Op>>> | AffinityRequestAnalysis<UpstreamRequestPayload<Op>>;
   readonly pickTargetApi?: (endpoints: ModelEndpoints) => ChatTargetApi;
   readonly routingUnavailableError: (message: string) => ProtocolError;
@@ -31,76 +30,12 @@ export interface ResolveAffinityStageOptions<Op extends UpstreamOp, THint = unkn
 // Resolves client-carried affinity once per request and projects each viable
 // candidate into an immutable AttemptTarget so failover never re-runs HMAC/AEAD
 // verification or AST walks per attempt.
-export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknown>(
-  options: ResolveAffinityStageOptions<Op, THint>,
-): Step<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
-  const space = defineGatewayOpSpace<Op>();
+export const createResolveAffinityStage = <Op extends GatewayChatCoreOp>(
+  op: Op,
+  options: ResolveAffinityStageOptions<Op>,
+): Step<GatewayChatCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> => {
+  const space = gatewayChatCoreSpace(op);
   const stageName = options.name ?? 'gateway:resolve-affinity';
-
-  const buildAttemptTargets = async (
-    req: {
-      readonly candidates: GatewayOpRequest<Op>['candidates'];
-      readonly payload: UpstreamRequestPayload<Op>;
-      readonly affinityHint?: unknown;
-    },
-    scope: AffinityResolveScope,
-  ): Promise<
-    | { readonly ok: true; readonly attemptTargets: readonly AttemptTarget<UpstreamRequestPayload<Op>>[] }
-    | { readonly ok: false; readonly error: ProtocolError }
-  > => {
-    const analysis = await options.analyze(req.payload, scope, req.affinityHint as THint);
-    const selection = selectAffinityCandidates(req.candidates, analysis);
-    if ('kind' in selection) {
-      return { ok: false, error: options.routingUnavailableError(selection.message) };
-    }
-    const attemptTargets: AttemptTarget<UpstreamRequestPayload<Op>>[] = selection.entries.map(entry => ({
-      candidate: entry.candidate,
-      payload: selection.payloadFor(entry.candidate),
-      ...(options.pickTargetApi !== undefined
-        ? { targetApi: options.pickTargetApi(entry.candidate.model.endpoints) }
-        : {}),
-      ...(entry.candidate.rules !== undefined ? { aliasRules: entry.candidate.rules } : {}),
-      affinityMatched: entry.preferred && !entry.degrades,
-      degrades: entry.degrades,
-    }));
-    return { ok: true, attemptTargets };
-  };
-
-  if (options.usesAffinityHint === true) {
-    return space.stage.step({
-      name: stageName,
-      request: {
-        needs: {
-          candidates: required,
-          payload: required,
-          affinityHint: required,
-        },
-        provides: {
-          attemptTargets: required,
-        },
-        consumes: ['candidates', 'affinityHint'],
-      },
-      shortCircuit: {
-        http: required,
-        outcome: required,
-      },
-      execute: async (req, scope) => {
-        const resolved = await buildAttemptTargets(req, scope);
-        if (!resolved.ok) {
-          scope.services.dump?.error('gateway');
-          return {
-            http: null,
-            outcome: { kind: 'error', error: resolved.error } as UpstreamOutcome<Op>,
-          };
-        }
-        const { candidates: _candidates, affinityHint: _hint, ...rest } = req;
-        return await scope.next({
-          ...rest,
-          attemptTargets: resolved.attemptTargets,
-        });
-      },
-    });
-  }
 
   return space.stage.step({
     name: stageName,
@@ -119,18 +54,29 @@ export const createResolveAffinityStage = <Op extends UpstreamOp, THint = unknow
       outcome: required,
     },
     execute: async (req, scope) => {
-      const resolved = await buildAttemptTargets(req, scope);
-      if (!resolved.ok) {
+      const analysis = await options.analyze(req.payload, scope);
+      const selection = selectAffinityCandidates(req.candidates, analysis);
+      if ('kind' in selection) {
         scope.services.dump?.error('gateway');
         return {
           http: null,
-          outcome: { kind: 'error', error: resolved.error } as UpstreamOutcome<Op>,
+          outcome: { kind: 'error', error: options.routingUnavailableError(selection.message) } as UpstreamOutcome<Op>,
         };
       }
+      const attemptTargets: AttemptTarget<UpstreamRequestPayload<Op>>[] = selection.entries.map(entry => ({
+        candidate: entry.candidate,
+        payload: selection.payloadFor(entry.candidate),
+        ...(options.pickTargetApi !== undefined
+          ? { targetApi: options.pickTargetApi(entry.candidate.model.endpoints) }
+          : {}),
+        ...(entry.candidate.rules !== undefined ? { aliasRules: entry.candidate.rules } : {}),
+        affinityMatched: entry.preferred && !entry.degrades,
+        degrades: entry.degrades,
+      }));
       const { candidates: _candidates, ...rest } = req;
       return await scope.next({
         ...rest,
-        attemptTargets: resolved.attemptTargets,
+        attemptTargets,
       });
     },
   });

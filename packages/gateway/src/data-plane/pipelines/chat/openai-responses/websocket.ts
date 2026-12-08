@@ -20,12 +20,11 @@ import {
 import { answerWebSocketWarmupStage, serializeStreamItemsStage } from './shape.ts';
 import {
   isAbortedUpstreamStreamError,
-  openaiResponsesBodySpace,
   openaiResponsesMissingModelError,
   openaiResponsesRoutingUnavailableError,
   openaiResponsesTarget,
   openaiResponsesUnsupportedModelError,
-  openaiResponsesWebSocketSpace,
+  openaiResponsesWebSocketEdgeSpace,
   upstreamStreamErrorToError,
   type OpenAIResponsesWebSocketDelivery,
 } from './space.ts';
@@ -44,7 +43,14 @@ import {
   resolveDefaultPipelineBindings,
   type CreateGatewayServicesOptions,
 } from '../../common/services.ts';
-import type { GatewayAuth, GatewayServices, PipelineRuntimeBindings } from '../../common/space.ts';
+import {
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  type GatewayAuth,
+  type GatewayServices,
+  type PipelineRuntimeBindings,
+} from '../../common/space.ts';
 import { createResolveAffinityStage } from '../common/resolve-affinity.ts';
 import {
   CHAT_BODY_REQUEST,
@@ -134,7 +140,6 @@ export interface OpenAIResponsesWebSocketRequest {
   delivery: OpenAIResponsesWebSocketDelivery;
   'ws.responseId'?: string;
   'ws.sessionId'?: string;
-  'ws.warmup'?: boolean;
 }
 
 export interface OpenAIResponsesWebSocketResponse {
@@ -148,12 +153,11 @@ export type OpenAIResponsesWebSocketEntry = CompiledPipeline<
   GatewayServices
 >;
 
-const wsEnterBodyStage = openaiResponsesWebSocketSpace.stage.branch({
+const wsEnterBodyStage = gatewayCoreSpaces.openaiResponses.stage.branch({
   name: 'openai-responses:ws-enter-body',
   request: CHAT_BODY_REQUEST,
   to: {
     body: {
-      space: openaiResponsesBodySpace,
       response: {
         needs: CHAT_BODY_RESPONSE,
       },
@@ -162,37 +166,42 @@ const wsEnterBodyStage = openaiResponsesWebSocketSpace.stage.branch({
   execute: async (req, scope) => await scope.to.body(req),
 });
 
+const enterWsCoreStage = openaiResponsesWebSocketEdgeSpace.stage.branch({
+  name: 'openai-responses:ws-enter-core',
+  request: GATEWAY_CORE_REQUEST,
+  to: {
+    core: {
+      space: gatewayCoreSpaces.openaiResponses,
+      response: {
+        needs: GATEWAY_CORE_RESPONSE,
+      },
+    },
+  },
+  execute: async (req, scope) => await scope.to.core(req),
+});
+
 export const createOpenAIResponsesWebSocketEntry = (
   body: ChatBodyPipeline<'openaiResponses'>,
 ): OpenAIResponsesWebSocketEntry => {
-  const pipeline = openaiResponsesWebSocketSpace.compose('gateway:openai-responses:websocket', {
-    request: {
-      'http.headers': required,
-      modelId: required,
-      payload: required,
-      delivery: required,
-      'ws.responseId': optional,
-      'ws.sessionId': optional,
-      'ws.warmup': optional,
-    },
+  const wsCore = gatewayCoreSpaces.openaiResponses.compose('gateway:openai-responses:ws-core', {
+    request: GATEWAY_CORE_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      openaiResponsesWebSocketSessionStage,
-      createResolveCandidatesStage<'openaiResponses'>({
+      createResolveCandidatesStage('openaiResponses', {
         name: 'openai-responses:ws-resolve-candidates',
         kind: 'chat',
         supports: candidate => openaiResponsesTarget.canServe(candidate.model.endpoints),
         missingModelError: openaiResponsesMissingModelError,
         unsupportedModelError: openaiResponsesUnsupportedModelError,
       }),
-      createResolveAffinityStage<'openaiResponses'>({
+      createResolveAffinityStage('openaiResponses', {
         name: 'openai-responses:ws-resolve-affinity',
         analyze: async (payload, scope) =>
           await analyzeOpenAIResponsesAffinity(payload, scope.services.affinityCodec),
         pickTargetApi: endpoints => openaiResponsesTarget.pick(endpoints),
         routingUnavailableError: openaiResponsesRoutingUnavailableError,
       }),
-      createFailoverStage<'openaiResponses'>({
+      createFailoverStage('openaiResponses', {
         name: 'openai-responses:ws-failover',
         source: 'attemptTargets',
       }),
@@ -203,7 +212,23 @@ export const createOpenAIResponsesWebSocketEntry = (
     ],
   });
 
-  return compile(pipeline);
+  const wsEdge = openaiResponsesWebSocketEdgeSpace.compose('gateway:openai-responses:websocket', {
+    request: {
+      'http.headers': required,
+      modelId: required,
+      payload: required,
+      delivery: required,
+      'ws.responseId': optional,
+      'ws.sessionId': optional,
+    },
+    response: CHAT_BODY_RESPONSE,
+    stages: [
+      openaiResponsesWebSocketSessionStage,
+      enterWsCoreStage.to({ core: wsCore }),
+    ],
+  });
+
+  return compile(wsEdge);
 };
 
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/src/specifications/2026-04-24.mdx#L99-L115
@@ -619,7 +644,6 @@ export const createOpenAIResponsesWebSocketHandler = (
           delivery: { createdAt },
           'ws.responseId': turn.responseId,
           'ws.sessionId': wsSessionId,
-          'ws.warmup': payload.generate === false,
         },
         services,
       );

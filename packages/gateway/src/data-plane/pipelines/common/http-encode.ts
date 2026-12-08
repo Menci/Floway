@@ -1,8 +1,8 @@
 import { filterResponseHeaders, renderUpstreamErrorResponse } from './errors.ts';
 import {
-  defineGatewayOpSpace,
-  type GatewayOpRequest,
-  type GatewayOpResponse,
+  gatewayHttpSpace,
+  type GatewayHttpEdgeRequest,
+  type GatewayHttpEdgeResponse,
   type GatewayServices,
   type HttpResponseStreamError,
 } from './space.ts';
@@ -282,9 +282,10 @@ export interface CreateEncodeScalarHttpStageOptions {
 }
 
 export const createEncodeScalarHttpStage = <Op extends UpstreamOp>(
+  op: Op,
   options: CreateEncodeScalarHttpStageOptions,
-): Step<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
-  const space = defineGatewayOpSpace<Op>();
+): Step<GatewayHttpEdgeRequest<Op>, GatewayHttpEdgeResponse<Op>, GatewayServices> => {
+  const space = gatewayHttpSpace(op);
   const wrapNonJson = options.wrapNonJson ?? wrapNonJsonApiError;
 
   return space.stage.step({

@@ -1,5 +1,5 @@
 import { copilotRawModelId } from '../../../../model-name.ts';
-import { defineCopilotOpSpace } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../dispatch.ts';
 import { ok, required, transformStream } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesPayload,
@@ -62,7 +62,7 @@ const omitThinkingTextFromEvent = (
   return event;
 };
 
-const space = defineCopilotOpSpace<'anthropicMessages'>();
+const space = copilotOpSpaces.anthropicMessages;
 
 /**
  * Workaround for Copilot/Claude turns that go silent during long extended

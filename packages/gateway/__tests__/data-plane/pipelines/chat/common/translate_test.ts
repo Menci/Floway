@@ -3,13 +3,12 @@ import { describe, expect, it } from 'vitest';
 import {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-  defineChatOpSpace,
 } from '../../../../../src/data-plane/pipelines/chat/common/space.ts';
 import {
   createTranslateEdge,
   executePairwiseTranslation,
 } from '../../../../../src/data-plane/pipelines/chat/common/translate.ts';
-import { defineGatewayOpSpace } from '../../../../../src/data-plane/pipelines/common/space.ts';
+import { gatewayCoreSpaces } from '../../../../../src/data-plane/pipelines/common/space.ts';
 import { DumpAccumulator } from '../../../../../src/dump/accumulator.ts';
 import {
   createTestPipelineEnv,
@@ -45,8 +44,8 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const env = createTestPipelineEnv({ repo: baseEnv.repo, dump });
     const candidate = makeTestCandidate();
 
-    const chatSpace = defineChatOpSpace<'openaiChatCompletions'>();
-    const responsesSpace = defineGatewayOpSpace<'openaiResponses'>();
+    const chatSpace = gatewayCoreSpaces.openaiChatCompletions;
+    const responsesSpace = gatewayCoreSpaces.openaiResponses;
 
     const runScenario = async (targetMode: 'ok' | 'stream-err' | 'upstream-api-error' | 'input-error') => {
       const targetBody = responsesSpace.compose('target:responses', {
@@ -96,7 +95,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
           request: CHAT_BODY_REQUEST,
           shortCircuit: CHAT_BODY_RESPONSE,
           to: {
-            openaiResponses: createTranslateEdge(responsesSpace),
+            openaiResponses: createTranslateEdge('openaiResponses'),
           },
           execute: async (req, scope) => {
             const translated = await executePairwiseTranslation({

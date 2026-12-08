@@ -4,7 +4,7 @@ import {
   type CanonicalOpenAIResponsesInputItem,
   type OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
-import { defineUpstreamOpSpace } from '@floway-dev/upstream';
+import { upstreamOpSpaces } from '@floway-dev/upstream';
 
 /**
  * Azure OpenAI still enforces the former namespace-description minLength even
@@ -33,7 +33,7 @@ const mapInputTools = (
     }
   });
 
-export const fillEmptyNamespaceDescriptionsStage = defineUpstreamOpSpace<'openaiResponses'>().stage.step({
+export const fillEmptyNamespaceDescriptionsStage = upstreamOpSpaces.openaiResponses.stage.step({
   name: 'azure:openaiResponses:fill-empty-namespace-descriptions',
   request: {
     needs: { payload: required },
@@ -45,7 +45,7 @@ export const fillEmptyNamespaceDescriptionsStage = defineUpstreamOpSpace<'openai
   }),
 });
 
-export const fillEmptyNamespaceDescriptionsCompactStage = defineUpstreamOpSpace<'openaiResponsesCompact'>().stage.step({
+export const fillEmptyNamespaceDescriptionsCompactStage = upstreamOpSpaces.openaiResponsesCompact.stage.step({
   name: 'azure:openaiResponsesCompact:fill-empty-namespace-descriptions',
   request: {
     needs: { payload: required },

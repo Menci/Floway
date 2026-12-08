@@ -19,8 +19,10 @@ import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createFailoverStage,
-  defineGatewayOpSpace,
   filterResponseHeaders,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  gatewayHttpSpaces,
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   renderUpstreamErrorResponse,
@@ -44,7 +46,11 @@ import {
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
-const alphaSearchSpace = defineGatewayOpSpace<'alphaSearch'>();
+
+const ALPHA_SEARCH_CORE_REQUEST = {
+  'http.headers': required,
+  payload: required,
+} as const;
 
 const domainListSchema = z.array(z.string());
 
@@ -160,7 +166,7 @@ const jsonOkOutcome = (body: Record<string, unknown>): AlphaSearchSubRequestOutp
   },
 });
 
-const parseAlphaSearchHttpStage = alphaSearchSpace.stage.step({
+const parseAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.step({
   name: 'alphaSearch:parse-http',
   request: {
     needs: {
@@ -209,7 +215,7 @@ const parseAlphaSearchHttpStage = alphaSearchSpace.stage.step({
   },
 });
 
-const encodeAlphaSearchHttpStage = alphaSearchSpace.stage.step({
+const encodeAlphaSearchHttpStage = gatewayHttpSpaces.alphaSearch.stage.step({
   name: 'alphaSearch:encode-http',
   response: {
     needs: {
@@ -249,7 +255,21 @@ const encodeAlphaSearchHttpStage = alphaSearchSpace.stage.step({
   },
 });
 
-const routeAlphaSearchHttpStage = alphaSearchSpace.stage.step({
+const enterAlphaSearchCoreStage = gatewayHttpSpaces.alphaSearch.stage.branch({
+  name: 'alphaSearch:enter-core',
+  request: ALPHA_SEARCH_CORE_REQUEST,
+  to: {
+    core: {
+      space: gatewayCoreSpaces.alphaSearch,
+      response: {
+        needs: GATEWAY_CORE_RESPONSE,
+      },
+    },
+  },
+  execute: async (req, scope) => await scope.to.core(req),
+});
+
+const routeAlphaSearchCoreStage = gatewayCoreSpaces.alphaSearch.stage.step({
   name: 'alphaSearch:route',
   request: {
     needs: {
@@ -328,7 +348,7 @@ const routeAlphaSearchHttpStage = alphaSearchSpace.stage.step({
   },
 });
 
-const resolveAlphaSearchSubRequestStage = alphaSearchSpace.stage.step({
+const resolveAlphaSearchSubRequestStage = gatewayCoreSpaces.alphaSearch.stage.step({
   name: 'alphaSearch:resolve-sub-request',
   request: {
     needs: {
@@ -368,18 +388,12 @@ const resolveAlphaSearchSubRequestStage = alphaSearchSpace.stage.step({
 export const createAlphaSearchSubRequestEntry = (
   plugins: readonly UpstreamPlugin[],
 ): CompiledPipeline<AlphaSearchSubRequestInput, AlphaSearchSubRequestOutput, GatewayServices> =>
-  compile(alphaSearchSpace.compose('gateway:alpha-search:sub-request', {
-    request: {
-      'http.headers': required,
-      payload: required,
-    },
-    response: {
-      http: required,
-      outcome: required,
-    },
+  compile(gatewayCoreSpaces.alphaSearch.compose('gateway:alpha-search:sub-request', {
+    request: ALPHA_SEARCH_CORE_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
       resolveAlphaSearchSubRequestStage,
-      createFailoverStage<'alphaSearch'>({ name: 'alphaSearch:failover' }),
+      createFailoverStage('alphaSearch', { name: 'alphaSearch:failover' }),
       createDispatchUpstreamStage('alphaSearch', {
         name: 'alphaSearch:dispatch-upstream',
         billable: false,
@@ -389,18 +403,27 @@ export const createAlphaSearchSubRequestEntry = (
 
 export const createAlphaSearchEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> =>
-  compile(alphaSearchSpace.compose('gateway:alpha-search', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+  const core = gatewayCoreSpaces.alphaSearch.compose('gateway:alpha-search:core', {
+    request: ALPHA_SEARCH_CORE_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
-      parseAlphaSearchHttpStage,
-      encodeAlphaSearchHttpStage,
-      routeAlphaSearchHttpStage,
-      createFailoverStage<'alphaSearch'>({ name: 'alphaSearch:failover' }),
+      routeAlphaSearchCoreStage,
+      createFailoverStage('alphaSearch', { name: 'alphaSearch:failover' }),
       createDispatchUpstreamStage('alphaSearch', {
         name: 'alphaSearch:dispatch-upstream',
         billable: false,
       }).to(buildUpstreamTargetsForOp(plugins, 'alphaSearch')),
     ],
+  });
+
+  return compile(gatewayHttpSpaces.alphaSearch.compose('gateway:alpha-search', {
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
+    stages: [
+      parseAlphaSearchHttpStage,
+      encodeAlphaSearchHttpStage,
+      enterAlphaSearchCoreStage.to({ core }),
+    ],
   }));
+};

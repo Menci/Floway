@@ -1,6 +1,6 @@
-import { copilotBaseSpace } from '../../../dispatch.ts';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
 import { memoizedBase64Compressor } from '../../common/image-compression.ts';
-import { required } from '@floway-dev/pipeline';
+import { required, type Step } from '@floway-dev/pipeline';
 import { type ImageProcessor, type ImageSizeCalculator, type SizeCaps, fitWithin } from '@floway-dev/platform';
 import type {
   AnthropicMessagesImageBlock,
@@ -10,7 +10,7 @@ import type {
   AnthropicMessagesToolResultContentBlock,
   AnthropicMessagesUserContentBlock,
 } from '@floway-dev/protocols/anthropic-messages';
-import type { AnthropicMessagesUpstreamPayload } from '@floway-dev/upstream';
+import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
 
 // Per-model image caps for the Claude (Anthropic Messages) egress, measured from the real
 // /v1/messages generation path (count_tokens misreports the downscale here).
@@ -115,27 +115,32 @@ const compressInlineImages = async (
   };
 };
 
-const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
+type AnthropicMessagesOp = 'anthropicMessages' | 'anthropicMessagesCountTokens';
 
 // Recompresses every inline base64 image in the outgoing Anthropic Messages payload to
 // WebP before the Copilot upstream call. Shared by both the streaming Anthropic
 // Messages pipeline and count_tokens so count_tokens sizes the same recompressed
 // payload the chat path sends.
-export const compressImagesStage = space.stage.step({
-  name: 'copilot:anthropic-messages:compress-images',
-  request: {
-    needs: { payload: required, model: required },
-    provides: { payload: required },
-  },
-  execute: async (req, scope) => {
-    // Finish this nested activation before starting the upstream call. Its
-    // request-local memoizer keys are the full source base64 strings, which can
-    // be several megabytes each and must not stay live for the response stream.
-    const body = await compressInlineImages(req.payload.body, req.model.id, scope.services.imageProcessor);
-    return await scope.next(
-      body === req.payload.body
-        ? req
-        : { ...req, payload: { ...req.payload, body } },
-    );
-  },
-});
+export const createCompressImagesStage = <Op extends AnthropicMessagesOp>(
+  op: Op,
+): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = copilotOpSpaces[op];
+  return space.stage.step({
+    name: `copilot:${op}:compress-images`,
+    request: {
+      needs: { payload: required, model: required },
+      provides: { payload: required },
+    },
+    execute: async (req, scope) => {
+      // Finish this nested activation before starting the upstream call. Its
+      // request-local memoizer keys are the full source base64 strings, which can
+      // be several megabytes each and must not stay live for the response stream.
+      const body = await compressInlineImages(req.payload.body, req.model.id, scope.services.imageProcessor);
+      return await scope.next(
+        body === req.payload.body
+          ? req
+          : { ...req, payload: { ...req.payload, body } },
+      );
+    },
+  });
+};

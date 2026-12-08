@@ -150,17 +150,18 @@ export type {
 } from './pipeline/ops.ts';
 
 export {
-  defineUpstreamOpSpace,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
   upstreamBaseSpace,
+  upstreamOpSpaces,
 } from './pipeline/space.ts';
 export type {
   FetcherOptions,
   UpstreamBaseRequest,
   UpstreamBaseResponse,
   UpstreamOpSpace,
+  UpstreamOpSpaceMap,
   UpstreamPipeline,
   UpstreamPipelineMap,
   UpstreamPipelineRequest,

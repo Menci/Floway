@@ -2,7 +2,7 @@ import { SidecarDomain } from './sidecar-codec.ts';
 import type { ChatTargetApi } from './space.ts';
 import type { GatewayModelCandidate } from '../../../upstreams/resolution.ts';
 import { protocolErrorHeaders, protocolErrorStatus } from '../../common/errors.ts';
-import type { GatewayOpSpace, GatewayServices } from '../../common/space.ts';
+import { gatewayCoreSpaces, type GatewayServices } from '../../common/space.ts';
 import {
   err,
   headersFromWebHeaders,
@@ -28,9 +28,9 @@ import {
 } from '@floway-dev/upstream';
 
 export const createTranslateEdge = <TargetOp extends ChatTargetApi>(
-  space: GatewayOpSpace<TargetOp>,
+  targetOp: TargetOp,
 ) => ({
-  space,
+  space: gatewayCoreSpaces[targetOp],
   request: {
     provides: {
       payload: required,

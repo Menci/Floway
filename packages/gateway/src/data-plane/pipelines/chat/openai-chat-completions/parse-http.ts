@@ -1,12 +1,11 @@
-import { openaiChatCompletionsSpace } from './encode-http.ts';
-import { openaiApiErrorBytes } from '../../common/index.ts';
+import { gatewayHttpSpaces, openaiApiErrorBytes } from '../../common/index.ts';
 import { required } from '@floway-dev/pipeline';
 import { isJsonObject } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 
 const textDecoder = new TextDecoder();
 
-export const parseOpenAIChatCompletionsHttpStage = openaiChatCompletionsSpace.stage.step({
+export const parseOpenAIChatCompletionsHttpStage = gatewayHttpSpaces.openaiChatCompletions.stage.step({
   name: 'openai-chat-completions:parse-http',
   request: {
     needs: {

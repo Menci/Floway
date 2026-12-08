@@ -6,10 +6,14 @@ import { tokenUsageFromOpenAIImagesBody } from '../../../shared/telemetry/usage.
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
+  createEnterHttpCoreStage,
   createFailoverStage,
   createMeteringStage,
   createResolveCandidatesStage,
-  defineGatewayOpSpace,
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  gatewayHttpSpaces,
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   localApiError,
@@ -36,7 +40,6 @@ import type {
 } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
-const generationsSpace = defineGatewayOpSpace<'openaiImagesGenerations'>();
 
 export interface OpenAIImagesGenerationsSubRequestInput {
   'http.headers': HttpHeaders;
@@ -49,7 +52,7 @@ export interface OpenAIImagesGenerationsSubRequestOutput {
   outcome: UpstreamOutcome<'openaiImagesGenerations'>;
 }
 
-const parseOpenAIImagesGenerationsHttpStage = generationsSpace.stage.step({
+const parseOpenAIImagesGenerationsHttpStage = gatewayHttpSpaces.openaiImagesGenerations.stage.step({
   name: 'openaiImagesGenerations:parse-http',
   request: {
     needs: {
@@ -104,69 +107,62 @@ const parseOpenAIImagesGenerationsHttpStage = generationsSpace.stage.step({
   },
 });
 
-const encodeOpenAIImagesGenerationsHttpStage = createEncodeOpenAIImagesHttpStage<'openaiImagesGenerations'>({
+const encodeOpenAIImagesGenerationsHttpStage = createEncodeOpenAIImagesHttpStage('openaiImagesGenerations', {
   name: 'openaiImagesGenerations:encode-http',
 });
 
-const createGenerationsCoreStages = () => [
-  createResolveCandidatesStage<'openaiImagesGenerations'>({
-    name: 'openaiImagesGenerations:resolve-candidates',
-    kind: 'image',
-    supports: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
-    missingModelError: modelId =>
-      localApiError(404, `Model ${modelId} is not available on any configured upstream.`),
-    unsupportedModelError: modelId =>
-      localApiError(400, `Model ${modelId} does not support the /images/generations endpoint.`),
-  }),
-  createFailoverStage<'openaiImagesGenerations'>({ name: 'openaiImagesGenerations:failover' }),
-  createMeteringStage<'openaiImagesGenerations'>({
-    name: 'openaiImagesGenerations:metering',
-    operation: 'image_generation',
-    isInBandError: item => isOpenAIImagesErrorEvent(item.event),
-    usage: {
-      extractFromResult: (result, ctx) => [
-        usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIImagesBody(result)),
-      ],
-      createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
-    },
-  }),
-] as const;
-
-export const createOpenAIImagesGenerationsSubRequestEntry = (
+const createGenerationsCorePipeline = (
+  name: string,
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<OpenAIImagesGenerationsSubRequestInput, OpenAIImagesGenerationsSubRequestOutput, GatewayServices> =>
-  compile(generationsSpace.compose('gateway:openai-images-generations:sub-request', {
-    request: {
-      'http.headers': required,
-      modelId: required,
-      payload: required,
-    },
-    response: {
-      http: required,
-      outcome: required,
-    },
+) =>
+  gatewayCoreSpaces.openaiImagesGenerations.compose(name, {
+    request: GATEWAY_CORE_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
-      ...createGenerationsCoreStages(),
+      createResolveCandidatesStage('openaiImagesGenerations', {
+        name: 'openaiImagesGenerations:resolve-candidates',
+        kind: 'image',
+        supports: candidate => candidate.model.endpoints.openaiImagesGenerations !== undefined,
+        missingModelError: modelId =>
+          localApiError(404, `Model ${modelId} is not available on any configured upstream.`),
+        unsupportedModelError: modelId =>
+          localApiError(400, `Model ${modelId} does not support the /images/generations endpoint.`),
+      }),
+      createFailoverStage('openaiImagesGenerations', { name: 'openaiImagesGenerations:failover' }),
+      createMeteringStage('openaiImagesGenerations', {
+        name: 'openaiImagesGenerations:metering',
+        operation: 'image_generation',
+        isInBandError: item => isOpenAIImagesErrorEvent(item.event),
+        usage: {
+          extractFromResult: (result, ctx) => [
+            usageEntryFromTokenUsage(ctx.identity, tokenUsageFromOpenAIImagesBody(result)),
+          ],
+          createStreamAccumulator: createOpenAIImagesStreamUsageAccumulator,
+        },
+      }),
       createDispatchUpstreamStage('openaiImagesGenerations', {
         name: 'openaiImagesGenerations:dispatch-upstream',
         billable: true,
       }).to(buildUpstreamTargetsForOp(plugins, 'openaiImagesGenerations')),
     ],
-  }));
+  });
+
+export const createOpenAIImagesGenerationsSubRequestEntry = (
+  plugins: readonly UpstreamPlugin[],
+): CompiledPipeline<OpenAIImagesGenerationsSubRequestInput, OpenAIImagesGenerationsSubRequestOutput, GatewayServices> =>
+  compile(createGenerationsCorePipeline('gateway:openai-images-generations:sub-request', plugins));
 
 export const createOpenAIImagesGenerationsEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> =>
-  compile(generationsSpace.compose('gateway:openai-images-generations', {
+): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+  const core = createGenerationsCorePipeline('gateway:openai-images-generations:core', plugins);
+  return compile(gatewayHttpSpaces.openaiImagesGenerations.compose('gateway:openai-images-generations', {
     request: HTTP_PIPELINE_REQUEST,
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
       parseOpenAIImagesGenerationsHttpStage,
       encodeOpenAIImagesGenerationsHttpStage,
-      ...createGenerationsCoreStages(),
-      createDispatchUpstreamStage('openaiImagesGenerations', {
-        name: 'openaiImagesGenerations:dispatch-upstream',
-        billable: true,
-      }).to(buildUpstreamTargetsForOp(plugins, 'openaiImagesGenerations')),
+      createEnterHttpCoreStage('openaiImagesGenerations').to({ core }),
     ],
   }));
+};

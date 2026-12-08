@@ -17,7 +17,8 @@ import {
   type UpstreamStreamEvent,
 } from '../ops.ts';
 import {
-  defineUpstreamOpSpace,
+  upstreamOpSpaces,
+  type UpstreamOpSpace,
   type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
@@ -200,7 +201,7 @@ export function createParseResponseStage<Op extends UpstreamOp>(
   op: Op,
   options?: { readonly name?: string; readonly decode?: UpstreamContextStreamDecoder<Op> },
 ): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> {
-  const space = defineUpstreamOpSpace<Op>();
+  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
   const scalarFormat = UPSTREAM_OP_SCALAR_FORMAT[op];
   const decode = options?.decode;
   const name = options?.name ?? `upstream:${op}:parse-response`;

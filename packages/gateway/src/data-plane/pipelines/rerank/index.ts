@@ -4,9 +4,13 @@ import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createEncodeScalarHttpStage,
+  createEnterHttpCoreStage,
   createFailoverStage,
-  defineGatewayOpSpace,
   filterResponseHeaders,
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  gatewayHttpSpaces,
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   localApiError,
@@ -14,6 +18,8 @@ import {
   performanceTelemetryForCandidate,
   recordScalarMetering,
   telemetryIdentityForCandidate,
+  type GatewayCoreOpRequest,
+  type GatewayCoreOpResponse,
   type GatewayServices,
   type HttpPipelineRequest,
   type HttpPipelineResponse,
@@ -21,6 +27,7 @@ import {
 } from '../common/index.ts';
 import {
   compile,
+  defineSpace,
   optional,
   required,
   type CompiledPipeline,
@@ -47,8 +54,16 @@ import {
 
 type RerankUsage = Pick<CanonicalRerankResponse, 'searchUnits' | 'totalTokens'>;
 
+interface RerankCoreResponse extends GatewayCoreOpResponse<'rerank'> {
+  rerankUsage: RerankUsage;
+}
+
 const textDecoder = new TextDecoder();
-const rerankSpace = defineGatewayOpSpace<'rerank', Record<never, never>, { rerankUsage: RerankUsage }>();
+const rerankCoreSpace = defineSpace<
+  GatewayCoreOpRequest<'rerank'>,
+  RerankCoreResponse,
+  GatewayServices
+>();
 
 const apiErrorProtocolError = localApiError;
 
@@ -61,7 +76,7 @@ const parseRerankJson = (bytes: Uint8Array): unknown => {
 };
 
 const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
-  rerankSpace.stage.step({
+  gatewayHttpSpaces.rerank.stage.step({
     name: `rerank:${sourceProtocol}:parse-http`,
     request: {
       needs: {
@@ -103,12 +118,12 @@ const createParseRerankHttpStage = (sourceProtocol: RerankSourceProtocol) =>
     },
   });
 
-const encodeRerankHttpStage = createEncodeScalarHttpStage<'rerank'>({
+const encodeRerankHttpStage = createEncodeScalarHttpStage('rerank', {
   name: 'rerank:encode-http',
   bodyEncoding: 'bytes',
 });
 
-const resolveRerankCandidatesStage = rerankSpace.stage.step({
+const resolveRerankCandidatesStage = gatewayCoreSpaces.rerank.stage.step({
   name: 'rerank:resolve-candidates',
   request: {
     needs: {
@@ -180,7 +195,7 @@ const resolveRerankCandidatesStage = rerankSpace.stage.step({
   },
 });
 
-const rerankMeteringStage = rerankSpace.stage.step({
+const rerankMeteringStage = rerankCoreSpace.stage.step({
   name: 'rerank:metering',
   request: {
     needs: {
@@ -234,7 +249,7 @@ const rerankMeteringStage = rerankSpace.stage.step({
 // parse/validation/render failures become ordinary 502 upstream errors so
 // performance settles as failed while any already-parsed upstream usage is still billed.
 const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =>
-  rerankSpace.stage.step({
+  rerankCoreSpace.stage.step({
     name: `rerank:${sourceProtocol}:decode-response`,
     request: {
       needs: {
@@ -322,15 +337,13 @@ const createDecodeRerankResponseStage = (sourceProtocol: RerankSourceProtocol) =
 export const createRerankEntry = (
   sourceProtocol: RerankSourceProtocol,
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> =>
-  compile(rerankSpace.compose(`gateway:rerank:${sourceProtocol}`, {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+  const core = rerankCoreSpace.compose(`gateway:rerank:${sourceProtocol}:core`, {
+    request: GATEWAY_CORE_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createParseRerankHttpStage(sourceProtocol),
-      encodeRerankHttpStage,
       resolveRerankCandidatesStage,
-      createFailoverStage<'rerank'>({ name: 'rerank:failover' }),
+      createFailoverStage('rerank', { name: 'rerank:failover' }),
       rerankMeteringStage,
       createDecodeRerankResponseStage(sourceProtocol),
       createDispatchUpstreamStage('rerank', {
@@ -338,4 +351,15 @@ export const createRerankEntry = (
         billable: true,
       }).to(buildUpstreamTargetsForOp(plugins, 'rerank')),
     ],
+  });
+
+  return compile(gatewayHttpSpaces.rerank.compose(`gateway:rerank:${sourceProtocol}`, {
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
+    stages: [
+      createParseRerankHttpStage(sourceProtocol),
+      encodeRerankHttpStage,
+      createEnterHttpCoreStage('rerank').to({ core }),
+    ],
   }));
+};

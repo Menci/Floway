@@ -7,7 +7,6 @@ import {
   geminiGenerateContentPanicResponse,
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentRpcErrorPayload,
-  geminiGenerateContentSpace,
   geminiGenerateContentUnsupportedModelError,
   type EncodeGeminiGenerateContentHttpOptions,
 } from './encode-http.ts';
@@ -26,11 +25,15 @@ import {
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
+  createEnterHttpCoreStage,
   createFailoverStage,
   createMeteringStage,
   createResolveCandidatesStage,
-  defineGatewayOpSpace,
-  gatewayBaseSpace,
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  gatewayHttpBaseSpace,
+  gatewayHttpSpaces,
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   type GatewayServices,
@@ -72,21 +75,14 @@ import {
   type UpstreamPlugin,
 } from '@floway-dev/upstream';
 
-export {
-  geminiGenerateContentPanicResponse,
-  geminiGenerateContentSpace,
-  type GeminiGenerateContentDelivery,
-} from './encode-http.ts';
+export { geminiGenerateContentPanicResponse } from './encode-http.ts';
+export type { GeminiGenerateContentDelivery } from '../../common/index.ts';
 export { parseGeminiGenerateContentUrl } from './parse-http.ts';
 export { geminiGenerateContentGenerateTarget } from './shape.ts';
 export {
   createGeminiGenerateContentCountTokensPipeline,
   geminiGenerateContentCountTokensTarget,
 } from './count-tokens.ts';
-
-const openaiChatCompletionsTargetSpace = defineGatewayOpSpace<'openaiChatCompletions'>();
-const anthropicMessagesTargetSpace = defineGatewayOpSpace<'anthropicMessages'>();
-const openaiResponsesTargetSpace = defineGatewayOpSpace<'openaiResponses'>();
 
 export interface CreateGeminiGenerateContentBodyDeps {
   readonly plugins: readonly UpstreamPlugin[];
@@ -96,11 +92,11 @@ export interface CreateGeminiGenerateContentBodyDeps {
 export const createGeminiGenerateContentBody = (
   deps: CreateGeminiGenerateContentBodyDeps,
 ): ChatBodyPipeline<'geminiGenerateContent'> => {
-  const egress = geminiGenerateContentSpace.compose('gateway:gemini-generate-content:egress', {
+  const egress = gatewayCoreSpaces.geminiGenerateContent.compose('gateway:gemini-generate-content:egress', {
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
-      createMeteringStage<'geminiGenerateContent'>({
+      createMeteringStage('geminiGenerateContent', {
         name: 'gemini-generate-content:metering',
         operation: 'chat',
         isFirstOutputToken: isGeminiGenerateContentFirstOutputToken,
@@ -116,7 +112,7 @@ export const createGeminiGenerateContentBody = (
     ],
   });
 
-  const routeTail = geminiGenerateContentSpace.stage.branch({
+  const routeTail = gatewayCoreSpaces.geminiGenerateContent.stage.branch({
     name: 'gemini-generate-content:route-body',
     request: CHAT_BODY_REQUEST,
     shortCircuit: CHAT_BODY_RESPONSE,
@@ -124,9 +120,9 @@ export const createGeminiGenerateContentBody = (
       self: {
         response: { needs: CHAT_BODY_RESPONSE },
       },
-      openaiChatCompletions: createTranslateEdge(openaiChatCompletionsTargetSpace),
-      anthropicMessages: createTranslateEdge(anthropicMessagesTargetSpace),
-      openaiResponses: createTranslateEdge(openaiResponsesTargetSpace),
+      openaiChatCompletions: createTranslateEdge('openaiChatCompletions'),
+      anthropicMessages: createTranslateEdge('anthropicMessages'),
+      openaiResponses: createTranslateEdge('openaiResponses'),
     },
     execute: async (req, scope) => {
       const targetApi = geminiGenerateContentGenerateTarget.pick(req.model.endpoints);
@@ -203,7 +199,7 @@ export const createGeminiGenerateContentBody = (
     },
   });
 
-  return geminiGenerateContentSpace.compose('gateway:gemini-generate-content:body', {
+  return gatewayCoreSpaces.geminiGenerateContent.compose('gateway:gemini-generate-content:body', {
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -235,33 +231,31 @@ export const createGeminiGenerateContentEntries = (
 ): GeminiGenerateContentEntries => {
   const body = deps.body ?? createGeminiGenerateContentBody(deps);
 
-  const enterBodyStage = geminiGenerateContentSpace.stage.branch({
+  const enterBodyStage = gatewayCoreSpaces.geminiGenerateContent.stage.branch({
     name: 'gemini-generate-content:enter-body',
     request: CHAT_BODY_REQUEST,
     to: { body: { response: { needs: CHAT_BODY_RESPONSE } } },
     execute: async (req, scope) => await scope.to.body(req),
   });
 
-  const generatePipeline = geminiGenerateContentSpace.compose('gateway:gemini-generate-content', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+  const core = gatewayCoreSpaces.geminiGenerateContent.compose('gateway:gemini-generate-content:core', {
+    request: GATEWAY_CORE_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
-      parseGeminiGenerateContentHttpStage,
-      createEncodeGeminiGenerateContentHttpStage(deps.encodeOptions),
-      createResolveCandidatesStage<'geminiGenerateContent'>({
+      createResolveCandidatesStage('geminiGenerateContent', {
         name: 'gemini-generate-content:resolve-candidates',
         kind: 'chat',
         supports: candidate => geminiGenerateContentGenerateTarget.canServe(candidate.model.endpoints),
         missingModelError: geminiGenerateContentMissingModelError,
         unsupportedModelError: geminiGenerateContentUnsupportedModelError('generate'),
       }),
-      createResolveAffinityStage<'geminiGenerateContent'>({
+      createResolveAffinityStage('geminiGenerateContent', {
         name: 'gemini-generate-content:resolve-affinity',
         analyze: (payload, scope) => analyzeGeminiGenerateContentAffinity(payload, scope.services.affinityCodec),
         pickTargetApi: geminiGenerateContentGenerateTarget.pick,
         routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
       }),
-      createFailoverStage<'geminiGenerateContent'>({
+      createFailoverStage('geminiGenerateContent', {
         name: 'gemini-generate-content:failover',
         source: 'attemptTargets',
       }),
@@ -270,13 +264,25 @@ export const createGeminiGenerateContentEntries = (
     ],
   });
 
-  const countTokensPipeline = createGeminiGenerateContentCountTokensPipeline({ plugins: deps.plugins });
-
-  const actionRouterPipeline = gatewayBaseSpace.compose('gateway:gemini-generate-content:action', {
+  const generatePipeline = gatewayHttpSpaces.geminiGenerateContent.compose('gateway:gemini-generate-content', {
     request: HTTP_PIPELINE_REQUEST,
     response: HTTP_PIPELINE_RESPONSE,
     stages: [
-      gatewayBaseSpace.stage.branch({
+      parseGeminiGenerateContentHttpStage,
+      createEncodeGeminiGenerateContentHttpStage(deps.encodeOptions),
+      createEnterHttpCoreStage('geminiGenerateContent', {
+        name: 'gemini-generate-content:enter-core',
+      }).to({ core }),
+    ],
+  });
+
+  const countTokensPipeline = createGeminiGenerateContentCountTokensPipeline({ plugins: deps.plugins });
+
+  const actionRouterPipeline = gatewayHttpBaseSpace.compose('gateway:gemini-generate-content:action', {
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
+    stages: [
+      gatewayHttpBaseSpace.stage.branch({
         name: 'gemini-generate-content:route-action',
         request: HTTP_PIPELINE_REQUEST,
         shortCircuit: HTTP_PIPELINE_RESPONSE,

@@ -5,9 +5,9 @@ import type { ClaudeCodeAccountCredential, ClaudeCodeUpstreamState } from '../..
 import { required, type HttpHeaders } from '@floway-dev/pipeline';
 import { runStepStageContract, stubUpstreamModel, stubUpstreamServices } from '@floway-dev/test-utils';
 import {
-  defineUpstreamOpSpace,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -72,7 +72,7 @@ beforeEach(() => {
   };
 });
 
-const space = defineUpstreamOpSpace<'anthropicMessages'>();
+const space = upstreamOpSpaces.anthropicMessages;
 
 describe('claudeCodeObserveResponseStage', () => {
   test('passively detects 400 organization disabled sentinel from outcome.error and persists via detach', async () => {

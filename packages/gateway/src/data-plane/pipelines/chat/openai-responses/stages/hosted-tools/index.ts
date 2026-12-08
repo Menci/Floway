@@ -2,12 +2,11 @@ import { jsonrepair } from 'jsonrepair';
 
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
-import type { GatewayServices } from '../../../../common/space.ts';
+import { gatewayCoreSpaces, type GatewayServices } from '../../../../common/space.ts';
 import { SidecarDomain } from '../../../common/sidecar-codec.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import {
   isAbortedUpstreamStreamError,
-  openaiResponsesBodySpace,
   openaiResponsesInputProtocolError,
   upstreamStreamErrorMessage,
   upstreamStreamErrorToError,
@@ -1284,7 +1283,7 @@ export const prepareHostedToolsRequest = async (
 export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedToolsStageOptions) => {
   const registrations = options.registrations ?? DEFAULT_HOSTED_TOOL_REGISTRATIONS;
 
-  return openaiResponsesBodySpace.stage.step({
+  return gatewayCoreSpaces.openaiResponses.stage.step({
     name: 'openai-responses:hosted-tools',
     request: {
       needs: {

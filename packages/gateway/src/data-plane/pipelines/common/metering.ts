@@ -1,7 +1,7 @@
 import {
-  defineGatewayOpSpace,
-  type GatewayOpRequest,
-  type GatewayOpResponse,
+  gatewayCoreSpace,
+  type GatewayCoreOpRequest,
+  type GatewayCoreOpResponse,
   type GatewayServices,
   type UsageEntry,
 } from './space.ts';
@@ -235,9 +235,10 @@ export const recordScalarMetering = (
 };
 
 export const createMeteringStage = <Op extends UpstreamOp>(
+  op: Op,
   options: MeteringStageOptions<Op>,
-): Step<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
-  const space = defineGatewayOpSpace<Op>();
+): Step<GatewayCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> => {
+  const space = gatewayCoreSpace(op);
   const stageName = options.name ?? `gateway:metering:${options.operation}`;
   const usageOptions = options.usage;
 

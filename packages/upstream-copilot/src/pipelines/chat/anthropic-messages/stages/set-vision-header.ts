@@ -1,7 +1,7 @@
-import { copilotBaseSpace } from '../../../dispatch.ts';
-import { required, setHeader } from '@floway-dev/pipeline';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
+import { required, setHeader, type Step } from '@floway-dev/pipeline';
 import type { AnthropicMessagesAssistantMessage, AnthropicMessagesUserMessage } from '@floway-dev/protocols/anthropic-messages';
-import type { AnthropicMessagesUpstreamPayload } from '@floway-dev/upstream';
+import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
 
 /**
  * Copilot rejects Anthropic `image` blocks as plain text unless the private
@@ -26,22 +26,27 @@ const contentHasImage = (content: AnthropicMessagesUserMessage['content'] | Anth
   });
 };
 
-const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
+type AnthropicMessagesOp = 'anthropicMessages' | 'anthropicMessagesCountTokens';
 
-export const setVisionHeaderStage = space.stage.step({
-  name: 'copilot:anthropic-messages:set-vision-header',
-  request: {
-    needs: { payload: required, 'copilot.headers': required },
-    provides: { 'copilot.headers': required },
-  },
-  execute: async (req, scope) => {
-    if (!req.payload.body.messages.some(message => contentHasImage(message.content))) {
-      return await scope.next(req);
-    }
+export const createSetVisionHeaderStage = <Op extends AnthropicMessagesOp>(
+  op: Op,
+): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = copilotOpSpaces[op];
+  return space.stage.step({
+    name: `copilot:${op}:set-vision-header`,
+    request: {
+      needs: { payload: required, 'copilot.headers': required },
+      provides: { 'copilot.headers': required },
+    },
+    execute: async (req, scope) => {
+      if (!req.payload.body.messages.some(message => contentHasImage(message.content))) {
+        return await scope.next(req);
+      }
 
-    return await scope.next({
-      ...req,
-      'copilot.headers': setHeader(req['copilot.headers'], 'copilot-vision-request', 'true'),
-    });
-  },
-});
+      return await scope.next({
+        ...req,
+        'copilot.headers': setHeader(req['copilot.headers'], 'copilot-vision-request', 'true'),
+      });
+    },
+  });
+};

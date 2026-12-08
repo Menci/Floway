@@ -1,6 +1,6 @@
-import { geminiGenerateContentSpace } from './encode-http.ts';
 import { tokenUsageFromBillableUsage } from '../../../shared/telemetry/usage.ts';
 import {
+  gatewayCoreSpaces,
   requestOnlyUsageEntry,
   usageEntryFromTokenUsage,
   type MeteringUsageOptions,
@@ -302,7 +302,7 @@ export const suppressThoughtPartsStream = (
     }
   })());
 
-export const geminiGenerateContentShapeBodyStage = geminiGenerateContentSpace.stage.step({
+export const geminiGenerateContentShapeBodyStage = gatewayCoreSpaces.geminiGenerateContent.stage.step({
   name: 'gemini-generate-content:shape-body',
   request: {
     needs: {
@@ -338,7 +338,7 @@ export const geminiGenerateContentShapeBodyStage = geminiGenerateContentSpace.st
   },
 });
 
-export const geminiGenerateContentShapeEgressStage = geminiGenerateContentSpace.stage.step({
+export const geminiGenerateContentShapeEgressStage = gatewayCoreSpaces.geminiGenerateContent.stage.step({
   name: 'gemini-generate-content:shape-egress',
   request: {
     needs: {
@@ -376,7 +376,7 @@ export const geminiGenerateContentUsageOptions: MeteringUsageOptions<'geminiGene
   },
 };
 
-export const geminiGenerateContentStreamCompletenessStage = createStreamCompletenessStage<'geminiGenerateContent'>({
+export const geminiGenerateContentStreamCompletenessStage = createStreamCompletenessStage('geminiGenerateContent', {
   name: 'gemini-generate-content:stream-completeness',
   missingTerminalMessage: GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
   createTracker: () => {

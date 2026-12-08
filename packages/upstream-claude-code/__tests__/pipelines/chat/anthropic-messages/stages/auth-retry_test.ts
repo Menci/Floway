@@ -10,9 +10,9 @@ import { getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pip
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
-  defineUpstreamOpSpace,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -86,7 +86,7 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-const space = defineUpstreamOpSpace<'anthropicMessages'>();
+const space = upstreamOpSpaces.anthropicMessages;
 
 describe('claudeCodeAuthAndRetryStage', () => {
   test('rejects non-active account pre-dial with synthetic 503', async () => {

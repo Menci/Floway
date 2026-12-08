@@ -5,13 +5,12 @@ import {
 } from './lib/items.ts';
 import { rewriteOpenAIResponsesInboundUsageEvent } from './lib/usage.ts';
 import {
-  openaiResponsesBodySpace,
   openaiResponsesInputProtocolError,
   openaiResponsesTarget,
-  openaiResponsesWebSocketSpace,
 } from './space.ts';
 import { recordUsage } from '../../../shared/telemetry/usage.ts';
 import { telemetryIdentityForCandidate } from '../../common/metering.ts';
+import { gatewayCoreSpaces } from '../../common/space.ts';
 import { applyRulesToOpenAIResponses } from '../common/alias-rules.ts';
 import {
   serializeOpenAIResponsesStream,
@@ -21,7 +20,6 @@ import {
   createStream,
   getHeader,
   ok,
-  optional,
   required,
   transformStream,
   type Result,
@@ -37,7 +35,7 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import { hasFlag, streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
 
-export const normalizeAssistantInputStage = openaiResponsesBodySpace.stage.step({
+export const normalizeAssistantInputStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:normalize-assistant-input',
   request: {
     needs: {
@@ -62,7 +60,7 @@ export const normalizeAssistantInputStage = openaiResponsesBodySpace.stage.step(
 // OpenAI Responses (translators do not support it) or when
 // `openai-responses-agent-message-shim` is enabled.
 // https://github.com/openai/codex/blob/0a2eb4696c26ac33204bcd255721ab30220a4774/codex-rs/protocol/src/models.rs#L1036-L1046
-export const agentMessageShimStage = openaiResponsesBodySpace.stage.step({
+export const agentMessageShimStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:agent-message-shim',
   request: {
     needs: {
@@ -117,7 +115,7 @@ export const agentMessageShimStage = openaiResponsesBodySpace.stage.step({
 // `openai-responses-standalone-tool-output-shim` is enabled.
 // https://github.com/openai/codex/blob/8011b92bc82d4cc1b6dc3f35c0cd28768c797c97/codex-rs/context-fragments/src/additional_context.rs#L35-L46
 // https://github.com/openai/codex/issues/42088
-export const standaloneToolOutputShimStage = openaiResponsesBodySpace.stage.step({
+export const standaloneToolOutputShimStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:standalone-tool-output-shim',
   request: {
     needs: {
@@ -202,7 +200,7 @@ export const applyOpenAIResponsesRoleCompatibility = <
   return mutated ? { ...payload, input } : payload;
 };
 
-export const applyRoleCompatibilityStage = openaiResponsesBodySpace.stage.step({
+export const applyRoleCompatibilityStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:apply-role-compatibility',
   request: {
     needs: {
@@ -219,7 +217,7 @@ export const applyRoleCompatibilityStage = openaiResponsesBodySpace.stage.step({
   },
 });
 
-export const applyAliasRulesStage = openaiResponsesBodySpace.stage.step({
+export const applyAliasRulesStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:apply-alias-rules',
   request: {
     needs: {
@@ -277,7 +275,7 @@ export const applyNullUnresolvedFunctionCallNamespace = <
   return mutated ? { ...payload, input } : payload;
 };
 
-export const nullUnresolvedFunctionCallNamespaceStage = openaiResponsesBodySpace.stage.step({
+export const nullUnresolvedFunctionCallNamespaceStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:null-unresolved-function-call-namespace',
   request: {
     needs: {
@@ -312,7 +310,7 @@ export const applyDisableReasoningOnForcedToolChoice = <
   return { ...payload, reasoning: { effort: 'none' } };
 };
 
-export const disableReasoningOnForcedToolChoiceStage = openaiResponsesBodySpace.stage.step({
+export const disableReasoningOnForcedToolChoiceStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:disable-reasoning-on-forced-tool-choice',
   request: {
     needs: {
@@ -341,7 +339,7 @@ export const applyNormalizeEmptyToolsToolChoice = <
   return { ...payload, tool_choice: 'none' };
 };
 
-export const normalizeEmptyToolsToolChoiceStage = openaiResponsesBodySpace.stage.step({
+export const normalizeEmptyToolsToolChoiceStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:normalize-empty-tools-tool-choice',
   request: {
     needs: {
@@ -370,7 +368,7 @@ export const applyStripPromptCacheKey = <
   return restPayload as TPayload;
 };
 
-export const stripPromptCacheKeyStage = openaiResponsesBodySpace.stage.step({
+export const stripPromptCacheKeyStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:strip-prompt-cache-key',
   request: {
     needs: {
@@ -387,7 +385,7 @@ export const stripPromptCacheKeyStage = openaiResponsesBodySpace.stage.step({
   },
 });
 
-export const forceStoreFalseStage = openaiResponsesBodySpace.stage.step({
+export const forceStoreFalseStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:force-store-false',
   request: {
     needs: {
@@ -408,7 +406,7 @@ export const forceStoreFalseStage = openaiResponsesBodySpace.stage.step({
   },
 });
 
-export const normalizeUsageStage = openaiResponsesBodySpace.stage.step({
+export const normalizeUsageStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:normalize-usage',
   request: {
     needs: {
@@ -472,7 +470,7 @@ export const applyVendorDeepSeekNormalize = <TPayload extends Record<string, unk
   return { ...restPayload, thinking: { type: 'disabled' } } as unknown as TPayload;
 };
 
-export const vendorDeepSeekNormalizeStage = openaiResponsesBodySpace.stage.step({
+export const vendorDeepSeekNormalizeStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:vendor-deepseek-normalize',
   request: {
     needs: {
@@ -501,7 +499,7 @@ export const applyVendorQwenNormalize = <TPayload extends Record<string, unknown
   return { ...restPayload, enable_thinking: false } as unknown as TPayload;
 };
 
-export const vendorQwenNormalizeStage = openaiResponsesBodySpace.stage.step({
+export const vendorQwenNormalizeStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:vendor-qwen-normalize',
   request: {
     needs: {
@@ -518,7 +516,7 @@ export const vendorQwenNormalizeStage = openaiResponsesBodySpace.stage.step({
   },
 });
 
-export const serializeStreamItemsStage = openaiResponsesBodySpace.stage.step({
+export const serializeStreamItemsStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:serialize-stream-items',
   request: {
     needs: {
@@ -552,13 +550,12 @@ export const serializeStreamItemsStage = openaiResponsesBodySpace.stage.step({
 // intercepted, while committing the staged input snapshot and recording a
 // zero-token request row without dialing an upstream.
 // https://github.com/openai/codex/blob/6989c6548b3737f108e2bb5ae1171b1d2032e30c/codex-rs/core/src/client.rs#L2181-L2184
-export const answerWebSocketWarmupStage = openaiResponsesWebSocketSpace.stage.step({
+export const answerWebSocketWarmupStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:answer-websocket-warmup',
   request: {
     needs: {
       candidate: required,
       payload: required,
-      'ws.warmup': optional,
     },
   },
   shortCircuit: {
@@ -566,8 +563,7 @@ export const answerWebSocketWarmupStage = openaiResponsesWebSocketSpace.stage.st
     outcome: required,
   },
   execute: async (req, scope) => {
-    const isWarmup = req['ws.warmup'] === true || req.payload.generate === false;
-    if (!isWarmup) return await scope.next(req);
+    if (req.payload.generate !== false) return await scope.next(req);
 
     const identity = telemetryIdentityForCandidate(req.candidate, req.candidate.model.id);
     const keyId = scope.services.auth.apiKey.id;

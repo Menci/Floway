@@ -1,10 +1,12 @@
-import { defineGatewayOpSpace } from './space.ts';
+import { gatewayCoreSpace } from './space.ts';
 import { dynamic, required } from '@floway-dev/pipeline';
 import {
   jsonProtocolError,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type UpstreamOp,
+  type UpstreamOpSpace,
   type UpstreamOutcome,
   type UpstreamPipeline,
   type UpstreamPlugin,
@@ -34,7 +36,8 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
   op: Op,
   options: DispatchUpstreamStageOptions,
 ) => {
-  const space = defineGatewayOpSpace<Op>();
+  const space = gatewayCoreSpace(op);
+  const upstreamSpace = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
   const stageName = options.name ?? `gateway:dispatch-upstream:${op}`;
 
   if (!options.billable) {
@@ -46,6 +49,7 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
         outcome: required,
       },
       to: dynamic({
+        space: upstreamSpace,
         response: {
           needs: UPSTREAM_PIPELINE_RESPONSE,
           consumes: ['usageModelKey'],
@@ -86,6 +90,7 @@ export const createDispatchUpstreamStage = <Op extends UpstreamOp>(
       outcome: required,
     },
     to: dynamic({
+      space: upstreamSpace,
       response: {
         needs: UPSTREAM_PIPELINE_RESPONSE,
       },

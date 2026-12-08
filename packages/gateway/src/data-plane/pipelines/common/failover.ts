@@ -1,10 +1,13 @@
 import parseHttpDate from 'http-dates';
 
 import {
-  defineGatewayOpSpace,
+  gatewayChatCoreSpace,
+  gatewayCoreSpace,
   type AttemptTarget,
-  type GatewayOpRequest,
-  type GatewayOpResponse,
+  type GatewayChatCoreOp,
+  type GatewayChatCoreOpRequest,
+  type GatewayCoreOpRequest,
+  type GatewayCoreOpResponse,
   type GatewayServices,
 } from './space.ts';
 import type { DumpTranslationSnapshot } from '../../../dump/accumulator.ts';
@@ -162,15 +165,24 @@ const runFailoverLoop = async <
   }
 };
 
-export const createFailoverStage = <Op extends UpstreamOp>(
+export function createFailoverStage<Op extends GatewayChatCoreOp>(
+  op: Op,
+  options: { readonly name?: string; readonly source: 'attemptTargets' },
+): Step<GatewayChatCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices>;
+export function createFailoverStage<Op extends UpstreamOp>(
+  op: Op,
+  options?: { readonly name?: string; readonly source?: 'candidates' },
+): Step<GatewayCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices>;
+export function createFailoverStage<Op extends UpstreamOp>(
+  op: Op,
   options: FailoverStageOptions = {},
-): Step<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
-  const space = defineGatewayOpSpace<Op>();
+): Step<GatewayCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> {
   const source = options.source ?? 'candidates';
   const stageName = options.name ?? `gateway:failover:${source}`;
 
   if (source === 'attemptTargets') {
-    return space.stage.step({
+    const chatSpace = gatewayChatCoreSpace(op as GatewayChatCoreOp);
+    return chatSpace.stage.step({
       name: stageName,
       request: {
         needs: {
@@ -198,12 +210,12 @@ export const createFailoverStage = <Op extends UpstreamOp>(
       },
       execute: async (req, scope) => {
         const { attemptTargets, ...rest } = req;
-        return await runFailoverLoop<Op, AttemptTarget, typeof rest & {
-          attemptTarget: AttemptTarget;
+        return await runFailoverLoop<GatewayChatCoreOp, AttemptTarget<UpstreamRequestPayload<GatewayChatCoreOp>>, typeof rest & {
+          attemptTarget: AttemptTarget<UpstreamRequestPayload<GatewayChatCoreOp>>;
           candidate: GatewayModelCandidate;
           upstream: GatewayModelCandidate['upstream'];
           model: GatewayModelCandidate['model'];
-          payload: UpstreamRequestPayload<Op>;
+          payload: UpstreamRequestPayload<GatewayChatCoreOp>;
         }, Awaited<ReturnType<typeof scope.next>>>(
           attemptTargets,
           stageName,
@@ -217,16 +229,15 @@ export const createFailoverStage = <Op extends UpstreamOp>(
               candidate: target.candidate,
               upstream: target.candidate.upstream,
               model: target.candidate.model,
-              payload: target.payload !== undefined
-                ? (target.payload as UpstreamRequestPayload<Op>)
-                : rest.payload,
+              payload: target.payload ?? rest.payload,
             },
           }),
         );
       },
-    });
+    }) as unknown as Step<GatewayCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices>;
   }
 
+  const space = gatewayCoreSpace(op);
   return space.stage.step({
     name: stageName,
     request: {

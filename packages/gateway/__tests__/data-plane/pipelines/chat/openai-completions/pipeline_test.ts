@@ -33,12 +33,12 @@ import type {
   OpenAICompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-completions';
 import {
-  defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   streamOutcome,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamOutcome,
   type UpstreamPlugin,
@@ -102,7 +102,7 @@ const makeCompletionsPlugin = (
     readonly usageModelKey?: string;
   }>,
 ): UpstreamPlugin => {
-  const space = defineUpstreamOpSpace<'openaiCompletions'>();
+  const space = upstreamOpSpaces.openaiCompletions;
   return {
     kind: 'custom',
     defaultFlags: EMPTY_DEFAULT_FLAGS,

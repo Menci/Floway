@@ -1,7 +1,7 @@
-import { defineCopilotOpSpace } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../dispatch.ts';
 import { required, setHeader } from '@floway-dev/pipeline';
 
-const space = defineCopilotOpSpace<'openaiChatCompletions'>();
+const space = copilotOpSpaces.openaiChatCompletions;
 
 /**
  * Copilot's `x-initiator` header distinguishes user-triggered turns from

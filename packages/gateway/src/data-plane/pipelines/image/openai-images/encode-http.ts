@@ -2,18 +2,20 @@ import { openaiInternalErrorPayload } from '../../../shared/openai-errors.ts';
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../shared/sse.ts';
 import { tokenUsageFromOpenAIImagesBody } from '../../../shared/telemetry/usage.ts';
 import {
-  defineGatewayOpSpace,
+  gatewayHttpSpaces,
   jsonResponseHeaders,
   renderUpstreamErrorResponse,
   sseResponseHeaders,
   usageEntryFromTokenUsage,
   wrapNonJsonApiError,
   wrapSseByteStream,
+  type GatewayHttpEdgeRequest,
+  type GatewayHttpEdgeResponse,
   type GatewayServices,
   type MeteringUsageContext,
   type StreamUsageAccumulator,
 } from '../../common/index.ts';
-import { required } from '@floway-dev/pipeline';
+import { required, type Space } from '@floway-dev/pipeline';
 import { eventFrame, sseCommentFrame, sseFrame } from '@floway-dev/protocols/common';
 import {
   isOpenAIImagesCompletedEvent,
@@ -47,11 +49,18 @@ export const createOpenAIImagesStreamUsageAccumulator = <Op extends OpenAIImages
   };
 };
 
-export const createEncodeOpenAIImagesHttpStage = <Op extends OpenAIImagesOp>(options: {
-  readonly name: string;
-  readonly keepAliveIntervalMs?: number;
-}) => {
-  const space = defineGatewayOpSpace<Op>();
+export const createEncodeOpenAIImagesHttpStage = <Op extends OpenAIImagesOp>(
+  op: Op,
+  options: {
+    readonly name: string;
+    readonly keepAliveIntervalMs?: number;
+  },
+) => {
+  const space = gatewayHttpSpaces[op] as unknown as Space<
+    GatewayHttpEdgeRequest<Op>,
+    GatewayHttpEdgeResponse<Op>,
+    GatewayServices
+  >;
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
   return space.stage.step({

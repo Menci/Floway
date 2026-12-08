@@ -3,51 +3,47 @@ import {
   isAbortedUpstreamStreamError,
   upstreamStreamErrorToError,
 } from '../../common/http-encode.ts';
-import { defineChatOpSpace } from '../common/space.ts';
+import type {
+  GatewayServices,
+  OpenAIResponsesCompactDelivery,
+  OpenAIResponsesHttpDelivery,
+} from '../../common/index.ts';
 import { chatTargetPicker } from '../common/target-picker.ts';
-import { jsonProtocolError, type ProtocolError, type UpstreamStreamError } from '@floway-dev/upstream';
+import { defineSpace, type HttpHeaders } from '@floway-dev/pipeline';
+import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import {
+  jsonProtocolError,
+  type HttpResponseHead,
+  type ProtocolError,
+  type UpstreamOutcome,
+  type UpstreamStreamError,
+} from '@floway-dev/upstream';
 
 export { isAbortedUpstreamStreamError, upstreamStreamErrorToError };
-
-export interface OpenAIResponsesHttpDelivery {
-  readonly stream: boolean;
-  readonly createdAt: number;
-}
-
-export interface OpenAIResponsesCompactDelivery {
-  readonly createdAt: number;
-}
+export type { OpenAIResponsesCompactDelivery, OpenAIResponsesHttpDelivery };
 
 export interface OpenAIResponsesWebSocketDelivery {
   readonly createdAt: number;
 }
 
-export interface OpenAIResponsesWebSocketExtraRequest {
+export interface OpenAIResponsesWebSocketEdgeRequest {
+  'http.headers': HttpHeaders;
+  modelId: string;
+  payload: CanonicalOpenAIResponsesPayload;
+  delivery: OpenAIResponsesWebSocketDelivery;
   'ws.responseId': string;
   'ws.sessionId': string;
-  'ws.warmup': boolean;
 }
 
-// Body space shared by native OpenAI Responses turns and translated peer chat calls.
-export const openaiResponsesBodySpace = defineChatOpSpace<'openaiResponses'>();
+export interface OpenAIResponsesWebSocketEdgeResponse {
+  http: HttpResponseHead | null;
+  outcome: UpstreamOutcome<'openaiResponses'>;
+}
 
-// HTTP `/v1/responses` space carrying required streaming & creation-timestamp delivery preferences.
-export const openaiResponsesHttpSpace = defineChatOpSpace<
-  'openaiResponses',
-  OpenAIResponsesHttpDelivery
->();
-
-// HTTP `/v1/responses/compact` space carrying creation timestamp without a dummy `stream` flag.
-export const openaiResponsesCompactSpace = defineChatOpSpace<
-  'openaiResponsesCompact',
-  OpenAIResponsesCompactDelivery
->();
-
-// WebSocket `/v1/responses` space extending Responses with scalar `ws.*` slots exclusively here.
-export const openaiResponsesWebSocketSpace = defineChatOpSpace<
-  'openaiResponses',
-  OpenAIResponsesWebSocketDelivery,
-  OpenAIResponsesWebSocketExtraRequest
+export const openaiResponsesWebSocketEdgeSpace = defineSpace<
+  OpenAIResponsesWebSocketEdgeRequest,
+  OpenAIResponsesWebSocketEdgeResponse,
+  GatewayServices
 >();
 
 // Covers both generate and compact: every non-Responses target is reachable

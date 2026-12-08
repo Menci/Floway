@@ -9,7 +9,6 @@ export type ExactKeySpec<T, Spec> = KeySpec<T> & {
 };
 export type Simplify<T> = { [K in keyof T]: T[K] } & {};
 export type EmptyRecord = Record<never, never>;
-export type MergeSpace<Base, Extra> = Simplify<Omit<Base, keyof Extra> & Extra>;
 
 export type RequiredSpecKeys<T, Spec extends KeySpec<T>> = {
   [K in keyof Spec & keyof T]-?: [Spec[K]] extends [typeof required] ? K : never;

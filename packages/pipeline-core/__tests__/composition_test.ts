@@ -82,8 +82,14 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
     void _badNarrowCompiled;
 
     // Parent-space stage reuse into extended space.
+    interface ExtReq extends BaseReq {
+      added: boolean;
+    }
+    interface ExtRes extends BaseRes {
+      extOut: boolean;
+    }
     const baseSpace = defineSpace<BaseReq, BaseRes, BaseServices>();
-    const extSpace = baseSpace.extend<{ added: boolean }, { extOut: boolean }, ExtServices>();
+    const extSpace = defineSpace<ExtReq, ExtRes, ExtServices>();
 
     // ExactKeySpec rejects typo keys across stage builders and compose; Step vs Tail vs unbound Branch are disjoint;
     // phantom passthrough brands catch dropped open-set carriers at compile time.
@@ -574,12 +580,19 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       readonly targetResource: Resource<{ read: () => number }>;
     }
 
-    const baseCaller = defineSpace<
-      { passCarrier: CallerCarrier; payload: { aResource: Resource<{ read: () => string }> } },
-      { outcome: string }
-    >();
+    interface CallerReq {
+      passCarrier: CallerCarrier;
+      payload: { aResource: Resource<{ read: () => string }> };
+      extra: number;
+    }
+    interface CallerRes {
+      outcome: string;
+    }
+    interface CallerWithTargetRes extends CallerRes {
+      targetResCarrier: TargetCarrier;
+    }
 
-    const callerSpace = baseCaller.extend<{ extra: number }>();
+    const callerSpace = defineSpace<CallerReq, CallerRes>();
 
     // Target space reuses BOTH key names `passCarrier` and `payload` with completely different shapes.
     const targetSpace = defineSpace<
@@ -633,7 +646,7 @@ describe('Floway pipeline static typing, composition, and whole-graph compilatio
       },
     });
 
-    const callerWithTargetRes = callerSpace.extend<Record<never, never>, { targetResCarrier: TargetCarrier }>();
+    const callerWithTargetRes = defineSpace<CallerReq, CallerWithTargetRes>();
     const passingCompiled = compile(callerWithTargetRes.compose('passing-outer', {
       request: { payload: required, extra: required },
       response: { outcome: required, targetResCarrier: required },

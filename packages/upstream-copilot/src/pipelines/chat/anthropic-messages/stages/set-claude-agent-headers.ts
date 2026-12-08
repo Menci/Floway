@@ -1,5 +1,5 @@
 import { CLAUDE_AGENT_USER_AGENT } from '../../../../auth.ts';
-import { defineCopilotOpSpace } from '../../../dispatch.ts';
+import { copilotOpSpaces } from '../../../dispatch.ts';
 import { parseUserIdMetadata } from '../lib/claude-code-metadata.ts';
 import { required, setHeader } from '@floway-dev/pipeline';
 
@@ -43,7 +43,7 @@ import { required, setHeader } from '@floway-dev/pipeline';
  */
 const UPSTREAM_REJECTS_CLAUDE_AGENT_IDENTITY = new Set(['claude-opus-4-8']);
 
-const space = defineCopilotOpSpace<'anthropicMessages'>();
+const space = copilotOpSpaces.anthropicMessages;
 
 export const setClaudeAgentHeadersStage = space.stage.step({
   name: 'copilot:anthropic-messages:set-claude-agent-headers',

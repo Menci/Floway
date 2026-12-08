@@ -4,10 +4,14 @@ import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
   createEncodeScalarHttpStage,
+  createEnterHttpCoreStage,
   createFailoverStage,
   createMeteringStage,
   createResolveCandidatesStage,
-  defineGatewayOpSpace,
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  gatewayHttpSpaces,
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   localApiError,
@@ -26,7 +30,6 @@ import type { OpenAIEmbeddingsPayload } from '@floway-dev/protocols/openai-embed
 import type { UpstreamPlugin } from '@floway-dev/upstream';
 
 const textDecoder = new TextDecoder();
-const embeddingsSpace = defineGatewayOpSpace<'openaiEmbeddings'>();
 
 export const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | null => {
   if (!body || typeof body !== 'object') return null;
@@ -36,7 +39,7 @@ export const tokenUsageFromOpenAIEmbeddingsBody = (body: unknown): TokenUsage | 
   return typeof promptTokens === 'number' ? tokenUsage({ input: promptTokens }) : null;
 };
 
-const parseOpenAIEmbeddingsHttpStage = embeddingsSpace.stage.step({
+const parseOpenAIEmbeddingsHttpStage = gatewayHttpSpaces.openaiEmbeddings.stage.step({
   name: 'openaiEmbeddings:parse-http',
   request: {
     needs: {
@@ -88,21 +91,19 @@ const parseOpenAIEmbeddingsHttpStage = embeddingsSpace.stage.step({
   },
 });
 
-const encodeOpenAIEmbeddingsHttpStage = createEncodeScalarHttpStage<'openaiEmbeddings'>({
+const encodeOpenAIEmbeddingsHttpStage = createEncodeScalarHttpStage('openaiEmbeddings', {
   name: 'openaiEmbeddings:encode-http',
   bodyEncoding: 'json',
 });
 
 export const createOpenAIEmbeddingsEntry = (
   plugins: readonly UpstreamPlugin[],
-): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> =>
-  compile(embeddingsSpace.compose('gateway:openai-embeddings', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+): CompiledPipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
+  const core = gatewayCoreSpaces.openaiEmbeddings.compose('gateway:openai-embeddings:core', {
+    request: GATEWAY_CORE_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
-      parseOpenAIEmbeddingsHttpStage,
-      encodeOpenAIEmbeddingsHttpStage,
-      createResolveCandidatesStage<'openaiEmbeddings'>({
+      createResolveCandidatesStage('openaiEmbeddings', {
         name: 'openaiEmbeddings:resolve-candidates',
         kind: 'embedding',
         supports: candidate => candidate.model.endpoints.openaiEmbeddings !== undefined,
@@ -111,8 +112,8 @@ export const createOpenAIEmbeddingsEntry = (
         unsupportedModelError: modelId =>
           localApiError(400, `Model ${modelId} does not support the /embeddings endpoint.`),
       }),
-      createFailoverStage<'openaiEmbeddings'>({ name: 'openaiEmbeddings:failover' }),
-      createMeteringStage<'openaiEmbeddings'>({
+      createFailoverStage('openaiEmbeddings', { name: 'openaiEmbeddings:failover' }),
+      createMeteringStage('openaiEmbeddings', {
         name: 'openaiEmbeddings:metering',
         operation: 'embeddings',
         usage: {
@@ -126,4 +127,15 @@ export const createOpenAIEmbeddingsEntry = (
         billable: true,
       }).to(buildUpstreamTargetsForOp(plugins, 'openaiEmbeddings')),
     ],
+  });
+
+  return compile(gatewayHttpSpaces.openaiEmbeddings.compose('gateway:openai-embeddings', {
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
+    stages: [
+      parseOpenAIEmbeddingsHttpStage,
+      encodeOpenAIEmbeddingsHttpStage,
+      createEnterHttpCoreStage('openaiEmbeddings').to({ core }),
+    ],
   }));
+};

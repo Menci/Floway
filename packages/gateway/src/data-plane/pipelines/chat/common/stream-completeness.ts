@@ -1,7 +1,7 @@
 import {
-  defineGatewayOpSpace,
-  type GatewayOpRequest,
-  type GatewayOpResponse,
+  gatewayCoreSpace,
+  type GatewayCoreOpRequest,
+  type GatewayCoreOpResponse,
   type GatewayServices,
 } from '../../common/space.ts';
 import { err, required, transformStream, type Step } from '@floway-dev/pipeline';
@@ -28,9 +28,10 @@ export interface StreamCompletenessStageOptions<Op extends UpstreamOp> {
 // signalled by in-stream terminal or wire-error events (Anthropic Messages,
 // Gemini GenerateContent, OpenAI Responses).
 export const createStreamCompletenessStage = <Op extends UpstreamOp>(
+  op: Op,
   options: StreamCompletenessStageOptions<Op>,
-): Step<GatewayOpRequest<Op>, GatewayOpResponse<Op>, GatewayServices> => {
-  const space = defineGatewayOpSpace<Op>();
+): Step<GatewayCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices> => {
+  const space = gatewayCoreSpace(op);
   const stageName = options.name ?? 'chat:stream-completeness';
 
   return space.stage.step({

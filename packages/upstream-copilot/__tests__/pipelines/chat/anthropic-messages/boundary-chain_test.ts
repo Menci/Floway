@@ -91,7 +91,7 @@ test('Claude Code SDK compact request: Claude-agent overrides compact intent, st
   });
 
   if (capturedHeaders === undefined) throw new Error('expected /v1/messages request');
-  // Compact set `x-initiator: agent` early; setInitiatorHeaderStage runs later
+  // Compact set `x-initiator: agent` early; createSetInitiatorHeaderStage runs later
   // and re-derives x-initiator from the final last-message structure.
   assertEquals(capturedHeaders.get('x-initiator'), 'user');
   // Claude-agent overrides compact's conversation-compaction intent.

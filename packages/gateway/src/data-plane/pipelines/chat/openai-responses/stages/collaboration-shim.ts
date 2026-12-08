@@ -1,4 +1,5 @@
-import { openaiResponsesBodySpace, openaiResponsesInputProtocolError } from '../space.ts';
+import { gatewayCoreSpaces } from '../../../common/space.ts';
+import { openaiResponsesInputProtocolError } from '../space.ts';
 import { ok, required, transformStream, type Result } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesInputItem,
@@ -433,7 +434,7 @@ export const restoreCollaborationCompactionOutput = (
 // failover-eligible 400 error so failover can try a non-shimmed candidate or
 // return HTTP 400 when all candidates reject.
 // https://github.com/openai/codex/blob/c4f42d161ae44a8d696ee9fb595709661979d187/codex-rs/core/src/tools/router.rs#L31-L55
-export const collaborationShimStage = openaiResponsesBodySpace.stage.step({
+export const collaborationShimStage = gatewayCoreSpaces.openaiResponses.stage.step({
   name: 'openai-responses:collaboration-shim',
   request: {
     needs: {

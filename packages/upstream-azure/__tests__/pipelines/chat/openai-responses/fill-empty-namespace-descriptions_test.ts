@@ -10,14 +10,14 @@ import type {
   CanonicalOpenAIResponsesPayload,
 } from '@floway-dev/protocols/openai-responses';
 import { runStepStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
-import { defineUpstreamOpSpace } from '@floway-dev/upstream';
+import { upstreamOpSpaces } from '@floway-dev/upstream';
 
 describe('Azure OpenAI Responses empty namespace description stage', () => {
   test('fills empty namespace descriptions in top-level tools and additional_tools input without mutating input request', async () => {
     let forwarded: CanonicalOpenAIResponsesPayload | undefined;
 
     await runStepStageContract({
-      space: defineUpstreamOpSpace<'openaiResponses'>(),
+      space: upstreamOpSpaces.openaiResponses,
       stage: fillEmptyNamespaceDescriptionsStage,
       requestSpec: { payload: required },
       responseSpec: { http: required, outcome: required },
@@ -84,7 +84,7 @@ describe('Azure OpenAI Responses empty namespace description stage', () => {
     let forwarded: CanonicalOpenAIResponsesCompactPayload | undefined;
 
     await runStepStageContract({
-      space: defineUpstreamOpSpace<'openaiResponsesCompact'>(),
+      space: upstreamOpSpaces.openaiResponsesCompact,
       stage: fillEmptyNamespaceDescriptionsCompactStage,
       requestSpec: { payload: required },
       responseSpec: { http: required, outcome: required },

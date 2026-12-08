@@ -1,27 +1,23 @@
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS, serializeSseFrame } from '../../../shared/sse.ts';
 import {
   filterResponseHeaders,
+  gatewayHttpSpaces,
   protocolErrorHeaders,
   protocolErrorStatus,
   renderUpstreamErrorResponse,
   sseResponseHeaders,
   upstreamStreamErrorToError,
   wrapSseByteStream,
-  type GatewayOpRequest,
-  type GatewayOpResponse,
-  type GatewayOpSpace,
   type GatewayServices,
 } from '../../common/index.ts';
 import {
   collectStream,
-  defineChatOpSpace,
   type StreamCollector,
 } from '../common/index.ts';
 import {
   required,
   setHeader,
   type HttpHeaders,
-  type Step,
 } from '@floway-dev/pipeline';
 import { eventFrame, sseRawFrame } from '@floway-dev/protocols/common';
 import {
@@ -43,15 +39,6 @@ import {
   type InternalDebugError,
   type ProtocolError,
 } from '@floway-dev/upstream';
-
-export interface GeminiGenerateContentDelivery {
-  readonly stream: boolean;
-}
-
-export const geminiGenerateContentSpace = defineChatOpSpace<
-  'geminiGenerateContent',
-  GeminiGenerateContentDelivery
->();
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -289,7 +276,7 @@ export const createEncodeGeminiGenerateContentHttpStage = (
 ) => {
   const keepAliveIntervalMs = options.keepAliveIntervalMs ?? DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS;
 
-  return geminiGenerateContentSpace.stage.step({
+  return gatewayHttpSpaces.geminiGenerateContent.stage.step({
     name: 'gemini-generate-content:encode-http',
     request: {
       needs: { delivery: required },
@@ -381,52 +368,45 @@ export const createEncodeGeminiGenerateContentHttpStage = (
   });
 };
 
-export const createEncodeGeminiCountTokensHttpStage = (
-  space: GatewayOpSpace<'geminiGenerateContentCountTokens'>,
-): Step<
-  GatewayOpRequest<'geminiGenerateContentCountTokens'>,
-  GatewayOpResponse<'geminiGenerateContentCountTokens'>,
-  GatewayServices
-> =>
-  space.stage.step({
-    name: 'gemini-generate-content:count-tokens:encode-http',
-    response: {
-      needs: {
-        http: required,
-        outcome: required,
-      },
-      consumes: ['http', 'outcome'],
-      provides: {
-        'http.status': required,
-        'http.headers': required,
-        'http.body': required,
-      },
+export const encodeGeminiCountTokensHttpStage = gatewayHttpSpaces.geminiGenerateContentCountTokens.stage.step({
+  name: 'gemini-generate-content:count-tokens:encode-http',
+  response: {
+    needs: {
+      http: required,
+      outcome: required,
     },
-    execute: async (req, scope) => {
-      const res = await scope.next(req);
-      const { http, outcome, ...restRes } = res;
+    consumes: ['http', 'outcome'],
+    provides: {
+      'http.status': required,
+      'http.headers': required,
+      'http.body': required,
+    },
+  },
+  execute: async (req, scope) => {
+    const res = await scope.next(req);
+    const { http, outcome, ...restRes } = res;
 
-      if (outcome.kind === 'error') {
-        const rendered = renderUpstreamErrorResponse(outcome.error, {
-          http,
-          wrapNonJson: (text, status) => geminiGenerateContentRpcErrorPayload(
-            status,
-            text.trim() || 'Upstream token counting request failed.',
-          ),
-        });
-        return {
-          ...restRes,
-          'http.status': rendered.status,
-          'http.headers': rendered.headers,
-          'http.body': rendered.body,
-        };
-      }
-
+    if (outcome.kind === 'error') {
+      const rendered = renderUpstreamErrorResponse(outcome.error, {
+        http,
+        wrapNonJson: (text, status) => geminiGenerateContentRpcErrorPayload(
+          status,
+          text.trim() || 'Upstream token counting request failed.',
+        ),
+      });
       return {
         ...restRes,
-        'http.status': http?.status ?? 200,
-        'http.headers': jsonHeadersFromUpstream(http),
-        'http.body': encodeJsonBody(outcome.value),
+        'http.status': rendered.status,
+        'http.headers': rendered.headers,
+        'http.body': rendered.body,
       };
-    },
-  });
+    }
+
+    return {
+      ...restRes,
+      'http.status': http?.status ?? 200,
+      'http.headers': jsonHeadersFromUpstream(http),
+      'http.body': encodeJsonBody(outcome.value),
+    };
+  },
+});

@@ -17,11 +17,11 @@ import {
 } from '../../common/test-fixtures.ts';
 import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import {
-  defineUpstreamOpSpace,
   encodeJsonBody,
   OPTIONAL_FLAG_IDS,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type FlagDefaults,
   type UpstreamModel,
   type UpstreamOutcome,
@@ -83,7 +83,7 @@ const createMockEmbeddingsPlugin = (
     usageModelKey?: string;
   },
 ): UpstreamPlugin => {
-  const space = defineUpstreamOpSpace<'openaiEmbeddings'>();
+  const space = upstreamOpSpaces.openaiEmbeddings;
   const pipeline = space.compose('mock:openaiEmbeddings', {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,

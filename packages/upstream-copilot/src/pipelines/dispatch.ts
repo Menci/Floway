@@ -2,6 +2,7 @@ import { buildCopilotHeaders, resolveCopilotToken, type CopilotAuth } from '../a
 import { parseCopilotUpstreamConfig } from '../config.ts';
 import { detachCopilotQuotaCapture } from '../quota.ts';
 import {
+  defineSpace,
   optional,
   required,
   type HttpHeaders,
@@ -10,7 +11,6 @@ import {
 } from '@floway-dev/pipeline';
 import {
   createParseResponseStage,
-  defineUpstreamOpSpace,
   httpTerminal,
   NON_BILLABLE_UPSTREAM_OPS,
   UPSTREAM_PIPELINE_REQUEST,
@@ -19,7 +19,6 @@ import {
   type ParseResponseOptions,
   type UpstreamContextStreamDecoder,
   type UpstreamModel,
-  type UpstreamOp,
   type UpstreamOutcome,
   type UpstreamPipeline,
   type UpstreamRequest,
@@ -30,35 +29,37 @@ import {
   type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
+export type CopilotBespokeOp =
+  | 'anthropicMessages'
+  | 'anthropicMessagesCountTokens'
+  | 'openaiChatCompletions'
+  | 'openaiResponses'
+  | 'openaiResponsesCompact';
+
 export interface CopilotExtraRequest {
   'copilot.rawModelId': string;
   'copilot.headers': HttpHeaders;
 }
 
-export type CopilotOpRequest<Op extends UpstreamOp> = UpstreamRequest<Op> & CopilotExtraRequest;
+export type CopilotOpRequest<Op extends CopilotBespokeOp> = UpstreamRequest<Op> & CopilotExtraRequest;
 
-export const copilotBaseSpace = upstreamBaseSpace.extend<
-  CopilotExtraRequest,
-  Record<never, never>,
-  UpstreamServices
->();
-
-const copilotBaseOpSpace = defineUpstreamOpSpace<UpstreamOp>().extend<
-  CopilotExtraRequest,
-  Record<never, never>,
-  UpstreamServices
->();
-
-export const defineCopilotOpSpace = <Op extends UpstreamOp>(): Space<
+export type CopilotOpSpace<Op extends CopilotBespokeOp> = Space<
   CopilotOpRequest<Op>,
   UpstreamResponse<Op>,
   UpstreamServices
-> =>
-  copilotBaseOpSpace as unknown as Space<
-    CopilotOpRequest<Op>,
-    UpstreamResponse<Op>,
-    UpstreamServices
-  >;
+>;
+
+export type CopilotOpSpaceMap = {
+  readonly [Op in CopilotBespokeOp]: CopilotOpSpace<Op>;
+};
+
+export const copilotOpSpaces: CopilotOpSpaceMap = Object.freeze({
+  anthropicMessages: defineSpace<CopilotOpRequest<'anthropicMessages'>, UpstreamResponse<'anthropicMessages'>, UpstreamServices>(),
+  anthropicMessagesCountTokens: defineSpace<CopilotOpRequest<'anthropicMessagesCountTokens'>, UpstreamResponse<'anthropicMessagesCountTokens'>, UpstreamServices>(),
+  openaiChatCompletions: defineSpace<CopilotOpRequest<'openaiChatCompletions'>, UpstreamResponse<'openaiChatCompletions'>, UpstreamServices>(),
+  openaiResponses: defineSpace<CopilotOpRequest<'openaiResponses'>, UpstreamResponse<'openaiResponses'>, UpstreamServices>(),
+  openaiResponsesCompact: defineSpace<CopilotOpRequest<'openaiResponsesCompact'>, UpstreamResponse<'openaiResponsesCompact'>, UpstreamServices>(),
+});
 
 export const parseCopilotSnapshotAuth = (upstream: UpstreamSnapshot): CopilotAuth => {
   if (upstream.kind !== 'copilot') {
@@ -102,7 +103,7 @@ export interface BuiltCopilotHttpRequest {
   readonly headers?: HttpHeaders;
 }
 
-export type ComposeCopilotBespokePipelineOptions<Op extends UpstreamOp> = {
+export type ComposeCopilotBespokePipelineOptions<Op extends CopilotBespokeOp> = {
   readonly op: Op;
   readonly name: string;
   readonly before: readonly Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>[];
@@ -117,10 +118,10 @@ export type ComposeCopilotBespokePipelineOptions<Op extends UpstreamOp> = {
   ? { readonly decode?: never }
   : { readonly decode: UpstreamContextStreamDecoder<Op> });
 
-export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
+export const composeCopilotBespokePipeline = <Op extends CopilotBespokeOp>(
   options: ComposeCopilotBespokePipelineOptions<Op>,
 ): UpstreamPipeline<Op, UpstreamServices> => {
-  const space = defineCopilotOpSpace<Op>();
+  const space = copilotOpSpaces[options.op];
   const isBillable = !NON_BILLABLE_UPSTREAM_OPS.has(options.op);
 
   const dispatchStage = space.stage.step({

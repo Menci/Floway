@@ -12,9 +12,9 @@ import { getHeader, isSecret, required, type HttpHeaders } from '@floway-dev/pip
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, testFetcher } from '@floway-dev/test-utils';
 import {
-  defineUpstreamOpSpace,
   toUpstreamSnapshot,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -83,8 +83,8 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-const compactSpace = defineUpstreamOpSpace<'openaiResponsesCompact'>();
-const imageSpace = defineUpstreamOpSpace<'openaiImagesGenerations'>();
+const compactSpace = upstreamOpSpaces.openaiResponsesCompact;
+const imageSpace = upstreamOpSpaces.openaiImagesGenerations;
 
 describe('createChatGPTAuthAndRetryStage', () => {
   test('wraps Authorization in Secret, attaches chatgpt-account-id, and persists quota via detach', async () => {

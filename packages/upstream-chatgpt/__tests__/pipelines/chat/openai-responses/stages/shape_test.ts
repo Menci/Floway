@@ -4,9 +4,8 @@ import { createShapeChatGPTResponsesStage } from '../../../../../src/pipelines/c
 import { required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { runStepStageContract, stubUpstreamModel, stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/test-utils';
-import { defineUpstreamOpSpace, UPSTREAM_PIPELINE_REQUEST, UPSTREAM_PIPELINE_RESPONSE } from '@floway-dev/upstream';
+import { UPSTREAM_PIPELINE_REQUEST, UPSTREAM_PIPELINE_RESPONSE, upstreamOpSpaces } from '@floway-dev/upstream';
 
-const space = defineUpstreamOpSpace<'openaiResponses'>();
 const stage = createShapeChatGPTResponsesStage('openaiResponses');
 
 const runShape = async (
@@ -15,7 +14,7 @@ const runShape = async (
 ): Promise<CanonicalOpenAIResponsesPayload> => {
   let received!: CanonicalOpenAIResponsesPayload;
   await runStepStageContract({
-    space,
+    space: upstreamOpSpaces.openaiResponses,
     stage,
     requestSpec: UPSTREAM_PIPELINE_REQUEST,
     responseSpec: UPSTREAM_PIPELINE_RESPONSE,

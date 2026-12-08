@@ -29,11 +29,11 @@ import { initEnv, initRuntimeKind } from '@floway-dev/platform';
 import { sseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIAudioTranscriptionStreamItem } from '@floway-dev/protocols/openai-audio';
 import {
-  defineUpstreamOpSpace,
   OPTIONAL_FLAG_IDS,
   streamOutcome,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type FlagDefaults,
   type OpenAIAudioTranscriptionRequest,
   type UpstreamOutcome,
@@ -116,7 +116,7 @@ const createMockAudioPlugin = (
     outcome: UpstreamOutcome<'openaiAudioTranscriptions'>;
   },
 ): UpstreamPlugin => {
-  const space = defineUpstreamOpSpace<'openaiAudioTranscriptions'>();
+  const space = upstreamOpSpaces.openaiAudioTranscriptions;
   const pipeline = space.compose('mock:openaiAudioTranscriptions', {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,

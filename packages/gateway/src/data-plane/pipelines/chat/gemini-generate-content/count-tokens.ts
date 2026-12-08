@@ -1,12 +1,12 @@
 import {
-  createEncodeGeminiCountTokensHttpStage,
+  encodeGeminiCountTokensHttpStage,
   geminiGenerateContentInputError,
   geminiGenerateContentMissingModelError,
   geminiGenerateContentRoutingUnavailableError,
   geminiGenerateContentRpcErrorPayload,
   geminiGenerateContentUnsupportedModelError,
 } from './encode-http.ts';
-import { createParseGeminiCountTokensHttpStage } from './parse-http.ts';
+import { parseGeminiCountTokensHttpStage } from './parse-http.ts';
 import {
   analyzeGeminiGenerateContentAffinity,
   shapeGeminiTranslatedPayload,
@@ -14,10 +14,14 @@ import {
 import {
   buildUpstreamTargetsForOp,
   createDispatchUpstreamStage,
+  createEnterHttpCoreStage,
   createFailoverStage,
   createMeteringStage,
   createResolveCandidatesStage,
-  defineGatewayOpSpace,
+  GATEWAY_CORE_REQUEST,
+  GATEWAY_CORE_RESPONSE,
+  gatewayCoreSpaces,
+  gatewayHttpSpaces,
   HTTP_PIPELINE_REQUEST,
   HTTP_PIPELINE_RESPONSE,
   type GatewayServices,
@@ -52,9 +56,6 @@ export const geminiGenerateContentCountTokensTarget = chatTargetPicker([
   'anthropicMessages',
 ]);
 
-const geminiCountTokensSpace = defineGatewayOpSpace<'geminiGenerateContentCountTokens'>();
-const anthropicCountTokensSpace = defineGatewayOpSpace<'anthropicMessagesCountTokens'>();
-
 const COUNT_TOKENS_TARGET_REQUEST = {
   'http.headers': required,
   candidate: required,
@@ -71,11 +72,11 @@ const COUNT_TOKENS_TARGET_RESPONSE = {
 export const createGeminiGenerateContentCountTokensPipeline = (deps: {
   readonly plugins: readonly UpstreamPlugin[];
 }): Pipeline<HttpPipelineRequest, HttpPipelineResponse, GatewayServices> => {
-  const nativeEgress = geminiCountTokensSpace.compose('gateway:gemini-generate-content:count-tokens:native-egress', {
+  const nativeEgress = gatewayCoreSpaces.geminiGenerateContentCountTokens.compose('gateway:gemini-generate-content:count-tokens:native-egress', {
     request: COUNT_TOKENS_TARGET_REQUEST,
     response: COUNT_TOKENS_TARGET_RESPONSE,
     stages: [
-      geminiCountTokensSpace.stage.step({
+      gatewayCoreSpaces.geminiGenerateContentCountTokens.stage.step({
         name: 'gemini-generate-content:count-tokens:shape-egress',
         request: {
           needs: {
@@ -92,7 +93,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
           return await scope.next(payload === req.payload ? req : { ...req, payload });
         },
       }),
-      createMeteringStage<'geminiGenerateContentCountTokens'>({
+      createMeteringStage('geminiGenerateContentCountTokens', {
         name: 'gemini-generate-content:count-tokens:metering',
         operation: 'chat',
       }),
@@ -103,11 +104,11 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     ],
   });
 
-  const translatedAnthropicEgress = anthropicCountTokensSpace.compose('gateway:gemini-generate-content:count-tokens:anthropic-egress', {
+  const translatedAnthropicEgress = gatewayCoreSpaces.anthropicMessagesCountTokens.compose('gateway:gemini-generate-content:count-tokens:anthropic-egress', {
     request: COUNT_TOKENS_TARGET_REQUEST,
     response: COUNT_TOKENS_TARGET_RESPONSE,
     stages: [
-      anthropicCountTokensSpace.stage.step({
+      gatewayCoreSpaces.anthropicMessagesCountTokens.stage.step({
         name: 'gemini-generate-content:count-tokens:anthropic-shape',
         request: {
           needs: {
@@ -143,7 +144,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
           return await scope.next(finalPayload === req.payload ? req : { ...req, payload: finalPayload });
         },
       }),
-      createMeteringStage<'anthropicMessagesCountTokens'>({
+      createMeteringStage('anthropicMessagesCountTokens', {
         name: 'gemini-generate-content:count-tokens:anthropic-metering',
         operation: 'chat',
       }),
@@ -154,7 +155,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     ],
   });
 
-  const dispatchStage = geminiCountTokensSpace.stage.branch({
+  const dispatchStage = gatewayCoreSpaces.geminiGenerateContentCountTokens.stage.branch({
     name: 'gemini-generate-content:count-tokens:route',
     request: COUNT_TOKENS_TARGET_REQUEST,
     shortCircuit: COUNT_TOKENS_TARGET_RESPONSE,
@@ -165,7 +166,7 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
         },
       },
       anthropicMessages: {
-        space: anthropicCountTokensSpace,
+        space: gatewayCoreSpaces.anthropicMessagesCountTokens,
         request: {
           provides: { payload: required },
         },
@@ -226,26 +227,24 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
     },
   });
 
-  return geminiCountTokensSpace.compose('gateway:gemini-generate-content:count-tokens', {
-    request: HTTP_PIPELINE_REQUEST,
-    response: HTTP_PIPELINE_RESPONSE,
+  const core = gatewayCoreSpaces.geminiGenerateContentCountTokens.compose('gateway:gemini-generate-content:count-tokens:core', {
+    request: GATEWAY_CORE_REQUEST,
+    response: GATEWAY_CORE_RESPONSE,
     stages: [
-      createParseGeminiCountTokensHttpStage(geminiCountTokensSpace),
-      createEncodeGeminiCountTokensHttpStage(geminiCountTokensSpace),
-      createResolveCandidatesStage<'geminiGenerateContentCountTokens'>({
+      createResolveCandidatesStage('geminiGenerateContentCountTokens', {
         name: 'gemini-generate-content:count-tokens:resolve-candidates',
         kind: 'chat',
         supports: candidate => geminiGenerateContentCountTokensTarget.canServe(candidate.model.endpoints),
         missingModelError: geminiGenerateContentMissingModelError,
         unsupportedModelError: geminiGenerateContentUnsupportedModelError('countTokens'),
       }),
-      createResolveAffinityStage<'geminiGenerateContentCountTokens'>({
+      createResolveAffinityStage('geminiGenerateContentCountTokens', {
         name: 'gemini-generate-content:count-tokens:resolve-affinity',
         analyze: (payload, scope) => analyzeGeminiGenerateContentAffinity(payload, scope.services.affinityCodec),
         pickTargetApi: geminiGenerateContentCountTokensTarget.pick,
         routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
       }),
-      createFailoverStage<'geminiGenerateContentCountTokens'>({
+      createFailoverStage('geminiGenerateContentCountTokens', {
         name: 'gemini-generate-content:count-tokens:failover',
         source: 'attemptTargets',
       }),
@@ -253,6 +252,18 @@ export const createGeminiGenerateContentCountTokensPipeline = (deps: {
         self: nativeEgress,
         anthropicMessages: translatedAnthropicEgress,
       }),
+    ],
+  });
+
+  return gatewayHttpSpaces.geminiGenerateContentCountTokens.compose('gateway:gemini-generate-content:count-tokens', {
+    request: HTTP_PIPELINE_REQUEST,
+    response: HTTP_PIPELINE_RESPONSE,
+    stages: [
+      parseGeminiCountTokensHttpStage,
+      encodeGeminiCountTokensHttpStage,
+      createEnterHttpCoreStage('geminiGenerateContentCountTokens', {
+        name: 'gemini-generate-content:count-tokens:enter-core',
+      }).to({ core }),
     ],
   });
 };

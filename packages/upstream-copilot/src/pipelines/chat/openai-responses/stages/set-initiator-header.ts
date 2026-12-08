@@ -1,8 +1,9 @@
-import { copilotBaseSpace } from '../../../dispatch.ts';
-import { required, setHeader } from '@floway-dev/pipeline';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
+import { required, setHeader, type Step } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesInputItem } from '@floway-dev/protocols/openai-responses';
+import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
 
-const space = copilotBaseSpace.extend<{ payload: { readonly input: readonly CanonicalOpenAIResponsesInputItem[] } }>();
+type ResponsesOp = 'openaiResponses' | 'openaiResponsesCompact';
 
 /**
  * Copilot's `x-initiator` header distinguishes user-triggered turns from
@@ -25,23 +26,28 @@ const space = copilotBaseSpace.extend<{ payload: { readonly input: readonly Cano
  * - https://github.com/caozhiyuan/copilot-api/blob/cd8207cb70ede07771bf37a04accfbf2af76d980/src/routes/responses/utils.ts#L75-L87
  *   (`hasAgentInitiator`)
  */
-export const setInitiatorHeaderStage = space.stage.step({
-  name: 'copilot:openai-responses:set-initiator-header',
-  request: {
-    needs: { payload: required, 'copilot.headers': required },
-    provides: { 'copilot.headers': required },
-  },
-  execute: async (req, scope) => {
-    const lastItem: CanonicalOpenAIResponsesInputItem | undefined = req.payload.input.at(-1);
-    const role = lastItem === undefined ? undefined : (lastItem as { role?: unknown }).role;
-    const initiator: 'user' | 'agent' = lastItem !== undefined
-      && (role === undefined || role === null || role === '' || role === 'assistant')
-      ? 'agent'
-      : 'user';
+export const createSetInitiatorHeaderStage = <Op extends ResponsesOp>(
+  op: Op,
+): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = copilotOpSpaces[op];
+  return space.stage.step({
+    name: `copilot:${op}:set-initiator-header`,
+    request: {
+      needs: { payload: required, 'copilot.headers': required },
+      provides: { 'copilot.headers': required },
+    },
+    execute: async (req, scope) => {
+      const lastItem: CanonicalOpenAIResponsesInputItem | undefined = req.payload.input.at(-1);
+      const role = lastItem === undefined ? undefined : (lastItem as { role?: unknown }).role;
+      const initiator: 'user' | 'agent' = lastItem !== undefined
+        && (role === undefined || role === null || role === '' || role === 'assistant')
+        ? 'agent'
+        : 'user';
 
-    return await scope.next({
-      ...req,
-      'copilot.headers': setHeader(req['copilot.headers'], 'x-initiator', initiator),
-    });
-  },
-});
+      return await scope.next({
+        ...req,
+        'copilot.headers': setHeader(req['copilot.headers'], 'x-initiator', initiator),
+      });
+    },
+  });
+};

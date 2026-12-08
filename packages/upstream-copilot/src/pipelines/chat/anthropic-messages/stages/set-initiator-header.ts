@@ -1,8 +1,8 @@
-import { copilotBaseSpace } from '../../../dispatch.ts';
-import { required, setHeader } from '@floway-dev/pipeline';
-import type { AnthropicMessagesUpstreamPayload } from '@floway-dev/upstream';
+import { copilotOpSpaces, type CopilotOpRequest } from '../../../dispatch.ts';
+import { required, setHeader, type Step } from '@floway-dev/pipeline';
+import type { UpstreamResponse, UpstreamServices } from '@floway-dev/upstream';
 
-const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayload }>();
+type AnthropicMessagesOp = 'anthropicMessages' | 'anthropicMessagesCountTokens';
 
 /**
  * Copilot's `x-initiator` header distinguishes turns that the human user just
@@ -22,26 +22,31 @@ const space = copilotBaseSpace.extend<{ payload: AnthropicMessagesUpstreamPayloa
  * References:
  * - https://github.com/caozhiyuan/copilot-api/blob/master/src/services/copilot/create-chat-completions.ts
  */
-export const setInitiatorHeaderStage = space.stage.step({
-  name: 'copilot:anthropic-messages:set-initiator-header',
-  request: {
-    needs: { payload: required, 'copilot.headers': required },
-    provides: { 'copilot.headers': required },
-  },
-  execute: async (req, scope) => {
-    const lastMessage = req.payload.body.messages.at(-1);
-    let initiator: 'user' | 'agent';
-    if (lastMessage?.role !== 'user') {
-      initiator = 'agent';
-    } else if (!Array.isArray(lastMessage.content)) {
-      initiator = 'user';
-    } else {
-      initiator = lastMessage.content.some(block => block.type !== 'tool_result') ? 'user' : 'agent';
-    }
+export const createSetInitiatorHeaderStage = <Op extends AnthropicMessagesOp>(
+  op: Op,
+): Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  const space = copilotOpSpaces[op];
+  return space.stage.step({
+    name: `copilot:${op}:set-initiator-header`,
+    request: {
+      needs: { payload: required, 'copilot.headers': required },
+      provides: { 'copilot.headers': required },
+    },
+    execute: async (req, scope) => {
+      const lastMessage = req.payload.body.messages.at(-1);
+      let initiator: 'user' | 'agent';
+      if (lastMessage?.role !== 'user') {
+        initiator = 'agent';
+      } else if (!Array.isArray(lastMessage.content)) {
+        initiator = 'user';
+      } else {
+        initiator = lastMessage.content.some(block => block.type !== 'tool_result') ? 'user' : 'agent';
+      }
 
-    return await scope.next({
-      ...req,
-      'copilot.headers': setHeader(req['copilot.headers'], 'x-initiator', initiator),
-    });
-  },
-});
+      return await scope.next({
+        ...req,
+        'copilot.headers': setHeader(req['copilot.headers'], 'x-initiator', initiator),
+      });
+    },
+  });
+};

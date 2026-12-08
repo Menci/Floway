@@ -13,21 +13,19 @@ import {
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import {
-  defineUpstreamOpSpace,
   encodeJsonBody,
   UPSTREAM_PIPELINE_REQUEST,
+  upstreamOpSpaces,
 } from '@floway-dev/upstream';
 
 export const ANTHROPIC_MESSAGES_ENDPOINT = 'https://api.anthropic.com/v1/messages?beta=true';
-
-const space = defineUpstreamOpSpace<'anthropicMessages'>();
 
 // Detects whether an inbound request already carries a real Claude Code
 // fingerprint: shaped traffic preserves caller system blocks and allowlisted
 // headers verbatim, while unshaped traffic runs the re-mimicry transforms and
 // pins the full Claude Code header surface. Prepared above `auth-retry` so a
 // 401 retry reuses the exact wire bytes and headers.
-export const claudeCodePrepareStage = space.stage.step({
+export const claudeCodePrepareStage = upstreamOpSpaces.anthropicMessages.stage.step({
   name: 'claude-code:anthropicMessages:prepare',
   request: {
     needs: UPSTREAM_PIPELINE_REQUEST,

@@ -57,13 +57,9 @@ export {
 export {
   CHAT_BODY_REQUEST,
   CHAT_BODY_RESPONSE,
-  defineChatOpSpace,
   type ChatBodyPipeline,
   type ChatBodyRequest,
   type ChatBodyResponse,
-  type ChatOpRequest,
-  type ChatOpResponse,
-  type ChatOpSpace,
   type ChatPeerBodies,
   type ChatTargetApi,
 } from './space.ts';

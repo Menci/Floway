@@ -4,7 +4,7 @@ import { renameOutputCapStage } from '../../../../src/pipelines/chat/openai-chat
 import { required } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { runStepStageContract, stubUpstreamServices } from '@floway-dev/test-utils';
-import { defineUpstreamOpSpace } from '@floway-dev/upstream';
+import { upstreamOpSpaces } from '@floway-dev/upstream';
 
 describe('Ollama rename-output-cap stage', () => {
   // Ollama's shim has no `max_completion_tokens` field, so a cap expressed that
@@ -17,7 +17,7 @@ describe('Ollama rename-output-cap stage', () => {
     let forwarded: OpenAIChatCompletionsPayloadEx | undefined;
 
     await runStepStageContract({
-      space: defineUpstreamOpSpace<'openaiChatCompletions'>(),
+      space: upstreamOpSpaces.openaiChatCompletions,
       stage: renameOutputCapStage,
       requestSpec: { payload: required },
       responseSpec: { http: required, outcome: required },

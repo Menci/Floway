@@ -16,7 +16,10 @@ import {
 } from '../../../../../src/data-plane/pipelines/chat/common/index.ts';
 import { createOpenAIChatCompletionsBody } from '../../../../../src/data-plane/pipelines/chat/openai-chat-completions/index.ts';
 import {
-  defineGatewayOpSpace,
+  gatewayCoreSpaces,
+  type GatewayChatCoreOpRequest,
+  type GatewayCoreOpResponse,
+  type GatewayServices,
   type HttpPipelineRequest,
   type HttpPipelineResponse,
 } from '../../../../../src/data-plane/pipelines/common/index.ts';
@@ -40,21 +43,23 @@ import {
   type HttpHeaders,
   type LogEntry,
   type Result,
+  type Space,
   type StageScope,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import {
-  defineUpstreamOpSpace,
   encodeJsonBody,
   jsonProtocolError,
   OPTIONAL_FLAG_IDS,
   streamOutcome,
   UPSTREAM_PIPELINE_REQUEST,
   UPSTREAM_PIPELINE_RESPONSE,
+  upstreamOpSpaces,
   type AnthropicMessagesUpstreamPayload,
   type FlagDefaults,
   type UpstreamOp,
+  type UpstreamOpSpace,
   type UpstreamOutcome,
   type UpstreamPipelineMap,
   type UpstreamPlugin,
@@ -103,9 +108,9 @@ const seedUpstream = async (
 
 const stubUnreachablePeerBody = <Op extends 'geminiGenerateContent' | 'openaiChatCompletions' | 'openaiResponses'>(
   op: Op,
-): ChatBodyPipeline<Op> => {
-  const space = defineGatewayOpSpace<Op>();
-  return space.compose(`test:stub-peer:${op}`, {
+  space: Space<GatewayChatCoreOpRequest<Op>, GatewayCoreOpResponse<Op>, GatewayServices>,
+): ChatBodyPipeline<Op> =>
+  space.compose(`test:stub-peer:${op}`, {
     request: CHAT_BODY_REQUEST,
     response: CHAT_BODY_RESPONSE,
     stages: [
@@ -119,13 +124,15 @@ const stubUnreachablePeerBody = <Op extends 'geminiGenerateContent' | 'openaiCha
       }),
     ],
   });
-};
 
 const makeStubPeerBodies = (overrides: Partial<ChatPeerBodies> = {}): ChatPeerBodies => ({
   anthropicMessages: () => { throw new Error('self peer should not be called'); },
-  geminiGenerateContent: overrides.geminiGenerateContent ?? (() => stubUnreachablePeerBody('geminiGenerateContent')),
-  openaiChatCompletions: overrides.openaiChatCompletions ?? (() => stubUnreachablePeerBody('openaiChatCompletions')),
-  openaiResponses: overrides.openaiResponses ?? (() => stubUnreachablePeerBody('openaiResponses')),
+  geminiGenerateContent: overrides.geminiGenerateContent
+    ?? (() => stubUnreachablePeerBody('geminiGenerateContent', gatewayCoreSpaces.geminiGenerateContent)),
+  openaiChatCompletions: overrides.openaiChatCompletions
+    ?? (() => stubUnreachablePeerBody('openaiChatCompletions', gatewayCoreSpaces.openaiChatCompletions)),
+  openaiResponses: overrides.openaiResponses
+    ?? (() => stubUnreachablePeerBody('openaiResponses', gatewayCoreSpaces.openaiResponses)),
 });
 
 const makeAnthropicEvents = (
@@ -218,7 +225,7 @@ const makeUpstreamStagePipeline = <Op extends UpstreamOp>(
     readonly usageModelKey?: string;
   }>,
 ) => {
-  const space = defineUpstreamOpSpace<Op>();
+  const space = upstreamOpSpaces[op] as UpstreamOpSpace<Op>;
   return space.compose(`test:upstream:${op}`, {
     request: UPSTREAM_PIPELINE_REQUEST,
     response: UPSTREAM_PIPELINE_RESPONSE,
@@ -723,8 +730,8 @@ describe('chat/anthropic-messages pipeline', () => {
     const peerBodies: ChatPeerBodies = {
       anthropicMessages: () => bodies.anthropic,
       openaiChatCompletions: () => bodies.chat,
-      geminiGenerateContent: () => stubUnreachablePeerBody('geminiGenerateContent'),
-      openaiResponses: () => stubUnreachablePeerBody('openaiResponses'),
+      geminiGenerateContent: () => stubUnreachablePeerBody('geminiGenerateContent', gatewayCoreSpaces.geminiGenerateContent),
+      openaiResponses: () => stubUnreachablePeerBody('openaiResponses', gatewayCoreSpaces.openaiResponses),
     };
     bodies.anthropic = createAnthropicMessagesBody({ plugins: [plugin], peerBodies });
     bodies.chat = createOpenAIChatCompletionsBody({ plugins: [plugin], peerBodies });
