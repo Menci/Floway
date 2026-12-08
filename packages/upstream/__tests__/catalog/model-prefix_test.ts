@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { MODEL_PREFIX_REGEX, normalizeModelPrefix } from '../src/model-prefix.ts';
+import { MODEL_PREFIX_REGEX, normalizeModelPrefix } from '../../src/catalog/model-prefix.ts';
 
 describe('MODEL_PREFIX_REGEX', () => {
   it('accepts a multi-segment prefix', () => expect(MODEL_PREFIX_REGEX.test('vendor/sub/')).toBe(true));

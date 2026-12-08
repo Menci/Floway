@@ -1,6 +1,6 @@
 import { copilotFetchModels, type CopilotFetchConfig } from './fetch.ts';
 import type { CopilotModelsResponse } from './types.ts';
-import { fetchUpstreamModels, type Fetcher, type HttpHeaderLines, identityWrapUpstreamCall, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
+import { fetchUpstreamModels, type Fetcher, type HttpHeaderLines, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const isCopilotModelsResponse = (value: unknown): value is CopilotModelsResponse => {
   const response = value as CopilotModelsResponse;
@@ -31,6 +31,6 @@ export const fetchCopilotModels = (
   repo: UpstreamRuntimeRepo,
 ): Promise<CopilotModelsResponse> =>
   fetchUpstreamModels(
-    () => copilotFetchModels(config, { method: 'GET' }, { extraHeaders: MODELS_HEADER_OVERRIDES, fetcher, repo, wrapUpstreamCall: identityWrapUpstreamCall }),
+    () => copilotFetchModels(config, { method: 'GET' }, { extraHeaders: MODELS_HEADER_OVERRIDES, fetcher, repo }),
     v => (isCopilotModelsResponse(v) ? v : null),
   );

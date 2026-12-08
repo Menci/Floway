@@ -8,7 +8,7 @@ import { assertOllamaUpstreamRecord, type OllamaUpstreamConfig } from './config.
 import { ollamaFetchUsage, ollamaFetchBalance } from './fetch.ts';
 import { type OllamaUsageObservation, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
 import { ollamaMetrics } from './upstream-metrics.ts';
-import { type Fetcher, identityWrapUpstreamCall, recordUpstreamMetrics, runScheduledUsageRefresh, type UpstreamRecord, type UpstreamRuntimeRepo, type UpstreamScheduledOptions } from '@floway-dev/upstream';
+import { type Fetcher, recordUpstreamMetrics, runScheduledUsageRefresh, type UpstreamRecord, type UpstreamRuntimeRepo, type UpstreamScheduledOptions } from '@floway-dev/upstream';
 
 // Reading account usage takes two things the operator states: that this upstream
 // is an Ollama Cloud account (`cloudUsage` — the endpoint belongs to
@@ -65,7 +65,7 @@ export const refreshOllamaUsageProbe = async (
   let observation: OllamaUsageObservation;
   try {
     const init = { method: 'GET', headers: new Headers({ accept: 'application/json' }) };
-    const options = { fetcher, wrapUpstreamCall: identityWrapUpstreamCall };
+    const options = { fetcher };
     const [usage, balance] = await Promise.all([
       ollamaFetchUsage(config, init, options).then(response => readOllamaObservation(response, '/api/usage')),
       ollamaFetchBalance(config, init, options).then(response => readOllamaObservation(response, '/api/balance')),

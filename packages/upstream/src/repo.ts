@@ -1,5 +1,5 @@
-import type { UpstreamRecord } from './model.ts';
-import type { UpstreamMetricLabels } from './upstream-metric-identity.ts';
+import type { UpstreamRecord } from './catalog/model.ts';
+import type { UpstreamMetricLabels } from './metrics/identity.ts';
 
 // Slim upstream-state surface for providers that own runtime state (e.g.
 // Codex's rotated tokens). Reached from the data plane as a request runs and

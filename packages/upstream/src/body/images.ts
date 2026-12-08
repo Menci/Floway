@@ -1,5 +1,5 @@
-import { base64ToBytes, bytesToBase64, parseBase64ImageDataUrl } from './image-helpers.ts';
-import { encodeJsonBody } from './json-request.ts';
+import { base64ToBytes, bytesToBase64, parseBase64ImageDataUrl } from './image-data-url.ts';
+import { encodeJsonBody } from './json.ts';
 import { encodeMultipartFormData, type MultipartFormEntry, type SerializedHttpBody, type UploadedFile } from './multipart.ts';
 import type { OpenAIImageEditReference } from '@floway-dev/protocols/openai-images';
 

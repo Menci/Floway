@@ -3,6 +3,7 @@ import { pickClaudeCodeHeaders } from '../../../../headers.ts';
 import type { ClaudeCodeUpstreamData } from '../../../../models.ts';
 import { applyClaudeCodeMimicry } from '../lib/mimicry.ts';
 import {
+  deleteHeader,
   hasHeader,
   headersToPlainEntries,
   optional,
@@ -14,7 +15,6 @@ import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-m
 import {
   defineUpstreamOpSpace,
   encodeJsonBody,
-  headersForAnthropicMessagesCall,
   UPSTREAM_PIPELINE_ENTRY,
 } from '@floway-dev/upstream';
 
@@ -51,12 +51,11 @@ export const claudeCodePrepareStage = space.stage.step({
     const upstreamModelId = (facts.model.upstreamData as ClaudeCodeUpstreamData).upstreamModelId;
     const baseBody: AnthropicMessagesPayload = { ...facts.payload.body, model: facts.model.id };
 
-    const passthroughLines = headersForAnthropicMessagesCall(
-      headersToPlainEntries(facts['http.headers']),
-      facts.payload.anthropicBeta,
-    );
+    const passthroughHeaders: HttpHeaders = facts.payload.anthropicBeta.length > 0
+      ? setHeader(facts['http.headers'], 'anthropic-beta', facts.payload.anthropicBeta.join(','))
+      : deleteHeader(facts['http.headers'], 'anthropic-beta');
     const looksShaped = isClaudeCodeShapedRequest({
-      headers: new Headers(passthroughLines.map(([name, value]): [string, string] => [name, value])),
+      headers: new Headers(headersToPlainEntries(passthroughHeaders)),
       body: baseBody,
     });
 
@@ -66,7 +65,7 @@ export const claudeCodePrepareStage = space.stage.step({
 
     let outboundHeaders: HttpHeaders;
     if (looksShaped) {
-      outboundHeaders = passthroughLines.map(([name, value]): [string, string] => [name, value]);
+      outboundHeaders = passthroughHeaders;
       // Sub2api always sets Content-Type when the inbound omits it so the
       // upstream never receives a body-bearing request without a media type.
       if (!hasHeader(outboundHeaders, 'content-type')) {

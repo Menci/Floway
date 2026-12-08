@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { directFetcher, dispatchUpstreamFetch } from '../src/options.ts';
+import { directFetcher } from '../src/fetch.ts';
 import { withMockedFetch } from '@floway-dev/test-utils';
 
 test('directFetcher forwards FetchInit through fetch and strips explicit undefined signal', async () => {
@@ -24,14 +24,4 @@ test('directFetcher forwards FetchInit through fetch and strips explicit undefin
   expect(observedMethod).toBe('POST');
   expect(observedBody).toBe('hello');
   expect(observedHeader).toBe('floway');
-});
-
-test('dispatchUpstreamFetch rejects a timing wrapper that dispatches twice', async () => {
-  await expect(dispatchUpstreamFetch({
-    fetcher: () => Promise.resolve(new Response('ok')),
-    wrapUpstreamCall: async dispatch => {
-      await dispatch();
-      return await dispatch();
-    },
-  }, 'https://example.com', { method: 'POST', body: 'payload' })).rejects.toThrow();
 });

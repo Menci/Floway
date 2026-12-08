@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { parseBase64ImageDataUrl } from '../src/image-helpers.ts';
+import { parseBase64ImageDataUrl } from '../../src/body/image-data-url.ts';
 
 test('parseBase64ImageDataUrl normalizes valid image media types', () => {
   expect(parseBase64ImageDataUrl('data:IMAGE/PNG;charset=binary;base64,AQID')).toEqual({

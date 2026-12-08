@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 
-import { UpstreamModelsUnavailableError } from '../src/models-fetch.ts';
+import { UpstreamModelsUnavailableError } from '../../src/catalog/models-fetch.ts';
 
 test('model-list failure parses JSON for display without changing the captured upstream response', () => {
   const body = '{"error":{"message":"token expired"}}';

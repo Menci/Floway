@@ -2,26 +2,25 @@ import { describe, expect, test } from 'vitest';
 
 import {
   composeUpstreamPipeline,
-  httpTerminal,
-  NON_BILLABLE_UPSTREAM_OPS,
-  textProtocolError,
-  upstreamBaseSpace,
-  type HttpResponseHead,
   type PreparedUpstreamHttpRequest,
+} from '../../src/pipeline/compose.ts';
+import { textProtocolError } from '../../src/pipeline/http.ts';
+import {
+  NON_BILLABLE_UPSTREAM_OPS,
   type UpstreamOp,
-  type UpstreamPipeline,
-  type UpstreamPipelineEntry,
-  type UpstreamPipelineExit,
-  type UpstreamServices,
   type UpstreamStreamError,
-} from '../src/pipeline/index.ts';
+} from '../../src/pipeline/ops.ts';
+import type {
+  UpstreamPipeline,
+  UpstreamPipelineEntry,
+  UpstreamPipelineExit,
+  UpstreamServices,
+} from '../../src/pipeline/space.ts';
 import {
   compile,
   createHostScope,
   err,
   getHeaders,
-  required,
-  secret,
   type HostScope,
   type HttpHeaders,
   type Result,
@@ -30,7 +29,6 @@ import { decodeAnthropicMessagesStream } from '@floway-dev/protocols/anthropic-m
 import { decodeOpenAIChatCompletionsStream } from '@floway-dev/protocols/openai-chat-completions';
 import { decodeOpenAICompletionsStream } from '@floway-dev/protocols/openai-completions';
 import {
-  runTerminalStageContract,
   stubUpstreamModel,
   stubUpstreamServices,
   stubUpstreamSnapshot,
@@ -86,96 +84,7 @@ const runUpstreamPipeline = async <Op extends UpstreamOp>(
   return { answer, background };
 };
 
-describe('httpTerminal', () => {
-  test('unwraps Secret headers on the wire, preserves multi-value request and Set-Cookie response headers, and streams body bytes', async () => {
-    let capturedUrl = '';
-    let capturedMethod = '';
-    let capturedHeaders: unknown;
-    let capturedBody: Uint8Array | null = null;
-    let capturedFlag: boolean | undefined;
-
-    const services = stubUpstreamServices({
-      fetcher: (_upstream, options) => async (url, init) => {
-        capturedFlag = options?.capture;
-        capturedUrl = url;
-        capturedMethod = init.method ?? '';
-        capturedHeaders = init.headers;
-        capturedBody = init.body === undefined || init.body === null
-          ? null
-          : new Uint8Array(await new Response(init.body).arrayBuffer());
-
-        const headers = new Headers();
-        headers.set('content-type', 'application/json');
-        headers.append('set-cookie', 'a=1; Path=/');
-        headers.append('set-cookie', 'b=2; Path=/');
-        return new Response(textEncoder.encode('{"ok":true}'), {
-          status: 201,
-          statusText: 'Created',
-          headers,
-        });
-      },
-    });
-
-    const receivedChunks: Uint8Array[] = [];
-    let receivedHead: HttpResponseHead | null = null;
-
-    const { background } = await runTerminalStageContract({
-      space: upstreamBaseSpace,
-      stage: httpTerminal,
-      requestSpec: {
-        'http.url': required,
-        'http.method': required,
-        'http.headers': required,
-        'http.body': required,
-        upstream: required,
-      },
-      responseSpec: {
-        'http.result': required,
-      },
-      request: {
-        'http.url': 'https://api.example.test/v1/test',
-        'http.method': 'POST',
-        'http.headers': [
-          ['authorization', secret('Bearer super-secret-token')],
-          ['x-multi', 'first'],
-          ['x-multi', 'second'],
-        ],
-        'http.body': textEncoder.encode('payload-bytes'),
-        upstream: stubUpstreamSnapshot(),
-      },
-      services,
-      onAnswer: async (answer, host) => {
-        expect(answer['http.result'].ok).toBe(true);
-        if (!answer['http.result'].ok) return;
-        receivedHead = answer['http.result'].value.head;
-        const body = answer['http.result'].value.body;
-        expect(body).not.toBeNull();
-        if (body === null) return;
-        for await (const item of host.open(body)) {
-          expect(item.ok).toBe(true);
-          if (item.ok) receivedChunks.push(item.value);
-        }
-      },
-    });
-
-    expect(capturedFlag).toBe(true);
-    expect(capturedUrl).toBe('https://api.example.test/v1/test');
-    expect(capturedMethod).toBe('POST');
-    expect(capturedHeaders).toEqual([
-      ['authorization', 'Bearer super-secret-token'],
-      ['x-multi', 'first'],
-      ['x-multi', 'second'],
-    ]);
-    expect(capturedBody).toEqual(textEncoder.encode('payload-bytes'));
-    expect(receivedHead).not.toBeNull();
-    expect(receivedHead!.status).toBe(201);
-    expect(getHeaders(receivedHead!.headers, 'set-cookie')).toEqual(['a=1; Path=/', 'b=2; Path=/']);
-    expect(textDecoder.decode(receivedChunks[0]!)).toBe('{"ok":true}');
-    expect(background.every(item => item.status === 'fulfilled')).toBe(true);
-  });
-});
-
-describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
+describe('composeUpstreamPipeline and parse-response', () => {
   test('maps pre-header transport failures to http: null and 502 upstream ProtocolError', async () => {
     const pipeline = composeUpstreamPipeline({
       op: 'rerank',
@@ -270,33 +179,41 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('enforces readUpstreamBody byte cap, discards remaining stream cleanly, and returns 502 with head preserved', async () => {
+  test('truncates oversized non-SSE bodies into a 1024-char diagnostic snippet and discards the remaining stream cleanly', async () => {
     let readerCancelled = false;
     const pipeline = composeUpstreamPipeline({
-      op: 'rerank',
+      op: 'openaiChatCompletions',
       prepare: () => ({
-        url: 'https://api.example.test/rerank',
+        url: 'https://api.example.test/v1/chat/completions',
         method: 'POST',
         headers: [],
         body: null,
       }),
-      response: { mode: 'bytes', maxBodyBytes: 10 },
+      response: {
+        mode: 'stream',
+        decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
+      },
     });
 
     const services = stubUpstreamServices({
       fetcher: () => async () => {
-        let count = 0;
+        let sent = 0;
         const stream = new ReadableStream<Uint8Array>({
           pull(ctrl) {
-            count += 1;
-            if (count <= 2) ctrl.enqueue(new Uint8Array(6));
-            // Keep stream open after overflow until host teardown aborts it.
+            sent += 1;
+            if (sent === 1) {
+              ctrl.enqueue(textEncoder.encode(`<html><body>${'E'.repeat(20_000)}</body></html>`));
+            }
+            // Keep stream open until snippet truncation discards it.
           },
           cancel() {
             readerCancelled = true;
           },
         });
-        return new Response(stream, { status: 200, headers: { 'x-upstream': 'overflow-test' } });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
       },
     });
 
@@ -306,7 +223,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
         'http.headers': [],
         upstream: stubUpstreamSnapshot(),
         model: stubUpstreamModel(),
-        payload: { sourceProtocol: 'cohere-v2', raw: {}, query: 'q', documents: ['d'] },
+        payload: { model: 'm', messages: [{ role: 'user', content: 'hi' }] },
       },
       services,
     );
@@ -316,13 +233,17 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
     if (answer.outcome.kind === 'error') {
       expect(answer.outcome.error.source).toBe('upstream');
       expect(answer.outcome.error.status).toBe(502);
-      expect(textDecoder.decode(answer.outcome.error.body ?? new Uint8Array())).toContain('10 bytes');
+      const message = textDecoder.decode(answer.outcome.error.body ?? new Uint8Array());
+      expect(message).toContain('text/html');
+      expect(message).toContain('<html><body>EEEE');
+      expect(message).toContain('...[truncated]');
+      expect(message).not.toContain('<unreadable>');
     }
     expect(readerCancelled).toBe(true);
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('parseStream completes immediately on [DONE] and message_stop while HTTP body stays open, discarding remaining stream with zero custody leak', async () => {
+  test('completes stream immediately on [DONE] and message_stop while HTTP body stays open, discarding remaining stream with zero custody leak', async () => {
     let chatCancelled = false;
     const chatPipeline = composeUpstreamPipeline({
       op: 'openaiChatCompletions',
@@ -458,7 +379,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
     expect(anthropicRun.background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('parseStream delivers local parse Err during an Ok chunk and cleans up reader on exit', async () => {
+  test('delivers local parse Err during an Ok chunk and cleans up reader on exit', async () => {
     const pipeline = composeUpstreamPipeline({
       op: 'openaiChatCompletions',
       prepare: () => ({
@@ -507,7 +428,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('composeUpstreamPipeline applies headerAllowlist only when configured, emits usageModelKey conditionally, and supports in-place prepare errors', async () => {
+  test('applies headerAllowlist only when configured, emits usageModelKey conditionally, and supports in-place prepare errors', async () => {
     let seenHeadersFiltered: HttpHeaders = [];
     const filteredPipeline = composeUpstreamPipeline({
       op: 'openaiEmbeddings',
@@ -782,7 +703,7 @@ describe('composeUpstreamPipeline, readUpstreamBody, and parseStream', () => {
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('propagates mid-stream httpTerminal transport Err cleanly through parseStream', async () => {
+  test('propagates mid-stream httpTerminal transport Err cleanly through stream decoding', async () => {
     const pipeline = composeUpstreamPipeline({
       op: 'openaiChatCompletions',
       prepare: () => ({

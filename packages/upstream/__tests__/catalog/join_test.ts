@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { joinBaseAndPath, validateUpstreamPath } from '../src/join.ts';
+import { joinBaseAndPath, validateUpstreamPath } from '../../src/catalog/join.ts';
 import { assertEquals, assertFalse } from '@floway-dev/test-utils';
 
 test('validateUpstreamPath rejects relative segments', () => {

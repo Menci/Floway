@@ -20,7 +20,7 @@
 
 import type { OllamaUpstreamConfig } from './config.ts';
 import { ollamaFetchShow, ollamaFetchTags } from './fetch.ts';
-import { fetchUpstreamModels, type Fetcher, identityWrapUpstreamCall } from '@floway-dev/upstream';
+import { fetchUpstreamModels, type Fetcher } from '@floway-dev/upstream';
 
 const discardResponseBody = async (response: Response): Promise<void> => {
   try {
@@ -126,7 +126,7 @@ const fetchShowForTag = async (
   const response = await ollamaFetchShow(
     config,
     { method: 'POST', body: JSON.stringify({ name: tag.name }) },
-    { fetcher, wrapUpstreamCall: identityWrapUpstreamCall },
+    { fetcher },
   );
   // A tag whose /api/show fails is skipped rather than failing the catalog, so
   // this is the one path that walks away from a response it asked for.
@@ -150,7 +150,7 @@ export const fetchOllamaCatalog = async (config: OllamaUpstreamConfig, fetcher: 
   // provider's catalog fetch produces, which the control-plane and persisted cache
   // both branch on.
   const tags = await fetchUpstreamModels(
-    () => ollamaFetchTags(config, { method: 'GET' }, { fetcher, wrapUpstreamCall: identityWrapUpstreamCall }),
+    () => ollamaFetchTags(config, { method: 'GET' }, { fetcher }),
     parseTagsResponse,
   );
   // /api/show fan-out stays outside the scaffold: `allSettled` already drops

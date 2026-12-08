@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { hasFlag, resolveEffectiveFlags, type FlagId, type FlagOverrides } from '../src/flags.ts';
+import { hasFlag, resolveEffectiveFlags, type FlagId, type FlagOverrides } from '../../src/catalog/flags.ts';
 import { assertEquals } from '@floway-dev/test-utils';
 
 // Layer precedence is one rule applied consistently: later layers win, a `true`

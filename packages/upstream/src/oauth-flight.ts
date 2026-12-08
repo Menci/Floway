@@ -1,4 +1,4 @@
-import type { ProtocolError } from './space.ts';
+import type { ProtocolError } from './pipeline/http.ts';
 import { setHeader, type HttpHeaders } from '@floway-dev/pipeline';
 
 // Bounded well below workerd's 30-second waitUntil ceiling so a hung refresh
@@ -237,7 +237,7 @@ export const createOAuthFlightRegistry = (
   };
 };
 
-export const defaultOAuthFlightRegistry: OAuthFlightRegistry = createOAuthFlightRegistry();
+const defaultOAuthFlightRegistry: OAuthFlightRegistry = createOAuthFlightRegistry();
 
 export interface OAuthAccountState<TEntry, TAccount = unknown> {
   readonly account: TAccount;

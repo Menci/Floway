@@ -1,5 +1,5 @@
-import type { UpstreamRecord } from './model.ts';
-import type { Fetcher } from './options.ts';
+import type { UpstreamRecord } from './catalog/model.ts';
+import type { Fetcher } from './fetch.ts';
 import type { UpstreamRuntimeRepo } from './repo.ts';
 
 export interface UpstreamScheduledOptions {

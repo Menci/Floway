@@ -3,8 +3,8 @@ import { test } from 'vitest';
 import {
   serializeModelFieldOpenAIAudioTranscriptionRequest,
   serializeModelPathOpenAIAudioTranscriptionRequest,
-} from '../src/audio.ts';
-import type { UploadedFile } from '../src/multipart.ts';
+} from '../../src/body/audio.ts';
+import type { UploadedFile } from '../../src/body/multipart.ts';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
 const parseFormData = async (body: Uint8Array, contentType: string): Promise<FormData> =>

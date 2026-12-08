@@ -4,7 +4,7 @@ import { readKimiCodeUpstreamState, readKimiCodeAccount, type KimiCodeAccount, t
 import { kimiCodeMetrics } from './upstream-metrics.ts';
 import { readKimiCodeUsage } from './usage.ts';
 import type { StageScope } from '@floway-dev/pipeline';
-import { identityWrapUpstreamCall, recordUpstreamMetrics, runScheduledUsageRefresh, type Fetcher, type UpstreamRecord, type UpstreamRuntimeRepo, type UpstreamScheduledOptions, type UpstreamServices, type UpstreamSnapshot } from '@floway-dev/upstream';
+import { recordUpstreamMetrics, runScheduledUsageRefresh, type Fetcher, type UpstreamRecord, type UpstreamRuntimeRepo, type UpstreamScheduledOptions, type UpstreamServices, type UpstreamSnapshot } from '@floway-dev/upstream';
 
 // Request-triggered probes require the last persisted attempt to be at least one
 // minute old for usage or one day old for identity. A 429 or 403 forces a usage
@@ -52,7 +52,7 @@ const refreshProbe = async <T>(
   const version = saved !== null && savedConfig?.apiKey === config.apiKey && savedConfig.region === config.region ? saved.version : null;
   let observation: KimiCodeObservation<T>;
   try {
-    const response = await kimiCodeFetch(config, path, { method: 'GET', headers: new Headers({ accept: 'application/json' }) }, { fetcher, wrapUpstreamCall: identityWrapUpstreamCall });
+    const response = await kimiCodeFetch(config, path, { method: 'GET', headers: new Headers({ accept: 'application/json' }) }, { fetcher });
     observation = { fetchedAt: Date.now(), data: read(await readKimiCodeJson(response, path)) };
   } catch (error) {
     if (version !== null) {

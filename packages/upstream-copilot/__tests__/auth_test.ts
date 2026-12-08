@@ -6,7 +6,7 @@ import type { CopilotUpstreamState } from '../src/state.ts';
 import { getHeader, isSecret } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { assertEquals, jsonResponse, stubUpstreamRuntimeRepo, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher, type Fetcher, type UpstreamRecord, type UpstreamRuntimeRepo, identityWrapUpstreamCall } from '@floway-dev/upstream';
+import { directFetcher, type Fetcher, type UpstreamRecord, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const UPSTREAM_ID = 'up_copilot_test';
 const TOKEN_BASE_URL = 'https://api.individual.githubcopilot.com';
@@ -54,7 +54,7 @@ const runAuthedFetch = async (fetcher: Fetcher, signal?: AbortSignal): Promise<R
     '/v1/messages',
     { method: 'POST', body: '{}', signal },
     { id: UPSTREAM_ID, githubHost: 'github.com', githubToken: 'ghu_test' },
-    { fetcher, repo, wrapUpstreamCall: identityWrapUpstreamCall },
+    { fetcher, repo },
   );
 };
 
@@ -183,7 +183,7 @@ test('copilotAuthedFetch exchanges a GHE credential on the tenant API and still 
         '/v1/messages',
         { method: 'POST', body: '{}' },
         { id: UPSTREAM_ID, githubHost: 'octocorp.ghe.com', githubToken: 'ghu_ghe' },
-        { fetcher: directFetcher, repo, wrapUpstreamCall: identityWrapUpstreamCall },
+        { fetcher: directFetcher, repo },
       );
     },
   );
@@ -220,7 +220,7 @@ test('copilotAuthedFetch reads a still-valid Copilot token from state_json inste
         '/v1/messages',
         { method: 'POST' as const, body: '{}' },
         { id: UPSTREAM_ID, githubHost: 'github.com', githubToken: 'ghu_test' },
-        { fetcher: directFetcher, repo, wrapUpstreamCall: identityWrapUpstreamCall },
+        { fetcher: directFetcher, repo },
       ] as const;
       await copilotAuthedFetch(...args);
       // Drop the in-process memo so the second call has to consult state_json;
@@ -295,7 +295,7 @@ test('copilotAuthedFetch persists a minted token even when the row changed durin
         '/v1/messages',
         { method: 'POST', body: '{}' },
         { id: UPSTREAM_ID, githubHost: 'github.com', githubToken: 'ghu_test' },
-        { fetcher: directFetcher, repo, wrapUpstreamCall: identityWrapUpstreamCall },
+        { fetcher: directFetcher, repo },
       );
     },
   );

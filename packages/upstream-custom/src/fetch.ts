@@ -77,7 +77,7 @@ const fetchWithAuthStyle = async (
     headers.length = 0;
     headers.push(...kept, ...options.extraHeaders.map(([name, value]): [string, string] => [name, value]));
   }
-  return await options.wrapUpstreamCall(() => options.fetcher(joinBaseAndPath(config.baseUrl, path), { ...init, headers }));
+  return await options.fetcher(joinBaseAndPath(config.baseUrl, path), { ...init, headers });
 };
 
 // /models lives on its own fetch toggle (see config.modelsFetch), not in

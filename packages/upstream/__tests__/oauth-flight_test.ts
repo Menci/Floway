@@ -9,7 +9,7 @@ import {
   OAuthTokenRateLimitError,
   resolveOAuthAccessToken,
   type OAuthAccountState,
-} from '../src/pipeline/index.ts';
+} from '../src/oauth-flight.ts';
 import { getHeader } from '@floway-dev/pipeline';
 
 const deferred = <T>() => {

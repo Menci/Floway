@@ -7,7 +7,7 @@ import { ollamaHeaders } from '../src/pipelines/index.ts';
 import { compile, createHostScope, isSecret } from '@floway-dev/pipeline';
 import { unwrapSecret } from '@floway-dev/pipeline/transport';
 import { sseResponse, stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
-import { directFetcher, identityWrapUpstreamCall, toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
+import { directFetcher, toUpstreamSnapshot, type UpstreamRecord } from '@floway-dev/upstream';
 
 const baseRecord: UpstreamRecord = {
   id: 'up_ollama_test',
@@ -45,7 +45,7 @@ describe('Ollama auth headers', () => {
         return new Response('{"models":[]}', { status: 200 });
       },
       async () => {
-        await ollamaFetchTags(config, { method: 'GET' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
+        await ollamaFetchTags(config, { method: 'GET' }, { fetcher: directFetcher });
       },
     );
     expect(tagsAuth).toBeNull();

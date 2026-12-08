@@ -1,5 +1,5 @@
-import type { UpstreamRuntimeRepo } from './repo.ts';
-import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, type UpstreamMetricIdentity, type UpstreamMetricLabels } from './upstream-metric-identity.ts';
+import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey, type UpstreamMetricIdentity, type UpstreamMetricLabels } from './identity.ts';
+import type { UpstreamRuntimeRepo } from '../repo.ts';
 import type { QuotaDisplay } from '@floway-dev/protocols/common';
 
 export interface UpstreamMetricObservation extends UpstreamMetricIdentity { value: number }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { chatField, modelsField, pricingField } from '../src/model-config.ts';
+import { chatField, modelsField, pricingField } from '../../src/catalog/model-config.ts';
 import { assertEquals, assertThrows } from '@floway-dev/test-utils';
 
 test('pricingField rejects malformed entries and duplicate coordinates', () => {

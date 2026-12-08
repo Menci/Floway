@@ -34,7 +34,7 @@ export const kimiCodeFetch = async (
   for (const [name, value] of options.extraHeaders ?? []) headers.set(name, value);
   headers.set('authorization', `Bearer ${config.apiKey}`);
   if (init.body) headers.set('content-type', 'application/json');
-  return await options.wrapUpstreamCall(() => options.fetcher(kimiCodeUrl(config, path), { ...init, headers }));
+  return await options.fetcher(kimiCodeUrl(config, path), { ...init, headers });
 };
 
 export const readKimiCodeJson = async (response: Response, path: string): Promise<unknown> => {

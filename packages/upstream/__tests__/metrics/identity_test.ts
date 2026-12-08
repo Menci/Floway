@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey } from '../src/upstream-metric-identity.ts';
+import { normalizeUpstreamMetricIdentity, upstreamMetricIdentityKey } from '../../src/metrics/identity.ts';
 
 it('sorts flat labels and preserves prototype-like names as data properties', () => {
   const labels = Object.fromEntries([['z', 1], ['__proto__', 'prototype'], ['constructor', true], ['a', null]]);

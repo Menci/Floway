@@ -1,4 +1,6 @@
 import { stringifyChunked } from '@discoveryjs/json-ext';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 
 const textEncoder = new TextEncoder();
 
@@ -26,3 +28,13 @@ export const encodeJsonBody = (value: unknown): Uint8Array => {
   }
   return out;
 };
+
+export const sha256Json = (value: unknown, prefix = ''): Uint8Array => {
+  const hash = sha256.create();
+  if (prefix !== '') hash.update(textEncoder.encode(prefix));
+  for (const chunk of jsonByteChunks(value)) hash.update(chunk);
+  return hash.digest();
+};
+
+export const sha256JsonHex = (value: unknown, prefix = ''): string =>
+  bytesToHex(sha256Json(value, prefix));

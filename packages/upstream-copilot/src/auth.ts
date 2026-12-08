@@ -11,7 +11,6 @@ import {
   type Result,
 } from '@floway-dev/pipeline';
 import {
-  dispatchUpstreamFetch,
   headersToWireLines,
   isAbortError,
   textProtocolError,
@@ -298,9 +297,6 @@ export interface CopilotFetchOptions {
    *  fallback chain covers both paths under restricted egress. */
   fetcher: Fetcher;
   repo: UpstreamRuntimeRepo;
-  /** See UpstreamCallOptions.wrapUpstreamCall. Fires on the data-plane
-   *  request only, after any token-exchange round trip. */
-  wrapUpstreamCall: <T>(dispatch: () => Promise<T>) => Promise<T>;
 }
 
 export interface CopilotAuth {
@@ -382,7 +378,7 @@ export async function copilotAuthedFetch(path: string, init: FetchInit, auth: Co
   // Do not await here: the dispatch owner clears its body synchronously, then
   // this async frame can disappear while the upstream network wait continues.
   // eslint-disable-next-line @typescript-eslint/return-await
-  return dispatchUpstreamFetch(options, `${entry.baseUrl}${path}`, request);
+  return options.fetcher(`${entry.baseUrl}${path}`, request);
 }
 
 // Headers for management-plane calls on the selected GitHub API origin — token

@@ -38,7 +38,7 @@ const UI_PRIMITIVE_FORBIDDEN_SOURCES = [
 
 const TRANSPORT_IMPORT_RESTRICTION = {
   group: ['@floway-dev/pipeline/transport'],
-  message: '@floway-dev/pipeline/transport exposes unwrapSecret for outbound wire serialization only (packages/upstream/src/pipeline/http-terminal.ts).',
+  message: '@floway-dev/pipeline/transport exposes unwrapSecret for outbound wire serialization only (packages/upstream/src/pipeline/stages/http-terminal.ts).',
 };
 
 const RESTRICTED_IMPORT_PATTERNS = [
@@ -384,7 +384,7 @@ const config: Linter.Config[] = [
   },
   {
     files: [
-      'packages/upstream/src/pipeline/http-terminal.ts',
+      'packages/upstream/src/pipeline/stages/http-terminal.ts',
       'packages/**/__tests__/**/*.ts',
     ],
     rules: {

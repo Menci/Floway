@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 
-import { serializeOpenAIImagesEditsJsonPayload, serializeOpenAIImagesEditsRequest } from '../src/images.ts';
-import type { UploadedFile } from '../src/multipart.ts';
+import { serializeOpenAIImagesEditsJsonPayload, serializeOpenAIImagesEditsRequest } from '../../src/body/images.ts';
+import type { UploadedFile } from '../../src/body/multipart.ts';
 import { assert, assertEquals } from '@floway-dev/test-utils';
 
 const textEncoder = new TextEncoder();

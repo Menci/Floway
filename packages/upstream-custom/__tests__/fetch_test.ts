@@ -7,7 +7,6 @@ import { compile, createHostScope, type HostScope } from '@floway-dev/pipeline';
 import { jsonResponse, sseResponse, stubUpstreamModel, stubUpstreamServices, withMockedFetch } from '@floway-dev/test-utils';
 import {
   directFetcher,
-  identityWrapUpstreamCall,
   toUpstreamSnapshot,
   type Fetcher,
   type UpstreamOp,
@@ -193,7 +192,7 @@ describe('custom transport URLs and auth styles', () => {
         return new Response('{}', { status: 200 });
       },
       async () => {
-        await customFetchModels(config, { method: 'GET' }, { fetcher: directFetcher, wrapUpstreamCall: identityWrapUpstreamCall });
+        await customFetchModels(config, { method: 'GET' }, { fetcher: directFetcher });
       },
     );
 

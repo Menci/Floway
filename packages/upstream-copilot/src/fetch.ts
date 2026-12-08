@@ -18,7 +18,6 @@ export const copilotFetchModels = (
     headers: options.extraHeaders,
     fetcher: options.fetcher,
     repo: options.repo,
-    wrapUpstreamCall: options.wrapUpstreamCall,
   }).catch(error => {
     if (!isCopilotTokenFetchError(error)) throw error;
     return new Response(error.body, {
