@@ -9,7 +9,7 @@ import { setInitiatorHeaderStage } from './stages/set-initiator-header.ts';
 import { setVisionHeaderStage } from './stages/set-vision-header.ts';
 import { createStripImageGenerationStage } from './stages/strip-image-generation.ts';
 import { createStripServiceTierStage } from './stages/strip-service-tier.ts';
-import { err, ok, required } from '@floway-dev/pipeline';
+import { optional, required } from '@floway-dev/pipeline';
 import { isFastServiceTier } from '@floway-dev/protocols/common';
 import {
   decodeOpenAIResponsesStream,
@@ -95,9 +95,45 @@ export const copilotOpenAIResponsesPipeline = composeCopilotBespokePipeline({
     contentType: 'application/json',
     body: encodeJsonBody({ ...payload, model: rawModelId, stream: true }),
   }),
+  decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
+});
+
+const reshapeCopilotCompactionResponseStage = compactSpace.stage.step({
+  name: 'copilot:openai-responses-compact:reshape-response',
+  request: {
+    needs: { payload: required },
+  },
   response: {
-    mode: 'stream',
-    decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
+    needs: { outcome: required, usageModelKey: optional },
+    consumes: ['usageModelKey'],
+    provides: { outcome: required, usageModelKey: optional },
+  },
+  execute: async (facts, scope) => {
+    const answer = await scope.next(facts);
+    if (answer.outcome.kind !== 'result') return answer;
+    const { usageModelKey, ...rest } = answer;
+    try {
+      return {
+        ...rest,
+        ...(usageModelKey === undefined ? {} : { usageModelKey }),
+        outcome: {
+          kind: 'result',
+          value: compactionResponse(
+            facts.payload.input,
+            answer.outcome.value as unknown as OpenAIResponsesResultEx,
+          ),
+        },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        ...rest,
+        outcome: {
+          kind: 'error',
+          error: textProtocolError(502, message, 'upstream'),
+        },
+      };
+    }
   },
 });
 
@@ -115,6 +151,7 @@ export const copilotOpenAIResponsesCompactPipeline = composeCopilotBespokePipeli
     createStripServiceTierStage('openaiResponsesCompact'),
     createStripImageGenerationStage('openaiResponsesCompact'),
     createItemIdMembraneStage('openaiResponsesCompact'),
+    reshapeCopilotCompactionResponseStage,
     setVisionHeaderStage,
     setInitiatorHeaderStage,
   ],
@@ -128,15 +165,4 @@ export const copilotOpenAIResponsesCompactPipeline = composeCopilotBespokePipeli
       model: rawModelId,
     }),
   }),
-  response: {
-    mode: 'json',
-    transform: (parsed, _head, { payload }) => {
-      try {
-        return ok(compactionResponse(payload.input, parsed as OpenAIResponsesResultEx));
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return err(textProtocolError(502, message, 'upstream'));
-      }
-    },
-  },
 });

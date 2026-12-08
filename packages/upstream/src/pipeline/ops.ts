@@ -4,20 +4,17 @@ import type { OpenAIImagesEditsRequest } from '../body/images.ts';
 import { carryResources, type Stream } from '@floway-dev/pipeline';
 import type {
   AnthropicMessagesPayload,
-  AnthropicMessagesResult,
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
 import type { ProtocolStreamError } from '@floway-dev/protocols/common';
 import type { CanonicalDecisionRequest } from '@floway-dev/protocols/decision';
 import type {
   GeminiGenerateContentPayload,
-  GeminiGenerateContentResult,
   GeminiGenerateContentStreamEvent,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIAudioTranscriptionStreamItem } from '@floway-dev/protocols/openai-audio';
 import type {
   OpenAIChatCompletionsPayloadEx,
-  OpenAIChatCompletionsResultEx,
   OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import type {
@@ -34,7 +31,6 @@ import type {
   CanonicalOpenAIResponsesCompactPayload,
   CanonicalOpenAIResponsesPayload,
   OpenAIResponsesCompactionResultEx,
-  OpenAIResponsesResultEx,
   OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import type { CanonicalRerankRequest } from '@floway-dev/protocols/rerank';
@@ -50,12 +46,12 @@ export interface UpstreamOpMap {
   readonly openaiChatCompletions: {
     readonly request: OpenAIChatCompletionsPayloadEx;
     readonly event: OpenAIChatCompletionsStreamEventEx;
-    readonly result: OpenAIChatCompletionsResultEx;
+    readonly result: never;
   };
   readonly openaiResponses: {
     readonly request: CanonicalOpenAIResponsesPayload;
     readonly event: OpenAIResponsesStreamEventEx;
-    readonly result: OpenAIResponsesResultEx;
+    readonly result: never;
   };
   readonly openaiResponsesCompact: {
     readonly request: CanonicalOpenAIResponsesCompactPayload;
@@ -65,7 +61,7 @@ export interface UpstreamOpMap {
   readonly anthropicMessages: {
     readonly request: AnthropicMessagesUpstreamPayload;
     readonly event: AnthropicMessagesStreamEventEx;
-    readonly result: AnthropicMessagesResult;
+    readonly result: never;
   };
   readonly anthropicMessagesCountTokens: {
     readonly request: AnthropicMessagesUpstreamPayload;
@@ -75,7 +71,7 @@ export interface UpstreamOpMap {
   readonly geminiGenerateContent: {
     readonly request: GeminiGenerateContentPayload;
     readonly event: GeminiGenerateContentStreamEvent;
-    readonly result: GeminiGenerateContentResult;
+    readonly result: never;
   };
   readonly geminiGenerateContentCountTokens: {
     readonly request: GeminiGenerateContentPayload;
@@ -130,6 +126,33 @@ export type UpstreamStreamEvent<Op extends UpstreamOp> = UpstreamOpMap[Op]['even
 export type UpstreamResult<Op extends UpstreamOp> = UpstreamOpMap[Op]['result'];
 export type UpstreamStreamError = ProtocolStreamError<HttpTransportError>;
 
+export type UpstreamOpScalarFormat = 'json' | 'bytes' | null;
+
+type ExpectedScalarFormat<Op extends UpstreamOp> =
+  [UpstreamResult<Op>] extends [never]
+    ? null
+    : [Uint8Array] extends [UpstreamResult<Op>]
+        ? 'bytes'
+        : 'json';
+
+export const UPSTREAM_OP_SCALAR_FORMAT = {
+  openaiChatCompletions: null,
+  openaiResponses: null,
+  openaiResponsesCompact: 'json',
+  anthropicMessages: null,
+  anthropicMessagesCountTokens: 'json',
+  geminiGenerateContent: null,
+  geminiGenerateContentCountTokens: 'json',
+  openaiCompletions: 'json',
+  openaiEmbeddings: 'json',
+  openaiImagesGenerations: 'json',
+  openaiImagesEdits: 'json',
+  openaiAudioTranscriptions: 'bytes',
+  rerank: 'bytes',
+  decision: 'bytes',
+  alphaSearch: 'bytes',
+} as const satisfies { readonly [Op in UpstreamOp]: ExpectedScalarFormat<Op> };
+
 export type NonBillableUpstreamOp =
   | 'anthropicMessagesCountTokens'
   | 'geminiGenerateContentCountTokens'
@@ -165,8 +188,6 @@ export interface UpstreamErrorOutcome {
 }
 
 export type UpstreamOutcome<Op extends UpstreamOp> =
-  [UpstreamStreamEvent<Op>] extends [never]
-    ? UpstreamResultOutcome<UpstreamResult<Op>> | UpstreamErrorOutcome
-    : UpstreamStreamOutcome<UpstreamStreamEvent<Op>>
-      | UpstreamResultOutcome<UpstreamResult<Op>>
-      | UpstreamErrorOutcome;
+  | ([UpstreamStreamEvent<Op>] extends [never] ? never : UpstreamStreamOutcome<UpstreamStreamEvent<Op>>)
+  | ([UpstreamResult<Op>] extends [never] ? never : UpstreamResultOutcome<UpstreamResult<Op>>)
+  | UpstreamErrorOutcome;

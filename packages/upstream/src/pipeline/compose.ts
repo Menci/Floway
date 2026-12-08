@@ -4,22 +4,24 @@ import {
   type NonBillableUpstreamOp,
   type UpstreamOp,
   type UpstreamOutcome,
+  type UpstreamStreamEvent,
 } from './ops.ts';
 import {
   defineUpstreamOpSpace,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
-  type UpstreamBaseRequest,
-  type UpstreamBaseResponse,
   type UpstreamPipeline,
   type UpstreamPipelineEntry,
   type UpstreamRequest,
   type UpstreamResponse,
   type UpstreamServices,
 } from './space.ts';
-import { createHeaderFilterStage, type InboundHeaderMatcher } from './stages/filter-headers.ts';
 import { httpTerminal } from './stages/http-terminal.ts';
-import { createParseResponseStage, type ParseResponseSpec } from './stages/parse-response.ts';
+import {
+  createParseResponseStage,
+  type ParseResponseOptions,
+  type UpstreamContextStreamDecoder,
+} from './stages/parse-response.ts';
 import {
   optional,
   required,
@@ -27,7 +29,6 @@ import {
   type Logger,
   type Result,
   type Step,
-  type Tail,
 } from '@floway-dev/pipeline';
 
 export type PreparedUpstreamHttpRequest<Op extends UpstreamOp = UpstreamOp> = {
@@ -54,21 +55,20 @@ export interface UpstreamPrepareScope<S extends UpstreamServices = UpstreamServi
   readonly detach: (worker: (services: S, log: Logger) => void | Promise<void>) => void;
 }
 
-export interface ComposeUpstreamPipelineOptions<
+export type ComposeUpstreamPipelineOptions<
   Op extends UpstreamOp,
   S extends UpstreamServices = UpstreamServices,
-> {
+> = {
   readonly op: Op;
   readonly name?: string;
-  readonly headerAllowlist?: readonly InboundHeaderMatcher[];
   readonly before?: readonly Step<UpstreamRequest<Op>, UpstreamResponse<Op>, S>[];
   readonly prepare: (
     facts: UpstreamPipelineEntry<Op>,
     scope: UpstreamPrepareScope<S>,
   ) => PrepareUpstreamRequestResult<Op> | Promise<PrepareUpstreamRequestResult<Op>>;
-  readonly response: ParseResponseSpec<Op>;
-  readonly tail?: Tail<UpstreamBaseRequest, UpstreamBaseResponse, S>;
-}
+} & ([UpstreamStreamEvent<Op>] extends [never]
+  ? { readonly decode?: never }
+  : { readonly decode: UpstreamContextStreamDecoder<Op> });
 
 const isPreparedResult = <Op extends UpstreamOp>(
   value: PrepareUpstreamRequestResult<Op>,
@@ -151,21 +151,20 @@ export const composeUpstreamPipeline = <
     },
   });
 
-  const steps: Step<UpstreamRequest<Op>, UpstreamResponse<Op>, S>[] = [];
-  if (options.headerAllowlist !== undefined) {
-    steps.push(createHeaderFilterStage(options.headerAllowlist, `${prefix}:filter-headers`));
-  }
-  if (options.before !== undefined) {
-    steps.push(...options.before);
-  }
-  steps.push(
-    prepareStage,
-    createParseResponseStage(options.op, options.response, `${prefix}:parse-response`),
-  );
+  const parseOptions = (
+    options.decode === undefined
+      ? { name: `${prefix}:parse-response` }
+      : { name: `${prefix}:parse-response`, decode: options.decode }
+  ) as unknown as ParseResponseOptions<Op>;
 
   return space.compose(prefix, {
     request: UPSTREAM_PIPELINE_ENTRY,
     response: UPSTREAM_PIPELINE_EXIT,
-    stages: [...steps, options.tail ?? httpTerminal],
+    stages: [
+      ...(options.before ?? []),
+      prepareStage,
+      createParseResponseStage(options.op, parseOptions),
+      httpTerminal,
+    ],
   });
 };

@@ -650,12 +650,6 @@ export const createOpenAIResponsesWebSocketHandler = (
         return;
       }
 
-      if (answer.outcome.kind !== 'stream') {
-        host.cancel(call);
-        host.close();
-        throw new Error('OpenAI Responses WebSocket expected a stream outcome');
-      }
-
       const reader = host.open(answer.outcome.stream);
       let pendingNext = pendingWsFrameResult(reader.next());
       let terminalEvent: ClientOpenAIResponsesStreamEvent | undefined;

@@ -178,12 +178,7 @@ export { headersToWireLines, httpTerminal } from './pipeline/stages/http-termina
 
 export { createParseResponseStage } from './pipeline/stages/parse-response.ts';
 export type {
-  ParseBytesResponseSpec,
-  ParseJsonResponseSpec,
-  ParseResponseSpec,
-  ParseStreamOrBytesResponseSpec,
-  ParseStreamOrJsonResponseSpec,
-  ParseStreamResponseSpec,
+  ParseResponseOptions,
   UpstreamContextStreamDecoder,
   UpstreamParseContext,
   UpstreamStreamDecoder,

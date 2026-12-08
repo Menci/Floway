@@ -322,15 +322,6 @@ export const createEncodeGeminiGenerateContentHttpStage = (
         };
       }
 
-      if (outcome.kind === 'result') {
-        return {
-          ...restAnswer,
-          'http.status': http?.status ?? 200,
-          'http.headers': jsonHeadersFromUpstream(http),
-          'http.body': encodeJsonBody(outcome.value),
-        };
-      }
-
       if (!delivery.stream) {
         const collected = await collectStream(
           scope,

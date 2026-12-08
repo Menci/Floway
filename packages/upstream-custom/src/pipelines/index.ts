@@ -153,11 +153,8 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, stream: true, model: model.upstreamModelId }),
       };
     },
-    response: {
-      mode: 'stream',
-      decode: (bytes, signal, { payload }) =>
-        decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices: payload.n ?? 1 }),
-    },
+    decode: (bytes, signal, { payload }) =>
+      decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices: payload.n ?? 1 }),
   }),
 
   openaiResponses: composeUpstreamPipeline({
@@ -173,10 +170,7 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, stream: true, model: model.upstreamModelId }),
       };
     },
-    response: {
-      mode: 'stream',
-      decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
-    },
+    decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
   }),
 
   openaiResponsesCompact: composeUpstreamPipeline({
@@ -192,7 +186,6 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...toCompactPayloadShape(payload), model: model.upstreamModelId }),
       };
     },
-    response: { mode: 'json' },
   }),
 
   anthropicMessages: composeUpstreamPipeline({
@@ -210,10 +203,7 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload.body, stream: true, model: model.upstreamModelId }),
       };
     },
-    response: {
-      mode: 'stream',
-      decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
-    },
+    decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
   }),
 
   anthropicMessagesCountTokens: composeUpstreamPipeline({
@@ -231,7 +221,6 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload.body, model: model.upstreamModelId }),
       };
     },
-    response: { mode: 'json' },
   }),
 
   geminiGenerateContent: composeUpstreamPipeline({
@@ -249,10 +238,7 @@ export const customPipelines: UpstreamPipelineMap = {
         usageModelKey: modelId,
       };
     },
-    response: {
-      mode: 'stream',
-      decode: (bytes, signal) => decodeGeminiGenerateContentStream(bytes, { signal }),
-    },
+    decode: (bytes, signal) => decodeGeminiGenerateContentStream(bytes, { signal }),
   }),
 
   geminiGenerateContentCountTokens: composeUpstreamPipeline({
@@ -276,7 +262,6 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody(request),
       };
     },
-    response: { mode: 'json' },
   }),
 
   openaiCompletions: composeUpstreamPipeline({
@@ -292,10 +277,7 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
       };
     },
-    response: {
-      mode: 'stream-or-json',
-      decode: (bytes, signal) => decodeOpenAICompletionsStream(bytes, { signal }),
-    },
+    decode: (bytes, signal) => decodeOpenAICompletionsStream(bytes, { signal }),
   }),
 
   openaiEmbeddings: composeUpstreamPipeline({
@@ -311,7 +293,6 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
       };
     },
-    response: { mode: 'json' },
   }),
 
   openaiImagesGenerations: composeUpstreamPipeline({
@@ -327,10 +308,7 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
       };
     },
-    response: {
-      mode: 'stream-or-json',
-      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
-    },
+    decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
   }),
 
   openaiImagesEdits: composeUpstreamPipeline({
@@ -349,10 +327,7 @@ export const customPipelines: UpstreamPipelineMap = {
         body: serialized.body,
       };
     },
-    response: {
-      mode: 'stream-or-json',
-      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
-    },
+    decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
   }),
 
   openaiAudioTranscriptions: composeUpstreamPipeline({
@@ -371,10 +346,7 @@ export const customPipelines: UpstreamPipelineMap = {
         body: serialized.body,
       };
     },
-    response: {
-      mode: 'stream-or-bytes',
-      decode: (bytes, signal) => decodeOpenAIAudioTranscriptionsStream(bytes, { signal }),
-    },
+    decode: (bytes, signal) => decodeOpenAIAudioTranscriptionsStream(bytes, { signal }),
   }),
 
   rerank: composeUpstreamPipeline({
@@ -393,7 +365,6 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody(serializeRerankRequest(target.protocol, model.upstreamModelId, payload)),
       };
     },
-    response: { mode: 'bytes' },
   }),
 
   decision: composeUpstreamPipeline({
@@ -412,7 +383,6 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody(serializeDecisionRequest(target.protocol, model.upstreamModelId, payload)),
       };
     },
-    response: { mode: 'bytes' },
   }),
 
   alphaSearch: composeUpstreamPipeline({
@@ -428,6 +398,5 @@ export const customPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
       };
     },
-    response: { mode: 'bytes' },
   }),
 };

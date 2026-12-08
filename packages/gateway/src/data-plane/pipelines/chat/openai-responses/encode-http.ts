@@ -184,15 +184,6 @@ export const createEncodeOpenAIResponsesHttpStage = (
         };
       }
 
-      if (outcome.kind === 'result') {
-        return {
-          ...rest,
-          'http.status': http?.status ?? 200,
-          'http.headers': buildJsonHeaders(http?.headers),
-          'http.body': encodeJsonBody(outcome.value),
-        };
-      }
-
       if (!delivery.stream) {
         let terminalResponse: OpenAIResponsesResultEx | undefined;
         let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;

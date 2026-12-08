@@ -20,6 +20,7 @@ import {
   streamOutcome,
   type HttpResponseHead,
   type ProtocolError,
+  type UpstreamErrorOutcome,
   type UpstreamOutcome,
   type UpstreamRequestPayload,
   type UpstreamStreamError,
@@ -182,49 +183,45 @@ export const executePairwiseTranslation = async <
     };
   }
 
-  if (targetAnswer.outcome.kind === 'error') {
-    const upstreamError = targetAnswer.outcome.error;
-    if (upstreamError.source === 'upstream') {
-      const status = protocolErrorStatus(upstreamError, targetAnswer.http);
-      const rawHeaders = protocolErrorHeaders(upstreamError, targetAnswer.http);
-      const wireLines = headersToPlainEntries(rawHeaders);
-      scope.services.dump?.upstreamApiError({
-        status,
-        headers: wireLines,
-        body: upstreamError.body,
-      });
-      if (upstreamError.body !== null) {
-        const rewritten = trip.error(status, new Headers(wireLines), upstreamError.body);
-        if (rewritten !== undefined) {
-          return {
-            kind: 'handoff',
-            answer: {
-              ...targetAnswer,
-              outcome: {
-                kind: 'error',
-                error: {
-                  source: 'upstream',
-                  status: rewritten.status,
-                  headers: headersFromWebHeaders(rewritten.headers),
-                  body: encodeJsonBody(rewritten.body),
-                },
-              } as UpstreamOutcome<SourceOp>,
-            },
-          };
-        }
+  const upstreamError = (targetAnswer.outcome as UpstreamErrorOutcome).error;
+  if (upstreamError.source === 'upstream') {
+    const status = protocolErrorStatus(upstreamError, targetAnswer.http);
+    const rawHeaders = protocolErrorHeaders(upstreamError, targetAnswer.http);
+    const wireLines = headersToPlainEntries(rawHeaders);
+    scope.services.dump?.upstreamApiError({
+      status,
+      headers: wireLines,
+      body: upstreamError.body,
+    });
+    if (upstreamError.body !== null) {
+      const rewritten = trip.error(status, new Headers(wireLines), upstreamError.body);
+      if (rewritten !== undefined) {
+        return {
+          kind: 'handoff',
+          answer: {
+            ...targetAnswer,
+            outcome: {
+              kind: 'error',
+              error: {
+                source: 'upstream',
+                status: rewritten.status,
+                headers: headersFromWebHeaders(rewritten.headers),
+                body: encodeJsonBody(rewritten.body),
+              },
+            } as UpstreamOutcome<SourceOp>,
+          },
+        };
       }
     }
-    return {
-      kind: 'handoff',
-      answer: {
-        ...targetAnswer,
-        outcome: {
-          kind: 'error',
-          error: upstreamError,
-        } as UpstreamOutcome<SourceOp>,
-      },
-    };
   }
-
-  throw new Error(`Invariant broken: translated target "${targetApi}" returned a scalar result instead of a stream or error`);
+  return {
+    kind: 'handoff',
+    answer: {
+      ...targetAnswer,
+      outcome: {
+        kind: 'error',
+        error: upstreamError,
+      } as UpstreamOutcome<SourceOp>,
+    },
+  };
 };

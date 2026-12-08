@@ -27,11 +27,14 @@ import {
   type PerformanceTelemetryContext,
   type ProtocolError,
   type TelemetryModelIdentity,
+  type UpstreamErrorOutcome,
   type UpstreamOp,
   type UpstreamOutcome,
   type UpstreamRequestPayload,
   type UpstreamResult,
+  type UpstreamResultOutcome,
   type UpstreamStreamEvent,
+  type UpstreamStreamOutcome,
 } from '@floway-dev/upstream';
 
 const NUMERIC_TOKEN_KEYS = [
@@ -116,7 +119,7 @@ export interface MeteringUsageOptions<Op extends UpstreamOp> {
     context: MeteringUsageContext<Op>,
   ) => readonly UsageEntry[];
   readonly extractFromError?: (
-    error: Extract<UpstreamOutcome<Op>, { readonly kind: 'error' }>['error'],
+    error: ProtocolError,
     context: MeteringUsageContext<Op>,
   ) => readonly UsageEntry[];
 }
@@ -266,28 +269,33 @@ export const createMeteringStage = <Op extends UpstreamOp>(
       http: answer.http,
     };
 
-    if (answer.outcome.kind === 'error') {
+    const outcome = answer.outcome as
+      | UpstreamStreamOutcome<UpstreamStreamEvent<Op>>
+      | UpstreamResultOutcome<UpstreamResult<Op>>
+      | UpstreamErrorOutcome;
+
+    if (outcome.kind === 'error') {
       const entries = usageOptions?.extractFromError !== undefined
-        ? usageOptions.extractFromError(answer.outcome.error, context)
+        ? usageOptions.extractFromError(outcome.error, context)
         : [];
       recordScalarMetering(scope, {
         telemetry,
-        outcome: answer.outcome,
+        outcome,
         entries,
         finishedAt: performance.now(),
       });
       return rest;
     }
 
-    if (answer.outcome.kind === 'result') {
+    if (outcome.kind === 'result') {
       // Runs synchronously so fail-loud validation errors (such as
       // `foldsExclusiveCacheTokens` RangeError) propagate as stage panics.
       const entries = usageOptions?.extractFromResult !== undefined
-        ? usageOptions.extractFromResult(answer.outcome.value, context)
+        ? usageOptions.extractFromResult(outcome.value, context)
         : [];
       recordScalarMetering(scope, {
         telemetry,
-        outcome: answer.outcome,
+        outcome,
         entries,
         finishedAt: performance.now(),
       });
@@ -313,7 +321,7 @@ export const createMeteringStage = <Op extends UpstreamOp>(
       }));
     }
 
-    const wrappedStream = transformStream(scope, answer.outcome.stream, (reader, producer) => (async function* () {
+    const wrappedStream = transformStream(scope, outcome.stream, (reader, producer) => (async function* () {
       let reachedNativeDone = false;
       let sawErr = false;
       let sawNonAbortErr = false;

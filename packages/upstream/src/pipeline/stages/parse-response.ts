@@ -8,6 +8,7 @@ import {
 } from '../http.ts';
 import {
   streamOutcome,
+  UPSTREAM_OP_SCALAR_FORMAT,
   type UpstreamOp,
   type UpstreamOutcome,
   type UpstreamRequestPayload,
@@ -59,49 +60,15 @@ export type UpstreamContextStreamDecoder<Op extends UpstreamOp> = (
   context: UpstreamParseContext<Op>,
 ) => AsyncIterable<Result<UpstreamStreamEvent<Op>, UpstreamStreamError>>;
 
-export interface ParseStreamResponseSpec<Op extends UpstreamOp> {
-  readonly mode: 'stream';
-  readonly decode: UpstreamContextStreamDecoder<Op>;
-  readonly allowMissingEventStreamContentType?: boolean;
-}
+type ScalarOnlyUpstreamOp = {
+  [Op in UpstreamOp]: [UpstreamStreamEvent<Op>] extends [never] ? Op : never;
+}[UpstreamOp];
 
-export interface ParseJsonResponseSpec<Op extends UpstreamOp> {
-  readonly mode: 'json';
-  readonly transform?: (
-    parsed: unknown,
-    head: HttpResponseHead,
-    context: UpstreamParseContext<Op>,
-  ) => Result<UpstreamResult<Op>, ProtocolError>;
-}
-
-export interface ParseBytesResponseSpec {
-  readonly mode: 'bytes';
-}
-
-export interface ParseStreamOrJsonResponseSpec<Op extends UpstreamOp> {
-  readonly mode: 'stream-or-json';
-  readonly decode: UpstreamContextStreamDecoder<Op>;
-  readonly transform?: (
-    parsed: unknown,
-    head: HttpResponseHead,
-    context: UpstreamParseContext<Op>,
-  ) => Result<UpstreamResult<Op>, ProtocolError>;
-}
-
-export interface ParseStreamOrBytesResponseSpec<Op extends UpstreamOp> {
-  readonly mode: 'stream-or-bytes';
-  readonly decode: UpstreamContextStreamDecoder<Op>;
-}
-
-type StreamOrBytesResultSpec<Op extends UpstreamOp> =
-  [Uint8Array] extends [UpstreamResult<Op>] ? ParseStreamOrBytesResponseSpec<Op> : never;
-
-export type ParseResponseSpec<Op extends UpstreamOp> =
-  | ([UpstreamStreamEvent<Op>] extends [never] ? never : ParseStreamResponseSpec<Op>)
-  | ParseJsonResponseSpec<Op>
-  | ([Uint8Array] extends [UpstreamResult<Op>] ? ParseBytesResponseSpec : never)
-  | ([UpstreamStreamEvent<Op>] extends [never] ? never : ParseStreamOrJsonResponseSpec<Op>)
-  | ([UpstreamStreamEvent<Op>] extends [never] ? never : StreamOrBytesResultSpec<Op>);
+export type ParseResponseOptions<Op extends UpstreamOp> = {
+  readonly name?: string;
+} & ([UpstreamStreamEvent<Op>] extends [never]
+  ? { readonly decode?: never }
+  : { readonly decode: UpstreamContextStreamDecoder<Op> });
 
 const concatChunks = (chunks: readonly Uint8Array[], totalBytes: number): Uint8Array => {
   if (totalBytes === 0) return new Uint8Array(0);
@@ -221,12 +188,22 @@ const transportFailureError = (error: HttpTransportError): ProtocolError => {
 const responseContentType = (head: HttpResponseHead): string =>
   getHeader(head.headers, 'content-type') ?? '';
 
-export const createParseResponseStage = <Op extends UpstreamOp>(
+export function createParseResponseStage<Op extends ScalarOnlyUpstreamOp>(
   op: Op,
-  spec: ParseResponseSpec<Op>,
-  name = `upstream:${op}:parse-response`,
-): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> => {
+  options?: { readonly name?: string },
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
+export function createParseResponseStage<Op extends UpstreamOp>(
+  op: Op,
+  options: ParseResponseOptions<Op>,
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices>;
+export function createParseResponseStage<Op extends UpstreamOp>(
+  op: Op,
+  options?: { readonly name?: string; readonly decode?: UpstreamContextStreamDecoder<Op> },
+): Step<UpstreamRequest<Op>, UpstreamResponse<Op>, UpstreamServices> {
   const space = defineUpstreamOpSpace<Op>();
+  const scalarFormat = UPSTREAM_OP_SCALAR_FORMAT[op];
+  const decode = options?.decode;
+  const name = options?.name ?? `upstream:${op}:parse-response`;
 
   return space.stage.step({
     name,
@@ -278,119 +255,64 @@ export const createParseResponseStage = <Op extends UpstreamOp>(
         } as UpstreamOutcome<Op>);
       }
 
-      const context: UpstreamParseContext<Op> = {
-        upstream: facts.upstream,
-        model: facts.model,
-        payload: facts.payload,
-        head,
-      };
       const contentType = responseContentType(head);
 
-      const parseJsonResult = async (
-        transform?: (
-          parsed: unknown,
-          responseHead: HttpResponseHead,
-          parseContext: UpstreamParseContext<Op>,
-        ) => Result<UpstreamResult<Op>, ProtocolError>,
-      ) => {
-        const bodyResult = await readUpstreamBody(scope, body);
-        if (!bodyResult.ok) {
-          return finish(head, {
-            kind: 'error',
-            error: transportFailureError(bodyResult.error),
-          } as UpstreamOutcome<Op>);
-        }
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(textDecoder.decode(bodyResult.value ?? new Uint8Array(0))) as unknown;
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          return finish(head, {
-            kind: 'error',
-            error: upstreamSynthesisError(`Upstream returned invalid JSON (${head.status}): ${message}`),
-          } as UpstreamOutcome<Op>);
-        }
-        if (transform !== undefined) {
-          const transformed = transform(parsed, head, context);
-          if (!transformed.ok) {
-            return finish(head, {
-              kind: 'error',
-              error: transformed.error,
-            } as UpstreamOutcome<Op>);
-          }
-          return finish(head, {
-            kind: 'result',
-            value: transformed.value,
-          } as UpstreamOutcome<Op>);
-        }
-        return finish(head, {
-          kind: 'result',
-          value: parsed as UpstreamResult<Op>,
-        } as UpstreamOutcome<Op>);
-      };
-
-      const parseBytesResult = async () => {
-        const bodyResult = await readUpstreamBody(scope, body);
-        if (!bodyResult.ok) {
-          return finish(head, {
-            kind: 'error',
-            error: transportFailureError(bodyResult.error),
-          } as UpstreamOutcome<Op>);
-        }
-        return finish(head, {
-          kind: 'result',
-          value: (bodyResult.value ?? new Uint8Array(0)) as UpstreamResult<Op>,
-        } as UpstreamOutcome<Op>);
-      };
-
-      if (spec.mode === 'stream') {
-        const allowMissing = spec.allowMissingEventStreamContentType === true;
-        if (body === null || (!allowMissing && !isEventStreamMediaType(contentType))) {
-          const snippet = await readBodySnippet(scope, body);
-          return finish(head, {
-            kind: 'error',
-            error: upstreamSynthesisError(
-              `Upstream returned ${head.status} with content-type "${contentType || 'unknown'}" instead of text/event-stream. Body: ${snippet}`,
-            ),
-          } as UpstreamOutcome<Op>);
-        }
-        const stream = parseStream(scope, body, (bytes, signal) => spec.decode(bytes, signal, context));
-        return finish(head, streamOutcome(stream) as UpstreamOutcome<Op>);
-      }
-
-      if (spec.mode === 'json') {
-        return await parseJsonResult(spec.transform);
-      }
-
-      if (spec.mode === 'bytes') {
-        return await parseBytesResult();
-      }
-
-      if (spec.mode === 'stream-or-json') {
-        if (isEventStreamMediaType(contentType)) {
-          if (body === null) {
-            return finish(head, {
-              kind: 'error',
-              error: upstreamSynthesisError(`Upstream returned ${head.status} event-stream with empty body`),
-            } as UpstreamOutcome<Op>);
-          }
-          const stream = parseStream(scope, body, (bytes, signal) => spec.decode(bytes, signal, context));
-          return finish(head, streamOutcome(stream) as UpstreamOutcome<Op>);
-        }
-        return await parseJsonResult(spec.transform);
-      }
-
-      if (isEventStreamMediaType(contentType)) {
+      if (decode !== undefined && isEventStreamMediaType(contentType)) {
         if (body === null) {
           return finish(head, {
             kind: 'error',
             error: upstreamSynthesisError(`Upstream returned ${head.status} event-stream with empty body`),
           } as UpstreamOutcome<Op>);
         }
-        const stream = parseStream(scope, body, (bytes, signal) => spec.decode(bytes, signal, context));
+        const context: UpstreamParseContext<Op> = {
+          upstream: facts.upstream,
+          model: facts.model,
+          payload: facts.payload,
+          head,
+        };
+        const stream = parseStream(scope, body, (bytes, signal) => decode(bytes, signal, context));
         return finish(head, streamOutcome(stream) as UpstreamOutcome<Op>);
       }
-      return await parseBytesResult();
+
+      if (scalarFormat === null) {
+        const snippet = await readBodySnippet(scope, body);
+        return finish(head, {
+          kind: 'error',
+          error: upstreamSynthesisError(
+            `Upstream returned ${head.status} with content-type "${contentType || 'unknown'}" instead of text/event-stream. Body: ${snippet}`,
+          ),
+        } as UpstreamOutcome<Op>);
+      }
+
+      const bodyResult = await readUpstreamBody(scope, body);
+      if (!bodyResult.ok) {
+        return finish(head, {
+          kind: 'error',
+          error: transportFailureError(bodyResult.error),
+        } as UpstreamOutcome<Op>);
+      }
+
+      if (scalarFormat === 'bytes') {
+        return finish(head, {
+          kind: 'result',
+          value: (bodyResult.value ?? new Uint8Array(0)) as UpstreamResult<Op>,
+        } as UpstreamOutcome<Op>);
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(textDecoder.decode(bodyResult.value ?? new Uint8Array(0))) as unknown;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return finish(head, {
+          kind: 'error',
+          error: upstreamSynthesisError(`Upstream returned invalid JSON (${head.status}): ${message}`),
+        } as UpstreamOutcome<Op>);
+      }
+      return finish(head, {
+        kind: 'result',
+        value: parsed as UpstreamResult<Op>,
+      } as UpstreamOutcome<Op>);
     },
   });
-};
+}

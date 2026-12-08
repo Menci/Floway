@@ -16,7 +16,8 @@ import {
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
   upstreamBaseSpace,
-  type ParseResponseSpec,
+  type ParseResponseOptions,
+  type UpstreamContextStreamDecoder,
   type UpstreamModel,
   type UpstreamOp,
   type UpstreamOutcome,
@@ -26,6 +27,7 @@ import {
   type UpstreamResponse,
   type UpstreamServices,
   type UpstreamSnapshot,
+  type UpstreamStreamEvent,
 } from '@floway-dev/upstream';
 
 export interface CopilotExtraRequest {
@@ -100,7 +102,7 @@ export interface BuiltCopilotHttpRequest {
   readonly headers?: HttpHeaders;
 }
 
-export interface ComposeCopilotBespokePipelineOptions<Op extends UpstreamOp> {
+export type ComposeCopilotBespokePipelineOptions<Op extends UpstreamOp> = {
   readonly op: Op;
   readonly name: string;
   readonly before: readonly Step<CopilotOpRequest<Op>, UpstreamResponse<Op>, UpstreamServices>[];
@@ -111,8 +113,9 @@ export interface ComposeCopilotBespokePipelineOptions<Op extends UpstreamOp> {
     readonly rawModelId: string;
     readonly headers: HttpHeaders;
   }) => BuiltCopilotHttpRequest;
-  readonly response: ParseResponseSpec<Op>;
-}
+} & ([UpstreamStreamEvent<Op>] extends [never]
+  ? { readonly decode?: never }
+  : { readonly decode: UpstreamContextStreamDecoder<Op> });
 
 export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
   options: ComposeCopilotBespokePipelineOptions<Op>,
@@ -214,13 +217,19 @@ export const composeCopilotBespokePipeline = <Op extends UpstreamOp>(
     },
   });
 
+  const parseOptions = (
+    options.decode === undefined
+      ? { name: `${options.name}:parse-response` }
+      : { name: `${options.name}:parse-response`, decode: options.decode }
+  ) as unknown as ParseResponseOptions<Op>;
+
   return space.compose(options.name, {
     request: UPSTREAM_PIPELINE_ENTRY,
     response: UPSTREAM_PIPELINE_EXIT,
     stages: [
       ...options.before,
       dispatchStage,
-      createParseResponseStage(options.op, options.response, `${options.name}:parse-response`),
+      createParseResponseStage(options.op, parseOptions),
       httpTerminal,
     ],
   });

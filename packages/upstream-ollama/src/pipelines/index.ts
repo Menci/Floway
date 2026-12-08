@@ -119,11 +119,8 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, stream: true, model: model.upstreamModelId }),
       };
     },
-    response: {
-      mode: 'stream',
-      decode: (bytes, signal, { payload }) =>
-        decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices: payload.n ?? 1 }),
-    },
+    decode: (bytes, signal, { payload }) =>
+      decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices: payload.n ?? 1 }),
   }),
 
   openaiResponses: composeUpstreamPipeline({
@@ -139,10 +136,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, stream: true, model: model.upstreamModelId }),
       };
     },
-    response: {
-      mode: 'stream',
-      decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
-    },
+    decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
   }),
 
   openaiResponsesCompact: composeUpstreamPipeline({
@@ -158,7 +152,6 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...toCompactPayloadShape(payload), model: model.upstreamModelId }),
       };
     },
-    response: { mode: 'json' },
   }),
 
   anthropicMessages: composeUpstreamPipeline({
@@ -174,10 +167,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload.body, stream: true, model: model.upstreamModelId }),
       };
     },
-    response: {
-      mode: 'stream',
-      decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
-    },
+    decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
   }),
 
   // Token counting consumes neither usage windows nor account quota, so it omits
@@ -194,7 +184,6 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload.body, model: model.upstreamModelId }),
       };
     },
-    response: { mode: 'json' },
   }),
 
   openaiCompletions: composeUpstreamPipeline({
@@ -210,10 +199,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
       };
     },
-    response: {
-      mode: 'stream-or-json',
-      decode: (bytes, signal) => decodeOpenAICompletionsStream(bytes, { signal }),
-    },
+    decode: (bytes, signal) => decodeOpenAICompletionsStream(bytes, { signal }),
   }),
 
   openaiEmbeddings: composeUpstreamPipeline({
@@ -229,7 +215,6 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody({ ...payload, model: model.upstreamModelId }),
       };
     },
-    response: { mode: 'json' },
   }),
 
   // Stock Ollama mounts this OpenAI-compatible route, parses its multipart body,
@@ -250,10 +235,7 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         body: serialized.body,
       };
     },
-    response: {
-      mode: 'stream-or-bytes',
-      decode: (bytes, signal) => decodeOpenAIAudioTranscriptionsStream(bytes, { signal }),
-    },
+    decode: (bytes, signal) => decodeOpenAIAudioTranscriptionsStream(bytes, { signal }),
   }),
 
   decision: composeUpstreamPipeline({
@@ -271,6 +253,5 @@ export const ollamaPipelines: UpstreamPipelineMap = {
         body: encodeJsonBody(serializeDecisionRequest(target.protocol, model.upstreamModelId, payload)),
       };
     },
-    response: { mode: 'bytes' },
   }),
 };

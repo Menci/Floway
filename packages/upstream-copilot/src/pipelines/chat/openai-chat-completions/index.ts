@@ -58,9 +58,6 @@ export const copilotOpenAIChatCompletionsPipeline = composeCopilotBespokePipelin
     contentType: 'application/json',
     body: encodeJsonBody({ ...payload, model: rawModelId, stream: true }),
   }),
-  response: {
-    mode: 'stream',
-    decode: (bytes, signal, { payload }) =>
-      decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices: payload.n ?? 1 }),
-  },
+  decode: (bytes, signal, { payload }) =>
+    decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices: payload.n ?? 1 }),
 });

@@ -10,7 +10,13 @@ import {
   type OpenAIResponsesResultEx,
   type OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
-import { streamOutcome, type UpstreamOutcome, type UpstreamResponse, type UpstreamServices } from '@floway-dev/upstream';
+import {
+  streamOutcome,
+  type UpstreamOutcome,
+  type UpstreamResponse,
+  type UpstreamServices,
+  type UpstreamStreamOutcome,
+} from '@floway-dev/upstream';
 
 // OpenAI's published examples establish these item-specific prefixes. Keeping
 // the Copilot output inventory closed prevents a new upstream item kind from
@@ -302,34 +308,24 @@ export const createItemIdMembraneStage = <Op extends ResponsesOp>(
         };
       }
 
-      if (answer.outcome.kind === 'stream') {
-        const stream = transformStream(scope, answer.outcome.stream, reader => (async function* () {
-          const state: StreamItemState = { items: new Map() };
-          try {
-            for await (const item of reader) {
-              if (!item.ok) {
-                yield item;
-                return;
-              }
-              yield ok(normalizeStreamEvent(item.value, state));
+      const streamOutcomeValue = answer.outcome as UpstreamStreamOutcome<OpenAIResponsesStreamEventEx>;
+      const stream = transformStream(scope, streamOutcomeValue.stream, reader => (async function* () {
+        const state: StreamItemState = { items: new Map() };
+        try {
+          for await (const item of reader) {
+            if (!item.ok) {
+              yield item;
+              return;
             }
-          } finally {
-            reader.discard();
+            yield ok(normalizeStreamEvent(item.value, state));
           }
-        })());
-        return {
-          ...answer,
-          outcome: streamOutcome(stream) as UpstreamOutcome<Op>,
-        };
-      }
-
-      const resultOutcome = answer.outcome as { readonly kind: 'result'; readonly value: OpenAIResponsesResultEx };
+        } finally {
+          reader.discard();
+        }
+      })());
       return {
         ...answer,
-        outcome: {
-          kind: 'result',
-          value: normalizeResponseOutput(resultOutcome.value, { items: new Map() }),
-        } as UpstreamOutcome<Op>,
+        outcome: streamOutcome(stream) as UpstreamOutcome<Op>,
       };
     },
   });

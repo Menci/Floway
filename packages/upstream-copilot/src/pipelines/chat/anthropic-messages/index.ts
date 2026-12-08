@@ -150,10 +150,7 @@ export const copilotAnthropicMessagesPipeline = composeCopilotBespokePipeline({
     headers: applyAnthropicBetaHeader(headers, payload.anthropicBeta),
     body: encodeJsonBody({ ...payload.body, model: rawModelId, stream: true }),
   }),
-  response: {
-    mode: 'stream',
-    decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
-  },
+  decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
 });
 
 export const copilotAnthropicMessagesCountTokensPipeline = composeCopilotBespokePipeline({
@@ -172,5 +169,4 @@ export const copilotAnthropicMessagesCountTokensPipeline = composeCopilotBespoke
     headers: applyAnthropicBetaHeader(headers, payload.anthropicBeta),
     body: encodeJsonBody({ ...payload.body, model: rawModelId }),
   }),
-  response: { mode: 'json' },
 });

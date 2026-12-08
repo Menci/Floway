@@ -1556,12 +1556,6 @@ export const createOpenAIResponsesHostedToolsStage = (options: CreateHostedTools
                 return;
               }
 
-              if (nextAnswer.outcome.kind !== 'stream') {
-                releaseCall(nextCall);
-                currentNextCall = null;
-                throw new Error('Hosted tools expected a stream outcome from continuation round');
-              }
-
               const nextReader = producer.open(nextAnswer.outcome.stream);
               activeReaders.add(nextReader);
               currentReader = nextReader;

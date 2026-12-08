@@ -16,6 +16,7 @@ import type {
   UpstreamPipelineExit,
   UpstreamServices,
 } from '../../src/pipeline/space.ts';
+import { createHeaderFilterStage } from '../../src/pipeline/stages/filter-headers.ts';
 import {
   compile,
   createHostScope,
@@ -94,7 +95,6 @@ describe('composeUpstreamPipeline and parse-response', () => {
         headers: [['content-type', 'application/json']],
         body: textEncoder.encode('{}'),
       }),
-      response: { mode: 'bytes' },
     });
 
     const services = stubUpstreamServices({
@@ -134,7 +134,6 @@ describe('composeUpstreamPipeline and parse-response', () => {
         headers: [],
         body: null,
       }),
-      response: { mode: 'bytes' },
     });
 
     const services = stubUpstreamServices({
@@ -189,10 +188,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
         headers: [],
         body: null,
       }),
-      response: {
-        mode: 'stream',
-        decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
-      },
+      decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
     });
 
     const services = stubUpstreamServices({
@@ -253,10 +249,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
         headers: [],
         body: null,
       }),
-      response: {
-        mode: 'stream',
-        decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
-      },
+      decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
     });
 
     const chatServices = stubUpstreamServices({
@@ -319,10 +312,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
         headers: [],
         body: null,
       }),
-      response: {
-        mode: 'stream',
-        decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
-      },
+      decode: (bytes, signal) => decodeAnthropicMessagesStream(bytes, { signal }),
     });
 
     const anthropicServices = stubUpstreamServices({
@@ -388,10 +378,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
         headers: [],
         body: null,
       }),
-      response: {
-        mode: 'stream',
-        decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
-      },
+      decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
     });
 
     const services = stubUpstreamServices({
@@ -428,11 +415,11 @@ describe('composeUpstreamPipeline and parse-response', () => {
     expect(background.every(item => item.status === 'fulfilled')).toBe(true);
   });
 
-  test('applies headerAllowlist only when configured, emits usageModelKey conditionally, and supports in-place prepare errors', async () => {
+  test('applies createHeaderFilterStage in before, emits usageModelKey conditionally, and supports in-place prepare errors', async () => {
     let seenHeadersFiltered: HttpHeaders = [];
     const filteredPipeline = composeUpstreamPipeline({
       op: 'openaiEmbeddings',
-      headerAllowlist: ['x-allowed', /^x-custom-/],
+      before: [createHeaderFilterStage(['x-allowed', /^x-custom-/])],
       prepare: facts => {
         seenHeadersFiltered = facts['http.headers'];
         return {
@@ -443,7 +430,6 @@ describe('composeUpstreamPipeline and parse-response', () => {
           usageModelKey: 'dispatched-variant-model',
         };
       },
-      response: { mode: 'json' },
     });
 
     const jsonOkServices = stubUpstreamServices({
@@ -508,7 +494,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
     expect(errorRun.answer.outcome.kind).toBe('error');
     expect('usageModelKey' in errorRun.answer).toBe(false);
 
-    // Without headerAllowlist, inbound headers pass straight into prepare unchanged.
+    // Without header filter stage, inbound headers pass straight into prepare unchanged.
     let seenHeadersUnfiltered: HttpHeaders = [];
     const unfilteredPipeline = composeUpstreamPipeline({
       op: 'openaiEmbeddings',
@@ -521,7 +507,6 @@ describe('composeUpstreamPipeline and parse-response', () => {
           body: null,
         };
       },
-      response: { mode: 'json' },
     });
     await runUpstreamPipeline(
       unfilteredPipeline,
@@ -540,7 +525,6 @@ describe('composeUpstreamPipeline and parse-response', () => {
     const rejectPipeline = composeUpstreamPipeline({
       op: 'openaiEmbeddings',
       prepare: () => err(textProtocolError(400, 'invalid input', 'local')),
-      response: { mode: 'json' },
     });
     const rejectRun = await runUpstreamPipeline(
       rejectPipeline,
@@ -583,7 +567,6 @@ describe('composeUpstreamPipeline and parse-response', () => {
     const countTokensPipeline = composeUpstreamPipeline({
       op: 'anthropicMessagesCountTokens',
       prepare: sharedPrepare,
-      response: { mode: 'json' },
     });
 
     const countRun = await runUpstreamPipeline(
@@ -617,7 +600,6 @@ describe('composeUpstreamPipeline and parse-response', () => {
         body: null,
         usageModelKey: 'different-search-model',
       } as unknown as PreparedUpstreamHttpRequest<'alphaSearch'>),
-      response: { mode: 'bytes' },
     });
 
     const searchRun = await runUpstreamPipeline(
@@ -647,10 +629,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
         headers: [],
         body: null,
       }),
-      response: {
-        mode: 'stream',
-        decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
-      },
+      decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
     });
 
     const services = stubUpstreamServices({
@@ -712,10 +691,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
         headers: [],
         body: null,
       }),
-      response: {
-        mode: 'stream',
-        decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
-      },
+      decode: (bytes, signal) => decodeOpenAIChatCompletionsStream(bytes, { signal }),
     });
 
     const services = stubUpstreamServices({
@@ -785,10 +761,7 @@ describe('composeUpstreamPipeline and parse-response', () => {
         headers: [],
         body: null,
       }),
-      response: {
-        mode: 'stream-or-json',
-        decode: (bytes, signal) => decodeOpenAICompletionsStream(bytes, { signal }),
-      },
+      decode: (bytes, signal) => decodeOpenAICompletionsStream(bytes, { signal }),
     });
 
     const jsonRun = await runUpstreamPipeline(

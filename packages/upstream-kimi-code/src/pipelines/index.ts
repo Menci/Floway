@@ -129,17 +129,14 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
         ...(modelId !== facts.model.upstreamModelId ? { usageModelKey: modelId } : {}),
       });
     },
-    response: {
-      mode: 'stream',
-      decode: (bytes, signal, { model, payload }) => {
-        const expectedChoices = payload.n ?? 1;
-        if (isFastServiceTier(payload.service_tier)) {
-          const selection = selectKimiCodeModel(model, true);
-          const tier = selection?.lane === 'fast' ? FAST_SERVICE_TIER : 'default';
-          return kimiCodeChatSpeedDecoder(tier, expectedChoices)(bytes, signal);
-        }
-        return decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices });
-      },
+    decode: (bytes, signal, { model, payload }) => {
+      const expectedChoices = payload.n ?? 1;
+      if (isFastServiceTier(payload.service_tier)) {
+        const selection = selectKimiCodeModel(model, true);
+        const tier = selection?.lane === 'fast' ? FAST_SERVICE_TIER : 'default';
+        return kimiCodeChatSpeedDecoder(tier, expectedChoices)(bytes, signal);
+      }
+      return decodeOpenAIChatCompletionsStream(bytes, { signal, expectedChoices });
     },
   }),
 
@@ -167,16 +164,13 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
         ...(modelId !== facts.model.upstreamModelId ? { usageModelKey: modelId } : {}),
       });
     },
-    response: {
-      mode: 'stream',
-      decode: (bytes, signal, { model, payload }) => {
-        if (isFastServiceTier(payload.service_tier)) {
-          const selection = selectKimiCodeModel(model, true);
-          const tier = selection?.lane === 'fast' ? FAST_SERVICE_TIER : 'default';
-          return kimiCodeResponsesSpeedDecoder(tier)(bytes, signal);
-        }
-        return decodeOpenAIResponsesStream(bytes, { signal });
-      },
+    decode: (bytes, signal, { model, payload }) => {
+      if (isFastServiceTier(payload.service_tier)) {
+        const selection = selectKimiCodeModel(model, true);
+        const tier = selection?.lane === 'fast' ? FAST_SERVICE_TIER : 'default';
+        return kimiCodeResponsesSpeedDecoder(tier)(bytes, signal);
+      }
+      return decodeOpenAIResponsesStream(bytes, { signal });
     },
   }),
 
@@ -202,15 +196,12 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
         ...(modelId !== facts.model.upstreamModelId ? { usageModelKey: modelId } : {}),
       });
     },
-    response: {
-      mode: 'stream',
-      decode: (bytes, signal, { payload }) => {
-        const speed = payload.body.speed;
-        if (speed === 'fast' || speed === 'standard') {
-          return kimiCodeMessagesSpeedDecoder(speed === 'fast' ? 'fast' : 'standard')(bytes, signal);
-        }
-        return decodeAnthropicMessagesStream(bytes, { signal });
-      },
+    decode: (bytes, signal, { payload }) => {
+      const speed = payload.body.speed;
+      if (speed === 'fast' || speed === 'standard') {
+        return kimiCodeMessagesSpeedDecoder(speed === 'fast' ? 'fast' : 'standard')(bytes, signal);
+      }
+      return decodeAnthropicMessagesStream(bytes, { signal });
     },
   }),
 
@@ -233,6 +224,5 @@ export const kimiCodePipelines: UpstreamPipelineMap = {
         body: encodeJsonBody(wireBody),
       });
     },
-    response: { mode: 'json' },
   }),
 };

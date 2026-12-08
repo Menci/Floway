@@ -43,14 +43,10 @@ const createAnthropicMessagesPipeline = (): UpstreamPipeline<'anthropicMessages'
       claudeCodePrepareStage,
       claudeCodeAuthAndRetryStage,
       claudeCodeObserveResponseStage,
-      createParseResponseStage(
-        'anthropicMessages',
-        {
-          mode: 'stream',
-          decode: decodeClaudeCodeAnthropicMessagesStream,
-        },
-        'claude-code:anthropicMessages:parse-response',
-      ),
+      createParseResponseStage('anthropicMessages', {
+        name: 'claude-code:anthropicMessages:parse-response',
+        decode: decodeClaudeCodeAnthropicMessagesStream,
+      }),
       httpTerminal,
     ],
   });

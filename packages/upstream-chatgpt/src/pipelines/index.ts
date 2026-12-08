@@ -19,8 +19,12 @@ import {
 } from './common/lib/codex-request.ts';
 import { createChatGPTAuthAndRetryStage } from './common/stages/auth-retry.ts';
 import {
+  carryResources,
+  getHeader,
+  ok,
   optional,
   required,
+  setHeader,
   type HttpHeaders,
   type Step,
 } from '@floway-dev/pipeline';
@@ -35,6 +39,7 @@ import {
   serializeOpenAIImagesEditsJsonPayload,
   UPSTREAM_PIPELINE_ENTRY,
   UPSTREAM_PIPELINE_EXIT,
+  upstreamBaseSpace,
   type UpstreamPipeline,
   type UpstreamPipelineMap,
   type UpstreamRequest,
@@ -58,6 +63,38 @@ export const CHATGPT_INBOUND_HEADER_ALLOWLIST = [
   'x-codex-window-id',
 ] as const;
 
+// Codex backend serves SSE without setting `content-type: text/event-stream`
+// on some 2xx responses (only `x-codex-*` and CDN headers arrive). Stamp the
+// missing content-type onto `http.result` before `parse-response` inspects it.
+const codexDefaultEventStreamContentTypeStage = upstreamBaseSpace.stage.step({
+  name: 'chatgpt:openaiResponses:default-sse-content-type',
+  response: {
+    needs: { 'http.result': required },
+    provides: { 'http.result': required },
+  },
+  execute: async (facts, scope) => {
+    const answer = await scope.next(facts);
+    const httpResult = answer['http.result'];
+    if (!httpResult.ok) return answer;
+    const { head, body } = httpResult.value;
+    if (head.status < 200 || head.status >= 300 || body === null) return answer;
+    if ((getHeader(head.headers, 'content-type') ?? '') !== '') return answer;
+    return {
+      ...answer,
+      'http.result': carryResources(
+        ok({
+          head: {
+            ...head,
+            headers: setHeader(head.headers, 'content-type', 'text/event-stream'),
+          },
+          body,
+        }),
+        body,
+      ),
+    };
+  },
+});
+
 const createOpenAIResponsesPipeline = (): UpstreamPipeline<'openaiResponses', UpstreamServices> => {
   const space = defineUpstreamOpSpace<'openaiResponses'>();
   return space.compose('chatgpt:openaiResponses', {
@@ -68,17 +105,11 @@ const createOpenAIResponsesPipeline = (): UpstreamPipeline<'openaiResponses', Up
       createShapeChatGPTResponsesStage('openaiResponses'),
       createPrepareChatGPTResponsesStage('openaiResponses'),
       createChatGPTAuthAndRetryStage('openaiResponses', { quotaPolicy: 'always' }),
-      createParseResponseStage(
-        'openaiResponses',
-        {
-          mode: 'stream',
-          // Codex backend serves SSE without setting `content-type: text/event-stream`
-          // on some responses (only `x-codex-*` and CDN headers arrive).
-          allowMissingEventStreamContentType: true,
-          decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
-        },
-        'chatgpt:openaiResponses:parse-response',
-      ),
+      createParseResponseStage('openaiResponses', {
+        name: 'chatgpt:openaiResponses:parse-response',
+        decode: (bytes, signal) => decodeOpenAIResponsesStream(bytes, { signal }),
+      }),
+      codexDefaultEventStreamContentTypeStage,
       httpTerminal,
     ],
   });
@@ -94,11 +125,9 @@ const createOpenAIResponsesCompactPipeline = (): UpstreamPipeline<'openaiRespons
       createShapeChatGPTResponsesStage('openaiResponsesCompact'),
       createPrepareChatGPTResponsesStage('openaiResponsesCompact'),
       createChatGPTAuthAndRetryStage('openaiResponsesCompact', { quotaPolicy: 'always' }),
-      createParseResponseStage(
-        'openaiResponsesCompact',
-        { mode: 'json' },
-        'chatgpt:openaiResponsesCompact:parse-response',
-      ),
+      createParseResponseStage('openaiResponsesCompact', {
+        name: 'chatgpt:openaiResponsesCompact:parse-response',
+      }),
       httpTerminal,
     ],
   });
@@ -157,7 +186,7 @@ const createAlphaSearchPipeline = (): UpstreamPipeline<'alphaSearch', UpstreamSe
       createHeaderFilterStage(CHATGPT_INBOUND_HEADER_ALLOWLIST, 'chatgpt:alphaSearch:filter-headers'),
       prepareStage,
       createChatGPTAuthAndRetryStage('alphaSearch', { quotaPolicy: 'always' }),
-      createParseResponseStage('alphaSearch', { mode: 'bytes' }, 'chatgpt:alphaSearch:parse-response'),
+      createParseResponseStage('alphaSearch', { name: 'chatgpt:alphaSearch:parse-response' }),
       httpTerminal,
     ],
   });
@@ -242,26 +271,18 @@ export const chatgptPipelines: UpstreamPipelineMap = {
     'openaiImagesGenerations',
     CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH,
     (payload, modelId) => encodeJsonBody({ ...payload, model: modelId }),
-    createParseResponseStage(
-      'openaiImagesGenerations',
-      {
-        mode: 'stream-or-json',
-        decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
-      },
-      'chatgpt:openaiImagesGenerations:parse-response',
-    ),
+    createParseResponseStage('openaiImagesGenerations', {
+      name: 'chatgpt:openaiImagesGenerations:parse-response',
+      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
+    }),
   ),
   openaiImagesEdits: createImagePipeline(
     'openaiImagesEdits',
     CHATGPT_OPENAI_IMAGES_EDITS_PATH,
     (payload, modelId) => encodeJsonBody(serializeOpenAIImagesEditsJsonPayload(payload, modelId)),
-    createParseResponseStage(
-      'openaiImagesEdits',
-      {
-        mode: 'stream-or-json',
-        decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
-      },
-      'chatgpt:openaiImagesEdits:parse-response',
-    ),
+    createParseResponseStage('openaiImagesEdits', {
+      name: 'chatgpt:openaiImagesEdits:parse-response',
+      decode: (bytes, signal) => decodeOpenAIImagesStream(bytes, { signal }),
+    }),
   ),
 };

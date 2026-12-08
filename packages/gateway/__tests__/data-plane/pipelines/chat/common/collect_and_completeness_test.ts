@@ -7,27 +7,39 @@ import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import { createStream, ok, required, type Result } from '@floway-dev/pipeline';
 import type { AnthropicMessagesResult, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
 import { runStepStageContract } from '@floway-dev/test-utils';
-import { jsonProtocolError, streamOutcome, type UpstreamStreamError } from '@floway-dev/upstream';
+import { jsonProtocolError, streamOutcome, type ProtocolError, type UpstreamStreamError } from '@floway-dev/upstream';
 
 describe('chat/common/collect & chat/common/stream-completeness', () => {
   it('collects stream incrementally, discards remaining tail early on completion, and propagates live stream panics', async () => {
     const env = createTestPipelineEnv();
     const space = defineGatewayOpSpace<'anthropicMessages'>();
+    const collectSpace = space.extend<
+      Record<never, never>,
+      {
+        collected:
+          | { readonly kind: 'result'; readonly value: AnthropicMessagesResult }
+          | { readonly kind: 'error'; readonly error: ProtocolError };
+      }
+    >();
     let drainedRemainder = false;
 
-    const collectStage = space.stage.step({
+    const collectStage = collectSpace.stage.step({
       name: 'test:collect',
       response: {
         needs: { http: required, outcome: required },
-        provides: { outcome: required },
+        consumes: ['outcome'],
+        provides: { collected: required },
       },
       execute: async (req, scope) => {
         const answer = await scope.next(req);
-        if (answer.outcome.kind !== 'stream') return answer;
+        const { outcome, ...rest } = answer;
+        if (outcome.kind !== 'stream') {
+          return { ...rest, collected: outcome };
+        }
         let text = '';
         const collected = await collectStream(
           scope,
-          answer.outcome.stream,
+          outcome.stream,
           {
             push: event => {
               if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
@@ -54,15 +66,15 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
           },
           streamErr => jsonProtocolError(502, { error: { message: streamErr.kind } }, 'upstream'),
         );
-        return { ...answer, outcome: collected };
+        return { ...rest, collected };
       },
     });
 
     const earlyDone = await runStepStageContract({
-      space,
+      space: collectSpace,
       stage: collectStage,
       requestSpec: {},
-      responseSpec: { http: required, outcome: required },
+      responseSpec: { http: required, collected: required },
       childRequestSpec: {},
       childResponseSpec: { http: required, outcome: required },
       request: {},
@@ -82,18 +94,18 @@ describe('chat/common/collect & chat/common/stream-completeness', () => {
       },
     });
 
-    expect(earlyDone.answer.outcome.kind).toBe('result');
-    if (earlyDone.answer.outcome.kind === 'result') {
-      expect(earlyDone.answer.outcome.value.content).toEqual([{ type: 'text', text: 'hello' }]);
+    expect(earlyDone.answer.collected.kind).toBe('result');
+    if (earlyDone.answer.collected.kind === 'result') {
+      expect(earlyDone.answer.collected.value.content).toEqual([{ type: 'text', text: 'hello' }]);
     }
     expect(drainedRemainder).toBe(true);
 
     // Live stream panic propagates as a stage panic.
     await expect(runStepStageContract({
-      space,
+      space: collectSpace,
       stage: collectStage,
       requestSpec: {},
-      responseSpec: { http: required, outcome: required },
+      responseSpec: { http: required, collected: required },
       childRequestSpec: {},
       childResponseSpec: { http: required, outcome: required },
       request: {},

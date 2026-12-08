@@ -153,17 +153,6 @@ const runSimulatedCompaction = async (args: {
       if (answer.outcome.kind === 'error') {
         return { kind: 'error', http: answer.http, error: answer.outcome.error };
       }
-      if (answer.outcome.kind === 'result') {
-        return {
-          kind: 'turn',
-          http: answer.http,
-          response: answer.outcome.value,
-          text: answer.outcome.value.output
-            .flatMap(item => (item.type === 'message' ? item.content : []))
-            .flatMap(block => (block.type === 'output_text' ? [block.text] : []))
-            .join(''),
-        };
-      }
       const turn = await collectSummaryTurnFromStream(scope, answer.outcome.stream);
       return { kind: 'turn', http: answer.http, response: turn.response, text: turn.text };
     } finally {
@@ -263,9 +252,6 @@ const runDecryptCompactionOutput = async <
       if (answer.outcome.kind === 'error') {
         return { kind: 'error', http: answer.http, error: answer.outcome.error };
       }
-      if (answer.outcome.kind !== 'stream') {
-        throw new Error('OpenAI Responses compact decryption expected a stream outcome from replay turn');
-      }
       ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, answer.outcome.stream));
     } finally {
       scope.cancel(call);
@@ -364,9 +350,6 @@ export const compactTriggerShimStage = openaiResponsesBodySpace.stage.step({
       const nativeAnswer = await nativeCall;
       if (nativeAnswer.outcome.kind === 'error') {
         return { http: nativeAnswer.http, outcome: nativeAnswer.outcome };
-      }
-      if (nativeAnswer.outcome.kind !== 'stream') {
-        throw new Error('OpenAI Responses compact decryption expected a stream outcome from native trigger turn');
       }
       nativeHttp = nativeAnswer.http;
       nativeResponse = await collectSummaryTurnFromStream(scope, nativeAnswer.outcome.stream).then(t => t.response);
